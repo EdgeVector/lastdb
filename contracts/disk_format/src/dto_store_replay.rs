@@ -24,7 +24,9 @@ pub struct ReplayStampRow {
     pub writer_seq: u64,
 }
 
-/// First write of a record's current live epoch stored under `metadata/signed-replay-created:record:<hash>`.
+/// First write of a record's current live epoch (`metadata/signed-replay-created:record:<hash>`)
+/// or first declaration stamp of a schema's current live epoch
+/// (`metadata/signed-replay-created:schema:<hash>`, with `created_by` omitted).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]

@@ -160,9 +160,14 @@ not decided (`designs/one-database-type.md`, section 9).
 Managed registry apps live outside `<home>/` under `<apps_root>/` (`$LASTDB_APPS_ROOT` or
 `~/.local/share/lastdb-apps`, holding `private-lists.json`, `private-lists.lock`,
 `dependency-transaction.json`, `dependency-install.lock`, and per-app
-`<app_id>/{current,previous,install.lock,rejected-source,last-checked,data/,versions/<sha>-<ts>/lastdb-app-install.json}`),
-and signed registry list caches live under `$XDG_STATE_HOME/lastdb-app-registry/`. None of those
-travel in a snapshot.
+`<app_id>/{current,previous,install.lock,rejected-source,last-checked,data/,versions/<sha>-<ts>/{lastdb-app-install.json,.lastdb-tarball-manifest.json,source/}}`),
+and signed registry list caches live under `$XDG_STATE_HOME/lastdb-app-registry/`.
+`.lastdb-tarball-manifest.json` (`disk_format::dto_home::TarballManifestFile`) records `sha`,
+`tarball_sha256` (the archive digest for a registry source-tarball install, or the serialized
+tree digest for `lastdb app install --from-checkout`), and the unpacked `entries`, alongside a
+detached-HEAD stub at `source/.git/lastdb-tarball-head` so `prepare` scripts that invoke
+`git rev-parse HEAD` still read the listed commit (`--from-checkout` receipts record
+`trust: "local-checkout"` and `index: "file://<path>"`). None of those travel in a snapshot.
 
 `commit-log/`, `accepted-files/`, `LOCK`, `CAS_DELETE`, `NODE_CLEANUP`,
 `local-file-refs.enc`, and `local/` are explicitly excluded from snapshots
@@ -316,6 +321,7 @@ relay are the ones named by content (the SHA-256 of the stored bytes).
 | `signed-replay-file-winner:record:<hash>`, `-inline-winner:record:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest write that set or cleared a record's file, or its inline file. A delete is a write of both. |
 | `signed-replay-delete-winner:record:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest delete of a record. A write at or below it is not part of the record's current life. |
 | `signed-replay-created:record:<hash>` | `stamp` (the four stamp fields), `created_by` | The first write of the record's current life: the lowest stamp of a write above its newest delete, and the writer the record names as `created_by`. |
+| `signed-replay-created:schema:<hash>` | `stamp` (the four stamp fields; `created_by` omitted) | The first declaration stamp of a schema's current live epoch (above its newest drop fence), cleared when the schema is dropped. |
 | `signed-replay-winner:schema:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest schema put or drop. |
 | `signed-replay-winner:schema-fields:<hash>` | `fields` (map of field name to stamp), optional `purpose` stamp, optional `deferred_keys` and per-field `meta` stamp maps | Per-field replay provenance for additive schema superset merges (including optional field metadata and marks deferred while more than 16 higher-stamped marks are active), so concurrent 3+-device field and mark edits converge independently of stream arrival order. Cleared when the schema is dropped. |
 | `signed-replay-drop-winner:schema:<hash>` | `ordering_ms`, `writer_key`, `writer_device`, `writer_seq` | The stamp of the newest schema drop, incompatible replacement, or post-drop recreation, so record entries older than that floor stay superseded. |

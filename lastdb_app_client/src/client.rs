@@ -47,8 +47,9 @@ pub struct Client {
 
 impl Client {
     /// Find the socket by [`discover::socket_path`] and name this client. `client_name` goes in
-    /// `X-LastDB-Client`, the name `lastdb ops` groups load by. When the launcher set `LASTDB_APP`,
-    /// each request also names that app in `X-LastDB-App`.
+    /// `X-LastDB-Client`, the name `lastdb ops` groups load by. When the launcher set `LASTDB_APP`
+    /// (or an install step set `LASTDB_APP_ID`), each request also names that app in
+    /// `X-LastDB-App`.
     ///
     /// # Errors
     /// [`Error::NoSocket`] when the path is unknown or no socket is there.
@@ -69,12 +70,12 @@ impl Client {
         Self {
             socket: socket.to_path_buf(),
             client_name: client_name.to_owned(),
-            app: env::var("LASTDB_APP").ok().filter(|app| !app.is_empty()),
+            app: env_app_id(),
             timeout: DEFAULT_TIMEOUT,
         }
     }
 
-    /// Set the app identifier sent in `X-LastDB-App`, overriding `LASTDB_APP`.
+    /// Set the app identifier sent in `X-LastDB-App`, overriding `LASTDB_APP` and `LASTDB_APP_ID`.
     #[must_use]
     pub fn with_app_id(mut self, app_id: &str) -> Self {
         self.app = (!app_id.is_empty()).then(|| app_id.to_owned());
@@ -310,6 +311,15 @@ impl Client {
         }
         Err(refusal(&reply))
     }
+}
+
+fn env_app_id() -> Option<String> {
+    ["LASTDB_APP", "LASTDB_APP_ID"].into_iter().find_map(|key| {
+        env::var(key)
+            .ok()
+            .map(|val| val.trim().to_owned())
+            .filter(|val| !val.is_empty())
+    })
 }
 
 /// True for the shared app socket (`apps.sock`) or a database-bound app socket

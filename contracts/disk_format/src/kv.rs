@@ -73,6 +73,8 @@ pub const REPLAY_DELETE_WINNER_PREFIX: &str = "signed-replay-delete-winner:";
 pub const REPLAY_FIELDS_PREFIX: &str = "signed-replay-fields:";
 /// Schema index prefix for deferred `file_required` replay fields (`signed-replay-fields:schema:<space>:<digest>`).
 pub const REPLAY_FIELDS_SCHEMA_PREFIX: &str = "signed-replay-fields:schema:";
+/// Live-epoch creation stamp prefix for records (`signed-replay-created:record:<hash>`)
+/// and schema declarations (`signed-replay-created:schema:<sha256(schema)>`).
 pub const REPLAY_CREATED_PREFIX: &str = "signed-replay-created:";
 pub const REPLAY_DROP_WINNER_PREFIX: &str = "signed-replay-drop-winner:";
 /// Schema-level replay fence prefix (`signed-replay-drop-winner:schema-fence:<sha256(schema)>`).

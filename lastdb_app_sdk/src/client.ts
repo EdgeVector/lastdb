@@ -97,7 +97,9 @@ export async function connect<DatabaseId extends string | undefined = undefined>
     databaseId: options.databaseId,
   });
   const resolvedSocketPath = options.socketPath ?? socketPathFromTarget(transport.target);
-  const skipVersionCheck = Boolean(process.env.LASTDB_APP) || isAppSocketPath(resolvedSocketPath);
+  const skipVersionCheck =
+    Boolean(process.env.LASTDB_APP?.trim() || process.env.LASTDB_APP_ID?.trim()) ||
+    isAppSocketPath(resolvedSocketPath);
   const required = options.requireApiVersion ?? (skipVersionCheck ? 0 : LASTDB_SDK_API_VERSION);
   if (required > 0) {
     await client.requireApiVersion(required, options.appLabel ?? options.appId);

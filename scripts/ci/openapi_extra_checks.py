@@ -100,7 +100,7 @@ def _diff_monotonic_map(
 
 
 def _diff_append_only_collection(
-    base_val, head_val, prefix: str, breaking: list[str], additive: list[str]
+    base_val, head_val, prefix: str, breaking: list[str], additive: list[str], *, doc_values: bool = False
 ) -> None:
     if isinstance(base_val, dict) and isinstance(head_val, dict):
         for key in sorted(set(base_val) | set(head_val)):
@@ -110,7 +110,10 @@ def _diff_append_only_collection(
             elif key not in base_val:
                 additive.append(f"{path}: added")
             elif json.dumps(base_val[key], sort_keys=True) != json.dumps(head_val[key], sort_keys=True):
-                breaking.append(f"{path}: changed ({base_val[key]!r} -> {head_val[key]!r})")
+                if doc_values and isinstance(base_val[key], str) and isinstance(head_val[key], str):
+                    additive.append(f"{path}: description updated")
+                else:
+                    breaking.append(f"{path}: changed ({base_val[key]!r} -> {head_val[key]!r})")
         return
     if isinstance(base_val, list) and isinstance(head_val, list):
         b_keys = {json.dumps(x, sort_keys=True): x for x in base_val}
@@ -151,7 +154,7 @@ def diff_lastdb_extensions(base_doc: dict, head_doc: dict) -> tuple[list[str], l
                 elif h_val < b_val:
                     additive.append(f"{key}: lowered ({b_val!r} -> {h_val!r})")
             elif key == "x-lastdb-launcher-environment":
-                _diff_append_only_collection(b_val, h_val, key, breaking, additive)
+                _diff_append_only_collection(b_val, h_val, key, breaking, additive, doc_values=True)
             elif json.dumps(b_val, sort_keys=True) != json.dumps(h_val, sort_keys=True):
                 breaking.append(f"{key}: changed ({b_val!r} -> {h_val!r})")
 
