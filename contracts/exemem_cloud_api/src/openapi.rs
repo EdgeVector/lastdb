@@ -42,6 +42,8 @@ struct ExememCloudContract {
     tarball_meta: registry::RegistryTarballMeta,
     revoke_app_req: registry::SignedAppRevocation,
     revoke_app_res: registry::RevokeAppResponse,
+    rotate_app_key_req: registry::RotateAppKeyRequest,
+    rotate_app_key_res: registry::RotateAppKeyResponse,
     registry_health_res: registry::RegistryHealthResponse,
     owner_app_res: registry::OwnerAppResponse,
     interface_list: registry::InterfaceListDoc,

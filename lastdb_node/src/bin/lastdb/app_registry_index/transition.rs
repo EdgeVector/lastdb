@@ -1,11 +1,11 @@
-//! Publisher continuity: an installed app keeps its publisher key unless the owner accepts
-//! the new key by name.
+//! Publisher continuity: an installed app keeps its publisher key unless a signed,
+//! unrevoked key-rotation chain connects the prior key to the listing's key or the
+//! owner accepts the new key by name.
 
 use super::{managed, Resolution};
 
-/// Refuses a listing whose publisher key differs from the installed receipt's. The owner
-/// accepts a changed key with `--accept-publisher <key>`, which must equal the key of the
-/// listing exactly. The flag only comes from a person's command line for one named app.
+/// Refuses a listing whose publisher key differs from the installed receipt's unless a
+/// verified, unrevoked rotation path connects them or the owner passes `--accept-publisher <key>`.
 pub(crate) fn check_publisher(
     prior: Option<&managed::ManagedReceipt>,
     resolution: &Resolution,
@@ -21,7 +21,15 @@ pub(crate) fn check_publisher(
     let Some(r) = prior.filter(|r| r.publisher != e.publisher_key) else {
         return Ok(());
     };
-    if accept.is_some() {
+    if accept.is_some()
+        || app_identity_crypto::has_unrevoked_rotation_path(
+            &e.app_id,
+            &r.publisher,
+            &e.publisher_key,
+            &resolution.key_rotations,
+            &resolution.revocations,
+        )
+    {
         return Ok(());
     }
     Err(format!(

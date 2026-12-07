@@ -1,6 +1,35 @@
 {
   "components": {
     "schemas": {
+      "AppKeyRotationStatement": {
+        "additionalProperties": false,
+        "description": "Canonical RFC 8785 statement signed by `old_publisher_key`.",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "new_publisher_key": {
+            "type": "string"
+          },
+          "old_publisher_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "app_id",
+          "new_publisher_key"
+        ],
+        "type": "object"
+      },
       "AppRevocationStatement": {
         "additionalProperties": false,
         "description": "Canonical RFC 8785 statement signed by an owner's root publisher key to\nrevoke a broken app release or a compromised signing key.",
@@ -560,6 +589,12 @@
           },
           "generated_at": {
             "type": "string"
+          },
+          "key_rotations": {
+            "items": {
+              "$ref": "#/components/schemas/SignedAppKeyRotation"
+            },
+            "type": "array"
           },
           "list_version": {
             "format": "uint32",
@@ -1522,6 +1557,85 @@
         ],
         "type": "object"
       },
+      "RotateAppKeyRequest": {
+        "description": "Request body for `POST /v1/apps/{app_id}/rotate-key`.",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "new_publisher_key": {
+            "type": "string"
+          },
+          "old_publisher_key": {
+            "type": "string"
+          },
+          "old_sig": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "old_publisher_key",
+          "new_publisher_key",
+          "old_sig"
+        ],
+        "type": "object"
+      },
+      "RotateAppKeyResponse": {
+        "description": "2xx response body for `POST /v1/apps/{app_id}/rotate-key`.",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "key_id": {
+            "type": "string"
+          },
+          "rotated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "app_id",
+          "key_id"
+        ],
+        "type": "object"
+      },
+      "SignedAppKeyRotation": {
+        "additionalProperties": false,
+        "description": "Root-signed key-rotation link projected in top-level `key_rotations` on `list_version: 2` catalogues.",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "new_publisher_key": {
+            "type": "string"
+          },
+          "old_publisher_key": {
+            "type": "string"
+          },
+          "old_sig": {
+            "type": "string"
+          },
+          "rotated_at": {
+            "type": "string"
+          },
+          "statement": {
+            "$ref": "#/components/schemas/AppKeyRotationStatement"
+          }
+        },
+        "required": [
+          "app_id",
+          "old_publisher_key",
+          "new_publisher_key",
+          "statement",
+          "old_sig",
+          "rotated_at"
+        ],
+        "type": "object"
+      },
       "SignedAppRevocation": {
         "additionalProperties": false,
         "description": "Root-signed revocation statement carried in `POST /v1/apps/{app_id}/revoke`\nand in top-level `revocations` on `list_version: 2` catalogues.",
@@ -1672,6 +1786,12 @@
           },
           "generated_at": {
             "type": "string"
+          },
+          "key_rotations": {
+            "items": {
+              "$ref": "#/components/schemas/SignedAppKeyRotation"
+            },
+            "type": "array"
           },
           "list_version": {
             "format": "uint32",
@@ -2803,6 +2923,99 @@
           }
         ],
         "summary": "Submit a root-signed app release or key revocation"
+      }
+    },
+    "/v1/apps/{app_id}/rotate-key": {
+      "post": {
+        "parameters": [
+          {
+            "description": "Lowercase app identifier",
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateAppKeyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RotateAppKeyResponse"
+                }
+              }
+            },
+            "description": "Rotated root publisher key confirmation"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid key or rotation signature"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected developer API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Root owner key required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "App not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Stale publisher key"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Rotate the root publisher key for an owned app"
       }
     },
     "/v1/apps/{app_id}/tarballs": {

@@ -39,6 +39,8 @@ mod publish_tarball;
 mod revocation_enforce;
 #[path = "app_cmds/revoke.rs"]
 mod revoke;
+#[path = "app_cmds/rotate_key.rs"]
+mod rotate_key;
 #[path = "app_cmds/withdraw.rs"]
 mod withdraw;
 
@@ -172,6 +174,7 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
         }
         AppCommand::Withdraw(args) => withdraw::run(&home, &args),
         AppCommand::Revoke(args) => revoke::run(&home, &args),
+        AppCommand::RotateKey(args) => rotate_key::run(&home, &args),
         AppCommand::List {
             app_id,
             catalog_entry,

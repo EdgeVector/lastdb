@@ -334,6 +334,11 @@ async fn fetch_supported_with_freshness(
                     top.list.revocations.push(rev);
                 }
             }
+            for rot in loaded.list.key_rotations {
+                if !top.list.key_rotations.contains(&rot) {
+                    top.list.key_rotations.push(rot);
+                }
+            }
             top.list.list_version = top.list.list_version.max(loaded.list.list_version);
         } else {
             merged = Some(loaded);

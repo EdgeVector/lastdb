@@ -15,6 +15,7 @@ mod dependencies;
 mod list;
 mod list_compat;
 mod revocation;
+mod rotation;
 mod tarball;
 
 pub use access::{
@@ -42,6 +43,10 @@ pub use revocation::{
     sign_revocation, validate_revocation_target, verify_revocation, AppRevocationStatement,
     AppRevocationTarget, AppRevocationTargetType, SignedAppRevocation, APP_REVOCATION_KIND,
     MAX_REVOCATION_REASON_LEN,
+};
+pub use rotation::{
+    has_unrevoked_rotation_path, key_rotation_statement, sign_key_rotation, verify_key_rotation,
+    AppKeyRotationStatement, SignedAppKeyRotation, APP_KEY_ROTATION_KIND, MAX_KEY_ROTATION_HOPS,
 };
 pub use tarball::{
     sign_tarball, tarball_key, tarball_statement, valid_sha256_hex, verify_tarball_meta,

@@ -72,8 +72,11 @@ pub(super) fn append_candidates(
         ..
     } = catalog;
     let raw_base = location.raw_url_base().map(str::to_owned);
+    let list_revocations = list.revocations;
+    let list_rotations = list.key_rotations;
+    let tarballs = list.tarballs;
     for entry in list.apps.into_iter().chain(list.releases) {
-        if registry::is_entry_revoked(&entry, &list.revocations)
+        if registry::is_entry_revoked(&entry, &list_revocations)
             || registry::is_entry_revoked(&entry, scope_revocations)
         {
             continue;
@@ -110,8 +113,7 @@ pub(super) fn append_candidates(
             ));
         }
         let index = location.describe_interface(&entry.channel, entry.api_version);
-        let tarball = list
-            .tarballs
+        let tarball = tarballs
             .get(&app_identity_crypto::tarball_key(&entry.app_id, &entry.sha))
             .cloned();
         if let Some(meta) = &tarball {
@@ -130,15 +132,46 @@ pub(super) fn append_candidates(
         }) {
             continue;
         }
+        let (key_rotations, revocations) = collect_entry_trust_links(
+            &entry.app_id,
+            &list_rotations,
+            &list_revocations,
+            scope_revocations,
+        );
         rows.push(Resolution {
             index,
             raw_base: raw_base.clone(),
             entry,
             trust: trust.clone(),
             tarball,
+            key_rotations,
+            revocations,
         });
     }
     Ok(())
+}
+
+fn collect_entry_trust_links(
+    app_id: &str,
+    list_rotations: &[registry::SignedAppKeyRotation],
+    list_revocations: &[registry::SignedAppRevocation],
+    scope_revocations: &[registry::SignedAppRevocation],
+) -> (
+    Vec<registry::SignedAppKeyRotation>,
+    Vec<registry::SignedAppRevocation>,
+) {
+    let key_rotations = list_rotations
+        .iter()
+        .filter(|rot| rot.app_id == app_id)
+        .cloned()
+        .collect();
+    let mut revocations = Vec::new();
+    for rev in list_revocations.iter().chain(scope_revocations.iter()) {
+        if rev.statement.app_id == app_id && !revocations.contains(rev) {
+            revocations.push(rev.clone());
+        }
+    }
+    (key_rotations, revocations)
 }
 
 /// An explicit index permits retaining an installed dependency, not discovering

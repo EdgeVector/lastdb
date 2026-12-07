@@ -1,6 +1,10 @@
 //! Wire DTOs and path constants for the Exemem App Registry API and signed static
 //! app interface lists (`v1/lists/*`) and rank documents (`v1/rank/*`).
 
+pub use crate::registry_rank::{
+    RankDocumentDto, RankLinksDto, RankedAppDto, RankedSchemaDto, RANK_DOCUMENT_VERSION,
+    REGISTRY_RANK_PATH_TEMPLATE,
+};
 pub use crate::registry_tarball::{
     RegistryTarballMeta, UploadTarballRequest, UploadTarballResponse, APP_TARBALL_KIND,
     MAX_APP_TARBALL_BYTES, MAX_APP_TARBALL_UNCOMPRESSED_BYTES, REGISTRY_APP_TARBALLS_PATH_TEMPLATE,
@@ -38,8 +42,6 @@ pub const REGISTRY_SIGNED_RELEASE_LIST_PATH_TEMPLATE: &str =
 /// Atomic private versioned catalogue and signature (`GET`).
 pub const REGISTRY_PRIVATE_SIGNED_RELEASE_LIST_PATH_TEMPLATE: &str =
     "/v1/lists/private/{prefix}/{channel}/api/{api_version}/releases.signed.json";
-/// Signed schema/app dependency rank document path template (`GET`, paired with `.sig`).
-pub const REGISTRY_RANK_PATH_TEMPLATE: &str = "/v1/rank/{channel}/api/{api_version}.json";
 
 /// Bounded JSON response byte cap for `registry_api` calls (256 KiB).
 pub const MAX_REGISTRY_JSON_BYTES: usize = 262_144;
@@ -51,8 +53,6 @@ pub const INTERFACE_LIST_VERSION: u32 = 1;
 pub const INTERFACE_RELEASE_LIST_VERSION: u32 = 2;
 /// Bound for a base64 catalogue and signature delivered in one atomic object.
 pub const MAX_SIGNED_INDEX_OBJECT_BYTES: usize = 3_145_728;
-/// Supported signed rank document grammar version.
-pub const RANK_DOCUMENT_VERSION: u32 = 1;
 
 /// Detached KMS Ed25519 signature envelope (`.json.sig`) authenticating signed index,
 /// rank, and node release objects.
@@ -201,6 +201,10 @@ pub use crate::registry_revocation::{
     AppRevocationStatement, AppRevocationTarget, AppRevocationTargetType, RevokeAppResponse,
     SignedAppRevocation, APP_REVOCATION_KIND,
 };
+pub use crate::registry_rotation::{
+    AppKeyRotationStatement, RotateAppKeyRequest, RotateAppKeyResponse, SignedAppKeyRotation,
+    APP_KEY_ROTATION_KIND, REGISTRY_APP_ROTATE_KEY_PATH_TEMPLATE,
+};
 
 /// 2xx response body for `GET /v1/health`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -307,6 +311,8 @@ pub struct RegistryListDoc<E> {
     pub tarballs: BTreeMap<String, RegistryTarballMeta>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub revocations: Vec<SignedAppRevocation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key_rotations: Vec<SignedAppKeyRotation>,
 }
 
 /// Legacy response grammar; it never emits npm range maps.
@@ -322,77 +328,4 @@ pub struct SignedInterfaceListEnvelope {
     /// Base64 of the exact bytes of a [`VersionedInterfaceListDoc`].
     pub payload: String,
     pub signature: IndexSignatureEnvelope,
-}
-
-// Producers emit every counter, and the published schema keeps them required.
-// The reader is lenient: a missing counter reads as zero (see the `Deserialize`
-// impl), so a producer that drops a legacy counter cannot make every client
-// fail to parse the whole rank document.
-/// Link counts in a signed rank document.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct RankLinksDto {
-    /// Legacy wire counter for deployed readers. Current producers always emit zero.
-    pub dependency: u64,
-    pub reader_writer: u64,
-    pub adoption: u64,
-    /// Schema-owner opted-in indexer links. Historical signed ranks omit this counter.
-    #[serde(default)]
-    pub indexer: u64,
-}
-
-impl<'de> Deserialize<'de> for RankLinksDto {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        struct Wire {
-            #[serde(default)]
-            dependency: u64,
-            #[serde(default)]
-            reader_writer: u64,
-            #[serde(default)]
-            adoption: u64,
-            #[serde(default)]
-            indexer: u64,
-        }
-        let wire = Wire::deserialize(deserializer)?;
-        Ok(Self {
-            dependency: wire.dependency,
-            reader_writer: wire.reader_writer,
-            adoption: wire.adoption,
-            indexer: wire.indexer,
-        })
-    }
-}
-
-/// One ranked app row inside [`RankDocumentDto`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct RankedAppDto {
-    pub app_id: String,
-    pub score: u64,
-    pub links: RankLinksDto,
-}
-
-/// One ranked schema row inside [`RankDocumentDto`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct RankedSchemaDto {
-    pub name: String,
-    pub definition_hash: String,
-    pub score: u64,
-    pub links: RankLinksDto,
-    pub apps: Vec<String>,
-}
-
-/// Signed rank document served at `GET /v1/rank/{channel}/api/{api_version}.json`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct RankDocumentDto {
-    pub rank_version: u32,
-    pub channel: String,
-    pub api_version: u32,
-    pub generated_at: String,
-    pub seq: u64,
-    pub apps: Vec<RankedAppDto>,
-    pub schemas: Vec<RankedSchemaDto>,
 }

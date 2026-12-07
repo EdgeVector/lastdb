@@ -114,6 +114,8 @@ fn receipt_resolution(receipt: &ManagedReceipt) -> Resolution {
         raw_base: None,
         trust: receipt.trust.clone(),
         tarball: None,
+        key_rotations: Vec::new(),
+        revocations: Vec::new(),
     }
 }
 
@@ -200,7 +202,7 @@ fn permitted_for(
         },
         |prior| {
             row.entry.channel == prior.channel
-                && row.entry.publisher_key == prior.publisher
+                && crate::app_registry_index::check_publisher(Some(prior), row, None).is_ok()
                 && (allow_downgrade || !cmp_entry_version(&row.entry, &prior.listing).is_lt())
         },
     )
