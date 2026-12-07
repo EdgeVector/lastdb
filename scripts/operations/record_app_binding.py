@@ -133,7 +133,10 @@ def _install_local_app(apps_root, app_id, extensions, script_text):
     manifest = {
         "app_id": app_id, "version": "1.0.0",
         "source": f"https://github.com/example/{app_id}.git",
-        "install": {"links": [{"source": f"bin/{app_id}", "command": app_id}], "probe": []},
+        "install": {
+            "links": [{"source": f"bin/{app_id}", "command": app_id}],
+            "probe": [{"argv": ["true"]}],
+        },
     }
     (source_dir / "lastdb-app.json").write_text(json.dumps(manifest))
     receipt = {
