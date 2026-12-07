@@ -330,6 +330,164 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  candidate-limits:
+    name: ${{ matrix.lane }} (candidate limits)
+    needs: build
+    # When the baseline fails to compile, still enforce the candidate 1.5x disk budget and absolute latency limits.
+    if: needs.build.outputs.baseline_compiled == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ matrix.lane == 'speed' && 240 || 90 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ${{ fromJSON(format('["disk"{0}]', !inputs.resource_only && ', "speed"' || '')) }}
+    env:
+      BENCH_PROFILE: ${{ inputs.profile }}
+      BENCH_CANDIDATE_WORKERS: ${{ inputs.candidate_workers }}
+      SPEED_TIMEOUT: ${{ inputs.profile == 'nightly' && '60m' || '45m' }}
+    steps:
+      - name: Prepare external result directory
+        run: |
+          result_dir="$RUNNER_TEMP/lastdb-benchmarks-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir -p "$result_dir"
+          echo "BENCH_OUTPUT=$result_dir" >> "$GITHUB_ENV"
+          echo "BENCH_BINARY_ROOT=$RUNNER_TEMP/benchmark-programs" >> "$GITHUB_ENV"
+
+      - name: Checkout benchmark driver from the workflow revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.driver }}
+          path: driver
+          persist-credentials: false
+
+      - name: Download candidate program from this run's successful build job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/benchmark-build
+          merge-multiple: true
+
+      - name: Verify and unpack the candidate program before measurements
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate }}
+          BUILD_CONTEXT: ${{ needs.build.outputs.context }}
+          BUNDLE_SHA256: ${{ needs.build.outputs.bundle_sha256 }}
+          CANDIDATE_ONLY: "true"
+        run: |
+          python3 driver/scripts/benchmarks/build.py unpack \
+            --root "$BENCH_BINARY_ROOT" --archive "$RUNNER_TEMP/benchmark-build/programs.tar.gz"
+
+      - name: Check corpus space after candidate program is ready
+        id: disk-measure
+        run: python3 driver/scripts/benchmarks/plan.py disk --profile "$BENCH_PROFILE" --phase measure
+
+      - name: Reclaim disk space only when the corpus budget needs it
+        if: steps.disk-measure.outputs.cleanup-required == 'true'
+        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: false
+
+      - name: Require corpus space before measurements
+        run: python3 driver/scripts/benchmarks/plan.py disk --profile "$BENCH_PROFILE" --phase measure --require
+
+      - name: Measure candidate response-time limits
+        if: matrix.lane == 'speed'
+        id: speed-measure
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate }}
+          DRIVER_SHA: ${{ inputs.driver }}
+        run: |
+          timeout --signal=TERM --kill-after=120s "$SPEED_TIMEOUT" \
+            python3 driver/scripts/benchmarks/candidate_gate.py measure --lane speed \
+              --candidate "$BENCH_BINARY_ROOT/$CANDIDATE_SHA/lastdbd" \
+              --candidate-revision "$CANDIDATE_SHA" \
+              --candidate-workers "$BENCH_CANDIDATE_WORKERS" \
+              --driver-revision "$DRIVER_SHA" \
+              --profile "$BENCH_PROFILE" --output "$BENCH_OUTPUT"
+
+      - name: Repeat candidate speed measurements only when an absolute limit is crossed
+        if: matrix.lane == 'speed'
+        id: speed-confirmation
+        run: |
+          timeout --signal=TERM --kill-after=120s "$SPEED_TIMEOUT" \
+            python3 driver/scripts/benchmarks/candidate_gate.py confirm --output "$BENCH_OUTPUT"
+
+      - name: Measure candidate v2 disk size against record bytes
+        if: matrix.lane == 'disk'
+        id: disk-budget
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate }}
+          DRIVER_SHA: ${{ inputs.driver }}
+        run: |
+          timeout --signal=TERM --kill-after=120s 40m \
+            python3 driver/scripts/benchmarks/candidate_gate.py measure --lane disk \
+              --candidate "$BENCH_BINARY_ROOT/$CANDIDATE_SHA/lastdbd" \
+              --candidate-revision "$CANDIDATE_SHA" \
+              --candidate-workers "$BENCH_CANDIDATE_WORKERS" \
+              --driver-revision "$DRIVER_SHA" \
+              --profile "$BENCH_PROFILE" --output "$BENCH_OUTPUT/disk-budget"
+
+      - name: Record remaining runner space
+        if: always()
+        run: python3 driver/scripts/benchmarks/plan.py disk --profile "$BENCH_PROFILE" --phase finish
+
+      - name: Require candidate absolute response-time limits and publish summary
+        if: always() && matrix.lane == 'speed'
+        env:
+          MEASUREMENT_OUTCOME: ${{ steps.speed-measure.outcome }}
+          CONFIRMATION_OUTCOME: ${{ steps.speed-confirmation.outcome }}
+        run: |
+          python3 driver/scripts/benchmarks/candidate_gate.py report --lane speed \
+            --output "$BENCH_OUTPUT" --job-status "$MEASUREMENT_OUTCOME" \
+            --confirmation-status "$CONFIRMATION_OUTCOME"
+
+      - name: Require candidate single-pass 1.5x v2 disk size limit and publish summary
+        if: always() && matrix.lane == 'disk'
+        env:
+          DISK_OUTCOME: ${{ steps.disk-budget.outcome }}
+        run: |
+          python3 driver/scripts/benchmarks/candidate_gate.py report --lane disk \
+            --output "$BENCH_OUTPUT/disk-budget" --job-status "$DISK_OUTCOME"
+
+      - name: Upload measurements and build receipts
+        id: upload
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: lastdb-benchmarks-${{ matrix.lane }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.BENCH_OUTPUT }}/
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Verify upload and record its download receipt
+        if: ${{ always() && steps.upload.outcome == 'success' }}
+        id: receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+          ARTIFACT_SHA256: ${{ steps.upload.outputs.artifact-digest }}
+          CANDIDATE_SHA: ${{ inputs.candidate }}
+        run: |
+          set -euo pipefail
+          python3 driver/scripts/benchmarks/artifact.py \
+            --output "$RUNNER_TEMP/benchmark-download-receipt"
+
+      - name: Retain the compact download receipt
+        if: ${{ always() && steps.receipt.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: lastdb-benchmark-receipt-${{ matrix.lane }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/benchmark-download-receipt/artifact.json
+          retention-days: 14
+          if-no-files-found: error
+
   capture-macos:
     # The same captured-write measurement on a Mac, where an acknowledgement waits for an ordered
     # write (F_BARRIERFSYNC). Advisory: it does not decide benchmark-complete.

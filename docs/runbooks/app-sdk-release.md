@@ -46,7 +46,7 @@ The workflow cannot create accounts, scopes or tokens. Someone with the owner's 
 Only after step 5 confirms `<version>` is live on both npm and crates.io, open a follow-up PR to advance the starter pins and release compatibility floor:
 
 1. Update `STARTER_SDK_VERSION` in `scripts/dev/scaffold.py` and `SDK_VERSION` in `lastdb_node/src/bin/lastdb/app_cmds/advisor/new_app.rs` to `<version>` (`scripts/lints/sdk_interface.py` requires them to match and stay `<=` the workspace SDK version).
-2. Update `PREVIOUS_SDK` in `scripts/release/stable_plan.py` to the prior published SDK version when retiring an older compatibility floor.
+2. Update `PREVIOUS_SDK`, `PREVIOUS_TS_SHA`, and `PREVIOUS_RUST` together in `scripts/release/stable_plan.py` (to the prior published SDK version, its release `.tgz` SHA-256, and its tagged git commit SHA) when retiring an older compatibility floor.
 3. Update the pinned install examples in `docs/runbooks/app-sdk-release.md`, `lastdb_app_sdk/README.md`, `lastdb_app_client/src/lib.rs`, and `docs/develop-app.md`.
 4. Verify `ci-required`, `SDK release`, and `Stable Homebrew release` (`sdk-compatibility`) pass before merging.
 

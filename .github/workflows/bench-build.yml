@@ -212,11 +212,11 @@ jobs:
 
       - name: Package the exact programs for independent measurement jobs
         id: bundle
-        if: steps.prepare-baseline.outputs.compiled != 'false'
         env:
           BASELINE_SHA: ${{ inputs.baseline }}
           CANDIDATE_SHA: ${{ inputs.candidate }}
           BUILD_CONTEXT: ${{ steps.build-context.outputs.fingerprint }}
+          CANDIDATE_ONLY: ${{ steps.prepare-baseline.outputs.compiled == 'false' }}
         run: |
           python3 driver/scripts/benchmarks/build.py pack \
             --root "$BENCH_BINARY_ROOT" --archive "$BENCH_OUTPUT/programs.tar.gz"

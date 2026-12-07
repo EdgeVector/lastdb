@@ -1,7 +1,8 @@
 //! Where the node's socket is: the rule of `@lastdb/app-sdk` (`openDiscoveredSocket`).
 
 use std::env;
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
 
@@ -29,6 +30,24 @@ pub fn socket_path() -> Result<PathBuf> {
             .join(".lastdb"),
     };
     Ok(home.join(SOCKET_FILE_NAME))
+}
+
+/// True for the shared app socket (`apps.sock`) or a database-bound app socket
+/// (`.../lastdb-app-<id>/<N>` or `.../lastdb-launched-<id>/<N>`), resolving symlinks first.
+pub(crate) fn is_app_socket_path(socket: &Path) -> bool {
+    let resolved = std::fs::canonicalize(socket).unwrap_or_else(|_| socket.to_path_buf());
+    let Some(name) = resolved.file_name().and_then(OsStr::to_str) else {
+        return false;
+    };
+    if name == "apps.sock" {
+        return true;
+    }
+    let parent_is_bound = resolved
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(OsStr::to_str)
+        .is_some_and(|dir| dir.starts_with("lastdb-app-") || dir.starts_with("lastdb-launched-"));
+    parent_is_bound && !name.is_empty() && name.as_bytes().iter().all(u8::is_ascii_digit)
 }
 
 fn variable(name: &str) -> Option<String> {

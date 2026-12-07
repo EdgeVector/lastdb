@@ -357,6 +357,8 @@
   "layout": {
     "apps_root_entries": {
       "app_registry_cache_dir": "lastdb-app-registry",
+      "app_registry_revocations_suffix": ".revocations.json",
+      "app_registry_rotations_suffix": ".rotations.json",
       "dependency_install_lock_file": "dependency-install.lock",
       "dependency_transaction_file": "dependency-transaction.json",
       "managed_data_dir": "data",
@@ -364,6 +366,7 @@
       "managed_last_checked_file": "last-checked",
       "managed_receipt_file": "lastdb-app-install.json",
       "managed_rejected_source_file": "rejected-source",
+      "managed_step_log_file": "last-steps.log",
       "managed_versions_dir": "versions",
       "private_lists_file": "private-lists.json",
       "private_lists_lock_file": "private-lists.lock",
@@ -405,8 +408,10 @@
       "mailbox_disabled": "mailbox-disabled",
       "mailbox_grant_suffix": ".grant",
       "mailbox_invites_dir": "mailbox-invites",
+      "mailbox_join_suffix": ".join",
       "mailbox_joins_dir": "mailbox-joins",
       "mailbox_requests_dir": "mailbox-requests",
+      "mailbox_upload_suffix": ".upload",
       "metadata_never_index": ".metadata_never_index",
       "native_backup_device_id": ".native_backup_device_id",
       "native_backup_lock": ".native_backup_enrollment.lock",

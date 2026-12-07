@@ -1,6 +1,6 @@
-//! The node's own facts, through the `lastdb` command. An app that needs the node's status or its
-//! request counts runs the command and reads its JSON. It does not call a route of the owner
-//! socket, and it does not find that socket: the command resolves the node home itself.
+//! The node's own facts, through the `lastdb` command. An owner-context caller outside the
+//! macOS Seatbelt app sandbox that needs the node's status or its request counts runs the command
+//! and reads its JSON. Inside the app sandbox, `<home>` and its owner socket are denied.
 
 use std::env;
 use std::io::Read;
@@ -14,6 +14,7 @@ use crate::error::{Error, Result};
 
 /// `lastdb status --json`: the daemon, its build, the cloud sync state, the databases, the
 /// upgrade state. The keys are those of the command; `running` says whether a node answered.
+/// Requires owner context outside the macOS Seatbelt app sandbox (`<home>` is denied to sandboxed apps).
 ///
 /// # Errors
 /// [`Error::Transport`] when the command cannot start, does not end in `timeout`, or prints no JSON.
@@ -23,6 +24,7 @@ pub fn node_status(timeout: Duration) -> Result<Value> {
 
 /// `lastdb ops --json`: the requests the node completed since it started, by caller and by
 /// schema (`calls`, `schemas`, `write_phases`).
+/// Requires owner context outside the macOS Seatbelt app sandbox (`<home>` is denied to sandboxed apps).
 ///
 /// # Errors
 /// As [`node_status`]; the command also fails when no node is running.

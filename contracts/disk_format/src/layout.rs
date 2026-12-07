@@ -133,6 +133,10 @@ pub const MAILBOX_JOINS_DIR: &str = "mailbox-joins";
 pub const MAILBOX_DISABLED_FILE: &str = "mailbox-disabled";
 /// Suffix for recorded grant sidecars inside [`MAILBOX_INVITES_DIR`] (`<address>.grant`).
 pub const MAILBOX_GRANT_SUFFIX: &str = ".grant";
+/// Suffix for recorded owner join sidecars inside [`MAILBOX_INVITES_DIR`] (`<address>.join`).
+pub const MAILBOX_JOIN_SUFFIX: &str = ".join";
+/// Suffix for cached presigned upload URL sidecars inside [`MAILBOX_INVITES_DIR`] and [`MAILBOX_REQUESTS_DIR`] (`<address>.upload`).
+pub const MAILBOX_UPLOAD_SUFFIX: &str = ".upload";
 
 // --- Managed apps root & registry cache entries (`<apps_root>/...`, `<state>/...`) ---
 
@@ -155,12 +159,18 @@ pub const MANAGED_INSTALL_LOCK_FILE: &str = "install.lock";
 pub const MANAGED_REJECTED_SOURCE_FILE: &str = "rejected-source";
 /// Per-app last registry update check stamp (`<apps_root>/<app_id>/last-checked`).
 pub const MANAGED_LAST_CHECKED_FILE: &str = "last-checked";
+/// Per-app background poll and quiet step output log (`<apps_root>/<app_id>/last-steps.log`).
+pub const MANAGED_STEP_LOG_FILE: &str = "last-steps.log";
 /// Per-app retained versions directory (`<apps_root>/<app_id>/versions`).
 pub const MANAGED_VERSIONS_DIR: &str = "versions";
 /// Per-app private data directory (`<apps_root>/<app_id>/data`).
 pub const MANAGED_DATA_DIR: &str = "data";
 /// Signed registry list cache & poll-state directory (`$XDG_STATE_HOME/lastdb-app-registry`).
 pub const APP_REGISTRY_CACHE_DIR: &str = "lastdb-app-registry";
+/// Suffix for monotonically retained signed app revocations (`<api>.revocations.json`).
+pub const APP_REGISTRY_REVOCATIONS_SUFFIX: &str = ".revocations.json";
+/// Suffix for monotonically retained signed app key rotations (`<api>.rotations.json`).
+pub const APP_REGISTRY_ROTATIONS_SUFFIX: &str = ".rotations.json";
 
 // --- Per-database `data/` entries (`<home>/databases/<id>/data/...`) ---
 

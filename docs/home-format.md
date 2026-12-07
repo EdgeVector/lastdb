@@ -105,8 +105,8 @@ no cloud account still starts. Mailbox polling then stays idle.
                              `install-id`, `rejected`, `setup-pending`, `list-cache/`, `job-definition.before-adopt`. Not in a snapshot
   ops-history/
     ops-<unix_secs>.jsonl    local request history lines written once a minute. Not in a snapshot.
-  mailbox-invites/           mode-0600 invite tokens an owner is still watching, one file named by the request address, plus `<address>.grant` after the grant is signed. The token is a bearer secret until redemption. Removed when the invite ends, the request cannot be opened, or the join upload succeeds. Not in a snapshot.
-  mailbox-requests/          mode-0600 sealed invite request, written before the voucher is spent and reused on a retry of the same token. Not in a snapshot.
+  mailbox-invites/           mode-0600 invite tokens an owner is still watching, one file named by the request address, plus `<address>.grant` after the grant is signed, `<address>.join` for the sealed owner join response, and `<address>.upload` while an unexpired 5-minute presigned upload URL is cached across retries. The token is a bearer secret until redemption. Removed when the invite ends, the request cannot be opened, or the join upload succeeds. Not in a snapshot.
+  mailbox-requests/          mode-0600 sealed invite request (`<address>`), written before the voucher is spent and reused on a retry of the same token, plus `<address>.upload` while an unexpired presigned upload URL is cached for the request upload. Not in a snapshot.
   mailbox-joins/             mode-0600 sealed invite response after the joiner accepts it. Not in a snapshot.
   mailbox-disabled           optional mode-0600 marker. A regular file turns mailbox off for this home. Absence leaves mailbox on. `LASTDB_MAILBOX` overrides it: `0`, `false`, `off`, and `no` force off; `1`, `true`, `on`, and `yes` force on; any other non-empty value forces off. A symlink is not the marker. Not in a snapshot.
   databases/
@@ -168,8 +168,12 @@ no cloud account still starts. Mailbox polling then stays idle.
 Managed registry apps live outside `<home>/` under `<apps_root>/` (`$LASTDB_APPS_ROOT` or
 `~/.local/share/lastdb-apps`, holding `private-lists.json`, `private-lists.lock`,
 `dependency-transaction.json`, `dependency-install.lock`, and per-app
-`<app_id>/{current,previous,install.lock,rejected-source,last-checked,data/,versions/<sha>-<ts>/{lastdb-app-install.json,.lastdb-tarball-manifest.json,source/}}`),
-and signed registry list caches live under `$XDG_STATE_HOME/lastdb-app-registry/`.
+`<app_id>/{current,previous,install.lock,rejected-source,last-checked,last-steps.log,data/,versions/<sha>-<ts>/{lastdb-app-install.json,.lastdb-tarball-manifest.json,source/}}`),
+and signed registry list caches live under `$XDG_STATE_HOME/lastdb-app-registry/` (alongside
+monotonically retained verified `{api}.revocations.json` and `{api}.rotations.json` sidecars
+under `<channel>/api/` or `sources/<source_hash>/<channel>/api/`). `last-steps.log` captures
+lifecycle step output from background registry polling and quiet status/revocation checks (reset
+when exceeding 1 MiB).
 `.lastdb-tarball-manifest.json` (`disk_format::dto_home::TarballManifestFile`) records `sha`,
 `tarball_sha256` (the archive digest for a registry source-tarball install, or the serialized
 tree digest for `lastdb app install --from-checkout`), and the unpacked `entries`, alongside a

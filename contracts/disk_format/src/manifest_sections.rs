@@ -31,9 +31,12 @@ pub(super) fn layout_section() -> Value {
             "managed_install_lock_file": layout::MANAGED_INSTALL_LOCK_FILE,
             "managed_rejected_source_file": layout::MANAGED_REJECTED_SOURCE_FILE,
             "managed_last_checked_file": layout::MANAGED_LAST_CHECKED_FILE,
+            "managed_step_log_file": layout::MANAGED_STEP_LOG_FILE,
             "managed_versions_dir": layout::MANAGED_VERSIONS_DIR,
             "managed_data_dir": layout::MANAGED_DATA_DIR,
-            "app_registry_cache_dir": layout::APP_REGISTRY_CACHE_DIR
+            "app_registry_cache_dir": layout::APP_REGISTRY_CACHE_DIR,
+            "app_registry_revocations_suffix": layout::APP_REGISTRY_REVOCATIONS_SUFFIX,
+            "app_registry_rotations_suffix": layout::APP_REGISTRY_ROTATIONS_SUFFIX
         },
         "log_sync_files": log_sync_files_section(),
         "upgrade_files": {
@@ -106,7 +109,9 @@ fn home_entries_section() -> Value {
         "mailbox_invites_dir": layout::MAILBOX_INVITES_DIR,
         "mailbox_requests_dir": layout::MAILBOX_REQUESTS_DIR,
         "mailbox_joins_dir": layout::MAILBOX_JOINS_DIR,
-        "mailbox_grant_suffix": layout::MAILBOX_GRANT_SUFFIX
+        "mailbox_grant_suffix": layout::MAILBOX_GRANT_SUFFIX,
+        "mailbox_join_suffix": layout::MAILBOX_JOIN_SUFFIX,
+        "mailbox_upload_suffix": layout::MAILBOX_UPLOAD_SUFFIX
     })
 }
 

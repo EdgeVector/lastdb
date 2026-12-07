@@ -7,7 +7,7 @@
  * and the status of a write that waits.
  */
 
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { executeMailbox, type MailboxReply, type MailboxRequest } from './mailbox.js';
 import { basename, dirname } from 'node:path';
 
@@ -27,9 +27,9 @@ import type {
   WriteResult,
 } from './appApi.generated.js';
 import {
-  createNodeDatabase,
   databaseScope,
-  listNodeDatabases,
+  executeCreateDatabase,
+  executeListDatabases,
   type ClientContext,
   type CreateDatabaseRequest,
   type ListedDatabase,
@@ -77,11 +77,20 @@ function socketPathFromTarget(target: string): string {
   return target.startsWith('unix:') ? target.slice('unix:'.length) : target;
 }
 
+function resolveSocketTarget(socketPath: string): string {
+  try {
+    return realpathSync(socketPath);
+  } catch {
+    return socketPath;
+  }
+}
+
 /** True for the shared app socket (`apps.sock`) or a database-bound app socket (`.../lastdb-app-<id>/<N>` or `.../lastdb-launched-<id>/<N>`). */
 function isAppSocketPath(socketPath: string): boolean {
-  const name = basename(socketPath);
+  const resolved = resolveSocketTarget(socketPath);
+  const name = basename(resolved);
   if (name === 'apps.sock') return true;
-  const dir = basename(dirname(socketPath));
+  const dir = basename(dirname(resolved));
   return (dir.startsWith('lastdb-app-') || dir.startsWith('lastdb-launched-')) && /^\d+$/.test(name);
 }
 
@@ -141,7 +150,7 @@ export class LastDbClient<DatabaseId extends string | undefined = undefined> {
     return this.context.transport.target;
   }
 
-  /** `GET /api/version` — client↔node compatibility handshake. */
+  /** `GET /api/version` — client↔node compatibility handshake (served on `folddb.sock` and bound per-app capability sockets `/tmp/lastdb-app-<uuid>/<N>`, not shared `apps.sock`). */
   version(): Promise<Types.NodeVersion> {
     return executeVersion(this.context);
   }
@@ -229,17 +238,17 @@ export class LastDbClient<DatabaseId extends string | undefined = undefined> {
     return executeResolveSchema(this.context, descriptor);
   }
 
-  /** `GET /api/databases` — list personal, owned, and received shared databases. */
+  /** List personal, owned, and received shared databases (`POST /v1/x/databases` `list` on app sockets; `GET /api/databases` on owner sockets). */
   listDatabases(): Promise<ListedDatabase[]> {
-    return listNodeDatabases(this.baseTransport, this.appId);
+    return executeListDatabases(this.context);
   }
 
-  /** `POST /api/databases` — create an owned database on this node. */
+  /** Create or join an owned database on this node (`POST /v1/x/databases` `create` on app sockets; `POST /api/databases` on owner sockets). */
   createDatabase(
     request: CreateDatabaseRequest,
     options?: { idempotencyKey?: string },
   ): Promise<ListedDatabase> {
-    return createNodeDatabase(this.baseTransport, request, this.appId, options);
+    return executeCreateDatabase(this.context, request, options);
   }
 
   /**
