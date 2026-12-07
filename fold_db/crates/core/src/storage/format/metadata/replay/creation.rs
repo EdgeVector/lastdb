@@ -19,7 +19,11 @@ pub(crate) use disk_format::dto_store_replay::ReplayCreationRow as ReplayCreatio
 const SCHEMA_DECL_PAGE_ROWS: usize = 256;
 
 fn schema_decl_prefix(schema: &str) -> String {
-    format!("{CREATED_CTX}schema-decl:{}:", sha256_hex(schema))
+    format!(
+        "{}{}:",
+        disk_format::kv::REPLAY_CREATED_SCHEMA_DECL_PREFIX,
+        sha256_hex(schema)
+    )
 }
 
 fn schema_decl_key(schema: &str, stamp: &ReplayStamp) -> String {

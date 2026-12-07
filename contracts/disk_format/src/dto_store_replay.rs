@@ -25,8 +25,9 @@ pub struct ReplayStampRow {
 }
 
 /// First write of a record's current live epoch (`metadata/signed-replay-created:record:<hash>`)
-/// or first declaration stamp of a schema's current live epoch
-/// (`metadata/signed-replay-created:schema:<hash>`, with `created_by` omitted).
+/// or live-epoch declaration stamp of a schema (`metadata/signed-replay-created:schema:<hash>` and
+/// `metadata/signed-replay-created:schema-decl:<hash>:<ordering_ms_hex>:<writer_seq_hex>:<stream_sha256>`,
+/// with `created_by` omitted).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
