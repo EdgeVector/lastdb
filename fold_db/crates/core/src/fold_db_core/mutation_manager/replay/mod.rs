@@ -12,8 +12,6 @@ mod window_recover;
 mod winner;
 
 pub use records::ReplayAttachmentSlots;
-pub use snapshot_recover::SnapshotReplayData;
-pub use window_recover::{LoweredWindowData, LoweredWindowScan};
 
 use super::MutationManager;
 use crate::platform::clock;

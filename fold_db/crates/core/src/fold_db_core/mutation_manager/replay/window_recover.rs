@@ -14,32 +14,7 @@ use lastdb_model::record_space::{record_space_uuid, RECORD_PREFIX};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-/// Pre-commit read-only scan of live keys and synthetic `old_drop` stamps for lowered windows.
-#[derive(Clone, Debug, Default)]
-pub struct LoweredWindowScan {
-    pub live_keys: BTreeMap<String, KeyValue>,
-    pub live_synthetic_subslots: Vec<String>,
-    pub synthetic_tombstones: Vec<String>,
-}
-
-/// Materialized records, snapshot tombstones, and synthetic `old_drop` resets for a lowered window.
-#[derive(Clone, Debug, Default)]
-pub struct LoweredWindowData {
-    pub records: BTreeMap<String, Vec<(ReplayStamp, Mutation)>>,
-    pub snapshot_tombstones: BTreeMap<String, ReplayStamp>,
-    pub synthetic_tombstones: Vec<String>,
-    pub live_synthetic_subslots: Vec<String>,
-}
-
-impl LoweredWindowData {
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.records.is_empty()
-            && self.snapshot_tombstones.is_empty()
-            && self.synthetic_tombstones.is_empty()
-            && self.live_synthetic_subslots.is_empty()
-    }
-}
+type WindowScanTuple = (BTreeMap<String, KeyValue>, Vec<String>, Vec<String>);
 
 impl MutationManager {
     pub(super) async fn scan_schema_delete_tombstones(
@@ -82,7 +57,8 @@ impl MutationManager {
                     .ok()
                     .and_then(|k| k.strip_prefix(disk_format::kv::APPLIED_DELETE_FAMILY))
                     .and_then(|s| s.strip_prefix(':'))
-                    .and_then(|s| s.starts_with(RECORD_PREFIX).then(|| s.to_owned()))
+                    .filter(|s| s.starts_with(RECORD_PREFIX))
+                    .map(str::to_owned)
             })
             .collect();
         Ok((addresses, next))
@@ -131,18 +107,19 @@ impl MutationManager {
         Ok(tombstones)
     }
 
-    /// Read-only scan of live primary keys and synthetic `old_drop` stamps in this store
-    /// before lowering a conflict-derived `drop-winner`.
+    /// Read-only scan of `(live_keys, live_synthetic_subslots, synthetic_tombstones)` in this
+    /// store before lowering a conflict-derived `drop-winner`.
     pub async fn scan_lowered_window_state(
         &self,
         schema_name: &str,
         old_drop: &ReplayStamp,
-    ) -> Result<LoweredWindowScan, SchemaError> {
+    ) -> Result<WindowScanTuple, SchemaError> {
         let runtime = self.db_ops.native_runtime();
         let metadata = self.db_ops.metadata();
-        let mut scan = LoweredWindowScan::default();
-        self.scan_live_window_state(schema_name, old_drop, &mut scan)
+        let (mut live_keys, mut live_synthetic) = (BTreeMap::new(), Vec::new());
+        self.scan_live_window_state(schema_name, old_drop, &mut live_keys, &mut live_synthetic)
             .await?;
+        let mut synthetic_tombstones = Vec::new();
         let mut after: Option<String> = None;
         loop {
             let (addresses, next) = self
@@ -155,7 +132,7 @@ impl MutationManager {
                 )
                 .await?;
                 if del.as_ref() == Some(old_drop) {
-                    scan.synthetic_tombstones.push(address);
+                    synthetic_tombstones.push(address);
                 }
             }
             let Some(cursor) = next else {
@@ -163,14 +140,15 @@ impl MutationManager {
             };
             after = Some(cursor);
         }
-        Ok(scan)
+        Ok((live_keys, live_synthetic, synthetic_tombstones))
     }
 
     async fn scan_live_window_state(
         &self,
         schema_name: &str,
         old_drop: &ReplayStamp,
-        scan: &mut LoweredWindowScan,
+        live_keys: &mut BTreeMap<String, KeyValue>,
+        live_synthetic: &mut Vec<String>,
     ) -> Result<(), SchemaError> {
         let runtime = self.db_ops.native_runtime();
         let Some(schema) = transaction::scope(
@@ -210,9 +188,9 @@ impl MutationManager {
                 })
                 .await?;
                 if has_synth {
-                    scan.live_synthetic_subslots.push(address.clone());
+                    live_synthetic.push(address.clone());
                 }
-                scan.live_keys.insert(sha256_hex(&address), key);
+                live_keys.insert(sha256_hex(&address), key);
             }
             if !has_more {
                 break;
@@ -227,22 +205,33 @@ impl MutationManager {
     pub async fn apply_lowered_window_recovery(
         &self,
         schema_name: &str,
-        new_drop: &ReplayStamp,
-        old_drop: &ReplayStamp,
-        data: &LoweredWindowData,
+        (new_drop, old_drop): (&ReplayStamp, &ReplayStamp),
+        records: &BTreeMap<String, Vec<(ReplayStamp, Mutation)>>,
+        snapshot_tombstones: &BTreeMap<String, ReplayStamp>,
+        (synthetic_tombstones, live_synthetic_subslots): (&[String], &[String]),
     ) -> Result<(), SchemaError> {
-        if data.is_empty() {
+        if records.is_empty()
+            && snapshot_tombstones.is_empty()
+            && synthetic_tombstones.is_empty()
+            && live_synthetic_subslots.is_empty()
+        {
             return Ok(());
         }
-        self.apply_window_tombstone_resets(old_drop, data).await?;
-        if data.records.is_empty() {
+        self.apply_window_tombstone_resets(
+            old_drop,
+            snapshot_tombstones,
+            synthetic_tombstones,
+            live_synthetic_subslots,
+        )
+        .await?;
+        if records.is_empty() {
             return Ok(());
         }
         let Some(target) = self.resolve_replay_schema(schema_name).await? else {
             return Ok(());
         };
         let metadata = self.db_ops.metadata();
-        for entries in data.records.values() {
+        for entries in records.values() {
             if entries.is_empty() {
                 continue;
             }
@@ -279,10 +268,12 @@ impl MutationManager {
     async fn apply_window_tombstone_resets(
         &self,
         old_drop: &ReplayStamp,
-        data: &LoweredWindowData,
+        snapshot_tombstones: &BTreeMap<String, ReplayStamp>,
+        synthetic_tombstones: &[String],
+        live_synthetic_subslots: &[String],
     ) -> Result<(), SchemaError> {
         let metadata = self.db_ops.metadata();
-        for address in &data.synthetic_tombstones {
+        for address in synthetic_tombstones {
             let non_live = self
                 .replay_preimage(address)
                 .await?
@@ -299,7 +290,7 @@ impl MutationManager {
                     .await?;
             }
         }
-        for address in &data.live_synthetic_subslots {
+        for address in live_synthetic_subslots {
             if metadata
                 .replay_winner(ReplayTarget::Record(address))
                 .await?
@@ -310,7 +301,7 @@ impl MutationManager {
                     .await?;
             }
         }
-        for (address, d_stamp) in &data.snapshot_tombstones {
+        for (address, d_stamp) in snapshot_tombstones {
             if self
                 .replay_preimage(address)
                 .await?

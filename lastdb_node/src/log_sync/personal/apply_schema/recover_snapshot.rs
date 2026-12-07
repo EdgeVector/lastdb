@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use fold_db::fold_db_core::factory::{create_fold_db_with_options, FoldDbOptions};
-use fold_db::fold_db_core::mutation_manager::{ReplayStamp, SnapshotReplayData};
+use fold_db::fold_db_core::mutation_manager::ReplayStamp;
 use fold_db::schema::types::{KeyValue, Schema};
 use fold_db::storage::config::DatabaseConfig;
 use zeroize::Zeroizing;
@@ -14,9 +14,12 @@ use super::super::snapshot_entry::SnapshotStream;
 use super::super::snapshot_manifest as manifest;
 use super::super::snapshot_restore::install_database_snapshot;
 use super::super::Ctx;
+use super::recover::RecoveredRecords;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 
 const TEMP_SNAP_PREFIX: &str = "recover-snap-";
+
+pub(super) type SnapshotReplayData = (RecoveredRecords, BTreeMap<String, ReplayStamp>);
 
 pub(super) struct SnapshotQuery<'a> {
     pub(super) bounds: (&'a ReplayStamp, Option<&'a ReplayStamp>),
@@ -39,7 +42,7 @@ pub(super) async fn collect_from_snapshot(
         .iter()
         .any(|s| s.is(snap_stream.node_hex, snap_stream.device_hex) && s.head_seq > 0);
     if !has_snapshot {
-        return Ok(SnapshotReplayData::default());
+        return Ok((BTreeMap::new(), BTreeMap::new()));
     }
     let incoming_dir = ctx
         .host
@@ -70,7 +73,7 @@ async fn read_temp_snapshot(
         .await?
         .is_none()
     {
-        return Ok(SnapshotReplayData::default());
+        return Ok((BTreeMap::new(), BTreeMap::new()));
     }
     let database = ctx
         .host

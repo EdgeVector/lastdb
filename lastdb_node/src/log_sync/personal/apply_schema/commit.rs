@@ -2,14 +2,13 @@
 
 use std::collections::BTreeSet;
 
-use fold_db::fold_db_core::mutation_manager::{
-    LoweredWindowData, ReplayStamp, SchemaReplayFieldWinners,
-};
+use fold_db::fold_db_core::mutation_manager::{ReplayStamp, SchemaReplayFieldWinners};
 use fold_db::schema::types::{Schema, SchemaError};
 
 use super::super::Ctx;
 use super::drop_ops::reconcile_fenced_fields;
 use super::plan::{classify_in_scope, SchemaPlan};
+use super::recover::LoweredWindowData;
 use super::PreparedReconcile;
 
 type WindowMatch<'a> = Option<(&'a ReplayStamp, &'a ReplayStamp, &'a LoweredWindowData)>;
@@ -180,11 +179,30 @@ async fn commit_reconcile_load(
         .finish_deferred_replay_recovery(name, item.floor, &rec.deferred, &rec.recovered)
         .await?;
     if let Some((new_drop, old_drop, win_rec)) = item.window_rec {
-        manager
-            .apply_lowered_window_recovery(name, new_drop, old_drop, win_rec)
-            .await?;
+        apply_window(manager, name, new_drop, old_drop, win_rec).await?;
     }
     Ok(())
+}
+
+async fn apply_window(
+    manager: &fold_db::fold_db_core::mutation_manager::MutationManager,
+    name: &str,
+    new_drop: &ReplayStamp,
+    old_drop: &ReplayStamp,
+    win_rec: &LoweredWindowData,
+) -> Result<(), SchemaError> {
+    manager
+        .apply_lowered_window_recovery(
+            name,
+            (new_drop, old_drop),
+            &win_rec.records,
+            &win_rec.snapshot_tombstones,
+            (
+                &win_rec.synthetic_tombstones,
+                &win_rec.live_synthetic_subslots,
+            ),
+        )
+        .await
 }
 
 fn match_window_plan<'a>(
@@ -242,9 +260,7 @@ async fn commit_load(
     }
     manager.lower_replay_drop_schema(name, load.epoch).await?;
     if let Some((new_drop, old_drop, win_rec)) = load.window_rec {
-        manager
-            .apply_lowered_window_recovery(name, new_drop, old_drop, win_rec)
-            .await?;
+        apply_window(manager, name, new_drop, old_drop, win_rec).await?;
     }
     Ok(())
 }

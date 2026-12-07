@@ -14,13 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 type SnapshotEntries = BTreeMap<String, Vec<(ReplayStamp, Mutation)>>;
-
-/// Compatible post-floor records and unlisted delete tombstones extracted from a snapshot store.
-#[derive(Clone, Debug, Default)]
-pub struct SnapshotReplayData {
-    pub entries: SnapshotEntries,
-    pub tombstones: BTreeMap<String, ReplayStamp>,
-}
+type SnapshotTombstones = BTreeMap<String, ReplayStamp>;
 
 struct SnapshotRecordMeta {
     winner: Option<ReplayStamp>,
@@ -48,7 +42,7 @@ impl MutationManager {
         filter_digests: Option<&BTreeSet<String>>,
         known_keys: &BTreeMap<String, KeyValue>,
         target_manager: &Self,
-    ) -> Result<SnapshotReplayData, SchemaError> {
+    ) -> Result<(SnapshotEntries, SnapshotTombstones), SchemaError> {
         let runtime = self.db_ops.native_runtime();
         let snap_drop = transaction::scope(
             Arc::clone(&runtime),
@@ -61,17 +55,17 @@ impl MutationManager {
             target,
             target_manager,
         };
-        let mut out = SnapshotReplayData::default();
+        let mut entries = SnapshotEntries::new();
         let mut handled_known = BTreeSet::new();
         self.extract_known_snapshot_rows(
             &ctx,
             filter_digests,
             known_keys,
-            &mut out.entries,
+            &mut entries,
             &mut handled_known,
         )
         .await?;
-        out.tombstones = self
+        let tombstones = self
             .collect_unlisted_snapshot_tombstones(
                 schema_name,
                 ctx.bounds,
@@ -86,7 +80,7 @@ impl MutationManager {
         )
         .await?
         else {
-            return Ok(out);
+            return Ok((entries, tombstones));
         };
         let records = self.db_ops.records();
         let cmp = records.key_comparison_context(&snap_schema)?;
@@ -114,7 +108,7 @@ impl MutationManager {
                 if filter_digests.is_some_and(|set| !set.contains(&digest)) {
                     continue;
                 }
-                let entries = self
+                let row_entries = self
                     .extract_one_snapshot_live(
                         &ctx,
                         &address,
@@ -122,8 +116,8 @@ impl MutationManager {
                         !handled_known.contains(&digest),
                     )
                     .await?;
-                if !entries.is_empty() {
-                    out.entries.entry(digest).or_default().extend(entries);
+                if !row_entries.is_empty() {
+                    entries.entry(digest).or_default().extend(row_entries);
                 }
             }
             if !has_more {
@@ -131,7 +125,7 @@ impl MutationManager {
             }
             cursor = next;
         }
-        Ok(out)
+        Ok((entries, tombstones))
     }
 
     async fn extract_known_snapshot_rows(
@@ -152,44 +146,64 @@ impl MutationManager {
                 continue;
             };
             handled_known.insert(digest.clone());
+            let rec_target = ReplayTarget::Record(&address);
             let (delete, saved_opt) = transaction::scope(Arc::clone(&runtime), async {
-                let del = metadata
-                    .replay_slot_winner(ReplayTarget::Record(&address), DELETE_SLOT)
-                    .await?;
+                let del = metadata.replay_slot_winner(rec_target, DELETE_SLOT).await?;
                 let Some(saved) = metadata.saved_replay_fields(&address).await? else {
                     return Ok::<_, SchemaError>((del, None));
                 };
-                let winner = metadata
-                    .replay_winner(ReplayTarget::Record(&address))
-                    .await?;
+                let winner = metadata.replay_winner(rec_target).await?;
+                let inline = metadata.replay_slot_winner(rec_target, INLINE_SLOT).await?;
                 let creation = metadata.replay_creation(&address).await?;
-                Ok((del, winner.map(|w| (saved, w, creation))))
+                Ok((del, winner.map(|w| (saved, w, inline, creation))))
             })
             .await?;
-            if let Some(d_stamp) =
-                delete.filter(|d| in_bounds(d, ctx.bounds) && ctx.snap_drop != Some(d))
+            let mut by_stamp = BTreeMap::new();
+            if let Some(d_stamp) = delete
+                .as_ref()
+                .filter(|d| in_bounds(d, ctx.bounds) && ctx.snap_drop != Some(*d))
             {
                 let del = saved_fields::as_mutation(&ctx.target.name, key.clone(), None);
-                out.entry(digest.clone()).or_default().push((d_stamp, del));
+                by_stamp.insert(d_stamp.clone(), del);
             }
-            if let Some((saved, w_stamp, creation)) = saved_opt {
+            if let Some((saved, w_stamp, inline_stamp, creation)) = saved_opt {
                 if Metadata::record_fields_compatible(ctx.target, &saved.fields) {
                     let mut tmpl =
                         saved_fields::mutation_from_saved(&ctx.target.name, key.clone(), &saved);
                     tmpl.copied_authorship = None;
+                    let saved_inline = tmpl.inline_write.take();
                     if in_bounds(&w_stamp, ctx.bounds) {
-                        out.entry(digest.clone())
-                            .or_default()
-                            .push((w_stamp, tmpl.clone()));
+                        by_stamp.insert(w_stamp.clone(), tmpl.clone());
+                    }
+                    let i_stamp = inline_stamp.clone().unwrap_or_else(|| w_stamp.clone());
+                    if in_bounds(&i_stamp, ctx.bounds) {
+                        let iw = if saved_inline.is_some() {
+                            saved_inline
+                        } else if inline_stamp
+                            .as_ref()
+                            .is_some_and(|is| delete.as_ref() != Some(is))
+                        {
+                            Some(InlineWrite::Clear)
+                        } else {
+                            None
+                        };
+                        if let Some(write) = iw {
+                            by_stamp
+                                .entry(i_stamp)
+                                .or_insert_with(|| tmpl.clone())
+                                .inline_write = Some(write);
+                        }
                     }
                     if let Some(c) = creation.filter(|c| in_bounds(&c.stamp, ctx.bounds)) {
-                        tmpl.inline_write = None;
+                        let entry = by_stamp.entry(c.stamp).or_insert_with(|| tmpl.clone());
                         if c.created_by.is_some() {
-                            tmpl.writer = c.created_by;
+                            entry.writer = c.created_by;
                         }
-                        out.entry(digest.clone()).or_default().push((c.stamp, tmpl));
                     }
                 }
+            }
+            if !by_stamp.is_empty() {
+                out.entry(digest.clone()).or_default().extend(by_stamp);
             }
         }
         Ok(())

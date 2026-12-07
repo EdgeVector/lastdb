@@ -110,7 +110,8 @@ pub(super) fn combine_with_snapshot(
     let max_del = by_stamp
         .iter()
         .rev()
-        .find_map(|(s, m)| is_delete(m).then(|| s.clone()));
+        .find(|(_, m)| is_delete(m))
+        .map(|(s, _)| s.clone());
     let mut out = Vec::new();
     if let Some(ref del_stamp) = max_del {
         if let Some(del_mut) = by_stamp.remove(del_stamp) {

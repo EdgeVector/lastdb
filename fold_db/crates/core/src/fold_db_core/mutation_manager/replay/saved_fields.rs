@@ -314,7 +314,8 @@ pub(super) async fn reconcile_saved_replay_floor(
     );
     let has_recovered: std::collections::BTreeSet<String> = recovered
         .iter()
-        .filter_map(|(d, list)| (!list.is_empty()).then(|| d.clone()))
+        .filter(|(_, list)| !list.is_empty())
+        .map(|(d, _)| d.clone())
         .collect();
     let mut deferred = Vec::new();
     while !walk.done() {

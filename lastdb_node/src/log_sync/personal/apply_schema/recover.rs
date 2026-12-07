@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use fold_db::fold_db_core::mutation_manager::{LoweredWindowData, ReplayStamp, SnapshotReplayData};
+use fold_db::fold_db_core::mutation_manager::ReplayStamp;
 use fold_db::schema::types::{KeyValue, Mutation, Schema};
 use mutation_log::{EntryHeader, SealOpener, SignedEntry, StreamKind};
 
@@ -20,6 +20,13 @@ use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 const SPOOL_PAGE: u32 = relay_protocol::MAX_BATCH_U32;
 
 pub(super) type RecoveredRecords = BTreeMap<String, Vec<(ReplayStamp, Mutation)>>;
+
+pub(super) struct LoweredWindowData {
+    pub(super) records: RecoveredRecords,
+    pub(super) snapshot_tombstones: BTreeMap<String, ReplayStamp>,
+    pub(super) synthetic_tombstones: Vec<String>,
+    pub(super) live_synthetic_subslots: Vec<String>,
+}
 
 pub(super) struct ReconcileOutcome {
     pub(super) deferred: Vec<String>,
@@ -109,7 +116,7 @@ pub(super) async fn collect_window_recovery(
     new_drop: &ReplayStamp,
     old_drop: &ReplayStamp,
 ) -> Result<LoweredWindowData, String> {
-    let scan = ctx
+    let (live_keys, live_synthetic_subslots, synthetic_tombstones) = ctx
         .store
         .mutation_manager()
         .scan_lowered_window_state(&target.name, old_drop)
@@ -123,12 +130,12 @@ pub(super) async fn collect_window_recovery(
         digests: None,
     };
     let (records, snapshot_tombstones) =
-        collect_materialized(ctx, client, &scope, &scan.live_keys).await?;
+        collect_materialized(ctx, client, &scope, &live_keys).await?;
     Ok(LoweredWindowData {
         records,
         snapshot_tombstones,
-        synthetic_tombstones: scan.synthetic_tombstones,
-        live_synthetic_subslots: scan.live_synthetic_subslots,
+        synthetic_tombstones,
+        live_synthetic_subslots,
     })
 }
 
@@ -154,7 +161,7 @@ async fn collect_materialized(
         filter_digests: scope.digests,
         known_keys: &all_known_keys,
     };
-    let mut snap_data: SnapshotReplayData =
+    let (mut snap_entries, snap_tombstones) =
         collect_from_snapshot(ctx, client, &listed.streams, &snap_query).await?;
     let mut grouped: BTreeMap<String, Vec<(ReplayStamp, Candidate)>> = BTreeMap::new();
     for (stamp, cand) in candidates {
@@ -163,7 +170,7 @@ async fn collect_materialized(
             .or_default()
             .push((stamp, cand));
     }
-    let mut all_digests: BTreeSet<String> = snap_data.entries.keys().cloned().collect();
+    let mut all_digests: BTreeSet<String> = snap_entries.keys().cloned().collect();
     all_digests.extend(grouped.keys().cloned());
     let mut out = BTreeMap::new();
     for digest in all_digests {
@@ -172,13 +179,13 @@ async fn collect_materialized(
         } else {
             Vec::new()
         };
-        let from_snap = snap_data.entries.remove(&digest).unwrap_or_default();
+        let from_snap = snap_entries.remove(&digest).unwrap_or_default();
         let combined = combine_with_snapshot(from_snap, stream_entries);
         if !combined.is_empty() {
             out.insert(digest, combined);
         }
     }
-    Ok((out, snap_data.tombstones))
+    Ok((out, snap_tombstones))
 }
 
 async fn collect_from_relay(
