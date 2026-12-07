@@ -7,7 +7,7 @@ interface version numbers (`API_VERSION`, `MIN_SUPPORTED_API_VERSION`, `APP_API_
 
 This script derives three committed files from the source:
 
-  contracts/snapshots/lastdb-api-surface.json  routes, capabilities, versions
+  contracts/snapshots/lastdb-api-surface.json  routes, capabilities, versions, app behaviors
   lastdb_app_sdk/src/apiVersion.generated.ts   the SDK's copy of the versions
   lastdb_app_client/src/api_version.rs         the Rust client's copy of the versions
 
@@ -22,6 +22,12 @@ change:
     one is refused, because an installed app that names it can no longer run.
     `EXTENSIONS_JSON` must name exactly those extensions; edit that constant
     when this check says it does not;
+  * `app_behaviors` is the list `APP_BEHAVIORS` of
+    `contracts/lastdb_api/src/behaviors.rs`: what an installed app may rely
+    on. Adding a behavior changes no version. Removing one is refused unless
+    MIN_SUPPORTED_APP_API_VERSION rises, because an app of a served version
+    was promised it. `scripts/operations/app_contract_conformance.py` proves
+    each one on a real node;
   * a removed capability, or a removed route that the base SDK used, also
     requires MIN_SUPPORTED_API_VERSION to rise above the previous minimum.
     The floor is the first version whose installed apps do not call the
@@ -49,6 +55,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 VERSION = "contracts/lastdb_api/src/version.rs"
 LIMITS = "contracts/lastdb_api/src/limits.rs"
+BEHAVIORS = "contracts/lastdb_api/src/behaviors.rs"
 # The socket server: the router, request executors, and contract route constants.
 # Other trees hold client paths for the cloud service, which are not this node's surface.
 SERVER_DIRS = ("lastdb_node/src/lastdb_uds", "lastdb_node/src/exec")
@@ -89,6 +96,23 @@ def extensions_json():
     if not isinstance(names, list) or any(not isinstance(name, str) for name in names):
         raise SystemExit(f"api-surface: EXTENSIONS_JSON in {VERSION} is not a JSON array of names")
     return names
+
+
+BEHAVIOR_ENTRY = re.compile(
+    r'AppBehavior \{\s*id: "([a-z0-9-]+)",\s*since: ([0-9]+),\s*promise: "([^"\\]+)",\s*\}')
+
+
+def app_behaviors():
+    """`APP_BEHAVIORS`, in source order: what an installed app may rely on."""
+    text = (ROOT / BEHAVIORS).read_text()
+    found = [{"id": name, "since": int(since), "promise": promise}
+             for name, since, promise in BEHAVIOR_ENTRY.findall(text)]
+    ids = [row["id"] for row in found]
+    # Every `AppBehavior {` after the struct definition is one entry of the list.
+    if not found or len(found) != text.count("AppBehavior {") - 1 or len(set(ids)) != len(ids):
+        raise SystemExit(f"api-surface: {BEHAVIORS} holds an entry this script cannot read, or an id twice; "
+                         "keep each entry as `id`, `since`, `promise`, one field per line")
+    return found
 
 
 def norm(route):
@@ -145,6 +169,7 @@ def current_surface():
         "routes": routes,
         "extensions": extensions,
         "app_routes": app_routes,
+        "app_behaviors": app_behaviors(),
     }
 
 
@@ -220,6 +245,17 @@ def compare(base, now):
             "an app API extension was removed; an installed app that names it can no longer run. "
             "Keep serving it, or raise MIN_SUPPORTED_APP_API_VERSION: " + ", ".join(removed)
         )
+    dropped = sorted({row["id"] for row in base.get("app_behaviors", [])}
+                     - {row["id"] for row in now["app_behaviors"]})
+    if dropped and app_low <= base_app_low:
+        errors.append(
+            "a behavior of the app contract was removed; an installed app of a served version was "
+            f"promised it. Keep it in {BEHAVIORS}, or raise MIN_SUPPORTED_APP_API_VERSION: "
+            + ", ".join(dropped)
+        )
+    ahead = sorted(row["id"] for row in now["app_behaviors"] if row["since"] > app_api)
+    if ahead:
+        errors.append(f"a behavior names a `since` above APP_API_VERSION {app_api}: " + ", ".join(ahead))
     lost = set(base["routes"]) - set(now["routes"])
     gone = {r for r in base["app_routes"] if r in lost or scoped(r) in lost}
     broken = sorted(gone

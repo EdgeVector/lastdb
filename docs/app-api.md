@@ -428,6 +428,35 @@ so a lost grant can be restored. The registry poll does not. The poll is
 is already at the listed release is left as it is. The launcher does not
 register. The app socket serves the app under the grant the node holds.
 
+## What an app may rely on
+
+The app contract has two parts: the shape of the calls on this page, and the
+behaviors below. LastDB proves each behavior on every build and on every
+released bundle, with a sample app of its own repository
+(`scripts/operations/app_contract_conformance.py`). LastDB does not install or
+run your app to learn whether a change is safe.
+
+| Behavior | What the node promises |
+|---|---|
+| `write-read` | A write that is acknowledged is returned by a read of its primary key. |
+| `range` | A read under one hash returns its records in range order, within the given bounds. |
+| `alternate-key` | A read through a field marked as an alternate key returns exactly the records that carry that value. |
+| `batch` | One request with several reads or writes answers each one; a batch of writes is all or nothing. |
+| `keys-listing` | The paged listing of a schema's primary keys returns every key once. |
+| `grant` | An app reads and writes only the schemas of its grant; anything else is refused with the stated error. |
+| `declare` | Declaring a compatible schema again keeps existing records readable. |
+| `errors` | Each refusal has the documented status and error shape. |
+| `restart` | All of the above hold after a clean stop and start and after a crash. |
+
+The list is `APP_BEHAVIORS` in `contracts/lastdb_api/src/behaviors.rs`. Within
+one app API version it only grows. Rely on a behavior of the list, not on
+something the node happens to do today.
+
+Your side: in your own repository, install a released LastDB and run the real
+commands of your app on it when your app changes. If your app breaks on a
+LastDB build that kept the contract, report the behavior you relied on. LastDB
+adds it to the list and proves it from then on.
+
 ## Listing version
 
 A registry listing is filed under the app API version. The app API is version 1. The removal of the named alternate keys changed the socket API version (51, which is also its minimum), not the app API version: a listing filed under app API version 1 stays readable, and an app that names a key is refused when it is installed, with the message that says to mark a field. The removal of the sharing spec (API version 52, also its minimum) changed the socket API version in the same way and not the app API version.

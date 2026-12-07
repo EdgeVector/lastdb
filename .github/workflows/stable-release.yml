@@ -20,6 +20,9 @@ on:
       - 'contracts/snapshots/lastdb-app-api.openapi.json'
       - 'scripts/harness.py'
       - 'scripts/release/nightly_*.py'
+      # The smoke test runs the app contract conformance check on the shipped bundle.
+      - 'scripts/operations/app_contract_*.py'
+      - 'contracts/lastdb_api/src/behaviors.rs'
       - 'scripts/release/entitlements.plist'
       - 'scripts/release/macos_sign.py'
       - 'lastdb_node/src/bin/lastdb/app_cmds/interface_publish.rs'
@@ -252,7 +255,7 @@ jobs:
           pattern: stable-bundles-${{ github.run_id }}-*
           merge-multiple: true
           path: ${{ runner.temp }}/stable-bundles
-      - name: Smoke test the signed, notarized Mac bundle, its durable operations and recovery
+      - name: Smoke test the signed, notarized Mac bundle, its durable operations, recovery and the app contract
         run: >-
           python3 scripts/release/stable_plan.py smoke --plan "$RUNNER_TEMP/stable-plan.json"
           --bundles "$RUNNER_TEMP/stable-bundles" --output "$RUNNER_TEMP/stable-smoke"
@@ -270,6 +273,7 @@ jobs:
         if: always()
         run: |
           echo 'The stable smoke test uses only a fresh generated CI home. The primary stays unchanged.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'It runs the app contract conformance check on the shipped bundle: every promised behavior, with the sample app of this repository.' >> "$GITHUB_STEP_SUMMARY"
           if [ '${{ github.event_name }}' = pull_request ]; then
             echo 'PR preview: the same smoke test on the ad-hoc signed bundle; not eligible for publication.' >> "$GITHUB_STEP_SUMMARY"
           else

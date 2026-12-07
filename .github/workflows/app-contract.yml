@@ -1,0 +1,61 @@
+name: App contract conformance
+
+# LastDB keeps a contract; apps prove themselves against it (Tom, 2026-12-07). The app
+# contract is the shape of the app API (the OpenAPI snapshot, gated by the `contracts`
+# job) and the behaviors of `APP_BEHAVIORS` in contracts/lastdb_api/src/behaviors.rs.
+# This check proves every behavior on a real node of the build under test, with a
+# sample app that scripts/operations/app_contract_cases.py defines. It fails when a
+# behavior has no case and when a case has no behavior.
+# Required on every PR and main push through ci-required, with no path filter: a change
+# anywhere can break what an app relies on. The nightly and the stable release run the
+# same script on the packaged bundle.
+# LastDB CI installs no registry app and reads no app repository. When an app breaks on
+# a build that passed this check, add the missing behavior and its case. Do not run the
+# app here.
+# Synthetic data on a fresh generated home. No primary access, no cloud, no registry.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-contract-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  conformance:
+    name: Every promised behavior on one real node
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # The same build as the record home proof, so the two jobs share one cache.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: schema-node-operations-debug
+          save-if: false
+      - name: Build the product in CI
+        run: cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
+      - name: The sample app meets every behavior after a start, a clean restart and a crash
+        run: |
+          set -euo pipefail
+          python3 scripts/operations/app_contract_conformance.py \
+            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
+            --output "$RUNNER_TEMP/app-contract" 2>&1 | tee "$RUNNER_TEMP/app-contract.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: app-contract-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/app-contract
+            ${{ runner.temp }}/app-contract.log
+          retention-days: 7
+          if-no-files-found: error

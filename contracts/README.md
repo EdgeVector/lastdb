@@ -13,12 +13,32 @@ normative wire or disk specification.
 
 | Path | Contract | Generated Snapshot(s) | Compatibility Mode & Gate | Break-Glass Label |
 |---|---|---|---|---|
-| `contracts/lastdb_api/` | LastDB Unix-socket API: versions, capabilities, extensions, limits, Tier 1 App API (`/v1/*`, `/v1/x/*`), and Tier 2 Owner Socket API (`/health`, `/api/*`, `/api/databases/{database}/*`) | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json`, `lastdb-api-surface.json` | **Tier 1 (GA):** backward-compatible, additions-only (`oasdiff breaking`). **Tier 2 (skew-window):** blocking `oasdiff breaking` + `API_VERSION` / `MIN_SUPPORTED_API_VERSION`. TS (`app_api_types.py`) and Rust (`app_client_types.py`) SDK bindings are checked in CI. | `lastdb-app-api-break-approved` (Tier 1), `lastdb-owner-api-break-approved` (Tier 2) |
+| `contracts/lastdb_api/` | LastDB Unix-socket API: versions, capabilities, extensions, limits, Tier 1 App API (`/v1/*`, `/v1/x/*`), and Tier 2 Owner Socket API (`/health`, `/api/*`, `/api/databases/{database}/*`) | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json`, `lastdb-api-surface.json` | **Tier 1 (GA):** backward-compatible, additions-only (`oasdiff breaking`), plus the promised behaviors (`behaviors.rs`, proven by the app contract conformance check). **Tier 2 (skew-window):** blocking `oasdiff breaking` + `API_VERSION` / `MIN_SUPPORTED_API_VERSION`. TS (`app_api_types.py`) and Rust (`app_client_types.py`) SDK bindings are checked in CI. | `lastdb-app-api-break-approved` (Tier 1), `lastdb-owner-api-break-approved` (Tier 2) |
 | `contracts/relay_protocol/` | LastDB Cloud Relay v1 HTTP routes, headers, bodies, errors, `SnapshotManifest`, revision/feature negotiation, and trim/drop rules | `exemem-relay.openapi.json` | **Full (negotiated):** additions-only under `/relay/v1/` (`oasdiff breaking` + semantic `REVISION` bump, ignoring doc-only edits). | `relay-contract-break-approved` |
 | `contracts/mutation_log/` | Signed log entry wire format (`SignedEntry`, 9 kinds), binary signing layout, `AcceptEntry`, and grant book | Embedded into `exemem-relay.openapi.json` via feature `schema` | Governed by the same relay contract gate. | `relay-contract-break-approved` |
 | `contracts/exemem_cloud_api/` | Non-relay LastDB Cloud HTTP API: device self-registration, billing/payments, developer API keys, app registry publish/inspect/withdraw, signed static list/rank/node release documents, and contract-only encrypted mailbox upload (`mailbox.rs`; paid accounts; write-once `m/<address>`, owner-bound `d/<address>`, address-bound vouchers; public read URLs). | `exemem-cloud.openapi.json` | **Backward (deployed CLI skew):** blocking `oasdiff breaking` + tracked changelog (use expand-and-contract on LastDB Cloud before retiring fields). | `exemem-cloud-api-break-approved` |
 | `contracts/encrypted_mailbox/` | Encrypted mailbox and Deliver: fixed addresses, invite request and response addresses, secrets, Deliver links, the object envelope, seal framing, and header-bound signing checks. Pure Rust, no I/O. No contact-card note. | None for this crate. The upload, voucher, and invite-upload routes are in `exemem-cloud.openapi.json`. | Stage 1 only. | None. |
 | `contracts/disk_format/` | LastDB format-16 disk versions, all 6 `vendor/laststore` binary formats, 42 HKDF/HMAC/AAD crypto domains & hash tags, home directory layout, single canonical snapshot whitelist, physical collections, KV prefixes, key escaping, and versioned on-disk JSON DTO schemas | `disk-format.manifest.json` | **Full within Format 16 (upgrade + rollback):** blocking constant/list/schema diff (`disk_format_breaking.py`, including `format`, `required_files`/`retired_prefixes`, and rollback hazards on `deny_unknown_fields`). | `disk-format-break-approved` |
+
+## App contract: shape and behavior
+
+The app contract is the only thing LastDB and an installed app share (Tom, 2026-12-07). LastDB
+keeps it; an app proves itself against it in its own repository. LastDB CI installs and runs no
+registry app.
+
+- **Shape:** Tier 1 of `contracts/lastdb_api/`, snapshot `lastdb-app-api.openapi.json`,
+  additions-only (the `contracts` job).
+- **Behavior:** `APP_BEHAVIORS` in `contracts/lastdb_api/src/behaviors.rs`, copied into
+  `lastdb-api-surface.json` as `app_behaviors` by `scripts/lints/api_surface.py --write`. Each
+  entry is one sentence an app may rely on for the life of an app API version. A behavior is
+  added or made sharper at any time; it is removed only together with a higher
+  `MIN_SUPPORTED_APP_API_VERSION` (`api_surface.py --check --base`).
+- **Proof:** `scripts/operations/app_contract_conformance.py` runs one case per behavior on a
+  real node with a sample app of this repository: job `app_contract` of `ci-required` on every
+  PR and main push, and the packaged bundle in the nightly release and the stable smoke test.
+  A behavior without a case fails the check, and so does a case without a behavior.
+- **Escapes:** when an app breaks on a build that passed the check, add the missing behavior
+  and its case. Do not add the app to LastDB CI.
 
 ## Interface Evolution Rules
 

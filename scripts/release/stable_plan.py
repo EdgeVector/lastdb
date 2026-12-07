@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -103,6 +104,8 @@ def smoke_release(plan_path, bundles, output):
     from harness import HOME_FORMAT
     from nightly_package import digest, document, validate_bundle
     from nightly_probe import OwnedNode, operations, unpack
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "operations"))
+    import app_contract_conformance
     plan = load(plan_path)
     output.mkdir(parents=True)
     started, beginning = datetime.now(timezone.utc), time.monotonic()
@@ -118,12 +121,15 @@ def smoke_release(plan_path, bundles, output):
         # Start to one ok health check, 8 records written and read by key and by range, an
         # update, a clean stop and start, a crash stop and start, and reads after each.
         version = operations(node)
+        # Every behavior the app contract promises to an installed app, on the same shipped
+        # bytes: each case after a start, a clean restart and a crash.
+        contract = app_contract_conformance.run(node)
         node.stop()
     finally:
         node.close()
     duration = time.monotonic() - beginning
     checks = ("bundle", "signature", "health", "keyed_read", "range_read", "update",
-              "clean_restart", "crash_recovery", "clean_stop")
+              "clean_restart", "crash_recovery", "app_contract", "clean_stop")
     write_json(output / "smoke.json", {
         "schema": "lastdb.stable.smoke.v1", "source": plan["source"], "version": plan["version"],
         "target": TARGET, "bundle_sha256": digest(bundle), **signature,
@@ -132,6 +138,7 @@ def smoke_release(plan_path, bundles, output):
         "started_at": started.isoformat(), "ended_at": datetime.now(timezone.utc).isoformat(),
         "duration_seconds": round(duration, 1),
         "checks": {name: True for name in checks}, "passed": True,
+        "app_contract_behaviors": contract["behaviors"],
         "daemon_stopped": True, "home_removed": True, "run_url": plan["run_url"]})
     line = (f"Stable smoke test passed in {duration:.1f} seconds on {TARGET} "
             f"({signature['signing']}, notarized: {signature['notarized']}).")

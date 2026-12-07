@@ -7,7 +7,8 @@ name: CI required
 # The gate keeps fmt, clippy, lints, the
 # lastdb_app_sdk typecheck, a tracked-text secret scan, the cargo-deny
 # supply-chain check, the cargo-machete unused dependency check, builds, the
-# record home product proof, the schema advisor CLI proof, the upgrade proof,
+# record home product proof, the app contract conformance check, the schema
+# advisor CLI proof, the upgrade proof,
 # the cloud_backup_protocol check against the deployed LastDB Cloud prod-relay-source
 # ref, and the People sharing proof on a local reference relay.
 # The single required check is the `ci-required` job at the bottom.
@@ -235,6 +236,14 @@ jobs:
       contents: read
     uses: ./.github/workflows/record-home.yml
 
+  # Every behavior the app contract promises to an installed app, on a real node of
+  # this build, with a sample app of this repository. No registry app runs here.
+  app_contract:
+    name: App contract conformance
+    permissions:
+      contents: read
+    uses: ./.github/workflows/app-contract.yml
+
   app_advisor:
     name: Schema advisor CLI proof
     permissions:
@@ -406,6 +415,7 @@ jobs:
       - secret_scan
       - supply_chain
       - record_home
+      - app_contract
       - app_advisor
       - upgrade_proof
       - protocol_pin
@@ -422,7 +432,7 @@ jobs:
           echo "Required job results: $RESULTS"
           # Every non-test required job must succeed.
           # A skip is a failure.
-          if [ "$RESULTS" != "success,success,success,success,success,success,success,success,success,success,success,success" ]; then
+          if [ "$RESULTS" != "success,success,success,success,success,success,success,success,success,success,success,success,success" ]; then
             echo "A required job did not succeed"
             exit 1
           fi

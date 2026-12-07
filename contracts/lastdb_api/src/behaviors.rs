@@ -1,0 +1,84 @@
+//! Behaviors of the app API that an installed app may rely on.
+//!
+//! The OpenAPI snapshot states the shape of the app API. This list states what the node
+//! does behind that shape. Together they are the app contract: the only thing LastDB and
+//! an app share. LastDB proves every entry on every build with
+//! `scripts/operations/app_contract_conformance.py`, which uses a sample app of this
+//! repository. An app proves itself on a released LastDB in its own repository. LastDB CI
+//! never installs or runs a registry app to learn whether it kept the contract.
+//!
+//! Change rules:
+//!
+//! - An entry is a promise for the life of an app API version. Add an entry at any time.
+//!   Its `since` is the `APP_API_VERSION` that first promised it.
+//! - A `promise` may be made sharper. It may not be made weaker.
+//! - Remove an entry only together with a higher `MIN_SUPPORTED_APP_API_VERSION`.
+//!   `scripts/lints/api_surface.py --check --base <rev>` refuses a removal without it.
+//! - Every entry has exactly one case of the same id in the conformance script, and
+//!   the script fails on an entry without a case and on a case without an entry.
+//! - When an app breaks on a build that passed conformance, add the missing entry and
+//!   its case here. Do not add the app to LastDB CI.
+//!
+//! `scripts/lints/api_surface.py --write` copies the list into
+//! `contracts/snapshots/lastdb-api-surface.json` as `app_behaviors`. Keep each entry in
+//! the one-line-per-field layout below: that script reads this file as text.
+
+/// One promised behavior of the app API.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppBehavior {
+    /// Stable identifier. The conformance case has the same id.
+    pub id: &'static str,
+    /// The `APP_API_VERSION` that first promised this behavior.
+    pub since: u32,
+    /// What an app may rely on, in one sentence.
+    pub promise: &'static str,
+}
+
+/// Every behavior the app API promises to an installed app.
+pub const APP_BEHAVIORS: &[AppBehavior] = &[
+    AppBehavior {
+        id: "write-read",
+        since: 1,
+        promise: "A write that is acknowledged is returned by a read of its primary key.",
+    },
+    AppBehavior {
+        id: "range",
+        since: 1,
+        promise: "A read under one hash returns its records in range order, within the given bounds.",
+    },
+    AppBehavior {
+        id: "alternate-key",
+        since: 1,
+        promise: "A read through a field marked as an alternate key returns exactly the records that carry that value.",
+    },
+    AppBehavior {
+        id: "batch",
+        since: 1,
+        promise: "One request with several reads or writes answers each one; a batch of writes is all or nothing.",
+    },
+    AppBehavior {
+        id: "keys-listing",
+        since: 1,
+        promise: "The paged listing of a schema's primary keys returns every key once.",
+    },
+    AppBehavior {
+        id: "grant",
+        since: 1,
+        promise: "An app reads and writes only the schemas of its grant; anything else is refused with the stated error.",
+    },
+    AppBehavior {
+        id: "declare",
+        since: 1,
+        promise: "Declaring a compatible schema again keeps existing records readable.",
+    },
+    AppBehavior {
+        id: "errors",
+        since: 1,
+        promise: "Each refusal has the documented status and error shape.",
+    },
+    AppBehavior {
+        id: "restart",
+        since: 1,
+        promise: "All of the above hold after a clean stop and start and after a crash.",
+    },
+];
