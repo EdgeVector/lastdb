@@ -1,4 +1,4 @@
-//! Wire DTOs and path constants for Exemem account auth, billing, and developer API keys.
+//! Wire DTOs and path constants for LastDB Cloud account auth, billing, and developer API keys.
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -16,7 +16,7 @@ pub const PAYMENTS_PORTAL_PATH: &str = "/api/auth/payments/portal";
 pub const DEVELOPER_API_KEYS_PATH: &str = "/api/developer/api-keys";
 /// Developer Origin App earnings summary endpoint (`GET`).
 pub const DEVELOPER_EARNINGS_PATH: &str = "/api/developer/earnings";
-/// Developer ExeMem billing credit application endpoint (`POST`).
+/// Developer LastDB Cloud billing credit application endpoint (`POST`).
 pub const DEVELOPER_EARNINGS_CREDIT_PATH: &str = "/api/developer/earnings/credit";
 
 /// Machine-readable error code returned on HTTP 403 when a paid subscription is required.
@@ -180,7 +180,7 @@ pub struct DeveloperEarningsResponse {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct DeveloperBillCreditRequest {
-    /// Optional exact amount in USD cents (>= 100) to apply toward this account's ExeMem bill.
+    /// Optional exact amount in USD cents (>= 100) to apply toward this account's LastDB Cloud bill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub amount_cents: Option<u64>,
 }
@@ -195,7 +195,7 @@ pub struct DeveloperBillCreditResponse {
     pub remaining_cleared_cents: u64,
 }
 
-/// Shared non-2xx / refusal JSON error envelope returned by Exemem account and registry APIs.
+/// Shared non-2xx / refusal JSON error envelope returned by LastDB Cloud account and registry APIs.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct CloudApiError {

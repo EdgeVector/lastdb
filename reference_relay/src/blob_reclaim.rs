@@ -62,11 +62,11 @@ pub(crate) async fn blob_list(
 /// that the head of its snapshot stream and every head it lists are still what it saw.
 ///
 /// The form of the request and the streams it is conditional on are the rules of
-/// `relay_protocol` (`BlobDropRequest::check` and `fenced_for`), which the Exemem relay calls too:
+/// `relay_protocol` (`BlobDropRequest::check` and `fenced_for`), which the LastDB Cloud relay calls too:
 /// the snapshot stream, each listed stream of the publisher, and — when any `write` grant exists —
 /// each listed member stream by contiguous head.
 ///
-/// The order is the order of the Exemem relay. (1) Read the head of the snapshot stream and of
+/// The order is the order of the LastDB Cloud relay. (1) Read the head of the snapshot stream and of
 /// each fenced stream once: no head, or another head than named, is 409 `heads`. (2) A publisher
 /// stream that holds an entry above its head is 409 `heads` too, because such an entry may name a
 /// file and the reader of the stream cannot see it. So is an unnamed publisher stream (including

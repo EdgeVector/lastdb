@@ -24,7 +24,7 @@ def node_environment(home, relay):
            if key in keep_lastdb or not key.startswith(("LASTDB_", "FOLDDB_", "EXEMEM_", "LAST_STACK_", "BRAIN_", "FKANBAN_"))}
     env.update(LASTDB_HOME=str(home), LASTDB_DEV_ACTIVE="1",
                LASTDB_APPS_ROOT=str(home.parent / "apps" / home.name))
-    # With no relay address the node uses the ExeMem API its saved credentials name.
+    # With no relay address the node uses the LastDB Cloud API its saved credentials name.
     if relay:
         env["LASTDB_RELAY_URL"] = relay
         # Only the publisher is enrolled for local sharing. Ordinary recipients
@@ -83,7 +83,7 @@ class Session:
         write_state(self.file, self.state)
 
     def relay_url(self):
-        """The loopback relay of a local session. None for ExeMem DEV: the saved credentials name it."""
+        """The loopback relay of a local session. None for LastDB Cloud DEV: the saved credentials name it."""
         return None if self.state.get("env") else f"http://127.0.0.1:{self.state['port']}"
 
     def configure(self, preset, people, env=None):
@@ -152,7 +152,7 @@ class Session:
             self.connect_node(name, env)
 
     def connect_node(self, name, env):
-        """Enroll the node's own fresh identity on the ExeMem DEV relay, once: `lastdb cloud connect --dev`."""
+        """Enroll the node's own fresh identity on the LastDB Cloud DEV relay, once: `lastdb cloud connect --dev`."""
         if name in self.state["connected"]:
             return
         home = self.home(name)

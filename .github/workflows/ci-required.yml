@@ -8,7 +8,7 @@ name: CI required
 # lastdb_app_sdk typecheck, a tracked-text secret scan, the cargo-deny
 # supply-chain check, the cargo-machete unused dependency check, builds, the
 # record home product proof, the schema advisor CLI proof, the upgrade proof,
-# the cloud_backup_protocol check against the deployed ExeMem prod-relay-source
+# the cloud_backup_protocol check against the deployed LastDB Cloud prod-relay-source
 # ref, and the People sharing proof on a local reference relay.
 # The single required check is the `ci-required` job at the bottom.
 
@@ -250,7 +250,7 @@ jobs:
       contents: read
     uses: ./.github/workflows/upgrade-proof.yml
 
-  # Compares cloud_backup_protocol with the fold gitlink at ExeMem's
+  # Compares cloud_backup_protocol with the fold gitlink at LastDB Cloud's
   # prod-relay-source ref, published only after a successful PROD deploy.
   # No cloud credentials. Try the default token, PROTOCOL_PIN_READ_TOKEN and
   # GH_PAT independently; one stale credential must not suppress another.

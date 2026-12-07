@@ -7,7 +7,7 @@ type TransportResult<T> = Result<T, BackupTransportError>;
 
 static SHARED_HTTP_CLIENT: Mutex<Option<(tokio::runtime::Id, Client)>> = Mutex::new(None);
 
-/// The `/api/cloud/backups/v2/` endpoint of an Exemem API origin. A saved cloud connection
+/// The `/api/cloud/backups/v2/` endpoint of a LastDB Cloud API origin. A saved cloud connection
 /// records it and compares it; no request goes there.
 pub fn canonical_backup_endpoint(api_url: &str) -> TransportResult<String> {
     let mut url = https(api_url)?;

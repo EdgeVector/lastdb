@@ -62,7 +62,7 @@ fn signed_get(summary: &str, schema_name: &str, params: &[Value]) -> Value {
     })
 }
 
-/// Emit all non-relay Exemem Cloud API paths.
+/// Emit all non-relay LastDB Cloud API paths.
 pub(super) fn paths() -> Value {
     let mut map = Map::new();
     add_auth_paths(&mut map);
@@ -182,7 +182,7 @@ fn add_developer_earnings_paths(map: &mut Map<String, Value>, bearer: &Value) {
         DEVELOPER_EARNINGS_CREDIT_PATH.to_owned(),
         json!({
             "post": {
-                "summary": "Apply cleared developer earnings as a billing credit on this account's ExeMem subscription",
+                "summary": "Apply cleared developer earnings as a billing credit on this account's LastDB Cloud subscription",
                 "security": bearer,
                 "requestBody": { "required": true, "content": json_content("DeveloperBillCreditRequest") },
                 "responses": {

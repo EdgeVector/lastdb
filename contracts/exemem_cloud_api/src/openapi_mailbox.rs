@@ -51,7 +51,7 @@ fn voucher_path() -> Value {
         "post": {
             "summary": "Register one invite upload voucher",
             "description": format!(
-                "Contract only. An authenticated account that is currently paid registers the hash of a 32-byte voucher bound exclusively to one invite request address (`m/<address>`). ExeMem stores the hash and bound address, not the raw voucher. The end is at most {MAX_VOUCHER_LIFETIME_MS} milliseconds after the request. Single use: the matching invite upload burns the hash for that bound `m/<address>` only."
+                "Contract only. An authenticated account that is currently paid registers the hash of a 32-byte voucher bound exclusively to one invite request address (`m/<address>`). LastDB Cloud stores the hash and bound address, not the raw voucher. The end is at most {MAX_VOUCHER_LIFETIME_MS} milliseconds after the request. Single use: the matching invite upload burns the hash for that bound `m/<address>` only."
             ),
             "x-exemem-status": "contract-only",
             "security": [{ "bearerAuth": [] }],
@@ -78,7 +78,7 @@ fn invite_upload_path() -> Value {
         "post": {
             "summary": "Presign one invite request upload",
             "description": format!(
-                "Contract only. No account. The caller presents the raw voucher and request address. ExeMem hashes the voucher, verifies that the stored hash is unused, unexpired, and bound to `address`, atomically burns it and reserves write-once `m/<address>`, and returns one presigned PUT for `m/<address>` with `If-None-Match: *`, at most {MAX_MAILBOX_UPLOAD_BYTES} bytes, bound to `size` and `sha256`, valid for {PRESIGN_TTL_SECONDS} seconds. A later upload with the same voucher is rejected, and an existing object at `m/<address>` answers HTTP 409 `{ALREADY_EXISTS_CODE}`."
+                "Contract only. No account. The caller presents the raw voucher and request address. LastDB Cloud hashes the voucher, verifies that the stored hash is unused, unexpired, and bound to `address`, atomically burns it and reserves write-once `m/<address>`, and returns one presigned PUT for `m/<address>` with `If-None-Match: *`, at most {MAX_MAILBOX_UPLOAD_BYTES} bytes, bound to `size` and `sha256`, valid for {PRESIGN_TTL_SECONDS} seconds. A later upload with the same voucher is rejected, and an existing object at `m/<address>` answers HTTP 409 `{ALREADY_EXISTS_CODE}`."
             ),
             "x-exemem-status": "contract-only",
             "requestBody": {

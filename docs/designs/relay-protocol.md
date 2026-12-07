@@ -1,6 +1,6 @@
 # LastDB relay protocol (open)
 
-Status: built. The reference relay in this repository and the Exemem relay
+Status: built. The reference relay in this repository and the LastDB Cloud relay
 (DEV and PROD) serve it. First written as a design on 2026-11-19; `log.streams`,
 the `snapshot` entry and `log.trim` were added on 2026-11-22 and 2026-11-23, `blob.list`
 and `blob.drop` on 2026-11-24.
@@ -9,7 +9,7 @@ Companion to `docs/designs/cloud-api.md`. What a node keeps on disk is in
 
 Proposed extension: [publisher-online invitations](publisher-online-invites.md)
 keeps ordinary publisher-signed grants and adds the People/VectorPlace link
-flow, with ExeMem carrying encrypted requests and responses. The earlier
+flow, with LastDB Cloud carrying encrypted requests and responses. The earlier
 [offline admission proposal](offline-single-use-invites.md) is withdrawn.
 The replacement is a review draft, not implemented behavior.
 
@@ -20,8 +20,8 @@ The replacement is a review draft, not implemented behavior.
 > edited by hand. If this prose ever disagrees with the crates or generated OpenAPI snapshot,
 > the code wins. See "Contract rule" below.
 
-**Goal:** smallest open protocol so anyone can stand up a relay if ExeMem
-goes down. Signed data is relay-independent. ExeMem = conforming relay +
+**Goal:** smallest open protocol so anyone can stand up a relay if LastDB Cloud
+goes down. Signed data is relay-independent. LastDB Cloud = conforming relay +
 account/billing service. No dual paths, fallback, or unit tests.
 
 ## Trust
@@ -75,7 +75,7 @@ signed plaintext so the relay can gate without opening content.
 
 File blobs may be dropped after a publisher
 `blob_delete` chain entry that does not name a digest still referenced by
-an accepted log entry (including `bundle` blobs). Product erase: ExeMem
+an accepted log entry (including `bundle` blobs). Product erase: LastDB Cloud
 `manage`/`delete` erases that database’s logs and blobs on the relay
 (`database_id` stays tombstoned); `account`/`deactivate` erases all of
 that publisher’s relay data.
@@ -260,7 +260,7 @@ every writer's streams, Revision 3+). Response
 listings). `head_seq` is the **contiguous head**:
 the highest `writer_seq` such that every sequence number from 1 up to it is
 stored on that stream. **No relay refuses an entry beyond a gap**: this is the
-one rule about gaps, for the reference relay and for Exemem. A stream
+one rule about gaps, for the reference relay and for LastDB Cloud. A stream
 can hold seq 1, 2 and 5; its head is 2, and seq 5 counts only once 3 and 4 are
 stored. A stream is therefore gapless up to its head by the definition of the
 head, and an entry that continues the head advances it. `head_hash` is the entry hash (`mutation_log::entry_hash`, 64 lowercase
@@ -274,7 +274,7 @@ have all ended, gets 403 `forbidden`. The relay is still
 a mailbox: the listing is derived from what it stores and says nothing about
 whether the entries are valid.
 
-Contract for another relay (ExeMem): same route, same signed request, same
+Contract for another relay (LastDB Cloud): same route, same signed request, same
 body and response; errors as in the table below (401 bad signature, 403 no
 grant in force, 400 `invalid_request` for a malformed
 `database_id` or `writer_key`, 426 protocol); the heads must be contiguous
@@ -571,7 +571,7 @@ single PUT and returns it on head checks.
 
 **A relay's limit on one blob.** A relay may refuse a blob that is larger than it accepts. It
 answers the `blob.put` begin (before any upload) with HTTP 400, code `invalid_request`, field
-`bytes`. The Exemem relay does this for a blob over 5 000 000 000 bytes (one presigned single PUT;
+`bytes`. The LastDB Cloud relay does this for a blob over 5 000 000 000 bytes (one presigned single PUT;
 a larger object would need multipart, which the protocol does not define). A relay that sets a limit does not
 have to name it. The reference relay has no limit by default; `reference_relay --max-blob-bytes N`
 sets one and gives the same answer, so a client can be proved against it. A client that meets
@@ -687,7 +687,7 @@ an accepted `bundle` (or other entry) is invalid; nodes ignore it.
 | `manage`/`grant` | out — `log.append` of signed grants (there is no revoke) |
 | `manage`/`create` | `log.append` of signed `BirthEntry` |
 | `manage`/`delete` | Erase that DB’s relay logs + blobs; id tombstoned |
-| `account`/`deactivate` | Erase all publisher relay data (ExeMem-driven) |
+| `account`/`deactivate` | Erase all publisher relay data (LastDB Cloud-driven) |
 | `account/*` (other) | not protocol |
 | former `manage`/`access`, `retention` | **removed** |
 | former `snapshot` | the `snapshot` entry and the blobs it names |
@@ -717,7 +717,7 @@ to the same 6 MB, so CI sees what the hosted relay contract requires.
 - Blob bytes move through presigned URLs and are not bound by these limits (see
   "Large files").
 
-Until 2026-11-25 the Exemem relay refused any request body over 350,000 bytes. No
+Until 2026-11-25 the LastDB Cloud relay refused any request body over 350,000 bytes. No
 platform set that number. Once brain text moved into ~44 KB entries, every full
 `log.append` was refused and personal sync stopped. Tom: "Don't set arbitrary limits."
 
@@ -733,7 +733,7 @@ platform set that number. Once brain text moved into ~44 KB entries, every full
 | Bundle blob max | 64 MiB / 10_000 changes (node-enforced) |
 | Download | Presigned URL only |
 | Fork recovery | New `device_id` (frozen stream; no resolve) |
-| Accounts | ExeMem: publisher account for quota/billing only; grantees need none. Pure relays need no accounts. |
+| Accounts | LastDB Cloud: publisher account for quota/billing only; grantees need none. Pure relays need no accounts. |
 | Grant checks | Per-db grant index from publisher birth/grant entries (spam/cost only) |
 | Quota | Charged to the database’s **publisher** (publisher pays) |
 
@@ -745,7 +745,7 @@ platform set that number. Once brain text moved into ~44 KB entries, every full
 | 400 | `batch_too_large` | batch caps |
 | 401 | `unauthorized` | bad or missing request signature |
 | 403 | `forbidden` | no current grant for this `node_key` / role |
-| 403 | `payment_required` | ExeMem billing refuses the publisher (field `payment.subscription`) |
+| 403 | `payment_required` | LastDB Cloud billing refuses the publisher (field `payment.subscription`) |
 | 404 | `not_found` | missing log/blob (incl. after `blob_delete`); `blob.put` commit of a blob not uploaded; `log.append` of a new `data` entry naming an uncommitted file blob (`entries.file`); `log.read` of a segment whose blob is gone (`segment.sha256`); `log.trim` names no stored snapshot entry |
 | 409 | `conflict` | a segment or entry out of order (`segment.first_seq`, `entries.writer_seq`); `blob.put` commit that differs from the stored blob |
 | 409 | `heads` | `blob.drop`: a stream is not as the caller named it, or the caller did not name it (field `snapshot` or `heads`); nothing was dropped, compute the list again |
@@ -807,7 +807,7 @@ made required, a changed type or a removed route is a breaking change and needs 
   not rise, then runs a pinned `oasdiff breaking` against the base commit's file and fails on any
   WARN or ERR. The label `relay-contract-break-approved` lets a reviewed break through (removing
   v1 once v2 serves every client).
-- Exemem builds its relay from the same crates through its `fold/` submodule (`contracts/relay_protocol`
+- LastDB Cloud builds its relay from the same crates through its `fold/` submodule (`contracts/relay_protocol`
   and `contracts/mutation_log`), so the relay it deploys carries the contract of that `fold/` commit.
 - The rules behind the shapes that every relay and client must apply the same way are compiled in
   `contracts/relay_protocol` and `contracts/mutation_log`; neither keeps a copy.
@@ -828,8 +828,8 @@ made required, a changed type or a removed route is a breaking change and needs 
 
 ## CI conformance
 
-Same scenarios as `cloud-api.md` against ExeMem and the in-repo reference
+Same scenarios as `cloud-api.md` against LastDB Cloud and the in-repo reference
 relay, including failover, fork/withhold, bootstrap via bundles, restore-
 from-start, the bundle few-hundred-MB under-a-minute upload/restore check,
 **non-grantee append refused (403)**, and **append refused (403) once a
-member's grant has ended**. Account paths ExeMem-only.
+member's grant has ended**. Account paths LastDB Cloud-only.

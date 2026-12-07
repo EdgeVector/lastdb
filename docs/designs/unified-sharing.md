@@ -165,7 +165,7 @@ takes effect at the owner's next decision.
 3. **Removing a member.** There is no revoke (Tom, 2026-11-28). Every grant has a grant end
    (`until_ms`) at most one period ahead, and owner devices renew it while its renew-until is
    ahead. Removing a member sets renew-until to now: renewal stops, and access ends at the
-   current grant end; a later grant can only add. ExeMem refuses every new read and write by that
+   current grant end; a later grant can only add. LastDB Cloud refuses every new read and write by that
    identity after the end, including publisher-stream reads and blob requests. A former member
    keeps the data it already downloaded.
 4. **Groups.** Not needed. People's preset sets a role on each member's grant, and the node and
@@ -194,7 +194,7 @@ changes the home copies records into a fresh home and updates `../home-format.md
 3. `created_by` the same on every node. Done in #1989: the first write since the last delete,
    kept in a `signed-replay-created` row (see `home-format.md`).
 4. Snapshot and cleanup for shared databases, as in section 3, step 5:
-   - the reference relay (#1991) and ExeMem (exemem-infra #1035, #1036) accept a snapshot that
+   - the reference relay (#1991) and LastDB Cloud (exemem-infra #1035, #1036) accept a snapshot that
      covers every named stream. Done;
    - the owner publishes the one snapshot, from its own snapshot device, and the owner's turn
      runs the personal sweep after it. Done;

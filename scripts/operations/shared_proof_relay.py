@@ -1,6 +1,6 @@
 """What the relay holds of a shared database, asked through its routes, for shared_database_proof.py.
 
-The same questions run against the reference relay and a deployed relay (the Exemem DEV relay), whose
+The same questions run against the reference relay and a deployed relay (the LastDB Cloud DEV relay), whose
 disk cannot be read. Each writer reads its own streams signed as itself (`log/streams`, `log/read`); the
 publisher lists and downloads the stored files (`blob/list`, `blob/get`).
 

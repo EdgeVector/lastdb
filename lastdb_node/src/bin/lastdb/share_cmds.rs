@@ -1,6 +1,6 @@
 //! Share contacts and local open-link mint/accept over the owner socket.
 //!
-//! Sealed invitations and ExeMem share/members are deleted. Access is the
+//! Sealed invitations and LastDB Cloud share/members are deleted. Access is the
 //! signed grant chain; People wraps the open link in a hand-off consent code.
 
 use super::{

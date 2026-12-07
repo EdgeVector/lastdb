@@ -5,10 +5,10 @@ use serde_json::{json, Value};
 
 use crate::{auth, mailbox, node_release, openapi_paths, registry};
 
-/// Marker in `info.description` identifying crate-generated Exemem cloud snapshots.
+/// Marker in `info.description` identifying crate-generated LastDB Cloud snapshots.
 pub const GENERATED_MARK: &str = "Generated from the exemem_cloud_api crate";
 
-/// Root container referencing all Exemem Cloud API wire DTOs for single-pass schema emission.
+/// Root container referencing all LastDB Cloud API wire DTOs for single-pass schema emission.
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 struct ExememCloudContract {
@@ -60,7 +60,7 @@ struct ExememCloudContract {
 #[must_use]
 pub fn document() -> Value {
     let root = serde_json::to_value(schemars::schema_for!(ExememCloudContract))
-        .expect("Exemem cloud JSON schemas serialize");
+        .expect("LastDB Cloud JSON schemas serialize");
     let mut defs = root
         .get("$defs")
         .or_else(|| root.get("definitions"))
@@ -72,16 +72,16 @@ pub fn document() -> Value {
     json!({
         "openapi": "3.1.0",
         "info": {
-            "title": "Exemem Cloud API (non-relay)",
+            "title": "LastDB Cloud API (non-relay)",
             "version": "1",
             "description": format!(
-                "{GENERATED_MARK} by `cargo run -p exemem_cloud_api --features schema --bin exemem-cloud-openapi`. Do not edit: change the types under `contracts/exemem_cloud_api`. Covers Exemem account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{{address}}` and `GET /d/{{address}}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration."
+                "{GENERATED_MARK} by `cargo run -p exemem_cloud_api --features schema --bin exemem-cloud-openapi`. Do not edit: change the types under `contracts/exemem_cloud_api`. Covers LastDB Cloud account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{{address}}` and `GET /d/{{address}}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration."
             )
         },
         "servers": [
             {
                 "url": "https://{exemem_api_host}",
-                "description": "Exemem account, payments, and developer API-key origin (environments.json: exemem_api)",
+                "description": "LastDB Cloud account, payments, and developer API-key origin (environments.json: exemem_api)",
                 "variables": { "exemem_api_host": { "default": "api.exemem.example" } }
             },
             {

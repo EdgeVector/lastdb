@@ -3,7 +3,7 @@
 The checks of a relay that a real node cannot make.
 
 Real `lastdbd` nodes prove the product: `scripts/operations/shared_database_proof.py`,
-`personal_database_proof.py` and `grant_renewal_proof.py`, on the reference relay and on the Exemem DEV
+`personal_database_proof.py` and `grant_renewal_proof.py`, on the reference relay and on the LastDB Cloud DEV
 relay. A node never sends a forged entry, a grant with no end, or a call from a key that holds no grant.
 This binary sends them. It builds raw signed entries with `mutation_log`, the node's own wire and signing
 code, and calls the relay at `RELAY_URL`. It keeps no model of a database and no rule of which entries
@@ -33,7 +33,7 @@ CI builds only (this repo's rule); do not build it on a developer machine.
 | Step | What the relay or the node's rule must do |
 |---|---|
 | Append and read-back | Birth, grants, a member proposal, direct entries that name files and a `heads` entry go up on two publisher streams. A node with a `read` grant lists the streams, reads each from sequence 1, and checks every signature, each chain (`prev_hash`) and the listed head. |
-| Blobs | About 300 MiB in 7 blobs go up through `relay_transfer` (the node's uploader) and come back to files through `relay_transfer` (the node's downloader), which lets a file stand only with the length and SHA-256 its entry names. Each phase must finish under the limit. The default 60 s is the reference_relay perf SLO; the Exemem DEV job sets `LASTDB_RELAY_PROBE_LIMIT_SECONDS=240` as a hang limit so shared-relay congestion does not fail a functionally green probe. The report has the time and every try of each upload (`blob_puts`) and the time and every connection of each download (`blob_gets`). |
+| Blobs | About 300 MiB in 7 blobs go up through `relay_transfer` (the node's uploader) and come back to files through `relay_transfer` (the node's downloader), which lets a file stand only with the length and SHA-256 its entry names. Each phase must finish under the limit. The default 60 s is the reference_relay perf SLO; the LastDB Cloud DEV job sets `LASTDB_RELAY_PROBE_LIMIT_SECONDS=240` as a hang limit so shared-relay congestion does not fail a functionally green probe. The report has the time and every try of each upload (`blob_puts`) and the time and every connection of each download (`blob_gets`). |
 | Range | One `Range` request on the presigned GET of a blob, the request the downloader sends to continue a download. The report has the answer (`range_get`); CI requires HTTP 206 with exactly the bytes asked for. |
 | Member roles | A proposal from a `read` member, and a bundle entry and a `blob.put` from a `submit` member: HTTP 403. |
 | A grant that ends | After the `write` grant's `until_ms` (plus 5 s for the clock difference) the member's `log.append` and `blob.put`: HTTP 403. |
@@ -57,7 +57,7 @@ Environment (flags exist for each):
 | `RELAY_URL` | required | Relay origin |
 | `LASTDB_RELAY_PROBE_TOTAL_BYTES` | 300 MiB | Blob bytes to upload |
 | `LASTDB_RELAY_PROBE_CONCURRENCY` | 4 | Blobs in flight, clamped to 1..=8 |
-| `LASTDB_RELAY_PROBE_LIMIT_SECONDS` | 60 | Each phase must finish under this. 60 is the reference_relay perf SLO (the binary default). The Exemem DEV job in `log-sync-proofs.yml` sets 240, a hang limit, so congestion does not fail a functionally green probe. |
+| `LASTDB_RELAY_PROBE_LIMIT_SECONDS` | 60 | Each phase must finish under this. 60 is the reference_relay perf SLO (the binary default). The LastDB Cloud DEV job in `log-sync-proofs.yml` sets 240, a hang limit, so congestion does not fail a functionally green probe. |
 | `LASTDB_RELAY_PROBE_WORK_DIR` | temp dir | Scratch directory; removed on exit |
 | `LASTDB_RELAY_PROBE_STREAMS` | off | `true` also proves `log.streams` |
 | `LASTDB_RELAY_PROBE_BLOB_FILE_BYTES` | 0 (off) | Also puts and gets one generated file of this size, from and to disk |
@@ -118,7 +118,7 @@ nodes, or by this probe where a node cannot make the call.
 | `converge`: two devices write apart and agree | `personal_database_proof.py` (the later edit wins whichever device syncs first); `shared_database_proof.py` step 6 (two publisher devices create one key) |
 | `restore_replay`, e2e restore into FoldDB with stream discovery | `personal_database_proof.py` (restored homes C and D from the recovery phrase; snapshot restore equals a full replay); `shared_proof_restore.py` (a member, a publisher device and a new member restore and read on) |
 | `nongrantee_reject`, e2e never-granted 403 | Probe, never granted; probe, forged entries |
-| `blob_perf`, e2e ~300 MiB of bundles under 60 s | Probe, blobs (60 s on reference_relay; the Exemem DEV job uses a 240 s hang limit); the large file step |
+| `blob_perf`, e2e ~300 MiB of bundles under 60 s | Probe, blobs (60 s on reference_relay; the LastDB Cloud DEV job uses a 240 s hang limit); the large file step |
 | `shared_trim` | Probe, shared trim; `shared_database_proof.py` steps 8 and 9 on both relays |
 | e2e member roles (read, submit, write) | Probe, member roles; `shared_database_proof.py` step 2 |
 | e2e `log.streams` steps | Probe, `log.streams` |

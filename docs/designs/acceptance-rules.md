@@ -8,8 +8,8 @@ Tom's decisions of 2026-11-30 are in the box below. Sections 5 to 7 describe lat
 > - "Let's do layers 1 and 2 for now. I think the rules that we have are okay." Layer 1 and
 >   layer 2 stay as they are today. Layer 2 keeps its one fixed rule (section 2, step 3); it gets
 >   no per-schema choices now. Layer 3 waits.
-> - The grant stays as it is. ExeMem reads only layer 1 of it.
-> - Every device knows every rule and applies the same check; ExeMem applies layer 1 only.
+> - The grant stays as it is. LastDB Cloud reads only layer 1 of it.
+> - Every device knows every rule and applies the same check; LastDB Cloud applies layer 1 only.
 >   Built (#2041): a member's device runs the layer-2 check on its own proposal before it sends
 >   it (section 3a).
 
@@ -57,17 +57,17 @@ but not edit the title", or "hold new posts until I approve them".
 Tom, 2026-11-30: "Can we think of this in terms of layers? The first layer is just whether or not
 someone can write a proposal or write to the DB itself ... The second layer is when ... the
 publisher is working through the proposals ... that's where you get the 'can you update' or 'can
-you insert someone else's' kind of rule ... Exemem will never have to know about the second
-layer." And: "The third layer is any app-specific guidance, so we apply them in layers. Exemem
-has the first layer. LastDB applies the first and second layers, just in case Exemem is
+you insert someone else's' kind of rule ... LastDB Cloud will never have to know about the second
+layer." And: "The third layer is any app-specific guidance, so we apply them in layers. LastDB Cloud
+has the first layer. LastDB applies the first and second layers, just in case LastDB Cloud is
 untrustworthy, and then applies the third layer as well after it has gone through the first two."
 
 | | Layer 1: access to the log | Layer 2: the record rule | Layer 3: the app's guidance |
 |---|---|---|---|
 | The question | May this node read the database, deposit a proposal, or write to it directly? | May this proposer create, change or delete this record? | Does the app that owns this schema want this proposal applied, refused or held? |
 | Decided from | The birth (who the owner is) and the signed grants | The proposer's role, the record's creator, the record's state, the schema | What the app declared or decides: protected fields, hold for review, later a program |
-| Applied by | ExeMem and the reference relay; and again by every node, which trusts no relay | Owner devices, which decide; and a member's device on its own proposal before it sends it (section 3a) | Owner devices, after layers 1 and 2 passed |
-| Who knows it | ExeMem, the reference relay, every node | Nodes only | Nodes only |
+| Applied by | LastDB Cloud and the reference relay; and again by every node, which trusts no relay | Owner devices, which decide; and a member's device on its own proposal before it sends it (section 3a) | Owner devices, after layers 1 and 2 passed |
+| Who knows it | LastDB Cloud, the reference relay, every node | Nodes only | Nodes only |
 | Set by | People, through the node's grant call | LastDB's rule, with the per-schema choices of section 5 | The app that brings the schema; the owner can change it |
 | Built | Yes (the grant contract) | As one fixed rule (section 2). This design makes its choices settable | No. This design adds it |
 
@@ -96,19 +96,19 @@ What layer 1 holds today, exactly (`mutation_log/src/admission.rs`):
 partly a layer-2 matter. At layer 1 the only difference is attaching files. "A `write` member may
 change any record, a `submit` member only its own" is a layer-2 question, yet it is carried in
 the layer-1 grant. **Decided (Tom, 2026-11-30): the grant stays as it is.** "You can keep the
-grant as it is now, and Exemem just reads layer 1 of that grant, so it doesn't matter." A relay
+grant as it is now, and LastDB Cloud just reads layer 1 of that grant, so it doesn't matter." A relay
 reads from a grant only what layer 1 needs (may read, may propose, may attach files). Layer 2
 reads the same role as one of its inputs.
 
 ## 3a. Every device applies the same checks (built, #2041)
 
 Tom, 2026-11-30: "Maybe every single device should know every single rule and just selectively
-only apply the ones. Exemem only applies layer 1, but all the devices apply the other ones, so
+only apply the ones. LastDB Cloud only applies layer 1, but all the devices apply the other ones, so
 they all stay ... synced."
 
 | | Holds the grants | Applies layer 1 | Applies layer 2 |
 |---|---|---|---|
-| ExeMem, the reference relay | Yes | Yes | No. It cannot read a proposal |
+| LastDB Cloud, the reference relay | Yes | Yes | No. It cannot read a proposal |
 | An owner device | Yes | Yes | Yes: it decides every proposal |
 | A member's device, before #2041 | Yes | Yes | No: it sent any proposal and learned later that it was not accepted |
 | A member's device, since #2041 | Yes | Yes | Yes, for its own proposals, before it sends them |
@@ -155,7 +155,7 @@ member's proposal against another node's record. The owner's rule still refuses 
 an older build, or a member that changed its node, can send it).
 
 Proof: step 5 of the shared database proof (`scripts/operations/shared_proof_rule.py`), on the
-reference relay and on the Exemem DEV relay. At the write call, a member's replace and delete of a record
+reference relay and on the LastDB Cloud DEV relay. At the write call, a member's replace and delete of a record
 another member created are refused on its own device on both routes, and a create of an existing
 record and a replace at a stale revision are refused; each refused id is `unknown`; after two more
 changes of another member crossed the relay and reached every node, the refusing member's stream
@@ -178,7 +178,7 @@ for every case that is sent is unchanged (steps 3, 4, 6 and 8).
 4. **No kind.** A rule belongs to a schema in a database. The same code runs for every database.
    A database with no grants has no proposers, so there is nothing to decide.
 5. **The relays never know layer 2.** A rule is decided on owner devices from content the relay
-   cannot read. ExeMem, the reference relay and the grant contract are untouched.
+   cannot read. LastDB Cloud, the reference relay and the grant contract are untouched.
 6. **The app sets the rule.** An app declares the rule for the schemas it brings. The owner can
    change it.
 
@@ -318,7 +318,7 @@ The table of section 5 is shaped so this can be added without changing what is a
 | D | Who may set a rule and decide held proposals on an owner device: any app with database access, as for grants today, or only apps given a separate permission? | The same answer as for grants. Decide the two together |
 | E | Should a rule be able to protect fields, or is who-may-create-change-delete enough for a first version? | Include protected fields. Without them an app cannot keep a member from changing one field of a record it may otherwise edit |
 | F | The standard comments rule (the original author owns a comment) is fixed in LastDB today. Should it become the default rule that the comments schema declares? | Yes. One mechanism instead of a special case |
-| G | Separate the layers fully, so the grant no longer also means "own records" or "any record"? | **Decided: no. The grant stays as it is.** ExeMem reads only layer 1 of it; layer 2 reads the role as an input |
+| G | Separate the layers fully, so the grant no longer also means "own records" or "any record"? | **Decided: no. The grant stays as it is.** LastDB Cloud reads only layer 1 of it; layer 2 reads the role as an input |
 
 ## 10. Plan for the later work (not approved)
 

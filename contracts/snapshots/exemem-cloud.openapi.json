@@ -192,7 +192,7 @@
         "type": "object"
       },
       "CloudApiError": {
-        "description": "Shared non-2xx / refusal JSON error envelope returned by Exemem account and registry APIs.",
+        "description": "Shared non-2xx / refusal JSON error envelope returned by LastDB Cloud account and registry APIs.",
         "properties": {
           "check": {
             "type": [
@@ -256,7 +256,7 @@
         "description": "Request body for `POST /api/developer/earnings/credit`.\n\n`{}` applies all available cleared cents; setting `amount_cents` applies an exact amount.",
         "properties": {
           "amount_cents": {
-            "description": "Optional exact amount in USD cents (>= 100) to apply toward this account's ExeMem bill.",
+            "description": "Optional exact amount in USD cents (>= 100) to apply toward this account's LastDB Cloud bill.",
             "format": "uint64",
             "minimum": 0,
             "type": [
@@ -896,7 +896,7 @@
       },
       "MailboxVoucherResponse": {
         "additionalProperties": false,
-        "description": "Confirmation that ExeMem stored the voucher hash and its bound address.",
+        "description": "Confirmation that LastDB Cloud stored the voucher hash and its bound address.",
         "properties": {
           "address": {
             "description": "The bound invite request address (`m/<address>`).",
@@ -1995,8 +1995,8 @@
     }
   },
   "info": {
-    "description": "Generated from the exemem_cloud_api crate by `cargo run -p exemem_cloud_api --features schema --bin exemem-cloud-openapi`. Do not edit: change the types under `contracts/exemem_cloud_api`. Covers Exemem account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{address}` and `GET /d/{address}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration.",
-    "title": "Exemem Cloud API (non-relay)",
+    "description": "Generated from the exemem_cloud_api crate by `cargo run -p exemem_cloud_api --features schema --bin exemem-cloud-openapi`. Do not edit: change the types under `contracts/exemem_cloud_api`. Covers LastDB Cloud account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{address}` and `GET /d/{address}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration.",
+    "title": "LastDB Cloud API (non-relay)",
     "version": "1"
   },
   "openapi": "3.1.0",
@@ -2387,7 +2387,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Apply cleared developer earnings as a billing credit on this account's ExeMem subscription"
+        "summary": "Apply cleared developer earnings as a billing credit on this account's LastDB Cloud subscription"
       }
     },
     "/d/{address}": {
@@ -2484,7 +2484,7 @@
     },
     "/mailbox/v1/invite-upload": {
       "post": {
-        "description": "Contract only. No account. The caller presents the raw voucher and request address. ExeMem hashes the voucher, verifies that the stored hash is unused, unexpired, and bound to `address`, atomically burns it and reserves write-once `m/<address>`, and returns one presigned PUT for `m/<address>` with `If-None-Match: *`, at most 65536 bytes, bound to `size` and `sha256`, valid for 300 seconds. A later upload with the same voucher is rejected, and an existing object at `m/<address>` answers HTTP 409 `already_exists`.",
+        "description": "Contract only. No account. The caller presents the raw voucher and request address. LastDB Cloud hashes the voucher, verifies that the stored hash is unused, unexpired, and bound to `address`, atomically burns it and reserves write-once `m/<address>`, and returns one presigned PUT for `m/<address>` with `If-None-Match: *`, at most 65536 bytes, bound to `size` and `sha256`, valid for 300 seconds. A later upload with the same voucher is rejected, and an existing object at `m/<address>` answers HTTP 409 `already_exists`.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2657,7 +2657,7 @@
     },
     "/mailbox/v1/voucher": {
       "post": {
-        "description": "Contract only. An authenticated account that is currently paid registers the hash of a 32-byte voucher bound exclusively to one invite request address (`m/<address>`). ExeMem stores the hash and bound address, not the raw voucher. The end is at most 86400000 milliseconds after the request. Single use: the matching invite upload burns the hash for that bound `m/<address>` only.",
+        "description": "Contract only. An authenticated account that is currently paid registers the hash of a 32-byte voucher bound exclusively to one invite request address (`m/<address>`). LastDB Cloud stores the hash and bound address, not the raw voucher. The end is at most 86400000 milliseconds after the request. Single use: the matching invite upload burns the hash for that bound `m/<address>` only.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -3833,7 +3833,7 @@
   },
   "servers": [
     {
-      "description": "Exemem account, payments, and developer API-key origin (environments.json: exemem_api)",
+      "description": "LastDB Cloud account, payments, and developer API-key origin (environments.json: exemem_api)",
       "url": "https://{exemem_api_host}",
       "variables": {
         "exemem_api_host": {

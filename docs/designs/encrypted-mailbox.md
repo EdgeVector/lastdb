@@ -10,7 +10,7 @@ then `log.read`). An invite is store-and-forward through this mailbox.
 A small sealed-object messaging service. A sender puts one sealed object at a fixed
 secret address; anything that knows the address fetches it with a plain
 public GET. Paid accounts upload Deliver objects and invite joins. An invite
-request uses a one-time voucher instead of an account. ExeMem is not in the
+request uses a one-time voucher instead of an account. LastDB Cloud is not in the
 read path, readers need no account, and nothing can list or guess addresses.
 
 The service is deliberately minimal: an address, a sealed object, a lifetime,
@@ -48,7 +48,7 @@ gossip protocol 1.1 contract (`gossip-protocol-v1.md`) are archived in private
 | **address** | The SHA-256 name of one object for one secret (section 2). It does not change with the day. |
 | **object** | What lives at an address: one sealed, signed envelope written by one sender. |
 | **voucher** | 32 random bytes. The paid owner registers its hash. The joiner spends it once to upload the request. |
-| **sender** | The paid ExeMem account that uploads an object, or the holder of an unused invite voucher. |
+| **sender** | The paid LastDB Cloud account that uploads an object, or the holder of an unused invite voucher. |
 | **receiver** | Whoever can open the object: the owner or joiner of an invite, or anyone holding a Deliver link. |
 
 ## 2. Addresses
@@ -126,7 +126,7 @@ header          = { version: 1, kind: "mailbox" | "deliver", address, issued_at_
 
 ## 4. The service
 
-### Write: ExeMem routes
+### Write: LastDB Cloud routes
 
 | Route | Request | Response | Who may call |
 | --- | --- | --- | --- |
@@ -290,7 +290,7 @@ No open decisions remain. Implementation is approved in the stages of section 8.
 ## Addendum A: first contact (invitations)
 
 How a database owner gets a new node into a shared database. The invite is
-store-and-forward through ExeMem. There is no node-to-node connection and no
+store-and-forward through LastDB Cloud. There is no node-to-node connection and no
 session. Sync stays on the relay: `log.streams` head listing, then `log.read`.
 The mailbox carries the invite request, the invite join, and Deliver.
 
@@ -303,7 +303,7 @@ The same rules:
 - Two messages: the joiner signs the request and seals it to the owner, and the
   owner signs the join and seals it to the joiner.
 - The token carries no database read key. The read key is in the join.
-- ExeMem carries ciphertext. It does not grant access.
+- LastDB Cloud carries ciphertext. It does not grant access.
 - One device decides. It binds the first valid request, publishes the grant on
   the signed log, then uploads the join. Removing the member stops renewal.
   The grant ends at its `until_ms`, at most 24 hours for an invite grant.
@@ -318,7 +318,7 @@ Where this differs, and why:
 - There is no session and no per-connection nonce. The request address, and the
   signed sealed request, take that nonce's place.
 - The transport is two fixed objects under `m/`, not a queue.
-  publisher-online let the same recipient retry. Here ExeMem accepts the
+  publisher-online let the same recipient retry. Here LastDB Cloud accepts the
   voucher once, so any later upload is rejected.
 - If the owner is offline, the invite expires at its end. publisher-online held
   the request until the publisher returned. The 24-hour cap is the wait.
@@ -393,10 +393,10 @@ Both objects live at `m/<hex>`. They use the existing 2-day `m/` retention windo
 
 ### Creating the invite
 
-The owner's node has a paid account. It registers the voucher with ExeMem on
+The owner's node has a paid account. It registers the voucher with LastDB Cloud on
 `POST /mailbox/v1/voucher`. The body is the voucher hash from
 `voucher_hash` (`lastdb-invite-voucher-v1` ‖ 0x00 ‖ voucher), the bound
-`address` (`request_address`), and an end time at most 24 hours out. ExeMem
+`address` (`request_address`), and an end time at most 24 hours out. LastDB Cloud
 stores the hash, bound `m/<address>`, the single-use bit, the 64 KiB cap, and
 the end. It does not store the raw voucher.
 
@@ -417,7 +417,7 @@ the end. It does not store the raw voucher.
    to the request address with `POST /mailbox/v1/invite-upload`. The voucher
    stands in for an account. The object is at most 64 KiB. A failed install
    never burns the invite.
-4. ExeMem hashes the voucher, verifies it is unused, unexpired, and bound to
+4. LastDB Cloud hashes the voucher, verifies it is unused, unexpired, and bound to
    `address`, atomically burns it and creates the write-once charge record for
    `m/<address>` (answering HTTP `409` `already_exists` if a charge record
    already exists), and presigns one PUT with `If-None-Match: *`. Any later
@@ -453,7 +453,7 @@ the end. It does not store the raw voucher.
    for an invite grant. There is no revocation.
 
 That cadence puts at most about 1,440 GETs per open invite per side per day on
-ExeMem. The 24-hour end caps the total.
+LastDB Cloud. The 24-hour end caps the total.
 
 An invitee has no paid account and cannot upload anything else. If the owner
 is offline, the invite expires when the token ends. The joiner stops reading.
@@ -497,7 +497,7 @@ read; that is the point of Deliver.
    (`lastdb-deliver-body-v1` ‖ 0x00 ‖ `JCS(header)` ‖ 0x00 ‖ `JCS(unsigned)`),
    encrypts it with `link_key` and a **fresh 96-bit CSPRNG nonce** into
    `0x01 ‖ nonce(12) ‖ ciphertext ‖ tag(16)` with `AAD = JCS(header)`, and
-   uploads it to the fixed deliver address. ExeMem checks the paid account,
+   uploads it to the fixed deliver address. LastDB Cloud checks the paid account,
    same-account ownership of any live `d/<address>`, and the 10 MiB cap.
 2. When the data changes, it uploads again to the same address with a newly
    generated 96-bit CSPRNG nonce and newer `issued_at_ms`; the new object

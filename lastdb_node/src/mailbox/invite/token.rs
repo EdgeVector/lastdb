@@ -20,7 +20,7 @@ use super::super::{contract_err, ensure_enabled, MailboxError};
 /// The redeem command, without the token argument.
 pub const REDEEM_COMMAND: &str = "lastdb mailbox invite redeem";
 /// Keep issued invite lifetime 60 seconds inside the 24-hour cap so minor owner clock skew
-/// ahead of ExeMem never trips voucher lifetime checks.
+/// ahead of LastDB Cloud never trips voucher lifetime checks.
 const INVITE_END_SKEW_BUFFER_MS: u64 = 60_000;
 
 /// What the owner keeps after signing an invite. Debug output does not print it.
@@ -39,7 +39,7 @@ pub struct IssuedInvite {
     /// Exclusive end, at most 24 hours after issue.
     #[zeroize(skip)]
     pub ends_at_ms: u64,
-    /// Hash ExeMem stores. The raw voucher stays inside `token`.
+    /// Hash LastDB Cloud stores. The raw voucher stays inside `token`.
     pub voucher_hash_hex: String,
     /// Canonical `Signed<InviteToken>` bytes.
     pub token: Vec<u8>,

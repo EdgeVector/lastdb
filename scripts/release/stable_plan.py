@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Freeze, gate, and smoke test a stable LastDB release.
 
-Exact-source gates wait on log-sync-proofs-complete. Deployed Exemem proofs
+Exact-source gates wait on log-sync-proofs-complete. Deployed LastDB Cloud proofs
 retry bare 5xx on presigned store GETs (see personal_proof_segments.store_download).
 """
 

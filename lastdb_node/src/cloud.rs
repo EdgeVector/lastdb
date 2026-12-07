@@ -55,7 +55,7 @@ pub(crate) fn local_development_relay() -> bool {
 ///
 /// `LASTDB_RELAY_URL` names a relay explicitly, for a reference relay or a
 /// deploy under test. Otherwise a node with saved cloud credentials uses the
-/// Exemem API it is connected to, which serves `/relay/v1`. A node with
+/// LastDB Cloud API it is connected to, which serves `/relay/v1`. A node with
 /// neither has no relay, and the sync loop idles without erroring.
 ///
 /// A home that has a relay captures every write of its personal database into

@@ -83,7 +83,7 @@ def exercise(cli, source):
 
 
 def exercise_dev(cli):
-    """One node on the ExeMem DEV relay: its own DEV account, a write the relay acknowledges, then deletion."""
+    """One node on the LastDB Cloud DEV relay: its own DEV account, a write the relay acknowledges, then deletion."""
     def dev(*args, **options):
         return subprocess.run([cli, "dev", *args], text=True, check=True, **options)
 
@@ -96,7 +96,7 @@ def exercise_dev(cli):
         directory = Path(status["directory"])
         node = status["nodes"][0]
         if status["relay"]["kind"] != "exemem-dev" or not status["relay"]["url"] or not node["account"] or not node["ready"]:
-            raise RuntimeError(f"the node is not enrolled on ExeMem DEV: {status['relay']} {node}")
+            raise RuntimeError(f"the node is not enrolled on LastDB Cloud DEV: {status['relay']} {node}")
         database = node["database"]
         participant_env = {"LASTDB_DEV_DATABASE_ID": database, "LASTDB_SOCKET_PATH": node["socket"]}
         os.environ.update(participant_env)
@@ -114,7 +114,7 @@ def exercise_dev(cli):
             time.sleep(2)
         if facts("status")["nodes"][0]["account"] != node["account"]:
             raise RuntimeError("the node changed its DEV account")
-        print("A session node enrolled its own DEV account and the ExeMem DEV relay acknowledged its write.")
+        print("A session node enrolled its own DEV account and the LastDB Cloud DEV relay acknowledged its write.")
     finally:
         dev("down", "--delete")
     if directory and directory.exists():

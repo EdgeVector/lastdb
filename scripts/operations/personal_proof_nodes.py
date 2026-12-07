@@ -63,7 +63,7 @@ def free_port():
 
 
 class DeployedRelay:
-    """A relay this script does not run: the deployed Exemem DEV relay. Only its origin is known.
+    """A relay this script does not run: the deployed LastDB Cloud DEV relay. Only its origin is known.
 
     It cannot be stopped, and its stored bytes and request log cannot be read. A step that needs
     either is not run against it. `OFFLINE_URL` is where a device points to be cut off from it.

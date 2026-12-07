@@ -14,7 +14,7 @@ def main():
     up = actions.add_parser("up", help="create or resume a session")
     up.add_argument("--preset", choices=("single", "org"))
     up.add_argument("--people-source", type=Path, help="People checkout or installed source for Org")
-    up.add_argument("--env", choices=("dev", "prod"), help="dev: sync through the ExeMem DEV relay with a fresh DEV account for each node")
+    up.add_argument("--env", choices=("dev", "prod"), help="dev: sync through the LastDB Cloud DEV relay with a fresh DEV account for each node")
     up.add_argument("--json", action="store_true", help="print the session facts as JSON")
     actions.add_parser("status", help="show node roles, readiness and database ID").add_argument("--json", action="store_true")
     for verb in ("start", "stop"):
@@ -67,7 +67,7 @@ def main():
                 session.delete()
                 print(f"Deleted session {session.name} ({session.root})")
                 if dev_relay:
-                    print("The node keys are gone with the homes. ExeMem DEV has no account deletion: the accounts "
+                    print("The node keys are gone with the homes. LastDB Cloud DEV has no account deletion: the accounts "
                           "and their relay data expire on the relay's own retention.")
             else:
                 session.stop_all()

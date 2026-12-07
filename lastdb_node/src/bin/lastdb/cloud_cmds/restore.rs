@@ -48,7 +48,7 @@ pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), St
         if url.is_empty() {
             return Err(lastdb_node::profile::endpoints::dev_setting_not_configured(
                 env,
-                "Exemem API URL",
+                "LastDB Cloud API URL",
             ));
         }
         url.to_owned()

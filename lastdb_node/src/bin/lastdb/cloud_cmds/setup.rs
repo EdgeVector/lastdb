@@ -112,7 +112,7 @@ pub(super) fn canonical_backup_endpoint(env: Environment) -> Result<String, Stri
     if url.is_empty() {
         return Err(lastdb_node::profile::endpoints::dev_setting_not_configured(
             env,
-            "Exemem API URL",
+            "LastDB Cloud API URL",
         ));
     }
     lastdb_node::cloud_backup_client::canonical_backup_endpoint(url).map_err(|e| e.to_string())

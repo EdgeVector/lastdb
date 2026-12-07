@@ -4,7 +4,7 @@ name = "exemem_cloud_api"
 version = "0.1.0"
 edition.workspace = true
 publish = false
-description = "Canonical non-relay Exemem cloud HTTP API contracts: auth/CLI register, payments, developer API keys, app registry, signed index/rank, and node release lists. No I/O."
+description = "Canonical non-relay LastDB Cloud HTTP API contracts: auth/CLI register, payments, developer API keys, app registry, signed index/rank, and node release lists. No I/O."
 
 [lib]
 test = false

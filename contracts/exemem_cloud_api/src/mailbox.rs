@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 /// Paid upload of one mailbox or deliver object.
 pub const MAILBOX_UPLOAD_PATH: &str = "/mailbox/v1/upload";
-/// Paid registration of one invite voucher. ExeMem stores the hash only.
+/// Paid registration of one invite voucher. LastDB Cloud stores the hash only.
 pub const MAILBOX_VOUCHER_PATH: &str = "/mailbox/v1/voucher";
 /// One invite-request upload. The voucher replaces account authentication.
 pub const MAILBOX_INVITE_UPLOAD_PATH: &str = "/mailbox/v1/invite-upload";
@@ -132,7 +132,7 @@ pub struct MailboxVoucherRequest {
     pub ends_at_ms: u64,
 }
 
-/// Confirmation that ExeMem stored the voucher hash and its bound address.
+/// Confirmation that LastDB Cloud stored the voucher hash and its bound address.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]

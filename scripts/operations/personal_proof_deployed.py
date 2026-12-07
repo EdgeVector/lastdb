@@ -1,4 +1,4 @@
-"""The personal database proof against a deployed relay (the Exemem DEV relay), with a fresh identity.
+"""The personal database proof against a deployed relay (the LastDB Cloud DEV relay), with a fresh identity.
 
 `personal_database_proof.py --relay-url` runs this instead of the reference relay scenarios. The
 identity is new on every run: `admin backup init` makes a seed offline, the personal database id
@@ -89,7 +89,7 @@ def a_writes(relay, a, state, out):
         for key in keys:
             expect(state, ALPHA, key, "bulk")
     # Large entries, one write each, made while A is cut off from the relay so they wait in the
-    # spool and go up together: one upload then carries far more than 350,000 bytes (the Exemem
+    # spool and go up together: one upload then carries far more than 350,000 bytes (the LastDB Cloud
     # relay refused any such request until 2026-11-25), and a restore reads them back in pages.
     wait("A to upload what it wrote", a.synced_up, seconds=SYNC_SECONDS)
     a.point_at(relay.OFFLINE_URL)
@@ -325,7 +325,7 @@ def prove_deployed(relay, devices, out, entry_audit):
     report["cloud"] = step("the cloud does not grow beyond the local store", cloud_rounds, relay, a, [b, c, d], phrase, out)
     reconciled = step("reconcile the relay with the accounts", reconcile_deployed, relay, a, [a, b, c, d], entry_audit)
     report["reconcile"] = reconciled
-    # What the Exemem audit reads (exemem-infra): the database, who publishes it, the account the relay bills,
+    # What the LastDB Cloud audit reads (exemem-infra): the database, who publishes it, the account the relay bills,
     # the streams as the nodes hold them, and what the nodes say they put there.
     report["database_id"] = reconciled["database_id"]
     report["publisher_node_key"] = reconciled["publisher_node_key"]
@@ -345,8 +345,8 @@ def prove_deployed(relay, devices, out, entry_audit):
 def render(report):
     """The job summary, in Markdown: what ran, what was skipped and why, timings and bytes."""
     snap, a, c, usage, cloud = report["snapshot"], report["a_writes"], report["c_restore"], report["usage"], report["cloud"]
-    lines = ["## Personal database on the deployed Exemem DEV relay", "",
-             "A fresh identity for this run (seed made offline, no account or secret). Relay origin: configured Exemem DEV relay.",
+    lines = ["## Personal database on the deployed LastDB Cloud DEV relay", "",
+             "A fresh identity for this run (seed made offline, no account or secret). Relay origin: configured LastDB Cloud DEV relay.",
              "", "### Ran", "", "The relay cannot be stopped, so the edit-apart step cuts a device off by restarting it with an "
              "unreachable relay address.", "", "| Step | Seconds |", "|---|---|"]
     lines += [f"| {item['step']} | {item['seconds']} |" for item in report["steps"]]
@@ -368,7 +368,7 @@ def render(report):
               f"- From round 1 to round {len(cloud['rounds'])} the relay went from {cloud['rounds'][0]['relay_bytes']} to "
               f"{cloud['rounds'][-1]['relay_bytes']} bytes with data of the same size; the sweeps released "
               f"{usage['released_blobs']} files ({usage['released_blob_bytes']} bytes).",
-              "", "### What the nodes say they put on the relay (for Exemem's own audit)", "",
+              "", "### What the nodes say they put on the relay (for LastDB Cloud's own audit)", "",
               f"- Database `{report['database_id']}`, publisher node key `{report['publisher_node_key']}`, billed account "
               f"`{report['account_id']}`.",
               f"- Entries put: {usage['entries']} ({usage['entry_bytes']} bytes, the JSON of each entry as sent); released by trims: "

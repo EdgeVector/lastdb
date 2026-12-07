@@ -1,4 +1,4 @@
-//! Wire DTOs and path constants for the Exemem App Registry API and signed static
+//! Wire DTOs and path constants for the LastDB Cloud App Registry API and signed static
 //! app interface lists (`v1/lists/*`) and rank documents (`v1/rank/*`).
 
 pub use crate::registry_rank::{

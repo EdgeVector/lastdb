@@ -57,7 +57,7 @@ impl SeenNonces {
 pub(crate) struct Refusals {
     /// Route to the field of the refusal it still owes (`--refuse-first`).
     owed: Mutex<HashMap<String, String>>,
-    /// Nonces seen on authenticated requests: a replayed nonce is always 401, as on Exemem.
+    /// Nonces seen on authenticated requests: a replayed nonce is always 401, as on LastDB Cloud.
     nonces: Mutex<SeenNonces>,
 }
 

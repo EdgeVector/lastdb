@@ -31,7 +31,7 @@ from openapi_extra_checks import diff_unreferenced_schemas
 CRATE_SNAPSHOTS = (
     (
         "exemem-relay.openapi.json",
-        "Exemem Relay API",
+        "LastDB Cloud Relay API",
         "cargo run -p relay_protocol --features schema --bin relay-protocol-openapi",
     ),
     (
@@ -51,7 +51,7 @@ CRATE_SNAPSHOTS = (
     ),
     (
         "exemem-cloud.openapi.json",
-        "Exemem Cloud API",
+        "LastDB Cloud API",
         "cargo run -p exemem_cloud_api --features schema --bin exemem-cloud-openapi",
     ),
 )
@@ -153,7 +153,7 @@ def check_cloud_contract(
         print("exemem cloud API contract changelog:")
         print(cl_report)
         with details_file.open("a", encoding="utf-8") as out:
-            out.write(f"\n### Exemem Cloud API Changes\n\n```text\n{cl_report}\n```\n")
+            out.write(f"\n### LastDB Cloud API Changes\n\n```text\n{cl_report}\n```\n")
     if not flagged and not extra_breaking:
         print("exemem cloud API contract: no breaking changes")
         return True, "changed (compatible)" if cl_report else "unchanged"
@@ -161,8 +161,8 @@ def check_cloud_contract(
         print("exemem cloud API contract: breaking change approved by label exemem-cloud-api-break-approved")
         return True, "approved (exemem-cloud-api-break-approved)"
     print(
-        "::error::The Exemem Cloud API contract changed in a way that breaks deployed CLIs. "
-        "Prefer expand-and-contract on Exemem first; an intentional break requires label "
+        "::error::The LastDB Cloud API contract changed in a way that breaks deployed CLIs. "
+        "Prefer expand-and-contract on LastDB Cloud first; an intentional break requires label "
         "`exemem-cloud-api-break-approved`."
     )
     return False, "breaking change"
@@ -244,7 +244,7 @@ def _run_gates(
     ]
     if "relay-contract-break-approved" in labels:
         relay_cmd.append("--break-approved")
-    relay_ok = run_gate(relay_cmd, "Exemem Relay API contract")
+    relay_ok = run_gate(relay_cmd, "LastDB Cloud Relay API contract")
 
     lastdb_cmd = [
         sys.executable, "scripts/ci/lastdb_api_breaking.py",
@@ -276,7 +276,7 @@ def _run_gates(
         disk_cmd.append("--break-approved")
     disk_ok = run_gate(disk_cmd, "LastDB Disk Format contract")
 
-    print("\n=== Exemem Cloud API contract ===", flush=True)
+    print("\n=== LastDB Cloud API contract ===", flush=True)
     cloud_ok, cloud_note = check_cloud_contract(
         args.base, has_base, args.generated_dir / "exemem-cloud.openapi.json",
         args.oasdiff, "exemem-cloud-api-break-approved" in labels, details_file,

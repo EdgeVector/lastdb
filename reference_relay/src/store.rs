@@ -118,7 +118,7 @@ impl Store {
             Ok(raw) => {
                 let existing: Value = serde_json::from_slice(&raw)
                     .map_err(|_| ApiError::invalid(error_fields::ENTRIES))?;
-                // A segment that ends here holds the entry: a repeat, as on the Exemem relay.
+                // A segment that ends here holds the entry: a repeat, as on the LastDB Cloud relay.
                 if existing.get("segment").is_some() {
                     return Ok(PreparedEntry::BatchDuplicate);
                 }

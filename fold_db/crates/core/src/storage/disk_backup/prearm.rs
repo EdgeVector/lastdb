@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 const READY: &str = disk_format::layout::PREARM_READY_FILE;
 const STAGING: &str = disk_format::layout::PREARM_STAGING_FILE;
 const SOURCE_FRONTIER: &str = disk_format::layout::PREARM_SOURCE_FRONTIER_FILE;
-// Match the snapshot manifest's file count bound and the Exemem relay's 5 GB single-blob ceiling.
+// Match the snapshot manifest's file count bound and the LastDB Cloud relay's 5 GB single-blob ceiling.
 const MAX_FILES: usize = 4096;
 const MAX_FILE_BYTES: u64 = 5_000_000_000;
 

@@ -1,7 +1,7 @@
 """Step 17 of the personal database proof: a relay answer that says try again is tried again.
 
 The reference relay answers the first `log/streams` request after each start with HTTP 429
-`rate_limited` and the field `provider.dynamo.conflict`, which is what the Exemem relay says when a
+`rate_limited` and the field `provider.dynamo.conflict`, which is what the LastDB Cloud relay says when a
 transaction of the request collided with another. A client signs a request with a nonce that the
 relay consumes even when it refuses the request, so a retry that reused the nonce would get 401.
 The reference relay refuses a nonce it has seen when it is run for this step.

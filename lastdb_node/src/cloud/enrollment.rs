@@ -155,7 +155,7 @@ pub async fn register_native_device(
     if base.is_empty() {
         return Err(endpoints::dev_setting_not_configured(
             environment,
-            "Exemem API URL",
+            "LastDB Cloud API URL",
         ));
     }
     let url = https(&format!(

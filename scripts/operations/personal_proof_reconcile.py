@@ -301,7 +301,7 @@ def account_id(a):
 
 
 def reconcile_deployed(relay, a, devices, binary):
-    """The routes of a deployed relay against the accounts of every device. Returns what Exemem's audit needs."""
+    """The routes of a deployed relay against the accounts of every device. Returns what LastDB Cloud's audit needs."""
     started = time.monotonic()
     require(binary is not None, "the deployed relay run needs --entry-audit, the entry_audit binary")
     database, node = a.database, node_hex(a)

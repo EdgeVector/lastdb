@@ -133,7 +133,7 @@ It should always test to make sure that share works." He then specified:
 The fresh-home record/Share/Files product operation runs on every required CI
 invocation, without a path-based skip. Live signed invitations and recipient
 registration use the accepted-main DEV product operation.
-The existing four-case LastDB–ExeMem DEV suite runs daily, not on every push.
+The existing four-case LastDB–LastDB Cloud DEV suite runs daily, not on every push.
 Hourly owned-scope cleanup remains separate from the daily product result.
 Cloud work stays serialized, isolated from pull-request code, and within the
 existing source-gate, owned-scope, credential, retirement and cleanup limits.
@@ -219,7 +219,7 @@ config (`LASTDB_DEV_ENVIRONMENTS_JSON` or
 ### Scoped extension: app dependencies rank proof (Tom, 2026-12-01)
 
 Tom approved ranking from signed app manifests only and required: no unit
-tests; proof is an operations proof script run against Exemem DEV with
+tests; proof is an operations proof script run against LastDB Cloud DEV with
 synthetic data, under the existing proof scripts, that publishes a throwaway
 app with dependencies to DEV next and verifies the signed rank file.
 
