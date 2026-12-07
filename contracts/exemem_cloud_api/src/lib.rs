@@ -1,8 +1,8 @@
 //! Canonical non-relay Exemem Cloud HTTP API contracts.
 //!
 //! Pure data and wire DTOs (no I/O, network, clock, or randomness).
-//! Public mailbox reads name `mailbox.dev.lastdb.com` and `mailbox.lastdb.com`.
-//! Other origins stay in `lastdb_node/environments.json`.
+//! Environment-specific origins (including `mailbox_origin`) and pinned keys
+//! live in `lastdb_node/environments.json` and runtime DEV configuration.
 //! Covers:
 //! - [`auth`]: CLI device registration, payments status/checkout/portal, and developer API keys.
 //! - [`mailbox`]: Contract-only encrypted mailbox upload; paid accounts upload objects, and one invite voucher pays for a single 64 KiB request.

@@ -329,7 +329,7 @@ so far, never an error that loses them. The caller adds the counts of every 200 
 - **Admission does not depend on the log.** A relay that drops a `grant` entry keeps
   the grant in its admission state first (the reference relay keeps the signed entry
   under `grants/<database>/`, and folds those and the grants still in the log when it
-  opens; Exemem keeps the grant index in rows). A member whose grant entry went is
+  opens; a hosted relay persists its grant index apart from trimmed log entries). A member whose grant entry went is
   admitted exactly as before, after a restart too. Grants only add, so the state is
   the union and the order does not matter.
 - **Who reads behind it.** A member or owner device whose position is below a floor
@@ -343,13 +343,12 @@ so far, never an error that loses them. The caller adds the counts of every 200 
   device that is already past the positions see no difference. A read of all devices
   of a writer returns the entries that are stored.
 - **A late repeat of an append.** `log.append` of an entry at or below a stream's floor is
-  answered as a duplicate and stored nowhere, and not charged: the floor is part of append
-  admission (Exemem: a condition in the same transaction as the write; the reference relay:
-  the entry is taken back when the floor is found at or above it). The entry was on the
+  answered as a duplicate and stored nowhere, and not charged: the floor check is atomic with
+  the write (the entry is never persisted below the floor). The entry was on the
   relay, because a floor is only set from stored entries. A read there is 410 whether or not
   an item exists.
-- **Billing (Exemem).** The stored-bytes counter of the publisher goes down by the
-  stored length of exactly the entries deleted, in the same transaction
+- **Billing (LastDB Cloud).** The accounted stored-bytes balance of the publisher goes down atomically
+  by the stored length of exactly the entries deleted, in the same step
   as each delete, so a repeated or concurrent call subtracts nothing twice.
 - **Old nodes.** A node that never calls it leaves the relay as it was.
 
@@ -364,8 +363,7 @@ A personal database's node sends the entries of its device stream as **segments*
 bytes of a run of consecutive entries live in one blob, and the relay keeps one small
 item that names the blob. The entries are the same signed entries, one per write, signed
 when the write commits; only where their bytes are stored changes. A segment keeps entry
-bytes out of the relay's item store (Exemem: one DynamoDB partition per database, 1,000
-write units a second, one unit per KB, doubled in a transaction). Tom approved it on
+bytes out of the relay's log index and keeps large writes in the blob store. Tom approved it on
 2026-11-25 (`design-lastdb-relay-log-segments-20261125`). The publisher may send
 segments on any stream of its own; the node sends them for a personal database only.
 Shared databases keep inline entries.
@@ -402,7 +400,7 @@ repeat.
   `invalid_request`, field `segment.<name>`). An unknown field is 400, field `segment`.
 - **The blob.** `sha256` must be committed with exactly `bytes`, and not dropped (404
   `not_found`, field `segment.sha256`). The node then uploads it again and repeats the
-  append. On Exemem the check is a condition in the transaction that stores the item, so a
+  append. The blob existence check is atomic with storing the segment item, so a concurrent
   `blob.drop` cannot remove the blob between the check and the item.
 - **Snapshot entries stay inline.** `log.trim` and `blob.drop` read the named snapshot
   entry by its key, so the snapshot stream holds entries only. A segment there is refused
@@ -550,7 +548,7 @@ store that serves ranges answers 206 with a `Content-Range` that starts at `<sta
 that does not answers 200 with the whole blob, and the client starts the file over on that
 answer. So a relay must not sign a presigned GET in a way that forbids a `Range` header, and it
 loses nothing when its store ignores one. The client checks the SHA-256 of the whole file either
-way. Exemem's presigned GET signs `host` only, and the reference relay serves this one form of
+way. Presigned GET URLs permit `Range` headers, and the reference relay serves this one form of
 range. The relay probe asks for a range on every run and reports the answer (`range_get`). The
 rule that replaces a slow connection is the client's (`relay_transfer`,
 `SLOW_FLOOR_BYTES_PER_SECOND`): under 2 MiB a second over 5 seconds, at most twice in a download,
@@ -568,8 +566,8 @@ The object store, or the reference relay, refuses a body of another length or di
 400 and refuses a request that leaves the header out. The commit step confirms the length and
 the recorded checksum and reads no object bytes. The signed log entry still names the blob by
 its SHA-256 only, never by a URL, and a blob the relay already holds answers begin with HTTP 200
-and no `upload`. Exemem's store is Backblaze B2, which enforces the signed header on a presigned
-single PUT and returns it on HeadObject (probed on the DEV bucket, 2026-11-23).
+and no `upload`. The hosted object store enforces the signed checksum header on a presigned
+single PUT and returns it on head checks.
 
 **A relay's limit on one blob.** A relay may refuse a blob that is larger than it accepts. It
 answers the `blob.put` begin (before any upload) with HTTP 400, code `invalid_request`, field
@@ -707,11 +705,9 @@ relay that trimmed them, from the grants it kept apart).
 
 ## Sizes
 
-The protocol sets no size limit of its own. The hosted relay (Exemem) runs on AWS
-Lambda, so its platform limits are the protocol's: one request and one response are
-each at most 6 MB (6 × 1024 × 1024 bytes), and one stored entry is one DynamoDB item,
-at most 400 KB. The reference relay holds requests and responses to the same 6 MB, so
-CI sees what the hosted relay does.
+The protocol enforces a 6 MB (6 × 1024 × 1024 bytes) request and response body limit
+and a 400 KB limit per stored inline entry. The reference relay holds requests and responses
+to the same 6 MB, so CI sees what the hosted relay contract requires.
 
 - A sender sizes each `log.append` call to fit the request limit (the node caps each
   outgoing batch at `relay_protocol::BATCH_BYTES`, 2 MiB).
@@ -756,7 +752,7 @@ platform set that number. Once brain text moved into ~44 KB entries, every full
 | 410 | `trimmed` | `log.read` starts at an entry that `log.trim` dropped |
 | 426 | `upgrade_required` | `request.protocol` |
 | 429 | `rate_limited` | quota / rate limits (publisher-billed) |
-| 500 | `unavailable` | unknown or service Dynamo errors, or the relay could not reach its object store; retry (same as 429) |
+| 500 | `unavailable` | transient backend database or object-store failure; retry (same as 429) |
 
 Relay grant refusals use **403** `forbidden` (spam/cost gate), not AcceptEntry. A 500
 `unavailable` is not a chain conflict and is not final.

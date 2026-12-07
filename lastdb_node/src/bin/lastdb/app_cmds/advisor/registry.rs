@@ -83,10 +83,15 @@ impl RegistryClient {
             if !needed.contains(entry.app_id.as_str()) {
                 continue;
             }
-            match self
-                .fetch_manifest(entry)
-                .and_then(|manifest| extract_verified_app_schemas(entry, &manifest, &rank))
-            {
+            let fetched = match self.fetch_entry_manifest(entry, &list.tarballs) {
+                Ok(Some(manifest)) => extract_verified_app_schemas(entry, &manifest, &rank),
+                Ok(None) => {
+                    skipped_apps.insert(entry.app_id.as_str());
+                    continue;
+                }
+                Err(err) => Err(err),
+            };
+            match fetched {
                 Ok(rows) => {
                     for (prepared, row_meta) in rows {
                         meta.push(row_meta);
@@ -240,7 +245,46 @@ impl RegistryClient {
         Ok((bytes, signature))
     }
 
-    fn fetch_manifest(&self, entry: &app_identity_crypto::ListEntry) -> Result<Value, String> {
+    fn fetch_entry_manifest(
+        &self,
+        entry: &app_identity_crypto::ListEntry,
+        tarballs: &BTreeMap<String, app_identity_crypto::RegistryTarballMeta>,
+    ) -> Result<Option<Value>, String> {
+        let key = app_identity_crypto::tarball_key(&entry.app_id, &entry.sha);
+        if let Some(meta) = tarballs.get(&key) {
+            if let Some(manifest) = self.fetch_manifest_from_tarball(entry, meta)? {
+                return Ok(Some(manifest));
+            }
+        }
+        if entry.audience.as_deref() == Some("private") {
+            return Ok(None);
+        }
+        self.fetch_raw_github_manifest(entry)
+    }
+
+    fn fetch_manifest_from_tarball(
+        &self,
+        entry: &app_identity_crypto::ListEntry,
+        meta: &app_identity_crypto::RegistryTarballMeta,
+    ) -> Result<Option<Value>, String> {
+        let base = self.index_base()?;
+        let url = format!("{base}/tarballs/{}/{}.tar.gz", entry.app_id, entry.sha);
+        match self.fetch_outcome(&url, meta.size)? {
+            FetchOutcome::Bytes(bytes) => super::tarball_manifest::extract_manifest(
+                &bytes,
+                meta.size,
+                &meta.sha256,
+                MAX_MANIFEST_BYTES as usize,
+            )
+            .map(Some),
+            FetchOutcome::Absent(_) => Ok(None),
+        }
+    }
+
+    fn fetch_raw_github_manifest(
+        &self,
+        entry: &app_identity_crypto::ListEntry,
+    ) -> Result<Option<Value>, String> {
         let (owner, repo) = github_repo(&entry.source).ok_or_else(|| {
             format!(
                 "listed app {} has a source that is not a public GitHub repository",
@@ -251,13 +295,17 @@ impl RegistryClient {
             "https://raw.githubusercontent.com/{owner}/{repo}/{}/lastdb-app.json",
             entry.sha
         );
-        let bytes = self.fetch_bytes(&url, MAX_MANIFEST_BYTES)?;
-        serde_json::from_slice(&bytes).map_err(|error| {
-            format!(
-                "listed app {} manifest at {} is not JSON: {error}",
-                entry.app_id, entry.sha
-            )
-        })
+        match self.fetch_outcome(&url, MAX_MANIFEST_BYTES)? {
+            FetchOutcome::Bytes(bytes) => {
+                serde_json::from_slice(&bytes).map(Some).map_err(|error| {
+                    format!(
+                        "listed app {} manifest at {} is not JSON: {error}",
+                        entry.app_id, entry.sha
+                    )
+                })
+            }
+            FetchOutcome::Absent(_) => Ok(None),
+        }
     }
 
     fn fetch_bytes(&self, url: &str, limit: u64) -> Result<Vec<u8>, String> {

@@ -7,7 +7,7 @@ use std::path::Path;
 use super::managed::{activate, app_root, lock, receipt, ManagedReceipt};
 use super::managed_manifest::InstallPlan;
 use super::managed_receipt_codec as receipt_codec;
-use super::managed_steps::{steps, StepPhase};
+use super::managed_steps::{steps_quiet, StepPhase};
 use super::{str_err, RECEIPT_FILE};
 
 pub(crate) fn is_rejected_source(root: &Path, sha: &str) -> bool {
@@ -207,7 +207,7 @@ pub(super) fn restore_previous(root: &Path, home: &Path) -> Result<ManagedReceip
     // A restricted app is probed by `activate` -> `verify` after its prior schemas
     // and grant are restored, matching `stage`.
     if !restricted && !prior.inactive {
-        steps(
+        steps_quiet(
             &source,
             home,
             &prior.app_id,

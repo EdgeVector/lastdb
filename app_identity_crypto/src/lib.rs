@@ -12,6 +12,7 @@ use thiserror::Error;
 mod access;
 mod delegation;
 mod dependencies;
+mod envelope;
 mod list;
 mod list_compat;
 mod revocation;
@@ -31,7 +32,13 @@ pub use dependencies::{
     DependencyDeclaration, DependencyRequirements,
 };
 pub use ed25519_dalek::{SigningKey, VerifyingKey};
-pub use exemem_cloud_api::registry::IndexSignatureEnvelope as IndexSignature;
+pub use envelope::{
+    decode_signed_bundle, decode_signed_bundle_with_limit, verify_detached_index_signature,
+    verify_detached_index_signature_with_key, verify_index_envelope,
+    verify_index_envelope_with_key, verify_signed_bytes, IndexSignatureEnvelope,
+    IndexSignatureEnvelope as IndexSignature, SignedIndexEnvelope, MAX_SIGNATURE_ENVELOPE_BYTES,
+    MAX_SIGNED_INDEX_BYTES,
+};
 pub use list::{
     github_repo, interface_list_path, load_interface_list, load_interface_list_bundle,
     load_interface_list_detailed, valid_app_id, valid_dependencies, valid_source, validate_channel,
@@ -154,61 +161,4 @@ pub fn verify(
 #[must_use]
 pub fn key_id(verifying_key: &VerifyingKey) -> String {
     sha256_hex(&verifying_key.to_bytes())
-}
-
-/// Decode an atomic `{ payload, signature }` signed index envelope into its raw
-/// JSON bytes and detached signature metadata, enforcing the 3 MiB envelope cap.
-pub fn decode_signed_bundle(envelope_bytes: &[u8]) -> Result<(Vec<u8>, IndexSignature), String> {
-    if envelope_bytes.len() > exemem_cloud_api::registry::MAX_SIGNED_INDEX_OBJECT_BYTES {
-        return Err("signed index bundle exceeds 3 MiB".into());
-    }
-    let bundle: exemem_cloud_api::registry::SignedInterfaceListEnvelope =
-        serde_json::from_slice(envelope_bytes)
-            .map_err(|e| format!("invalid signed index bundle: {e}"))?;
-    let bytes = BASE64
-        .decode(bundle.payload)
-        .map_err(|_| "signed index bundle payload is not base64".to_string())?;
-    if bytes.len() > MAX_LIST_BYTES {
-        return Err("signed index payload exceeds 2 MiB".into());
-    }
-    Ok((bytes, bundle.signature))
-}
-
-/// Verify a registry list or rank document against the pinned list key.
-///
-/// The signature covers the hex SHA-256 of `payload_bytes` (UTF-8), matching
-/// the KMS envelope used for `v1/lists` and `v1/rank`.
-pub fn verify_signed_bytes(
-    trust: &VerifyingKey,
-    payload_bytes: &[u8],
-    signature: &IndexSignature,
-) -> Result<(), String> {
-    if signature.alg != "ed25519" {
-        return Err(format!(
-            "index signature alg is '{}', expected ed25519",
-            signature.alg
-        ));
-    }
-    let expected_key_id = key_id(trust);
-    if signature.key_id != expected_key_id {
-        return Err(format!(
-            "index is signed by key {} but this binary trusts {}",
-            signature.key_id, expected_key_id
-        ));
-    }
-    let digest = sha256_hex(payload_bytes);
-    if signature.payload_sha256 != digest {
-        return Err(format!(
-            "index bytes hash to {digest} but the signature names {}",
-            signature.payload_sha256
-        ));
-    }
-    let raw = BASE64
-        .decode(signature.sig.trim())
-        .map_err(|e| format!("index signature is not valid base64: {e}"))?;
-    let sig: [u8; SIGNATURE_LEN] = raw
-        .try_into()
-        .map_err(|_| "index signature is not 64 bytes".to_string())?;
-    verify(trust, &sig, digest.as_bytes())
-        .map_err(|_| "index signature does not verify".to_string())
 }

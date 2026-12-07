@@ -1,20 +1,18 @@
 //! Encrypted mailbox upload. Contract only.
 //!
-//! `POST /mailbox/v1/upload` returns one presigned R2 PUT for an authenticated
-//! account that is currently paid. The URL lasts 5 minutes and is bound to the
-//! declared size and SHA-256. Mailbox objects (`m/<address>`) are write-once:
-//! any upload or invite-upload to an `m/<address>` that already has a charge
-//! record is rejected with HTTP 409 [`ALREADY_EXISTS_CODE`], enforced by a
-//! conditional DynamoDB charge-record create and R2 `If-None-Match: *`. Live
-//! deliver objects (`d/<address>`) are bound to their creating `user_hash`;
-//! same-account uploads overwrite the object, while a cross-account overwrite
-//! is rejected with HTTP 403. Every voucher is bound to its registered
-//! `m/<address>`.
+//! `POST /mailbox/v1/upload` returns one presigned HTTPS PUT for an
+//! authenticated account that is currently paid. The URL lasts 5 minutes and
+//! is bound to the declared size and SHA-256. Mailbox objects (`m/<address>`)
+//! are write-once: any upload or invite-upload to an `m/<address>` that
+//! already exists is rejected with HTTP 409 [`ALREADY_EXISTS_CODE`] (and
+//! presigned `m/` PUTs enforce `If-None-Match: *`). Live deliver objects
+//! (`d/<address>`) are bound to their creating account; same-account uploads
+//! overwrite the object, while a cross-account overwrite is rejected with
+//! HTTP 403. Every voucher is bound to its registered `m/<address>`.
 //!
-//! Public reads are not this API. They are
-//! `GET https://mailbox.dev.lastdb.com/m/{address}` and
-//! `GET https://mailbox.lastdb.com/m/{address}` (DEV and PROD), and `/d/{address}`
-//! on the same hosts.
+//! Public reads are not this API. They use `GET /m/{address}` and
+//! `GET /d/{address}` on the environment's `mailbox_origin`
+//! (`lastdb_node/environments.json` and runtime DEV configuration).
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -46,18 +44,6 @@ pub const RATE_LIMITED_CODE: &str = "rate_limited";
 pub const ALREADY_EXISTS_CODE: &str = "already_exists";
 /// HTTP 403 error code returned when a live `d/<address>` belongs to another account.
 pub const CROSS_ACCOUNT_CODE: &str = "cross_account";
-/// DEV public read host.
-pub const MAILBOX_DEV_HOST: &str = "mailbox.dev.lastdb.com";
-/// PROD public read host.
-pub const MAILBOX_PROD_HOST: &str = "mailbox.lastdb.com";
-/// Public GET of one mailbox object on DEV. `{address}` is 64 lowercase hex characters.
-pub const MAILBOX_DEV_READ_URL: &str = "https://mailbox.dev.lastdb.com/m/{address}";
-/// Public GET of one mailbox object on PROD. `{address}` is 64 lowercase hex characters.
-pub const MAILBOX_PROD_READ_URL: &str = "https://mailbox.lastdb.com/m/{address}";
-/// Public GET of one deliver object on DEV. `{address}` is 64 lowercase hex characters.
-pub const DELIVER_DEV_READ_URL: &str = "https://mailbox.dev.lastdb.com/d/{address}";
-/// Public GET of one deliver object on PROD. `{address}` is 64 lowercase hex characters.
-pub const DELIVER_PROD_READ_URL: &str = "https://mailbox.lastdb.com/d/{address}";
 
 /// Which object the presigned PUT may write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,7 +79,7 @@ pub struct MailboxUploadRequest {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MailboxUploadResponse {
-    /// R2 PUT URL. Valid for [`PRESIGN_TTL_SECONDS`] and bound to `size` and `sha256`
+    /// Presigned HTTPS PUT URL. Valid for [`PRESIGN_TTL_SECONDS`] and bound to `size` and `sha256`
     /// (plus `If-None-Match: *` for write-once `m/<address>`).
     pub url: String,
     /// Seconds until the URL expires. Always [`PRESIGN_TTL_SECONDS`].
