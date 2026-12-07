@@ -69,7 +69,7 @@ fn relative(path: &str) -> Result<PathBuf, String> {
 }
 
 /// Read `source/lastdb-app.json` only when it is a regular non-symlink file inside `source`.
-pub(super) fn read_manifest(source: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn read_manifest(source: &Path) -> Result<Vec<u8>, String> {
     let path = source.join("lastdb-app.json");
     let meta = fs::symlink_metadata(&path).map_err(str_err)?;
     if meta.file_type().is_symlink() || !meta.is_file() {
