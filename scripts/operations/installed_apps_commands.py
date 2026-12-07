@@ -54,12 +54,6 @@ COMMANDS = {
         step("person list", ["people", "--data-dir", "{home}", "person", "list"]),
     ],
     "lastcorp": [step("agents", ["lastcorp", "agents"])],
-    "situations": [
-        step("add", ["situations", "add", "ci-app-gate", "--project=ci", "--title", "CI app gate",
-                     "--level", "note", "--owner", "ci", "--detail", "installed apps proof"]),
-        step("brief", ["situations", "brief", "--project=ci"], expect="CI app gate"),
-        step("close", ["situations", "close", "ci-app-gate", "--project=ci"]),
-    ],
 }
 
 

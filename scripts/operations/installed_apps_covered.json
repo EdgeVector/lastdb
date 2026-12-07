@@ -9,14 +9,14 @@
     "org": "public",
     "papercuts": "public",
     "people": "public",
-    "remote": "private",
-    "situations": "public"
+    "remote": "private"
   },
   "excluded": {
     "routines": "Tom retired routinesd on 2026-12-02; do not install, invoke or create its services.",
     "loom": "Tom retired Loom on 2026-12-02; do not install, invoke or recreate its jobs.",
     "lastdb-disk": "The obsolete segment analyzer was retired in EdgeVector/lastdb-disk#9; it cannot read current homes.",
     "kanban": "Tom keeps Kanban off; do not install, invoke or initialize it until he re-enables it.",
+    "situations": "Tom keeps Situations off; do not install, invoke or initialize it until he re-enables it.",
     "configurations": "Tom retired Configurations on 2026-12-07 and its repository is archived; do not install or invoke it.",
     "reconciler": "Tom retired Reconciler on 2026-12-07 and its repository is archived; do not install or invoke it.",
     "state-machine": "Tom retired State machine on 2026-12-07 and its repository is archived; do not install or invoke it."
