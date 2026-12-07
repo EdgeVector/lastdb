@@ -10,8 +10,10 @@ from pathlib import Path
 import time
 
 from harness import send_unix_request
+from record_mailbox import exercise_api as exercise_mailbox_api
 
 APP, OTHER = "contract-sample", "contract-other"
+MAILBOX_OTHER = "contract-mailbox"
 ITEM, ENTRY, LISTED, ABSENT = (f"{APP}/{name}" for name in ("Item", "Entry", "Listed", "Absent"))
 THING = f"{OTHER}/Thing"
 HASH = {"primary": {"kind": "hash"}, "alternates": {}}
@@ -34,14 +36,14 @@ def item_schema(*added):
 
 
 def manifests():
-    """The sample app and a second app, in the form of an app manifest.
+    """The sample app and its permission peers, in the form of app manifests.
 
     The sample app's grant names a schema that is not installed (`Absent`), so the node's
     answer for an absent schema is reached and is not hidden by the grant check.
     """
     names = [ITEM, ENTRY, LISTED, ABSENT]
     return [
-        {"app_id": APP, "access": {"read": names, "write": names, "extensions": []}, "schemas": [
+        {"app_id": APP, "access": {"read": names, "write": names, "extensions": ["mailbox"]}, "schemas": [
             item_schema(),
             {"name": ENTRY, "schema_type": "HashRange", "record_keys": HASH_RANGE, "fields": {
                 "list": text("List that holds the entry."),
@@ -52,6 +54,7 @@ def manifests():
         {"app_id": OTHER, "access": {"read": [THING], "write": [THING], "extensions": []}, "schemas": [
             {"name": THING, "schema_type": "Hash", "record_keys": HASH, "fields": {
                 "thing_id": text("Stable identifier of the thing.")}}]},
+        {"app_id": MAILBOX_OTHER, "access": {"read": [], "write": [], "extensions": ["mailbox"]}, "schemas": []},
     ]
 
 
@@ -284,6 +287,20 @@ def declare(app, tag, kept=False):
     row = app.one(ITEM, {"hash": name})
     require(row and held(row["record"]) == {"item_id": name, "tag": f"decl-{tag}", "body": "v1"},
             f"a record written before the schema was declared again is not read: {row!r}")
+
+
+@case("mailbox")
+def mailbox(app, tag, kept=False):
+    objects = getattr(app, "mailbox_objects", {})
+    previous = objects[tag] if kept else None
+
+    def call(app_id, body):
+        return app.post("/v1/x/mailbox", body, app_id)
+
+    current = exercise_mailbox_api(call, (APP, MAILBOX_OTHER, OTHER), previous)
+    if not kept:
+        objects[tag] = current
+        app.mailbox_objects = objects
 
 
 @case("errors")
