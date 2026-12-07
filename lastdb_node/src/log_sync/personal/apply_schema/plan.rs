@@ -193,10 +193,10 @@ fn plan_existing_schema(
         meta.fields,
         stamp,
     )? {
-        let new_fence = meta
-            .fence_held
-            .as_ref()
-            .map_or_else(|| loser, |prev| prev.clone().max(loser));
+        let new_fence = match meta.fence_held.as_ref() {
+            Some(prev) => prev.clone().max(loser),
+            None => loser,
+        };
         let mut decls: BTreeSet<ReplayStamp> = meta
             .decls
             .into_iter()
