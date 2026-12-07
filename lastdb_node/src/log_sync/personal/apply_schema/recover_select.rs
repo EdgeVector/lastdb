@@ -17,12 +17,13 @@ use crate::profile::private_fs as disk;
 
 enum CandidateBlob {
     Ready(Option<PathBuf>, bool),
+    ReclaimedBySnapshot,
     InvalidMember,
 }
 
 /// Reduce one record's ascending post-floor compatible entries to the minimal
 /// winner set (newest delete, fields, external file, inline file, and creator)
-/// and fetch/verify at most the single winning external attachment blob.
+/// and fetch/verify external attachment blobs before accepting any candidate.
 pub(super) async fn materialize_digest(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -43,14 +44,14 @@ pub(super) async fn materialize_digest(
             .map(|(stamp, cand)| (stamp, cand.record.mutation))
             .collect());
     }
-    let (file_idx, invalid_put) = select_file_winner(ctx, client, &mut tail, start).await?;
+    let (file_idx, mut invalid_put) = select_file_winner(ctx, client, &mut tail, start).await?;
     let fields_idx = (start..tail.len())
         .rev()
         .find(|idx| !invalid_put.contains(idx));
-    let inline_idx = (start..tail.len())
-        .rev()
-        .find(|idx| !invalid_put.contains(idx) && has_inline(&tail[*idx].1.record));
-    let creator_idx = (start..tail.len()).find(|idx| !invalid_put.contains(idx));
+    let inline_idx =
+        select_inline_winner(ctx, client, &mut tail, start, file_idx, &mut invalid_put).await?;
+    let creator_idx =
+        select_creator_winner(ctx, client, &mut tail, start, file_idx, &mut invalid_put).await?;
 
     let mut chosen = BTreeSet::new();
     for idx in [fields_idx, file_idx, inline_idx, creator_idx]
@@ -91,11 +92,13 @@ pub(super) async fn materialize_digest(
 }
 
 /// Merge snapshot-extracted entries with post-snapshot stream/spool entries by `ReplayStamp`,
-/// discarding entries older than the newest delete and ordering remaining writes newest-first
-/// after that delete.
+/// discarding entries older than the newest delete, ordering normal writes newest-first before
+/// any `replay_subslots_only` carriers, and suppressing standalone subslot-only sets when
+/// `!has_ceiling` has no compatible fields winner.
 pub(super) fn combine_with_snapshot(
     snap: Vec<(ReplayStamp, Mutation)>,
     stream: Vec<(ReplayStamp, Mutation)>,
+    has_ceiling: bool,
 ) -> Vec<(ReplayStamp, Mutation)> {
     if snap.is_empty() {
         return stream;
@@ -104,8 +107,8 @@ pub(super) fn combine_with_snapshot(
     for (stamp, mutation) in snap {
         by_stamp.insert(stamp, mutation);
     }
-    for (stamp, mutation) in stream {
-        by_stamp.insert(stamp, mutation);
+    for (stamp, stream_mut) in stream {
+        merge_same_stamp(&mut by_stamp, stamp, stream_mut);
     }
     let max_del = by_stamp
         .iter()
@@ -118,12 +121,47 @@ pub(super) fn combine_with_snapshot(
             out.push((del_stamp.clone(), del_mut));
         }
     }
+    let mut normal = Vec::new();
+    let mut subslots = Vec::new();
     for (stamp, mutation) in by_stamp.into_iter().rev() {
         if max_del.as_ref().is_none_or(|del_stamp| &stamp > del_stamp) {
-            out.push((stamp, mutation));
+            if mutation.replay_subslots_only {
+                subslots.push((stamp, mutation));
+            } else {
+                normal.push((stamp, mutation));
+            }
         }
     }
+    if normal.is_empty() && !has_ceiling {
+        return out;
+    }
+    out.extend(normal);
+    out.extend(subslots);
     out
+}
+
+fn merge_same_stamp(
+    by_stamp: &mut BTreeMap<ReplayStamp, Mutation>,
+    stamp: ReplayStamp,
+    stream_mut: Mutation,
+) {
+    if let Some(existing) = by_stamp.get_mut(&stamp) {
+        let keep_file = stream_mut.file_write.is_none() && existing.file_write.is_some();
+        let keep_inline = stream_mut.inline_write.is_none() && existing.inline_write.is_some();
+        let prev_file = existing.file.take();
+        let prev_file_write = existing.file_write.take();
+        let prev_inline_write = existing.inline_write.take();
+        *existing = stream_mut;
+        if keep_file {
+            existing.file = prev_file;
+            existing.file_write = prev_file_write;
+        }
+        if keep_inline {
+            existing.inline_write = prev_inline_write;
+        }
+    } else {
+        by_stamp.insert(stamp, stream_mut);
+    }
 }
 
 async fn select_file_winner(
@@ -144,6 +182,7 @@ async fn select_file_winner(
                 let (blob_path, remove_after) =
                     match fetch_candidate_blob(ctx, client, &tail[idx].1).await? {
                         CandidateBlob::Ready(path, rm) => (path, rm),
+                        CandidateBlob::ReclaimedBySnapshot => return Ok((None, invalid_put)),
                         CandidateBlob::InvalidMember => {
                             invalid_put.insert(idx);
                             continue;
@@ -168,6 +207,82 @@ async fn select_file_winner(
         }
     }
     Ok((None, invalid_put))
+}
+
+async fn select_inline_winner(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    tail: &mut [(ReplayStamp, Candidate)],
+    start: usize,
+    file_idx: Option<usize>,
+    invalid_put: &mut BTreeSet<usize>,
+) -> Result<Option<usize>, String> {
+    for idx in (start..tail.len()).rev() {
+        if invalid_put.contains(&idx) || !has_inline(&tail[idx].1.record) {
+            continue;
+        }
+        if validate_non_winner_put(ctx, client, tail, idx, file_idx, invalid_put).await? {
+            return Ok(Some(idx));
+        }
+    }
+    Ok(None)
+}
+
+async fn select_creator_winner(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    tail: &mut [(ReplayStamp, Candidate)],
+    start: usize,
+    file_idx: Option<usize>,
+    invalid_put: &mut BTreeSet<usize>,
+) -> Result<Option<usize>, String> {
+    for idx in start..tail.len() {
+        if invalid_put.contains(&idx) {
+            continue;
+        }
+        if validate_non_winner_put(ctx, client, tail, idx, file_idx, invalid_put).await? {
+            return Ok(Some(idx));
+        }
+    }
+    Ok(None)
+}
+
+async fn validate_non_winner_put(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    tail: &mut [(ReplayStamp, Candidate)],
+    idx: usize,
+    file_idx: Option<usize>,
+    invalid_put: &mut BTreeSet<usize>,
+) -> Result<bool, String> {
+    if Some(idx) == file_idx || !matches!(tail[idx].1.record.file, RecordFile::Put(_)) {
+        return Ok(true);
+    }
+    let (blob_path, remove_after) = match fetch_candidate_blob(ctx, client, &tail[idx].1).await? {
+        CandidateBlob::Ready(path, rm) => (path, rm),
+        CandidateBlob::ReclaimedBySnapshot => return Ok(true),
+        CandidateBlob::InvalidMember => {
+            invalid_put.insert(idx);
+            return Ok(false);
+        }
+    };
+    let invalid = prepare(
+        ctx,
+        &mut tail[idx].1.record,
+        &tail[idx].1.header,
+        blob_path.as_deref(),
+    );
+    if remove_after {
+        if let Some(path) = &blob_path {
+            let _ = disk::remove_private(path);
+        }
+    }
+    if invalid?.is_none() {
+        Ok(true)
+    } else {
+        invalid_put.insert(idx);
+        Ok(false)
+    }
 }
 
 fn is_delete(mutation: &Mutation) -> bool {
@@ -215,6 +330,9 @@ async fn fetch_candidate_blob(
         .await
     {
         let _ = disk::remove_private(&dest);
+        if cand.snapshot_covered && is_not_found_blob_error(&error) {
+            return Ok(CandidateBlob::ReclaimedBySnapshot);
+        }
         if cand.header.node_key != ctx.owner_key() && is_permanent_member_blob_error(&error) {
             tracing::warn!(
                 target: "lastdbd::log_sync",
@@ -229,9 +347,10 @@ async fn fetch_candidate_blob(
 }
 
 fn is_permanent_member_blob_error(error: &str) -> bool {
-    if error.starts_with("blob.get size differs from its entry") {
-        return true;
-    }
+    error.starts_with("blob.get size differs from its entry") || is_not_found_blob_error(error)
+}
+
+fn is_not_found_blob_error(error: &str) -> bool {
     if !error.contains("HTTP 404") {
         return false;
     }

@@ -196,11 +196,9 @@ async fn pull_joined_inner(
 /// behind is prepared in this one pass over the table, so one restart in place moves all of
 /// them in. The pass starts with the default database, so a relay that stops answering is
 /// asked about that one first.
-pub(in crate::log_sync) async fn catch_up_at_start(
-    host: &Arc<Host>,
-    client: &RelayClient,
-) -> HashMap<String, String> {
-    let mut ask = true;
+pub(in crate::log_sync) async fn catch_up_at_start(host: &Arc<Host>) -> HashMap<String, String> {
+    let mut clients: std::collections::BTreeMap<String, (RelayClient, bool)> =
+        std::collections::BTreeMap::new();
     let mut failures = HashMap::new();
     let mut databases = host.databases.all();
     databases.sort_by_key(|database| database.id != host.owned.default_id());
@@ -208,7 +206,26 @@ pub(in crate::log_sync) async fn catch_up_at_start(
         if mutation_log::DatabaseId::from_hex(&database.id).is_err() {
             continue;
         }
-        if let Err(error) = Box::pin(start(host, client, &database, &mut ask)).await {
+        let Some(base) = crate::cloud::database_relay_url_by_id(host, &database.id) else {
+            continue;
+        };
+        if !clients.contains_key(&base) {
+            match RelayClient::for_host(host, &base) {
+                Ok(client) => {
+                    clients.insert(base.clone(), (client, true));
+                }
+                Err(error) => {
+                    tracing::warn!(target: "lastdbd::log_sync", id = %database.id, %error, "the catch-up at start has no relay client");
+                    failures.insert(database.id.clone(), error);
+                    catch_up::settle(host, &database.id);
+                    continue;
+                }
+            }
+        }
+        let Some((client, ask)) = clients.get_mut(&base) else {
+            continue;
+        };
+        if let Err(error) = Box::pin(start(host, client, &database, ask)).await {
             tracing::warn!(target: "lastdbd::log_sync", id = %database.id, %error, "a database did not catch up at start");
             failures.insert(database.id.clone(), error);
         }

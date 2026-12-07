@@ -152,6 +152,7 @@ async fn dispatch_declare(
     let records = host.records()?;
     let mgr = records.schema_manager();
     let _guard = mgr.lock_schema_writes().await;
+    let _ = mgr.recover_blocked_schemas().await;
     Box::pin(declare_locked(host, d, caller, layout, user_hash)).await
 }
 

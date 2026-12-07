@@ -41,7 +41,7 @@ pub struct SchemaCore {
     /// Outer per-store lock serializing local declarations, seeds, drops, and
     /// remote schema replay so reconcile+load cannot race a drop or replay.
     schema_writes: tokio::sync::Mutex<()>,
-    drops: tokio::sync::Mutex<()>,
+    drops: Arc<tokio::sync::Mutex<()>>,
     /// Per-schema reader-writer locks held exclusively while remote schema
     /// fencing reconciles incompatible records and installs the pruned schema.
     reconcile_locks: Mutex<HashMap<String, Weak<AsyncRwLock<()>>>>,
@@ -60,7 +60,7 @@ impl SchemaCore {
             catalog: Arc::new(RwLock::new(Arc::new(SchemaCatalog { schemas, states }))),
             db_ops,
             schema_writes: tokio::sync::Mutex::new(()),
-            drops: tokio::sync::Mutex::new(()),
+            drops: Arc::new(tokio::sync::Mutex::new(())),
             reconcile_locks: Mutex::new(HashMap::new()),
         })
     }
@@ -221,6 +221,7 @@ impl SchemaCore {
 
     pub(crate) fn require_queryable_schema(&self, schema_name: &str) -> Result<(), SchemaError> {
         if self.is_schema_blocked(schema_name)? {
+            self.spawn_unblock_if_idle(schema_name);
             let msg = format!("Schema '{schema_name}' is blocked and cannot be queried");
             return Err(SchemaError::Blocked(msg));
         }
@@ -307,11 +308,22 @@ impl SchemaCore {
         schema: Option<Schema>,
         state: SchemaState,
     ) -> Result<(), SchemaError> {
-        let catalog = Arc::clone(&self.catalog);
+        Self::publish_catalog_on(&self.db_ops, &self.catalog, key, schema, state)
+    }
+
+    pub(super) fn publish_catalog_on(
+        db_ops: &crate::db_operations::DbOperations,
+        catalog: &Arc<RwLock<Arc<SchemaCatalog>>>,
+        key: String,
+        schema: Option<Schema>,
+        state: SchemaState,
+    ) -> Result<(), SchemaError> {
+        let catalog_id = Arc::as_ptr(catalog) as usize;
+        let catalog = Arc::clone(catalog);
         let staged = CachedSchema { schema, state };
         publication::publish(
-            &self.db_ops.native_runtime(),
-            self.catalog_id(),
+            &db_ops.native_runtime(),
+            catalog_id,
             key.clone(),
             staged.clone(),
             move || {

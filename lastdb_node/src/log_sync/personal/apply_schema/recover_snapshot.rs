@@ -28,6 +28,13 @@ pub(super) struct SnapshotQuery<'a> {
     pub(super) known_keys: &'a BTreeMap<String, KeyValue>,
 }
 
+pub(super) fn has_snapshot_stream(ctx: &Ctx<'_>, streams: &[RelayStream]) -> bool {
+    let snap_stream = SnapshotStream::from_ctx(ctx);
+    streams
+        .iter()
+        .any(|s| s.is(snap_stream.node_hex, snap_stream.device_hex) && s.head_seq > 0)
+}
+
 /// Download and open the relay's verified snapshot in a disposable staging directory
 /// when a snapshot exists on `streams`, extracting compatible records and tombstones in
 /// `query.bounds` before shutting down and removing the temporary directory.
@@ -37,13 +44,10 @@ pub(super) async fn collect_from_snapshot(
     streams: &[RelayStream],
     query: &SnapshotQuery<'_>,
 ) -> Result<SnapshotReplayData, String> {
-    let snap_stream = SnapshotStream::from_ctx(ctx);
-    let has_snapshot = streams
-        .iter()
-        .any(|s| s.is(snap_stream.node_hex, snap_stream.device_hex) && s.head_seq > 0);
-    if !has_snapshot {
+    if !has_snapshot_stream(ctx, streams) {
         return Ok((BTreeMap::new(), BTreeMap::new()));
     }
+    let snap_stream = SnapshotStream::from_ctx(ctx);
     let incoming_dir = ctx
         .host
         .home

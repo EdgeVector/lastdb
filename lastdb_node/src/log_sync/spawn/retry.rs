@@ -26,7 +26,7 @@ const PERMANENT_MAX: Duration = Duration::from_secs(600);
 
 #[derive(Default)]
 pub(super) struct Retries {
-    relay: Option<String>,
+    relays: HashMap<String, String>,
     blocked: HashMap<String, Until>,
     streaks: HashMap<String, u32>,
 }
@@ -58,11 +58,26 @@ struct Poll {
 }
 
 impl Retries {
-    pub(super) fn select(&mut self, relay: Option<&str>) {
-        if self.relay.as_deref() != relay {
-            self.blocked.clear();
-            self.streaks.clear();
-            self.relay = relay.map(str::to_owned);
+    pub(super) fn clear_all(&mut self) {
+        self.relays.clear();
+        self.blocked.clear();
+        self.streaks.clear();
+    }
+
+    pub(super) fn select_database(&mut self, id: &str, relay: Option<&str>) {
+        match relay {
+            Some(url) => {
+                if self.relays.get(id).map(String::as_str) != Some(url) {
+                    self.blocked.remove(id);
+                    self.streaks.remove(id);
+                    self.relays.insert(id.to_owned(), url.to_owned());
+                }
+            }
+            None => {
+                self.relays.remove(id);
+                self.blocked.remove(id);
+                self.streaks.remove(id);
+            }
         }
     }
 
@@ -71,6 +86,7 @@ impl Retries {
         let alive = |id: &String| {
             host.databases.get(id).is_some() || host.databases.waiting_entry(id).is_some()
         };
+        self.relays.retain(|id, _| alive(id));
         self.blocked.retain(|id, until| {
             if let Until::Poll(poll) = until {
                 let Some(database) = host.databases.get(id) else {

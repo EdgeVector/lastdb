@@ -147,7 +147,7 @@ impl MutationManager {
                     .into_iter()
                     .filter(|(_, m)| self.is_valid_recovered_candidate(&live_schema, m, None, None))
                     .collect();
-                if valid_entries.is_empty() {
+                if !valid_entries.iter().any(|(_, m)| !m.replay_subslots_only) {
                     return Ok(None);
                 }
                 let key = valid_entries[0].1.key_value.clone();
@@ -224,7 +224,7 @@ impl MutationManager {
                 .iter()
                 .filter(|(_, m)| self.is_valid_recovered_candidate(&target, m, None, None))
                 .collect();
-            if valid_entries.is_empty() {
+            if !valid_entries.iter().any(|(_, m)| !m.replay_subslots_only) {
                 continue;
             }
             let key = valid_entries[0].1.key_value.clone();

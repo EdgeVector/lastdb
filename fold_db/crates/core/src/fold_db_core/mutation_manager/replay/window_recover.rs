@@ -14,6 +14,8 @@ use lastdb_model::record_space::{record_space_uuid, RECORD_PREFIX};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+const DIGEST_TOMBSTONE_PREFIX: &str = "digest:";
+
 type WindowScanTuple = (BTreeMap<String, KeyValue>, Vec<String>, Vec<String>);
 
 impl MutationManager {
@@ -74,6 +76,7 @@ impl MutationManager {
     ) -> Result<BTreeMap<String, ReplayStamp>, SchemaError> {
         let runtime = self.db_ops.native_runtime();
         let mut tombstones = BTreeMap::new();
+        let mut seen_digests = handled_known.clone();
         let mut after: Option<String> = None;
         loop {
             let (addresses, next) = self
@@ -81,7 +84,7 @@ impl MutationManager {
                 .await?;
             for address in addresses {
                 let digest = sha256_hex(&address);
-                if handled_known.contains(&digest)
+                if seen_digests.contains(&digest)
                     || filter_digests.is_some_and(|set| !set.contains(&digest))
                 {
                     continue;
@@ -96,6 +99,7 @@ impl MutationManager {
                 if let Some(d_stamp) = del.filter(|d| {
                     d > bounds.0 && bounds.1.is_none_or(|c| d <= c) && snap_drop != Some(d)
                 }) {
+                    seen_digests.insert(digest);
                     tombstones.insert(address, d_stamp);
                 }
             }
@@ -103,6 +107,20 @@ impl MutationManager {
                 break;
             };
             after = Some(cursor);
+        }
+        let digest_tombstones = transaction::scope(
+            Arc::clone(&runtime),
+            self.db_ops.metadata().scan_record_delete_digests(bounds),
+        )
+        .await?;
+        for (digest, d_stamp) in digest_tombstones {
+            if seen_digests.contains(&digest)
+                || snap_drop == Some(&d_stamp)
+                || filter_digests.is_some_and(|set| !set.contains(&digest))
+            {
+                continue;
+            }
+            tombstones.insert(format!("{DIGEST_TOMBSTONE_PREFIX}{digest}"), d_stamp);
         }
         Ok(tombstones)
     }
@@ -201,7 +219,7 @@ impl MutationManager {
     }
 
     /// Recover skipped or floor-deleted records and snapshot tombstones in `(new_drop, old_drop]`
-    /// inside the active replay transaction when an out-of-order declaration lowers `drop-winner`.
+    /// inside the active replay transaction when an out-of-order operation lowers `drop-winner`.
     pub async fn apply_lowered_window_recovery(
         &self,
         schema_name: &str,
@@ -285,9 +303,19 @@ impl MutationManager {
                 .as_ref()
                 == Some(old_drop);
             if non_live && is_synth {
-                metadata
-                    .reset_incompatible_record_replay(address, None)
-                    .await?;
+                if metadata
+                    .replay_winner(ReplayTarget::Record(address))
+                    .await?
+                    .is_some_and(|w| &w > old_drop)
+                {
+                    metadata
+                        .clear_subslots_at_or_below(address, old_drop)
+                        .await?;
+                } else {
+                    metadata
+                        .reset_incompatible_record_replay(address, None)
+                        .await?;
+                }
             }
         }
         for address in live_synthetic_subslots {
@@ -301,14 +329,18 @@ impl MutationManager {
                     .await?;
             }
         }
-        for (address, d_stamp) in snapshot_tombstones {
-            if self
-                .replay_preimage(address)
+        for (address_or_digest, d_stamp) in snapshot_tombstones {
+            if let Some(digest) = address_or_digest.strip_prefix(DIGEST_TOMBSTONE_PREFIX) {
+                metadata
+                    .accept_replay_tombstone_by_digest(digest, d_stamp)
+                    .await?;
+            } else if self
+                .replay_preimage(address_or_digest)
                 .await?
                 .as_deref()
                 .is_none_or(|r| !r.is_live())
             {
-                let rec = ReplayTarget::Record(address);
+                let rec = ReplayTarget::Record(address_or_digest);
                 metadata.accept_replay(rec, d_stamp).await?;
                 for slot in [FILE_SLOT, INLINE_SLOT, DELETE_SLOT] {
                     metadata.accept_replay_slot(rec, slot, d_stamp).await?;

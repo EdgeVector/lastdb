@@ -67,21 +67,58 @@ pub(crate) use proposal::{
 };
 pub use relay::hung_relay_must_timeout;
 
-/// Send the spool of every open database to the relay, and do nothing else of a sync turn.
-/// `Err` when cloud sync is not connected, or when a send did not finish: the error of the
-/// default database as it is, and the error of any other database after its id.
+/// True when the home or at least one registered database has a resolved relay URL.
+pub(crate) fn has_any_relay(host: &crate::host::Host) -> bool {
+    relay_base_url(&host.home).is_some()
+        || host
+            .owned
+            .rows()
+            .iter()
+            .any(|entry| crate::cloud::database_relay_url(&host.home, entry).is_some())
+}
+
+/// Send the spool of every open database with a resolved relay to that relay, and do nothing
+/// else of a sync turn. `Err` when no database is connected to cloud sync, or when a send did
+/// not finish: the error of the default database as it is, and the error of any other database
+/// after its id.
 pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
-    let base = relay_base_url(&host.home).ok_or("cloud sync is not connected")?;
-    let client = relay::RelayClient::for_host(host, &base)?;
+    let mut clients: std::collections::BTreeMap<String, relay::RelayClient> =
+        std::collections::BTreeMap::new();
+    let mut any_connected = relay_base_url(&host.home).is_some();
     let mut errors = Vec::new();
     for database in host.databases.all() {
-        if let Err(error) = personal::send_spool(host, &client, &database).await {
+        let Some(base) = crate::cloud::database_relay_url_by_id(host, &database.id) else {
+            continue;
+        };
+        any_connected = true;
+        if !clients.contains_key(&base) {
+            match relay::RelayClient::for_host(host, &base) {
+                Ok(client) => {
+                    clients.insert(base.clone(), client);
+                }
+                Err(error) => {
+                    if database.id == host.owned.default_id() {
+                        errors.insert(0, error);
+                    } else {
+                        errors.push(format!("database {}: {error}", database.id));
+                    }
+                    continue;
+                }
+            }
+        }
+        let Some(client) = clients.get(&base) else {
+            continue;
+        };
+        if let Err(error) = personal::send_spool(host, client, &database).await {
             if database.id == host.owned.default_id() {
                 errors.insert(0, error);
             } else {
                 errors.push(format!("database {}: {error}", database.id));
             }
         }
+    }
+    if !any_connected {
+        return Err("cloud sync is not connected".into());
     }
     if errors.is_empty() {
         Ok(())
@@ -95,15 +132,7 @@ pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
 /// the host boots and before it serves. Any database still holding `Mark::Replacing` after
 /// this step — including on an offline start without a relay — is kept closed.
 pub async fn catch_up_at_start(host: &Arc<crate::host::Host>) {
-    let mut failures = std::collections::HashMap::new();
-    if let Some(base) = relay_base_url(&host.home) {
-        match relay::RelayClient::for_host(host, &base) {
-            Ok(client) => failures = personal::catch_up_at_start(host, &client).await,
-            Err(error) => {
-                tracing::warn!(target: "lastdbd::log_sync", %error, "the catch-up at start has no relay client");
-            }
-        }
-    }
+    let failures = personal::catch_up_at_start(host).await;
     personal::settle_replacing_at_start(host, &failures).await;
 }
 pub use spawn::spawn;
