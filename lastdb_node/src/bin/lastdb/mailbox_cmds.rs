@@ -88,12 +88,13 @@ pub(crate) fn run(data_dir: Option<PathBuf>, command: MailboxCommand) -> Result<
         return Err(MailboxError::Disabled.to_string());
     }
     let MailboxCommand::Invite(invite) = command;
-    let (resolved_home, socket) = crate::resolve_client_home_and_socket(data_dir.clone())?;
+    let has_data_dir = data_dir.is_some();
+    let (resolved_home, socket) = crate::resolve_client_home_and_socket(data_dir)?;
     // The offline home opener refuses a symlink component and reports that as a
     // disk failure. Connect and share contact resolve the path first.
     let home = std::fs::canonicalize(&resolved_home)
         .map_err(|_| "mailbox home must be an existing directory".to_owned())?;
-    let socket = if data_dir.is_some() {
+    let socket = if has_data_dir {
         lastdb_node::lastdb_uds::socket_path(&home)
     } else {
         socket
