@@ -336,7 +336,7 @@ pub(super) fn upgrade_apps(
                     &apps,
                     polling,
                     is_unlisted,
-                    error,
+                    &error,
                 );
             }
         }

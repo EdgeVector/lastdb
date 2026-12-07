@@ -17,15 +17,8 @@ fn adds_new_dependency(prepared: &transaction::Prepared) -> Result<bool, String>
     let Some(prior) = &prepared.prior else {
         return Ok(false);
     };
-    let prior_deps = prior
-        .listing
-        .dependency_requirements()
-        .map_err(|e| e.to_string())?;
-    let next_deps = prepared
-        .row
-        .entry
-        .dependency_requirements()
-        .map_err(|e| e.to_string())?;
+    let prior_deps = prior.listing.dependency_requirements()?;
+    let next_deps = prepared.row.entry.dependency_requirements()?;
     Ok(next_deps
         .keys()
         .any(|dep_id| !prior_deps.contains_key(dep_id)))

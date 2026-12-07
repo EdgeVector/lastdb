@@ -179,17 +179,17 @@ pub(super) fn push_group_error(
     apps: &[&str],
     polling: bool,
     unlisted: bool,
-    error: String,
+    error: &str,
 ) -> bool {
     if polling && apps.len() == 1 && unlisted {
         results.push(UpgradeOutcome::ErrorState {
             app: apps[0].to_owned(),
             state: "unlisted",
-            error: registry::private_lists::redact_locator(&error),
+            error: registry::private_lists::redact_locator(error),
         });
         return false;
     }
-    if let Some(mut pending) = super::super::dependency_install::pending_error(&error) {
+    if let Some(mut pending) = super::super::dependency_install::pending_error(error) {
         pending["app"] = json!(apps[0]);
         if apps.len() > 1 {
             pending["apps"] = json!(apps);
@@ -201,7 +201,7 @@ pub(super) fn push_group_error(
         || error.contains("--accept-install")
         || error.contains(super::super::INCOMPATIBLE_APP_NEEDLE);
     let state = if blocked { "blocked" } else { "red" };
-    let redacted = registry::private_lists::redact_locator(&error);
+    let redacted = registry::private_lists::redact_locator(error);
     for app in apps {
         results.push(UpgradeOutcome::ErrorState {
             app: (*app).to_owned(),
