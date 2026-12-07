@@ -1,7 +1,9 @@
 //! Structural and future-shape predicates for forward-compatible v2 catalog entries.
 
 use crate::list::valid_sha;
-use crate::{valid_source, Access, Dependencies, PublisherDelegation, SchemaSet};
+use crate::{
+    valid_source, Access, Dependencies, DependencyDeclaration as _, PublisherDelegation, SchemaSet,
+};
 use serde_json::{Map, Value};
 
 pub(super) const KNOWN_DELEGATION_FIELDS: &[&str] = &["delegate_key", "app_id", "root_sig"];
