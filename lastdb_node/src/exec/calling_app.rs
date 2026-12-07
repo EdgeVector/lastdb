@@ -13,7 +13,7 @@ use lastdb_api::{
 };
 
 use super::app_api;
-use super::app_bindings::AppBinding;
+use super::app_bindings::{AppBinding, AppBindings};
 use super::reply::{json_ok, render, HostError};
 use crate::host::app_grants::{AppGrant, RegisterError, SchemaGrant};
 use crate::host::Host;
@@ -161,6 +161,7 @@ pub(in crate::exec) fn serve(
     ctx: &AccessContext,
     host: &Host,
     binding: Option<&AppBinding>,
+    app_bindings: Option<&AppBindings>,
 ) -> UdsResponse {
     let routed = uds_router::route(req);
     if matches!(routed, ControlRoute::Version)
@@ -168,15 +169,18 @@ pub(in crate::exec) fn serve(
     {
         return uds_router::version_response();
     }
-    let Some(grant) = req
-        .header(HEADER)
-        .and_then(|app_id| host.app_grants.get(app_id))
-    else {
+    let grant = match (req.header(HEADER), binding) {
+        (Some(app_id), _) => host.app_grants.get(app_id),
+        (None, Some(bound)) => host.app_grants.get(bound.app_id()),
+        (None, None) => None,
+    };
+    let Some(grant) = grant else {
         return app_api::refuse(403, "the app socket needs a registered app");
     };
     let ControlRoute::Data(
         route @ (DataRoute::V1Read
         | DataRoute::V1Write
+        | DataRoute::V1AppBind
         | DataRoute::V1Changes
         | DataRoute::V1Databases),
     ) = routed
@@ -196,6 +200,12 @@ pub(in crate::exec) fn serve(
             database: None,
         },
     };
+    if route == DataRoute::V1AppBind {
+        return match app_bindings {
+            Some(bindings) => bindings.app_bind_route(req, host, Some(&call.grant)),
+            None => app_api::refuse(503, "app database bindings are unavailable"),
+        };
+    }
     handle.block_on(ACTIVE_APP.scope(
         call,
         super::execute_data_route_with_timeout(route, req, ctx, host),

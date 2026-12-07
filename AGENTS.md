@@ -116,7 +116,7 @@ The same limits apply: CI only, generated data, no primary copy. Keep every othe
 ### Scoped extension: format-16 upgrade and rollback (Tom, 2026-12-02)
 
 Tom approved the pinned-nightly compatibility operation in LastDB PR #2103.
-The existing macOS upgrade job in `.github/workflows/installed-apps.yml` runs
+The existing macOS upgrade job in `.github/workflows/upgrade-proof.yml` runs
 `scripts/operations/pinned_home_proof.py` against a fresh synthetic encrypted
 home on a hosted Apple Silicon runner. It verifies the pinned archive, upgrades
 to the candidate, writes a record, rolls back, and reads back both records.
@@ -168,9 +168,9 @@ releases to Apple silicon: the stable and nightly workflows build, smoke test
 and publish only `aarch64-apple-darwin`, and the smoke test runs that signed,
 notarized bundle on a macOS arm64 runner.
 
-This authorizes the release smoke test and app compatibility operations in
-`.github/workflows/stable-release.yml`, `.github/workflows/app-install-smoke.yml`,
-`scripts/release/stable_plan.py`, `scripts/release/stable_plan_apps.py`,
+This authorizes the release smoke test in
+`.github/workflows/stable-release.yml`,
+`scripts/release/stable_plan.py`, `scripts/release/stable_tap.py`,
 `scripts/release/stable_publish.py`,
 `scripts/release/nightly_package.py`, and its packaged-program helper
 `scripts/release/nightly_probe.py`. They use only fresh generated CI homes and public packaged
@@ -187,12 +187,22 @@ restricted. The stable release does not call `POST /v1/ci/apps` or
 `POST /v1/ci/authorize`. `scripts/release/stable_app_publish.py` and
 `.github/workflows/app-compatibility-publish.yml` are removed.
 
-The compatibility proof stays. Job `app-compatibility` in
-`.github/workflows/stable-release.yml` runs
-`scripts/release/stable_plan.py compatibility`, and the smoke test (job `smoke`,
-`scripts/release/stable_plan.py smoke`) still has to pass before a Homebrew
-promotion. The release reads signed lists
-to choose which app commits to prove. It does not write listings.
+Tom decided on 2026-12-07: "LastDB should not be installing any apps as part
+of its CI. The apps should be running LastDB as part of their CI." LastDB CI
+and the release gates do not read the app lists, and they do not install apps
+from the registry. Each app proves itself on a LastDB build in its own
+repository. The `people_reference_sharing` job, which runs People's sharing
+checks from a checkout and installs nothing, stays for now. The installed apps proof, `.github/workflows/app-install-smoke.yml`,
+the `installed_app_gate` job, and the stable release jobs `app-compatibility`
+and `listed-apps` are removed. Do not add them back. The smoke test (job
+`smoke`, `scripts/release/stable_plan.py smoke`) still has to pass before a
+Homebrew promotion.
+
+One install remains until its rewrite merges: the upgrade proof
+(`.github/workflows/upgrade-proof.yml`, `scripts/operations/upgrade_apps_proof.py`)
+installs Brain to prove that `lastdb upgrade` rolls back from a build that
+breaks an installed app. Tom chose a sample app inside this repository as its
+replacement.
 
 Listings already signed by the former CI publisher key stay valid. An owner
 can still publish over one of those listings with the owner key. That rule is

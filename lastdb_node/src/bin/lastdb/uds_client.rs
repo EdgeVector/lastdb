@@ -120,11 +120,29 @@ pub(crate) fn post_json_outcome(
     timeout: Duration,
     label: &str,
 ) -> PostOutcome {
+    post_json_outcome_with_headers(
+        socket,
+        path,
+        body,
+        "Content-Type: application/json\r\n",
+        timeout,
+        label,
+    )
+}
+
+pub(crate) fn post_json_outcome_with_headers(
+    socket: &Path,
+    path: &str,
+    body: &Value,
+    extra_headers: &str,
+    timeout: Duration,
+    label: &str,
+) -> PostOutcome {
     let body = match serde_json::to_vec(body) {
         Ok(bytes) => bytes,
         Err(error) => return PostOutcome::Failed(format!("failed to encode JSON: {error}")),
     };
-    let req = build_post_request(path, "Content-Type: application/json\r\n", &body);
+    let req = build_post_request(path, extra_headers, &body);
     let resp = match raw_io(socket, &req, timeout) {
         Ok(resp) => resp,
         Err((op @ "connect to daemon socket", err, _))

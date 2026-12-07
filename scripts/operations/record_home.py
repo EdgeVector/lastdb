@@ -324,8 +324,9 @@ def main():
         acknowledged = v1.write_items(node, [retry])["revisions"][0]
         record_named_databases.prepare(node, args.cli.resolve(strict=True), output)
         record_app_api.named_database(node, "work")
-        record_app_binding.exercise(node)
+        record_app_binding_dirs = record_app_binding.exercise(node, cli=args.cli.resolve(strict=True))
         node.stop()
+        record_app_binding.check_stopped(record_app_binding_dirs)
         record_commit_log.check_stopped(node)
         record_inline_files.exercise_format_refusal(node)
         node.start()

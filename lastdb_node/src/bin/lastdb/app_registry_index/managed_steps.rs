@@ -196,6 +196,8 @@ fn command(invoke: &StepInvoke<'_>, step: &InstallStep) -> Result<Command, Strin
                 app_data: &step_paths.ctx.paths.data_dir,
                 extra_sockets: &step_paths.ctx.extra_sockets,
                 extra_writable_dirs: &step_paths.ctx.extra_writable_dirs,
+                launcher_socket_dir: None,
+                allow_app_bind_children: false,
                 install_source: (invoke.phase == StepPhase::Prepare).then_some(invoke.source),
                 step_log: invoke.log,
             };

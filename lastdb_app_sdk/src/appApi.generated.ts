@@ -64,6 +64,24 @@ export type ErrorReason = (typeof APP_API_ERROR_REASONS)[number];
 /** Every schema on the node. It names none of them. A listing may carry it at every app API version. */
 export type AllSchemas = '*';
 
+/** `POST /v1/x/app_bind` reply body. */
+export interface AppBindExtensionReply {
+  /** Absolute path to the target app's data directory (scoped to `database` if set). */
+  data_dir: string;
+  /** Absolute path to the bound capability Unix socket for the target app. */
+  socket: string;
+}
+
+/** `POST /v1/x/app_bind` request body. Requires the `"app_bind"` extension on the calling app's grant. Binds a per-app capability socket for an already-registered target app (`app`), optionally scoped to `database`. */
+export interface AppBindExtensionRequest {
+  /** Registered target app id to bind a socket for. */
+  app: string;
+  /** Optional database id or alias to scope the target app socket to. */
+  database?: string;
+  /** Optional launcher session directory name (`lastdb-launched-<32hex>`) under `/tmp`. */
+  launcher_dir?: string;
+}
+
 /** One changed record key in commit order. */
 export interface ChangeEntry {
   deleted: boolean;

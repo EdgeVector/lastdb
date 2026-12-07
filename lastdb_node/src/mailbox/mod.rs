@@ -53,6 +53,14 @@ pub fn enabled_for_home(home: &Path) -> bool {
     }
 }
 
+/// Refuse a home that turned mailbox off, then create its mailbox directories.
+pub fn prepare_home(home: &Path) -> Result<(), MailboxError> {
+    if !enabled_for_home(home) {
+        return Err(MailboxError::Disabled);
+    }
+    invite::prepare_home_dirs(home)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Flag {
     Default,

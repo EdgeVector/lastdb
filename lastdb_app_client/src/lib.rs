@@ -79,6 +79,7 @@
 //! The timeout of a client is [`Client::with_timeout`]: how long one socket read or write waits.
 
 mod api_version;
+mod app_bind;
 mod batch;
 mod changes;
 mod client;
@@ -95,6 +96,7 @@ mod schemas;
 mod wire;
 
 pub use api_version::{API_VERSION, MIN_SUPPORTED_API_VERSION};
+pub use app_bind::{AppBind, AppBindReply};
 pub use batch::{
     SplitWriteError, SplitWritten, WrittenBatch, BATCH_BYTES, MAX_MUTATIONS_PER_REQUEST,
     MUTATIONS_PER_BATCH,

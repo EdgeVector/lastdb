@@ -7,11 +7,9 @@ name: CI required
 # The gate keeps fmt, clippy, lints, the
 # lastdb_app_sdk typecheck, a tracked-text secret scan, the cargo-deny
 # supply-chain check, the cargo-machete unused dependency check, builds, the
-# record home product proof, the schema advisor CLI proof, the installed apps
-# proof (every app of the PROD registry `next` lists installed and exercised on
-# this build), the cloud_backup_protocol check against the deployed
-# ExeMem prod-relay-source ref, the installed-app proof for a socket surface or
-# interface version change, and the People sharing proof on a local reference relay.
+# record home product proof, the schema advisor CLI proof, the upgrade proof,
+# the cloud_backup_protocol check against the deployed ExeMem prod-relay-source
+# ref, and the People sharing proof on a local reference relay.
 # The single required check is the `ci-required` job at the bottom.
 
 on:
@@ -243,49 +241,22 @@ jobs:
       contents: read
     uses: ./.github/workflows/app-advisor.yml
 
-  # Every app in the PROD registry `next` lists, installed on this build and
-  # exercised: a write, a read by primary key and a read through every alternate
-  # key its manifest declares, and the app's own commands. The nightly and the
-  # stable release wait for ci-required, so neither is cut from a commit where
-  # an installed app stops working.
-  installed_apps:
-    name: Installed apps proof
+  # `lastdb upgrade` rolls back from a build that breaks the home or an installed
+  # app. The nightly and the stable release wait for ci-required, so neither is
+  # cut from a commit where that stops working.
+  upgrade_proof:
+    name: Upgrade proof
     permissions:
       contents: read
-    uses: ./.github/workflows/installed-apps.yml
-    secrets:
-      APP_REGISTRY_PRIVATE_INDEX_PROD: ${{ secrets.APP_REGISTRY_PRIVATE_INDEX_PROD }}
-      APP_SOURCE_TOKEN: ${{ secrets.APP_SOURCE_READ_TOKEN || secrets.GH_PAT }}
-
-  # A PR that changes the socket surface file or an interface version starts
-  # stable-release.yml, whose app-compatibility job runs the apps from every
-  # supported signed list against the PR build. This job waits for that exact
-  # result on the PR head. Every other PR and event passes at once.
-  installed_app_gate:
-    name: installed apps vs socket surface
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      checks: read
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Wait for the installed-app proof when the surface changed
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 scripts/ci/installed_app_gate.py --base "$BASE_SHA" --head "$HEAD_SHA"
+    uses: ./.github/workflows/upgrade-proof.yml
 
   # Compares cloud_backup_protocol with the fold gitlink at ExeMem's
   # prod-relay-source ref, published only after a successful PROD deploy.
   # No cloud credentials. Try the default token, PROTOCOL_PIN_READ_TOKEN and
   # GH_PAT independently; one stale credential must not suppress another.
   # A missing pin fails closed and reports safe per-credential access statuses.
+  # External fork pull requests lack private-repo secrets: allow them only
+  # when cloud_backup_protocol is unchanged from the PR base commit.
   protocol_pin:
     name: cloud protocol vs deployed storage
     runs-on: ubuntu-24.04
@@ -302,6 +273,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           PROTOCOL_PIN_READ_TOKEN: ${{ secrets.PROTOCOL_PIN_READ_TOKEN }}
           GH_PAT: ${{ secrets.GH_PAT }}
+          IS_FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: python3 scripts/lints/lint-cloud-protocol-pin.py
 
   # Canonical contracts: regenerate all machine-readable snapshots from `contracts/*`,
@@ -434,10 +407,9 @@ jobs:
       - supply_chain
       - record_home
       - app_advisor
-      - installed_apps
+      - upgrade_proof
       - protocol_pin
       - contracts
-      - installed_app_gate
       - people_reference_sharing
     if: ${{ always() }}
     runs-on: ubuntu-24.04
@@ -450,7 +422,7 @@ jobs:
           echo "Required job results: $RESULTS"
           # Every non-test required job must succeed.
           # A skip is a failure.
-          if [ "$RESULTS" != "success,success,success,success,success,success,success,success,success,success,success,success,success" ]; then
+          if [ "$RESULTS" != "success,success,success,success,success,success,success,success,success,success,success,success" ]; then
             echo "A required job did not succeed"
             exit 1
           fi

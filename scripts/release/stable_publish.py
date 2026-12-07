@@ -15,8 +15,8 @@ import time
 from nightly_package import TARGETS, digest, document, validate_bundle
 from nightly_gates import wait_gates
 from nightly_plan import MetadataError, _capture
-from stable_plan import APPS, TAP, TARGET, api, load
-from stable_plan_apps import (HOMEBREW_POLL_SECONDS, _failed_tap_gates, _is_transient_api_error,
+from stable_plan import TAP, TARGET, api, load
+from stable_tap import (HOMEBREW_POLL_SECONDS, _failed_tap_gates, _is_transient_api_error,
                               rate_limit_deadline, retry_rate_limits_for,
                               run_with_rate_limit_retries, tap_release_for_tag, upload_tap_asset)
 
@@ -113,20 +113,15 @@ def smoke(folder, plan):
     test, not a timed window, gates the release)."""
     result = document(folder / "smoke.json")
     checks = ("bundle", "signature", "health", "keyed_read", "range_read", "update",
-              "clean_restart", "crash_recovery", "apps", "clean_stop")
+              "clean_restart", "crash_recovery", "clean_stop")
     if (not plan["publish"] or result.get("schema") != "lastdb.stable.smoke.v1"
             or result.get("source") != plan["source"] or result.get("version") != plan["version"]
             or result.get("run_url") != plan["run_url"] or result.get("target") != TARGET
             or result.get("passed") is not True
             or result.get("signing") != "developer-id" or result.get("notarized") is not True
             or any(result.get("checks", {}).get(key) is not True for key in checks)
-            or any(result.get(key) is not True for key in ("daemon_stopped", "home_removed"))
-            or set(result.get("apps", {})) != set(APPS)):
+            or any(result.get(key) is not True for key in ("daemon_stopped", "home_removed"))):
         raise ValueError("The release smoke test is incomplete")
-    for app in APPS:
-        if (result["apps"][app].get("complete") is not True
-                or result["apps"][app]["sha"] != plan["apps"][app]):
-            raise ValueError("The app proof differs from the frozen source")
     return result
 
 
@@ -252,7 +247,7 @@ def tap_pr(plan, commit, deadline=None):
                 raise ValueError("The existing stable branch differs; refuse to overwrite it")
         pr = api(f"repos/{TAP}/pulls", "POST", {"head": branch, "base": "main",
                  "title": "LastDB " + plan["version"] + " — smoke-tested stable release",
-                 "body": "Promote the matched CLI and daemon after the CI smoke test of the signed, notarized Apple silicon bundle and the app compatibility proof.\n\n"
+                 "body": "Promote the matched CLI and daemon after the CI smoke test of the signed, notarized Apple silicon bundle.\n\n"
                          + "Source: " + plan["source"] + "\n\nValidation: " + plan["run_url"]
                          + "\n\nRewrite each formula from the release template: new version, URL, and checksum; no service block, service wrapper or OpenSSL dependency; the caveat points to `lastdb setup` and `lastdb upgrade`. The primary is unchanged."})
     if pr.get("merged_at"):

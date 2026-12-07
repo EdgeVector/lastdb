@@ -11,9 +11,11 @@ import { existsSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 
 import { LASTDB_SDK_API_VERSION } from './apiVersion.generated.js';
-import { executeAppChanges, executeAppDatabases, executeAppRead, executeAppWrite } from './appApi.js';
+import { executeAppBind, executeAppChanges, executeAppDatabases, executeAppRead, executeAppWrite } from './appApi.js';
 import type { DatabasesReplyFor } from './appApi.js';
 import type {
+  AppBindExtensionReply,
+  AppBindExtensionRequest,
   ChangesReply,
   ChangesRequest,
   DatabasesRequest,
@@ -74,11 +76,12 @@ function socketPathFromTarget(target: string): string {
   return target.startsWith('unix:') ? target.slice('unix:'.length) : target;
 }
 
-/** True for the shared app socket (`apps.sock`) or a database-bound app socket (`.../lastdb-app-<id>/<N>`). */
+/** True for the shared app socket (`apps.sock`) or a database-bound app socket (`.../lastdb-app-<id>/<N>` or `.../lastdb-launched-<id>/<N>`). */
 function isAppSocketPath(socketPath: string): boolean {
   const name = basename(socketPath);
   if (name === 'apps.sock') return true;
-  return basename(dirname(socketPath)).startsWith('lastdb-app-') && /^\d+$/.test(name);
+  const dir = basename(dirname(socketPath));
+  return (dir.startsWith('lastdb-app-') || dir.startsWith('lastdb-launched-')) && /^\d+$/.test(name);
 }
 
 /** Connect to a LastDB node over its Unix-domain socket and verify protocol compatibility. */
@@ -184,6 +187,11 @@ export class LastDbClient<DatabaseId extends string | undefined = undefined> {
   /** `POST /v1/x/changes` — changed record keys after a saved position. */
   changes(options: ChangesRequest = {}): Promise<ChangesReply> {
     return executeAppChanges(this.context, options);
+  }
+
+  /** `POST /v1/x/app_bind` — bind a capability socket for a registered app. */
+  appBind(request: AppBindExtensionRequest): Promise<AppBindExtensionReply> {
+    return executeAppBind(this.context, request);
   }
 
   /**
