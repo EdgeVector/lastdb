@@ -51,6 +51,10 @@ pub(crate) fn run(data_dir: Option<PathBuf>, command: MailboxCommand) -> Result<
     }
     let MailboxCommand::Invite(invite) = command;
     let home = lastdb_node::host::resolve_home(data_dir)?;
+    // The offline home opener refuses a symlink component and reports that as a
+    // disk failure. Connect and share contact resolve the path first.
+    let home = std::fs::canonicalize(&home)
+        .map_err(|_| "mailbox home must be an existing directory".to_owned())?;
     match invite {
         InviteCommand::Create {
             database,
