@@ -9,12 +9,12 @@ use zeroize::Zeroizing;
 use crate::profile::private_fs;
 
 use super::super::MailboxError;
-use super::pending_upload::owner_upload_path;
+use super::pending_upload::{owner_upload_path, request_upload_path};
 use super::token::IssuedInvite;
 
 pub(super) const OWNER_DIR: &str = "mailbox-invites";
 pub(super) const REQUEST_DIR: &str = "mailbox-requests";
-const RESPONSE_DIR: &str = "mailbox-joins";
+pub(super) const RESPONSE_DIR: &str = "mailbox-joins";
 const LIMIT: usize = 64 * 1024;
 
 /// One invite the owner is still watching.
@@ -103,6 +103,9 @@ pub fn load_grant(
 }
 
 /// Open invites that are not finished or dropped.
+///
+/// Unreadable, corrupt, or invalid entries and `.grant` sidecars are logged and
+/// skipped so one damaged entry does not block healthy open invites.
 pub fn list_open(home: &Path) -> Result<Vec<OpenInvite>, MailboxError> {
     let dir = home.join(OWNER_DIR);
     let entries = match fs::read_dir(&dir) {
@@ -113,13 +116,21 @@ pub fn list_open(home: &Path) -> Result<Vec<OpenInvite>, MailboxError> {
     ensure_private_dir(&dir)?;
     let mut open = Vec::new();
     for entry in entries {
-        let Ok(entry) = entry else {
-            continue;
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                tracing::warn!(
+                    target: "lastdb_node::mailbox",
+                    dir = %dir.display(),
+                    %error,
+                    "skipping unreadable mailbox-invites directory entry"
+                );
+                continue;
+            }
         };
-        let Some(invite) = read_open(home, &entry.path())? else {
-            continue;
-        };
-        open.push(invite);
+        if let Some(invite) = read_open(home, &entry.path()) {
+            open.push(invite);
+        }
     }
     Ok(open)
 }
@@ -132,34 +143,74 @@ pub fn finish_owner(home: &Path, address: &ObjectAddress) -> Result<(), MailboxE
     remove_store_file(&owner_path(home, address))
 }
 
-fn read_open(home: &Path, path: &Path) -> Result<Option<OpenInvite>, MailboxError> {
-    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-        return Ok(None);
-    };
+/// Remove a joiner's staged request and presigned upload sidecar.
+pub fn finish_request(home: &Path, address: &ObjectAddress) -> Result<(), MailboxError> {
+    let _ = remove_store_file(&request_upload_path(home, address));
+    remove_store_file(&request_path(home, address))
+}
+
+fn read_open(home: &Path, path: &Path) -> Option<OpenInvite> {
+    let name = path.file_name().and_then(|name| name.to_str())?;
     if name.contains('.') {
-        return Ok(None);
+        return None;
     }
     let Ok(address) = ObjectAddress::parse(name) else {
-        return Ok(None);
+        tracing::warn!(
+            target: "lastdb_node::mailbox",
+            path = %path.display(),
+            "skipping unexpected entry in mailbox-invites"
+        );
+        return None;
     };
-    let Some(bytes) = read_store_file(path)?.map(Zeroizing::new) else {
-        return Ok(None);
+    let bytes = match read_store_file(path) {
+        Ok(Some(bytes)) => Zeroizing::new(bytes),
+        Ok(None) => return None,
+        Err(error) => {
+            tracing::warn!(
+                target: "lastdb_node::mailbox",
+                path = %path.display(),
+                %error,
+                "skipping unreadable open invite"
+            );
+            return None;
+        }
     };
     let Ok(token) = serde_json::from_slice::<Signed<InviteToken>>(&bytes) else {
-        let _ = finish_owner(home, &address);
-        return Ok(None);
+        tracing::warn!(
+            target: "lastdb_node::mailbox",
+            path = %path.display(),
+            "skipping open invite with corrupt JSON"
+        );
+        return None;
     };
     if token.verify().is_err()
         || invite_request_address(token.body.invite_secret.as_bytes()) != address
     {
-        let _ = finish_owner(home, &address);
-        return Ok(None);
+        tracing::warn!(
+            target: "lastdb_node::mailbox",
+            path = %path.display(),
+            "skipping open invite that failed signature or address verification"
+        );
+        return None;
     }
-    Ok(Some(OpenInvite {
-        grant: load_grant(home, &address)?,
+    let grant = match load_grant(home, &address) {
+        Ok(grant) => grant,
+        Err(error) => {
+            let sidecar = grant_path(home, &address);
+            tracing::warn!(
+                target: "lastdb_node::mailbox",
+                path = %sidecar.display(),
+                %error,
+                "skipping open invite with unreadable or corrupt grant sidecar"
+            );
+            return None;
+        }
+    };
+    Some(OpenInvite {
+        grant,
         address,
         token,
-    }))
+    })
 }
 
 fn parse_grant(bytes: &[u8]) -> Result<Option<(String, u64)>, MailboxError> {

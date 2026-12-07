@@ -182,6 +182,10 @@ pub enum MailboxError {
     Expired,
     /// The request address holds a different object's bytes.
     AlreadyUsed,
+    /// A 5-minute presigned upload window expired before object PUT completed.
+    UploadWindowExpired,
+    /// LastDB Cloud rejected the single-use invite voucher and no remote request object exists.
+    VoucherRejected,
     /// The HTTP exchange did not complete.
     Transport,
     /// Another HTTP status.
@@ -218,6 +222,12 @@ impl fmt::Display for MailboxError {
             Self::RateLimited => f.write_str("mailbox upload is rate limited"),
             Self::Expired => f.write_str("mailbox invite has ended"),
             Self::AlreadyUsed => f.write_str("mailbox invite was already used"),
+            Self::UploadWindowExpired => f.write_str(
+                "mailbox invite upload window expired before delivery completed; create a new invite",
+            ),
+            Self::VoucherRejected => {
+                f.write_str("invite voucher is invalid, expired, or already used")
+            }
             Self::Transport => f.write_str("mailbox transport failed"),
             Self::Status(code) => write!(f, "mailbox request failed: {code}"),
         }
