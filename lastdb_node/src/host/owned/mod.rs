@@ -87,6 +87,7 @@ pub(crate) fn register_received_offline(
     node_seed: &[u8; 32],
     raw_link: &str,
 ) -> Result<(), String> {
+    let _home_lock = super::lock_home(home)?;
     let opened = crate::share_link::open(raw_link).map_err(str::to_owned)?;
     let id = opened.database_id();
     let owner = opened.publisher_hex();

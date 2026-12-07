@@ -16,7 +16,7 @@ use lastdb_node::mailbox::invite::{self, IssueInvite, IssuedInvite, OpenInvite};
 use lastdb_node::mailbox::{self, MailboxClient, MailboxError};
 use lastdb_node::offline_home::Directory;
 use lastdb_node::profile::endpoints::Environment;
-use serde_json::{json, Value};
+use serde_json::json;
 use zeroize::Zeroizing;
 
 use crate::PostOutcome;
@@ -237,17 +237,32 @@ fn attach_joined(
 ) -> Result<(), String> {
     let link = mailbox_invite::encode_join_share_link(env, opened)?;
     let body = json!({ "link": link.as_str() });
-    match crate::post_json_outcome(
-        socket,
-        "/api/databases/accept",
-        &body,
-        lastdb_node::lastdb_uds::admin_handler_timeout(),
-        "database registration",
-    ) {
-        PostOutcome::Ok(_) => Ok(()),
-        PostOutcome::Unavailable(_) => mailbox_invite::register_joined_offline(home, seed, &link),
-        PostOutcome::Status { message, .. } | PostOutcome::Failed(message) => Err(message),
+    for attempt in 1..=12u32 {
+        match crate::post_json_outcome(
+            socket,
+            "/api/databases/accept",
+            &body,
+            lastdb_node::lastdb_uds::admin_handler_timeout(),
+            "database registration",
+        ) {
+            PostOutcome::Ok(_) => return Ok(()),
+            PostOutcome::Unavailable(_) => {
+                match mailbox_invite::register_joined_offline(home, seed, &link) {
+                    Ok(()) => return Ok(()),
+                    Err(err)
+                        if err.starts_with("another owner holds the home ") && attempt < 12 =>
+                    {
+                        std::thread::sleep(Duration::from_millis(250));
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+            PostOutcome::Status { message, .. } | PostOutcome::Failed(message) => {
+                return Err(message);
+            }
+        }
     }
+    unreachable!()
 }
 
 fn print_joined(token: &Signed<InviteToken>, opened: &AcceptedInviteJoin) {
@@ -288,6 +303,7 @@ fn poll_owner(home: &Path, socket: &Path, once: bool) -> Result<(), String> {
             .map_err(|error| error.to_string())?;
         loop {
             let open = invite::list_open(home).map_err(|err| err.to_string())?;
+            let mut last_err = None;
             for item in &open {
                 let now = now_ms()?;
                 let ctx = OwnerAnswerContext {
@@ -297,15 +313,25 @@ fn poll_owner(home: &Path, socket: &Path, once: bool) -> Result<(), String> {
                     key: &key,
                     now_ms: now,
                 };
-                let _ = mailbox_invite::answer_open_invite(&ctx, item, |joiner| async move {
-                    sign_grant_via_socket(socket, item, joiner, now).map(Some)
-                })
-                .await;
+                if let Err(err) =
+                    mailbox_invite::answer_open_invite(&ctx, item, |joiner| async move {
+                        sign_grant_via_socket(socket, item, joiner, now).map(Some)
+                    })
+                    .await
+                {
+                    eprintln!(
+                        "warning: invite {} poll did not finish: {err}",
+                        item.address
+                    );
+                    last_err = Some(err.to_string());
+                }
             }
-            if once
-                || invite::list_open(home)
-                    .map_err(|err| err.to_string())?
-                    .is_empty()
+            if once {
+                return last_err.map_or(Ok(()), Err);
+            }
+            if invite::list_open(home)
+                .map_err(|err| err.to_string())?
+                .is_empty()
             {
                 return Ok(());
             }
@@ -333,15 +359,11 @@ fn sign_grant_via_socket(
     });
     let raw = crate::post_json_admin(socket, "/v1/x/databases", &body)
         .map_err(|_| MailboxError::Contract("invite.grant"))?;
-    let reply: Value = crate::parse_json_or_error(&raw, "invite grant")
+    let value = crate::parse_json_or_error(&raw, "invite grant")
         .map_err(|_| MailboxError::Contract("invite.grant"))?;
-    let entry_hash = reply["entry_hash"]
-        .as_str()
-        .ok_or(MailboxError::Contract("invite.grant"))?;
-    let until_ms = reply["until_ms"]
-        .as_u64()
-        .ok_or(MailboxError::Contract("invite.grant"))?;
-    Ok((entry_hash.to_owned(), until_ms))
+    let reply: lastdb_api::DatabasesGrantReply =
+        serde_json::from_value(value).map_err(|_| MailboxError::Contract("invite.grant"))?;
+    Ok((reply.entry_hash, reply.until_ms))
 }
 
 fn request_address(token: &Signed<InviteToken>) -> encrypted_mailbox::ObjectAddress {
