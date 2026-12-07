@@ -9,7 +9,7 @@ Three builds of the commit under test, made by the CI job:
   good   the same source under another version
 
 Each home is a fresh synthetic one under /tmp of a CI runner. The installed app is a sample app
-of this repository, written by `publish_sample_app` below: one schema with one field marked as
+of this repository, written by upgrade_proof_sample_app.py: one schema with one field marked as
 an alternate key, a shell launcher and a probe. The real `lastdb app install` installs it from a
 signed local registry: a folder that holds the listing `lastdb app publish --dry-run` builds,
 signed by keys made for the run. No registry app is installed and no registry is read

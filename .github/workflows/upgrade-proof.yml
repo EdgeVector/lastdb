@@ -6,8 +6,8 @@ name: Upgrade proof
 # Synthetic data only. No primary access. Apple silicon, the one shipped target.
 # LastDB CI does not install or run the apps of the registry (Tom, 2026-12-07): each
 # app proves itself on a LastDB build in its own repository. The app that this proof
-# installs is a sample app that scripts/operations/upgrade_apps_proof.py writes and
-# signs into a local registry folder. No registry and no app repository is read.
+# installs is a sample app that scripts/operations/upgrade_proof_sample_app.py writes
+# and signs into a local registry folder. No registry and no app repository is read.
 on:
   workflow_call:
   workflow_dispatch:
