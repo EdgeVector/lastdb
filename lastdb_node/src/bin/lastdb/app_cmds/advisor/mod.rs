@@ -9,6 +9,7 @@ mod registry;
 mod registry_schemas;
 mod review;
 mod search;
+mod tarball_manifest;
 
 pub(crate) use info::info;
 pub(crate) use links::print_publish_notes;

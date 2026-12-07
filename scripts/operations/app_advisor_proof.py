@@ -120,6 +120,7 @@ def main() -> int:
     summary["bad_channel_refused"] = True
 
     check_scaffold(bin_path, summary)
+    check_omitted_schema_type_and_catalog(bin_path, summary)
 
     text = json.dumps(summary, indent=2, sort_keys=True)
     print(text)
@@ -233,6 +234,64 @@ def check_scaffold(bin_path: Path, summary: dict[str, object]) -> None:
         summary["object_fields_plan_ok"] = True
         summary["new_ok"] = True
         summary["new_stdout"] = new.stdout.strip()
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def check_omitted_schema_type_and_catalog(bin_path: Path, summary: dict[str, object]) -> None:
+    work = Path(tempfile.mkdtemp(prefix="ldb-advisor-schema-type-"))
+    try:
+        manifest = work / "lastdb-app.json"
+        manifest.write_text(
+            json.dumps(
+                {
+                    "app_id": "advisor-proof-app",
+                    "schemas": [
+                        {
+                            "name": "HashNote",
+                            "purpose_statement": "Hash-keyed note without explicit schema_type.",
+                            "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
+                            "fields": {
+                                "note_id": {"type": "String", "description": "Opaque note id."},
+                                "note_body": {"type": "String"},
+                            },
+                        },
+                        {
+                            "name": "TimelineEvent",
+                            "purpose_statement": "HashRange event without explicit schema_type.",
+                            "record_keys": {
+                                "primary": {"kind": "hash_range", "range_type": "DateTime"},
+                                "alternates": {},
+                            },
+                            "fields": {
+                                "stream_id": {"type": "String"},
+                                "occurred_at": {"type": "DateTime"},
+                            },
+                        },
+                        {
+                            "name": "LegacyItem",
+                            "purpose_statement": "Array-fields schema without explicit schema_type.",
+                            "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
+                            "fields": ["item_id"],
+                            "field_types": {"item_id": "String"},
+                        },
+                    ],
+                }
+            )
+        )
+        for channel in ("stable", "next"):
+            rev = run(
+                bin_path,
+                ["app", "review", str(manifest), "--json", "--env", "prod", "--channel", channel],
+            )
+            for forbidden in ("raw.githubusercontent.com", "skipping catalog schemas", "registry catalog unavailable"):
+                if forbidden in rev.stderr:
+                    raise SystemExit(f"unexpected catalog warning on prod/{channel}: {rev.stderr!r}")
+            docs = json.loads(rev.stdout)
+            if [d.get("schema") for d in docs] != ["HashNote", "TimelineEvent", "LegacyItem"]:
+                raise SystemExit(f"unexpected review output for omitted schema_type: {rev.stdout!r}")
+        summary["omitted_schema_type_ok"] = True
+        summary["catalog_no_404_warning_ok"] = True
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
