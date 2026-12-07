@@ -56,7 +56,7 @@ FOREIGN_NOTE = "kept-social"
 CHAIN_ACTIONS = ("grant", "remove_member", "grants", "heads", "relays", "bootstrap_relay")
 ADMIN_ACTIONS = (
     "list", "create", "accept", "declare_schema", *CHAIN_ACTIONS,
-    "invite", "share_link", "write_status", "contact",
+    "invite", "share_link", "write_status",
 )
 NO_ACCOUNT = "this node has no cloud account"
 GRANTEE = "ab" * 32
@@ -135,7 +135,13 @@ def owned_rows_omit_publish(reply):
 def same_list(node, sock):
     status, reply = app_post(sock, {"action": "list"})
     owner_status, raw = owner_exchange(node, "GET", "/api/databases", None)
-    require(status == 200 and owner_status == 200 and reply == json.loads(raw),
+    require(status == 200 and owner_status == 200,
+            f"list differs from GET /api/databases: extension {status} owner {owner_status}")
+    require(isinstance(reply.get("contact"), str) and reply["contact"]
+            and isinstance(reply.get("recipient_public_key"), str) and reply["recipient_public_key"],
+            f"list omitted public share contact: {reply!r}")
+    stripped = {k: v for k, v in reply.items() if k not in ("contact", "recipient_public_key")}
+    require(stripped == json.loads(raw),
             f"list differs from GET /api/databases: extension {status} owner {owner_status}")
     return reply
 

@@ -128,6 +128,14 @@ pub struct DatabasesListReply {
     pub ok: bool,
     pub user_hash: String,
     pub databases: Vec<DatabasesListItem>,
+    /// This node's public share contact (populated on `POST /v1/x/databases` `action = "list"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub contact: Option<String>,
+    /// 64 lowercase hex public Ed25519 node identity key matching `contact`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub recipient_public_key: Option<String>,
 }
 
 /// create and accept. database is the owner row.
@@ -324,15 +332,6 @@ pub struct DatabasesStatusReply {
     pub status: String,
 }
 
-/// Public share contact and recipient identity key. Private key material never leaves the daemon.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(extend("additionalProperties" = true)))]
-pub struct DatabasesContactReply {
-    pub contact: String,
-    pub recipient_public_key: String,
-}
-
 /// Success JSON for an action.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -349,5 +348,4 @@ pub enum DatabasesReply {
     BootstrapRelay(DatabasesBootstrapRelayReply),
     ShareLink(DatabasesShareLinkReply),
     Status(DatabasesStatusReply),
-    Contact(DatabasesContactReply),
 }

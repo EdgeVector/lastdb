@@ -31,18 +31,18 @@ pub use access::{
 pub use app_bind::{AppBindExtensionReply, AppBindExtensionRequest};
 pub use changes::{ChangeEntry, ChangesReply, ChangesRequest};
 pub use databases_reply::{
-    DatabasesBootstrapRelayReply, DatabasesContactReply, DatabasesDatabaseReply,
-    DatabasesDeclareReply, DatabasesGrantMember, DatabasesGrantReply, DatabasesGrantsReply,
-    DatabasesHead, DatabasesHeadsReply, DatabasesListItem, DatabasesListReply, DatabasesMay,
-    DatabasesPublish, DatabasesPublishAttempt, DatabasesRelaysReply, DatabasesReply,
-    DatabasesSchemasReply, DatabasesShareLinkReply, DatabasesStatusReply,
+    DatabasesBootstrapRelayReply, DatabasesDatabaseReply, DatabasesDeclareReply,
+    DatabasesGrantMember, DatabasesGrantReply, DatabasesGrantsReply, DatabasesHead,
+    DatabasesHeadsReply, DatabasesListItem, DatabasesListReply, DatabasesMay, DatabasesPublish,
+    DatabasesPublishAttempt, DatabasesRelaysReply, DatabasesReply, DatabasesSchemasReply,
+    DatabasesShareLinkReply, DatabasesStatusReply,
 };
 pub use databases_req::{
-    DatabasesAcceptLinkRequest, DatabasesBootstrapRelayRequest, DatabasesContactRequest,
-    DatabasesCreateRequest, DatabasesDeclareRequest, DatabasesGrantRequest, DatabasesGrantsRequest,
-    DatabasesHeadsRequest, DatabasesListRequest, DatabasesRelaysRequest,
-    DatabasesRemoveMemberRequest, DatabasesRequest, DatabasesRetention, DatabasesSchema,
-    DatabasesSchemasRequest, DatabasesShareLinkRequest, DatabasesWriteStatusRequest,
+    DatabasesAcceptLinkRequest, DatabasesBootstrapRelayRequest, DatabasesCreateRequest,
+    DatabasesDeclareRequest, DatabasesGrantRequest, DatabasesGrantsRequest, DatabasesHeadsRequest,
+    DatabasesListRequest, DatabasesRelaysRequest, DatabasesRemoveMemberRequest, DatabasesRequest,
+    DatabasesRetention, DatabasesSchema, DatabasesSchemasRequest, DatabasesShareLinkRequest,
+    DatabasesWriteStatusRequest,
 };
 pub use error::{normalize_status, Error, ErrorCode, ErrorEnvelope, ErrorReason};
 pub use owner::{

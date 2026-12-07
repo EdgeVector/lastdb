@@ -122,16 +122,24 @@ fn contact(home: &Path, out: &Path) -> Result<(), String> {
 }
 
 fn contact_via_socket(socket: &Path, out: &Path) -> Result<(), String> {
-    let body = json!({ "action": "contact" });
+    let body = json!({ "action": "list" });
     let value = crate::app_databases::post_databases(
         socket,
         &body,
         handler_timeout(),
         "POST /v1/x/databases",
     )?;
-    let reply: lastdb_api::DatabasesContactReply = serde_json::from_value(value)
-        .map_err(|error| format!("invalid share contact reply: {error}"))?;
-    write_contact_out(out, reply.contact.as_bytes(), &reply.recipient_public_key)
+    let reply: lastdb_api::DatabasesListReply = serde_json::from_value(value)
+        .map_err(|error| format!("invalid database list reply: {error}"))?;
+    let contact = reply
+        .contact
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| "daemon reply omitted share contact".to_owned())?;
+    let recipient_public_key = reply
+        .recipient_public_key
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| "daemon reply omitted recipient_public_key".to_owned())?;
+    write_contact_out(out, contact.as_bytes(), &recipient_public_key)
 }
 
 fn write_contact_out(out: &Path, encoded: &[u8], recipient_public_key: &str) -> Result<(), String> {

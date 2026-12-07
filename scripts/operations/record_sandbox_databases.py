@@ -79,7 +79,7 @@ conn = http.client.HTTPConnection("localhost")
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 s.connect(sock_path)
 conn.sock = s
-conn.request("POST", "/v1/x/databases", json.dumps({"action": "contact"}), {
+conn.request("POST", "/v1/x/databases", json.dumps({"action": "list"}), {
     "Content-Type": "application/json",
     "X-LastDB-App": os.environ["LASTDB_APP"],
 })

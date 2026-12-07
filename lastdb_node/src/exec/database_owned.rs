@@ -94,6 +94,8 @@ pub(super) async fn list(ctx: &AccessContext, host: &Host) -> UdsResponse {
         ok: true,
         user_hash: ctx.user_id.clone(),
         databases,
+        contact: None,
+        recipient_public_key: None,
     })
 }
 
