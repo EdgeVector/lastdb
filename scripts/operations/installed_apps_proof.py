@@ -52,7 +52,7 @@ INSTALL_SECONDS = 600
 NO_LIST = "the registry has no "
 TOKENS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_PAT", "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
           "ACTIONS_RUNTIME_TOKEN", "LASTDB_APP", "APP_PRIVATE_INDEX",
-          "APP_SOURCE_TOKEN", "APP_SOURCE_READ_TOKEN")
+          "APP_REGISTRY_PRIVATE_INDEX_PROD", "APP_SOURCE_TOKEN", "APP_SOURCE_READ_TOKEN")
 
 
 class Home:
@@ -323,6 +323,9 @@ def run(home, channel, baseline):
         rows[app]["install_seconds"], rows[app]["install_error"] = install(home, app, found[app][0], channel)
         print(f"{app}: install took {rows[app]['install_seconds']}s: {rows[app]['install_error'] or 'ok'}", flush=True)
 
+    fork_skip = reporting.is_fork_pr_without_private_index()
+    if fork_skip:
+        print(reporting.FORK_PRIVATE_SKIP_NOTE, flush=True)
     print(f"{len(found)} active listed apps: {', '.join(sorted(found))}", flush=True)
     for app, entry in sorted(excluded.items()):
         print(f"{app}: excluded before installation: {entry['reason']}", flush=True)
@@ -349,9 +352,11 @@ def run(home, channel, baseline):
     missing = reporting.coverage(rows, home.private, baseline)
     seconds = time.monotonic() - started
     failures = reporting.report(rows, problems, missing, baseline, channel, seconds, INACTIVE, excluded)
+    notes = [reporting.FORK_PRIVATE_SKIP_NOTE] if fork_skip else []
     save_json(home.output / "installed-apps.json", {
         "schema": "lastdb.installed.apps.proof.v1", "channel": channel, "seconds": round(seconds, 1),
-        "apps": rows, "excluded": excluded, "not_covered": missing, "failures": failures, "passed": not failures})
+        "apps": rows, "excluded": excluded, "not_covered": missing, "notes": notes,
+        "failures": failures, "passed": not failures})
     return failures
 
 

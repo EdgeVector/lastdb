@@ -15,6 +15,11 @@ on:
         type: string
         required: false
         default: ''
+      is_fork_pr:
+        description: "True only for external fork pull_request runs where private catalog secrets are withheld."
+        type: boolean
+        required: false
+        default: false
     secrets:
       APP_REGISTRY_PRIVATE_INDEX_PROD:
         required: false
@@ -87,6 +92,7 @@ jobs:
         env:
           APP_PRIVATE_INDEX: ${{ secrets.APP_REGISTRY_PRIVATE_INDEX_PROD }}
           APP_SOURCE_TOKEN: ${{ secrets.APP_SOURCE_TOKEN || secrets.APP_SOURCE_READ_TOKEN || secrets.GH_PAT }}
+          IS_FORK_PR: ${{ inputs.is_fork_pr || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) }}
         run: |
           set -euo pipefail
           python3 scripts/operations/installed_apps_proof.py \

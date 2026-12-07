@@ -248,11 +248,15 @@ jobs:
   # key its manifest declares, and the app's own commands. The nightly and the
   # stable release wait for ci-required, so neither is cut from a commit where
   # an installed app stops working.
+  # External fork pull requests lack private-catalog secrets: keep all public
+  # covered apps fail-closed and skip private catalog coverage only there.
   installed_apps:
     name: Installed apps proof
     permissions:
       contents: read
     uses: ./.github/workflows/installed-apps.yml
+    with:
+      is_fork_pr: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
     secrets:
       APP_REGISTRY_PRIVATE_INDEX_PROD: ${{ secrets.APP_REGISTRY_PRIVATE_INDEX_PROD }}
       APP_SOURCE_TOKEN: ${{ secrets.APP_SOURCE_READ_TOKEN || secrets.GH_PAT }}
