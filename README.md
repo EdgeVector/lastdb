@@ -408,7 +408,7 @@ What got deleted with the migration:
 - The cross-repo bump-cascade bot (3 workflows across 3 repos)
 - A CI lint enforcing single-line `rev = "..."` pins
 - ~80 lines of "dual-fold_db trap" warning comments
-- A `[patch."https://github.com/EdgeVector/fold_db.git"]` workaround
+- Cross-repo Cargo `[patch]` workarounds for `fold_db`
 - Three separate CI workflows (replaced by one)
 
 What got deleted later (Mini-only cutover, 2026-07-12):
@@ -435,14 +435,11 @@ or sensitive-field log site, `scripts/lints/source_lints.py` enforces these rule
 - **`tokio::spawn`** — chain `.instrument(Span::current())` or `.in_current_span()`. Bare spawn fails CI.
 - **Outbound `reqwest`** — every `Client::new() / ::builder() / ::default()` needs a comment within 3 preceding lines: `propagate / loopback / skip-s3 / skip-3p`.
 
-## Archived predecessor repos
+## Predecessor crates and archives
 
-These exist read-only and should not be cloned for active work:
-
-- [EdgeVector/fold_db](https://github.com/EdgeVector/fold_db)
-- [EdgeVector/schema_service](https://github.com/EdgeVector/schema_service)
-- [EdgeVector/fold_db_node](https://github.com/EdgeVector/fold_db_node) (pre-Mini desktop node)
-- [EdgeVector/file_to_markdown](https://github.com/EdgeVector/file_to_markdown)
+Pre-Mini crates (`fold_db`, `schema_service`, `fold_db_node`, and
+`file_to_markdown`) were consolidated into `EdgeVector/lastdb`; their legacy
+repositories are archived and not used for active work.
 
 Desktop/Tauri/DMG product code is also archived on branch
 `archive/desktop-dmg-pre-removal` in this monorepo — not a live product path.

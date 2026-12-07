@@ -156,7 +156,9 @@ the [multi-node Org recipe](../lastdb_app_sdk/README.md#run-a-local-org).
    The starter's probe checks the launcher and SDK load without writing a
    record. It leaves read/write verification to the explicit `roundtrip` command.
    Verify the installed revision matches `git rev-parse HEAD`. Publishers can
-   also use the [stable qualification workflow](https://github.com/EdgeVector/lastdb-app-registry/blob/main/README.md#qualify-an-app-for-stable).
+   also use the [app-promote-stable](https://github.com/EdgeVector/.github/tree/main/app-promote-stable)
+   GitHub Action to qualify a `next`-listed release against released Homebrew
+   stable LastDB and promote it to `stable`.
 5. Publish that same commit to `stable` when the registry install passes.
 
    ```sh

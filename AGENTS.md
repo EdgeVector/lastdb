@@ -192,8 +192,10 @@ of its CI. The apps should be running LastDB as part of their CI." LastDB CI
 and the release gates do not read the app lists, and they do not install apps
 from the registry. Each app proves itself on a LastDB build in its own
 repository. The `people_reference_sharing` job, which runs People's sharing
-checks from a checkout and installs nothing, stays for now. The installed apps proof, `.github/workflows/app-install-smoke.yml`,
-the `installed_app_gate` job, and the stable release jobs `app-compatibility`
+checks from a checkout and installs nothing, stays for now. The former
+installed-apps and app-install-smoke workflows (removed in #2307 in favor of
+`.github/workflows/upgrade-proof.yml` and per-app repository CI), the
+`installed_app_gate` job, and the stable release jobs `app-compatibility`
 and `listed-apps` are removed. Do not add them back. The smoke test (job
 `smoke`, `scripts/release/stable_plan.py smoke`) still has to pass before a
 Homebrew promotion.
