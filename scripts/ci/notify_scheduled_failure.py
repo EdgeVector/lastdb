@@ -17,7 +17,6 @@ ASSIGNEE = "shiba4life"
 LABEL = "scheduled-failure"
 MARKER = "lastdb-scheduled-failure"
 WORKFLOWS = {
-    "app-install-smoke.yml": "app-install-smoke",
     "bench.yml": "LastDB benchmarks",
     "cloud-backup-daily.yml": "Daily cloud recovery check",
     "codeql.yml": "CodeQL",
