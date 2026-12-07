@@ -132,10 +132,7 @@ impl RegistryClient {
     }
 
     fn missing_config(&self, what: &str) -> String {
-        format!(
-            "{what} for {} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)",
-            self.environment
-        )
+        lastdb_node::profile::endpoints::dev_setting_not_configured(self.environment, what)
     }
 
     fn trust_key(&self) -> Result<VerifyingKey, String> {

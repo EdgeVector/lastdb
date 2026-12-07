@@ -49,8 +49,9 @@ pub(crate) fn private_index_url(env: Environment, prefix: &str) -> String {
 
 fn checked_private_index_url(env: Environment, prefix: &str) -> Result<String, String> {
     if registry_index_url_for(env).trim_end_matches('/').is_empty() {
-        return Err(format!(
-            "registry index URL for {env} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)"
+        return Err(lastdb_node::profile::endpoints::dev_setting_not_configured(
+            env,
+            "registry index URL",
         ));
     }
     Ok(private_index_url(env, prefix))

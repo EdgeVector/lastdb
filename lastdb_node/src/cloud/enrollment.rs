@@ -153,8 +153,9 @@ pub async fn register_native_device(
     };
     let base = exemem_api_url_for(environment);
     if base.is_empty() {
-        return Err(format!(
-            "Exemem API URL for {environment} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)"
+        return Err(endpoints::dev_setting_not_configured(
+            environment,
+            "Exemem API URL",
         ));
     }
     let url = https(&format!(

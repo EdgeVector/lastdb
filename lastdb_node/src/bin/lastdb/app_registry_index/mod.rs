@@ -178,8 +178,9 @@ impl IndexLocation {
             .unwrap_or_else(|| lastdb_node::profile::endpoints::registry_index_url_for(target_env));
         let raw = raw.trim_end_matches('/');
         if raw.is_empty() {
-            return Err(format!(
-                "registry index URL for {target_env} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)"
+            return Err(lastdb_node::profile::endpoints::dev_setting_not_configured(
+                target_env,
+                "registry index URL",
             ));
         }
         if raw == "private" || raw.starts_with("private:") {
@@ -319,8 +320,9 @@ pub fn resolve_list_trust_key(
         };
         let raw_key = registry_list_key_for(target);
         if raw_key.is_empty() {
-            return Err(format!(
-                "registry list key for {target} is not configured (set LASTDB_DEV_ENVIRONMENTS_JSON or ~/.config/lastdb/dev-environments.json)"
+            return Err(lastdb_node::profile::endpoints::dev_setting_not_configured(
+                target,
+                "registry list key",
             ));
         }
         let k = verifying_key_from_base64(raw_key).map_err(str_err)?;

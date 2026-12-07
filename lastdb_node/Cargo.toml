@@ -75,6 +75,7 @@ rand = "0.8"
 uuid = { workspace = true, features = ["v4"] }
 
 [lib]
-test = false
+# Runtime DEV rejection reasons are checked in profile/dev_endpoint_tests.rs.
+test = true
 doctest = false
 bench = false

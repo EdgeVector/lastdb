@@ -40,13 +40,21 @@ pub fn public_read_url(
     ensure_enabled()?;
     let origin = mailbox_origin_for(env).trim_end_matches('/');
     if origin.is_empty() {
-        return Err(MailboxError::Configuration("mailbox_origin"));
+        return Err(empty_endpoint(env, "mailbox_origin"));
     }
     let key = match kind {
         ObjectKind::Mailbox => address.mailbox_key(),
         ObjectKind::DeliverObject => address.deliver_key(),
     };
     Ok(format!("{origin}/{key}"))
+}
+
+pub(super) fn empty_endpoint(env: Environment, field: &'static str) -> MailboxError {
+    if env == Environment::Dev {
+        MailboxError::EmptyDevEndpoint(field)
+    } else {
+        MailboxError::Configuration(field)
+    }
 }
 
 pub(super) fn ensure_enabled() -> Result<(), MailboxError> {
@@ -71,6 +79,8 @@ pub enum MailboxError {
     Disabled,
     /// A caller-supplied setting is unusable.
     Configuration(&'static str),
+    /// A DEV endpoint resolved empty. Display adds a rejection reason when one was recorded.
+    EmptyDevEndpoint(&'static str),
     /// The object or request does not match the mailbox contract.
     Contract(&'static str),
     /// Seal or open failed.
@@ -109,6 +119,13 @@ impl fmt::Display for MailboxError {
         match self {
             Self::Disabled => f.write_str("mailbox client is off"),
             Self::Configuration(field) => write!(f, "mailbox configuration: {field}"),
+            Self::EmptyDevEndpoint(field) => {
+                write!(f, "mailbox configuration: {field}")?;
+                if let Some(reason) = crate::profile::endpoints::rejected_dev_config_reason() {
+                    write!(f, "; runtime DEV config was rejected: {reason}")?;
+                }
+                Ok(())
+            }
             Self::Contract(field) => write!(f, "mailbox contract: {field}"),
             Self::Seal => f.write_str("mailbox seal failed"),
             Self::WriteOnce => f.write_str("mailbox object already exists"),
