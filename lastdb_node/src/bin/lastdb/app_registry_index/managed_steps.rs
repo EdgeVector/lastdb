@@ -142,7 +142,7 @@ fn log_tail(log: Option<&Path>) -> String {
 }
 
 fn run(invoke: &StepInvoke<'_>, step: &InstallStep) -> Result<(), String> {
-    let mut cmd = command(invoke, step)?;
+    let (mut cmd, _probe_home) = command(invoke, step)?;
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("cannot run {}: {e}", step.argv[0]))?;
@@ -177,7 +177,10 @@ fn run(invoke: &StepInvoke<'_>, step: &InstallStep) -> Result<(), String> {
     Ok(())
 }
 
-fn command(invoke: &StepInvoke<'_>, step: &InstallStep) -> Result<Command, String> {
+fn command(
+    invoke: &StepInvoke<'_>,
+    step: &InstallStep,
+) -> Result<(Command, Option<ProbeHomeGuard>), String> {
     let paths = if invoke.restricted {
         Some(app_paths(invoke.home, invoke.app, invoke.phase)?)
     } else {
@@ -244,7 +247,7 @@ fn command(invoke: &StepInvoke<'_>, step: &InstallStep) -> Result<Command, Strin
     if let Some(sha) = super::managed_tarball::read_installed_sha(invoke.source) {
         cmd.env("LASTDB_APP_SHA", sha);
     }
-    Ok(cmd)
+    Ok((cmd, paths.map(|p| p.probe_home)))
 }
 
 fn configure_restricted_env(
@@ -254,8 +257,8 @@ fn configure_restricted_env(
     phase: StepPhase,
     sandboxed: bool,
 ) {
-    cmd.env("LASTDB_HOME", &step_paths.probe_home)
-        .env("LASTDB_DATA_DIR", &step_paths.probe_home)
+    cmd.env("LASTDB_HOME", step_paths.probe_home.path())
+        .env("LASTDB_DATA_DIR", step_paths.probe_home.path())
         .env("LASTDB_APP_DATA", &step_paths.ctx.paths.data_dir)
         .env("TMPDIR", &step_paths.tmp)
         .env_remove("LASTDB_SOCKET")
@@ -279,14 +282,52 @@ fn configure_restricted_env(
     }
 }
 
+struct ProbeHomeGuard(PathBuf);
+
+impl ProbeHomeGuard {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for ProbeHomeGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn create_probe_home() -> Result<ProbeHomeGuard, String> {
+    let probe_home =
+        PathBuf::from("/tmp").join(format!("lastdb-probe-{}", uuid::Uuid::new_v4().simple()));
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder
+        .create(&probe_home)
+        .map_err(|error| format!("could not create {}: {error}", probe_home.display()))?;
+    let guard = ProbeHomeGuard(probe_home);
+    let ok = std::fs::symlink_metadata(guard.path())
+        .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink());
+    if !ok {
+        return Err(format!(
+            "probe home must be a directory and not a symlink: {}",
+            guard.path().display()
+        ));
+    }
+    Ok(guard)
+}
+
 struct StepPaths {
     ctx: AppSandboxContext,
     tmp: PathBuf,
-    probe_home: PathBuf,
+    probe_home: ProbeHomeGuard,
 }
 
 fn app_paths(home: &Path, app: &str, phase: StepPhase) -> Result<StepPaths, String> {
-    let ctx = if phase == StepPhase::Registered {
+    let mut ctx = if phase == StepPhase::Registered {
         app_run::resolve_sandbox_context(home, app, app, None, true)?
     } else {
         let data_dir = super::managed::app_root(app)?.join("data");
@@ -302,16 +343,19 @@ fn app_paths(home: &Path, app: &str, phase: StepPhase) -> Result<StepPaths, Stri
         }
     };
     let tmp = ctx.paths.data_dir.join("tmp");
-    let probe_home = tmp.join("probe-home");
-    std::fs::create_dir_all(&probe_home)
-        .map_err(|error| format!("could not create {}: {error}", probe_home.display()))?;
-    let probe_sock = probe_home.join(lastdb_node::lastdb_uds::SOCKET_FILE_NAME);
-    let _ = std::fs::remove_file(&probe_sock);
+    std::fs::create_dir_all(&tmp)
+        .map_err(|error| format!("could not create {}: {error}", tmp.display()))?;
+    let probe_home = create_probe_home()?;
     #[cfg(unix)]
     if phase == StepPhase::Registered && ctx.paths.bound {
+        let probe_sock = probe_home
+            .path()
+            .join(lastdb_node::lastdb_uds::SOCKET_FILE_NAME);
         std::os::unix::fs::symlink(&ctx.paths.socket, &probe_sock)
             .map_err(|error| format!("could not link {}: {error}", probe_sock.display()))?;
     }
+    ctx.extra_writable_dirs
+        .push(probe_home.path().to_path_buf());
     Ok(StepPaths {
         ctx,
         tmp,
