@@ -46,6 +46,7 @@ export type DatabasesReplyFor<T extends Api.DatabasesRequest> =
   : T extends { action: 'bootstrap_relay' } ? Api.DatabasesBootstrapRelayReply
   : T extends { action: 'share_link' } ? Api.DatabasesShareLinkReply
   : T extends { action: 'write_status' } ? Api.DatabasesStatusReply
+  : T extends { action: 'contact' } ? Api.DatabasesContactReply
   : never;
 
 function invalid(message: string, body: unknown): UnexpectedResponseError {

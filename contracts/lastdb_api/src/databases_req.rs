@@ -1,4 +1,4 @@
-//! Canonical `POST /v1/x/databases` request DTOs (all 13 actions).
+//! Canonical `POST /v1/x/databases` request DTOs (all 14 actions).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -20,6 +20,7 @@ define_literal_tag!(const ActionRelays = "relays");
 define_literal_tag!(const ActionBootstrapRelay = "bootstrap_relay");
 define_literal_tag!(const ActionShareLink = "share_link");
 define_literal_tag!(const ActionWriteStatus = "write_status");
+define_literal_tag!(const ActionContact = "contact");
 define_literal_tag!(const IntentCatalogSync = "catalog_sync");
 
 #[cfg(feature = "schema")]
@@ -291,6 +292,14 @@ pub struct DatabasesWriteStatusRequest {
     pub mutation_id: String,
 }
 
+/// Return this node's public share contact and recipient identity key. Does not expose private key material.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct DatabasesContactRequest {
+    pub action: ActionContact,
+}
+
 /// One action. A field from another action is invalid_request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -309,4 +318,5 @@ pub enum DatabasesRequest {
     BootstrapRelay(DatabasesBootstrapRelayRequest),
     ShareLink(DatabasesShareLinkRequest),
     WriteStatus(DatabasesWriteStatusRequest),
+    Contact(DatabasesContactRequest),
 }

@@ -173,6 +173,34 @@ export interface DatabasesBootstrapRelayRequest {
   mutation_id?: never;
 }
 
+/** Public share contact and recipient identity key. Private key material never leaves the daemon. */
+export interface DatabasesContactReply {
+  contact: string;
+  recipient_public_key: string;
+  [key: string]: unknown;
+}
+
+/** Return this node's public share contact and recipient identity key. Does not expose private key material. */
+export interface DatabasesContactRequest {
+  action: 'contact';
+  databaseId?: never;
+  name?: never;
+  link?: never;
+  database?: never;
+  include_definition_ids?: never;
+  include_full?: never;
+  app_id?: never;
+  intent?: never;
+  retention?: never;
+  schema?: never;
+  grantee?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
+  role?: never;
+  until_ms?: never;
+  mutation_id?: never;
+}
+
 /** POST /api/databases. Every database is made the same way. A present Idempotency-Key header is forwarded as a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply. */
 export interface DatabasesCreateRequest {
   action: 'create';
@@ -490,10 +518,10 @@ export interface DatabasesRemoveMemberRequest {
 }
 
 /** Success JSON for an action. */
-export type DatabasesReply = DatabasesListReply | DatabasesDatabaseReply | DatabasesSchemasReply | DatabasesDeclareReply | DatabasesGrantReply | DatabasesGrantsReply | DatabasesHeadsReply | DatabasesRelaysReply | DatabasesBootstrapRelayReply | DatabasesShareLinkReply | DatabasesStatusReply;
+export type DatabasesReply = DatabasesListReply | DatabasesDatabaseReply | DatabasesSchemasReply | DatabasesDeclareReply | DatabasesGrantReply | DatabasesGrantsReply | DatabasesHeadsReply | DatabasesRelaysReply | DatabasesBootstrapRelayReply | DatabasesShareLinkReply | DatabasesStatusReply | DatabasesContactReply;
 
 /** One action. A field from another action is invalid_request. */
-export type DatabasesRequest = DatabasesListRequest | DatabasesCreateRequest | DatabasesAcceptLinkRequest | DatabasesSchemasRequest | DatabasesDeclareRequest | DatabasesGrantRequest | DatabasesRemoveMemberRequest | DatabasesGrantsRequest | DatabasesHeadsRequest | DatabasesRelaysRequest | DatabasesBootstrapRelayRequest | DatabasesShareLinkRequest | DatabasesWriteStatusRequest;
+export type DatabasesRequest = DatabasesListRequest | DatabasesCreateRequest | DatabasesAcceptLinkRequest | DatabasesSchemasRequest | DatabasesDeclareRequest | DatabasesGrantRequest | DatabasesRemoveMemberRequest | DatabasesGrantsRequest | DatabasesHeadsRequest | DatabasesRelaysRequest | DatabasesBootstrapRelayRequest | DatabasesShareLinkRequest | DatabasesWriteStatusRequest | DatabasesContactRequest;
 
 /** ttl_days or ttl_seconds, not both. It sits beside schema, not inside it. */
 export interface DatabasesRetention {

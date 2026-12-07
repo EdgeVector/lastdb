@@ -56,7 +56,7 @@ FOREIGN_NOTE = "kept-social"
 CHAIN_ACTIONS = ("grant", "remove_member", "grants", "heads", "relays", "bootstrap_relay")
 ADMIN_ACTIONS = (
     "list", "create", "accept", "declare_schema", *CHAIN_ACTIONS,
-    "invite", "share_link", "write_status",
+    "invite", "share_link", "write_status", "contact",
 )
 NO_ACCOUNT = "this node has no cloud account"
 GRANTEE = "ab" * 32

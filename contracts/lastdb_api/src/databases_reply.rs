@@ -324,6 +324,15 @@ pub struct DatabasesStatusReply {
     pub status: String,
 }
 
+/// Public share contact and recipient identity key. Private key material never leaves the daemon.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(extend("additionalProperties" = true)))]
+pub struct DatabasesContactReply {
+    pub contact: String,
+    pub recipient_public_key: String,
+}
+
 /// Success JSON for an action.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -340,4 +349,5 @@ pub enum DatabasesReply {
     BootstrapRelay(DatabasesBootstrapRelayReply),
     ShareLink(DatabasesShareLinkReply),
     Status(DatabasesStatusReply),
+    Contact(DatabasesContactReply),
 }

@@ -6,12 +6,13 @@ use serde_json::Value;
 use crate::client::Client;
 use crate::contract::{
     DatabasesAcceptLinkRequest, DatabasesBootstrapRelayReply, DatabasesBootstrapRelayRequest,
-    DatabasesCreateRequest, DatabasesDatabaseReply, DatabasesDeclareReply, DatabasesDeclareRequest,
-    DatabasesGrantReply, DatabasesGrantRequest, DatabasesGrantsReply, DatabasesGrantsRequest,
-    DatabasesHeadsReply, DatabasesHeadsRequest, DatabasesListReply, DatabasesListRequest,
-    DatabasesRelaysReply, DatabasesRelaysRequest, DatabasesRemoveMemberRequest, DatabasesRequest,
-    DatabasesSchemasReply, DatabasesSchemasRequest, DatabasesShareLinkReply,
-    DatabasesShareLinkRequest, DatabasesStatusReply, DatabasesWriteStatusRequest,
+    DatabasesContactReply, DatabasesContactRequest, DatabasesCreateRequest, DatabasesDatabaseReply,
+    DatabasesDeclareReply, DatabasesDeclareRequest, DatabasesGrantReply, DatabasesGrantRequest,
+    DatabasesGrantsReply, DatabasesGrantsRequest, DatabasesHeadsReply, DatabasesHeadsRequest,
+    DatabasesListReply, DatabasesListRequest, DatabasesRelaysReply, DatabasesRelaysRequest,
+    DatabasesRemoveMemberRequest, DatabasesRequest, DatabasesSchemasReply, DatabasesSchemasRequest,
+    DatabasesShareLinkReply, DatabasesShareLinkRequest, DatabasesStatusReply,
+    DatabasesWriteStatusRequest,
 };
 use crate::error::{Error, Result};
 
@@ -159,6 +160,14 @@ impl Client {
         request: &DatabasesWriteStatusRequest,
     ) -> Result<DatabasesStatusReply> {
         self.typed_databases(&DatabasesRequest::WriteStatus(request.clone()), None)
+    }
+
+    /// `POST /v1/x/databases` (`action = "contact"`): return this node's public share contact.
+    ///
+    /// # Errors
+    /// A transport failure, the node's refusal, or an unexpected reply shape.
+    pub fn share_contact(&self) -> Result<DatabasesContactReply> {
+        self.typed_databases(&DatabasesRequest::Contact(DatabasesContactRequest {}), None)
     }
 
     fn typed_databases<R: DeserializeOwned>(

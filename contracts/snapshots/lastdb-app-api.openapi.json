@@ -235,6 +235,36 @@
         ],
         "type": "object"
       },
+      "DatabasesContactReply": {
+        "additionalProperties": true,
+        "description": "Public share contact and recipient identity key. Private key material never leaves the daemon.",
+        "properties": {
+          "contact": {
+            "type": "string"
+          },
+          "recipient_public_key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "contact",
+          "recipient_public_key"
+        ],
+        "type": "object"
+      },
+      "DatabasesContactRequest": {
+        "additionalProperties": false,
+        "description": "Return this node's public share contact and recipient identity key. Does not expose private key material.",
+        "properties": {
+          "action": {
+            "const": "contact"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
       "DatabasesCreateRequest": {
         "additionalProperties": false,
         "description": "POST /api/databases. Every database is made the same way. A present Idempotency-Key header is forwarded as a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply.",
@@ -896,6 +926,9 @@
           },
           {
             "$ref": "#/components/schemas/DatabasesStatusReply"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesContactReply"
           }
         ]
       },
@@ -940,6 +973,9 @@
           },
           {
             "$ref": "#/components/schemas/DatabasesWriteStatusRequest"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesContactRequest"
           }
         ]
       },

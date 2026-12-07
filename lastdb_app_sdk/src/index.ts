@@ -31,6 +31,8 @@ export type {
   DatabasesAcceptLinkRequest,
   DatabasesBootstrapRelayReply,
   DatabasesBootstrapRelayRequest,
+  DatabasesContactReply,
+  DatabasesContactRequest,
   DatabasesGrantMember,
   DatabasesGrantReply,
   DatabasesGrantRequest,

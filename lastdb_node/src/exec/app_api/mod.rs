@@ -14,6 +14,7 @@ mod changes;
 mod database;
 mod databases;
 mod databases_chain;
+mod databases_contact;
 mod databases_reply;
 mod file_place;
 mod owner_file;

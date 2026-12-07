@@ -314,6 +314,10 @@ pub struct DatabasesWriteStatusRequest {
     pub mutation_id: String,
 }
 
+/// `DatabasesContactRequest` from `contracts/snapshots/lastdb-app-api.openapi.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabasesContactRequest {}
+
 /// Tagged `POST /v1/x/databases` request union.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "action")]
@@ -344,6 +348,8 @@ pub enum DatabasesRequest {
     ShareLink(DatabasesShareLinkRequest),
     #[serde(rename = "write_status")]
     WriteStatus(DatabasesWriteStatusRequest),
+    #[serde(rename = "contact")]
+    Contact(DatabasesContactRequest),
 }
 
 /// `DatabasesListReply` from `contracts/snapshots/lastdb-app-api.openapi.json`.
@@ -499,6 +505,15 @@ pub struct DatabasesStatusReply {
     pub mutation_id: String,
     pub ok: bool,
     pub status: String,
+    #[serde(default, flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// `DatabasesContactReply` from `contracts/snapshots/lastdb-app-api.openapi.json`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DatabasesContactReply {
+    pub contact: String,
+    pub recipient_public_key: String,
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,
 }

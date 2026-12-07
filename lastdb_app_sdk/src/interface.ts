@@ -23,5 +23,6 @@ export const SDK_CALLS = {
   'databases.bootstrap_relay': 'LastDbClient.databases',
   'databases.share_link': 'LastDbClient.databases',
   'databases.write_status': 'LastDbClient.getWriteStatus',
+  'databases.contact': 'LastDbClient.databases',
   // sdk-calls:end
 } as const;

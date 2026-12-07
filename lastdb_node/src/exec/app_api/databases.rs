@@ -82,6 +82,9 @@ async fn run(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> Result<UdsRe
             "use an unbound app socket to create or accept a database",
         ));
     }
+    if action == "contact" {
+        return super::databases_contact::run(&body, host);
+    }
     if super::databases_chain::handles(action) {
         // The chain actions sign through the store; their futures are large, so
         // they live on the heap rather than in this route's state.

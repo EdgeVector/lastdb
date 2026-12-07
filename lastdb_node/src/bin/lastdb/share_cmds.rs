@@ -56,11 +56,19 @@ fn run_offline(data_dir: Option<PathBuf>, action: ShareCommand) -> Result<(), St
     let data_dir = data_dir
         .map(lastdb_node::profile::paths::expand_tilde_path)
         .transpose()?;
-    let identity_home = match data_dir {
-        Some(dir) if dir.is_absolute() => dir
-            .canonicalize()
-            .map_err(|_| "share identity home must exist".to_owned())?,
-        _ => return Err("share requires an explicit absolute --data-dir identity home".into()),
+    let Some(dir) = data_dir.filter(|dir| dir.is_absolute()) else {
+        return Err("share requires an explicit absolute --data-dir identity home".into());
+    };
+    let identity_home = match dir.canonicalize() {
+        Ok(path) => path,
+        Err(_)
+            if matches!(action, ShareCommand::Contact { .. })
+                && crate::app_sandbox::active_or_disabled()
+                && crate::app_databases::external_socket(&dir).is_some() =>
+        {
+            dir
+        }
+        Err(_) => return Err("share identity home must exist".into()),
     };
     match action {
         ShareCommand::Contact { out } => contact(&identity_home, &out),
@@ -91,11 +99,46 @@ fn read_contact(path: &Path, recipient_key: String) -> Result<ShareContact, Stri
 }
 
 fn contact(home: &Path, out: &Path) -> Result<(), String> {
-    let recipient = share_invitation::recipient(home)?.contact();
-    write_new_private_file(out, recipient.encode().as_bytes(), "share output")?;
+    let external = crate::app_databases::external_socket(home);
+    if crate::app_sandbox::active_or_disabled() {
+        if let Some(socket) = external.as_deref() {
+            return contact_via_socket(socket, out);
+        }
+    }
+    match share_invitation::recipient(home) {
+        Ok(recipient) => {
+            let contact = recipient.contact();
+            write_contact_out(
+                out,
+                contact.encode().as_bytes(),
+                contact.identity_public_key().as_str(),
+            )
+        }
+        Err(error) => match external.as_deref() {
+            Some(socket) => contact_via_socket(socket, out),
+            None => Err(error),
+        },
+    }
+}
+
+fn contact_via_socket(socket: &Path, out: &Path) -> Result<(), String> {
+    let body = json!({ "action": "contact" });
+    let value = crate::app_databases::post_databases(
+        socket,
+        &body,
+        handler_timeout(),
+        "POST /v1/x/databases",
+    )?;
+    let reply: lastdb_api::DatabasesContactReply = serde_json::from_value(value)
+        .map_err(|error| format!("invalid share contact reply: {error}"))?;
+    write_contact_out(out, reply.contact.as_bytes(), &reply.recipient_public_key)
+}
+
+fn write_contact_out(out: &Path, encoded: &[u8], recipient_public_key: &str) -> Result<(), String> {
+    write_new_private_file(out, encoded, "share output")?;
     println!(
         "{}",
-        json!({"contact": out, "recipient_public_key": recipient.identity_public_key()})
+        json!({"contact": out, "recipient_public_key": recipient_public_key})
     );
     Ok(())
 }
