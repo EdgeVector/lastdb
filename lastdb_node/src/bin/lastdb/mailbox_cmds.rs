@@ -2,26 +2,27 @@
 //!
 //! The consent-code share commands are a different path and are not called here.
 
-use std::borrow::Cow;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use app_identity_crypto::SigningKey;
 use clap::Subcommand;
-use encrypted_mailbox::{AcceptedInviteJoin, InviteToken, Role, Signed};
+use encrypted_mailbox::Role;
 use lastdb_node::cloud::VerifiedHomeCredentials;
 use lastdb_node::jobs::mailbox_invite::{self, OwnerAnswerContext};
 use lastdb_node::mailbox::invite::{self, IssueInvite, IssuedInvite, OpenInvite};
 use lastdb_node::mailbox::{self, MailboxClient, MailboxError};
 use lastdb_node::offline_home::Directory;
-use lastdb_node::profile::endpoints::Environment;
 use serde_json::json;
 use zeroize::Zeroizing;
 
-use crate::PostOutcome;
-
 const MIN_GRANT_PERIOD_MS: u64 = 1_000;
+
+enum GrantSocketError {
+    Expired,
+    Failed(String),
+}
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum MailboxCommand {
@@ -109,7 +110,7 @@ pub(crate) fn run(data_dir: Option<PathBuf>, command: MailboxCommand) -> Result<
         } => create(&home, &socket, &database, &role, &name),
         InviteCommand::Redeem { token, name } => {
             let token = Zeroizing::new(token);
-            redeem(&home, &socket, &token, name.as_deref())
+            crate::mailbox_invite_cmd::redeem_invite(&home, &token, name.as_deref())
         }
         InviteCommand::Poll { once } => poll_owner(&home, &socket, once),
     }
@@ -187,118 +188,6 @@ fn warn_daemon_poll(socket: &Path) {
     }
 }
 
-fn redeem(home: &Path, socket: &Path, token_word: &str, name: Option<&str>) -> Result<(), String> {
-    let env = mailbox_invite::joiner_environment(home)?;
-    let token = invite::parse_token(token_word).map_err(|error| error.to_string())?;
-    let seed = identity_seed(home)?;
-    let key = SigningKey::from_bytes(&seed);
-    let joiner_name = name.map_or_else(|| Cow::Owned(invite::default_joiner_name()), Cow::Borrowed);
-    // The release list fetch builds its own runtime. It must run before redeem's.
-    // A failed check returns here, before the sealed request is stored or the voucher is spent.
-    crate::upgrade::require_verified_release(home, env)?;
-    if let Some(opened) = load_saved_join(home, &key, &token)? {
-        attach_joined(home, socket, &seed, env, &opened)?;
-        print_joined(&token, &opened);
-        return Ok(());
-    }
-    let object = stored_request(home, &key, &token, &joiner_name)?;
-    let opened = crate::block_on("mailbox invite", async {
-        invite::spend_request(home, env, &token, &object, now_ms()?)
-            .await
-            .map_err(|error| error.to_string())?;
-        let (resp_bytes, opened) = invite::poll_join_response(env, &key, &token, || {
-            now_ms().map_err(|_| MailboxError::Configuration("clock"))
-        })
-        .await
-        .map_err(|error| error.to_string())?;
-        invite::save_response(home, &response_address(&token), &resp_bytes)
-            .map_err(|error| error.to_string())?;
-        Ok(opened)
-    })?;
-    attach_joined(home, socket, &seed, env, &opened)?;
-    print_joined(&token, &opened);
-    Ok(())
-}
-
-fn load_saved_join(
-    home: &Path,
-    key: &SigningKey,
-    token: &Signed<InviteToken>,
-) -> Result<Option<AcceptedInviteJoin>, String> {
-    let Some(saved) =
-        invite::load_response(home, &response_address(token)).map_err(|err| err.to_string())?
-    else {
-        return Ok(None);
-    };
-    let now = now_ms()?;
-    Ok(invite::open_join(&saved, key, token, now).ok())
-}
-
-fn attach_joined(
-    home: &Path,
-    socket: &Path,
-    seed: &[u8; 32],
-    env: Environment,
-    opened: &AcceptedInviteJoin,
-) -> Result<(), String> {
-    let link = mailbox_invite::encode_join_share_link(env, opened)?;
-    let body = json!({ "link": link.as_str() });
-    for attempt in 1..=12u32 {
-        match crate::post_json_outcome(
-            socket,
-            "/api/databases/accept",
-            &body,
-            lastdb_node::lastdb_uds::admin_handler_timeout(),
-            "database registration",
-        ) {
-            PostOutcome::Ok(_) => return Ok(()),
-            PostOutcome::Unavailable(_) => {
-                match mailbox_invite::register_joined_offline(home, seed, &link) {
-                    Ok(()) => return Ok(()),
-                    Err(err)
-                        if err.starts_with("another owner holds the home ") && attempt < 12 =>
-                    {
-                        std::thread::sleep(Duration::from_millis(250));
-                    }
-                    Err(err) => return Err(err),
-                }
-            }
-            PostOutcome::Status { message, .. } | PostOutcome::Failed(message) => {
-                return Err(message);
-            }
-        }
-    }
-    unreachable!()
-}
-
-fn print_joined(token: &Signed<InviteToken>, opened: &AcceptedInviteJoin) {
-    println!(
-        "joined {} as {} until {}; owner {}",
-        token.body.database_id.to_hex(),
-        token.body.role.wire(),
-        opened.body.grant_until_ms.get(),
-        opened.owner
-    );
-}
-
-fn stored_request(
-    home: &Path,
-    key: &SigningKey,
-    token: &Signed<InviteToken>,
-    name: &str,
-) -> Result<Vec<u8>, String> {
-    let address = request_address(token);
-    if let Some(existing) =
-        invite::load_request(home, &address).map_err(|error| error.to_string())?
-    {
-        return Ok(existing);
-    }
-    let object =
-        invite::seal_request(key, token, name, now_ms()?).map_err(|error| error.to_string())?;
-    invite::save_request(home, &address, &object).map_err(|error| error.to_string())?;
-    Ok(object)
-}
-
 fn poll_owner(home: &Path, socket: &Path, once: bool) -> Result<(), String> {
     crate::require_reachable(socket)?;
     let creds = mailbox_invite::owner_credentials_checked(home)?;
@@ -308,28 +197,18 @@ fn poll_owner(home: &Path, socket: &Path, once: bool) -> Result<(), String> {
         let client = MailboxClient::connect(creds.env, creds.api_key.as_str())
             .map_err(|error| error.to_string())?;
         loop {
+            invite::sweep_expired(home, now_ms()?);
             let open = invite::list_open(home).map_err(|err| err.to_string())?;
             let mut last_err = None;
             for item in &open {
-                let now = now_ms()?;
-                let ctx = OwnerAnswerContext {
-                    home,
-                    client: &client,
-                    seed: &seed,
-                    key: &key,
-                    now_ms: now,
-                };
-                if let Err(err) =
-                    mailbox_invite::answer_open_invite(&ctx, item, |joiner| async move {
-                        sign_grant_via_socket(socket, item, joiner, now).map(Some)
-                    })
-                    .await
+                if let Err(detail) =
+                    poll_one_owner_item(home, socket, &client, &seed, &key, item).await
                 {
                     eprintln!(
-                        "warning: invite {} poll did not finish: {err}",
+                        "warning: invite {} poll did not finish: {detail}",
                         item.address
                     );
-                    last_err = Some(err.to_string());
+                    last_err = Some(detail);
                 }
             }
             if once {
@@ -346,15 +225,53 @@ fn poll_owner(home: &Path, socket: &Path, once: bool) -> Result<(), String> {
     })
 }
 
+async fn poll_one_owner_item(
+    home: &Path,
+    socket: &Path,
+    client: &MailboxClient,
+    seed: &[u8; 32],
+    key: &SigningKey,
+    item: &OpenInvite,
+) -> Result<(), String> {
+    let now = now_ms()?;
+    let ctx = OwnerAnswerContext {
+        home,
+        client,
+        seed,
+        key,
+        now_ms: now,
+    };
+    let mut grant_cause = None;
+    let result = mailbox_invite::answer_open_invite(&ctx, item, |joiner| {
+        let mapped = match sign_grant_via_socket(socket, item, joiner, now) {
+            Ok(signed) => Ok(Some(signed)),
+            Err(GrantSocketError::Expired) => Err(MailboxError::Expired),
+            Err(GrantSocketError::Failed(cause)) => {
+                tracing::warn!(
+                    target: "lastdb_node::mailbox",
+                    address = %item.address,
+                    cause = %cause,
+                    "mailbox invite grant via daemon socket failed"
+                );
+                grant_cause = Some(cause);
+                Err(MailboxError::Contract("invite.grant"))
+            }
+        };
+        std::future::ready(mapped)
+    })
+    .await;
+    result.map_err(|err| grant_cause.unwrap_or_else(|| err.to_string()))
+}
+
 fn sign_grant_via_socket(
     socket: &Path,
     item: &OpenInvite,
     joiner: encrypted_mailbox::NodeKey,
     now: u64,
-) -> Result<(String, u64), MailboxError> {
+) -> Result<(String, u64), GrantSocketError> {
     let ends = item.token.body.ends_at_ms.get();
     if ends.saturating_sub(now) < MIN_GRANT_PERIOD_MS {
-        return Err(MailboxError::Expired);
+        return Err(GrantSocketError::Expired);
     }
     let body = json!({
         "action": "grant",
@@ -364,23 +281,15 @@ fn sign_grant_via_socket(
         "until_ms": ends,
     });
     let raw = crate::post_json_admin(socket, "/v1/x/databases", &body)
-        .map_err(|_| MailboxError::Contract("invite.grant"))?;
+        .map_err(|err| GrantSocketError::Failed(format!("invite grant failed: {err}")))?;
     let value = crate::parse_json_or_error(&raw, "invite grant")
-        .map_err(|_| MailboxError::Contract("invite.grant"))?;
-    let reply: lastdb_api::DatabasesGrantReply =
-        serde_json::from_value(value).map_err(|_| MailboxError::Contract("invite.grant"))?;
+        .map_err(|err| GrantSocketError::Failed(format!("invite grant failed: {err}")))?;
+    let reply: lastdb_api::DatabasesGrantReply = serde_json::from_value(value)
+        .map_err(|err| GrantSocketError::Failed(format!("invalid invite grant reply: {err}")))?;
     Ok((reply.entry_hash, reply.until_ms))
 }
 
-fn request_address(token: &Signed<InviteToken>) -> encrypted_mailbox::ObjectAddress {
-    encrypted_mailbox::invite_request_address(token.body.invite_secret.as_bytes())
-}
-
-fn response_address(token: &Signed<InviteToken>) -> encrypted_mailbox::ObjectAddress {
-    encrypted_mailbox::invite_response_address(token.body.invite_secret.as_bytes())
-}
-
-fn identity_seed(home: &Path) -> Result<Zeroizing<[u8; 32]>, String> {
+pub(crate) fn identity_seed(home: &Path) -> Result<Zeroizing<[u8; 32]>, String> {
     let opened = Directory::open(home).map_err(|error| error.to_string())?;
     opened.identity_seed()?.ok_or_else(|| {
         format!(
@@ -390,7 +299,7 @@ fn identity_seed(home: &Path) -> Result<Zeroizing<[u8; 32]>, String> {
     })
 }
 
-fn now_ms() -> Result<u64, String> {
+pub(crate) fn now_ms() -> Result<u64, String> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| "the system clock is before the epoch".to_owned())?;

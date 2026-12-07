@@ -56,6 +56,7 @@ pub fn save_request_upload(
     now_ms: u64,
     response: &MailboxUploadResponse,
 ) -> Result<(), MailboxError> {
+    mark_request_presigned(home, address, now_ms)?;
     save_pending_upload(&request_upload_path(home, address), now_ms, response)
 }
 
@@ -73,14 +74,52 @@ pub fn clear_request_upload(home: &Path, address: &ObjectAddress) -> Result<(), 
     remove_store_file(&request_upload_path(home, address))
 }
 
+pub(super) fn mark_request_presigned(
+    home: &Path,
+    address: &ObjectAddress,
+    now_ms: u64,
+) -> Result<(), MailboxError> {
+    let text = format!("{now_ms}\n");
+    write_store_file(&request_presigned_path(home, address), text.as_bytes())
+}
+
+pub(super) fn has_request_presigned(home: &Path, address: &ObjectAddress) -> bool {
+    std::fs::symlink_metadata(request_presigned_path(home, address))
+        .is_ok_and(|meta| meta.is_file())
+        || std::fs::symlink_metadata(request_upload_path(home, address))
+            .is_ok_and(|meta| meta.is_file())
+}
+
+pub(super) fn sweep_upload_file(path: &Path, now_ms: u64) -> bool {
+    let bytes = match read_store_file(path) {
+        Ok(Some(bytes)) => Zeroizing::new(bytes),
+        Ok(None) => return false,
+        Err(_) => {
+            let _ = remove_store_file(path);
+            return true;
+        }
+    };
+    let expired = !serde_json::from_slice::<PendingUploadFile>(&bytes)
+        .is_ok_and(|record| now_ms < record.expires_at_ms);
+    if expired {
+        let _ = remove_store_file(path);
+    }
+    expired
+}
+
 pub(super) fn owner_upload_path(home: &Path, address: &ObjectAddress) -> PathBuf {
     home.join(OWNER_DIR)
         .join(format!("{}.upload", address.hex()))
 }
 
-fn request_upload_path(home: &Path, address: &ObjectAddress) -> PathBuf {
+pub(super) fn request_upload_path(home: &Path, address: &ObjectAddress) -> PathBuf {
     home.join(REQUEST_DIR)
         .join(format!("{}.upload", address.hex()))
+}
+
+pub(super) fn request_presigned_path(home: &Path, address: &ObjectAddress) -> PathBuf {
+    home.join(REQUEST_DIR)
+        .join(format!("{}.presigned", address.hex()))
 }
 
 fn save_pending_upload(

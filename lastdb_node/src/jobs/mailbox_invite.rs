@@ -96,16 +96,29 @@ pub fn owner_credentials_checked(home: &Path) -> Result<VerifiedHomeCredentials,
 
 /// Resolve the target environment for `redeem` from `LASTDB_ENV`/`EXEMEM_ENV` or saved credentials.
 pub fn joiner_environment(home: &Path) -> Result<Environment, String> {
-    if let Some(explicit) = verify_explicit_env()? {
-        return Ok(explicit);
+    let explicit = verify_explicit_env()?.or_else(Environment::explicit_from_env);
+    if let Some(saved_env) = crate::cloud::saved_cloud_environment(home)? {
+        if let Some(expected) = explicit {
+            if saved_env != expected {
+                return Err(
+                    "saved cloud environment does not match LASTDB_ENV; pass --data-dir for a separate home"
+                        .into(),
+                );
+            }
+        }
     }
-    if let Some(explicit) = Environment::explicit_from_env() {
-        return Ok(explicit);
-    }
-    if let Ok(Some(creds)) = load_verified_cloud_credentials(home) {
+    if let Some(creds) = load_verified_cloud_credentials(home)? {
+        if let Some(expected) = explicit {
+            if creds.env != expected {
+                return Err(
+                    "saved cloud environment does not match LASTDB_ENV; pass --data-dir for a separate home"
+                        .into(),
+                );
+            }
+        }
         return Ok(creds.env);
     }
-    Ok(Environment::Prod)
+    Ok(explicit.unwrap_or(Environment::Prod))
 }
 
 /// Load verified cloud credentials for `home` and cross-check any explicit environment override.
@@ -242,6 +255,7 @@ async fn pass(host: &Host) {
     if !crate::mailbox::enabled_for_home(&host.home) {
         return;
     }
+    invite::sweep_expired(&host.home, chain_grant::now_ms());
     let open = match invite::list_open(&host.home) {
         Ok(open) => open,
         Err(error) => {
@@ -316,7 +330,22 @@ async fn sign_grant(
     let database = invite.token.body.database_id.to_hex();
     let reply = chain_grant::grant(host, &database, request, host.user_hash.clone())
         .await
-        .map_err(|_| MailboxError::Contract("invite.grant"))?;
+        .map_err(|err| {
+            let info = err.reply();
+            tracing::warn!(
+                target: "lastdbd::mailbox",
+                address = %invite.address,
+                database = %database,
+                status = info.status,
+                cause = info.message,
+                "failed to author signed grant for mailbox invite"
+            );
+            if info.retry {
+                MailboxError::Transport
+            } else {
+                MailboxError::Contract("invite.grant")
+            }
+        })?;
     Ok((reply.entry_hash, reply.until_ms))
 }
 

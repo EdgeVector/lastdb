@@ -112,7 +112,8 @@ pub fn is_localhost_domain(host: &str) -> bool {
 
 /// True for any IP address that must not be reached via a presigned URL outside a matching
 /// loopback relay origin (loopback, unspecified, private, link-local, CGNAT, multicast,
-/// broadcast, unique-local, and IPv4-mapped equivalents).
+/// broadcast, Class E/reserved, benchmarking, documentation, discard-only, unique-local,
+/// and IPv4-mapped/translated/NAT64/6to4 equivalents).
 #[must_use]
 pub fn is_forbidden_ip(ip: IpAddr) -> bool {
     match ip {
@@ -144,22 +145,56 @@ fn is_forbidden_ipv4(ip: Ipv4Addr) -> bool {
         || ip.is_link_local()
         || ip.is_multicast()
         || ip.is_broadcast()
+        || ip.is_documentation()
+        // Class E reserved (240.0.0.0/4).
+        || octets[0] >= 240
         // RFC 6598 carrier-grade NAT (100.64.0.0/10).
         || (octets[0] == 100 && (octets[1] & 0xc0) == 64)
+        // RFC 6890 IETF protocol assignments (192.0.0.0/24).
+        || (octets[0] == 192 && octets[1] == 0 && octets[2] == 0)
+        // RFC 2544 benchmarking (198.18.0.0/15).
+        || (octets[0] == 198 && (octets[1] & 0xfe) == 18)
 }
 
 fn is_forbidden_ipv6(ip: Ipv6Addr) -> bool {
-    let seg0 = ip.segments()[0];
+    let segs = ip.segments();
     ip.is_loopback()
         || ip.is_unspecified()
         || ip.is_multicast()
         // Link-local fe80::/10 and unique-local fc00::/7.
-        || (seg0 & 0xffc0) == 0xfe80
-        || (seg0 & 0xfe00) == 0xfc00
-        || ip
-            .to_ipv4_mapped()
-            .or_else(|| ip.to_ipv4())
-            .is_some_and(is_forbidden_ipv4)
+        || (segs[0] & 0xffc0) == 0xfe80
+        || (segs[0] & 0xfe00) == 0xfc00
+        // RFC 3849 documentation (2001:db8::/32).
+        || (segs[0] == 0x2001 && segs[1] == 0x0db8)
+        // RFC 6666 discard-only (100::/64).
+        || segs[0..4] == [0x0100, 0, 0, 0]
+        || embedded_ipv4(ip).is_some_and(is_forbidden_ipv4)
+}
+
+fn embedded_ipv4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
+    if let Some(v4) = ip.to_ipv4_mapped().or_else(|| ip.to_ipv4()) {
+        return Some(v4);
+    }
+    let segs = ip.segments();
+    // NAT64 well-known 64:ff9b::/96, local-use NAT64 64:ff9b:1::/48,
+    // and IPv4-translated ::ffff:0:0/96 embed IPv4 in segments 6..8.
+    if segs[0..6] == [0x0064, 0xff9b, 0, 0, 0, 0]
+        || segs[0..3] == [0x0064, 0xff9b, 0x0001]
+        || segs[0..6] == [0, 0, 0, 0, 0xffff, 0]
+    {
+        return Some(ipv4_from_segments(segs[6], segs[7]));
+    }
+    // RFC 3056 6to4 2002::/16 embeds IPv4 in segments 1..3.
+    if segs[0] == 0x2002 {
+        return Some(ipv4_from_segments(segs[1], segs[2]));
+    }
+    None
+}
+
+fn ipv4_from_segments(hi: u16, lo: u16) -> Ipv4Addr {
+    let [a, b] = hi.to_be_bytes();
+    let [c, d] = lo.to_be_bytes();
+    Ipv4Addr::new(a, b, c, d)
 }
 
 fn is_allowed_header_name(name: &str) -> bool {
