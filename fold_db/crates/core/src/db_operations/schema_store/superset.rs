@@ -68,8 +68,8 @@ pub fn check_immutable_core(installed: &Schema, incoming: &Schema) -> Result<(),
     Ok(())
 }
 
-fn opt_label(value: Option<&String>) -> &str {
-    value.map_or("<none>", String::as_str)
+fn opt_label(value: Option<&str>) -> &str {
+    value.unwrap_or("<none>")
 }
 
 fn primary_key_label(schema: &Schema) -> String {
@@ -89,15 +89,15 @@ pub fn immutable_core_diffs(installed: &Schema, incoming: &Schema) -> Vec<String
     if installed.owner_app_id != incoming.owner_app_id {
         diffs.push(format!(
             "owner_app_id changed from '{}' to '{}'",
-            opt_label(installed.owner_app_id.as_ref()),
-            opt_label(incoming.owner_app_id.as_ref())
+            opt_label(installed.owner_app_id.as_deref()),
+            opt_label(incoming.owner_app_id.as_deref())
         ));
     }
     if installed.descriptive_name != incoming.descriptive_name {
         diffs.push(format!(
             "descriptive_name changed from '{}' to '{}'",
-            opt_label(installed.descriptive_name.as_ref()),
-            opt_label(incoming.descriptive_name.as_ref())
+            opt_label(installed.descriptive_name.as_deref()),
+            opt_label(incoming.descriptive_name.as_deref())
         ));
     }
     if installed.schema_type != incoming.schema_type {

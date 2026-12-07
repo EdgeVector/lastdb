@@ -3,7 +3,8 @@
 use app_identity_crypto::DependencyDeclaration;
 use serde_json::Value;
 
-/// Required manifest `dependencies`: app ids only, no self, no repeats, at most 256.
+/// Required manifest `dependencies`: an object mapping app ids to npm version ranges,
+/// or a legacy app-id list (no self, no repeats, at most 256).
 pub(super) fn manifest_dependencies(
     manifest: &Value,
     app_id: &str,

@@ -117,7 +117,7 @@ fn find_installed(
     let entries = mgr
         .get_schemas_with_states()
         .map_err(|e| HostError::new(409, e.to_string()))?;
-    let mut found = None;
+    let mut found: Option<Schema> = None;
     for entry in entries {
         let schema = &entry.schema;
         let matches_identity =
