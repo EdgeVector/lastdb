@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 
 use fold_db::access::AccessContext;
@@ -17,6 +17,8 @@ use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 use crate::lastdb_uds::UdsSocket;
 
 const MAX_BINDINGS: usize = 256;
+
+static ACTIVE_STATES: Mutex<Vec<Weak<Mutex<State>>>> = Mutex::new(Vec::new());
 
 pub(super) struct AppBinding {
     app: String,
@@ -42,38 +44,94 @@ impl AppBinding {
 pub(super) struct AppBindings {
     server: UdsServer,
     stop: Arc<AtomicBool>,
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
 }
 
 #[derive(Default)]
 struct State {
+    home: Option<PathBuf>,
     directory: Option<PathBuf>,
+    next_id: u64,
     listeners: BTreeMap<(String, Option<Arc<str>>, PathBuf), Listener>,
 }
 
 struct Listener {
     socket: PathBuf,
     data: PathBuf,
+    stop: Arc<AtomicBool>,
     thread: JoinHandle<()>,
 }
 
 impl Drop for State {
     fn drop(&mut self) {
-        for listener in std::mem::take(&mut self.listeners).into_values() {
-            let _ = listener.thread.join();
-        }
+        let listeners: Vec<Listener> = std::mem::take(&mut self.listeners).into_values().collect();
+        stop_and_join_listeners(listeners);
         if let Some(directory) = self.directory.take() {
             let _ = std::fs::remove_dir(directory);
         }
     }
 }
 
+fn stop_and_join_listeners(listeners: Vec<Listener>) {
+    for listener in &listeners {
+        listener.stop.store(true, Ordering::Release);
+    }
+    for listener in listeners {
+        let _ = listener.thread.join();
+    }
+}
+
+pub(super) fn evict_app(home: &Path, app: &str) {
+    let states: Vec<Arc<Mutex<State>>> = {
+        let mut registry = ACTIVE_STATES.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut live = Vec::with_capacity(registry.len());
+        registry.retain(|weak| {
+            if let Some(strong) = weak.upgrade() {
+                live.push(strong);
+                true
+            } else {
+                false
+            }
+        });
+        live
+    };
+    for state_mutex in states {
+        let evicted = {
+            let mut state = state_mutex.lock().unwrap_or_else(PoisonError::into_inner);
+            if state.home.as_deref() != Some(home) {
+                continue;
+            }
+            let keys: Vec<_> = state
+                .listeners
+                .keys()
+                .filter(|(bound_app, _, _)| bound_app == app)
+                .cloned()
+                .collect();
+            let mut removed = Vec::with_capacity(keys.len());
+            for key in keys {
+                if let Some(listener) = state.listeners.remove(&key) {
+                    listener.stop.store(true, Ordering::Release);
+                    removed.push(listener);
+                }
+            }
+            removed
+        };
+        stop_and_join_listeners(evicted);
+    }
+}
+
 impl AppBindings {
     pub(super) fn new(server: UdsServer, stop: Arc<AtomicBool>) -> Self {
+        let state = Arc::new(Mutex::new(State::default()));
+        {
+            let mut registry = ACTIVE_STATES.lock().unwrap_or_else(PoisonError::into_inner);
+            registry.retain(|weak| weak.strong_count() > 0);
+            registry.push(Arc::downgrade(&state));
+        }
         Self {
             server,
             stop,
-            state: Mutex::new(State::default()),
+            state,
         }
     }
 
@@ -111,7 +169,7 @@ impl AppBindings {
                     base_data: base.to_owned(),
                     data,
                 });
-                self.start(binding)
+                self.start(&host.home, binding)
             })();
         match result {
             Ok((socket, data_dir)) => reply::json_ok(&AppBindReply { socket, data_dir }),
@@ -119,10 +177,17 @@ impl AppBindings {
         }
     }
 
-    fn start(&self, binding: Arc<AppBinding>) -> Result<(String, String), reply::HostError> {
+    fn start(
+        &self,
+        home: &Path,
+        binding: Arc<AppBinding>,
+    ) -> Result<(String, String), reply::HostError> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if self.stop.load(Ordering::Acquire) {
             return Err(reply::HostError::new(503, "the app socket is stopping"));
+        }
+        if state.home.is_none() {
+            state.home = Some(home.to_path_buf());
         }
         let key = (
             binding.app.clone(),
@@ -132,24 +197,26 @@ impl AppBindings {
         if let Some(listener) = state.listeners.get(&key) {
             return paths(&listener.socket, &listener.data);
         }
-        let count = state.listeners.len();
-        if count >= MAX_BINDINGS {
+        if state.listeners.len() >= MAX_BINDINGS {
             return Err(reply::HostError::new(
                 503,
                 "the node has reached its app socket limit",
             ));
         }
-        let path = state.socket_path(count)?;
+        let id = state.next_id;
+        state.next_id += 1;
+        let path = state.socket_path(id)?;
         let data = binding.data.clone();
         let socket = UdsSocket::bind_at(path.clone()).map_err(|error| {
             reply::HostError::internal(format!("could not bind app socket: {error}"))
         })?;
         let server = self.server.clone().bound_to(binding);
-        let stop = Arc::clone(&self.stop);
+        let listener_stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = Arc::clone(&listener_stop);
         let thread = thread::Builder::new()
             .name("lastdbd-bound-app".into())
             .spawn(move || {
-                if let Err(error) = server.serve(&socket, &stop) {
+                if let Err(error) = server.serve(&socket, &thread_stop) {
                     tracing::error!(%error, "bound app socket stopped");
                 }
             })
@@ -162,6 +229,7 @@ impl AppBindings {
             Listener {
                 socket: path,
                 data,
+                stop: listener_stop,
                 thread,
             },
         );
@@ -170,8 +238,19 @@ impl AppBindings {
 
     pub(super) fn stop(&self) {
         self.stop.store(true, Ordering::Release);
-        let state = std::mem::take(&mut *self.state.lock().unwrap_or_else(PoisonError::into_inner));
-        drop(state);
+        let (listeners, directory) = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let listeners: Vec<Listener> =
+                std::mem::take(&mut state.listeners).into_values().collect();
+            for listener in &listeners {
+                listener.stop.store(true, Ordering::Release);
+            }
+            (listeners, state.directory.take())
+        };
+        stop_and_join_listeners(listeners);
+        if let Some(directory) = directory {
+            let _ = std::fs::remove_dir(directory);
+        }
     }
 }
 
@@ -182,7 +261,7 @@ impl Drop for AppBindings {
 }
 
 impl State {
-    fn socket_path(&mut self, index: usize) -> Result<PathBuf, reply::HostError> {
+    fn socket_path(&mut self, id: u64) -> Result<PathBuf, reply::HostError> {
         if self.directory.is_none() {
             // This socket directory is private and short enough for macOS's sockaddr_un.
             let directory =
@@ -201,7 +280,7 @@ impl State {
             .directory
             .as_deref()
             .expect("app socket directory was created")
-            .join(index.to_string()))
+            .join(id.to_string()))
     }
 }
 

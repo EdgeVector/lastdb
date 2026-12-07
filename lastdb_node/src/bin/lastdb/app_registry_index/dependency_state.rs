@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File};
-use std::path::Path;
 
 use super::managed::{self, ManagedReceipt};
 use super::{str_err, ListEntry, RECEIPT_FILE};
@@ -18,9 +17,6 @@ pub(crate) fn lock() -> Result<File, String> {
         .truncate(false)
         .open(root.join(disk_format::layout::DEPENDENCY_INSTALL_LOCK_FILE))
         .map_err(str_err)?;
-    // Concurrent first-party installs share commands and reverse constraints.
-    // Serialize the entire app-set transaction with the operating system lock,
-    // rather than failing another valid install merely because it arrived first.
     file.lock()
         .map_err(|e| format!("cannot lock the installed app set: {e}"))?;
     Ok(file)
@@ -89,6 +85,7 @@ fn load_installed(warn: bool) -> Result<BTreeMap<String, ManagedReceipt>, String
 pub(crate) fn check_change(app: &str, replacement: Option<&ListEntry>) -> Result<(), String> {
     let mut selected: BTreeMap<_, _> = installed()?
         .into_iter()
+        .filter(|(_, receipt)| !receipt.inactive)
         .map(|(id, receipt)| (id, receipt.listing))
         .collect();
     selected.remove(app);
@@ -136,58 +133,36 @@ pub(crate) fn check_change(app: &str, replacement: Option<&ListEntry>) -> Result
 
 const MAX_DEPENDENCY_CLOSURE: usize = 64;
 
-/// Restricted installed dependencies in the transitive closure of `root_app`
-/// across signed listing dependencies and install manifest `requires`/`uses`.
-pub(crate) fn restricted_dependency_closure(
-    root_app: &str,
-    root_source: Option<&Path>,
-) -> Result<Vec<String>, String> {
+/// Restricted active installed dependencies in the transitive closure of `root_app`
+/// strictly across signed/approved `receipt.listing.dependency_requirements()`.
+pub(crate) fn restricted_dependency_closure(root_app: &str) -> Result<Vec<String>, String> {
     let installed = installed_quiet()?;
-    let apps_root = managed::apps_root()?;
     let mut visited = BTreeSet::new();
     let mut queue = VecDeque::new();
     let mut restricted = Vec::new();
     visited.insert(root_app.to_owned());
-    queue.push_back((root_app.to_owned(), root_source.map(Path::to_path_buf)));
-    while let Some((app, source_override)) = queue.pop_front() {
-        let receipt = installed.get(&app);
-        for dep in direct_dependencies(&app, receipt, source_override.as_deref(), &apps_root) {
+    queue.push_back(root_app.to_owned());
+    while let Some(app) = queue.pop_front() {
+        let Some(receipt) = installed.get(&app).filter(|r| !r.inactive) else {
+            continue;
+        };
+        let Ok(reqs) = receipt.listing.dependency_requirements() else {
+            continue;
+        };
+        for dep in reqs.into_keys() {
             if visited.len() >= MAX_DEPENDENCY_CLOSURE {
                 break;
             }
             if !visited.insert(dep.clone()) {
                 continue;
             }
-            if let Some(dep_receipt) = installed.get(&dep) {
+            if let Some(dep_receipt) = installed.get(&dep).filter(|r| !r.inactive) {
                 if dep_receipt.listing.access.is_some() {
                     restricted.push(dep_receipt.app_id.clone());
                 }
-                queue.push_back((dep, None));
+                queue.push_back(dep);
             }
         }
     }
     Ok(restricted)
-}
-
-fn direct_dependencies(
-    app: &str,
-    receipt: Option<&ManagedReceipt>,
-    source_override: Option<&Path>,
-    apps_root: &Path,
-) -> BTreeSet<String> {
-    let mut deps = BTreeSet::new();
-    if let Some(receipt) = receipt {
-        if let Ok(reqs) = receipt.listing.dependency_requirements() {
-            deps.extend(reqs.into_keys());
-        }
-    }
-    let source = source_override.map_or_else(
-        || apps_root.join(app).join("current/source"),
-        Path::to_path_buf,
-    );
-    if let Ok(plan) = super::managed_manifest::InstallPlan::load(&source, app) {
-        deps.extend(plan.requires);
-        deps.extend(plan.uses);
-    }
-    deps
 }

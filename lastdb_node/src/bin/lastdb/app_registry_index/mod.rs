@@ -20,6 +20,7 @@ mod managed_receipt_codec;
 mod managed_recovery;
 mod managed_tarball;
 mod managed_tarball_extract;
+mod managed_tarball_symlinks;
 
 pub(crate) fn local_install_plan(
     source: &std::path::Path,
@@ -43,6 +44,7 @@ mod register_grant;
 mod releases;
 pub mod remove;
 mod reserved;
+mod retained_revocations;
 mod transition;
 
 pub(crate) use crate::uds_client::running_node;
@@ -57,7 +59,9 @@ pub(crate) use place_schemas::place as place_manifest_schemas;
 pub(crate) use place_schemas::place_installed as place_installed_schemas;
 pub(crate) use place_schemas::portable_definition_id;
 pub(crate) use register_grant::register_access;
-pub(crate) use transition::check_publisher;
+pub(crate) use transition::{
+    check_publisher, is_entry_revoked_with_rotations, matching_revocation_with_rotations,
+};
 
 pub const RECEIPT_FILE: &str = disk_format::layout::MANAGED_RECEIPT_FILE;
 pub const DEFAULT_CHANNEL: &str = "stable";

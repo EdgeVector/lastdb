@@ -59,7 +59,7 @@ pub(super) fn upgrade(
     source: &CatalogSource,
     root_channels: &BTreeMap<String, String>,
     root_indexes: &BTreeMap<String, String>,
-    revocations_out: &mut Vec<registry::SignedAppRevocation>,
+    trust_out: &mut super::revocation_enforce::TrustLinks,
 ) -> Result<Vec<host::ManagedReceipt>, String> {
     run_plan(
         home,
@@ -72,7 +72,7 @@ pub(super) fn upgrade(
             root_indexes,
             flexible_roots: true,
         },
-        Some(revocations_out),
+        Some(trust_out),
     )
 }
 
@@ -89,7 +89,7 @@ struct PlanRequest<'a> {
 fn run_plan(
     home: &Path,
     req: &PlanRequest<'_>,
-    revocations_out: Option<&mut Vec<registry::SignedAppRevocation>>,
+    trust_out: Option<&mut super::revocation_enforce::TrustLinks>,
 ) -> Result<Vec<host::ManagedReceipt>, String> {
     let policy = InstallPolicy::new(req.consent.excluded)?;
     policy.check_roots(req.ids)?;
@@ -105,11 +105,10 @@ fn run_plan(
         flexible_roots: req.flexible_roots,
         excluded: &policy.excluded,
     };
-    let mut revocations = Vec::new();
-    let resolve_result =
-        catalog_candidates::resolve(home, &resolve_req, &installed, &mut revocations);
-    if let Some(out) = revocations_out {
-        *out = revocations.clone();
+    let mut trust = (Vec::new(), Vec::new());
+    let resolve_result = catalog_candidates::resolve(home, &resolve_req, &installed, &mut trust);
+    if let Some(out) = trust_out {
+        *out = trust.clone();
     }
     let selected = resolve_result?;
     policy.check_selected(&selected)?;
@@ -145,7 +144,7 @@ fn run_plan(
     for p in &prepared {
         if let Some(prior) = &p.prior {
             if prior.sha != p.row.entry.sha
-                && registry::is_entry_revoked(&prior.listing, &revocations)
+                && registry::is_entry_revoked_with_rotations(&prior.listing, &trust.0, &trust.1)
             {
                 host::record_rejected_source(&prior.app_id, &prior.sha)?;
             }

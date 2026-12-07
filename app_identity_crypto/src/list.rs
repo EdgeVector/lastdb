@@ -1,12 +1,17 @@
 //! Authenticate and validate canonical signed registry wire declarations.
 use crate::{
     canonicalize,
-    list_compat::{decode_v2_entries, IncompatibleEntry},
-    verify, verify_signed_bytes, DependencyDeclaration, DependencyRequirements, IndexSignature,
-    VerifyingKey, LIST_CHANNELS, MAX_LIST_BYTES, SIGNATURE_LEN,
+    list_compat::{
+        check_release_identities, decode_v2_entries, quarantine_app_by_id, validate_entry_fields,
+        IncompatibleEntry,
+    },
+    revocation::inspect_v2_revocations,
+    rotation::{parse_raw_list_doc, signer_authorized_for_publisher, RawListDoc},
+    tarball::decode_v2_tarballs,
+    verify, verify_signed_bytes, DependencyDeclaration, IndexSignature, VerifyingKey,
+    LIST_CHANNELS, MAX_LIST_BYTES, SIGNATURE_LEN,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use exemem_cloud_api::registry::RegistryListDoc;
 pub use exemem_cloud_api::registry::{
     VersionedInterfaceListDoc as InterfaceList, VersionedInterfaceListEntry as ListEntry,
 };
@@ -77,6 +82,7 @@ fn verify_entry(entry: &ListEntry) -> Result<(), String> {
     verify(&key, &signature, &bytes)
         .map_err(|_| format!("publisher signature does not verify for {}", entry.app_id))
 }
+
 /// Authenticate exact list bytes, validate every known entry, and quarantine
 /// v2 entries that require unknown fields or an unrecognized future format.
 pub fn load_interface_list_detailed(
@@ -105,8 +111,7 @@ fn load_interface_list_with_signature(
         return Err("registry list exceeds 2 MiB".into());
     }
     verify_signed_bytes(trust, bytes, signature)?;
-    let raw: RegistryListDoc<Value> =
-        serde_json::from_slice(bytes).map_err(|e| format!("invalid registry list: {e}"))?;
+    let raw = parse_raw_list_doc(bytes)?;
     validate_and_decode_list(raw, channel, api_version)
 }
 
@@ -136,7 +141,7 @@ pub fn load_interface_list(
 }
 
 fn validate_and_decode_list(
-    raw: RegistryListDoc<Value>,
+    raw: RawListDoc,
     channel: &str,
     api_version: u32,
 ) -> Result<LoadedInterfaceList, String> {
@@ -162,51 +167,59 @@ fn validate_and_decode_list(
     if raw.apps.len() > MAX_LIST_APPS || raw.releases.len() > 4096 {
         return Err("registry list exceeds 500 apps".into());
     }
-    if raw.list_version == 1 && !raw.releases.is_empty() {
-        return Err("release history requires registry list version 2".into());
-    }
-    if raw.list_version == 1 && !raw.tarballs.is_empty() {
-        return Err("tarballs require registry list version 2".into());
-    }
-    if raw.list_version == 1 && !raw.revocations.is_empty() {
-        return Err("revocations require registry list version 2".into());
-    }
-    if raw.list_version == 1 && !raw.key_rotations.is_empty() {
-        return Err("key_rotations require registry list version 2".into());
-    }
-    for revocation in &raw.revocations {
-        crate::verify_revocation(revocation, channel, api_version)?;
+    if raw.list_version == 1 {
+        return decode_v1_list(raw, channel, api_version);
     }
     for rotation in &raw.key_rotations {
         crate::verify_key_rotation(rotation)?;
     }
-    let (apps, releases, incompatible) = if raw.list_version == 1 {
-        let mut apps = Vec::with_capacity(raw.apps.len());
-        let mut seen = HashSet::new();
-        for value in raw.apps {
-            let entry: ListEntry =
-                serde_json::from_value(value).map_err(|e| format!("invalid registry list: {e}"))?;
-            if !seen.insert(entry.app_id.clone()) {
-                return Err("registry list has an invalid or duplicate app entry".into());
-            }
-            validate_entry_fields(1, &entry, channel, api_version)?;
-            verify_entry(&entry)?;
-            apps.push(entry);
+    let (revocations, future_revs) =
+        inspect_v2_revocations(&raw.revocations, channel, api_version)?;
+    let (mut apps, mut releases, mut incompatible) = decode_v2_entries(
+        &raw.apps,
+        &raw.releases,
+        channel,
+        api_version,
+        |entry| validate_entry_fields(2, entry, channel, api_version),
+        verify_entry,
+    )?;
+    check_release_identities(&apps, &releases)?;
+    let already_quarantined: HashSet<String> =
+        incompatible.iter().map(|inc| inc.app_id.clone()).collect();
+    let (mut tarballs, tarball_quarantines) =
+        decode_v2_tarballs(&raw.tarballs, &apps, &releases, &already_quarantined)?;
+    for (app_id, reason) in tarball_quarantines {
+        quarantine_app_by_id(
+            &app_id,
+            reason,
+            &mut apps,
+            &mut releases,
+            &mut tarballs,
+            &mut incompatible,
+        );
+    }
+    for (rev_app_id, rev_signer, reason) in future_revs {
+        let authorized = apps.iter().chain(&releases).any(|entry| {
+            entry.app_id == rev_app_id
+                && signer_authorized_for_publisher(
+                    &rev_app_id,
+                    &entry.publisher_key,
+                    &rev_signer,
+                    &raw.key_rotations,
+                    &revocations,
+                )
+        }) || incompatible.iter().any(|inc| inc.app_id == rev_app_id);
+        if authorized {
+            quarantine_app_by_id(
+                &rev_app_id,
+                reason,
+                &mut apps,
+                &mut releases,
+                &mut tarballs,
+                &mut incompatible,
+            );
         }
-        (apps, Vec::new(), Vec::new())
-    } else {
-        let decoded = decode_v2_entries(
-            &raw.apps,
-            &raw.releases,
-            channel,
-            api_version,
-            |entry| validate_entry_fields(2, entry, channel, api_version),
-            verify_entry,
-        )?;
-        check_release_identities(&decoded.0, &decoded.1)?;
-        crate::tarball::validate_tarballs(&raw.tarballs, &decoded.0, &decoded.1)?;
-        decoded
-    };
+    }
     Ok(LoadedInterfaceList {
         list: InterfaceList {
             list_version: raw.list_version,
@@ -218,95 +231,62 @@ fn validate_and_decode_list(
             seq: raw.seq,
             apps,
             releases,
-            tarballs: raw.tarballs,
-            revocations: raw.revocations,
+            tarballs,
+            revocations,
             key_rotations: raw.key_rotations,
         },
         incompatible,
     })
 }
 
-fn check_release_identities(apps: &[ListEntry], releases: &[ListEntry]) -> Result<(), String> {
-    #[derive(PartialEq, Eq)]
-    struct ReleaseIdentity<'a> {
-        source: &'a str,
-        sha: &'a str,
-        publisher_key: &'a str,
+fn decode_v1_list(
+    raw: RawListDoc,
+    channel: &str,
+    api_version: u32,
+) -> Result<LoadedInterfaceList, String> {
+    if !raw.releases.is_empty() {
+        return Err("release history requires registry list version 2".into());
     }
-    let mut identities: BTreeMap<(&str, &str), (ReleaseIdentity<'_>, bool)> = BTreeMap::new();
-    for entry in apps.iter().chain(releases) {
-        let versioned = entry
-            .dependencies
-            .as_ref()
-            .is_some_and(crate::Dependencies::is_versioned);
-        let key = (entry.app_id.as_str(), entry.app_version.as_str());
-        let identity = ReleaseIdentity {
-            source: entry.source.as_str(),
-            sha: entry.sha.as_str(),
-            publisher_key: entry.publisher_key.as_str(),
-        };
-        if let Some((old_identity, old_versioned)) = identities.get_mut(&key) {
-            if (*old_versioned || versioned) && *old_identity != identity {
-                return Err(
-                    "one app version names different source or publisher identities".into(),
-                );
-            }
-            *old_versioned |= versioned;
-        } else {
-            identities.insert(key, (identity, versioned));
+    if !raw.tarballs.is_empty() {
+        return Err("tarballs require registry list version 2".into());
+    }
+    if !raw.revocations.is_empty() {
+        return Err("revocations require registry list version 2".into());
+    }
+    if !raw.key_rotations.is_empty() {
+        return Err("key_rotations require registry list version 2".into());
+    }
+    let mut apps = Vec::with_capacity(raw.apps.len());
+    let mut seen = HashSet::new();
+    for value in raw.apps {
+        let entry: ListEntry =
+            serde_json::from_value(value).map_err(|e| format!("invalid registry list: {e}"))?;
+        if !seen.insert(entry.app_id.clone()) {
+            return Err("registry list has an invalid or duplicate app entry".into());
         }
+        validate_entry_fields(1, &entry, channel, api_version)?;
+        verify_entry(&entry)?;
+        apps.push(entry);
     }
-    Ok(())
+    Ok(LoadedInterfaceList {
+        list: InterfaceList {
+            list_version: 1,
+            channel: raw.channel,
+            api_version: raw.api_version,
+            generated_at: raw.generated_at,
+            expires_at: raw.expires_at,
+            environment: raw.environment,
+            seq: raw.seq,
+            apps,
+            releases: Vec::new(),
+            tarballs: BTreeMap::new(),
+            revocations: Vec::new(),
+            key_rotations: Vec::new(),
+        },
+        incompatible: Vec::new(),
+    })
 }
 
-fn validate_entry_fields(
-    list_version: u32,
-    entry: &ListEntry,
-    channel: &str,
-    api: u32,
-) -> Result<(), String> {
-    if entry.channel != channel
-        || entry.api_version != api
-        || entry.status != "listed"
-        || !valid_app_id(&entry.app_id)
-        || !crate::valid_app_version(&entry.app_version)
-        || !valid_sha(&entry.sha)
-        || !valid_source(&entry.source)
-        || entry.outbox_format_version == Some(0)
-        || entry.publisher_account.is_empty()
-        || entry
-            .audience
-            .as_deref()
-            .is_some_and(|v| v != "public" && v != "private")
-        || entry
-            .access
-            .as_ref()
-            .is_some_and(|a| !crate::access_well_formed(a))
-    {
-        return Err("registry list has an invalid app entry".into());
-    }
-    entry.dependency_requirements()?;
-    if entry.indexer == Some(false)
-        || entry
-            .indexers
-            .as_ref()
-            .is_some_and(|ids| !valid_dependencies(&entry.app_id, ids))
-    {
-        return Err("invalid signed indexer declaration".into());
-    }
-    if list_version == 1
-        && entry
-            .dependencies
-            .as_ref()
-            .is_some_and(crate::Dependencies::is_versioned)
-    {
-        return Err("versioned dependencies require registry list version 2".into());
-    }
-    if list_version == 1 && entry.publisher_delegation.is_some() {
-        return Err("delegated publisher signatures require registry list version 2".into());
-    }
-    Ok(())
-}
 /// Shape check for a listing or manifest `dependencies` array.
 #[must_use]
 pub fn valid_dependencies(app_id: &str, dependencies: &[String]) -> bool {

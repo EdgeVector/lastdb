@@ -178,7 +178,7 @@ pub(super) fn upgrade_group(
         },
         trust_key: src.trust_key.clone(),
     };
-    let mut revocations = Vec::new();
+    let mut trust = (Vec::new(), Vec::new());
     let upgrade_res = dependency_install::upgrade(
         home,
         dependency_install::Consent {
@@ -189,18 +189,12 @@ pub(super) fn upgrade_group(
         &effective,
         &root_channels,
         &root_indexes,
-        &mut revocations,
+        &mut trust,
     );
     match upgrade_res {
-        Ok(receipts) => record_upgraded_group(polling, group, &receipts, &revocations),
+        Ok(receipts) => record_upgraded_group(polling, group, &receipts, &trust),
         Err(error) => super::revocation_enforce::handle_revoked_group_error(
-            home,
-            consent,
-            polling,
-            src,
-            group,
-            &revocations,
-            error,
+            home, consent, polling, src, group, &trust, error,
         ),
     }
 }
@@ -209,7 +203,7 @@ fn record_upgraded_group(
     polling: bool,
     group: &[UpgradeTarget],
     receipts: &[host::ManagedReceipt],
-    revocations: &[registry::SignedAppRevocation],
+    trust: &super::revocation_enforce::TrustLinks,
 ) -> Result<(Vec<serde_json::Value>, bool), String> {
     let now = chrono::Utc::now().to_rfc3339();
     let mut rows = Vec::new();
@@ -222,7 +216,13 @@ fn record_upgraded_group(
                 || r.index != target.cur.index
         });
         let matched_rev = (!target.cur.inactive)
-            .then(|| registry::matching_revocation(&target.cur.listing, revocations))
+            .then(|| {
+                registry::matching_revocation_with_rotations(
+                    &target.cur.listing,
+                    &trust.0,
+                    &trust.1,
+                )
+            })
             .flatten();
         if let (Some(rev), Some(new_receipt)) =
             (matched_rev, receipt.filter(|r| r.sha != target.cur.sha))

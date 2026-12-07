@@ -50,6 +50,9 @@ pub(super) fn run(home: &Path, args: &RevokeAppArgs) -> Result<(), String> {
                 "--reason must be at most {MAX_REVOCATION_REASON_LEN} bytes"
             ));
         }
+        if reason.chars().any(char::is_control) {
+            return Err("--reason must not contain control characters".into());
+        }
     }
     let revocation_target = build_target(&args.target)?;
     let auth = RegistryAuth {

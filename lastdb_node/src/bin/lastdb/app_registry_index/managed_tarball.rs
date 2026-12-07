@@ -95,9 +95,7 @@ fn fetch_and_unpack(checkout: &Path, resolution: &Resolution) -> Result<bool, St
         return Ok(false);
     };
     let entry = &resolution.entry;
-    let Some(bytes) = download_tarball(resolution, entry, meta)? else {
-        return Ok(false);
-    };
+    let bytes = download_tarball(resolution, entry, meta)?;
     if bytes.len() as u64 != meta.size {
         return Err(format!(
             "tarball size mismatch for {}@{}: expected {} bytes, got {}",
@@ -156,7 +154,7 @@ fn download_tarball(
     resolution: &Resolution,
     entry: &ListEntry,
     meta: &app_identity_crypto::RegistryTarballMeta,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Vec<u8>, String> {
     if let Some(base) = resolution.raw_base.as_deref() {
         if !base.starts_with("https://") {
             return Err("registry list URL must use HTTPS".into());
@@ -169,37 +167,43 @@ fn download_tarball(
         );
         let shown = format!("tarball {}@{}", entry.app_id, entry.sha);
         let client = super::registry_http_client()?;
-        match crate::block_on(
+        return crate::block_on(
             "app tarball",
             super::fetch_url_capped(client, &url, &shown, meta.size),
-        ) {
-            Ok(bytes) => return Ok(Some(bytes)),
-            Err(err) if err.starts_with(super::ABSENT) => return Ok(None),
-            Err(err) => return Err(err),
-        }
+        )
+        .map_err(|err| {
+            err.replacen(
+                super::ABSENT,
+                "signed registry tarball is missing from registry",
+                1,
+            )
+        });
     }
     let suffix = format!("/{}/api/{}.json", entry.channel, entry.api_version);
     let Some(dir_base) = resolution.index.strip_suffix(&suffix) else {
-        return Ok(None);
+        return Err(format!(
+            "cannot resolve signed tarball location for index '{}'",
+            resolution.index
+        ));
     };
     let archive_path = Path::new(dir_base)
         .join("tarballs")
         .join(&entry.app_id)
         .join(format!("{}.tar.gz", entry.sha));
-    match fs::metadata(&archive_path) {
-        Ok(file_meta) => {
-            if !file_meta.is_file() || file_meta.len() > meta.size {
-                return Err(format!(
-                    "local registry tarball {} exceeds listed size {}",
-                    archive_path.display(),
-                    meta.size
-                ));
-            }
-            fs::read(&archive_path).map(Some).map_err(str_err)
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(str_err(err)),
+    let file_meta = fs::metadata(&archive_path).map_err(|e| {
+        format!(
+            "signed local registry tarball {} is missing or unreadable: {e}",
+            archive_path.display()
+        )
+    })?;
+    if !file_meta.is_file() || file_meta.len() > meta.size {
+        return Err(format!(
+            "local registry tarball {} exceeds listed size {}",
+            archive_path.display(),
+            meta.size
+        ));
     }
+    fs::read(&archive_path).map_err(str_err)
 }
 
 fn gunzip_bounded(checkout: &Path, gz_bytes: &[u8]) -> Result<Vec<u8>, String> {
@@ -267,6 +271,11 @@ fn verify_tarball_source(source: &Path, expected_sha: &str) -> Result<(), String
             has_app_manifest = true;
         }
     }
+    super::managed_tarball_symlinks::verify_archive_symlinks(
+        &manifest.entries,
+        Some(&canon_source),
+    )
+    .map_err(|_| "installed tracked source changed".to_owned())?;
     if !has_app_manifest {
         return Err("installed tarball manifest is missing lastdb-app.json".into());
     }

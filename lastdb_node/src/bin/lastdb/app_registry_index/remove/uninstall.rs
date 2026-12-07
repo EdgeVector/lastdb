@@ -33,6 +33,7 @@ pub(super) fn run(app: &str, home: &Path, item: &Held) -> Result<Value, String> 
         app,
         &item.plan.uninstall,
         restricted,
+        super::super::managed_steps::StepPhase::Uninstall,
     )
     .map_err(|error| format!("app '{app}' was not removed. Its uninstall step failed: {error}"))?;
     let sha = item

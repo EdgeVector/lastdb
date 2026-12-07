@@ -10,7 +10,7 @@ use super::managed_manifest::{self, InstallPlan};
 use super::managed_receipt_codec as receipt_codec;
 pub(crate) use super::managed_receipt_codec::expected_receipt_index;
 pub(super) use super::managed_receipt_codec::StageOptions;
-use super::managed_steps::{print_install_consent, steps, steps_quiet};
+use super::managed_steps::{print_install_consent, steps, steps_quiet, StepPhase};
 use super::{str_err, ListEntry, Resolution, RECEIPT_FILE};
 
 #[derive(Debug, Clone)]
@@ -145,21 +145,18 @@ pub fn install(
     res
 }
 
-pub(super) fn stage_version(
+fn validate_stage_preconditions(
     resolution: &Resolution,
-    stage: &Path,
-    home: &Path,
     prior: Option<&ManagedReceipt>,
-    opts: StageOptions<'_>,
-) -> Result<ManagedReceipt, String> {
+    allow_local_checkout: bool,
+) -> Result<(), String> {
     let entry = &resolution.entry;
-    let local_allowed = opts.allow_local_checkout
+    let local_allowed = allow_local_checkout
         && resolution.trust == "local-checkout"
         && resolution.index.starts_with("file://");
     if !resolution.trust.starts_with("pinned:") && !local_allowed {
         return Err("managed activation requires the pinned registry key".into());
     }
-    // A publisher cannot take an app out of its restriction with a later version.
     if prior.is_some_and(|r| r.listing.access.is_some()) && entry.access.is_none() {
         return Err(format!(
             "app '{}' runs restricted; a version that declares no LastDB access is refused",
@@ -176,6 +173,18 @@ pub(super) fn stage_version(
             ));
         }
     }
+    Ok(())
+}
+
+pub(super) fn stage_version(
+    resolution: &Resolution,
+    stage: &Path,
+    home: &Path,
+    prior: Option<&ManagedReceipt>,
+    opts: StageOptions<'_>,
+) -> Result<ManagedReceipt, String> {
+    validate_stage_preconditions(resolution, prior, opts.allow_local_checkout)?;
+    let entry = &resolution.entry;
     fs::create_dir_all(stage).map_err(|e| {
         format!(
             "failed to create install directory {}: {e}",
@@ -208,14 +217,28 @@ pub(super) fn stage_version(
         }
     }
     let restricted = entry.access.is_some();
-    steps(&source, home, &entry.app_id, &plan.prepare, restricted)?;
+    steps(
+        &source,
+        home,
+        &entry.app_id,
+        &plan.prepare,
+        restricted,
+        StepPhase::Prepare,
+    )?;
     if InstallPlan::load(&source, &entry.app_id)?.consent_hash()? != hash {
         return Err("install manifest changed during prepare".into());
     }
     managed_manifest::validate_sources(&source, &plan)?;
     // A restricted app is probed after activation places its schemas.
     if entry.access.is_none() && !opts.inactive {
-        steps(&source, home, &entry.app_id, &plan.probe, restricted)?;
+        steps(
+            &source,
+            home,
+            &entry.app_id,
+            &plan.probe,
+            restricted,
+            StepPhase::Registered,
+        )?;
     }
     let receipt_index = receipt_codec::persist_receipt_index(resolution)?;
     let new = ManagedReceipt {
@@ -252,7 +275,14 @@ pub fn verify(
     super::managed_tarball::verify_source(&src, &current.sha)?;
     if let Some(home) = active_home.filter(|_| !current.inactive) {
         let restricted = current.listing.access.is_some();
-        steps_quiet(&src, home, &current.app_id, &plan.probe, restricted)?;
+        steps_quiet(
+            &src,
+            home,
+            &current.app_id,
+            &plan.probe,
+            restricted,
+            StepPhase::Registered,
+        )?;
     }
     Ok(())
 }
@@ -287,6 +317,7 @@ pub(super) fn apply_links(
             &r.app_id,
             &p.post_install,
             r.listing.access.is_some(),
+            StepPhase::Registered,
         )?;
     }
     Ok(())
@@ -314,8 +345,8 @@ pub(super) fn activate(
         Ok(())
     };
     if let Err(error) = declared
-        .and_then(|()| apply_links(root, home, new, &plan, &owned))
         .and_then(|()| super::register_grant::sync_grant(home, new, old_restricted))
+        .and_then(|()| apply_links(root, home, new, &plan, &owned))
         .and_then(|()| verify(root, Some(home), new))
         .and_then(
             |()| match old.as_deref().filter(|target| *target != version) {
@@ -344,6 +375,6 @@ pub(super) fn activate(
 }
 
 pub(crate) use super::managed_recovery::{
-    deactivate_revoked, is_rejected_source, prune, record_rejected_source, rollback,
-    rollback_if_safe,
+    deactivate_dependent, deactivate_revoked, is_rejected_source, prune, record_rejected_source,
+    rollback, rollback_if_safe,
 };

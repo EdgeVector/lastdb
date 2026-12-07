@@ -29,7 +29,7 @@ def _now_iso():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _write_v2(directory, list_key, channel, api_version, seq, apps, releases, helpers):
+def _write_v2(directory, list_key, channel, api_version, seq, apps, releases, helpers, tarballs=None, revocations=None):
     doc = {
         "list_version": 2,
         "channel": channel,
@@ -40,6 +40,10 @@ def _write_v2(directory, list_key, channel, api_version, seq, apps, releases, he
         "apps": apps,
         "releases": releases,
     }
+    if tarballs is not None:
+        doc["tarballs"] = tarballs
+    if revocations is not None:
+        doc["revocations"] = revocations
     raw = helpers["_jcs"](doc)
     envelope = {
         "payload": base64.b64encode(raw).decode(),
@@ -103,44 +107,22 @@ def check(home, app, channel, api_version, base_entry, keys, del1, entry1, scrat
 
     # 1. Mixed v2 catalog: valid delegated entry + 3 future-format entries + valid historical release.
     hist_valid = _sign_root_entry(base_entry, future_proof, "1.0.0", keys["root"], keys["root"], helpers)
-    # Simulated future proof field signed by unrecognized key so old verify_entry fails.
     future_proof_entry = _sign_root_entry(
-        base_entry,
-        future_proof,
-        "2.0.0",
-        keys["root"],
-        keys["attacker"],
-        helpers,
+        base_entry, future_proof, "2.0.0", keys["root"], keys["attacker"], helpers,
         extra={"publisher_proof_v2": {"alg": "future-ed448", "sig": "AAAA"}},
     )
-    # Future nested field inside publisher_delegation (fails PublisherDelegation deny_unknown_fields).
     future_del_entry = _sign_root_entry(
-        base_entry,
-        future_del,
-        "2.0.0",
-        keys["root"],
-        keys["del1"],
-        helpers,
+        base_entry, future_del, "2.0.0", keys["root"], keys["del1"], helpers,
         extra={"publisher_delegation": {**del1, "app_id": future_del, "expires_at": "2029-01-01T00:00:00Z"}},
     )
-    # Future structured dependencies object shape (no unknown top-level field names).
     future_deps_entry = _sign_root_entry(
-        base_entry,
-        future_deps,
-        "2.0.0",
-        keys["root"],
-        keys["root"],
-        helpers,
+        base_entry, future_deps, "2.0.0", keys["root"], keys["root"], helpers,
         extra={"dependencies": {app: {"range": "^1.0.0", "optional": True}}},
     )
 
     mixed_dir = scratch / "iso-mixed-v2"
     _write_v2(
-        mixed_dir,
-        keys["list"],
-        channel,
-        api_version,
-        1,
+        mixed_dir, keys["list"], channel, api_version, 1,
         [entry1, future_proof_entry, future_del_entry, future_deps_entry],
         [entry1, hist_valid, future_proof_entry, future_del_entry, future_deps_entry],
         helpers,
@@ -175,14 +157,26 @@ def check(home, app, channel, api_version, base_entry, keys, del1, entry1, scrat
                 f"isolated v2 future app ({target}) did not report newer-format error: exit={code}, err={err[:300]}"
             )
 
-    # 2. Forged v2 entry with ONLY known fields (including unsigned `description`) STILL fails closed.
+    _check_forged_and_v1(home, app, channel, api_version, base_entry, keys, entry1, scratch, timeout, helpers, problems)
+    _check_display_and_structural(
+        home, app, channel, api_version, base_entry, keys, entry1, future_proof_entry, scratch, timeout, helpers, problems
+    )
+    _check_tarballs_and_revocations(
+        home, app, channel, api_version, base_entry, keys, del1, entry1, scratch, timeout, helpers, problems
+    )
+    print(
+        f"{app}: v2 catalog entry isolation (future proof/delegation/deps/semantic/tarball/revocation quarantine, "
+        f"known/display forged & garbage fail-closed, v1 strictness, display_* accepted, structural invariants): "
+        f"{'ok' if not problems else 'FAILED'}",
+        flush=True,
+    )
+    return problems
+
+
+def _check_forged_and_v1(home, app, channel, api_version, base_entry, keys, entry1, scratch, timeout, helpers, problems):
+    trust_pub, forged_known, future_proof = keys["list"]["pub"], "iso-forged-known", "iso-future-proof"
     forged_entry = _sign_root_entry(
-        base_entry,
-        forged_known,
-        "1.0.0",
-        keys["root"],
-        keys["attacker"],
-        helpers,
+        base_entry, forged_known, "1.0.0", keys["root"], keys["attacker"], helpers,
         extra={"description": "known unsigned metadata must not trigger quarantine"},
     )
     forged_dir = scratch / "iso-forged-known"
@@ -192,18 +186,10 @@ def check(home, app, channel, api_version, base_entry, keys, del1, entry1, scrat
             home, forged_dir, trust_pub, channel, f"forged-known-{label}", timeout, app=target, as_json=True
         )
         if code == 0 or "publisher signature does not verify" not in err.lower():
-            problems.append(
-                f"forged known-field entry ({label}) did not fail closed: exit={code}, err={err[:300]}"
-            )
+            problems.append(f"forged known-field entry ({label}) did not fail closed: exit={code}, err={err[:300]}")
 
-    # Malformed known publisher_delegation (missing root_sig, no unknown keys) STILL fails closed.
     bad_del_entry = _sign_root_entry(
-        base_entry,
-        forged_known,
-        "1.0.0",
-        keys["root"],
-        keys["root"],
-        helpers,
+        base_entry, forged_known, "1.0.0", keys["root"], keys["root"], helpers,
         extra={"publisher_delegation": {"delegate_key": keys["del1"]["pub"]}},
     )
     bad_del_dir = scratch / "iso-bad-del-known"
@@ -212,16 +198,10 @@ def check(home, app, channel, api_version, base_entry, keys, del1, entry1, scrat
     if code == 0:
         problems.append(f"malformed known publisher_delegation did not fail closed: exit={code}, err={err[:300]}")
 
-    # 3. Legacy v1 list with unknown-field bad signature STILL fails closed (no quarantine in v1).
     v1_base = {k: v for k, v in base_entry.items() if k not in ("dependencies", "publisher_delegation")}
     v1_valid = _sign_root_entry(v1_base, app, "1.0.0", keys["root"], keys["root"], helpers)
     v1_future = _sign_root_entry(
-        v1_base,
-        future_proof,
-        "2.0.0",
-        keys["root"],
-        keys["attacker"],
-        helpers,
+        v1_base, future_proof, "2.0.0", keys["root"], keys["attacker"], helpers,
         extra={"publisher_proof_v2": {"alg": "future-ed448", "sig": "AAAA"}},
     )
     v1_bad_dir = scratch / "iso-v1-unknown-fail"
@@ -230,7 +210,12 @@ def check(home, app, channel, api_version, base_entry, keys, del1, entry1, scrat
     if code == 0 or "publisher signature does not verify" not in err.lower():
         problems.append(f"v1 unknown-field bad entry did not fail closed: exit={code}, err={err[:300]}")
 
-    # 4. Harmless unsigned display_* field on a validly signed v2 entry is STILL accepted normally.
+
+def _check_display_and_structural(
+    home, app, channel, api_version, base_entry, keys, entry1, future_proof_entry, scratch, timeout, helpers, problems
+):
+    trust_pub = keys["list"]["pub"]
+    forged_known = "iso-forged-known"
     badge_entry = {**entry1, "display_badge": "verified"}
     badge_dir = scratch / "iso-harmless-unknown"
     _write_v2(badge_dir, keys["list"], channel, api_version, 1, [badge_entry], [badge_entry], helpers)
@@ -239,7 +224,6 @@ def check(home, app, channel, api_version, base_entry, keys, del1, entry1, scrat
     if code != 0 or listed_badge.get("app_id") != app:
         problems.append(f"harmless unknown field entry was not accepted: exit={code}, err={err[:300]}")
 
-    # 4b. Unrecognized non-display field on a validly signed v2 entry is quarantined (never silently ignored).
     policy_entry = {**entry1, "min_lastdb_version": "9.0.0"}
     policy_dir = scratch / "iso-semantic-unknown"
     _write_v2(policy_dir, keys["list"], channel, api_version, 1, [policy_entry], [policy_entry], helpers)
@@ -247,10 +231,8 @@ def check(home, app, channel, api_version, base_entry, keys, del1, entry1, scrat
     if code == 0 or "uses a newer registry format" not in err:
         problems.append(f"unrecognized semantic field was not quarantined: exit={code}, err={err[:300]}")
 
-    # 4c. Forged entry carrying only display_* metadata STILL fails closed.
     forged_badge = _sign_root_entry(
-        base_entry, forged_known, "1.0.0", keys["root"], keys["attacker"], helpers,
-        extra={"display_badge": "verified"},
+        base_entry, forged_known, "1.0.0", keys["root"], keys["attacker"], helpers, extra={"display_badge": "verified"}
     )
     forged_badge_dir = scratch / "iso-forged-badge"
     _write_v2(forged_badge_dir, keys["list"], channel, api_version, 1, [entry1, forged_badge], [entry1, forged_badge], helpers)
@@ -258,13 +240,11 @@ def check(home, app, channel, api_version, base_entry, keys, del1, entry1, scrat
     if code == 0 or "publisher signature does not verify" not in err.lower():
         problems.append(f"forged display_badge entry did not fail closed: exit={code}, err={err[:300]}")
 
-    # 4d. Primitive garbage in known fields fails closed instead of quarantining.
-    garbage_cases = [
+    for label, bad_extra in (
         ("garbage-deps", {"dependencies": [123, False]}),
         ("garbage-outbox", {"outbox_format_version": ""}),
         ("garbage-access", {"access": {"read": {}, "write": 123, "extensions": []}}),
-    ]
-    for label, bad_extra in garbage_cases:
+    ):
         bad_entry = _sign_root_entry(
             base_entry, forged_known, "1.0.0", keys["root"], keys["root"], helpers, extra=bad_extra
         )
@@ -274,41 +254,94 @@ def check(home, app, channel, api_version, base_entry, keys, del1, entry1, scrat
         if code == 0:
             problems.append(f"{label} did not fail closed: exit={code}, err={err[:300]}")
 
-    # 5. Structural invariants still fail closed on quarantined entries (duplicate app_id & unlisted release).
     dup_dir = scratch / "iso-dup-quarantined"
     _write_v2(
-        dup_dir,
-        keys["list"],
-        channel,
-        api_version,
-        1,
-        [entry1, future_proof_entry, future_proof_entry],
-        [entry1, future_proof_entry],
-        helpers,
+        dup_dir, keys["list"], channel, api_version, 1,
+        [entry1, future_proof_entry, future_proof_entry], [entry1, future_proof_entry], helpers,
     )
     code, _, err = _run_list(home, dup_dir, trust_pub, channel, "dup-quarantined", timeout, as_json=True)
     if code == 0 or "duplicate app entry" not in err.lower():
         problems.append(f"duplicate quarantined app_id did not fail closed: exit={code}, err={err[:300]}")
 
     unlisted_rel_dir = scratch / "iso-unlisted-rel"
-    _write_v2(
-        unlisted_rel_dir,
-        keys["list"],
-        channel,
-        api_version,
-        1,
-        [entry1],
-        [entry1, future_proof_entry],
-        helpers,
-    )
+    _write_v2(unlisted_rel_dir, keys["list"], channel, api_version, 1, [entry1], [entry1, future_proof_entry], helpers)
     code, _, err = _run_list(home, unlisted_rel_dir, trust_pub, channel, "unlisted-rel", timeout, as_json=True)
     if code == 0 or "unlisted app" not in err.lower():
         problems.append(f"quarantined unlisted release did not fail closed: exit={code}, err={err[:300]}")
 
-    print(
-        f"{app}: v2 catalog entry isolation (future proof/delegation/deps/semantic quarantine, "
-        f"known/display forged & garbage fail-closed, v1 strictness, display_* accepted, structural invariants): "
-        f"{'ok' if not problems else 'FAILED'}",
-        flush=True,
+
+def _check_tarballs_and_revocations(
+    home, app, channel, api_version, base_entry, keys, del1, entry1, scratch, timeout, helpers, problems
+):
+    trust_pub = keys["list"]["pub"]
+    future_tar_app = "iso-future-tar"
+    tar_entry = _sign_root_entry(base_entry, future_tar_app, "1.0.0", keys["root"], keys["root"], helpers)
+    tar_sha256 = "a" * 64
+    tar_stmt = {
+        "kind": "lastdb:app-tarball:v1", "app_id": future_tar_app,
+        "sha": tar_entry["sha"], "tarball_sha256": tar_sha256, "size": 512,
+    }
+    tar_future_meta = {
+        f"{future_tar_app}@{tar_entry['sha']}": {
+            "sha256": tar_sha256, "size": 512, "publisher_key": keys["root"]["pub"],
+            "publisher_sig": helpers["_sign"](keys["del1"], helpers["_jcs"](tar_stmt)),
+            "publisher_delegation": {**del1, "app_id": future_tar_app, "expires_at": "2029-01-01T00:00:00Z"},
+        }
+    }
+    tar_iso_dir = scratch / "iso-future-tar"
+    _write_v2(
+        tar_iso_dir, keys["list"], channel, api_version, 1,
+        [entry1, tar_entry], [entry1, tar_entry], helpers, tarballs=tar_future_meta,
     )
-    return problems
+    code, out, err = _run_list(home, tar_iso_dir, trust_pub, channel, "future-tar-list", timeout, as_json=True)
+    tar_ids = [e.get("app_id") for e in (json.loads(out).get("apps", []) if code == 0 and out.strip() else [])]
+    if code != 0 or tar_ids != [app]:
+        problems.append(f"future tarball field did not quarantine single app: exit={code}, apps={tar_ids}, err={err[:300]}")
+
+    tar_forged_meta = {
+        f"{future_tar_app}@{tar_entry['sha']}": {
+            "sha256": tar_sha256, "size": 512, "publisher_key": keys["root"]["pub"],
+            "publisher_sig": helpers["_sign"](keys["attacker"], helpers["_jcs"](tar_stmt)),
+        }
+    }
+    tar_forged_dir = scratch / "iso-forged-tar"
+    _write_v2(
+        tar_forged_dir, keys["list"], channel, api_version, 1,
+        [entry1, tar_entry], [entry1, tar_entry], helpers, tarballs=tar_forged_meta,
+    )
+    code, _, err = _run_list(home, tar_forged_dir, trust_pub, channel, "forged-tar", timeout, as_json=True)
+    if code == 0:
+        problems.append(f"forged known tarball signature did not fail closed: exit={code}, err={err[:300]}")
+
+    future_rev_app = "iso-future-rev"
+    rev_entry = _sign_root_entry(base_entry, future_rev_app, "1.0.0", keys["root"], keys["root"], helpers)
+    future_rev_stmt = {
+        "kind": "lastdb:app-revocation:v2", "app_id": future_rev_app, "channel": channel,
+        "api_version": api_version, "target": {"type": "capability_scope", "value": "mail"}, "revoked_at": _now_iso(),
+    }
+    valid_future_rev = [{
+        "statement": future_rev_stmt, "signer_key": keys["root"]["pub"],
+        "sig": helpers["_sign"](keys["root"], helpers["_jcs"](future_rev_stmt)),
+    }]
+    rev_iso_dir = scratch / "iso-future-rev"
+    _write_v2(
+        rev_iso_dir, keys["list"], channel, api_version, 1,
+        [entry1, rev_entry], [entry1, rev_entry], helpers, revocations=valid_future_rev,
+    )
+    code, out, err = _run_list(home, rev_iso_dir, trust_pub, channel, "future-rev-list", timeout, as_json=True)
+    rev_ids = [e.get("app_id") for e in (json.loads(out).get("apps", []) if code == 0 and out.strip() else [])]
+    if code != 0 or rev_ids != [app]:
+        problems.append(f"future revocation shape did not quarantine single app: exit={code}, apps={rev_ids}, err={err[:300]}")
+
+    forged_future_rev = [{
+        "statement": future_rev_stmt, "signer_key": keys["root"]["pub"],
+        "sig": helpers["_sign"](keys["attacker"], helpers["_jcs"](future_rev_stmt)),
+    }]
+    rev_forged_dir = scratch / "iso-forged-rev"
+    _write_v2(
+        rev_forged_dir, keys["list"], channel, api_version, 1,
+        [entry1, rev_entry], [entry1, rev_entry], helpers, revocations=forged_future_rev,
+    )
+    code, _, err = _run_list(home, rev_forged_dir, trust_pub, channel, "forged-rev", timeout, as_json=True)
+    if code == 0:
+        problems.append(f"forged future revocation signature did not fail closed: exit={code}, err={err[:300]}")

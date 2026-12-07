@@ -30,11 +30,11 @@ pub(super) fn resolve(
     home: &Path,
     req: &ResolveRequest<'_>,
     installed: &BTreeMap<String, ManagedReceipt>,
-    revocations_out: &mut Vec<registry::SignedAppRevocation>,
+    trust_out: &mut super::revocation_enforce::TrustLinks,
 ) -> Result<Vec<Resolution>, String> {
     let mut scope = Scope::new(home, req.source)?;
     let outcome = resolve_in_scope(&mut scope, req, installed);
-    *revocations_out = scope.revocations;
+    *trust_out = (scope.revocations, scope.key_rotations);
     outcome
 }
 
@@ -81,7 +81,13 @@ fn resolve_in_scope(
         }
         let revoked_installed: BTreeSet<String> = installed
             .iter()
-            .filter(|(_, receipt)| registry::is_entry_revoked(&receipt.listing, &scope.revocations))
+            .filter(|(_, r)| {
+                registry::is_entry_revoked_with_rotations(
+                    &r.listing,
+                    &scope.revocations,
+                    &scope.key_rotations,
+                )
+            })
             .map(|(app, _)| app.clone())
             .collect();
         let opts = dependency_resolve::ResolveOptions {
@@ -152,13 +158,13 @@ pub(super) struct Scope<'a> {
     source: &'a CatalogSource,
     env: Option<Environment>,
     channel: String,
-    outbox: u32,
+    pub(super) outbox: u32,
     pub(super) rows: Vec<Resolution>,
     pub(super) revocations: Vec<registry::SignedAppRevocation>,
     pub(super) key_rotations: Vec<registry::SignedAppKeyRotation>,
     loaded: BTreeSet<(Option<String>, String)>,
     unavailable: BTreeMap<String, String>,
-    compat: verify::CompatibilityTracker,
+    pub(super) compat: verify::CompatibilityTracker,
     pub(super) fresh: bool,
 }
 
@@ -224,37 +230,7 @@ impl<'a> Scope<'a> {
                 Err(error) if required => return Err(error),
                 Err(_) => return Ok(Some("the saved catalogue could not be read or verified")),
             };
-        for rev in &catalog.list.revocations {
-            if !self.revocations.contains(rev) {
-                self.revocations.push(rev.clone());
-            }
-        }
-        for rot in &catalog.list.key_rotations {
-            if !self.key_rotations.contains(rot) {
-                self.key_rotations.push(rot.clone());
-            }
-        }
-        verify::append_candidates(
-            &mut self.rows,
-            &mut self.compat,
-            catalog,
-            self.outbox,
-            &self.revocations,
-        )?;
-        self.rows
-            .retain(|row| !registry::is_entry_revoked(&row.entry, &self.revocations));
-        for row in &mut self.rows {
-            for rev in &self.revocations {
-                if rev.statement.app_id == row.entry.app_id && !row.revocations.contains(rev) {
-                    row.revocations.push(rev.clone());
-                }
-            }
-            for rot in &self.key_rotations {
-                if rot.app_id == row.entry.app_id && !row.key_rotations.contains(rot) {
-                    row.key_rotations.push(rot.clone());
-                }
-            }
-        }
+        verify::ingest_catalog(self, catalog)?;
         Ok(None)
     }
 

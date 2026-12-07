@@ -1,8 +1,10 @@
 //! Install steps. An unrestricted app runs them as before.
 //!
-//! A restricted app does not receive the owner socket or `LASTDB_APP`.
-//! On macOS, when bound to an external per-app socket, steps run inside the
-//! minimal deny-only Seatbelt boundary.
+//! A restricted app never receives the owner socket (`folddb.sock`) or `<home>/apps.sock`.
+//! On macOS, restricted steps always run inside the deny-only Seatbelt boundary.
+//! `prepare` gets write access to `stage/source` and no LastDB socket; registered
+//! steps (`probe`, `post_install`) keep `current/source` read-only and receive
+//! `LASTDB_APP` alongside their bound external per-app capability socket.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -11,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use super::managed_manifest::{InstallPlan, InstallStep};
 use super::str_err;
-use crate::app_run::{self, AppSandboxContext, ENV_BOUND_APP_SOCKETS};
+use crate::app_run::{self, AppPaths, AppSandboxContext, ENV_BOUND_APP_SOCKETS};
 use crate::app_sandbox::{self, SandboxSpec, ENV_IN_APP_SANDBOX};
 
 const PASS: &str = "HOME PATH TMPDIR USER LOGNAME LASTDB_APPS_ROOT LANG LAST_STACK_APPS_OFF LASTDB_IN_APP_SANDBOX LASTDB_DISABLE_APP_SANDBOX LASTDB_BOUND_APP_SOCKETS";
@@ -22,6 +24,13 @@ const STEP_LOG_FILE: &str = "last-steps.log";
 const STEP_LOG_MAX_BYTES: u64 = 1024 * 1024;
 /// How many trailing lines of the step log a failed step's error carries.
 const STEP_LOG_TAIL_LINES: usize = 20;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum StepPhase {
+    Prepare,
+    Registered,
+    Uninstall,
+}
 
 /// True inside the background updater (the LaunchAgent sets this variable).
 pub(super) fn registry_poll() -> bool {
@@ -46,40 +55,44 @@ pub(super) fn print_install_consent(
     Ok(())
 }
 
-/// Run `prepare`, `probe`, `post_install`, or `uninstall`. `restricted` follows the listing:
-/// the app declares LastDB access. Timeouts, accepted exits, and errors stay
-/// as they are.
-///
-/// Interactively, step output goes to this process's stderr. In the background
-/// updater it goes to the app's bounded `last-steps.log` instead: the updater runs
-/// probes on every pass, and their output had grown the LaunchAgent's stderr file
-/// past a gigabyte. A failed step's error then carries the tail of that log.
+/// Run `prepare`, `probe`, `post_install`, or `uninstall`. `restricted` follows the listing.
 pub(super) fn steps(
     source: &Path,
     home: &Path,
     app: &str,
     list: &[InstallStep],
     restricted: bool,
+    phase: StepPhase,
 ) -> Result<(), String> {
     let log = if registry_poll() {
         Some(step_log(app)?)
     } else {
         None
     };
-    run_steps(source, home, app, list, restricted, log.as_deref())
+    run_steps(source, home, app, list, restricted, phase, log.as_deref())
 }
 
 /// Run steps while always capturing stdout/stderr into `<app_root>/last-steps.log`
-/// so status/health checks never pollute caller stdout or stderr.
+/// so status/health checks and revocation cleanup never pollute caller stdout or stderr.
 pub(super) fn steps_quiet(
     source: &Path,
     home: &Path,
     app: &str,
     list: &[InstallStep],
     restricted: bool,
+    phase: StepPhase,
 ) -> Result<(), String> {
     let log = step_log(app)?;
-    run_steps(source, home, app, list, restricted, Some(&log))
+    run_steps(source, home, app, list, restricted, phase, Some(&log))
+}
+
+struct StepInvoke<'a> {
+    source: &'a Path,
+    home: &'a Path,
+    app: &'a str,
+    restricted: bool,
+    phase: StepPhase,
+    log: Option<&'a Path>,
 }
 
 fn run_steps(
@@ -88,10 +101,19 @@ fn run_steps(
     app: &str,
     list: &[InstallStep],
     restricted: bool,
+    phase: StepPhase,
     log: Option<&Path>,
 ) -> Result<(), String> {
+    let invoke = StepInvoke {
+        source,
+        home,
+        app,
+        restricted,
+        phase,
+        log,
+    };
     for step in list {
-        run(source, home, app, step, restricted, log)?;
+        run(&invoke, step)?;
     }
     Ok(())
 }
@@ -106,7 +128,6 @@ fn step_log(app: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// The last lines of the step log, for a failed step's error.
 fn log_tail(log: Option<&Path>) -> String {
     let Some(text) = log.and_then(|p| std::fs::read(p).ok()) else {
         return String::new();
@@ -120,15 +141,8 @@ fn log_tail(log: Option<&Path>) -> String {
     )
 }
 
-fn run(
-    source: &Path,
-    home: &Path,
-    app: &str,
-    step: &InstallStep,
-    restricted: bool,
-    log: Option<&Path>,
-) -> Result<(), String> {
-    let mut cmd = command(source, home, app, step, restricted, log)?;
+fn run(invoke: &StepInvoke<'_>, step: &InstallStep) -> Result<(), String> {
+    let mut cmd = command(invoke, step)?;
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("cannot run {}: {e}", step.argv[0]))?;
@@ -141,7 +155,7 @@ fn run(
             return Err(format!(
                 "install step {} exited {st}{}",
                 step.argv[0],
-                log_tail(log)
+                log_tail(invoke.log)
             ));
         }
         if start.elapsed() >= Duration::from_secs(step.timeout_s) {
@@ -155,7 +169,7 @@ fn run(
                 "install step {} exceeded {} seconds{}",
                 step.argv[0],
                 step.timeout_s,
-                log_tail(log)
+                log_tail(invoke.log)
             ));
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -163,44 +177,42 @@ fn run(
     Ok(())
 }
 
-fn command(
-    source: &Path,
-    home: &Path,
-    app: &str,
-    step: &InstallStep,
-    restricted: bool,
-    log: Option<&Path>,
-) -> Result<Command, String> {
-    let paths = if restricted {
-        Some(app_paths(home, app, source)?)
+fn command(invoke: &StepInvoke<'_>, step: &InstallStep) -> Result<Command, String> {
+    let paths = if invoke.restricted {
+        Some(app_paths(invoke.home, invoke.app, invoke.phase)?)
     } else {
         None
     };
     let (mut cmd, sandboxed) = match &paths {
-        Some(step_paths) if step_paths.ctx.paths.bound => {
+        Some(step_paths) => {
             let apps_root = super::managed::apps_root()?;
+            let bound_socket = (invoke.phase == StepPhase::Registered
+                && step_paths.ctx.paths.bound)
+                .then_some(step_paths.ctx.paths.socket.as_path());
             let spec = SandboxSpec {
-                home,
-                socket: &step_paths.ctx.paths.socket,
+                home: invoke.home,
+                socket: bound_socket,
                 apps_root: &apps_root,
                 app_data: &step_paths.ctx.paths.data_dir,
                 extra_sockets: &step_paths.ctx.extra_sockets,
                 extra_writable_dirs: &step_paths.ctx.extra_writable_dirs,
-                install_source: Some(source),
-                step_log: log,
+                install_source: (invoke.phase == StepPhase::Prepare).then_some(invoke.source),
+                step_log: invoke.log,
             };
-            app_sandbox::command(OsStr::new(&step.argv[0]), &spec)
+            app_sandbox::command(OsStr::new(&step.argv[0]), &spec)?
         }
-        _ => (Command::new(&step.argv[0]), false),
+        None => (Command::new(&step.argv[0]), false),
     };
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt as _;
         cmd.process_group(0);
     }
-    cmd.args(&step.argv[1..]).current_dir(source).env_clear();
+    cmd.args(&step.argv[1..])
+        .current_dir(invoke.source)
+        .env_clear();
     cmd.stdin(Stdio::null());
-    if let Some(log) = log {
+    if let Some(log) = invoke.log {
         let file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -216,44 +228,91 @@ fn command(
         PASS.split_whitespace()
             .filter_map(|k| Some((k, std::env::var_os(k)?))),
     );
-    cmd.env("LASTDB_HOME", home).env("LASTDB_DATA_DIR", home);
     if let Some(step_paths) = &paths {
-        cmd.env("LASTDB_SOCKET_PATH", &step_paths.ctx.paths.socket)
-            .env("LASTDB_APP_DATA", &step_paths.ctx.paths.data_dir)
-            .env("TMPDIR", &step_paths.tmp)
-            .env_remove("LASTDB_SOCKET")
-            .env_remove("FOLDDB_SOCKET_PATH");
-        if let Some(bound_sockets) = &step_paths.ctx.bound_sockets_env {
-            cmd.env(ENV_BOUND_APP_SOCKETS, bound_sockets);
-        }
-        if sandboxed {
-            cmd.env(ENV_IN_APP_SANDBOX, "1");
-        }
+        configure_restricted_env(&mut cmd, step_paths, invoke.app, invoke.phase, sandboxed);
     } else {
-        let sock = lastdb_node::lastdb_uds::socket_path(home);
-        cmd.env("LASTDB_SOCKET", &sock);
+        let sock = lastdb_node::lastdb_uds::socket_path(invoke.home);
+        cmd.env("LASTDB_HOME", invoke.home)
+            .env("LASTDB_DATA_DIR", invoke.home)
+            .env("LASTDB_SOCKET", &sock);
     }
-    cmd.env("LASTDB_APP_ID", app)
-        .env("LASTDB_APP_SOURCE_DIR", source)
+    cmd.env("LASTDB_APP_ID", invoke.app)
+        .env("LASTDB_APP_SOURCE_DIR", invoke.source)
         .env("LAST_STACK_SETUP_PRESERVE_SERVICES", "1");
-    // Listed commit for prepare scripts. Prefer this over `git rev-parse` when
-    // the source came from a registry tarball (stub `.git` or no git history).
-    if let Some(sha) = super::managed_tarball::read_installed_sha(source) {
+    if let Some(sha) = super::managed_tarball::read_installed_sha(invoke.source) {
         cmd.env("LASTDB_APP_SHA", sha);
     }
     Ok(cmd)
 }
 
+fn configure_restricted_env(
+    cmd: &mut Command,
+    step_paths: &StepPaths,
+    app: &str,
+    phase: StepPhase,
+    sandboxed: bool,
+) {
+    cmd.env("LASTDB_HOME", &step_paths.probe_home)
+        .env("LASTDB_DATA_DIR", &step_paths.probe_home)
+        .env("LASTDB_APP_DATA", &step_paths.ctx.paths.data_dir)
+        .env("TMPDIR", &step_paths.tmp)
+        .env_remove("LASTDB_SOCKET")
+        .env_remove("FOLDDB_SOCKET_PATH");
+    if phase == StepPhase::Registered {
+        cmd.env("LASTDB_APP", app);
+        if step_paths.ctx.paths.bound || !sandboxed {
+            cmd.env("LASTDB_SOCKET_PATH", &step_paths.ctx.paths.socket);
+        } else {
+            cmd.env_remove("LASTDB_SOCKET_PATH");
+        }
+        if let Some(bound_sockets) = &step_paths.ctx.bound_sockets_env {
+            cmd.env(ENV_BOUND_APP_SOCKETS, bound_sockets);
+        }
+    } else {
+        cmd.env_remove("LASTDB_SOCKET_PATH")
+            .env_remove(ENV_BOUND_APP_SOCKETS);
+    }
+    if sandboxed {
+        cmd.env(ENV_IN_APP_SANDBOX, "1");
+    }
+}
+
 struct StepPaths {
     ctx: AppSandboxContext,
     tmp: PathBuf,
+    probe_home: PathBuf,
 }
 
-/// The per-app socket, data folder, and its `tmp`, created the way the launcher creates them.
-fn app_paths(home: &Path, app: &str, source: &Path) -> Result<StepPaths, String> {
-    let ctx = app_run::resolve_sandbox_context(home, app, app, None, true, Some(source))?;
+fn app_paths(home: &Path, app: &str, phase: StepPhase) -> Result<StepPaths, String> {
+    let ctx = if phase == StepPhase::Registered {
+        app_run::resolve_sandbox_context(home, app, app, None, true)?
+    } else {
+        let data_dir = super::managed::app_root(app)?.join("data");
+        AppSandboxContext {
+            paths: AppPaths {
+                socket: home.join(lastdb_node::lastdb_uds::APP_SOCKET_FILE_NAME),
+                data_dir,
+                bound: false,
+            },
+            extra_sockets: Vec::new(),
+            extra_writable_dirs: Vec::new(),
+            bound_sockets_env: None,
+        }
+    };
     let tmp = ctx.paths.data_dir.join("tmp");
-    std::fs::create_dir_all(&tmp)
-        .map_err(|error| format!("could not create {}: {error}", tmp.display()))?;
-    Ok(StepPaths { ctx, tmp })
+    let probe_home = tmp.join("probe-home");
+    std::fs::create_dir_all(&probe_home)
+        .map_err(|error| format!("could not create {}: {error}", probe_home.display()))?;
+    let probe_sock = probe_home.join(lastdb_node::lastdb_uds::SOCKET_FILE_NAME);
+    let _ = std::fs::remove_file(&probe_sock);
+    #[cfg(unix)]
+    if phase == StepPhase::Registered && ctx.paths.bound {
+        std::os::unix::fs::symlink(&ctx.paths.socket, &probe_sock)
+            .map_err(|error| format!("could not link {}: {error}", probe_sock.display()))?;
+    }
+    Ok(StepPaths {
+        ctx,
+        tmp,
+        probe_home,
+    })
 }
