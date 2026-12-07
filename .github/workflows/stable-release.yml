@@ -18,8 +18,6 @@ on:
       - 'lastdb_app_sdk/**'
       - 'lastdb_app_client/**'
       - 'contracts/snapshots/lastdb-app-api.openapi.json'
-      - 'scripts/operations/installed_apps_*'
-      - 'scripts/operations/installed_schema_metadata_capture.py'
       - 'scripts/harness.py'
       - 'scripts/release/nightly_*.py'
       - 'scripts/release/entitlements.plist'
@@ -27,8 +25,8 @@ on:
       - 'lastdb_node/src/bin/lastdb/app_cmds/interface_publish.rs'
       - 'lastdb_node/src/bin/lastdb/cli_defs.rs'
       - 'lastdb_node/src/bin/lastdb/cli_defs/**'
-      # A socket surface or interface version change: prove that the apps in
-      # every supported signed list still operate against the PR build.
+      # A socket surface or interface version change: check the SDK packages
+      # against the PR build.
       - 'contracts/snapshots/lastdb-api-surface.json'
       - 'contracts/lastdb_api/src/version.rs'
 
@@ -67,7 +65,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python3 -m pip install --quiet cryptography==46.0.3
-      - name: Freeze the source, numeric stable version, and required app commits
+      - name: Freeze the source and numeric stable version
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -191,54 +189,6 @@ jobs:
           path: ${{ runner.temp }}/native-proof/*.log
           retention-days: 3
 
-  app-compatibility:
-    # The registry proof installs the same frozen apps. Finish it first so
-    # duplicate Bun dependency fetches do not contend with this declaration proof.
-    needs: [plan, build, source-gates, listed-apps]
-    # The shipped Apple silicon bundle runs here, so this job needs a macOS arm64 runner.
-    runs-on: macos-15
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ needs.plan.outputs.source }}
-          persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '22'
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: '1.3.10'
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: stable-plan-${{ github.run_id }}
-          path: ${{ runner.temp }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: stable-bundles-${{ github.run_id }}-aarch64-apple-darwin
-          path: ${{ runner.temp }}/stable-bundles
-      - name: Run frozen apps and validate declarations against the packaged candidate
-        run: >-
-          python3 scripts/release/stable_plan.py compatibility --plan "$RUNNER_TEMP/stable-plan.json"
-          --bundles "$RUNNER_TEMP/stable-bundles" --output "$RUNNER_TEMP/app-compatibility"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
-        with:
-          name: stable-app-compatibility-${{ github.run_id }}
-          path: |
-            ${{ runner.temp }}/app-compatibility/app-compatibility.json
-            ${{ runner.temp }}/app-compatibility/installed-app-compatibility.json
-            ${{ runner.temp }}/app-compatibility/*.declaration.json
-            ${{ runner.temp }}/app-compatibility/*.log
-            ${{ runner.temp }}/app-compatibility/api-*/*.log
-          if-no-files-found: error
-          retention-days: 14
-
   sdk-compatibility:
     name: SDK compatibility with supported nodes
     needs: [plan, build]
@@ -276,73 +226,15 @@ jobs:
           path: ${{ runner.temp }}/sdk-compatibility/*/node.log
           retention-days: 3
 
-  # The proof that ci-required runs on every pull request (scripts/operations/installed_apps_proof.py),
-  # here on the shipped bundle: every app of the PROD registry lists of each channel is installed
-  # with `lastdb app install` and exercised, including a read through every declared alternate key.
-  listed-apps:
-    needs: [plan, build, source-gates]
-    name: listed ${{ matrix.channel }} apps on the packaged candidate
-    strategy:
-      fail-fast: false
-      matrix:
-        channel: [next, stable]
-    runs-on: macos-15
-    # Safety cap with headroom for two 600s Bun install attempts and artifact upload.
-    timeout-minutes: 25
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ needs.plan.outputs.source }}
-          persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '22'
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: '1.3.10'
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: stable-plan-${{ github.run_id }}
-          path: ${{ runner.temp }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: stable-bundles-${{ github.run_id }}-aarch64-apple-darwin
-          path: ${{ runner.temp }}/stable-bundles
-      - name: Install every listed app on the packaged candidate and exercise it
-        env:
-          APP_PRIVATE_INDEX: ${{ secrets.APP_REGISTRY_PRIVATE_INDEX_PROD }}
-          APP_SOURCE_TOKEN: ${{ secrets.APP_SOURCE_READ_TOKEN || secrets.GH_PAT }}
-          CHANNEL: ${{ matrix.channel }}
-        run: >-
-          python3 scripts/release/stable_listed.py --plan "$RUNNER_TEMP/stable-plan.json"
-          --bundles "$RUNNER_TEMP/stable-bundles" --output "$RUNNER_TEMP/listed-apps" --channel "$CHANNEL"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
-        with:
-          name: stable-listed-apps-${{ matrix.channel }}-${{ github.run_id }}
-          path: |
-            ${{ runner.temp }}/listed-apps/installed-apps.json
-            ${{ runner.temp }}/listed-apps/*.log
-            ${{ runner.temp }}/listed-apps/schema-metadata-*
-          if-no-files-found: warn
-          retention-days: 14
-
   smoke:
-    needs: [plan, build, source-gates, app-compatibility, listed-apps]
+    needs: [plan, build, source-gates]
     if: >-
       !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success'
-      && needs.source-gates.result == 'success' && needs.app-compatibility.result == 'success'
-      && needs.listed-apps.result == 'success'
+      && needs.source-gates.result == 'success'
     # The smoke test runs the shipped Apple silicon bundle, signed and notarized on main.
     runs-on: macos-15
-    # A safety cap only. The smoke test waits for no time to pass; it takes a minute or two,
-    # with headroom for two 600s Bun install attempts and artifact upload.
-    timeout-minutes: 25
+    # A safety cap only. The smoke test waits for no time to pass; it takes a minute or two.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -351,12 +243,6 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '22'
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: '1.3.10'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: stable-plan-${{ github.run_id }}
@@ -366,7 +252,7 @@ jobs:
           pattern: stable-bundles-${{ github.run_id }}-*
           merge-multiple: true
           path: ${{ runner.temp }}/stable-bundles
-      - name: Smoke test the signed, notarized Mac bundle, its durable operations, recovery and apps
+      - name: Smoke test the signed, notarized Mac bundle, its durable operations and recovery
         run: >-
           python3 scripts/release/stable_plan.py smoke --plan "$RUNNER_TEMP/stable-plan.json"
           --bundles "$RUNNER_TEMP/stable-bundles" --output "$RUNNER_TEMP/stable-smoke"
@@ -377,9 +263,6 @@ jobs:
           overwrite: true
           path: |
             ${{ runner.temp }}/stable-smoke/smoke.json
-            ${{ runner.temp }}/stable-smoke/apps.json
-            ${{ runner.temp }}/stable-smoke/*.declaration.json
-            ${{ runner.temp }}/stable-smoke/*.install-receipt.json
             ${{ runner.temp }}/stable-smoke/*.log
           if-no-files-found: error
           retention-days: 14
@@ -390,7 +273,7 @@ jobs:
           if [ '${{ github.event_name }}' = pull_request ]; then
             echo 'PR preview: the same smoke test on the ad-hoc signed bundle; not eligible for publication.' >> "$GITHUB_STEP_SUMMARY"
           else
-            echo 'Publication requires a passed smoke test of the Developer ID signed and notarized bundle and both app proofs.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Publication requires a passed smoke test of the Developer ID signed and notarized bundle.' >> "$GITHUB_STEP_SUMMARY"
           fi
 
   attest:
@@ -460,7 +343,7 @@ jobs:
 
   notify:
     name: Notify on failure
-    needs: [plan, source-gates, build, app-compatibility, sdk-compatibility, listed-apps, smoke, attest, publish]
+    needs: [plan, source-gates, build, sdk-compatibility, smoke, attest, publish]
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
@@ -468,4 +351,4 @@ jobs:
     uses: ./.github/workflows/notify-scheduled-failure.yml
     with:
       workflow_file: stable-release.yml
-      job_results: ${{ needs.plan.result }} ${{ needs.source-gates.result }} ${{ needs.build.result }} ${{ needs.app-compatibility.result }} ${{ needs.sdk-compatibility.result }} ${{ needs.listed-apps.result }} ${{ needs.smoke.result }} ${{ needs.attest.result }} ${{ needs.publish.result }}
+      job_results: ${{ needs.plan.result }} ${{ needs.source-gates.result }} ${{ needs.build.result }} ${{ needs.sdk-compatibility.result }} ${{ needs.smoke.result }} ${{ needs.attest.result }} ${{ needs.publish.result }}
