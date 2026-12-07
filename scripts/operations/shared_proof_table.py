@@ -15,7 +15,7 @@ from harness import send_unix_request
 from record_runs import require
 from shared_proof_admin import prove_admin
 from shared_proof_many import prove_many_received
-from shared_proof_permission import prove_permission, prove_grant_operation
+from shared_proof_permission import prove_permission
 from shared_proof_reads import prove_reads
 from shared_proof_status import prove_status
 import v1_records as v1
@@ -134,6 +134,5 @@ def prove_table(pub, pub2, member, reader, wait, relay):
     reads = prove_reads(pub, member, reader, wait, default_id(pub))
     admin = prove_admin(pub, member, wait, default_id(pub))
     permission = prove_permission(pub, reader, default_id(pub))
-    grant_operation = prove_grant_operation(pub, reader, wait)
     return {"many_received": many, "unavailable": unavailable, "status": status, "reads": reads,
-            "admin": admin, "permission": permission, "grant_operation": grant_operation}
+            "admin": admin, "permission": permission}

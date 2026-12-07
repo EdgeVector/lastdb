@@ -157,7 +157,7 @@ def prove_grant_operation(pub, reader, wait):
     relay = pub.node.environment["LASTDB_RELAY_URL"]
     pub.node.stop()
     pub.node.environment["LASTDB_RELAY_URL"] = "http://127.0.0.1:9"
-    pub.start()
+    pub.node.start()
     headers = {"Idempotency-Key": str(uuid.uuid4())}
     grant = {"action": "grant", "database": pub.db, "grantee": reader.key, "role": "read",
         "until_ms": int(time.time() * 1000) + GRANT_MS, "period_ms": GRANT_MS + 60000}
@@ -171,11 +171,11 @@ def prove_grant_operation(pub, reader, wait):
     pub.act(expect=409, headers=headers, **{**grant, "grantee": pub.key})
     pub.node.stop()
     pub.node.environment["LASTDB_RELAY_URL"] = relay
-    pub.start()
+    pub.node.start()
     require(pub.act(headers=headers, **grant) == first, "grant retry changed after publisher restart")
     wait("the exact grant's durable relay acknowledgement", lambda: pub.act(**status)["status"] == "published")
     pub.node.stop()
-    pub.start()
+    pub.node.start()
     require(pub.act(**status)["status"] == "published", "grant publication was lost after restart")
     pub.act(expect=409, headers=headers, **{**grant, "role": "submit"})
     print("Grant retry: exact acknowledgement and publication survive restart; changed recipient/role conflicts; offline grant stays pending", flush=True)
