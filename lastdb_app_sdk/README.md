@@ -24,7 +24,7 @@ For a new app, start with [Build and publish a LastDB app](https://github.com/Ed
 For an existing app, install the exact version from npm and commit the lockfile.
 
 ```bash
-bun add --exact @lastdb/app-sdk@0.28.0
+bun add --exact @lastdb/app-sdk@0.29.0
 ```
 
 See the [SDK release runbook](https://github.com/EdgeVector/lastdb/blob/main/docs/runbooks/app-sdk-release.md)
@@ -321,6 +321,10 @@ addresses the default database.
   `newer_identity_algo_*` aggregates to read-granted schemas; every other action
   requires the `databases` extension.
 
+Version 0.29.0 follows node API 55 (`MIN_SUPPORTED_API_VERSION` 52): adds the permission-gated
+`mailbox()` API, durable grant retry keys, and exact-entry grant publication status.
+It keeps the same supported node floor; apps check the advertised `mailbox` extension
+before using mailbox operations.
 Version 0.28.0 follows node API 55 (`MIN_SUPPORTED_API_VERSION` 52): adds `refresh` on
 `changes()` / `Changes::refresh`, updates `DatabasesListItem` (`id`, `name`, `publisher`,
 `state`, grant-backed `role`), accepts additive error codes/reasons forward-compatibly, and
