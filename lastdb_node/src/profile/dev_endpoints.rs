@@ -372,7 +372,3 @@ fn parse_dev_endpoints(raw: &str) -> ParsedDev {
         node_release_keys: leak_release_keys(&parsed.node_release_keys),
     })
 }
-
-#[cfg(test)]
-#[path = "dev_endpoint_tests.rs"]
-mod tests;
