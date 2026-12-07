@@ -199,8 +199,11 @@ impl Metadata {
             let winner = winner_val
                 .map(|bytes| serde_json::from_slice::<ReplayStamp>(&bytes).map_err(read_err))
                 .transpose()?;
-            if winner.as_ref().is_some_and(|w| w > floor)
-                && !is_saved_compatible(target, saved_val.as_deref())
+            let Some(w) = winner.as_ref().filter(|w| *w > floor) else {
+                continue;
+            };
+            if !is_saved_compatible(target, saved_val.as_deref())
+                || self.has_older_post_floor_subslot(&digest, floor, w).await?
             {
                 incompatible.push(digest);
             }
@@ -210,7 +213,8 @@ impl Metadata {
 
     /// Delete a page of `signed-replay-fields:schema:<space>:<digest>` entries whose
     /// record winner stamp is absent or at or below `floor`, plus any post-floor
-    /// saved fields incompatible with `target` that are not in `skip_incompatible`.
+    /// saved fields incompatible with `target` (or carrying older post-floor subslots
+    /// with a replacement in `has_recovered`) that are not in `skip_incompatible`.
     /// Returns `(cleared_incompatible, deferred_incompatible)` digests.
     pub(crate) async fn clear_saved_replay_at_floor(
         &self,
@@ -218,7 +222,10 @@ impl Metadata {
         index_keys: Vec<Vec<u8>>,
         floor: &ReplayStamp,
         target: Option<&Schema>,
-        skip_incompatible: &std::collections::BTreeSet<String>,
+        (skip_incompatible, has_recovered): (
+            &std::collections::BTreeSet<String>,
+            &std::collections::BTreeSet<String>,
+        ),
     ) -> Res<(Vec<String>, Vec<String>)> {
         if index_keys.is_empty() {
             return Ok((Vec::new(), Vec::new()));
@@ -256,8 +263,14 @@ impl Metadata {
             let winner = winner_val
                 .map(|bytes| serde_json::from_slice::<ReplayStamp>(&bytes).map_err(read_err))
                 .transpose()?;
-            if winner.as_ref().is_some_and(|w| w > floor) {
-                if target.is_none_or(|schema| is_saved_compatible(schema, saved_val.as_deref())) {
+            if let Some(w) = winner.as_ref().filter(|w| *w > floor) {
+                let compat =
+                    target.is_none_or(|schema| is_saved_compatible(schema, saved_val.as_deref()));
+                let subslot_dirty = compat
+                    && target.is_some()
+                    && has_recovered.contains(&digest)
+                    && self.has_older_post_floor_subslot(&digest, floor, w).await?;
+                if compat && !subslot_dirty {
                     continue;
                 }
                 if skip_incompatible.contains(&digest) {

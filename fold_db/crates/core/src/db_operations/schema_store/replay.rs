@@ -252,9 +252,13 @@ impl SchemaStore {
                 .await?;
             return self.metadata.clear_schema_field_winners(schema).await;
         };
+        let fence = self.metadata.replay_schema_fence(schema).await?;
         let next = if was_absent {
             self.metadata
                 .stage_replay_schema_epoch(schema, Some(stamp))
+                .await?;
+            self.metadata
+                .stage_replay_schema_declarations(schema, std::iter::once(stamp), fence.as_ref())
                 .await?;
             SchemaReplayFieldWinners::from_schema(definition, stamp)
         } else {
@@ -262,16 +266,35 @@ impl SchemaStore {
                 .metadata
                 .replay_winner(ReplayTarget::Schema(schema))
                 .await?;
-            if self.metadata.replay_schema_epoch(schema).await?.is_none() {
-                let epoch = stored_winner.as_ref().map_or(stamp, |prev| prev.min(stamp));
+            let prev_epoch = self.metadata.replay_schema_epoch(schema).await?;
+            let prev_fields = self.metadata.replay_schema_field_winners(schema).await?;
+            let epoch = prev_epoch
+                .as_ref()
+                .or(stored_winner.as_ref())
+                .map_or(stamp, |prev| prev.min(stamp));
+            if prev_epoch.as_ref() != Some(epoch) {
                 self.metadata
                     .stage_replay_schema_epoch(schema, Some(epoch))
                     .await?;
             }
+            let zero = ReplayStamp {
+                ordering_ms: 0,
+                writer_key: String::new(),
+                writer_device: String::new(),
+                writer_seq: 0,
+            };
+            let mut seeds = prev_fields.stamps_above(fence.as_ref().unwrap_or(&zero));
+            seeds.insert(stamp.clone());
+            if let Some(prev) = &stored_winner {
+                seeds.insert(prev.clone());
+            }
+            if let Some(ep) = &prev_epoch {
+                seeds.insert(ep.clone());
+            }
             self.metadata
-                .replay_schema_field_winners(schema)
-                .await?
-                .advance_local(definition, stored_winner.as_ref(), stamp)
+                .stage_replay_schema_declarations(schema, &seeds, fence.as_ref())
+                .await?;
+            prev_fields.advance_local(definition, stored_winner.as_ref(), stamp)
         };
         self.metadata
             .stage_replay_schema_field_winners(schema, &next)

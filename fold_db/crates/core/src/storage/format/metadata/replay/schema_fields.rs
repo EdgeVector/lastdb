@@ -386,8 +386,9 @@ impl Metadata {
             .map_err(read_err)
     }
 
-    /// Remove per-field replay winners when a schema is dropped.
+    /// Remove per-field replay winners and declaration stamps when a schema is dropped.
     pub(crate) async fn clear_schema_field_winners(&self, schema_name: &str) -> Res {
+        self.clear_replay_schema_declarations(schema_name).await?;
         self.stage(vec![(schema_fields_key(schema_name), None)])
             .await
             .map_err(read_err)

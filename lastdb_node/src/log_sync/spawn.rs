@@ -147,6 +147,14 @@ impl Seen {
         super::personal::pending(host, &self.database)
             && (!self.was_pending || acked > self.acked || head > self.head)
     }
+
+    /// True when local spool or request work actually moved during this turn.
+    fn progressed(&self, host: &Host) -> bool {
+        let (head, acked) = spool(&self.database);
+        acked > self.acked
+            || head > self.head
+            || (self.was_pending && !super::personal::pending(host, &self.database))
+    }
 }
 
 async fn run_turn_and_pause(
@@ -223,7 +231,10 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries,
         if crate::soft_restart::requested() {
             return;
         }
-        if !retries.due(&database.id) || mutation_log::DatabaseId::from_hex(&database.id).is_err() {
+        if !host.databases.is_serving(&database)
+            || !retries.due(&database.id)
+            || mutation_log::DatabaseId::from_hex(&database.id).is_err()
+        {
             continue;
         }
         let one = Seen::before(host, database);
@@ -245,7 +256,7 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries,
                     checked_at,
                     immediate: one.ready(host),
                     fast_proof,
-                    had_activity: outcome.received || one.was_pending,
+                    had_activity: outcome.received || one.progressed(host),
                     read_active: one.database.read_active(checked_at),
                     last_read: one.database.last_read(),
                     shared: outcome.shared,

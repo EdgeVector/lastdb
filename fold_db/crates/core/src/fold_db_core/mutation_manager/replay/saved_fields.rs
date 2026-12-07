@@ -319,6 +319,11 @@ pub(super) async fn reconcile_saved_replay_floor(
             continue;
         }
         let keys = rows.into_iter().map(|(k, _)| k).collect();
+        let has_recovered: std::collections::BTreeSet<String> = recovered
+            .iter()
+            .filter(|(_, list)| !list.is_empty())
+            .map(|(d, _)| d.clone())
+            .collect();
         let page_deferred = runtime
             .replay_accepted(crate::storage::disk_pack::transaction::scope(
                 std::sync::Arc::clone(&runtime),
@@ -339,7 +344,13 @@ pub(super) async fn reconcile_saved_replay_floor(
                                 .collect()
                         });
                     let (cleared, skipped) = metadata
-                        .clear_saved_replay_at_floor(schema_name, keys, floor, target, &skip)
+                        .clear_saved_replay_at_floor(
+                            schema_name,
+                            keys,
+                            floor,
+                            target,
+                            (&skip, &has_recovered),
+                        )
                         .await?;
                     if let Some(live) = &live_schema {
                         for digest in cleared {
@@ -356,7 +367,7 @@ pub(super) async fn reconcile_saved_replay_floor(
                                     continue;
                                 };
                                 manager
-                                    .merge_validated_record(
+                                    .merge_recovered_record(
                                         live,
                                         &address,
                                         mutation.clone(),

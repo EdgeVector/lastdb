@@ -83,17 +83,22 @@ impl GrantBook {
     }
 }
 
+const NEAR_EXPIRY_HEADROOM_MS: u64 = 30_000;
+
 /// Rank an active grant for signing at or above `min_order_ms` under a
 /// `max_order_ms` ceiling. Returns `None` when the grant is already closed at
 /// `effective_order` (`effective_order >= until_ms` or `>= LAMPORT_LIMIT`):
-/// - tier 5: fits `max_order_ms`, covers `max_order_ms` (`until_ms > max_order_ms`),
+/// - tier 6: fits `max_order_ms`, covers `max_order_ms` (`until_ms > max_order_ms`),
 ///   and needs no clock bump (`lamport < min_order_ms`);
-/// - tier 4: fits `max_order_ms` and covers `max_order_ms` (with a small future
-///   bump within skew allowance, beating a near-expiry grant that cannot cover a
-///   high record winner floor);
-/// - tier 3: fits `max_order_ms` without bumping (`lamport < min_order_ms`);
-/// - tier 2: fits `max_order_ms` with a future-stamped renewal within skew allowance;
-/// - tier 1: valid order window above `max_order_ms`.
+/// - tier 5: fits `max_order_ms` and covers `max_order_ms` (with a small future
+///   bump within skew allowance);
+/// - tier 4: fits `max_order_ms`, has `>= 30s` headroom above `min_order_ms`,
+///   and needs no clock bump;
+/// - tier 3: fits `max_order_ms` and has `>= 30s` headroom above `min_order_ms`
+///   (preferring a valid slightly-ahead renewal over a `< 30s` near-expiry grant);
+/// - tier 2: fits `max_order_ms` without bumping (`< 30s` remaining);
+/// - tier 1: fits `max_order_ms` with a future-stamped renewal (`< 30s` remaining);
+/// - tier 0: valid order window above `max_order_ms`.
 ///
 /// Ties within a tier prefer the furthest `until_ms`, then owner order.
 fn grant_rank(
@@ -110,16 +115,22 @@ fn grant_rank(
     let fits_ceiling = effective_order <= max_order_ms;
     let no_bump = grant.position.lamport < min_order_ms;
     let covers_ceiling = max_order_ms < crate::LAMPORT_LIMIT && grant.body.until_ms > max_order_ms;
+    let ample_headroom =
+        grant.body.until_ms.saturating_sub(min_order_ms) >= NEAR_EXPIRY_HEADROOM_MS;
     let tier = if fits_ceiling && covers_ceiling && no_bump {
-        5
+        6
     } else if fits_ceiling && covers_ceiling {
+        5
+    } else if fits_ceiling && ample_headroom && no_bump {
         4
-    } else if fits_ceiling && no_bump {
+    } else if fits_ceiling && ample_headroom {
         3
-    } else if fits_ceiling {
+    } else if fits_ceiling && no_bump {
         2
-    } else {
+    } else if fits_ceiling {
         1
+    } else {
+        0
     };
     Some((tier, grant.body.until_ms, grant.order()))
 }

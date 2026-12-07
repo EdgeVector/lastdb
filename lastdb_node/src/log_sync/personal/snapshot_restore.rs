@@ -259,6 +259,13 @@ pub(super) async fn adopt(
         .seed_restored_author_clock(floor_ms, ceiling_ms)
         .await
         .map_err(|error| format!("the restored store author clock could not be seeded: {error}"))?;
+    ctx.store
+        .schema_manager()
+        .recover_blocked_schemas()
+        .await
+        .map_err(|error| {
+            format!("the restored store could not recover an interrupted schema drop: {error}")
+        })?;
     known::record(
         ctx,
         &Taken {

@@ -1,10 +1,12 @@
 //! Planning and classification for incoming remote schema puts.
 
+use std::collections::BTreeSet;
+
 use fold_db::fold_db_core::mutation_manager::{ReplayStamp, SchemaReplayFieldWinners};
 use fold_db::schema::types::{Schema, SchemaError};
 use fold_db::schema::SchemaCore;
 
-use super::drop_ops::effective_epoch_floor;
+use super::drop_ops::{effective_declarations, effective_epoch_floor, zero_fence_stamp};
 use super::Ctx;
 
 pub(super) enum SchemaPlan {
@@ -12,6 +14,7 @@ pub(super) enum SchemaPlan {
     FenceLoser {
         floor: ReplayStamp,
         loser: ReplayStamp,
+        decls: BTreeSet<ReplayStamp>,
         target: Option<Box<Schema>>,
     },
     ReconcileLoad {
@@ -20,12 +23,17 @@ pub(super) enum SchemaPlan {
         winner: ReplayStamp,
         floor: ReplayStamp,
         loser: ReplayStamp,
+        decls: BTreeSet<ReplayStamp>,
+        lowered_window: Option<(ReplayStamp, ReplayStamp)>,
     },
     Load {
         schema: Box<Schema>,
         field_winners: SchemaReplayFieldWinners,
         epoch: ReplayStamp,
+        decls: BTreeSet<ReplayStamp>,
         preserve_fence: Option<ReplayStamp>,
+        fence_cutoff: Option<ReplayStamp>,
+        lowered_window: Option<(ReplayStamp, ReplayStamp)>,
     },
     ReplaceIncompatible {
         loser: Option<ReplayStamp>,
@@ -36,6 +44,10 @@ struct StoredMeta<'a> {
     held: Option<ReplayStamp>,
     winner: Option<ReplayStamp>,
     epoch: Option<ReplayStamp>,
+    fence_held: Option<ReplayStamp>,
+    drop_held: Option<ReplayStamp>,
+    stored_decls: &'a BTreeSet<ReplayStamp>,
+    decls: BTreeSet<ReplayStamp>,
     fields: &'a SchemaReplayFieldWinners,
 }
 
@@ -89,11 +101,25 @@ pub(super) async fn classify_in_scope(
     if let Some(stored) = ctx.store.schema_manager().get_schema_metadata(name)? {
         let stored_fields = manager.replay_schema_field_winners(name).await?;
         let stored_epoch = manager.replay_schema_epoch(name).await?;
+        let stored_decls = manager.replay_schema_declarations(name).await?;
+        let zero = zero_fence_stamp();
+        let fence_floor = fence_held.as_ref().unwrap_or(&zero);
+        let decls = effective_declarations(
+            &stored_decls,
+            stored_epoch.as_ref(),
+            &stored_fields,
+            held.as_ref(),
+            fence_floor,
+        );
         let stored_winner = held.as_ref().filter(|bound| beats_entry(bound)).cloned();
         let meta = StoredMeta {
             held,
             winner: stored_winner,
             epoch: stored_epoch,
+            fence_held,
+            drop_held,
+            stored_decls: &stored_decls,
+            decls,
             fields: &stored_fields,
         };
         return plan_existing_schema(&stored, definition, meta, stamp);
@@ -102,16 +128,24 @@ pub(super) async fn classify_in_scope(
         return Ok(SchemaPlan::NoOp);
     }
     let field_winners = SchemaCore::replay_field_winners_for(definition, stamp);
+    let effective_fence = fence_held.clone().or_else(|| drop_held.clone());
+    let lowered_window =
+        compute_lowered_window(effective_fence.as_ref(), drop_held.as_ref(), stamp);
     let preserve_fence = if fence_held.is_none() {
         drop_held
     } else {
         None
     };
+    let mut decls = BTreeSet::new();
+    decls.insert(stamp.clone());
     Ok(SchemaPlan::Load {
         schema: Box::new(definition.clone()),
         field_winners,
         epoch: stamp.clone(),
+        decls,
         preserve_fence,
+        fence_cutoff: effective_fence,
+        lowered_window,
     })
 }
 
@@ -125,24 +159,32 @@ fn plan_existing_schema(
     if let Some((merged, field_winners)) =
         SchemaCore::merge_replay_update(stored, definition, meta.held.as_ref(), meta.fields, stamp)?
     {
-        let base_epoch = meta.epoch.as_ref().or(meta.held.as_ref());
-        let epoch = base_epoch.map_or_else(|| stamp.clone(), |e| e.min(stamp).clone());
-        return Ok(
-            if stored_wins
-                && merged == *stored
-                && field_winners == *meta.fields
-                && meta.epoch.as_ref() == Some(&epoch)
-            {
-                SchemaPlan::NoOp
-            } else {
-                SchemaPlan::Load {
-                    schema: Box::new(merged),
-                    field_winners,
-                    epoch,
-                    preserve_fence: None,
-                }
-            },
-        );
+        let mut decls = meta.decls;
+        decls.insert(stamp.clone());
+        let epoch = decls
+            .iter()
+            .next()
+            .cloned()
+            .unwrap_or_else(|| stamp.clone());
+        if stored_wins
+            && merged == *stored
+            && field_winners == *meta.fields
+            && meta.epoch.as_ref() == Some(&epoch)
+            && meta.stored_decls.contains(stamp)
+        {
+            return Ok(SchemaPlan::NoOp);
+        }
+        let lowered_window =
+            compute_lowered_window(meta.fence_held.as_ref(), meta.drop_held.as_ref(), &epoch);
+        return Ok(SchemaPlan::Load {
+            schema: Box::new(merged),
+            field_winners,
+            epoch,
+            decls,
+            preserve_fence: None,
+            fence_cutoff: meta.fence_held,
+            lowered_window,
+        });
     }
     if let Some((merged, field_winners, loser)) = SchemaCore::resolve_fenced_merge(
         stored,
@@ -151,29 +193,62 @@ fn plan_existing_schema(
         meta.fields,
         stamp,
     )? {
-        let winner = meta.winner.unwrap_or_else(|| stamp.clone());
-        let mut floor = effective_epoch_floor(meta.epoch.as_ref(), &field_winners, &winner, &loser);
-        if stamp > &loser {
-            floor = floor.min(stamp.clone());
+        let new_fence = meta
+            .fence_held
+            .as_ref()
+            .map_or_else(|| loser, |prev| prev.clone().max(loser));
+        let mut decls: BTreeSet<ReplayStamp> = meta
+            .decls
+            .into_iter()
+            .filter(|held_decl| held_decl > &new_fence)
+            .collect();
+        if stamp > &new_fence {
+            decls.insert(stamp.clone());
         }
+        let winner = meta.winner.unwrap_or_else(|| stamp.clone());
+        let floor = effective_epoch_floor(&decls, &winner, &new_fence);
+        let lowered_window =
+            compute_lowered_window(Some(&new_fence), meta.drop_held.as_ref(), &floor);
         return Ok(SchemaPlan::ReconcileLoad {
             schema: Box::new(merged),
             field_winners,
             winner,
             floor,
-            loser,
+            loser: new_fence,
+            decls,
+            lowered_window,
         });
     }
     if let Some(winner) = meta.winner {
-        let floor = effective_epoch_floor(meta.epoch.as_ref(), meta.fields, &winner, stamp);
+        let new_fence = meta
+            .fence_held
+            .as_ref()
+            .map_or_else(|| stamp.clone(), |prev| prev.clone().max(stamp.clone()));
+        let decls: BTreeSet<ReplayStamp> = meta
+            .decls
+            .into_iter()
+            .filter(|held_decl| held_decl > &new_fence)
+            .collect();
+        let floor = effective_epoch_floor(&decls, &winner, &new_fence);
         let target =
-            SchemaCore::prune_fenced_update(stored, meta.held.as_ref(), meta.fields, stamp)?
+            SchemaCore::prune_fenced_update(stored, meta.held.as_ref(), meta.fields, &new_fence)?
                 .map(|(pruned, _)| Box::new(pruned));
         return Ok(SchemaPlan::FenceLoser {
             floor,
-            loser: stamp.clone(),
+            loser: new_fence,
+            decls,
             target,
         });
     }
     Ok(SchemaPlan::ReplaceIncompatible { loser: meta.held })
+}
+
+fn compute_lowered_window(
+    fence: Option<&ReplayStamp>,
+    old_drop: Option<&ReplayStamp>,
+    epoch_or_floor: &ReplayStamp,
+) -> Option<(ReplayStamp, ReplayStamp)> {
+    let (fence, old_drop) = fence.zip(old_drop)?;
+    let new_drop = fence.clone().max(epoch_or_floor.clone());
+    (new_drop < *old_drop).then(|| (new_drop, old_drop.clone()))
 }

@@ -54,6 +54,30 @@ impl MutationManager {
             .await
     }
 
+    /// All persisted compatible declaration stamps of `schema`'s current live epoch.
+    pub async fn replay_schema_declarations(
+        &self,
+        schema: &str,
+    ) -> Result<std::collections::BTreeSet<ReplayStamp>, SchemaError> {
+        self.db_ops
+            .metadata()
+            .replay_schema_declarations(schema)
+            .await
+    }
+
+    /// Persist compatible declaration stamps for `schema` and prune any at or below `cutoff`.
+    pub async fn stage_replay_schema_declarations<'a>(
+        &self,
+        schema: &str,
+        add: impl IntoIterator<Item = &'a ReplayStamp>,
+        cutoff: Option<&ReplayStamp>,
+    ) -> Result<(), SchemaError> {
+        self.db_ops
+            .metadata()
+            .stage_replay_schema_declarations(schema, add, cutoff)
+            .await
+    }
+
     /// Lower a conflict-derived `drop-winner` floor when an earlier compatible
     /// declaration lowers `schema`'s live epoch above `schema-fence`.
     pub async fn lower_replay_drop_schema(

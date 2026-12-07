@@ -225,7 +225,7 @@ impl OpenError {
 }
 
 impl KeySource {
-    fn content_keys(&self, node_seed: &[u8; 32], id: &str) -> Result<E2eKeys, String> {
+    pub(crate) fn content_keys(&self, node_seed: &[u8; 32], id: &str) -> Result<E2eKeys, String> {
         match self {
             Self::SeedAndId => owned::content_keys(node_seed, id),
             Self::Link { key, .. } => E2eKeys::from_content_key(**key)

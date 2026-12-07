@@ -118,16 +118,22 @@ impl MutationManager {
     ) -> Result<RecordAction, SchemaError> {
         if let Some(target_schema) = target {
             let metadata = self.db_ops.metadata();
-            let above_floor = metadata
+            if let Some(winner) = metadata
                 .replay_winner(ReplayTarget::Record(address))
                 .await?
-                .is_some_and(|w| &w > floor);
-            if above_floor {
+                .filter(|w| w > floor)
+            {
                 let before = self.replay_preimage(address).await?;
                 if let Some(live) = before.as_deref().filter(|record| record.is_live()) {
-                    if !Self::is_live_record_compatible(target_schema, live) {
-                        let digest = sha256_hex(address);
-                        let entries = recovered.get(&digest);
+                    let compat = Self::is_live_record_compatible(target_schema, live);
+                    let digest = sha256_hex(address);
+                    let entries = recovered.get(&digest).filter(|list| !list.is_empty());
+                    let subslot_dirty = compat
+                        && entries.is_some()
+                        && metadata
+                            .has_older_post_floor_subslot(&digest, floor, &winner)
+                            .await?;
+                    if !compat || subslot_dirty {
                         let live_ok = entries.is_none_or(|list| {
                             list.iter().all(|(_, m)| {
                                 self.replay_compatible_address(live_schema, m).is_some()
@@ -140,7 +146,7 @@ impl MutationManager {
                             .await?;
                         if let Some(list) = entries {
                             for (rec_stamp, mutation) in list {
-                                self.merge_validated_record(
+                                self.merge_recovered_record(
                                     live_schema,
                                     address,
                                     mutation.clone(),

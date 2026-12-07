@@ -7,7 +7,7 @@ use crate::schema::SchemaError;
 use crate::storage::disk_pack::transaction;
 use crate::storage::format::metadata::{Metadata, ReplayStamp, ReplayTarget, DELETE_SLOT};
 use lastdb_model::hex::sha256_hex;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 type RecoveredEntries = Vec<(ReplayStamp, Mutation)>;
@@ -21,14 +21,16 @@ impl MutationManager {
             .map(|address| sha256_hex(&address))
     }
 
-    /// Read-only scan returning SHA-256 record-address digests for all post-floor
-    /// live records and deferred `SavedReplayFields` entries incompatible with `target`.
+    /// Read-only scan returning SHA-256 record-address digests (mapped to their primary
+    /// `KeyValue` when currently live) for all post-floor live records and deferred
+    /// `SavedReplayFields` entries incompatible with `target` or carrying older post-floor
+    /// attachment/creator subslots.
     pub async fn find_incompatible_replay_digests(
         &self,
         schema_name: &str,
         floor: &ReplayStamp,
         target: &Schema,
-    ) -> Result<BTreeSet<String>, SchemaError> {
+    ) -> Result<BTreeMap<String, Option<KeyValue>>, SchemaError> {
         let runtime = self.db_ops.native_runtime();
         let Some(schema) = transaction::scope(
             Arc::clone(&runtime),
@@ -36,13 +38,13 @@ impl MutationManager {
         )
         .await?
         else {
-            return Ok(BTreeSet::new());
+            return Ok(BTreeMap::new());
         };
         let records = self.db_ops.records();
         let cmp = records.key_comparison_context(&schema)?;
         let ranged = schema.schema_type == DeclarativeSchemaType::HashRange;
         let mut cursor: Option<String> = None;
-        let mut digests = BTreeSet::new();
+        let mut digests = BTreeMap::new();
         loop {
             let (pairs, next, has_more) = self
                 .db_ops
@@ -56,7 +58,9 @@ impl MutationManager {
                         .await
                 })
                 .await?;
-                digests.extend(page);
+                for (digest, key) in page {
+                    digests.insert(digest, Some(key));
+                }
             }
             if !has_more {
                 break;
@@ -66,7 +70,9 @@ impl MutationManager {
         let saved =
             saved_fields::incompatible_saved_replay_digests(self, schema_name, floor, target)
                 .await?;
-        digests.extend(saved);
+        for digest in saved {
+            digests.entry(digest).or_insert(None);
+        }
         Ok(digests)
     }
 
@@ -77,7 +83,7 @@ impl MutationManager {
         ranged: bool,
         floor: &ReplayStamp,
         target: &Schema,
-    ) -> Result<Vec<String>, SchemaError> {
+    ) -> Result<Vec<(String, KeyValue)>, SchemaError> {
         let Some(live_schema) = self.resolve_replay_schema(schema_name).await? else {
             return Ok(Vec::new());
         };
@@ -88,17 +94,22 @@ impl MutationManager {
             let Ok(address) = self.replay_record_address(&live_schema, &key) else {
                 continue;
             };
-            let above_floor = metadata
+            let Some(winner) = metadata
                 .replay_winner(ReplayTarget::Record(&address))
                 .await?
-                .is_some_and(|w| &w > floor);
-            if !above_floor {
+                .filter(|w| w > floor)
+            else {
                 continue;
-            }
+            };
             let before = self.replay_preimage(&address).await?;
             if let Some(live) = before.as_deref().filter(|record| record.is_live()) {
-                if !Self::is_live_record_compatible(target, live) {
-                    out.push(sha256_hex(&address));
+                let digest = sha256_hex(&address);
+                if !Self::is_live_record_compatible(target, live)
+                    || metadata
+                        .has_older_post_floor_subslot(&digest, floor, &winner)
+                        .await?
+                {
+                    out.push((digest, key));
                 }
             }
         }
@@ -132,26 +143,42 @@ impl MutationManager {
                 {
                     return Ok(Some(entries));
                 }
-                let key = entries[0].1.key_value.clone();
-                let Ok(address) = self.replay_record_address(&live_schema, &key) else {
-                    return Ok(Some(entries));
-                };
-                if metadata
-                    .replay_winner(ReplayTarget::Record(&address))
-                    .await?
-                    .is_none_or(|w| &w <= floor)
-                {
+                let valid_entries: RecoveredEntries = entries
+                    .into_iter()
+                    .filter(|(_, m)| self.is_valid_recovered_candidate(&live_schema, m, None, None))
+                    .collect();
+                if valid_entries.is_empty() {
                     return Ok(None);
                 }
+                let key = valid_entries[0].1.key_value.clone();
+                let Ok(address) = self.replay_record_address(&live_schema, &key) else {
+                    return Ok(Some(valid_entries));
+                };
+                let Some(winner) = metadata
+                    .replay_winner(ReplayTarget::Record(&address))
+                    .await?
+                    .filter(|w| w > floor)
+                else {
+                    return Ok(None);
+                };
+                let digest = sha256_hex(&address);
                 let before = self.replay_preimage(&address).await?;
                 if let Some(live) = before.as_deref().filter(|record| record.is_live()) {
-                    if Self::is_live_record_compatible(target, live) {
+                    if Self::is_live_record_compatible(target, live)
+                        && !metadata
+                            .has_older_post_floor_subslot(&digest, floor, &winner)
+                            .await?
+                    {
                         return Ok(None);
                     }
                     self.prune_incompatible_record(&live_schema, &address, key, floor)
                         .await?;
                 } else if let Some(saved) = metadata.saved_replay_fields(&address).await? {
-                    if Metadata::record_fields_compatible(target, &saved.fields) {
+                    if Metadata::record_fields_compatible(target, &saved.fields)
+                        && !metadata
+                            .has_older_post_floor_subslot(&digest, floor, &winner)
+                            .await?
+                    {
                         return Ok(None);
                     }
                     let prior_delete = metadata
@@ -164,8 +191,8 @@ impl MutationManager {
                 } else {
                     return Ok(None);
                 }
-                for (rec_stamp, mutation) in entries {
-                    self.merge_validated_record(&live_schema, &address, mutation, &rec_stamp)
+                for (rec_stamp, mutation) in valid_entries {
+                    self.merge_recovered_record(&live_schema, &address, mutation, &rec_stamp)
                         .await?;
                 }
                 Ok::<_, SchemaError>(None)
@@ -193,13 +220,31 @@ impl MutationManager {
             let Some(entries) = recovered.get(digest).filter(|list| !list.is_empty()) else {
                 continue;
             };
-            let key = entries[0].1.key_value.clone();
+            let valid_entries: Vec<&(ReplayStamp, Mutation)> = entries
+                .iter()
+                .filter(|(_, m)| self.is_valid_recovered_candidate(&target, m, None, None))
+                .collect();
+            if valid_entries.is_empty() {
+                continue;
+            }
+            let key = valid_entries[0].1.key_value.clone();
             let Ok(address) = self.replay_record_address(&target, &key) else {
                 continue;
             };
             let before = self.replay_preimage(&address).await?;
             if let Some(live) = before.as_deref().filter(|record| record.is_live()) {
-                if !Self::is_live_record_compatible(&target, live) {
+                let subslot_dirty = match metadata
+                    .replay_winner(ReplayTarget::Record(&address))
+                    .await?
+                {
+                    Some(w) if &w > floor => {
+                        metadata
+                            .has_older_post_floor_subslot(digest, floor, &w)
+                            .await?
+                    }
+                    _ => false,
+                };
+                if !Self::is_live_record_compatible(&target, live) || subslot_dirty {
                     self.prune_incompatible_record(&target, &address, key, floor)
                         .await?;
                 }
@@ -212,11 +257,11 @@ impl MutationManager {
                     .reset_incompatible_record_replay(&address, prior_delete.as_ref())
                     .await?;
             }
-            for (rec_stamp, mutation) in entries {
+            for (rec_stamp, mutation) in valid_entries {
                 let Some(rec_addr) = self.replay_compatible_address(&target, mutation) else {
                     continue;
                 };
-                self.merge_validated_record(&target, &rec_addr, mutation.clone(), rec_stamp)
+                self.merge_recovered_record(&target, &rec_addr, mutation.clone(), rec_stamp)
                     .await?;
             }
         }

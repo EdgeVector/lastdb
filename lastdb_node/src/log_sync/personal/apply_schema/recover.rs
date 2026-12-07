@@ -1,21 +1,19 @@
-//! Recover overwritten compatible record predecessors when a late schema fence
-//! prunes inherited fields from an installed schema.
-//!
-//! Only runs when a read-only scan finds at least one post-floor live record or
-//! deferred `SavedReplayFields` row incompatible with the pruned target schema.
+//! Recover overwritten compatible record predecessors and lowered-window records
+//! across applied relay streams, the local spool, and the relay's verified snapshot.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use fold_db::fold_db_core::mutation_manager::ReplayStamp;
-use fold_db::schema::types::{Mutation, Schema};
+use fold_db::schema::types::{KeyValue, Mutation, Schema};
 use mutation_log::{EntryHeader, SealOpener, SignedEntry, StreamKind};
 
 use super::super::apply::{failed, stamp_of};
 use super::super::body::{self, Change, RecordChange, RecordFile};
 use super::super::{member_streams, Ctx};
-use super::recover_select::materialize_digest;
+use super::recover_select::{combine_with_snapshot, materialize_digest};
+use super::recover_snapshot::{collect_from_snapshot, SnapshotQuery};
 use super::recover_stream::{scan_stream_range, SnapshotCache};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 
@@ -32,7 +30,8 @@ pub(super) struct RecoveryScope<'a> {
     applying: (&'a str, u64),
     target: &'a Schema,
     floor: &'a ReplayStamp,
-    digests: &'a BTreeSet<String>,
+    ceiling: Option<&'a ReplayStamp>,
+    digests: Option<&'a BTreeSet<String>>,
 }
 
 pub(super) struct Candidate {
@@ -45,7 +44,7 @@ pub(super) struct Candidate {
 
 /// Reconcile stored records of `schema_name` against `floor` and optional pruned
 /// `target`, recovering any compatible post-floor predecessors from already-applied
-/// relay streams and the local spool before pruning incompatible overwrites.
+/// relay streams, the relay's verified snapshot, and the local spool.
 pub(super) async fn reconcile_with_recovery(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -58,29 +57,25 @@ pub(super) async fn reconcile_with_recovery(
     let fail = |error| failed("a schema of another device could not be reconciled", &error);
     let mut deferred_recovered = BTreeMap::new();
     if let Some(target_schema) = target {
-        let digests = manager
+        let targets = manager
             .find_incompatible_replay_digests(schema_name, floor, target_schema)
             .await
             .map_err(fail)?;
-        if !digests.is_empty() {
+        if !targets.is_empty() {
+            let digest_set: BTreeSet<String> = targets.keys().cloned().collect();
+            let known_keys: BTreeMap<String, KeyValue> = targets
+                .into_iter()
+                .filter_map(|(digest, key)| key.map(|k| (digest, k)))
+                .collect();
             let scope = RecoveryScope {
                 applying,
                 target: target_schema,
                 floor,
-                digests: &digests,
+                ceiling: None,
+                digests: Some(&digest_set),
             };
-            let mut candidates = BTreeMap::new();
-            collect_from_relay(ctx, client, &scope, &mut candidates).await?;
-            collect_from_spool(ctx, &scope, &mut candidates).await?;
-            let mut grouped: BTreeMap<String, Vec<(ReplayStamp, Candidate)>> = BTreeMap::new();
-            for (stamp, cand) in candidates {
-                grouped
-                    .entry(cand.digest.clone())
-                    .or_default()
-                    .push((stamp, cand));
-            }
-            for (digest, list) in grouped {
-                let entries = materialize_digest(ctx, client, list).await?;
+            let materialized = collect_materialized(ctx, client, &scope, &known_keys).await?;
+            for (digest, entries) in materialized {
                 if entries.is_empty() {
                     continue;
                 }
@@ -104,15 +99,75 @@ pub(super) async fn reconcile_with_recovery(
     })
 }
 
+/// Collect and materialize compatible records of `target` in `(new_drop, old_drop]`
+/// when an out-of-order compatible schema declaration lowers `drop-winner`.
+pub(super) async fn collect_window_recovery(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    applying: (&str, u64),
+    target: &Schema,
+    new_drop: &ReplayStamp,
+    old_drop: &ReplayStamp,
+) -> Result<RecoveredRecords, String> {
+    let scope = RecoveryScope {
+        applying,
+        target,
+        floor: new_drop,
+        ceiling: Some(old_drop),
+        digests: None,
+    };
+    collect_materialized(ctx, client, &scope, &BTreeMap::new()).await
+}
+
+async fn collect_materialized(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    scope: &RecoveryScope<'_>,
+    known_keys: &BTreeMap<String, KeyValue>,
+) -> Result<RecoveredRecords, String> {
+    let listed = member_streams::list(ctx, client).await?;
+    let mut candidates = BTreeMap::new();
+    collect_from_relay(ctx, client, scope, &listed.streams, &mut candidates).await?;
+    collect_from_spool(ctx, scope, &mut candidates).await?;
+    let snap_query = SnapshotQuery {
+        bounds: (scope.floor, scope.ceiling),
+        target: scope.target,
+        filter_digests: scope.digests,
+        known_keys,
+    };
+    let mut snap_entries = collect_from_snapshot(ctx, client, &listed.streams, &snap_query).await?;
+    let mut grouped: BTreeMap<String, Vec<(ReplayStamp, Candidate)>> = BTreeMap::new();
+    for (stamp, cand) in candidates {
+        grouped
+            .entry(cand.digest.clone())
+            .or_default()
+            .push((stamp, cand));
+    }
+    let mut all_digests: BTreeSet<String> = snap_entries.keys().cloned().collect();
+    all_digests.extend(grouped.keys().cloned());
+    let mut out = BTreeMap::new();
+    for digest in all_digests {
+        let stream_entries = match grouped.remove(&digest) {
+            Some(list) => materialize_digest(ctx, client, list).await?,
+            None => Vec::new(),
+        };
+        let from_snap = snap_entries.remove(&digest).unwrap_or_default();
+        let combined = combine_with_snapshot(from_snap, stream_entries);
+        if !combined.is_empty() {
+            out.insert(digest, combined);
+        }
+    }
+    Ok(out)
+}
+
 async fn collect_from_relay(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     scope: &RecoveryScope<'_>,
+    listed_streams: &[RelayStream],
     candidates: &mut BTreeMap<ReplayStamp, Candidate>,
 ) -> Result<(), String> {
-    let listed = member_streams::list(ctx, client).await?;
-    let streams: Vec<&RelayStream> = listed
-        .streams
+    let streams: Vec<&RelayStream> = listed_streams
         .iter()
         .filter(|s| {
             !(s.is(&ctx.publisher_hex, &ctx.birth_device_hex)
@@ -127,7 +182,7 @@ async fn collect_from_relay(
         .await
         .map_err(|error| format!("the stream heads could not be read: {error}"))?;
     let mut snapshots = SnapshotCache {
-        all_streams: &listed.streams,
+        all_streams: listed_streams,
         anchors: None,
     };
     for (stream, head) in streams.iter().zip(heads) {
@@ -190,7 +245,10 @@ pub(super) fn consider_entry(
         return;
     };
     let stamp = stamp_of(&header);
-    if body.stream != StreamKind::Direct || &stamp <= scope.floor {
+    if body.stream != StreamKind::Direct
+        || &stamp <= scope.floor
+        || scope.ceiling.is_some_and(|cap| &stamp > cap)
+    {
         return;
     }
     let Some(plain) = ctx.sealer.open(&header, &body.payload) else {
@@ -208,16 +266,24 @@ pub(super) fn consider_entry(
     } else if let Some(from) = &body.incorporated_from {
         record.mutation.writer = Some(from.node_key.to_hex());
     }
-    if let RecordFile::Put(marker) = &record.file {
-        if body.file.is_none() || marker.size_bytes > fold_db::storage::MAX_RECORD_FILE_BYTES {
-            return;
+    let file_marker = match &record.file {
+        RecordFile::Put(marker) => {
+            if body.file.is_none() || marker.size_bytes > fold_db::storage::MAX_RECORD_FILE_BYTES {
+                return;
+            }
+            Some(marker)
         }
-    }
+        RecordFile::Keep | RecordFile::Clear => None,
+    };
+    let inline_ref = record
+        .inline
+        .as_ref()
+        .or(record.mutation.inline_write.as_ref());
     let Some(digest) = ctx
         .store
         .mutation_manager()
-        .replay_record_digest(scope.target, &record.mutation)
-        .filter(|digest| scope.digests.contains(digest))
+        .replay_recovery_record_digest(scope.target, &record.mutation, file_marker, inline_ref)
+        .filter(|digest| scope.digests.is_none_or(|set| set.contains(digest)))
     else {
         return;
     };
