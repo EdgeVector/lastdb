@@ -5,7 +5,7 @@
 //! SDKs are checked against `contracts/snapshots/lastdb-app-api.openapi.json` by
 //! `scripts/lints/sdk_interface.py`, and carry one version number.
 //!
-//! Add the released crate from crates.io in `Cargo.toml`: `lastdb_app_client = "=0.29.0"` and commit
+//! Add the released crate from crates.io in `Cargo.toml`: `lastdb_app_client = "=0.29.1"` and commit
 //! the app's `Cargo.lock`.
 //!
 //! ```ignore
