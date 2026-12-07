@@ -348,7 +348,7 @@ pub(super) fn check_home_format(dir: &Path, home: &Path) -> Result<(), StageErro
         let target = procs::version_word(&dir.join("lastdbd")).map_err(StageError::Refused)?;
         if received || interim_home || build_matches(&target, "0.23.62") {
             return Err(refused(
-                "incompatible 0.23.62 home layout. Keep the working installation. Choose 0.23.63 or later for a unified home. For a 0.23.62 home, copy into a separate fresh home and verify the records and files before switching. See https://lastdb.io/docs/upgrade",
+                "incompatible 0.23.62 home layout. Keep the working installation. Choose 0.23.63 or later for a unified home. For a 0.23.62 home, copy into a separate fresh home and verify the records and files before switching. See https://lastdb.com/docs/upgrade",
             ));
         }
     }
