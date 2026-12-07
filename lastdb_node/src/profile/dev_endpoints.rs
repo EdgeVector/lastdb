@@ -20,6 +20,7 @@ pub(super) struct DevEndpoints {
     pub(super) registry_api: &'static str,
     pub(super) registry_list_key: &'static str,
     pub(super) node_index: &'static str,
+    pub(super) mailbox_origin: &'static str,
     pub(super) node_release_keys: &'static [&'static str],
 }
 
@@ -31,6 +32,7 @@ struct RawDevEndpoints {
     registry_api: Option<String>,
     registry_list_key: Option<String>,
     node_index: Option<String>,
+    mailbox_origin: Option<String>,
     node_release_keys: Vec<String>,
 }
 
@@ -115,6 +117,7 @@ fn matches_prod_url(candidate: &str) -> bool {
         gen::PROD_REGISTRY_INDEX,
         gen::PROD_REGISTRY_API,
         gen::PROD_NODE_INDEX,
+        gen::PROD_MAILBOX_ORIGIN,
     ] {
         let prod_norm = prod.trim().trim_end_matches('/');
         if prod_norm.is_empty() {
@@ -180,6 +183,7 @@ fn validate_parsed_dev_endpoints(parsed: &RawDevEndpoints) -> bool {
         ("registry_index", parsed.registry_index.as_deref()),
         ("registry_api", parsed.registry_api.as_deref()),
         ("node_index", parsed.node_index.as_deref()),
+        ("mailbox_origin", parsed.mailbox_origin.as_deref()),
     ] {
         if validate_dev_url(field, url).is_err() {
             return false;
@@ -253,6 +257,7 @@ fn parse_dev_endpoints(raw: &str) -> Option<DevEndpoints> {
         registry_api: leak_non_empty(parsed.registry_api.as_deref()),
         registry_list_key: leak_non_empty(parsed.registry_list_key.as_deref()),
         node_index: leak_non_empty(parsed.node_index.as_deref()),
+        mailbox_origin: leak_non_empty(parsed.mailbox_origin.as_deref()),
         node_release_keys: leak_release_keys(&parsed.node_release_keys),
     })
 }

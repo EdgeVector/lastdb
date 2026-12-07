@@ -73,9 +73,9 @@ pub const INVITE_REQUEST_DOMAIN: &[u8] = b"lastdb-invite-req-v1";
 pub const INVITE_RESPONSE_DOMAIN: &[u8] = b"lastdb-invite-resp-v1";
 /// Single `0x00` separator byte between an address domain and the following input.
 pub const ADDRESS_SEPARATOR: u8 = 0;
-/// R2 key prefix for one mailbox object.
+/// Object key prefix for one mailbox object.
 pub const MAILBOX_KEY_PREFIX: &str = "m/";
-/// R2 key prefix for one deliver object.
+/// Object key prefix for one deliver object.
 pub const DELIVER_KEY_PREFIX: &str = "d/";
 /// Largest sealed mailbox object, in bytes.
 pub const MAX_MAILBOX_OBJECT_BYTES: usize = 64 * 1024;

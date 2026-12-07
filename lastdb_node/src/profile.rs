@@ -356,6 +356,14 @@ pub mod endpoints {
             Environment::Prod => gen::PROD_EXEMEM_API,
         }
     }
+
+    #[must_use]
+    pub fn mailbox_origin_for(env: Environment) -> &'static str {
+        match env {
+            Environment::Dev => super::dev_endpoints::get().map_or("", |d| d.mailbox_origin),
+            Environment::Prod => gen::PROD_MAILBOX_ORIGIN,
+        }
+    }
 }
 
 pub mod paths {

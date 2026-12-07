@@ -1,5 +1,5 @@
-//! Presigned blob transfers between a client and the relay's object store (Backblaze B2 on
-//! Exemem). The node's log sync and the relay probe both use this one definition, for uploads
+//! Presigned blob transfers between a client and the relay's object store (such as LastDB
+//! Cloud). The node's log sync and the relay probe both use this one definition, for uploads
 //! ([`put_presigned`]) and for downloads ([`get_presigned_file`], [`get_presigned_bytes`]), so the
 //! proof measures the transfers that users run.
 //!
