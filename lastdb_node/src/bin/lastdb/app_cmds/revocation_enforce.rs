@@ -5,9 +5,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use app_identity_crypto::DependencyRequirements as _;
-use serde_json::json;
 
-use super::lifecycle::{unlisted, upgrade_group, UpgradeTarget};
+use super::lifecycle::{unlisted, upgrade_group, UpgradeOutcome, UpgradeTarget};
 use super::{dependency_install, CatalogSource};
 use crate::app_registry_index::{self as registry, managed as host};
 
@@ -24,7 +23,7 @@ pub(super) fn handle_revoked_group_error(
     group: &[UpgradeTarget],
     trust: &TrustLinks,
     error: String,
-) -> Result<(Vec<serde_json::Value>, bool), String> {
+) -> Result<(Vec<UpgradeOutcome>, bool), String> {
     let (revocations, rotations) = (&trust.0, &trust.1);
     let any_revoked = group.iter().any(|target| {
         !target.cur.inactive
@@ -52,42 +51,17 @@ pub(super) fn handle_revoked_group_error(
             })
             .flatten()
         else {
-            clean_targets.push(UpgradeTarget {
-                app: target.app.clone(),
-                cur: target.cur.clone(),
-                channel: target.channel.clone(),
-                index: target.index.clone(),
-                stamp: target.stamp.clone(),
-            });
+            clean_targets.push(clone_target(target));
             continue;
         };
         std::fs::write(&target.stamp, &now).map_err(|e| e.to_string())?;
-        if let Ok(restored) = host::rollback_if_safe(&target.app, home, revocations, rotations) {
-            eprintln!(
-                "warning: rolled back app '{}' from revoked {} ({}) to safe previous release {} ({}) due to signed revocation for {} '{}'",
-                target.app,
-                target.cur.version,
-                target.cur.sha,
-                restored.version,
-                restored.sha,
-                rev.statement.target.target_type.as_str(),
-                rev.statement.target.value,
-            );
-            rows.push(json!({
-                "app": target.app,
-                "state": "rolled_back",
-                "revocation": rev,
-                "receipt": restored,
-            }));
-        } else {
-            let deactivated = host::deactivate_revoked(&target.app, home, rev)?;
-            rows.push(json!({
-                "app": target.app,
-                "state": "deactivated",
-                "revocation": rev,
-                "receipt": deactivated,
-            }));
-        }
+        rows.push(enforce_revoked_target(
+            home,
+            target,
+            rev,
+            revocations,
+            rotations,
+        )?);
     }
     let mut failed = false;
     if !clean_targets.is_empty() {
@@ -97,20 +71,70 @@ pub(super) fn handle_revoked_group_error(
                 failed |= clean_failed;
             }
             Err(clean_err) if polling && clean_targets.len() == 1 && unlisted(&clean_err) => {
-                rows.push(
-                    json!({"app": clean_targets[0].app, "state": "unlisted", "error": clean_err}),
-                );
+                rows.push(UpgradeOutcome::ErrorState {
+                    app: clean_targets[0].app.clone(),
+                    state: "unlisted",
+                    error: clean_err,
+                });
             }
             Err(clean_err) => {
                 failed = true;
                 for target in &clean_targets {
-                    rows.push(json!({"app": target.app, "state": "red", "error": clean_err}));
+                    rows.push(UpgradeOutcome::ErrorState {
+                        app: target.app.clone(),
+                        state: "red",
+                        error: clean_err.clone(),
+                    });
                 }
             }
         }
     }
     enforce_unsatisfied_dependents(home, revocations, rotations, &mut rows)?;
     Ok((rows, failed))
+}
+
+fn clone_target(target: &UpgradeTarget) -> UpgradeTarget {
+    UpgradeTarget {
+        app: target.app.clone(),
+        cur: target.cur.clone(),
+        channel: target.channel.clone(),
+        index: target.index.clone(),
+        stamp: target.stamp.clone(),
+    }
+}
+
+fn enforce_revoked_target(
+    home: &Path,
+    target: &UpgradeTarget,
+    rev: &registry::SignedAppRevocation,
+    revocations: &[registry::SignedAppRevocation],
+    rotations: &[registry::SignedAppKeyRotation],
+) -> Result<UpgradeOutcome, String> {
+    if let Ok(restored) = host::rollback_if_safe(&target.app, home, revocations, rotations) {
+        eprintln!(
+            "warning: rolled back app '{}' from revoked {} ({}) to safe previous release {} ({}) due to signed revocation for {} '{}'",
+            target.app,
+            target.cur.version,
+            target.cur.sha,
+            restored.version,
+            restored.sha,
+            rev.statement.target.target_type.as_str(),
+            rev.statement.target.value,
+        );
+        return Ok(UpgradeOutcome::RolledBack {
+            app: target.app.clone(),
+            receipt: restored,
+            revocation: Some(rev.clone()),
+            unsatisfied_dependency: None,
+        });
+    }
+    let deactivated = host::deactivate_revoked(&target.app, home, rev)?;
+    Ok(UpgradeOutcome::Deactivated {
+        app: target.app.clone(),
+        receipt: deactivated,
+        revocation: Some(rev.clone()),
+        unsatisfied_dependency: None,
+    })
 }
 
 fn first_broken_dependency(
@@ -136,7 +160,7 @@ fn enforce_unsatisfied_dependents(
     home: &Path,
     revocations: &[registry::SignedAppRevocation],
     rotations: &[registry::SignedAppKeyRotation],
-    rows: &mut Vec<serde_json::Value>,
+    rows: &mut Vec<UpgradeOutcome>,
 ) -> Result<(), String> {
     loop {
         let installed = registry::dependency_state::installed_quiet()?;
@@ -156,22 +180,22 @@ fn enforce_unsatisfied_dependents(
         if let Ok(restored) = host::rollback_if_safe(&app, home, revocations, rotations) {
             let refreshed = registry::dependency_state::installed_quiet()?;
             if first_broken_dependency(&restored, &refreshed)?.is_none() {
-                rows.push(json!({
-                    "app": app,
-                    "state": "rolled_back",
-                    "unsatisfied_dependency": broken_dep,
-                    "receipt": restored,
-                }));
+                rows.push(UpgradeOutcome::RolledBack {
+                    app,
+                    receipt: restored,
+                    revocation: None,
+                    unsatisfied_dependency: Some(broken_dep),
+                });
                 continue;
             }
         }
         let deactivated = host::deactivate_dependent(&app, home, &broken_dep)?;
-        rows.push(json!({
-            "app": app,
-            "state": "deactivated",
-            "unsatisfied_dependency": broken_dep,
-            "receipt": deactivated,
-        }));
+        rows.push(UpgradeOutcome::Deactivated {
+            app,
+            receipt: deactivated,
+            revocation: None,
+            unsatisfied_dependency: Some(broken_dep),
+        });
     }
     Ok(())
 }

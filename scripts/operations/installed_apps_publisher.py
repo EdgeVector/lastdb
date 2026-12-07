@@ -71,6 +71,47 @@ def _upgrade(home, app, channel, name, flags, timeout):
     return code, error or home.tail(f"{app}-publisher-{name}")
 
 
+def _check_upgrade_output(home, app, channel, timeout):
+    """Verify human vs --json upgrade output and poll log truncation."""
+    base = ["upgrade", app, "--env", "prod", "--channel", channel, "--accept-install"]
+    code, out = home.lastdb(f"{app}-upgrade-human", base, timeout=timeout)
+    err = home.tail(f"{app}-upgrade-human")
+    if code != 0 or "is already current" not in out or '"receipt"' in out or '"receipts"' in out or err:
+        return [f"human app upgrade output check failed for {app}: exit={code}, out={out[:200]}, err={err[:200]}"]
+    code, out = home.lastdb(f"{app}-upgrade-json", [*base, "--json"], timeout=timeout)
+    err = home.tail(f"{app}-upgrade-json")
+    try:
+        rows = json.loads(out)
+    except ValueError:
+        return [f"json app upgrade emitted invalid JSON for {app}: {out[:200]}"]
+    if (
+        code != 0
+        or len(rows) != 1
+        or rows[0].get("app") != app
+        or rows[0].get("state") != "current"
+        or "receipt" not in rows[0]
+        or "receipts" in rows[0]
+        or err
+    ):
+        return [f"json app upgrade output check failed for {app}: exit={code}, row={rows}, err={err[:200]}"]
+    poll_dir = home.os_home / ".local/state/lastdb-app-registry"
+    poll_dir.mkdir(parents=True, exist_ok=True)
+    poll_err = poll_dir / "upgrade.err"
+    poll_err.write_bytes(b"x" * (1024 * 1024 + 4096))
+    poll = subprocess.run(
+        [str(home.cli), "--data-dir", str(home.node.home), "app", *base],
+        env={**home.environment, "LASTDB_APP_REGISTRY_POLL": "1"},
+        stdin=subprocess.DEVNULL,
+        text=True,
+        capture_output=True,
+        timeout=timeout,
+        check=False,
+    )
+    if poll.returncode != 0 or poll.stdout.strip() or poll_err.stat().st_size != 0:
+        return [f"poll log hygiene failed for {app}: exit={poll.returncode}, size={poll_err.stat().st_size}, out={poll.stdout[:200]}"]
+    return []
+
+
 def check(home, rows, channel, inactive, timeout):
     """The four steps on the fastest public-source app. Returns the problems."""
     ready = [(row["install_seconds"], app) for app, row in rows.items()
@@ -108,5 +149,6 @@ def check(home, rows, channel, inactive, timeout):
     print(f"{app}: publisher key change: refused with no flag, refused with another key, accepted with the "
           f"listing key, next upgrade needs no flag: {'ok' if done else 'FAILED'}", flush=True)
     if done:
+        problems += _check_upgrade_output(home, app, channel, timeout)
         problems += delegation.check(home, app, channel, timeout)
     return problems

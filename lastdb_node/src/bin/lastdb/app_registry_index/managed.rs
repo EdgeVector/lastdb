@@ -231,7 +231,7 @@ pub(super) fn stage_version(
     managed_manifest::validate_sources(&source, &plan)?;
     // A restricted app is probed after activation places its schemas.
     if entry.access.is_none() && !opts.inactive {
-        steps(
+        steps_quiet(
             &source,
             home,
             &entry.app_id,

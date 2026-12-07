@@ -97,8 +97,9 @@ pub fn install_poll(_data_home: &std::path::Path) -> Result<(), String> {
 }
 
 /// The updater LaunchAgent's stdout and stderr files (`install_poll.rs`) are cleared
-/// at the start of a pass once either is larger than this. Nothing else rotates them.
-const POLL_LOG_MAX_BYTES: u64 = 10 * 1024 * 1024;
+/// at the start of a pass once either is larger than this (`1 MiB`, matching
+/// `STEP_LOG_MAX_BYTES`). Nothing else rotates them.
+const POLL_LOG_MAX_BYTES: u64 = 1024 * 1024;
 
 /// Clear an oversized updater log. launchd opens both files for appending, so the
 /// pass's own writes continue at the new end. Best effort: a failure here must not
