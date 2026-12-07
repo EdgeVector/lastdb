@@ -33,6 +33,9 @@ async fn run(req: &UdsRequest, host: &Host) -> Result<Value, HostError> {
             ));
         }
     }
+    if !crate::mailbox::enabled_for_home(&host.home) {
+        return Err(HostError::new(403, "mailbox is disabled for this home"));
+    }
     let app_id = app.as_ref().map_or("owner", |a| a.app.as_str());
     let body: Map<String, Value> =
         serde_json::from_slice(&req.body).map_err(|_| bad("invalid mailbox request"))?;

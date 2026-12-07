@@ -2560,7 +2560,7 @@
         "operationId": "databases",
         "parameters": [
           {
-            "description": "Optional retry key (1 to 128 visible ASCII bytes): create derives a deterministic database id and birth; grant durably binds exact parameters and returns the original acknowledgement on retry.",
+            "description": "Optional client label reported by GET /api/ops.",
             "in": "header",
             "name": "X-LastDB-Client",
             "required": false,
@@ -2569,7 +2569,7 @@
             }
           },
           {
-            "description": "Optional retry key (1 to 128 visible ASCII bytes) forwarded on action=create to derive a deterministic database id and birth.",
+            "description": "Optional retry key (1 to 128 visible ASCII bytes): create derives a deterministic database id and birth; grant durably binds exact parameters and returns the original acknowledgement on retry.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,

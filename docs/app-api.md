@@ -1090,6 +1090,8 @@ directly.
 An app declaring `mailbox` can call `POST /v1/x/mailbox`. This permission is
 independent of record and database administration grants. The API transports
 opaque application messages; invitation policy belongs to People.
+Mailbox is on by default; an explicit home or process opt-out also refuses
+this API. An app permission never overrides that setting.
 
 - `identity` returns public node/encryption keys, device id and environment.
 - `sign` takes `purpose` and JSON `payload`, returning a base64 `statement`.

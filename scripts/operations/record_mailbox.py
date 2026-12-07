@@ -49,4 +49,12 @@ def exercise(node):
     require(opened["plaintext"] == plain, "mailbox did not open its own app envelope")
     require(call(apps[1], {"action": "open", "object": sealed["object"]})[0] == 403,
             "another app decrypted this app's mailbox")
+    marker = node.home / "mailbox-disabled"
+    marker.write_bytes(b"")
+    try:
+        require(call(apps[0], {"action": "identity"})[0] == 403,
+                "mailbox ignored this home's explicit off setting")
+    finally:
+        marker.unlink()
+    granted({"action": "identity"})
     print("Mailbox: app permission, scoped signatures, opaque seal/open and cross-app isolation passed", flush=True)
