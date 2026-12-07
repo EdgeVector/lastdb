@@ -6,14 +6,15 @@ This proof exercises the lastdb CLI path that copies manifest `dependencies`
 into the signed publish body, then reads the registry's KMS-signed
 `v1/rank/next/api/1.json` and verifies it with the pinned list key.
 
-The standing DEV node identity seed is read from standard input (LastSecrets
-`lastdb-dev-app-registry-node-identity-seed-20261201`). No key file and no
-`EXEMEM_DEV_API_KEY`. The script builds a fresh home, starts `lastdbd`,
-publishes two temporary apps from clean git checkouts (base + dependent),
-checks both listings, verifies the rank document shows the dependency link,
-withdraws both apps, revokes the developer key, and removes the home.
+The standing DEV node identity seed is read from standard input and passed to
+`lastdb admin backup recover-credentials-home --identity-seed-stdin` (no key
+file and no `EXEMEM_DEV_API_KEY`). The script builds a fresh home, starts
+`lastdbd`, publishes two temporary apps from clean git checkouts (base +
+dependent), checks both listings, verifies the rank document shows the
+dependency link, withdraws both apps, revokes the developer key, and removes
+the home.
 
-    env -u OBS_SENTRY_DSN lastsecrets get lastdb-dev-app-registry-node-identity-seed-20261201 | \\
+    printf '%s\n' "$DEV_NODE_IDENTITY_SEED" | \\
       python3 scripts/operations/app_dependencies_rank_proof.py \\
         --bin-dir target/debug --output \"$RUNNER_TEMP/app-rank-proof\"
 """
