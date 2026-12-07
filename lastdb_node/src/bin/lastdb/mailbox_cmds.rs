@@ -32,7 +32,8 @@ pub(crate) enum MailboxCommand {
 
 #[derive(Subcommand)]
 pub(crate) enum InviteCommand {
-    /// Print one redeem command. The token is its argument.
+    /// Print one command that installs the signed release, verifies it, and redeems.
+    /// The token is the last argument.
     Create {
         /// Database id, 64 lowercase hex characters.
         #[arg(long)]
@@ -126,7 +127,7 @@ fn create(
     let creds = mailbox_invite::owner_credentials_checked(home)?;
     let issued_at_ms = now_ms()?;
     let key = SigningKey::from_bytes(&seed);
-    let issued = invite::issue(
+    let mut issued = invite::issue(
         &key,
         &IssueInvite {
             env: creds.env,
@@ -137,6 +138,9 @@ fn create(
         },
     )
     .map_err(|error| error.to_string())?;
+    // Replace the direct redeem line with the signed-channel install command.
+    // Fetch the list before the voucher is registered.
+    issued.command = crate::mailbox_invite_cmd::install_command(home, creds.env, &issued.token)?;
     register_voucher(&creds, &issued, issued_at_ms)?;
     invite::save_owner(home, &issued).map_err(|error| error.to_string())?;
     println!("{}", issued.command);
@@ -189,6 +193,7 @@ fn redeem(home: &Path, socket: &Path, token_word: &str, name: Option<&str>) -> R
     let key = SigningKey::from_bytes(&seed);
     let joiner_name = name.map_or_else(|| Cow::Owned(invite::default_joiner_name()), Cow::Borrowed);
     // The release list fetch builds its own runtime. It must run before redeem's.
+    // A failed check returns here, before the sealed request is stored or the voucher is spent.
     crate::upgrade::require_verified_release(home, env)?;
     if let Some(opened) = load_saved_join(home, &key, &token)? {
         attach_joined(home, socket, &seed, env, &opened)?;

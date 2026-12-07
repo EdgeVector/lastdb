@@ -11,6 +11,7 @@ mod commands;
 mod config;
 mod daemon;
 mod fetch;
+mod invite_release;
 mod list;
 mod procs;
 mod select;
@@ -28,6 +29,7 @@ mod switch_rollback;
 
 pub(crate) use args::{ServiceCommand, UpgradeArgs};
 pub(crate) use commands::run_upgrade;
+pub(crate) use invite_release::{signed_stable_releases, SignedInstall};
 
 /// Fetch the signed release list and require this executing binary and `current/release.json`
 /// to match an active entry on it. A failure leaves an invite voucher unspent.

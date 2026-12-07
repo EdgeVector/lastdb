@@ -22,6 +22,8 @@ mod dev;
 mod identity_cmds;
 #[path = "lastdb/mailbox_cmds.rs"]
 mod mailbox_cmds;
+#[path = "lastdb/mailbox_invite_cmd.rs"]
+mod mailbox_invite_cmd;
 #[path = "lastdb/mutate_cmds.rs"]
 mod mutate_cmds;
 #[path = "lastdb/ops_cmds.rs"]
