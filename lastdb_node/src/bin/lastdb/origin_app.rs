@@ -10,31 +10,8 @@ use disk_format::layout::ORIGIN_APP_FILE;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Reserved first-party apps excluded from claiming third-party Origin App slots.
-const RESERVED_FIRST_PARTY_APPS: &[&str] = &[
-    "brain",
-    "dogfood-graph",
-    "kanban",
-    "lastdb-browser",
-    "lastsecrets",
-    "org",
-    "routines",
-    "search",
-    "situations",
-];
-
 fn origin_path(home: &Path) -> PathBuf {
     home.join(ORIGIN_APP_FILE)
-}
-
-#[must_use]
-pub(crate) fn is_reserved_first_party(app_id: &str) -> bool {
-    RESERVED_FIRST_PARTY_APPS.contains(&app_id)
-}
-
-#[must_use]
-pub(crate) fn is_eligible_app_id(app_id: &str) -> bool {
-    crate::app_registry_index::valid_app_id(app_id) && !is_reserved_first_party(app_id)
 }
 
 /// True only when an installed receipt came from a public registry listing (not a private list
@@ -52,6 +29,23 @@ pub(crate) fn is_public_registry_receipt(receipt: &ManagedReceipt) -> bool {
     audience_public && index_public
 }
 
+/// True when an installed receipt's signed repository source belongs to the first-party
+/// `EdgeVector` GitHub organization.
+#[must_use]
+pub(crate) fn is_first_party_registry_receipt(receipt: &ManagedReceipt) -> bool {
+    app_identity_crypto::github_repo(&receipt.listing.source)
+        .is_some_and(|(owner, _)| owner.eq_ignore_ascii_case("edgevector"))
+}
+
+/// True when an installed receipt came from a public registry listing whose signed source is a
+/// valid third-party (non-`EdgeVector`) GitHub repository.
+#[must_use]
+pub(crate) fn is_eligible_origin_receipt(receipt: &ManagedReceipt) -> bool {
+    is_public_registry_receipt(receipt)
+        && app_identity_crypto::github_repo(&receipt.listing.source)
+            .is_some_and(|(owner, _)| !owner.eq_ignore_ascii_case("edgevector"))
+}
+
 /// Record the first eligible publicly listed top-level app installed on `home` if
 /// `<home>/origin-app.json` does not already exist. Best-effort: never fails an app install.
 pub(crate) fn record_first_installed(
@@ -67,11 +61,11 @@ pub(crate) fn record_first_installed(
         .iter()
         .map(|raw| raw.trim().to_ascii_lowercase())
         .find(|id| {
-            is_eligible_app_id(id)
+            crate::app_registry_index::valid_app_id(id)
                 && receipts
                     .iter()
                     .find(|r| r.app_id == *id)
-                    .is_some_and(is_public_registry_receipt)
+                    .is_some_and(is_eligible_origin_receipt)
         })
     else {
         return;
@@ -89,19 +83,19 @@ pub(crate) fn record_first_installed(
     let _ = crate::write_new_private_file(&path, &bytes, "origin app attribution");
 }
 
-/// Read the write-once recorded Origin App for `home`, if present, eligible, and still backed by a
-/// publicly listed installed app receipt (when installed).
+/// Read the write-once recorded Origin App for `home`, if present, valid, and still backed by an
+/// eligible publicly listed third-party app receipt (when installed).
 #[must_use]
 pub(crate) fn load_recorded(home: &Path) -> Option<String> {
     let bytes = std::fs::read(origin_path(home)).ok()?;
     let parsed: OriginAppFile = serde_json::from_slice(&bytes).ok()?;
     let id = parsed.app_id.trim().to_ascii_lowercase();
-    if !is_eligible_app_id(&id) {
+    if !crate::app_registry_index::valid_app_id(&id) {
         return None;
     }
     if let Ok(root) = crate::app_registry_index::managed::app_root(&id) {
         if let Ok(receipt) = crate::app_registry_index::managed::receipt(&root.join("current")) {
-            if !is_public_registry_receipt(&receipt) {
+            if !is_eligible_origin_receipt(&receipt) {
                 return None;
             }
         }
