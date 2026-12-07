@@ -2,7 +2,7 @@
 autotests = false
 name = "lastdb_app_client"
 # The same number as `lastdb_app_sdk/package.json`; scripts/lints/sdk_interface.py keeps them equal.
-version = "0.29.0"
+version = "0.29.1"
 edition.workspace = true
 publish = ["crates-io"]
 repository = "https://github.com/EdgeVector/lastdb"

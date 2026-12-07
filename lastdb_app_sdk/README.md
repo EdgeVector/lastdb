@@ -321,6 +321,8 @@ addresses the default database.
   `newer_identity_algo_*` aggregates to read-granted schemas; every other action
   requires the `databases` extension.
 
+Version 0.29.1 types the optional explicit environment for voucher registration;
+paid operations require it to match the saved connected account when provided.
 Version 0.29.0 follows node API 55 (`MIN_SUPPORTED_API_VERSION` 52): adds the permission-gated
 `mailbox()` API, durable grant retry keys, and exact-entry grant publication status.
 It keeps the same supported node floor; apps check the advertised `mailbox` extension

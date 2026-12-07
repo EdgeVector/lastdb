@@ -5,6 +5,7 @@ Runs only inside the existing isolated CI product operation. No cloud requests.
 
 import base64
 import json
+import time
 from pathlib import Path
 
 from harness import send_unix_request
@@ -49,6 +50,13 @@ def exercise(node):
     require(opened["plaintext"] == plain, "mailbox did not open its own app envelope")
     require(call(apps[1], {"action": "open", "object": sealed["object"]})[0] == 403,
             "another app decrypted this app's mailbox")
+    require(call(apps[0], {"action": "upload", "object": sealed["object"],
+            "environment": "unknown"})[0] == 400,
+            "paid upload ignored an explicit invalid environment")
+    require(call(apps[0], {"action": "register_voucher", "voucher_hash": "12" * 32,
+            "address": "12" * 32, "ends_at_ms": int(time.time() * 1000) + 60_000,
+            "environment": "unknown"})[0] == 400,
+            "voucher registration ignored an explicit invalid environment")
     marker = node.home / "mailbox-disabled"
     marker.write_bytes(b"")
     try:
@@ -62,7 +70,7 @@ def exercise(node):
         require(not directory.exists(), "native startup created retired invitation state")
         directory.mkdir(mode=0o700)
         (directory / "retained").write_bytes(b"retained legacy state")
-    print("Mailbox: app permission, scoped signatures, opaque seal/open and cross-app isolation passed", flush=True)
+    print("Mailbox: app permission, scoped signatures, cross-app isolation and explicit paid target refusals passed", flush=True)
 
 
 def check_legacy_retained(node):

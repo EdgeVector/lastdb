@@ -1170,6 +1170,8 @@ this API. An app permission never overrides that setting.
 - `upload` takes base64 `object` and optional `voucher`; `fetch` takes `kind`
   (`mailbox` or `deliver`) and `address`. Voucher uploads and fetch may specify
   `environment` (`prod` or configured `dev`); arbitrary endpoint URLs are refused.
+  An explicit environment on a paid operation must match the connected account;
+  it cannot redirect that account's upload or voucher registration.
   Fetch returns base64 `object` or null. Upload returns `key`, `sha256`, `size`.
   Retrying the exact sealed object succeeds when the immutable address already
   holds those bytes. A different object conflicts; temporarily unavailable
