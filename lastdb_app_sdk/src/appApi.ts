@@ -1,5 +1,5 @@
 /**
- * App API: `POST /v1/read`, `POST /v1/write`, `POST /v1/x/changes`, and `POST /v1/x/databases`.
+ * App API: `POST /v1/read`, `POST /v1/write`, `POST /v1/x/app_bind`, `POST /v1/x/changes`, `POST /v1/x/databases`, and `POST /v1/x/mailbox`.
  * A refused reply throws {@link AppApiError}. A failed read in a list is a result.
  * Request and reply types live in `appApi.generated.ts`.
  */

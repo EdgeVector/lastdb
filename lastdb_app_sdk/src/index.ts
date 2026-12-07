@@ -2,7 +2,7 @@
  * @lastdb/app-sdk — the runtime SDK for LastDB apps.
  *
  * Wraps a node's Unix-socket data plane. App API calls are `read`, `write`,
- * `changes`, and `databases` (`/v1`). The owner socket also serves version,
+ * `app_bind`, `changes`, `databases`, and `mailbox` (`/v1`). The owner socket also serves version,
  * identity, the schema list, named databases, and the status of a write that waits.
  */
 

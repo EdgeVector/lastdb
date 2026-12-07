@@ -3,7 +3,7 @@
 The runtime SDK for LastDB apps. A dependency-free TypeScript client over a
 node's Unix socket.
 
-App API calls are `read`, `write`, `changes`, and `databases`. Those shapes
+App API calls are `read`, `write`, `app_bind`, `changes`, `databases`, and `mailbox`. Those shapes
 are defined in `contracts/lastdb_api` (`contracts/snapshots/lastdb-app-api.openapi.json`).
 The TypeScript types are generated from that contract.
 
