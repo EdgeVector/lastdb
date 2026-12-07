@@ -37,10 +37,13 @@ if sys.platform == "darwin":
         pass
     finally:
         s.close()
+if sys.platform != "darwin":
+    (Path(home) / "folddb.sock").unlink(missing_ok=True)
 subprocess.run(
-    [cli, "--data-dir", home, "--db", db_name, "app", "run", "targetrun", "targetrun", home],
+    [cli, "--data-dir", home, "--db", db_name, "app", "run", "targetrun", "targetrun", home, ldir],
     check=True,
 )
+print(ldir)
 """
 
 TARGET_SCRIPT = """#!/usr/bin/env python3
@@ -64,20 +67,21 @@ def post(sock_path, route, payload):
     resp = conn.getresponse()
     return resp.status, json.loads(resp.read())
 
-home = Path(sys.argv[1])
+home, expected_ldir = sys.argv[1:3]
 assert "LASTDB_LAUNCHER_SOCKET_PATH" not in os.environ, "target inherited LASTDB_LAUNCHER_SOCKET_PATH"
 assert "LASTDB_LAUNCHER_DIR" not in os.environ, "target inherited LASTDB_LAUNCHER_DIR"
 assert os.environ.get("LASTDB_APP") == "targetrun"
 sock_path = os.environ["LASTDB_SOCKET_PATH"]
+assert Path(sock_path).parent == Path("/tmp") / expected_ldir, f"bad target socket: {sock_path!r}"
 if sys.platform == "darwin":
     try:
-        (home / "identity.key").read_bytes()
+        (Path(home) / "identity.key").read_bytes()
         raise SystemExit("target sandbox allowed reading identity.key")
     except PermissionError:
         pass
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        s.connect(str(home / "folddb.sock"))
+        s.connect(str(Path(home) / "folddb.sock"))
         raise SystemExit("target sandbox allowed connecting to folddb.sock")
     except PermissionError:
         pass
@@ -211,12 +215,19 @@ def _exercise_app_bind_extension(node, normal, bound, base, work_id, cli):
             "access": {"read": ["RecordById"], "write": ["RecordById"], "extensions": []},
         })
         env = {**os.environ, "LASTDB_APPS_ROOT": str(apps_root), "LASTDB_HOME": str(node.home)}
-        res = subprocess.run(
-            [str(cli), "--data-dir", str(node.home), "app", "run", WRAPPER_RUN, WRAPPER_RUN,
-             str(node.home), str(cli), "work"],
-            env=env, capture_output=True, text=True, timeout=60, check=False,
-        )
+        owner_link = node.home / "folddb.sock"
+        owner_link.unlink(missing_ok=True)
+        owner_link.symlink_to(node.socket)
+        try:
+            res = subprocess.run(
+                [str(cli), "--data-dir", str(node.home), "app", "run", WRAPPER_RUN, WRAPPER_RUN,
+                 str(node.home), str(cli), "work"],
+                env=env, capture_output=True, text=True, timeout=60, check=False,
+            )
+        finally:
+            owner_link.unlink(missing_ok=True)
         require(res.returncode == 0, f"app run wrapper failed: {res.stdout}\n{res.stderr}")
+        tracked_dirs.append(Path("/tmp") / res.stdout.strip().splitlines()[-1])
         st, rd = call(launched_sock, "/v1/read",
                       {"reads": [{"schema": "RecordById", "key": {"hash": "app-bind-e2e"}}]})
         require(st == 200 and rd["results"][0]["records"][0]["record"]["value"] == "from-launched-target",
