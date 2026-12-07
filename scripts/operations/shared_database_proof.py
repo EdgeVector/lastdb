@@ -30,7 +30,7 @@ proof follows the People "direct" recipe:
    of the run, and the relay then holds exactly the newest snapshot of each, the entries after it and
    the files they name (`shared_proof_relay.py`).
 
---relay-url may be a deployed relay (CI: the Exemem DEV relay). Every node makes a fresh identity, so a
+--relay-url may be a deployed relay (CI: the LastDB Cloud DEV relay). Every node makes a fresh identity, so a
 run writes to databases of its own. Without --relay-data the relay's disk is not read: step 7 reads the
 relay through its routes alone, and a failure lists no relay entries.
 

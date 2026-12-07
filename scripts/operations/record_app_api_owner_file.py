@@ -3,7 +3,7 @@
 A received database that already holds records cannot be stood up here.
 Records enter a receiver store only when log sync replays a published log,
 and that sync is what writes the durability marker. This operation points
-ExeMem at a closed port. Registering a share on this node would also add a
+LastDB Cloud at a closed port. Registering a share on this node would also add a
 database row, and the named-database check requires exactly six rows. There
 is no command that unregisters a share.
 

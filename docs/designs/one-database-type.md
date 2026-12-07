@@ -31,7 +31,7 @@ So:
    one layout, one set of routes and commands, one sync turn.
 2. **The node does not know the kind.** What this node may do in a database is worked out from
    the database's birth and its grants. Nothing is decided by which table a store sits in.
-3. **There is one grant contract.** The node, the reference relay, ExeMem and People use one
+3. **There is one grant contract.** The node, the reference relay, LastDB Cloud and People use one
    definition of a grant. People sets grants. `write` publishes direct entries on the member's
    stream; `submit` sends proposals; `read` / `any` are read only.
 
@@ -246,8 +246,8 @@ State on 2026-11-30, after lastdb #2012, #2014, #2015, #2021 and #2022, matching
 | The node, deciding whether it may propose on a received database | Yes: it asks `mutation_log::admit` (`Operation::Propose`) with the birth owner and the grant book, before it signs a proposal (`log_sync/proposal.rs`) and before it sends its spool (`log_sync/personal/shared_send.rs`). Nothing beside it decides (#2015) |
 | The node's grant book | Yes |
 | The reference relay, deciding who may deposit, read and delete | Yes: `mutation_log::admit`, the one admission function, for every operation (#2012). Its own copy is deleted |
-| ExeMem, checking a grant's signature | Yes: it builds against LastDB's `mutation_log` |
-| LastDB Cloud (ExeMem), adding grants up and deciding who may deposit, read and delete | Yes: uses the shared `mutation_log::admit` contract and `GrantState` rules |
+| LastDB Cloud, checking a grant's signature | Yes: it builds against LastDB's `mutation_log` |
+| LastDB Cloud (LastDB Cloud), adding grants up and deciding who may deposit, read and delete | Yes: uses the shared `mutation_log::admit` contract and `GrantState` rules |
 | LastDB Cloud verification | Yes, for every grant case: verifies the admission table and the grant union of `relay_probe` (lastdb #2021) |
 | The node's call that sets a grant (`/v1/x/databases`, action `grant` or `remove_member`) | The one body. `period_ms` is a stated default of the call. The reply and the `grants` listing answer in the request's field names (`until_ms`, `renew_until_ms`) since #2014 |
 | People | Yes. It calls the node and reads the reply in the request's names (people #73). A circle link, a direct grant and an app's sharing declaration carry `read`, `submit` or `write`; `viewer`, `commenter` and `album-organizer` are names for `read`, `submit` and `submit` (people #74). It stores no scope |
@@ -270,13 +270,13 @@ Every layer names a node key as the subject; none uses a device key.
   #2014 removed it, and the duplicate grantee type with it.
 
 Different things that only share the name: `app-grants.json` (which local app may use which
-schema on this machine), and ExeMem's account, quota and billing rules (cost, not access).
+schema on this machine), and LastDB Cloud's account, quota and billing rules (cost, not access).
 
 ### 5.4 The single contract
 
 - **One definition:** `GrantBody`, and one set of rules over it. One function, in LastDB, answers
   "may this caller do this, given the birth and these grants". The node, the reference relay and
-  ExeMem all call it.
+  LastDB Cloud all call it.
 - **One way to set it:** People calls the node's one grant call. The request and the reply use
   the same field names. People's presets are names in its own screens for `read`, `submit`,
   `write` and `any read`, and nothing more.

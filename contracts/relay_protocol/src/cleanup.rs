@@ -1,7 +1,7 @@
 //! What a relay may delete: the rules of `log.trim` and `blob.drop`
 //! (`docs/designs/relay-protocol.md`). No I/O.
 //!
-//! The reference relay and the Exemem relay (through its `fold/` submodule) both ask these
+//! The reference relay and the LastDB Cloud relay (through its `fold/` submodule) both ask these
 //! functions, so the two relays cannot answer a cleanup call by different rules. A relay reads its
 //! own store (files, or rows) and passes what it read; what to delete, what to keep and what to
 //! refuse is decided here. How a relay stores a floor, batches its deletes and releases bytes is

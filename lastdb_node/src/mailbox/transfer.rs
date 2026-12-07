@@ -98,7 +98,7 @@ impl MailboxClient {
         self.put_presigned(object, &response).await
     }
 
-    /// `POST /mailbox/v1/voucher`. ExeMem stores the hash, not a raw voucher.
+    /// `POST /mailbox/v1/voucher`. LastDB Cloud stores the hash, not a raw voucher.
     pub async fn register_voucher(
         &self,
         request: &MailboxVoucherRequest,

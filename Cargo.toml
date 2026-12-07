@@ -26,7 +26,7 @@ members = [
     "contracts/disk_format",
     # Encrypted mailbox and Deliver addresses, links, envelopes, and signing. No I/O.
     "contracts/encrypted_mailbox",
-    # Non-relay Exemem Cloud HTTP API contracts: auth/payments/dev-keys, app registry, signed index/rank, and node release lists. No I/O.
+    # Non-relay LastDB Cloud HTTP API contracts: auth/payments/dev-keys, app registry, signed index/rank, and node release lists. No I/O.
     "contracts/exemem_cloud_api",
     # The LastDB Unix-socket API contract: versions, capabilities, extensions, limits, and DTOs. No I/O.
     "contracts/lastdb_api",

@@ -1,4 +1,4 @@
-"""GitHub ExeMem pin resolution and fork-PR base-tree guard for cloud_backup_protocol."""
+"""GitHub LastDB Cloud pin resolution and fork-PR base-tree guard for cloud_backup_protocol."""
 from __future__ import annotations
 
 import io
@@ -166,7 +166,7 @@ def remote_service_sources(source_sha: str) -> list[str]:
         except (OSError, tarfile.TarError, UnicodeDecodeError, ValueError):
             attempts.append(_credential_status("storage service source", name, "request or archive could not be read"))
     raise SystemExit(
-        f"Could not read ExeMem storage service sources at {DEPLOYED_SOURCE_REF}@{source_sha}. "
+        f"Could not read LastDB Cloud storage service sources at {DEPLOYED_SOURCE_REF}@{source_sha}. "
         f"Credential attempts: {'; '.join(attempts)}. "
         "PROTOCOL_PIN_READ_TOKEN or GH_PAT must have contents-read access to this private repository. "
         "This check fails closed until the deployed source revision can be read."

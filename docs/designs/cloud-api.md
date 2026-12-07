@@ -1,4 +1,4 @@
-# Cloud API (ExeMem): one contract
+# Cloud API (LastDB Cloud): one contract
 
 Status: archived design note (2026-11-19). Not the live contract; the live relay
 wire contract is defined in `contracts/relay_protocol` and generated to
@@ -10,7 +10,7 @@ contents.
 
 ## Trust model
 
-ExeMem and every relay are **untrusted storage and transport**. Honest
+LastDB Cloud and every relay are **untrusted storage and transport**. Honest
 nodes reach the same canonical state from **signed data only**. Relays do
 not authorize.
 
@@ -27,7 +27,7 @@ File blobs may be reclaimed after a publisher-signed
 `blob_delete` chain entry; readers treat a deleted blob as intentionally
 gone. Product erase is separate: `manage`/`delete` erases that database’s
 relay logs and blobs (the `database_id` stays tombstoned);
-`account`/`deactivate` erases everything that publisher has in ExeMem and
+`account`/`deactivate` erases everything that publisher has in LastDB Cloud and
 on the relay (logs, blobs, account), cancels subscriptions, and retires
 the key.
 
@@ -38,7 +38,7 @@ They may apply a **spam/cost grant gate** from publisher-signed birth/grant
 metadata (see `relay-protocol.md`): **401** bad/missing request signature,
 **403** `forbidden` when the caller lacks a current grant. That gate cannot
 make honest nodes disagree; wrong refuse/withhold is data loss, handled by
-`relays` failover. Nodes still verify everything locally. ExeMem account
+`relays` failover. Nodes still verify everything locally. LastDB Cloud account
 errors still include `payment_required`, quota/rate limits, `not_found`,
 and bad request. There is no `manage`/`access` UX that invents grants.
 
@@ -46,8 +46,8 @@ and bad request. There is no `manage`/`access` UX that invents grants.
 signed `grant`-kind entry on a publisher device chain. There is no revoke
 and no role reduction: a grantee holds the strongest role among its grants
 in force, and a grant ends only when its `until_ms` passes. **No side channel** — not
-in ExeMem rows, not in People. People may carry **signed heads for
-comparison only**. The relay’s grant index (and any ExeMem cache) is
+in LastDB Cloud rows, not in People. People may carry **signed heads for
+comparison only**. The relay’s grant index (and any LastDB Cloud cache) is
 **derived from verified publisher birth/grant entries**, never
 authoritative for AcceptEntry. A grant seen only off-chain **must
 be ignored** by nodes. Grantee node key and role are **signed
@@ -230,7 +230,7 @@ no member can. The owner declines a proposal that does not open this way
 is sealed with the read key as usual, so members read the change once the owner
 accepts it.
 
-**Birth:** first chained entry on a publisher device. ExeMem
+**Birth:** first chained entry on a publisher device. LastDB Cloud
 `manage`/`create` carries the full signed `BirthEntry`.
 
 ### Grant window
@@ -369,9 +369,9 @@ sugar). `manage`/`create` = full signed `BirthEntry`. There is **no**
 
 ### Account service
 
-`account`/`deactivate` erases everything that publisher has in ExeMem and
+`account`/`deactivate` erases everything that publisher has in LastDB Cloud and
 on the relay (logs, blobs, account), cancels subscriptions, and retires
-the key. The **app registry** is a separate ExeMem service outside this
+the key. The **app registry** is a separate LastDB Cloud service outside this
 API (not designed here).
 
 `fetch`/`file` and relay `blob.get` return **exactly one** download path:
@@ -393,7 +393,7 @@ Skew ±60s; nonces ≥2× skew. Request signatures authorize HTTP only.
 ## Database keys (Decision 36)
 
 `db_salt`; HKDF `lastdb-db-key-v1`; `database_id` = db public key; birth
-by db key. Owner needs no grant. Tombstones on ExeMem index; no rotation.
+by db key. Owner needs no grant. Tombstones on LastDB Cloud index; no rotation.
 
 ## Requirements (Decision 38)
 
@@ -429,7 +429,7 @@ Publisher pays. Lapsed: reads work; push/grant/create →
 20. Ed25519 `nodeSignature`.
 21. No per-device keys; new `device_id` starts a new stream (also the fork
     recovery path).
-22. **Superseded by 46.** App registry is a separate ExeMem service
+22. **Superseded by 46.** App registry is a separate LastDB Cloud service
     outside this API.
 23. `payment` → short-lived signed `payment_url`.
 24. `register` rate-limited per IP.
@@ -447,7 +447,7 @@ Publisher pays. Lapsed: reads work; push/grant/create →
 36. Self-certifying `database_id`; tombstones; no db-key rotation.
 37. **Superseded by 45.** No shared snapshots; no `cursor_expired`.
 38. Publisher pays; lapsed rules as above.
-39. **Superseded by 46.** `deactivate`: erase all publisher ExeMem/relay
+39. **Superseded by 46.** `deactivate`: erase all publisher LastDB Cloud/relay
     data; cancel subs; retire key.
 40. Devices: `remove_device` bookkeeping; cap 256.
 41. Delivery cursors are pagination only.
@@ -467,7 +467,7 @@ Publisher pays. Lapsed: reads work; push/grant/create →
     stream; continue on a new `device_id`.
 46. **Superseded by 48 for relays.** No `manage`/`access`. `delete` erases
     that DB’s relay logs/blobs (id tombstoned). `deactivate` erases all
-    publisher ExeMem/relay data, cancels subscriptions, retires the key.
+    publisher LastDB Cloud/relay data, cancels subscriptions, retires the key.
     App registry is outside this API.
 47. Signed `bundle` entries (encrypted multi-change blobs via existing
     `blob.put`/`blob.get`); caps 64 MiB / 10_000 changes; missing or bad
@@ -479,7 +479,7 @@ Publisher pays. Lapsed: reads work; push/grant/create →
     from a `submit` or `write` member; put
     needs `write`; read/streams/get need `read` or `grant#any`; an ended grant
     cuts off new appends (403); already-stored entries stay. Quota billed to the
-    publisher’s ExeMem account; grantees need no account. Rejected: shared db
+    publisher’s LastDB Cloud account; grantees need no account. Rejected: shared db
     secret for append auth.
 
 ### Defaults
@@ -500,7 +500,7 @@ Publisher pays. Lapsed: reads work; push/grant/create →
 
 ## Server errors (HTTP)
 
-ExeMem/relay cover auth/signature, payment/quota, `not_found`, and bad
+LastDB Cloud/relay cover auth/signature, payment/quota, `not_found`, and bad
 request. Relays additionally return **403** `forbidden` when the caller’s
 `node_key` lacks a current grant (spam/cost only — not AcceptEntry).
 
@@ -509,7 +509,7 @@ request. Relays additionally return **403** `forbidden` when the caller’s
 | 400 | `invalid_request` | arg paths, `grants.any.role` (any must be read), `birth_signature`, `cursor` |
 | 400 | `batch_too_large` | `batch.response` |
 | 401 | `unauthorized` | `request.*`, `device.*`, `account.retired` |
-| 403 | `payment_required` | `payment.subscription` (ExeMem) |
+| 403 | `payment_required` | `payment.subscription` (LastDB Cloud) |
 | 403 | `forbidden` | relay: no current grant for `node_key` / role |
 | 404 | `not_found` | `database.*`, `file_handle`, `blob.sha256` |
 | 409 | `conflict` | `database.id`, `account.exists`, `device.*`, `entries.writer_seq`, `file.unverified` |
@@ -552,8 +552,8 @@ until `seen_heads` deps arrive — local only.
 
 ## Build work
 
-**Relay/ExeMem:** append-only log; blob put/get; optional anti-spam;
-account service ExeMem-specific.
+**Relay/LastDB Cloud:** append-only log; blob put/get; optional anti-spam;
+account service LastDB Cloud-specific.
 
 **Node:** local write path (sign/apply/log); `AcceptEntry` + pending
 deps (incl. bundle blobs); LWW; frozen-stream handling; `heads` compare;

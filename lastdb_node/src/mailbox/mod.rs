@@ -1,7 +1,7 @@
 //! Mailbox client. On unless [`MAILBOX_FLAG`] or the home marker turns it off.
 //!
 //! Consent-code invites do not call this module. It seals a mailbox object to
-//! the receiver, asks ExeMem for a 5-minute upload URL, PUTs the signed size
+//! the receiver, asks LastDB Cloud for a 5-minute upload URL, PUTs the signed size
 //! and SHA-256, and reads `m/` and `d/` from the public host.
 
 mod http;

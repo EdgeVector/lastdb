@@ -23,7 +23,7 @@ pub const INVITE_REQUEST_BODY_DOMAIN: &str = "lastdb-invite-request-v1";
 pub const INVITE_JOIN_DOMAIN: &str = "lastdb-invite-join-v1";
 /// Domain mixed into an invite possession proof.
 pub const INVITE_PROOF_DOMAIN: &[u8] = b"lastdb-invite-proof-v1";
-/// Domain mixed into the hash ExeMem stores for a voucher.
+/// Domain mixed into the hash LastDB Cloud stores for a voucher.
 pub const VOUCHER_HASH_DOMAIN: &[u8] = b"lastdb-invite-voucher-v1";
 
 /// Invite token, passed inline as an argument of the install command.
@@ -42,7 +42,7 @@ pub struct InviteToken {
     pub display_name: String,
     /// Fresh 32-byte secret. It names the request and response addresses.
     pub invite_secret: Secret,
-    /// One-time upload voucher. ExeMem stores only [`voucher_hash`].
+    /// One-time upload voucher. LastDB Cloud stores only [`voucher_hash`].
     pub voucher: Voucher,
     /// Database the grant will name.
     pub database_id: DatabaseId,
@@ -212,7 +212,7 @@ pub fn invite_possession_proof(
     hasher.finalize().into()
 }
 
-/// Hash ExeMem stores for `voucher`. The raw voucher stays in the token.
+/// Hash LastDB Cloud stores for `voucher`. The raw voucher stays in the token.
 #[must_use]
 pub fn voucher_hash(voucher: &Voucher) -> [u8; 32] {
     let mut hasher = Sha256::new();

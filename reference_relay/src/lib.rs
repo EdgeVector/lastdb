@@ -66,12 +66,12 @@ struct Cli {
     /// Durable store root for logs, blobs, and the presign secret.
     #[arg(long)]
     data_dir: PathBuf,
-    /// Refuse a `blob.put` begin for a blob larger than this many bytes, the way the Exemem
+    /// Refuse a `blob.put` begin for a blob larger than this many bytes, the way the LastDB Cloud
     /// relay does (HTTP 400, `invalid_request`, field `bytes`). No limit when absent.
     #[arg(long)]
     max_blob_bytes: Option<u64>,
     /// `ROUTE=FIELD`, for example `log/streams=provider.dynamo.conflict`: answer the first request
-    /// of that route with HTTP 429 `rate_limited` and that field, as the Exemem relay does when a
+    /// of that route with HTTP 429 `rate_limited` and that field, as the LastDB Cloud relay does when a
     /// transaction collides (`quota.bytes` for a quota refusal). Later requests are served. May be
     /// repeated. Only the retry proof uses it.
     #[arg(long, value_name = "ROUTE=FIELD")]

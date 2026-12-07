@@ -160,7 +160,7 @@ pub(crate) struct SnapshotName<'a> {
 }
 
 /// The stored `snapshot` entry that `req` names, after the check of its signature, its kind and
-/// its place (`mutation_log::verify_named_snapshot`, the check the Exemem relay makes too).
+/// its place (`mutation_log::verify_named_snapshot`, the check the LastDB Cloud relay makes too).
 pub(crate) async fn snapshot_entry(
     store: &Store,
     req: &SnapshotName<'_>,

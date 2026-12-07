@@ -1,4 +1,4 @@
-//! Canonical non-relay Exemem Cloud HTTP API contracts.
+//! Canonical non-relay LastDB Cloud HTTP API contracts.
 //!
 //! Pure data and wire DTOs (no I/O, network, clock, or randomness).
 //! Environment-specific origins (including `mailbox_origin`) and pinned keys

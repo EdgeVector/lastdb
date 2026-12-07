@@ -1,6 +1,6 @@
 //! Recipient contact identity for open-link share registrations.
 //!
-//! Sealed ExeMem invitations are deleted. Access is the signed grant chain;
+//! Sealed LastDB Cloud invitations are deleted. Access is the signed grant chain;
 //! People wraps a local open-link token in a hand-off consent code.
 
 mod contact;

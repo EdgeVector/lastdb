@@ -2,7 +2,7 @@
 //!
 //! One function, [`admit`], answers for every party that guards a database's log: a relay
 //! before it stores or serves anything, and a node before it asks a relay. The reference relay
-//! and the Exemem relay (through its `fold/` submodule) both call it, so the two relays cannot
+//! and the LastDB Cloud relay (through its `fold/` submodule) both call it, so the two relays cannot
 //! admit by different rules. A relay reads its own store (files, or rows) for the birth owner
 //! and the grants and passes what it read; how it stores them and what error body it answers
 //! with are its own.

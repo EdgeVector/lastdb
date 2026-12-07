@@ -8,7 +8,7 @@
 //! of work. A connection that turns slow later is kept: sending again could cost more than it
 //! saves, and the stall rule still ends a connection that stops.
 //!
-//! Why it exists. On Exemem DEV one of seven concurrent 45 MiB uploads took 293 s on one
+//! Why it exists. On LastDB Cloud DEV one of seven concurrent 45 MiB uploads took 293 s on one
 //! connection (about 160 KiB/s, never 30 s without a byte) while the six beside it, from the same
 //! machine at the same time, took 2 to 9 s (log-sync-proofs run 46335373952). The link was fast;
 //! that connection was not.

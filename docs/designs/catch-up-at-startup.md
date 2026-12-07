@@ -342,7 +342,7 @@ Each is settled by reading the code or by the CI proof of the step that depends 
 - How long startup and catch-up take on a large home.
 - How long a start takes for a database with many members that propose. The start, and every
   sync turn, lists the streams of each of them in a call of its own (`member_streams.rs`). On
-  the Exemem DEV relay one listing for a database with 26 such members did not end within 5
+  the LastDB Cloud DEV relay one listing for a database with 26 such members did not end within 5
   seconds at a start; its length was not measured. One call that lists every writer exists
   for the owner's sweep only.
 - Settled: the Mac's service entry stays the same job after a re-launch in place. A hosted

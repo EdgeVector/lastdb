@@ -1,7 +1,7 @@
 //! The LastDB relay protocol: the one definition of every relay route, request header, request
 //! body, answer body and error. No I/O.
 //!
-//! The node's relay client, the reference relay and the Exemem relay (through its `fold/`
+//! The node's relay client, the reference relay and the LastDB Cloud relay (through its `fold/`
 //! submodule) all send and parse only these types, so a route or field that is not here cannot be
 //! sent or answered. `contracts/snapshots/exemem-relay.openapi.json` is generated from them
 //! (`cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`), and CI refuses a

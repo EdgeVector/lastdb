@@ -39,7 +39,7 @@ as its own stream and applies the other streams through the store's last-writer 
 14. A restored device writes and A receives it; A writes and the restored device receives it.
 15. The status names the snapshot. A fresh home says `Snapshot: none yet`. After a snapshot the line
     and the `cloud_sync.snapshot` object of `/api/status` match the snapshot just taken; a restored
-    home reports the snapshot it installed. A relay that refuses a file over its limit (as Exemem
+    home reports the snapshot it installed. A relay that refuses a file over its limit (as LastDB Cloud
     does, HTTP 400 `invalid_request` on `bytes`) gets one try, a report that names the file and its
     size, and no loop; entries still upload.
 16. The relay keeps one snapshot (`log/trim` of the newest, called by the node after each snapshot, then the
@@ -91,7 +91,7 @@ of their own), `load` (steps 8 to 10, on a home that steps 1 and 2 make again) a
 `personal_proof_keys.py`: alternate keys added, changed and removed on a schema that several devices hold, and
 restores from a snapshot taken during a fill and after it).
 
-With `--relay-url` the relay is a parameter: a deployed relay (the Exemem DEV relay) instead of a
+With `--relay-url` the relay is a parameter: a deployed relay (the LastDB Cloud DEV relay) instead of a
 `reference_relay` process. The identity is fresh, so the proof writes to a personal database of its
 own. `personal_proof_deployed.py` runs the steps that need no access to the relay process, and says
 which steps it does not run.
@@ -308,7 +308,7 @@ def main():
         if args.part == "devices":
             relay.start()
             # relay2 has no snapshot stream: a copy of the first from before its first snapshot, given the later
-            # entries. relay3 refuses a blob over a limit, as Exemem does, for the oversized snapshot file.
+            # entries. relay3 refuses a blob over a limit, as LastDB Cloud does, for the oversized snapshot file.
             relay2, relay3 = other_relay("relay2"), other_relay("relay3", max_blob_bytes=RELAY_LIMIT_BYTES)
             relay3.start()
             first = more(("device-a", "device-b", "device-c", "device-d"))

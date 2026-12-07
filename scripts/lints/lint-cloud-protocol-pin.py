@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fail when this client would be rejected by the deployed storage service.
 
-The service is `cloud_backup_protocol` pinned by the ExeMem `prod-relay-source`
+The service is `cloud_backup_protocol` pinned by the LastDB Cloud `prod-relay-source`
 branch, which identifies the exact source revision deployed to PROD. When the protocol
 tree SHA matches that revision's fold gitlink, exit immediately.
 """
@@ -245,7 +245,7 @@ def main() -> None:
         head_proc = git_run(repo, "rev-parse", "--verify", "HEAD:cloud_backup_protocol")
         if head_proc.returncode == 0 and head_proc.stdout.strip() == pin_tree:
             print(
-                f"cloud-protocol-pin: cloud_backup_protocol tree matches ExeMem "
+                f"cloud-protocol-pin: cloud_backup_protocol tree matches LastDB Cloud "
                 f"{DEPLOYED_SOURCE_REF}@{source_sha} (fold @{sha}, tree {pin_tree})"
             )
             return
@@ -269,7 +269,7 @@ def main() -> None:
 
 
 def _report(source_sha: str, fold_sha: str, errors: list[str]) -> None:
-    deployed = f"ExeMem {DEPLOYED_SOURCE_REF}@{source_sha} (fold @{fold_sha})"
+    deployed = f"LastDB Cloud {DEPLOYED_SOURCE_REF}@{source_sha} (fold @{fold_sha})"
     if errors:
         print(f"cloud_backup_protocol is incompatible with the deployed storage source\n{deployed}.\n")
         for error in errors:

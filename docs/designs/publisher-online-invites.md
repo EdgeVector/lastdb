@@ -7,7 +7,7 @@ This was the earlier People/VectorPlace invitation draft. The
 Replacement (approved 2026-12-05, amended 2026-12-06):
 [encrypted mailbox Addendum A](encrypted-mailbox.md#addendum-a-first-contact-invitations)
 keeps ordinary publisher-signed grants and the two-message request/join flow,
-and replaces this page's ExeMem queue with two fixed, write-once mailbox objects
+and replaces this page's LastDB Cloud queue with two fixed, write-once mailbox objects
 under `m/<hex>`, a bearer invite token capped at 24 hours, and a single-use
 address-bound upload voucher.
 
@@ -58,7 +58,7 @@ The invitation secret cannot decrypt the acceptance. After decrypting it,
 the recipient verifies the publisher signature, request/recipient/database
 bindings and ordinary grant before attaching the database.
 
-ExeMem only carries ciphertext and applies transport limits. Its queue can
+LastDB Cloud only carries ciphertext and applies transport limits. Its queue can
 delay, reorder, replay or fork requests without gaining authority to grant
 access. It receives no publisher private key or plaintext database read key.
 No new membership proof, entry kind, delegated signer or relay receipt exists.
@@ -67,7 +67,7 @@ No new membership proof, entry kind, delegated signer or relay receipt exists.
 
 - **One device decides.** Only the creating publisher device processes this
   invite. A worker in its running LastDB daemon follows the saved People
-  intent; it never accepts policy supplied by ExeMem. No automatic failover.
+  intent; it never accepts policy supplied by LastDB Cloud. No automatic failover.
 - **Bind once, durably.** Validate the exact saved invite, token, recipient
   signature/contact and expiry using the publisher's normal local time policy.
   Atomically bind the first valid request to one recipient before granting.
@@ -109,7 +109,7 @@ background. No new daemon job, scheduler, database kind or grant verifier.
 Defer automatic installation/link opening, multi-device takeover, editable
 invites, custom lifetime controls and a new renewal UI. The implementation
 still needs a private durable journal, the resumable daemon worker and grant
-operation marker, two sealed message formats and an ExeMem mailbox with bounded
+operation marker, two sealed message formats and a LastDB Cloud mailbox with bounded
 retention/rates. Loss of trustworthy journal ownership must refuse processing.
 
 Before enabling it, use isolated CI product operations with synthetic data to

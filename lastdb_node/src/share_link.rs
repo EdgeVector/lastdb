@@ -3,8 +3,8 @@
 //! The token is opaque, not a URL. The content key must not land in a query
 //! string, a browser history, or a proxy log. The node does not read the
 //! share settings when it makes the token. Minting is local: saved credentials
-//! supply environment and account id. There is no ExeMem blob/bytes round-trip.
-//! People wraps this token inside a hand-off consent code; ExeMem and the relay
+//! supply environment and account id. There is no LastDB Cloud blob/bytes round-trip.
+//! People wraps this token inside a hand-off consent code; LastDB Cloud and the relay
 //! only see signed grant entries on the chain.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -161,7 +161,7 @@ pub(crate) fn issue(host: &Host, database: &Database) -> Result<String, IssueErr
     let database_id =
         Id::try_from(database.id.clone()).map_err(|_| IssueError::invalid("database id"))?;
     // Phase 2 open tokens carry account identity only. Generation is not fetched
-    // from ExeMem; zero matches the local signed-log publisher scope.
+    // from LastDB Cloud; zero matches the local signed-log publisher scope.
     let scope = CloudScope {
         account_id,
         account_generation: DecimalU64::new(0),

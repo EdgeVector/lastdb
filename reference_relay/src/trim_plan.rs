@@ -2,7 +2,7 @@
 //! shared database alike.
 //!
 //! What may go, where a trim ends and that the birth stays are the rules of
-//! `relay_protocol` (`trim_permits`, `trim_stop`, `trim_keeps_birth`), which the Exemem relay
+//! `relay_protocol` (`trim_permits`, `trim_stop`, `trim_keeps_birth`), which the LastDB Cloud relay
 //! calls too. This file reads the stream directory for them and deletes what they allow.
 
 use std::io::ErrorKind;

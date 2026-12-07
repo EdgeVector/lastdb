@@ -1,7 +1,7 @@
 //! Local open-link mint for People consent-code hand-off.
 //!
 //! Membership is the signed grant chain (`grant` / `grants`). There
-//! is no ExeMem share/members or sealed-invitation route.
+//! is no LastDB Cloud share/members or sealed-invitation route.
 use super::*;
 use crate::host::databases::Database;
 use crate::lastdb_uds::uds_router::method_not_allowed_response;

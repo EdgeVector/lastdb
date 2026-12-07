@@ -3,7 +3,7 @@
 
 A publisher and one member run as real `lastdbd` processes and sync through the
 relay at --relay-url (CI: reference_relay on PRs and pushes to main, and the
-Exemem DEV relay on daily runs). The grant period is short
+LastDB Cloud DEV relay on daily runs). The grant period is short
 (--period-ms, default 60 s), so the proof runs in minutes:
 
 1. The publisher grants the member `write` for one period, with renew-until an

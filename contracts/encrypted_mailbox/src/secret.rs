@@ -132,7 +132,7 @@ redacted_key!(
     "read_key"
 );
 redacted_key!(
-    /// One-time invite upload voucher. 32 raw bytes. ExeMem stores only its hash.
+    /// One-time invite upload voucher. 32 raw bytes. LastDB Cloud stores only its hash.
     Voucher,
     "voucher"
 );

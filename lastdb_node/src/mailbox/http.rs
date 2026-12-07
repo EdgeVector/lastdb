@@ -1,4 +1,4 @@
-//! ExeMem JSON and the presigned object PUT. The shared HTTPS client is the
+//! LastDB Cloud JSON and the presigned object PUT. The shared HTTPS client is the
 //! one already classified for service calls and storage transfers.
 
 use std::time::Duration;

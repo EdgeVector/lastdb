@@ -8,7 +8,7 @@ The replacement is [publisher-online invitations](publisher-online-invites.md),
 which retains one-click sharing in People and VectorPlace.
 
 The publisher device that created an invite must be online to accept its
-recipient and sign the named grant. ExeMem carries encrypted requests and
+recipient and sign the named grant. LastDB Cloud carries encrypted requests and
 responses; it has no first-claim, admission-time or membership authority.
 There is no delegated invitation admission proof or `invite_accept` entry.
 
