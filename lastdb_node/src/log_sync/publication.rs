@@ -47,7 +47,8 @@ pub(crate) async fn status(
         position.writer_seq == position.spool_through && position.writer_seq >= writer_seq
     });
     if !published {
-        super::wake::wake_retry_database(&id);
+        // Polling publication must preserve the relay's retry backoff.
+        super::wake::wake_loop(&id);
     }
     let authored_at = grant.authored_at_ms.ok_or(ChainError::Unconfirmed)?;
     Ok(DatabasesGrantReply {
