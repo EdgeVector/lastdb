@@ -28,6 +28,7 @@ pub mod routes {
     pub const V1_READ: &str = "/v1/read";
     pub const V1_WRITE: &str = "/v1/write";
     pub const V1_X_APP_BIND: &str = "/v1/x/app_bind";
+    pub const V1_X_MAILBOX: &str = "/v1/x/mailbox";
     pub const V1_X_CHANGES: &str = "/v1/x/changes";
     pub const V1_X_DATABASES: &str = "/v1/x/databases";
     pub const DATABASES: &str = "/api/databases";

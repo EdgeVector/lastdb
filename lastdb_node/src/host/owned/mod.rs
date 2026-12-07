@@ -114,7 +114,7 @@ pub(crate) fn register_received_offline(
             owner: owner.to_owned(),
             link: raw_link.to_owned(),
         },
-        relay: None,
+        relay: Some(opened.relay_url()),
     });
     registry::write(home, &file).map_err(|error| error.to_string())
 }

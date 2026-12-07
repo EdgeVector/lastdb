@@ -97,6 +97,29 @@ async fn row(store: &FoldDB, key: &str) -> Result<Option<Vec<u8>>, String> {
         .map_err(|error| failed(&error))
 }
 
+/// One exact grant, addressed by hash through its cited row and grantee key.
+pub(in crate::log_sync) async fn named_grant(
+    store: &FoldDB,
+    hash: &EntryHash,
+) -> Result<Option<mutation_log::BookGrant>, String> {
+    let Some(bytes) = row(store, &format!("{}{}", super::CITED, hash.to_hex())).await? else {
+        return Ok(None);
+    };
+    let stub = decode(&bytes)?;
+    let Some(body) = stub.grant else {
+        return Ok(None);
+    };
+    let grantee = match body.grantee {
+        mutation_log::Grantee::Any => "any".to_owned(),
+        mutation_log::Grantee::Member(key) => key.to_hex(),
+    };
+    row(store, &format!("{GRANTS}{grantee}/{}", hash.to_hex()))
+        .await?
+        .map(|bytes| decode(&bytes).map(|stub| stub.book_grant(*hash)))
+        .transpose()
+        .map(Option::flatten)
+}
+
 /// The undecided member proposals of an owner device's inbox, by order value.
 pub(in crate::log_sync) async fn inbox(store: &FoldDB) -> Result<Vec<SignedEntry>, String> {
     let manager = store.mutation_manager();

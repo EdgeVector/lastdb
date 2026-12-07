@@ -32,6 +32,16 @@ pub(crate) struct OpenedLink {
 }
 
 impl OpenedLink {
+    pub(crate) fn relay_url(&self) -> String {
+        if let Some(explicit) = crate::cloud::explicit_relay_url() {
+            return explicit;
+        }
+        let env = match self.environment {
+            ShareEnvironment::Dev => crate::profile::endpoints::Environment::Dev,
+            ShareEnvironment::Prod => crate::profile::endpoints::Environment::Prod,
+        };
+        crate::profile::endpoints::exemem_api_url_for(env).to_owned()
+    }
     pub(crate) fn database_id(&self) -> &str {
         self.database_id.as_str()
     }

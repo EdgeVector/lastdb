@@ -102,6 +102,16 @@ pub(super) async fn author_publisher(
     declined: &[SignedEntry],
     build: impl FnOnce(AuthorCtx) -> Result<SignedEntry, ChainError> + Send,
 ) -> Result<Authored, ChainError> {
+    author_publisher_rows(target, cites, declined, build, |_| Ok(Vec::new())).await
+}
+
+pub(super) async fn author_publisher_rows(
+    target: &OwnedTarget,
+    cites: &[(EntryHash, u64)],
+    declined: &[SignedEntry],
+    build: impl FnOnce(AuthorCtx) -> Result<SignedEntry, ChainError> + Send,
+    describe: impl FnOnce(&SignedEntry) -> Result<Vec<LogRow>, ChainError> + Send,
+) -> Result<Authored, ChainError> {
     let database = DatabaseId::from_hex(&target.database_id)
         .map_err(|_| ChainError::Invalid("database id is not a 64-hex id"))?;
     let (birth_hash, birth_lamport) = target.birth;
@@ -147,8 +157,9 @@ pub(super) async fn author_publisher(
         let hash = entry_hash(&entry).map_err(|_| fail(ChainError::Unconfirmed, "no hash"))?;
         let bytes = serde_json::to_vec(&entry)
             .map_err(|_| fail(ChainError::Unconfirmed, "cannot encode a signed entry"))?;
-        let rows = super::personal::cited::authored_rows(&entry, &hash, declined)
+        let mut rows = super::personal::cited::authored_rows(&entry, &hash, declined)
             .map_err(|detail| fail(ChainError::Unconfirmed, &detail))?;
+        rows.extend(describe(&entry).map_err(|error| fail(error, "operation marker failed"))?);
         *built.lock().unwrap_or_else(PoisonError::into_inner) = Some(entry);
         let (entry, hash) = (bytes, hash.to_hex());
         Ok((SignedLocal { entry, hash }, rows))

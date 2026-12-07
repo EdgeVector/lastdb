@@ -46,13 +46,14 @@ pub const CAPABILITIES: &[&str] = &[
 pub const CAPABILITIES_JSON: &str = r#"{"owned_app_schemas_v1":true,"atomic_owned_mutations_v1":true,"compound_alternate_keys_v1":true,"independent_hash_range_v1":true,"named_schema_write_grants_v1":true,"whole_database_create_retry_v1":true}"#;
 
 /// App API extensions served under `/v1/x/<name>`.
-pub const EXTENSIONS: &[&str] = &["app_bind", "changes", "databases"];
+pub const EXTENSIONS: &[&str] = &["app_bind", "changes", "databases", "mailbox"];
 
 /// Pre-encoded JSON extension array advertised by `/health` and `/api/version`.
-pub const EXTENSIONS_JSON: &str = r#"["app_bind","changes","databases"]"#;
+pub const EXTENSIONS_JSON: &str = r#"["app_bind","changes","databases","mailbox"]"#;
 
 /// Environment variables set by the LastDB app launcher (`x-lastdb-launcher-environment`).
 pub const LAUNCHER_ENVIRONMENT: &[(&str, &str)] = &[
+    ("LASTDB_HOME", "Selected node home directory. Location only; app permissions still use the capability socket."),
     (
         "LASTDB_SOCKET_PATH",
         "Absolute path of the per-app capability socket (/tmp/lastdb-app-<uuid>/<N>) bound via POST /api/apps/bind, falling back to <home>/apps.sock when the daemon is down or does not serve /api/apps/bind.",

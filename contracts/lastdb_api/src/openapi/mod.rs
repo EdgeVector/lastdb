@@ -32,6 +32,8 @@ struct AppApiContract {
     write_result: crate::WriteResult,
     app_bind_req: crate::AppBindExtensionRequest,
     app_bind_reply: crate::AppBindExtensionReply,
+    mailbox_req: crate::MailboxRequest,
+    mailbox_reply: crate::MailboxReply,
     changes_req: crate::ChangesRequest,
     changes_reply: crate::ChangesReply,
     databases_req: crate::DatabasesRequest,

@@ -41,6 +41,7 @@ mod catch_up;
 use crate::accepted_body as body;
 pub(super) mod cited;
 mod database;
+pub(super) use database::upload_identity;
 use database::SyncDatabase;
 mod engine;
 use engine::list_streams;

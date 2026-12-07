@@ -109,14 +109,15 @@ pub use contract::{
     DatabasesDeclareReply, DatabasesDeclareRequest, DatabasesGrantMember, DatabasesGrantReply,
     DatabasesGrantRequest, DatabasesGrantsReply, DatabasesGrantsRequest, DatabasesHead,
     DatabasesHeadsReply, DatabasesHeadsRequest, DatabasesListItem, DatabasesListReply,
-    DatabasesListRequest, DatabasesMay, DatabasesPublish, DatabasesPublishAttempt,
-    DatabasesRelaysReply, DatabasesRelaysRequest, DatabasesRemoveMemberRequest, DatabasesRequest,
-    DatabasesRetention, DatabasesSchema, DatabasesSchemasReply, DatabasesSchemasRequest,
-    DatabasesShareLinkReply, DatabasesShareLinkRequest, DatabasesStatusReply,
-    DatabasesWriteStatusRequest, DeclareResolution, PublishOutcome, Role, APP_API_CHANGES_KEPT,
-    APP_API_CHANGES_PAGE_CAP, APP_API_CHANGES_PAGE_DEFAULT, APP_API_ERROR_CODES,
-    APP_API_ERROR_REASONS, APP_API_MANIFEST_ACCESS_ENTRIES, APP_API_MAX_BODY_BYTES,
-    APP_API_MUTATIONS_PER_REQUEST, APP_API_READ_PAGE_CAP, APP_API_READ_PAGE_DEFAULT,
+    DatabasesListRequest, DatabasesMay, DatabasesPublicationStatusRequest, DatabasesPublish,
+    DatabasesPublishAttempt, DatabasesRelaysReply, DatabasesRelaysRequest,
+    DatabasesRemoveMemberRequest, DatabasesRequest, DatabasesRetention, DatabasesSchema,
+    DatabasesSchemasReply, DatabasesSchemasRequest, DatabasesShareLinkReply,
+    DatabasesShareLinkRequest, DatabasesStatusReply, DatabasesWriteStatusRequest,
+    DeclareResolution, PublishOutcome, Role, APP_API_CHANGES_KEPT, APP_API_CHANGES_PAGE_CAP,
+    APP_API_CHANGES_PAGE_DEFAULT, APP_API_ERROR_CODES, APP_API_ERROR_REASONS,
+    APP_API_MANIFEST_ACCESS_ENTRIES, APP_API_MAX_BODY_BYTES, APP_API_MUTATIONS_PER_REQUEST,
+    APP_API_READ_PAGE_CAP, APP_API_READ_PAGE_DEFAULT,
 };
 pub use discover::socket_path;
 pub use error::{ApiError, Error, Result, BUSY_CODES, KEY_FILLING_CODE, SCHEMA_ABSENT_CODE};

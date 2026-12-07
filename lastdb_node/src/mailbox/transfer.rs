@@ -15,7 +15,7 @@ use crate::cloud_backup_client::build_shared_http_client;
 use crate::profile::endpoints::{exemem_api_url_for, Environment};
 
 use super::http::{classify_api, field_error, get_object, https_url, post_json, put_object};
-use super::{contract_err, ensure_enabled, public_read_url, MailboxError};
+use super::{contract_err, public_read_url, MailboxError};
 
 /// Key, checksum, and size of an object that was stored.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,7 +28,7 @@ pub struct StoredObject {
     pub size: u64,
 }
 
-/// Paid mailbox client. Constructing it requires mailbox to be on.
+/// Paid mailbox client. App-facing callers enforce the `mailbox` permission.
 pub struct MailboxClient {
     env: Environment,
     api_key: Zeroizing<String>,
@@ -45,7 +45,6 @@ impl std::fmt::Debug for MailboxClient {
 impl MailboxClient {
     /// Open a client for `env` using a bearer API key.
     pub fn connect(env: Environment, api_key: &str) -> Result<Self, MailboxError> {
-        ensure_enabled()?;
         if !acceptable_key(api_key) {
             return Err(MailboxError::Configuration("api_key"));
         }
@@ -62,7 +61,6 @@ impl MailboxClient {
         &self,
         object: &[u8],
     ) -> Result<MailboxUploadResponse, MailboxError> {
-        ensure_enabled()?;
         let prepared = prepare(object)?;
         let request = MailboxUploadRequest {
             kind: prepared.kind,
@@ -87,15 +85,17 @@ impl MailboxClient {
         object: &[u8],
         response: &MailboxUploadResponse,
     ) -> Result<StoredObject, MailboxError> {
-        ensure_enabled()?;
         let prepared = prepare(object)?;
         store(&self.transfer, &prepared, response, object).await
     }
 
     /// `POST /mailbox/v1/upload`, then PUT the object to the 5-minute URL.
     pub async fn upload(&self, object: &[u8]) -> Result<StoredObject, MailboxError> {
-        let response = self.presign_upload(object).await?;
-        self.put_presigned(object, &response).await
+        let result = match self.presign_upload(object).await {
+            Ok(response) => self.put_presigned(object, &response).await,
+            Err(error) => Err(error),
+        };
+        confirm_upload(self.env, object, result).await
     }
 
     /// `POST /mailbox/v1/voucher`. LastDB Cloud stores the hash, not a raw voucher.
@@ -104,7 +104,6 @@ impl MailboxClient {
         request: &MailboxVoucherRequest,
         now_ms: u64,
     ) -> Result<MailboxVoucherResponse, MailboxError> {
-        ensure_enabled()?;
         check_voucher(request, now_ms).map_err(field_error)?;
         let (status, body) = post_json(
             &self.http,
@@ -135,7 +134,6 @@ pub async fn presign_invite_upload(
     voucher: &str,
     object: &[u8],
 ) -> Result<MailboxUploadResponse, MailboxError> {
-    ensure_enabled()?;
     let prepared = prepare(object)?;
     if prepared.kind != MailboxUploadKind::Mailbox {
         return Err(MailboxError::Contract("object.kind"));
@@ -174,7 +172,6 @@ pub async fn complete_presigned_upload(
     object: &[u8],
     response: &MailboxUploadResponse,
 ) -> Result<StoredObject, MailboxError> {
-    ensure_enabled()?;
     let prepared = prepare(object)?;
     let transfer = transfer_client()?;
     store(&transfer, &prepared, response, object).await
@@ -186,8 +183,43 @@ pub async fn invite_upload(
     voucher: &str,
     object: &[u8],
 ) -> Result<StoredObject, MailboxError> {
-    let response = presign_invite_upload(env, voucher, object).await?;
-    complete_presigned_upload(object, &response).await
+    let result = match presign_invite_upload(env, voucher, object).await {
+        Ok(response) => complete_presigned_upload(object, &response).await,
+        Err(error) => Err(error),
+    };
+    confirm_upload(env, object, result).await
+}
+
+/// A lost PUT reply is recoverable only when the immutable address holds exactly these bytes.
+async fn confirm_upload(
+    env: Environment,
+    object: &[u8],
+    result: Result<StoredObject, MailboxError>,
+) -> Result<StoredObject, MailboxError> {
+    if result != Err(MailboxError::WriteOnce) {
+        return result;
+    }
+    let prepared = prepare(object)?;
+    let kind = match prepared.kind {
+        MailboxUploadKind::Mailbox => ObjectKind::Mailbox,
+        MailboxUploadKind::DeliverObject => ObjectKind::DeliverObject,
+    };
+    let existing = read_public(&http_client()?, env, kind, &prepared.address).await?;
+    let Some(existing) = existing else {
+        // Public CDN negative caches can briefly outlive a successful immutable PUT.
+        return Err(MailboxError::Transport);
+    };
+    if existing.as_slice() != object {
+        return Err(MailboxError::WriteOnce);
+    }
+    Ok(StoredObject {
+        key: match kind {
+            ObjectKind::Mailbox => prepared.address.mailbox_key(),
+            ObjectKind::DeliverObject => prepared.address.deliver_key(),
+        },
+        sha256: prepared.sha256,
+        size: prepared.size,
+    })
 }
 
 /// GET one object from the public host. HTTP 404 is `Ok(None)`.
@@ -196,7 +228,6 @@ pub async fn fetch_public(
     kind: ObjectKind,
     address: &ObjectAddress,
 ) -> Result<Option<Vec<u8>>, MailboxError> {
-    ensure_enabled()?;
     read_public(&http_client()?, env, kind, address).await
 }
 
@@ -249,7 +280,10 @@ async fn store(
         MailboxUploadKind::Mailbox => prepared.address.mailbox_key(),
         MailboxUploadKind::DeliverObject => prepared.address.deliver_key(),
     };
-    if response.key != expected || response.expires_in_seconds != PRESIGN_TTL_SECONDS {
+    if response.key != expected
+        || response.expires_in_seconds == 0
+        || response.expires_in_seconds > PRESIGN_TTL_SECONDS
+    {
         return Err(MailboxError::Contract("upload.response"));
     }
     relay_protocol::presigned::validate_presigned_url("", &response.url)

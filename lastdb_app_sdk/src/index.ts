@@ -34,6 +34,7 @@ export type {
   DatabasesGrantMember,
   DatabasesGrantReply,
   DatabasesGrantRequest,
+  DatabasesPublicationStatusRequest,
   DatabasesGrantsReply,
   DatabasesGrantsRequest,
   DatabasesHead,
@@ -181,3 +182,4 @@ export type {
   PermissionCategory,
   TransportErrorKind,
 } from './errors.js';
+export type { MailboxHeader, MailboxReply, MailboxRequest } from './mailbox.js';

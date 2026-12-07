@@ -8,7 +8,7 @@ use exemem_cloud_api::mailbox::{
     MailboxUploadKind, CROSS_ACCOUNT_CODE, QUOTA_BYTES_FIELD, RATE_LIMITED_CODE,
     SIZE_EXCEEDED_FIELD,
 };
-use reqwest::header::{CONTENT_LENGTH, IF_NONE_MATCH};
+use reqwest::header::{CONTENT_LENGTH, IF_NONE_MATCH, USER_AGENT};
 use reqwest::{Client, Response, Url};
 use serde::Serialize;
 
@@ -119,6 +119,10 @@ pub(super) async fn get_object(
 ) -> Result<Option<Vec<u8>>, MailboxError> {
     let resp = http
         .get(url.clone())
+        .header(
+            USER_AGENT,
+            format!("LastDB-Mailbox/{}", crate::version::build_version()),
+        )
         .timeout(TRANSFER_TIMEOUT)
         .send()
         .await

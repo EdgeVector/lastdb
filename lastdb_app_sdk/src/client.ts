@@ -8,6 +8,7 @@
  */
 
 import { existsSync } from 'node:fs';
+import { executeMailbox, type MailboxReply, type MailboxRequest } from './mailbox.js';
 import { basename, dirname } from 'node:path';
 
 import { LASTDB_SDK_API_VERSION } from './apiVersion.generated.js';
@@ -192,6 +193,11 @@ export class LastDbClient<DatabaseId extends string | undefined = undefined> {
   /** `POST /v1/x/app_bind` — bind a capability socket for a registered app. */
   appBind(request: AppBindExtensionRequest): Promise<AppBindExtensionReply> {
     return executeAppBind(this.context, request);
+  }
+
+  /** Generic app-scoped sealed messaging. Requires the mailbox extension. */
+  mailbox(request: MailboxRequest): Promise<MailboxReply> {
+    return executeMailbox(this.context, request);
   }
 
   /**

@@ -42,6 +42,7 @@ struct RawDevEndpoints {
     registry_index: Option<String>,
     registry_api: Option<String>,
     registry_list_key: Option<String>,
+    registry_list_key_shared_with_prod: bool,
     node_index: Option<String>,
     mailbox_origin: Option<String>,
     node_release_keys: Vec<String>,
@@ -254,10 +255,13 @@ fn matches_prod_key(candidate: &str) -> bool {
     if key.is_empty() {
         return false;
     }
-    same_key(key, gen::PROD_REGISTRY_LIST_KEY.trim())
-        || gen::PROD_NODE_RELEASE_KEYS
-            .iter()
-            .any(|prod| same_key(key, prod.trim()))
+    same_key(key, gen::PROD_REGISTRY_LIST_KEY.trim()) || matches_prod_node_key(key)
+}
+
+fn matches_prod_node_key(candidate: &str) -> bool {
+    gen::PROD_NODE_RELEASE_KEYS
+        .iter()
+        .any(|prod| same_key(candidate.trim(), prod.trim()))
 }
 
 fn validate_dev_url(field: &str, value: Option<&str>) -> Result<(), String> {
@@ -291,11 +295,12 @@ fn validate_parsed_dev_endpoints(parsed: &RawDevEndpoints) -> Result<(), String>
     ] {
         validate_dev_url(field, url)?;
     }
-    if parsed
-        .registry_list_key
-        .as_deref()
-        .is_some_and(matches_prod_key)
-    {
+    if parsed.registry_list_key.as_deref().is_some_and(|key| {
+        matches_prod_key(key)
+            && !(parsed.registry_list_key_shared_with_prod
+                && same_key(key.trim(), gen::PROD_REGISTRY_LIST_KEY.trim())
+                && !matches_prod_node_key(key))
+    }) {
         tracing::warn!(
             "runtime DEV configuration reuses a compiled-in PROD public key; rejecting DEV config"
         );

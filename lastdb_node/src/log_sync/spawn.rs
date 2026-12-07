@@ -95,7 +95,8 @@ async fn one_round(
     if crate::soft_restart::requested() {
         return;
     }
-    let base = crate::cloud::relay_base_url(&host.home);
+    let base = crate::cloud::relay_base_url(&host.home)
+        .or_else(|| host.owned.rows().into_iter().find_map(|row| row.relay));
     retries.select(base.as_deref());
     match base {
         None => {
@@ -205,9 +206,7 @@ async fn run_turn_and_pause(
     }
 }
 
-/// One turn of every open database of the table, the default database first. A database
-/// whose store is not open runs no turn: `/api/status` names it.
-async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries, fast_proof: bool) {
+async fn open_waiting_databases(host: &Arc<Host>, retries: &mut Retries) {
     // A database that waits for its birth opens when the relay gives it. Its turn runs below.
     for waiting in host.databases.waiting() {
         if crate::soft_restart::requested() {
@@ -225,6 +224,27 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries,
             super::Waited::Open | super::Waited::Failed(_) => {}
         }
     }
+}
+
+fn routed_client(
+    host: &Host,
+    route: Option<&str>,
+    current: &RelayClient,
+) -> Result<Option<RelayClient>, String> {
+    route
+        .filter(|base| base.trim_end_matches('/') != current.base)
+        .map(|base| {
+            let mut client = RelayClient::for_host(host, base)?;
+            client.refresh_usage(host);
+            Ok(client)
+        })
+        .transpose()
+}
+
+/// One turn of every open database of the table, the default database first. A database
+/// whose store is not open runs no turn: `/api/status` names it.
+async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries, fast_proof: bool) {
+    open_waiting_databases(host, retries).await;
     let mut databases = host.databases.all();
     databases.sort_by_key(|database| database.id != host.owned.default_id());
     for database in databases {
@@ -239,7 +259,24 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries,
         }
         let one = Seen::before(host, database);
         let id = one.database.id.as_str();
+        let route = crate::cloud::explicit_relay_url()
+            .or_else(|| host.owned.row_of(id).and_then(|row| row.relay));
+        if route.is_none() && crate::cloud::relay_base_url(&host.home).is_none() {
+            continue;
+        }
+        let routed = routed_client(host, route.as_deref(), client);
+        let routed = match routed {
+            Ok(client) => client,
+            Err(error) => {
+                host.cloud_sync.record_turn(id, Some(error));
+                continue;
+            }
+        };
+        let client = routed.as_ref().unwrap_or(client);
         let turn = Box::pin(super::personal::turn(host, client, &one.database)).await;
+        if let Some(revision) = client.announced_revision() {
+            host.cloud_sync.record_relay_revision(revision);
+        }
         let permanent = client.take_permanent(id);
         if let Some(reason) = client.take_upgrade(id) {
             retries.hold(id);

@@ -52,7 +52,7 @@ async fn open_waiting_inner(host: &Host, database_id: &str) -> Waited {
         };
     };
     let owner = entry.owner_hex(NodeKey::from_bytes(host.keypair.public_key_bytes()));
-    let asked = match client_of(host) {
+    let asked = match client_of(host, database_id) {
         Ok(client) => {
             let result = Box::pin(personal::prepare_join(
                 host,
@@ -207,7 +207,10 @@ async fn finish_non_snapshot_join(
     personal::pull_joined(host, client, database_id).await
 }
 
-fn client_of(host: &Host) -> Result<RelayClient, String> {
-    let base = super::relay_base_url(&host.home).ok_or("cloud sync is not connected")?;
+fn client_of(host: &Host, database_id: &str) -> Result<RelayClient, String> {
+    let base = crate::cloud::explicit_relay_url()
+        .or_else(|| host.owned.row_of(database_id).and_then(|row| row.relay))
+        .or_else(|| super::relay_base_url(&host.home))
+        .ok_or("cloud sync is not connected")?;
     RelayClient::for_host(host, &base)
 }

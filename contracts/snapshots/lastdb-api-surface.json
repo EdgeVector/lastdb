@@ -46,7 +46,8 @@
   "extensions": [
     "app_bind",
     "changes",
-    "databases"
+    "databases",
+    "mailbox"
   ],
   "app_routes": [
     "/api/databases",

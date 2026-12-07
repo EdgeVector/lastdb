@@ -14,6 +14,7 @@ and prints them side by side.
 import base64
 import json
 import time
+import uuid
 
 from record_runs import definition, require
 from shared_proof_admin import call
@@ -149,3 +150,34 @@ def prove_permission(pub, reader, default):
               f"grant {row['grant']}, link {row['link']}, snapshot {row['snapshot']}, "
               f"schema declaration (declare_schema) {row['declare_schema']}", flush=True)
     return rows
+
+
+def prove_grant_operation(pub, reader, wait):
+    """An ordinary grant's retry identity binds one recipient and survives a publisher restart."""
+    relay = pub.node.environment["LASTDB_RELAY_URL"]
+    pub.node.stop()
+    pub.node.environment["LASTDB_RELAY_URL"] = "http://127.0.0.1:9"
+    pub.node.start()
+    headers = {"Idempotency-Key": str(uuid.uuid4())}
+    grant = {"action": "grant", "database": pub.db, "grantee": reader.key, "role": "read",
+        "until_ms": int(time.time() * 1000) + GRANT_MS, "period_ms": GRANT_MS + 60000}
+    first = pub.act(headers=headers, **grant)
+    status = {"action": "publication_status", "database": pub.db,
+        "entry_hash": first["entryHash"], "writer_seq": first["writerSeq"]}
+    require(pub.act(**status)["status"] == "pending", "an offline grant claimed publication")
+    pub.act(expect=404, **{**status, "writer_seq": first["writerSeq"] + 1})
+    pub.act(expect=404, **{**status, "entry_hash": "01" * 32})
+    require(pub.act(headers=headers, **grant) == first, "grant retry changed its acknowledgement")
+    pub.act(expect=409, headers=headers, **{**grant, "grantee": pub.key})
+    pub.node.stop()
+    pub.node.environment["LASTDB_RELAY_URL"] = relay
+    pub.node.start()
+    require(pub.act(headers=headers, **grant) == first, "grant retry changed after publisher restart")
+    wait("the exact grant's durable relay acknowledgement", lambda: pub.act(**status)["status"] == "published")
+    pub.node.stop()
+    pub.node.start()
+    require(pub.act(**status)["status"] == "published", "grant publication was lost after restart")
+    pub.act(expect=409, headers=headers, **{**grant, "role": "submit"})
+    print("Grant retry: exact acknowledgement and publication survive restart; changed recipient/role conflicts; offline grant stays pending", flush=True)
+    return {"same_ack": True, "restart_same_ack": True, "changed_parameters": 409,
+        "offline_publication": "pending", "online_publication": "published", "restart_publication": "published"}

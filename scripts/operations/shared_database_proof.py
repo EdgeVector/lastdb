@@ -61,6 +61,7 @@ from shared_proof_upgrade import prove_upgrade_hold  # noqa: E402
 from shared_proof_table import prove_table  # noqa: E402
 from shared_proof_write import prove_write  # noqa: E402
 from shared_proof_rule import prove_record_rule  # noqa: E402
+from shared_proof_permission import prove_grant_operation  # noqa: E402
 
 APP = "relayproof"
 SCHEMA = "relayproof/Note"
@@ -258,6 +259,7 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     for member in (a, b, c):
         member.db = pub.db
         member.act(action="accept", link=link)
+    OUTCOMES["grant_operation"] = prove_grant_operation(pub, c, wait)
     write_end_ms = int(time.time() * 1000) + WRITE_GRANT_MS
     for member, role, until_ms in ((a, "submit", write_end_ms), (b, "submit", write_end_ms),
                                    (c, "read", write_end_ms + LONG_GRANT_MS)):

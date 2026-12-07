@@ -182,7 +182,8 @@ pub(in crate::exec) fn serve(
         | DataRoute::V1Write
         | DataRoute::V1AppBind
         | DataRoute::V1Changes
-        | DataRoute::V1Databases),
+        | DataRoute::V1Databases
+        | DataRoute::V1Mailbox),
     ) = routed
     else {
         return app_api::refuse(404, "the app socket serves only the app API");

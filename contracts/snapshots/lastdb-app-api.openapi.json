@@ -408,6 +408,10 @@
             ],
             "type": "string"
           },
+          "status": {
+            "description": "Present only on publication_status: pending or published, from the durable relay acknowledgement of this exact grant.",
+            "type": "string"
+          },
           "until_ms": {
             "minimum": 1,
             "type": "integer"
@@ -741,6 +745,31 @@
         ],
         "type": "object"
       },
+      "DatabasesPublicationStatusRequest": {
+        "additionalProperties": false,
+        "description": "Exact publication state of a grant this device authored, from its durable upload acknowledgement. Unknown hashes, another device's grant, or a different sequence are refused.",
+        "properties": {
+          "action": {
+            "const": "publication_status"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseSelector"
+          },
+          "entry_hash": {
+            "type": "string"
+          },
+          "writer_seq": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action",
+          "entry_hash",
+          "writer_seq"
+        ],
+        "type": "object"
+      },
       "DatabasesPublish": {
         "additionalProperties": false,
         "description": "How many proposals of this member the relay has not acknowledged, and the last relay append attempt. pending is null until a path in this process reads the replica. Owned databases omit this object.",
@@ -948,6 +977,9 @@
           },
           {
             "$ref": "#/components/schemas/DatabasesWriteStatusRequest"
+          },
+          {
+            "$ref": "#/components/schemas/DatabasesPublicationStatusRequest"
           }
         ]
       },
@@ -1363,7 +1395,7 @@
         "description": "The access block on the signed listing. Publish replaces each schema name with that name and its definition id. The string * stays * and means every schema. * is allowed at every app API version. Unknown keys are rejected.",
         "properties": {
           "extensions": {
-            "description": "Extension names. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. Unknown names fail install. This build grants changes and databases.",
+            "description": "Extension names. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. Install grants only names this node advertises in GET /api/version.",
             "items": {
               "type": "string"
             },
@@ -1397,12 +1429,46 @@
           }
         ]
       },
+      "MailboxReply": {
+        "additionalProperties": true,
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "MailboxRequest": {
+        "additionalProperties": true,
+        "properties": {
+          "action": {
+            "enum": [
+              "identity",
+              "sign",
+              "verify",
+              "seal",
+              "open",
+              "register_voucher",
+              "upload",
+              "fetch"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
       "ManifestAccess": {
         "description": "The access block a developer writes in the app manifest. Publish reads read, write, and extensions and ignores any other key. read and write are each a list of schema names or the string *. A schema name is 1 to 128 characters of ASCII letters, digits, underscore, dot, slash, or hyphen. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. A name that breaks those rules fails publish with one generic message. The schema entry itself is not defined here.",
         "properties": {
           "extensions": {
             "$ref": "#/components/schemas/ManifestNameList",
-            "description": "Extension names the app calls. The list is not limited to changes and databases. Install refuses a name this build cannot grant. This build grants changes and databases. * is not a value here."
+            "description": "Extension names the app calls. Install grants only names this node advertises in GET /api/version. * is not a value here."
           },
           "read": {
             "$ref": "#/components/schemas/ManifestSchemaSide",
@@ -2470,7 +2536,7 @@
             }
           },
           {
-            "description": "Optional retry key (1 to 128 visible ASCII bytes) forwarded on action=create to derive a deterministic database id and birth.",
+            "description": "Optional retry key (1 to 128 visible ASCII bytes): create derives a deterministic database id and birth; grant durably binds exact parameters and returns the original acknowledgement on retry.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
@@ -2533,6 +2599,75 @@
         ],
         "summary": "Read schema metadata under schema read grants; database administration requires the databases extension. This extension has no version."
       }
+    },
+    "/v1/x/mailbox": {
+      "post": {
+        "operationId": "mailbox",
+        "parameters": [
+          {
+            "description": "Optional client label reported by GET /api/ops.",
+            "in": "header",
+            "name": "X-LastDB-Client",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MailboxRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailboxReply"
+                }
+              }
+            },
+            "description": "The action result. Node private keys never leave the daemon."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "507": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {},
+          {
+            "app": []
+          }
+        ],
+        "summary": "App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension. No invitation or database semantics."
+      }
     }
   },
   "security": [
@@ -2546,6 +2681,7 @@
   "x-lastdb-launcher-environment": {
     "LASTDB_APP": "The app id from the installed receipt. The app sends it as the X-LastDB-App header. POST /api/apps/register echoes the app id it was sent, and install sends this id.",
     "LASTDB_APP_DATA": "The app data directory, <apps root>/<app>/data. It stays in place across an upgrade and a launch. The grant records this path at install.",
+    "LASTDB_HOME": "Selected node home directory. Location only; app permissions still use the capability socket.",
     "LASTDB_SOCKET_PATH": "Absolute path of the per-app capability socket (/tmp/lastdb-app-<uuid>/<N>) bound via POST /api/apps/bind, falling back to <home>/apps.sock when the daemon is down or does not serve /api/apps/bind.",
     "TMPDIR": "Temporary directory the launcher creates at LASTDB_APP_DATA/tmp."
   },

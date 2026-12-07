@@ -142,6 +142,8 @@ export interface DatabasesAcceptLinkRequest {
   role?: never;
   until_ms?: never;
   mutation_id?: never;
+  entry_hash?: never;
+  writer_seq?: never;
 }
 
 export interface DatabasesBootstrapRelayReply {
@@ -171,6 +173,8 @@ export interface DatabasesBootstrapRelayRequest {
   role?: never;
   until_ms?: never;
   mutation_id?: never;
+  entry_hash?: never;
+  writer_seq?: never;
 }
 
 /** POST /api/databases. Every database is made the same way. A present Idempotency-Key header is forwarded as a retry key of 1 to 128 visible ASCII bytes: the node derives the database id and its birth from its node seed and the key, so a retry returns the same database. Read the id from the reply. */
@@ -193,6 +197,8 @@ export interface DatabasesCreateRequest {
   role?: never;
   until_ms?: never;
   mutation_id?: never;
+  entry_hash?: never;
+  writer_seq?: never;
 }
 
 /** create and accept. database is the owner row. */
@@ -233,6 +239,8 @@ export interface DatabasesDeclareRequest {
   role?: never;
   until_ms?: never;
   mutation_id?: never;
+  entry_hash?: never;
+  writer_seq?: never;
 }
 
 export interface DatabasesGrantMember {
@@ -258,6 +266,8 @@ export interface DatabasesGrantReply {
   /** Integer. Minimum 1. */
   renew_until_ms?: number;
   role: 'read' | 'submit' | 'write';
+  /** Present only on publication_status: pending or published, from the durable relay acknowledgement of this exact grant. */
+  status?: string;
   /** Integer. Minimum 1. */
   until_ms: number;
   user_hash: string;
@@ -289,6 +299,8 @@ export interface DatabasesGrantRequest {
   retention?: never;
   schema?: never;
   mutation_id?: never;
+  entry_hash?: never;
+  writer_seq?: never;
 }
 
 /** The folded grants: each member with its strongest role in force now. Members whose grants have all ended, and never-granted keys, are absent. any is present only while public read is in force. entryHash and writerSeq name the latest signed grant. */
@@ -329,6 +341,8 @@ export interface DatabasesGrantsRequest {
   role?: never;
   until_ms?: never;
   mutation_id?: never;
+  entry_hash?: never;
+  writer_seq?: never;
 }
 
 export interface DatabasesHead {
@@ -365,6 +379,8 @@ export interface DatabasesHeadsRequest {
   role?: never;
   until_ms?: never;
   mutation_id?: never;
+  entry_hash?: never;
+  writer_seq?: never;
 }
 
 /** One database from list, create, or accept. The row says what this node's key may do in the database, not what kind of database it is. may is absent while the store of the database is not open. role is the role the birth and the grants give this node's key, when they give one. publish is the state of this node's own uploads to a database it registered from a link. */
@@ -414,6 +430,8 @@ export interface DatabasesListRequest {
   role?: never;
   until_ms?: never;
   mutation_id?: never;
+  entry_hash?: never;
+  writer_seq?: never;
 }
 
 /** What the admission function lets this node's key do in a database now, from the birth and the grants the database holds. */
@@ -425,6 +443,30 @@ export interface DatabasesMay {
   read: boolean;
   snapshot: boolean;
   write: boolean;
+}
+
+/** Exact publication state of a grant this device authored, from its durable upload acknowledgement. Unknown hashes, another device's grant, or a different sequence are refused. */
+export interface DatabasesPublicationStatusRequest {
+  action: 'publication_status';
+  database?: DatabaseSelector;
+  entry_hash: string;
+  /** Integer. Minimum 0. */
+  writer_seq: number;
+  databaseId?: never;
+  name?: never;
+  link?: never;
+  include_definition_ids?: never;
+  include_full?: never;
+  app_id?: never;
+  intent?: never;
+  retention?: never;
+  schema?: never;
+  grantee?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
+  role?: never;
+  until_ms?: never;
+  mutation_id?: never;
 }
 
 /** How many proposals of this member the relay has not acknowledged, and the last relay append attempt. pending is null until a path in this process reads the replica. Owned databases omit this object. */
@@ -469,6 +511,8 @@ export interface DatabasesRelaysRequest {
   role?: never;
   until_ms?: never;
   mutation_id?: never;
+  entry_hash?: never;
+  writer_seq?: never;
 }
 
 /** Removing a member: a grant that copies the grantee's newest grant with renew-until now. Renewal stops, and access ends at the current grant end, at most one period away. 404 when the grantee holds no grant. The reply is DatabasesGrantReply. */
@@ -491,13 +535,15 @@ export interface DatabasesRemoveMemberRequest {
   role?: never;
   until_ms?: never;
   mutation_id?: never;
+  entry_hash?: never;
+  writer_seq?: never;
 }
 
 /** Success JSON for an action. */
 export type DatabasesReply = DatabasesListReply | DatabasesDatabaseReply | DatabasesSchemasReply | DatabasesDeclareReply | DatabasesGrantReply | DatabasesGrantsReply | DatabasesHeadsReply | DatabasesRelaysReply | DatabasesBootstrapRelayReply | DatabasesShareLinkReply | DatabasesStatusReply;
 
 /** One action. A field from another action is invalid_request. */
-export type DatabasesRequest = DatabasesListRequest | DatabasesCreateRequest | DatabasesAcceptLinkRequest | DatabasesSchemasRequest | DatabasesDeclareRequest | DatabasesGrantRequest | DatabasesRemoveMemberRequest | DatabasesGrantsRequest | DatabasesHeadsRequest | DatabasesRelaysRequest | DatabasesBootstrapRelayRequest | DatabasesShareLinkRequest | DatabasesWriteStatusRequest;
+export type DatabasesRequest = DatabasesListRequest | DatabasesCreateRequest | DatabasesAcceptLinkRequest | DatabasesSchemasRequest | DatabasesDeclareRequest | DatabasesGrantRequest | DatabasesRemoveMemberRequest | DatabasesGrantsRequest | DatabasesHeadsRequest | DatabasesRelaysRequest | DatabasesBootstrapRelayRequest | DatabasesShareLinkRequest | DatabasesWriteStatusRequest | DatabasesPublicationStatusRequest;
 
 /** ttl_days or ttl_seconds, not both. It sits beside schema, not inside it. */
 export interface DatabasesRetention {
@@ -549,6 +595,8 @@ export interface DatabasesSchemasRequest {
   role?: never;
   until_ms?: never;
   mutation_id?: never;
+  entry_hash?: never;
+  writer_seq?: never;
 }
 
 /** The owner open-material envelope. link is one opaque token People can wrap as a consent code, not a URL. */
@@ -579,6 +627,8 @@ export interface DatabasesShareLinkRequest {
   role?: never;
   until_ms?: never;
   mutation_id?: never;
+  entry_hash?: never;
+  writer_seq?: never;
 }
 
 export interface DatabasesStatusReply {
@@ -608,6 +658,8 @@ export interface DatabasesWriteStatusRequest {
   renew_until_ms?: never;
   role?: never;
   until_ms?: never;
+  entry_hash?: never;
+  writer_seq?: never;
 }
 
 /** Schema name to the definition id of the one version the app was built against. At most 256 entries. A name is 1 to 128 characters of ASCII letters, digits, underscore, dot, slash, or hyphen. A definition id is 64 lowercase hex characters. */
@@ -680,7 +732,7 @@ export interface KeyInput {
 
 /** The access block on the signed listing. Publish replaces each schema name with that name and its definition id. The string * stays * and means every schema. * is allowed at every app API version. Unknown keys are rejected. */
 export interface ListingAccess {
-  /** Extension names. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. Unknown names fail install. This build grants changes and databases. Maximum items 256. */
+  /** Extension names. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. Install grants only names this node advertises in GET /api/version. Maximum items 256. */
   extensions: string[];
   /** Schemas the app reads, or * for every schema. */
   read: ListingSchemaSide;
@@ -691,9 +743,19 @@ export interface ListingAccess {
 /** Schema name to definition id, or * for every schema. */
 export type ListingSchemaSide = AllSchemas | DefinitionMap;
 
+export interface MailboxReply {
+  ok: boolean;
+  [key: string]: unknown;
+}
+
+export interface MailboxRequest {
+  action: 'identity' | 'sign' | 'verify' | 'seal' | 'open' | 'register_voucher' | 'upload' | 'fetch';
+  [key: string]: unknown;
+}
+
 /** The access block a developer writes in the app manifest. Publish reads read, write, and extensions and ignores any other key. read and write are each a list of schema names or the string *. A schema name is 1 to 128 characters of ASCII letters, digits, underscore, dot, slash, or hyphen. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. A name that breaks those rules fails publish with one generic message. The schema entry itself is not defined here. */
 export interface ManifestAccess {
-  /** Extension names the app calls. The list is not limited to changes and databases. Install refuses a name this build cannot grant. This build grants changes and databases. * is not a value here. */
+  /** Extension names the app calls. Install grants only names this node advertises in GET /api/version. * is not a value here. */
   extensions: ManifestNameList;
   /** Schemas the app reads. * means every schema and names none. */
   read: ManifestSchemaSide;

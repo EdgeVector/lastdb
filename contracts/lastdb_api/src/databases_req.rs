@@ -1,4 +1,4 @@
-//! Canonical `POST /v1/x/databases` request DTOs (all 13 actions).
+//! Canonical `POST /v1/x/databases` request DTOs (all 14 actions).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -20,6 +20,7 @@ define_literal_tag!(const ActionRelays = "relays");
 define_literal_tag!(const ActionBootstrapRelay = "bootstrap_relay");
 define_literal_tag!(const ActionShareLink = "share_link");
 define_literal_tag!(const ActionWriteStatus = "write_status");
+define_literal_tag!(const ActionPublicationStatus = "publication_status");
 define_literal_tag!(const IntentCatalogSync = "catalog_sync");
 
 #[cfg(feature = "schema")]
@@ -291,6 +292,19 @@ pub struct DatabasesWriteStatusRequest {
     pub mutation_id: String,
 }
 
+/// Exact publication state of a grant this device authored, from its durable upload acknowledgement. Unknown hashes, another device's grant, or a different sequence are refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct DatabasesPublicationStatusRequest {
+    pub action: ActionPublicationStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
+    pub database: Option<DatabaseSelector>,
+    pub entry_hash: String,
+    pub writer_seq: u64,
+}
+
 /// One action. A field from another action is invalid_request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -309,4 +323,5 @@ pub enum DatabasesRequest {
     BootstrapRelay(DatabasesBootstrapRelayRequest),
     ShareLink(DatabasesShareLinkRequest),
     WriteStatus(DatabasesWriteStatusRequest),
+    PublicationStatus(DatabasesPublicationStatusRequest),
 }

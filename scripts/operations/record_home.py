@@ -16,6 +16,7 @@ from harness import HOME_FORMAT, marker_format, poll_until  # noqa: E402
 import v1_records as v1  # noqa: E402
 import record_app_api, record_inline_files, record_named_databases, record_runs  # noqa: E401,E402
 import record_app_api_databases, record_app_binding, record_commit_log  # noqa: E401,E402
+import record_mailbox, record_dev_config
 from record_runs import (  # noqa: E402
     BY_BUCKET, FIELDS, definition, held, ids, ledger, listed_hashes, refused, require, system_seed,
 )
@@ -313,6 +314,8 @@ def main():
         record_runs.check(node)
         record_inline_files.exercise_drop_tracking(node)
         record_app_api.exercise(node)
+        record_mailbox.exercise(node)
+        record_dev_config.exercise(node, args.cli.resolve(strict=True))
         record_commit_log.check(
             node,
             write=lambda key, values: mutate(node, "RecordById", key, values, "create"),

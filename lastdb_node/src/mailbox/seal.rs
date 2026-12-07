@@ -19,7 +19,7 @@ use sha2::Sha256;
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
-use super::{contract_err, ensure_enabled, MailboxError};
+use super::{contract_err, MailboxError};
 
 /// Seal `plaintext` to `recipient_public` and join it to `header`.
 pub fn seal_mailbox(
@@ -27,7 +27,6 @@ pub fn seal_mailbox(
     plaintext: &[u8],
     recipient_public: &[u8; 32],
 ) -> Result<Vec<u8>, MailboxError> {
-    ensure_enabled()?;
     require_kind(header, ObjectKind::Mailbox)?;
     let recipient = Hex32::from_bytes(*recipient_public);
     require_x25519_key(recipient).map_err(contract_err)?;
@@ -59,7 +58,6 @@ pub fn open_mailbox(
     object: &[u8],
     recipient_secret: &[u8; 32],
 ) -> Result<Zeroizing<Vec<u8>>, MailboxError> {
-    ensure_enabled()?;
     let sealed = split_object(object).map_err(contract_err)?;
     require_kind(&sealed.header, ObjectKind::Mailbox)?;
     let ephemeral = ephemeral_public(sealed.ciphertext)?;
@@ -90,7 +88,6 @@ pub fn seal_deliver(
     plaintext: &[u8],
     link_key: &LinkKey,
 ) -> Result<Vec<u8>, MailboxError> {
-    ensure_enabled()?;
     require_kind(header, ObjectKind::DeliverObject)?;
     link_key.check().map_err(contract_err)?;
     let aad = associated_data(header).map_err(contract_err)?;
@@ -102,7 +99,6 @@ pub fn seal_deliver(
 
 /// Open a deliver object with its link key.
 pub fn open_deliver(object: &[u8], link_key: &LinkKey) -> Result<Vec<u8>, MailboxError> {
-    ensure_enabled()?;
     link_key.check().map_err(contract_err)?;
     let sealed = split_object(object).map_err(contract_err)?;
     require_kind(&sealed.header, ObjectKind::DeliverObject)?;

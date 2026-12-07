@@ -1,0 +1,60 @@
+"""Generic mailbox permission and app isolation operations on the record-home node.
+
+Runs only inside the existing isolated CI product operation. No cloud requests.
+"""
+
+import base64
+import json
+from pathlib import Path
+
+from harness import send_unix_request
+from record_runs import require
+
+
+def exercise(node):
+    apps = ("mailboxproof", "othermailbox", "deniedmailbox")
+    for app in apps:
+        node.call("/api/apps/register", {
+            "app": app, "access": {"read": [], "write": [],
+                "extensions": [] if app == apps[2] else ["mailbox"]},
+        })
+    socket = Path(node.socket).with_name("apps.sock")
+
+    def call(app, body):
+        status, raw, *_ = send_unix_request(socket, "POST", "/v1/x/mailbox", body,
+            {"Content-Type": "application/json", "X-LastDB-App": app})
+        return status, json.loads(raw)
+
+    def granted(body):
+        status, reply = call(apps[0], body)
+        require(status == 200, "authorized mailbox operation refused")
+        return reply
+
+    require(call(apps[2], {"action": "identity"})[0] == 403,
+            "mailbox permission was not enforced")
+    identity = granted({"action": "identity"})
+    require(not any("secret" in key or "private" in key for key in identity),
+            "mailbox identity exposed secret material")
+    signed = granted({"action": "sign", "purpose": "opaque-proof", "payload": {"message": "synthetic"}})
+    verified = granted({"action": "verify", "purpose": "opaque-proof", "statement": signed["statement"]})
+    require(verified["signer"] == identity["node_key"] and verified["payload"] == {"message": "synthetic"},
+            "mailbox signature did not preserve opaque data")
+    require(call(apps[1], {"action": "verify", "purpose": "opaque-proof", "statement": signed["statement"]})[0] == 400,
+            "another app accepted a statement outside its namespace")
+    plain = base64.b64encode(b"synthetic opaque mailbox bytes").decode()
+    sealed = granted({"action": "seal", "header": {"version": 1, "kind": "mailbox",
+        "address": "12" * 32, "issued_at_ms": "1"},
+        "recipient_key": identity["encryption_key"], "plaintext": plain})
+    opened = granted({"action": "open", "object": sealed["object"]})
+    require(opened["plaintext"] == plain, "mailbox did not open its own app envelope")
+    require(call(apps[1], {"action": "open", "object": sealed["object"]})[0] == 403,
+            "another app decrypted this app's mailbox")
+    marker = node.home / "mailbox-disabled"
+    marker.write_bytes(b"")
+    try:
+        require(call(apps[0], {"action": "identity"})[0] == 403,
+                "mailbox ignored this home's explicit off setting")
+    finally:
+        marker.unlink()
+    granted({"action": "identity"})
+    print("Mailbox: app permission, scoped signatures, opaque seal/open and cross-app isolation passed", flush=True)

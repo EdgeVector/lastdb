@@ -211,6 +211,10 @@ pub struct DatabasesGrantReply {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
     pub renew_until_ms: Option<u64>,
+    /// Present only on publication_status: pending or published, from the durable relay acknowledgement of this exact grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub status: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

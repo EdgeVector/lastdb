@@ -11,6 +11,7 @@ import type { ClientContext } from './databases.js';
 import { UnexpectedResponseError } from './errors.js';
 import { isObject } from './responseParsers.js';
 import type { JsonValue } from './types.js';
+import type { MailboxReply, MailboxRequest } from './mailbox.js';
 
 export {
   AppApiError,
@@ -46,6 +47,7 @@ export type DatabasesReplyFor<T extends Api.DatabasesRequest> =
   : T extends { action: 'bootstrap_relay' } ? Api.DatabasesBootstrapRelayReply
   : T extends { action: 'share_link' } ? Api.DatabasesShareLinkReply
   : T extends { action: 'write_status' } ? Api.DatabasesStatusReply
+  : T extends { action: 'publication_status' } ? Api.DatabasesGrantReply
   : never;
 
 function invalid(message: string, body: unknown): UnexpectedResponseError {
@@ -70,6 +72,12 @@ async function postAppApi(ctx: ClientContext, path: string, body: unknown): Prom
   const res = await ctx.transport.send('POST', path, opts);
   if (res.status !== 200) throw appApiFailure(res.status, res.body, res.retryAfter);
   return res.body;
+}
+
+export async function executeAppMailbox(ctx: ClientContext, request: MailboxRequest): Promise<MailboxReply> {
+  const body = await postAppApi(ctx, '/v1/x/mailbox', request);
+  if (!isObject(body) || body['ok'] !== true) throw invalid('invalid mailbox reply', body);
+  return body as MailboxReply;
 }
 
 function keyBody(key: Api.KeyInput): Record<string, string | null> {

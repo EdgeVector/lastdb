@@ -49,6 +49,13 @@ pub(super) fn responses() -> Value {
 
 pub(super) fn app_paths() -> Map<String, Value> {
     let mut paths = Map::new();
+    paths.insert(routes::V1_X_MAILBOX.to_owned(), post_op(OpSpec {
+        operation_id: "mailbox",
+        summary: "App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension. No invitation or database semantics.",
+        parameters: Vec::new(), req_schema: "MailboxRequest",
+        ok_description: "The action result. Node private keys never leave the daemon.",
+        ok_schema: "MailboxReply", extra_success: None,
+    }));
     paths.insert(
         routes::V1_READ.to_owned(),
         post_op(OpSpec {
@@ -110,7 +117,7 @@ pub(super) fn app_paths() -> Map<String, Value> {
             operation_id: "databases",
             summary: "Read schema metadata under schema read grants; database administration requires the databases extension. This extension has no version.",
             parameters: vec![idempotency_key_param(
-                "Optional retry key (1 to 128 visible ASCII bytes) forwarded on action=create to derive a deterministic database id and birth.",
+                "Optional retry key (1 to 128 visible ASCII bytes): create derives a deterministic database id and birth; grant durably binds exact parameters and returns the original acknowledgement on retry.",
             )],
             req_schema: "DatabasesRequest",
             ok_description: "The action's success JSON. Without the databases extension, schemas and identity aggregates contain only schemas allowed by the app's read grant.",

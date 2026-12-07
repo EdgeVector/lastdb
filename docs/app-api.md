@@ -13,8 +13,8 @@ This document explains behaviors, invariants, and examples for what `lastdbd` se
 today.
 
 The app API is the interface for apps installed through the app registry. It
-has two core routes (`/v1/read` and `/v1/write`) plus the `changes` and
-`databases` extensions (`/v1/x/changes` and `/v1/x/databases`). Each core route
+has two core routes (`/v1/read` and `/v1/write`) plus the `changes`,
+`databases`, `app_bind`, and `mailbox` extensions. Each core route
 takes a list; one item is a list of one. The owner socket also serves databases,
 sharing, status, the schema catalog, and admin. Record reads and writes go
 through these routes.
@@ -40,7 +40,8 @@ With `--db work`, the launcher calls `POST /api/apps/bind` with
 `{"app":"brain","database":"work"}` and gets `{"socket":"…","data_dir":"…"}`.
 LastDB binds the capability socket to the registered app and the database's ID.
 The launcher supplies the socket and its persistent database-specific data
-directory through `LASTDB_SOCKET_PATH` and `LASTDB_APP_DATA`.
+directory through `LASTDB_SOCKET_PATH` and `LASTDB_APP_DATA`. `LASTDB_HOME`
+names the selected node home for managed child launches; it grants no owner access.
 
 On a database-bound socket, a missing or null database means the bound database
 and an explicit selector must resolve to that same ID. The app's schema and
@@ -1083,3 +1084,48 @@ directly.
 - A path for a file that is only in the cloud. Nothing fetches one file from the cloud on a read yet. A file LastDB holds as bytes on this device gets a path on the app socket when the grant names the app's data folder, and on the owner socket when the read names `file_dir`.
 - A limit on which databases an app may name.
 - `keys_only` still loads the records on the node; it only leaves them out of the reply.
+
+## Opaque mailbox extension
+
+An app declaring `mailbox` can call `POST /v1/x/mailbox`. This permission is
+independent of record and database administration grants. The API transports
+opaque application messages; invitation policy belongs to People.
+Mailbox is on by default; an explicit home or process opt-out also refuses
+this API. An app permission never overrides that setting.
+
+- `identity` returns public node/encryption keys, device id and environment.
+- `sign` takes `purpose` and JSON `payload`, returning a base64 `statement`.
+  `verify` takes that statement and purpose and returns its `signer` and payload.
+  Signatures use the fixed `lastdb-app-mailbox-v1` domain and include the calling
+  app id. A signed app label does not certify which remote executable ran.
+- `seal` takes `header`, `recipient_key` and base64 `plaintext`; `open` takes
+  base64 `object`. Both return base64 bytes. Header `issued_at_ms` is a canonical
+  decimal string. Authenticated plaintext includes the app id; another app
+  cannot obtain the plaintext through this API. No private node key is returned.
+- `register_voucher` takes `voucher_hash`, `address`, `ends_at_ms` and requires
+  the node's connected paid account. It grants one bounded transport upload.
+- `upload` takes base64 `object` and optional `voucher`; `fetch` takes `kind`
+  (`mailbox` or `deliver`) and `address`. Voucher uploads and fetch may specify
+  `environment` (`prod` or configured `dev`); arbitrary endpoint URLs are refused.
+  Fetch returns base64 `object` or null. Upload returns `key`, `sha256`, `size`.
+  Retrying the exact sealed object succeeds when the immutable address already
+  holds those bytes. A different object conflicts; temporarily unavailable
+  public confirmation remains retryable.
+
+All successful replies include `ok: true`. Refusals use the normal app API error
+shape. App-scoped signing cannot sign ordinary grants or database control entries.
+
+The `databases` grant action accepts `Idempotency-Key`. Repeating the same key
+and exact grant parameters returns its original acknowledgement, including its
+original end and signed-entry identity. Changing parameters returns conflict.
+The retry identity is scoped to the app and database and commits with the grant.
+This acknowledgement confirms the local durable signed-log entry and wakes
+publication. A receiver becomes ready only after it verifies and materializes
+the published log; an app must wait for that state before reporting a join complete.
+The `publication_status` action takes `database`, `entry_hash`, and `writer_seq`
+from the grant acknowledgement and returns `entryHash`, `writerSeq`, and
+`status: "pending" | "published"` beside that grant's original role and deadline
+fields. Ordinary grant acknowledgements omit `status`. It point-reads that exact grant's durable
+metadata, verifies this node/device/sequence, and checks the identity-bound
+durable relay upload checkpoint. It makes no cloud request. Unknown hashes,
+another device's grant, and mismatched sequences are refused with 404.

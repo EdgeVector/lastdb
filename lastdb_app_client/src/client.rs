@@ -47,6 +47,10 @@ pub struct Client {
 }
 
 impl Client {
+    /// Generic opaque messaging. Requires the calling app's mailbox extension.
+    pub fn mailbox(&self, request: &serde_json::Value) -> Result<serde_json::Value> {
+        json(&self.app_call("/v1/x/mailbox", request, &[])?)
+    }
     /// Find the socket by [`discover::socket_path`] and name this client. `client_name` goes in
     /// `X-LastDB-Client`, the name `lastdb ops` groups load by. When the launcher set `LASTDB_APP`
     /// (or an install step set `LASTDB_APP_ID`), each request also names that app in
