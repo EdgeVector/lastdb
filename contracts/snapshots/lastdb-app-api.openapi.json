@@ -51,7 +51,7 @@
       },
       "AppBindExtensionRequest": {
         "additionalProperties": false,
-        "description": "`POST /v1/x/app_bind` request body.\n\nRequires the `\"app_bind\"` extension on the calling app's grant. Binds a per-app capability socket for an already-registered target app (`app`), optionally scoped to `database`.",
+        "description": "`POST /v1/x/app_bind` request body.\n\nRequires the `\"app_bind\"` extension on the calling app's grant. Binds a per-app capability\nsocket for an already-registered target app (`app`), optionally scoped to `database`.",
         "properties": {
           "app": {
             "description": "Registered target app id to bind a socket for.",

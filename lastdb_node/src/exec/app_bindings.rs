@@ -18,6 +18,8 @@ use crate::lastdb_uds::UdsSocket;
 
 const MAX_BINDINGS: usize = 256;
 
+type ListenerKey = (String, Option<Arc<str>>, PathBuf, Option<String>);
+
 pub(super) struct AppBinding {
     app: String,
     pub(super) database: Option<Arc<str>>,
@@ -74,7 +76,7 @@ struct State {
     directory: Option<PathBuf>,
     launcher_dirs: BTreeSet<PathBuf>,
     next_id: u64,
-    listeners: BTreeMap<(String, Option<Arc<str>>, PathBuf, Option<String>), Listener>,
+    listeners: BTreeMap<ListenerKey, Listener>,
 }
 
 struct Listener {
@@ -215,7 +217,7 @@ impl AppBindings {
     pub(super) fn start_in(
         &self,
         binding: Arc<AppBinding>,
-        launcher_dir: Option<String>,
+        launcher_dir: Option<&str>,
     ) -> Result<(String, String), reply::HostError> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if self.stop.load(Ordering::Acquire) {
@@ -225,7 +227,7 @@ impl AppBindings {
             binding.app.clone(),
             binding.database.clone(),
             binding.base_data.clone(),
-            launcher_dir.clone(),
+            launcher_dir.map(str::to_owned),
         );
         if let Some(listener) = state.listeners.get(&key) {
             return paths(&listener.socket, &listener.data);
@@ -238,7 +240,7 @@ impl AppBindings {
         }
         let id = state.next_id;
         state.next_id += 1;
-        let path = state.socket_path(id, launcher_dir.as_deref())?;
+        let path = state.socket_path(id, launcher_dir)?;
         let data = binding.data.clone();
         let socket = UdsSocket::bind_at(path.clone()).map_err(|error| {
             reply::HostError::internal(format!("could not bind app socket: {error}"))

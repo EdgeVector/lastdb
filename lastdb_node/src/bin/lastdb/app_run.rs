@@ -288,13 +288,6 @@ pub(crate) fn resolve_sandbox_context(
     })
 }
 
-fn existing_bound_map() -> BTreeMap<String, BoundReply> {
-    let Some(raw) = std::env::var_os(ENV_BOUND_APP_SOCKETS) else {
-        return BTreeMap::new();
-    };
-    serde_json::from_slice(raw.to_string_lossy().as_bytes()).unwrap_or_default()
-}
-
 pub(crate) fn resolve_app_paths(
     home: &Path,
     app: &str,

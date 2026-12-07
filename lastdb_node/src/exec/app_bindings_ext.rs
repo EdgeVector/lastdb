@@ -55,13 +55,14 @@ pub(super) fn serve_app_bind(
             None => (None, base.to_path_buf()),
         };
         bindings.reap_stale_before_bind(&host.app_grants, &bind.app, base);
+        let launcher_dir = bind.launcher_dir;
         let binding = Arc::new(AppBinding::new(
             bind.app,
             database,
             base.to_path_buf(),
             data,
         ));
-        bindings.start_in(binding, bind.launcher_dir)
+        bindings.start_in(binding, launcher_dir.as_deref())
     })();
     match result {
         Ok((socket, data_dir)) => reply::json_ok(&AppBindExtensionReply { socket, data_dir }),
