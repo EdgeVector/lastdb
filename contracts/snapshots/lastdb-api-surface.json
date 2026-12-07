@@ -44,6 +44,7 @@
     "/v1/write"
   ],
   "extensions": [
+    "app_bind",
     "changes",
     "databases"
   ],

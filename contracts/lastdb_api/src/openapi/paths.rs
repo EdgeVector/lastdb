@@ -80,6 +80,18 @@ pub(super) fn app_paths() -> Map<String, Value> {
         }),
     );
     paths.insert(
+        routes::V1_X_APP_BIND.to_owned(),
+        post_op(OpSpec {
+            operation_id: "app_bind",
+            summary: "Bind a capability socket for an already-registered app. Requires the app_bind extension. This extension has no version.",
+            parameters: Vec::new(),
+            req_schema: "AppBindExtensionRequest",
+            ok_description: "The bound socket path and scoped app data directory.",
+            ok_schema: "AppBindExtensionReply",
+            extra_success: None,
+        }),
+    );
+    paths.insert(
         routes::V1_X_CHANGES.to_owned(),
         post_op(OpSpec {
             operation_id: "changes",

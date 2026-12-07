@@ -1,17 +1,104 @@
-"""Exercise database-bound app sockets on the fresh record-home node."""
+"""Exercise database-bound app sockets and the app_bind extension on the fresh record-home node."""
 
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
+import uuid
 
 from harness import send_unix_request
 from record_runs import require
 
-
 APP = "bindingproof"
+WRAPPER = "launcherproof"
+WRAPPER_RUN = "wrapperrun"
+TARGET_RUN = "targetrun"
+
+WRAPPER_SCRIPT = """#!/usr/bin/env python3
+import os, re, socket, subprocess, sys
+from pathlib import Path
+home, cli, db_name = sys.argv[1:4]
+sock = os.environ.get("LASTDB_LAUNCHER_SOCKET_PATH", "")
+ldir = os.environ.get("LASTDB_LAUNCHER_DIR", "")
+assert sock and Path(sock).is_socket(), f"missing launcher socket: {sock!r}"
+assert re.fullmatch(r"lastdb-launched-[0-9a-f]{32}", ldir), f"bad launcher dir: {ldir!r}"
+if sys.platform == "darwin":
+    try:
+        (Path(home) / "identity.key").read_bytes()
+        raise SystemExit("sandbox allowed reading identity.key")
+    except PermissionError:
+        pass
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.connect(str(Path(home) / "folddb.sock"))
+        raise SystemExit("sandbox allowed connecting to folddb.sock")
+    except PermissionError:
+        pass
+    finally:
+        s.close()
+subprocess.run(
+    [cli, "--data-dir", home, "--db", db_name, "app", "run", "targetrun", "targetrun", home],
+    check=True,
+)
+"""
+
+TARGET_SCRIPT = """#!/usr/bin/env python3
+import http.client, json, os, socket, sys
+from pathlib import Path
+
+class UnixConn(http.client.HTTPConnection):
+    def __init__(self, path):
+        super().__init__("localhost")
+        self._path = path
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.connect(self._path)
+
+def post(sock_path, route, payload):
+    conn = UnixConn(sock_path)
+    conn.request("POST", route, json.dumps(payload), {
+        "Content-Type": "application/json",
+        "X-LastDB-App": os.environ["LASTDB_APP"],
+    })
+    resp = conn.getresponse()
+    return resp.status, json.loads(resp.read())
+
+home = Path(sys.argv[1])
+assert "LASTDB_LAUNCHER_SOCKET_PATH" not in os.environ, "target inherited LASTDB_LAUNCHER_SOCKET_PATH"
+assert "LASTDB_LAUNCHER_DIR" not in os.environ, "target inherited LASTDB_LAUNCHER_DIR"
+assert os.environ.get("LASTDB_APP") == "targetrun"
+sock_path = os.environ["LASTDB_SOCKET_PATH"]
+if sys.platform == "darwin":
+    try:
+        (home / "identity.key").read_bytes()
+        raise SystemExit("target sandbox allowed reading identity.key")
+    except PermissionError:
+        pass
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.connect(str(home / "folddb.sock"))
+        raise SystemExit("target sandbox allowed connecting to folddb.sock")
+    except PermissionError:
+        pass
+    finally:
+        s.close()
+st, wr = post(sock_path, "/v1/write", {"mutations": [{
+    "schema": "RecordById", "key": {"hash": "app-bind-e2e"}, "op": "create",
+    "record": {"id": "app-bind-e2e", "bucket": "binding", "value": "from-launched-target"},
+}]})
+assert st == 200 and wr.get("written") == 1, f"target write failed: {st} {wr}"
+st, rd = post(sock_path, "/v1/read", {"reads": [{"schema": "RecordById", "key": {"hash": "app-bind-e2e"}}]})
+assert st == 200 and rd["results"][0]["records"][0]["record"]["value"] == "from-launched-target"
+st, denied = post(sock_path, "/v1/x/app_bind", {"app": "targetrun"})
+assert st == 403 and denied["error"]["code"] == "permission_denied", f"target called app_bind: {st} {denied}"
+"""
 
 
 def call(socket, path, body, app=APP):
-    headers = {"Content-Type": "application/json", "X-LastDB-App": app}
+    headers = {"Content-Type": "application/json"}
+    if app is not None:
+        headers["X-LastDB-App"] = app
     status, raw, *_ = send_unix_request(socket, "POST", path, body, headers)
     return status, json.loads(raw)
 
@@ -25,14 +112,126 @@ def create(socket, value):
     require(status == 200 and result.get("written") == 1, f"app write failed: {result}")
 
 
-def read(socket, **extra):
+def read(socket, app=APP, **extra):
     item = {"schema": "RecordById", "key": {"hash": "app-binding"}, **extra}
-    status, reply = call(socket, "/v1/read", {"reads": [item]})
+    status, reply = call(socket, "/v1/read", {"reads": [item]}, app=app)
     require(status == 200, f"app read failed: {reply}")
     return reply["results"][0]
 
 
-def exercise(node):
+def _install_local_app(apps_root, app_id, extensions, script_text):
+    app_dir = (apps_root / app_id).resolve()
+    data_dir = app_dir / "data"
+    data_dir.mkdir(parents=True, mode=0o700)
+    version_dir = app_dir / "versions" / ("a" * 40)
+    source_dir = version_dir / "source"
+    bin_dir = source_dir / "bin"
+    bin_dir.mkdir(parents=True, mode=0o700)
+    script = bin_dir / app_id
+    script.write_text(script_text)
+    script.chmod(0o755)
+    manifest = {
+        "app_id": app_id, "version": "1.0.0",
+        "source": f"https://github.com/example/{app_id}.git",
+        "install": {"links": [{"source": f"bin/{app_id}", "command": app_id}], "probe": []},
+    }
+    (source_dir / "lastdb-app.json").write_text(json.dumps(manifest))
+    receipt = {
+        "app_id": app_id, "sha": "a" * 40, "version": "1.0.0", "channel": "next",
+        "index": "local", "trust": "local", "publisher": "local",
+        "consent_hash": "", "inactive": False, "installed_at": "1970-01-01T00:00:00Z",
+        "listing": {
+            "app_id": app_id, "channel": "next", "app_version": "1.0.0", "sha": "a" * 40,
+            "source": manifest["source"], "api_version": 1, "lastdb_build": "local",
+            "publisher_account": "local", "publisher_key": "", "publisher_sig": "",
+            "status": "listed", "published_at": "1970-01-01T00:00:00Z",
+            "access": {"read": {}, "write": {}, "extensions": extensions},
+            "dependencies": {},
+        },
+    }
+    (version_dir / "lastdb-app-install.json").write_text(json.dumps(receipt))
+    (app_dir / "current").symlink_to(Path("versions") / ("a" * 40), target_is_directory=True)
+    return data_dir
+
+
+def _exercise_app_bind_extension(node, normal, bound, base, work_id, cli):
+    status, denied = call(bound, "/v1/x/app_bind", {"app": APP})
+    require(status == 403 and denied["error"]["code"] == "permission_denied",
+            f"app_bind without extension was not refused: {status} {denied}")
+    status, denied_normal = call(normal, "/v1/x/app_bind", {"app": APP})
+    require(status == 403 and denied_normal["error"]["code"] == "permission_denied",
+            f"app_bind on apps.sock without extension was not refused: {status} {denied_normal}")
+
+    wrapper_base = (node.root / WRAPPER / "data").resolve()
+    wrapper_base.mkdir(parents=True)
+    node.call("/api/apps/register", {
+        "app": WRAPPER, "data": str(wrapper_base),
+        "access": {"read": [], "write": [], "extensions": ["app_bind"]},
+    })
+    wrapper_bound = Path(node.call("/api/apps/bind", {"app": WRAPPER})[0]["socket"])
+    for hdr_app in (WRAPPER, None):
+        status, err = call(wrapper_bound, "/v1/x/app_bind", {"app": "no-such-app"}, app=hdr_app)
+        require(status == 403 and err["error"]["code"] == "permission_denied",
+                f"unregistered target app was not refused: {status} {err}")
+    status, bad_dir = call(wrapper_bound, "/v1/x/app_bind",
+                           {"app": APP, "launcher_dir": "../escape"}, app=WRAPPER)
+    require(status == 400 and bad_dir["error"]["code"] == "invalid_request",
+            f"bad launcher_dir was not refused: {status} {bad_dir}")
+
+    launcher_name = f"lastdb-launched-{uuid.uuid4().hex}"
+    status, reply = call(wrapper_bound, "/v1/x/app_bind",
+                         {"app": APP, "database": "work", "launcher_dir": launcher_name},
+                         app=None)
+    require(status == 200, f"valid app_bind failed: {status} {reply}")
+    launched_sock = Path(reply["socket"])
+    require(launched_sock.parent == Path("/tmp") / launcher_name and launched_sock.is_socket(),
+            f"app_bind socket not inside launcher dir: {reply}")
+    require(reply["data_dir"] == str(base / "databases" / work_id),
+            f"app_bind data_dir mismatch: {reply}")
+    require(read(launched_sock)["records"][0]["record"]["value"] == "work",
+            "app_bind bound socket did not read work database")
+    require(read(launched_sock, database="notes")["error"]["code"] == "permission_denied",
+            "app_bind socket reached another database")
+
+    tracked_dirs = [launched_sock.parent]
+    if cli is not None:
+        apps_root = (node.root / "app-bind-apps").resolve()
+        apps_root.mkdir(mode=0o700)
+        w_data = _install_local_app(apps_root, WRAPPER_RUN, ["app_bind"], WRAPPER_SCRIPT)
+        t_data = _install_local_app(apps_root, TARGET_RUN, [], TARGET_SCRIPT)
+        node.call("/api/apps/register", {
+            "app": WRAPPER_RUN, "data": str(w_data),
+            "access": {"read": [], "write": [], "extensions": ["app_bind"]},
+        })
+        node.call("/api/apps/register", {
+            "app": TARGET_RUN, "data": str(t_data),
+            "access": {"read": ["RecordById"], "write": ["RecordById"], "extensions": []},
+        })
+        env = {**os.environ, "LASTDB_APPS_ROOT": str(apps_root), "LASTDB_HOME": str(node.home)}
+        res = subprocess.run(
+            [str(cli), "--data-dir", str(node.home), "app", "run", WRAPPER_RUN, WRAPPER_RUN,
+             str(node.home), str(cli), "work"],
+            env=env, capture_output=True, text=True, timeout=60, check=False,
+        )
+        require(res.returncode == 0, f"app run wrapper failed: {res.stdout}\n{res.stderr}")
+        st, rd = call(launched_sock, "/v1/read",
+                      {"reads": [{"schema": "RecordById", "key": {"hash": "app-bind-e2e"}}]})
+        require(st == 200 and rd["results"][0]["records"][0]["record"]["value"] == "from-launched-target",
+                f"target record missing in work db: {rd}")
+        st, p_rd = call(normal, "/v1/read",
+                        {"reads": [{"schema": "RecordById", "key": {"hash": "app-bind-e2e"}}]})
+        require(st == 200 and p_rd["results"][0]["records"] == [],
+                f"target record leaked into personal db: {p_rd}")
+    node.call("/api/apps/unregister", {"app": WRAPPER})
+    return tracked_dirs
+
+
+def check_stopped(launcher_dirs):
+    for directory in launcher_dirs or ():
+        require(not Path(directory).exists(), f"launcher socket dir survived daemon stop: {directory}")
+
+
+def exercise(node, cli=None):
     base = (node.root / APP / "data").resolve()
     base.mkdir(parents=True)
     access = {"read": ["RecordById"], "write": ["RecordById"], "extensions": ["changes", "databases"]}
@@ -61,7 +260,10 @@ def exercise(node):
     require(status == 200 and reply["results"][0]["error"]["code"] == "permission_denied",
             "bound socket widened the app grant")
 
+    tracked_dirs = _exercise_app_bind_extension(node, normal, bound, base, work_id, cli)
+
     node.call("/api/apps/unregister", {"app": APP})
     status, _ = call(bound, "/v1/read", {"reads": [{"schema": "RecordById", "key": {"hash": "app-binding"}}]})
     require(status == 403, "bound app socket kept a revoked grant")
-    print("App database binding: independent records, scoped listing and preserved grants passed", flush=True)
+    print("App database binding & app_bind extension: independent records, scoped listing, launcher isolation, and preserved grants passed", flush=True)
+    return tracked_dirs

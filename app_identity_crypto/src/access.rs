@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 pub use exemem_cloud_api::registry::{InterfaceAccess as Access, InterfaceSchemaSet as SchemaSet};
 
 /// The app API extensions this build can grant to a listed app.
-pub const KNOWN_EXTENSIONS: &[&str] = &["changes", "databases"];
+pub const KNOWN_EXTENSIONS: &[&str] = &["app_bind", "changes", "databases"];
 
 /// The access value that means every schema, in place of a name list or a map.
 ///

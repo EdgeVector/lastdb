@@ -29,6 +29,7 @@ export interface AppRegistration {
 
 const READ_PATH = '/v1/read';
 const WRITE_PATH = '/v1/write';
+const APP_BIND_PATH = '/v1/x/app_bind';
 const CHANGES_PATH = '/v1/x/changes';
 const DATABASES_PATH = '/v1/x/databases';
 
@@ -337,6 +338,20 @@ export async function executeAppChanges(
 ): Promise<Api.ChangesReply> {
   const body = await postAppApi(ctx, CHANGES_PATH, changesBody(options));
   return parseChanges(body);
+}
+
+export async function executeAppBind(
+  ctx: ClientContext,
+  request: Api.AppBindExtensionRequest,
+): Promise<Api.AppBindExtensionReply> {
+  const payload: Record<string, unknown> = { app: request.app };
+  if (request.database !== undefined) payload.database = request.database;
+  if (request.launcher_dir !== undefined) payload.launcher_dir = request.launcher_dir;
+  const body = await postAppApi(ctx, APP_BIND_PATH, payload);
+  if (!isObject(body) || typeof body['socket'] !== 'string' || typeof body['data_dir'] !== 'string') {
+    throw invalid('app API app_bind returned an invalid reply', body);
+  }
+  return { socket: body['socket'], data_dir: body['data_dir'] };
 }
 
 /** `POST /v1/x/databases`. The body and reply are the owner JSON. */

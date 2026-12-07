@@ -6,6 +6,7 @@
 //! emits `contracts/snapshots/lastdb-app-api.openapi.json`.
 
 pub mod access;
+pub mod app_bind;
 pub mod changes;
 pub mod databases_reply;
 pub mod databases_req;
@@ -27,6 +28,7 @@ pub use access::{
     AllSchemas, DefinitionMap, ListingAccess, ListingSchemaSide, ManifestAccess, ManifestNameList,
     ManifestSchemaSide,
 };
+pub use app_bind::{AppBindExtensionReply, AppBindExtensionRequest};
 pub use changes::{ChangeEntry, ChangesReply, ChangesRequest};
 pub use databases_reply::{
     DatabasesBootstrapRelayReply, DatabasesDatabaseReply, DatabasesDeclareReply,

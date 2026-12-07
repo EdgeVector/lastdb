@@ -5,11 +5,13 @@
 //! always run inside the deny-only Seatbelt profile.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+#[path = "app_run_bind.rs"]
+mod app_run_bind;
 
 use crate::app_registry_index::{dependency_state, launch};
 use crate::app_sandbox::{self, SandboxSpec, ENV_IN_APP_SANDBOX};
@@ -97,17 +99,23 @@ fn prepare(
         }
         return Err(format!("app '{app}' is inactive and cannot be started"));
     }
-    if launch.receipt.listing.access.is_none() {
+    let Some(access) = launch.receipt.listing.access.as_ref() else {
         return Err(format!(
             "app '{app}' declares no LastDB access; start {command} directly"
         ));
-    }
+    };
+    let declares_app_bind = access.extensions.iter().any(|ext| ext == "app_bind");
     let app_id = launch.receipt.app_id.clone();
     let ctx = resolve_sandbox_context(home, app, &app_id, database, false)?;
     validate_app_data(&ctx.paths.data_dir)?;
     let temp = ctx.paths.data_dir.join("tmp");
     std::fs::create_dir_all(&temp)
         .map_err(|error| format!("could not create {}: {error}", temp.display()))?;
+    let launcher_session = if declares_app_bind && !app_sandbox::active_or_disabled() {
+        Some(app_run_bind::create_launcher_dir()?)
+    } else {
+        None
+    };
     let apps_root = crate::app_registry_index::managed::apps_root()?;
     let bound_socket = ctx.paths.bound.then_some(ctx.paths.socket.as_path());
     let spec = SandboxSpec {
@@ -117,6 +125,8 @@ fn prepare(
         app_data: &ctx.paths.data_dir,
         extra_sockets: &ctx.extra_sockets,
         extra_writable_dirs: &ctx.extra_writable_dirs,
+        launcher_socket_dir: launcher_session.as_ref().map(|(_, dir)| dir.as_path()),
+        allow_app_bind_children: declares_app_bind,
         install_source: None,
         step_log: None,
     };
@@ -133,6 +143,13 @@ fn prepare(
         .env("TMPDIR", &temp)
         .env_remove("LASTDB_SOCKET")
         .env_remove("FOLDDB_SOCKET_PATH");
+    app_run_bind::apply_launcher_env(
+        &mut child,
+        declares_app_bind,
+        launcher_session.as_ref(),
+        &ctx.paths.socket,
+        ctx.paths.bound || !sandboxed,
+    );
     if let Some(bound_sockets) = &ctx.bound_sockets_env {
         child.env(ENV_BOUND_APP_SOCKETS, bound_sockets);
     }
@@ -176,12 +193,12 @@ pub(crate) struct AppSandboxContext {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-struct BoundReply {
-    socket: PathBuf,
-    data_dir: PathBuf,
+pub(super) struct BoundReply {
+    pub(super) socket: PathBuf,
+    pub(super) data_dir: PathBuf,
 }
 
-enum BindError {
+pub(super) enum BindError {
     Unavailable(String),
     Unsupported(String),
     Unregistered(String),
@@ -223,7 +240,7 @@ pub(crate) fn resolve_sandbox_context(
             bound_sockets_env: None,
         });
     }
-    let mut bound_map = existing_bound_map();
+    let mut bound_map = app_run_bind::existing_bound_map();
     bound_map.insert(
         app_id.to_owned(),
         BoundReply {
@@ -286,14 +303,14 @@ pub(crate) fn resolve_app_paths(
     allow_unregistered: bool,
 ) -> Result<AppPaths, String> {
     if database.is_none() && app_sandbox::active_or_disabled() {
-        if let Some(paths) = lookup_bound_env(home, app_id) {
+        if let Some(paths) = app_run_bind::lookup_bound_env(home, app_id) {
             return Ok(paths);
         }
     }
     match try_bind(home, app_id, database) {
         Ok(paths) => Ok(paths),
         Err(error) if database.is_none() && error.allows_fallback(allow_unregistered) => {
-            if let Some(paths) = lookup_bound_env(home, app_id) {
+            if let Some(paths) = app_run_bind::lookup_bound_env(home, app_id) {
                 return Ok(paths);
             }
             let data_dir = crate::app_registry_index::managed::app_root(app)?.join("data");
@@ -307,46 +324,10 @@ pub(crate) fn resolve_app_paths(
     }
 }
 
-fn lookup_bound_env(home: &Path, app_id: &str) -> Option<AppPaths> {
-    if let Some(entry) = existing_bound_map().remove(app_id) {
-        if app_sandbox::is_external_socket(home, &entry.socket) && entry.socket.exists() {
-            return Some(AppPaths {
-                socket: entry.socket,
-                data_dir: entry.data_dir,
-                bound: true,
-            });
-        }
-    }
-    let socket = inherited_external_socket(home, app_id)?;
-    let data_dir = std::env::var_os("LASTDB_APP_DATA")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| {
-            crate::app_registry_index::managed::app_root(app_id)
-                .ok()
-                .map(|root| root.join("data"))
-        })?;
-    Some(AppPaths {
-        socket,
-        data_dir,
-        bound: true,
-    })
-}
-
-fn inherited_external_socket(home: &Path, app_id: &str) -> Option<PathBuf> {
-    if !app_sandbox::active_or_disabled() {
-        return None;
-    }
-    let same_app = std::env::var("LASTDB_APP").as_deref() == Ok(app_id)
-        || std::env::var("LASTDB_APP_ID").as_deref() == Ok(app_id);
-    if !same_app {
-        return None;
-    }
-    let socket = PathBuf::from(std::env::var_os("LASTDB_SOCKET_PATH")?);
-    (app_sandbox::is_external_socket(home, &socket) && socket.exists()).then_some(socket)
-}
-
 fn try_bind(home: &Path, app: &str, database: Option<&str>) -> Result<AppPaths, BindError> {
+    if app_sandbox::active_or_disabled() && app_run_bind::has_launcher_socket() {
+        return app_run_bind::try_bind_via_launcher(app, database);
+    }
     let socket = lastdb_node::lastdb_uds::socket_path(home);
     let body = match database {
         Some(database) => serde_json::json!({ "app": app, "database": database }),
@@ -370,7 +351,13 @@ fn try_bind(home: &Path, app: &str, database: Option<&str>) -> Result<AppPaths, 
                 bound: true,
             })
         }
-        PostOutcome::Unavailable(msg) => Err(BindError::Unavailable(msg)),
+        PostOutcome::Unavailable(msg) => {
+            if app_run_bind::has_launcher_socket() {
+                app_run_bind::try_bind_via_launcher(app, database)
+            } else {
+                Err(BindError::Unavailable(msg))
+            }
+        }
         PostOutcome::Status {
             status: 404,
             message,

@@ -21,6 +21,8 @@ export {
 export type { AppRegistration, DatabasesReplyFor } from './appApi.js';
 export type {
   AllSchemas,
+  AppBindExtensionReply,
+  AppBindExtensionRequest,
   ChangeEntry,
   ChangesReply,
   ChangesRequest,

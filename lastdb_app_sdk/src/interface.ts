@@ -8,6 +8,7 @@ export const SDK_CALLS = {
   // sdk-calls:begin
   'read': 'LastDbClient.read',
   'write': 'LastDbClient.write',
+  'app_bind': 'LastDbClient.appBind',
   'changes': 'LastDbClient.changes',
   'databases.list': 'LastDbClient.databases',
   'databases.create': 'LastDbClient.databases',

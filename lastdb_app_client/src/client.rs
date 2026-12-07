@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::app_bind::{is_app_socket_path, AppBind, AppBindReply};
 use crate::changes::{Changes, ChangesReply};
 use crate::contract::APP_API_READS_PER_REQUEST;
 use crate::discover;
@@ -213,6 +214,16 @@ impl Client {
         Written::parse(reply.status, &json(&reply)?, mutations.len())
     }
 
+    /// `POST /v1/x/app_bind`: bind a capability socket for a registered app.
+    ///
+    /// # Errors
+    /// A transport failure or the node's refusal.
+    pub fn app_bind(&self, request: &AppBind) -> Result<AppBindReply> {
+        let body = serde_json::to_value(request).map_err(|e| Error::Request(e.to_string()))?;
+        let reply = self.app_call("/v1/x/app_bind", &body, &[])?;
+        serde_json::from_value(json(&reply)?).map_err(|e| Error::Unexpected(e.to_string()))
+    }
+
     /// `POST /v1/x/changes`: the changed record keys after a saved position.
     ///
     /// # Errors
@@ -320,23 +331,6 @@ fn env_app_id() -> Option<String> {
             .map(|val| val.trim().to_owned())
             .filter(|val| !val.is_empty())
     })
-}
-
-/// True for the shared app socket (`apps.sock`) or a database-bound app socket
-/// (`.../lastdb-app-<id>/<N>`), matching `@lastdb/app-sdk`.
-fn is_app_socket_path(socket: &Path) -> bool {
-    let Some(name) = socket.file_name().and_then(std::ffi::OsStr::to_str) else {
-        return false;
-    };
-    if name == "apps.sock" {
-        return true;
-    }
-    let parent_is_bound = socket
-        .parent()
-        .and_then(Path::file_name)
-        .and_then(std::ffi::OsStr::to_str)
-        .is_some_and(|dir| dir.starts_with("lastdb-app-"));
-    parent_is_bound && !name.is_empty() && name.as_bytes().iter().all(u8::is_ascii_digit)
 }
 
 fn json(reply: &Response) -> Result<Value> {
