@@ -106,6 +106,7 @@ fn exact(path: &str) -> Option<&'static str> {
         "/v1/write" => "/v1/write",
         "/v1/x/changes" => "/v1/x/changes",
         "/v1/x/databases" => "/v1/x/databases",
+        "/v1/x/app_bind" => "/v1/x/app_bind",
         _ => return None,
     })
 }
@@ -149,17 +150,19 @@ pub(super) fn caller_of<'a>(done: &'a Completed<'a>) -> &'a str {
     if !done.apps {
         return OWNER;
     }
-    header(done.headers, lastdb_api::limits::headers::X_LASTDB_APP)
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
+    non_empty_header(done.headers, lastdb_api::limits::headers::X_LASTDB_APP)
+        .or_else(|| non_empty_header(done.headers, lastdb_api::limits::headers::X_LASTDB_CLIENT))
         .unwrap_or(UNKNOWN)
 }
 
 pub(super) fn client_of<'a>(done: &'a Completed<'a>) -> &'a str {
-    if done.apps {
-        return "";
-    }
     header(done.headers, lastdb_api::limits::headers::X_LASTDB_CLIENT).map_or("", str::trim)
+}
+
+fn non_empty_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    header(headers, name)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
 }
 
 fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
