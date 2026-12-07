@@ -4,9 +4,9 @@ use super::{
     read_err, ReplayStamp, ReplayTarget, Res, CREATED_CTX, DELETE_SLOT, FILE_SLOT, INLINE_SLOT,
     SAVED_FIELDS_CTX, WINNER_SLOT,
 };
-use crate::db_operations::record_store::RangeWalk;
 use crate::schema::types::SchemaError;
 use crate::storage::format::metadata::Metadata;
+use crate::storage::range_walk::RangeWalk;
 use crate::storage::StorageError;
 use lastdb_model::hex::sha256_hex;
 use lastdb_model::kind_partition::exact_prefix_bounds;

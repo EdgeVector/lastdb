@@ -6,6 +6,7 @@ pub mod disk_pack;
 pub mod error;
 pub(crate) mod format;
 pub(crate) mod local_file_ref;
+pub(crate) mod range_walk;
 
 pub(crate) use disk_pack::transaction::traits::KvMutation;
 pub use error::{config, StorageError};
