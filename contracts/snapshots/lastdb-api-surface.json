@@ -102,6 +102,16 @@
       "id": "restart",
       "since": 1,
       "promise": "All of the above hold after a clean stop and start and after a crash."
+    },
+    {
+      "id": "shared-write",
+      "since": 1,
+      "promise": "In a shared database the same write call answers by what the node's key may do there: applied, pending with a mutation id, or refused; `write_status` then answers pending, published or not accepted for that id."
+    },
+    {
+      "id": "shared-read",
+      "since": 1,
+      "promise": "A write that is applied or published in a shared database is returned by the same read call on every node that accepted the share, and still after that node restarts."
     }
   ]
 }

@@ -16,10 +16,16 @@ Three rounds prove the behavior `restart`: every case on the started node, then 
 clean stop and start, then again after a crash (SIGKILL). After each start the records of the
 earlier rounds are read before anything new is written.
 
+The `shared-` behaviors need several nodes and a relay. Their case is LastDB's own shared database
+proof (shared_database_proof.py): a publisher and its members as real nodes that sync through the
+relay at --relay-url, every call on the app socket. It runs when --relay-url is given. A run without
+a relay proves the one-node behaviors and names the ones it did not run; --all refuses that.
+
 The check fails when a behavior has no case and when a case has no behavior. When an app breaks
 on a build that passed this check, add the missing behavior and its case. Do not run the app here.
 
   --daemon/--cli                        the build under test (CI, every PR and main push)
+  --relay-url/--relay-data/--all        with --daemon/--cli: also the `shared-` behaviors, on that relay
   --bundle/--manifest/--version/--source  the packaged release bundle (nightly and stable)
 
 Synthetic data only. No primary access, no cloud, no registry, no app repository.
@@ -40,6 +46,8 @@ from app_contract_cases import APP, CASES, App, manifests, require  # noqa: E402
 SURFACE = _OPS.parents[1] / "contracts" / "snapshots" / "lastdb-api-surface.json"
 # A round's name is part of a field name the sample app adds in that round.
 ROUNDS = ("first", "clean", "crash")
+# The behaviors that need several nodes and a relay, and the proof of this repository that is their case.
+RELAY_CASES = {"shared-write": "shared_database_proof.py", "shared-read": "shared_database_proof.py"}
 
 
 def promised():
@@ -64,7 +72,7 @@ def install(node):
 def run(node, say=print):
     """Prove every behavior on the started node. The node is running again when this returns."""
     behaviors = promised()
-    covered = set(CASES) | {"restart"}
+    covered = set(CASES) | {"restart"} | set(RELAY_CASES)
     require(covered == set(behaviors),
             "the behaviors of the app contract and the cases of this check differ: "
             f"no case for {sorted(set(behaviors) - covered)}, no behavior for {sorted(covered - set(behaviors))}")
@@ -82,10 +90,29 @@ def run(node, say=print):
             attempt(behavior, f"round {tag}", check, app, tag, False)
         say(f"App contract, round {tag}: {len(CASES)} behaviors hold"
             + ("" if tag == "first" else f", and the records of {len(app.rounds) - 1} earlier round(s) are read"))
-    for name in sorted(behaviors):
+    proven = sorted(set(behaviors) - set(RELAY_CASES))
+    for name in proven:
         say(f"  {name}: {behaviors[name]}")
     return {"schema": "lastdb.app-contract.conformance.v1", "passed": True, "rounds": list(ROUNDS),
-            "behaviors": sorted(behaviors)}
+            "behaviors": proven, "needs_relay": sorted(RELAY_CASES)}
+
+
+def run_shared(args, say=print):
+    """Prove the `shared-` behaviors: the shared database proof on real nodes and the relay."""
+    behaviors = promised()
+    for script in sorted(set(RELAY_CASES.values())):
+        ids = sorted(name for name, case in RELAY_CASES.items() if case == script)
+        command = [sys.executable, str(_OPS / script), "--daemon", str(args.daemon), "--cli", str(args.cli),
+                   "--relay-url", args.relay_url, "--revision", args.revision or "unknown",
+                   "--output", str(args.output / "shared")]
+        if args.relay_data is not None:
+            command += ["--relay-data", str(args.relay_data)]
+        if subprocess.run(command, check=False).returncode != 0:
+            named = ", ".join(f"`{name}`" for name in ids)
+            raise RuntimeError(f"app contract behavior {named} does not hold: {script} failed (its output is above)")
+        for name in ids:
+            say(f"  {name}: {behaviors[name]}")
+    return sorted(RELAY_CASES)
 
 
 def attempt(behavior, when, check, app, tag, kept):
@@ -107,12 +134,18 @@ def main():
         parser.add_argument("--" + name, type=Path)
     parser.add_argument("--version")
     parser.add_argument("--source")
+    parser.add_argument("--relay-url", help="a relay for the `shared-` behaviors (CI: a reference_relay of the run)")
+    parser.add_argument("--relay-data", type=Path, help="the data directory of that reference relay")
+    parser.add_argument("--revision", help="the source revision, for the shared database proof")
+    parser.add_argument("--all", action="store_true", help="fail unless every promised behavior ran")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     packaged = args.bundle is not None
     if packaged != (args.manifest is not None and args.version is not None and args.source is not None) \
             or packaged == (args.daemon is not None and args.cli is not None):
         parser.error("give --daemon and --cli, or --bundle, --manifest, --version and --source")
+    if args.relay_url is None and args.all or args.relay_url is not None and packaged:
+        parser.error("--all needs --relay-url, and --relay-url needs --daemon and --cli")
     args.output.mkdir(parents=True, exist_ok=True)
     version = args.version if packaged else build_version(args.daemon)
     node = OwnedNode(Path(tempfile.mkdtemp(prefix="ldb-rel-", dir="/tmp")), args.output, version)
@@ -127,9 +160,15 @@ def main():
     finally:
         node.close()
     result.update(version=version, packaged=packaged, daemon_stopped=True, home_removed=True)
-    (args.output / "conformance.json").write_text(json.dumps(result, indent=2) + "\n")
     line = (f"App contract conformance passed on {version}: {len(result['behaviors'])} behaviors, "
-            "each after a start, a clean restart and a crash.")
+            "each after a start, a clean restart and a crash")
+    if args.relay_url is not None:
+        shared = run_shared(args)
+        result["behaviors"], result["needs_relay"] = sorted(result["behaviors"] + shared), []
+        line += f"; {len(shared)} shared database behaviors on real nodes and a relay."
+    else:
+        line += f". Not run here (they need a relay): {', '.join(result['needs_relay'])}."
+    (args.output / "conformance.json").write_text(json.dumps(result, indent=2) + "\n")
     print(line, flush=True)
     with open(os.environ.get("GITHUB_STEP_SUMMARY", os.devnull), "a", encoding="utf-8") as stream:
         stream.write(line + "\n")

@@ -5,10 +5,12 @@ name: App contract conformance
 # job) and the behaviors of `APP_BEHAVIORS` in contracts/lastdb_api/src/behaviors.rs.
 # This check proves every behavior on a real node of the build under test, with a
 # sample app that scripts/operations/app_contract_cases.py defines. It fails when a
-# behavior has no case and when a case has no behavior.
+# behavior has no case and when a case has no behavior. The `shared-` behaviors need
+# several nodes and a relay: their case is the shared database proof of this repository,
+# on a reference_relay that this job builds and starts.
 # Required on every PR and main push through ci-required, with no path filter: a change
 # anywhere can break what an app relies on. The nightly and the stable release run the
-# same script on the packaged bundle.
+# same script on the packaged bundle, without the `shared-` behaviors: a bundle has no relay.
 # LastDB CI installs no registry app and reads no app repository. When an app breaks on
 # a build that passed this check, add the missing behavior and its case. Do not run the
 # app here.
@@ -37,25 +39,42 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      # The same build as the record home proof, so the two jobs share one cache.
+      # The same build as the shared database job of the log sync proofs, so the two share one cache.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          shared-key: schema-node-operations-debug
+          shared-key: log-sync-shared-nodes
           save-if: false
-      - name: Build the product in CI
-        run: cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
-      - name: The sample app meets every behavior after a start, a clean restart and a crash
+      - name: Build the product and the reference relay in CI
         run: |
           set -euo pipefail
+          cargo build --locked -p reference_relay --bin reference_relay
+          cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
+      - name: Every behavior holds - one node through restarts, then shared databases on a relay
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/app-contract"
+          mkdir -p "$OUT"
+          ./target/debug/reference_relay --listen 127.0.0.1:0 --data-dir "$OUT/relay-data" \
+            > "$OUT/relay.addr" 2> "$OUT/relay.stderr" &
+          RELAY_PID=$!
+          trap 'kill "$RELAY_PID" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 100); do
+            [[ -s "$OUT/relay.addr" ]] && break
+            sleep 0.1
+          done
+          ADDR="$(head -n1 "$OUT/relay.addr")"
+          [[ -n "$ADDR" ]] || { echo "reference_relay printed no address" >&2; exit 1; }
           python3 scripts/operations/app_contract_conformance.py \
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
-            --output "$RUNNER_TEMP/app-contract" 2>&1 | tee "$RUNNER_TEMP/app-contract.log"
+            --relay-url "http://${ADDR}" --relay-data "$OUT/relay-data" --revision "$GITHUB_SHA" --all \
+            --output "$OUT/result" 2>&1 | tee "$RUNNER_TEMP/app-contract.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: app-contract-${{ github.sha }}
           path: |
-            ${{ runner.temp }}/app-contract
+            ${{ runner.temp }}/app-contract/result/conformance.json
+            ${{ runner.temp }}/app-contract/result/shared/summary.json
             ${{ runner.temp }}/app-contract.log
           retention-days: 7
           if-no-files-found: error

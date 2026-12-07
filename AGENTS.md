@@ -191,8 +191,10 @@ Tom decided on 2026-12-07: "LastDB should not be installing any apps as part
 of its CI. The apps should be running LastDB as part of their CI." LastDB CI
 and the release gates do not read the app lists, and they do not install apps
 from the registry. Each app proves itself on a LastDB build in its own
-repository. The `people_reference_sharing` job, which runs People's sharing
-checks from a checkout and installs nothing, stays for now. The former
+repository. The `people_reference_sharing` job, which ran People's sharing
+checks from a People checkout, is removed: the app contract conformance check
+proves the shared database behaviors with LastDB's own shared database proof
+(next section). Do not add it back. The former
 installed-apps and app-install-smoke workflows (removed in #2307 in favor of
 `.github/workflows/upgrade-proof.yml` and per-app repository CI), the
 `installed_app_gate` job, and the stable release jobs `app-compatibility`
@@ -237,15 +239,22 @@ This authorizes the conformance check: `.github/workflows/app-contract.yml`
 filter), `scripts/operations/app_contract_conformance.py` and
 `scripts/operations/app_contract_cases.py`. It runs every behavior on one real
 node with a sample app that those scripts define, after a start, a clean
-restart and a crash. The nightly release and the stable smoke test run the
-same script on the packaged bundle. The upgrade proof runs it on the build
-that refuses reads through an alternate key and requires it to fail there.
+restart and a crash. The `shared-` behaviors need several nodes and a relay.
+Their case is `scripts/operations/shared_database_proof.py`, which the same
+script runs on a `reference_relay` built in the job. The nightly release and
+the stable smoke test run the one-node behaviors on the packaged bundle (a
+bundle has no relay). The upgrade proof runs them on the build that refuses
+reads through an alternate key and requires the check to fail there.
 
 Rules:
 
-- LastDB CI does not install, run or check out an app, and this repository
-  holds no list of apps. An app proves itself on a released LastDB in its own
-  repository.
+- LastDB CI does not install or run an app, and this repository holds no list
+  of apps. An app proves itself on a released LastDB in its own repository.
+  No required job checks out an app repository. One checkout of an app
+  repository remains: job `shared_nodes` of
+  `.github/workflows/log-sync-proofs.yml` reads the People developer preset
+  for `lastdb dev up --preset org`. It proves the `lastdb dev` command, it
+  runs no People code, and Tom has not decided about it. Do not add another.
 - Every behavior has exactly one case of the same id, and the check fails on
   a behavior without a case and on a case without a behavior.
 - Within one app API version a behavior is only added or made sharper. A case

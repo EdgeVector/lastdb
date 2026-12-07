@@ -273,7 +273,7 @@ jobs:
         if: always()
         run: |
           echo 'The stable smoke test uses only a fresh generated CI home. The primary stays unchanged.' >> "$GITHUB_STEP_SUMMARY"
-          echo 'It runs the app contract conformance check on the shipped bundle: every promised behavior, with the sample app of this repository.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'It runs the app contract conformance check on the shipped bundle: every promised behavior of one node, with the sample app of this repository. The shared database behaviors need a relay; the App contract conformance job of ci-required proves them on the source commit.' >> "$GITHUB_STEP_SUMMARY"
           if [ '${{ github.event_name }}' = pull_request ]; then
             echo 'PR preview: the same smoke test on the ad-hoc signed bundle; not eligible for publication.' >> "$GITHUB_STEP_SUMMARY"
           else

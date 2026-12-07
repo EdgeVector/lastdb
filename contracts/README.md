@@ -36,7 +36,11 @@ registry app.
 - **Proof:** `scripts/operations/app_contract_conformance.py` runs one case per behavior on a
   real node with a sample app of this repository: job `app_contract` of `ci-required` on every
   PR and main push, and the packaged bundle in the nightly release and the stable smoke test.
-  A behavior without a case fails the check, and so does a case without a behavior.
+  A behavior without a case fails the check, and so does a case without a behavior. The
+  `shared-` behaviors need several nodes and a relay: their case is
+  `scripts/operations/shared_database_proof.py`, run by the same script in the `app_contract`
+  job on a `reference_relay` built there. A packaged bundle has no relay, so the release runs
+  prove the one-node behaviors only.
 - **Escapes:** when an app breaks on a build that passed the check, add the missing behavior
   and its case. Do not add the app to LastDB CI.
 

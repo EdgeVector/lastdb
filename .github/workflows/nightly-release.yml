@@ -203,7 +203,8 @@ jobs:
             --manifest "$RUNNER_TEMP/nightly-bundles/lastdb-$TARGET.manifest.json" \
             --version "$NIGHTLY_VERSION" --source "$SOURCE_SHA" --output "$RUNNER_TEMP/nightly-evidence/probe"
           cp "$RUNNER_TEMP/nightly-evidence/probe/probe.json" "$RUNNER_TEMP/nightly-bundles/lastdb-$TARGET.proof.json"
-      # Every behavior the app contract promises to an installed app, on the packaged bytes.
+      # Every one-node behavior the app contract promises to an installed app, on the packaged bytes.
+      # The `shared-` behaviors need a relay: the app contract job of ci-required proves them on this commit.
       - name: The packaged programs keep the app contract
         timeout-minutes: 10
         shell: bash
