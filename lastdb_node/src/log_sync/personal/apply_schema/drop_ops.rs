@@ -1,5 +1,7 @@
 //! Remote schema drops, fence-field reconciliation, and deterministic replay receipts.
 
+use std::collections::BTreeSet;
+
 use fold_db::fold_db_core::mutation_manager::{
     ReplayStamp, ReplayStreamHead, SchemaReplayFieldWinners,
 };
@@ -67,23 +69,29 @@ pub(super) async fn drop_schema(
                 .observe_replay_time(super::super::apply::observed_stamp_order(ctx, &stamp))
                 .await?;
             let prev_fence = manager.replay_schema_fence(name).await?;
+            let stored_decls = manager.replay_schema_declarations(name).await?;
+            let prev_epoch = manager.replay_schema_epoch(name).await?;
+            let held_before = manager.replay_schema_winner(name).await?;
+            let fields_before = manager.replay_schema_field_winners(name).await?;
             manager.accept_replay_schema_fence(name, &stamp).await?;
             if prev_fence.is_some_and(|prev| prev < stamp) {
                 manager.lower_replay_drop_schema(name, &stamp).await?;
             }
             manager.accept_replay_drop_schema(name, &stamp).await?;
             manager.accept_replay_schema(name, &stamp).await?;
+            let next_decls = effective_declarations(
+                &stored_decls,
+                prev_epoch.as_ref(),
+                &fields_before,
+                held_before.as_ref(),
+                &stamp,
+            );
+            manager
+                .stage_replay_schema_declarations(name, &next_decls, Some(&stamp))
+                .await?;
             reconcile_fenced_fields(ctx, name).await?;
-            if manager
-                .replay_schema_epoch(name)
-                .await?
-                .is_some_and(|epoch| epoch <= stamp)
-            {
-                let held = manager.replay_schema_winner(name).await?;
-                let fields = manager.replay_schema_field_winners(name).await?;
-                let next_epoch = fields
-                    .min_stamp_above(&stamp)
-                    .or_else(|| held.filter(|h| h > &stamp));
+            if prev_epoch.is_some_and(|epoch| epoch <= stamp) {
+                let next_epoch = next_decls.iter().next().cloned();
                 manager
                     .stage_replay_schema_epoch(name, next_epoch.as_ref())
                     .await?;
@@ -172,16 +180,37 @@ pub(super) fn schema_receipt(
     (identity.finalize().into(), digest.into())
 }
 
-pub(super) fn effective_epoch_floor(
+pub(super) fn effective_declarations(
+    stored_decls: &BTreeSet<ReplayStamp>,
     stored_epoch: Option<&ReplayStamp>,
     fields: &SchemaReplayFieldWinners,
-    winner: &ReplayStamp,
-    loser: &ReplayStamp,
-) -> ReplayStamp {
-    if let Some(epoch) = stored_epoch.filter(|epoch| *epoch > loser) {
-        return epoch.clone();
+    held: Option<&ReplayStamp>,
+    fence_floor: &ReplayStamp,
+) -> BTreeSet<ReplayStamp> {
+    let mut decls = fields.stamps_above(fence_floor);
+    decls.extend(
+        stored_decls
+            .iter()
+            .filter(|stamp| *stamp > fence_floor)
+            .cloned(),
+    );
+    if let Some(epoch) = stored_epoch.filter(|stamp| *stamp > fence_floor) {
+        decls.insert(epoch.clone());
     }
-    fields
-        .min_stamp_above(loser)
+    if let Some(winner) = held.filter(|stamp| *stamp > fence_floor) {
+        decls.insert(winner.clone());
+    }
+    decls
+}
+
+pub(super) fn effective_epoch_floor(
+    declarations: &BTreeSet<ReplayStamp>,
+    winner: &ReplayStamp,
+    fence: &ReplayStamp,
+) -> ReplayStamp {
+    declarations
+        .iter()
+        .find(|stamp| *stamp > fence)
+        .cloned()
         .unwrap_or_else(|| winner.clone())
 }

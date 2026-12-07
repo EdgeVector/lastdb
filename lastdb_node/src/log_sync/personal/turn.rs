@@ -70,6 +70,12 @@ pub(in crate::log_sync) async fn turn(
 ) -> Result<TurnOutcome, String> {
     let lock = engine::turn_lock(&host.home, &database.id);
     let _turn = lock.lock().await;
+    if !host.databases.is_serving(database) {
+        return Ok(TurnOutcome {
+            shared: database.is_shared(),
+            ..TurnOutcome::default()
+        });
+    }
     let birth = match birth_of(host, client, database).await {
         Ok(Some(birth)) => birth,
         Ok(None) => {
@@ -118,6 +124,9 @@ pub(in crate::log_sync) async fn send_spool(
 ) -> Result<(), String> {
     let lock = engine::turn_lock(&host.home, &database.id);
     let _turn = lock.lock().await;
+    if !host.databases.is_serving(database) {
+        return Ok(());
+    }
     match target_of(host, database).await? {
         Some(target) => engine::send_spool_of(host, client, target).await,
         None => Ok(()),

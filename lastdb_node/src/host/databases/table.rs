@@ -184,11 +184,22 @@ impl Table {
         held.remove(id)
     }
 
-    fn is_held(&self, id: &str) -> bool {
+    pub(crate) fn is_held(&self, id: &str) -> bool {
         match self.held.read() {
             Ok(held) => held.contains(id),
             Err(poisoned) => poisoned.into_inner().contains(id),
         }
+    }
+
+    /// True while `database` is the active open handle in the table and is not held back.
+    pub(crate) fn is_serving(&self, database: &Database) -> bool {
+        if self.is_held(&database.id) {
+            return false;
+        }
+        matches!(
+            self.read().get(&database.id),
+            Some(Slot::Open(current)) if std::ptr::eq(Arc::as_ptr(current), database)
+        )
     }
 
     /// Add a database that the one open opened. One that is already open under the id stays.

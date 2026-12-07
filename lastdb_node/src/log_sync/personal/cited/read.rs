@@ -169,30 +169,81 @@ pub(in crate::log_sync::personal) async fn mine_rows(
     }
 }
 
-/// True when this member holds at least one proposal in `share/mine/` without a
-/// `share/decided/<hash>` row yet.
+type UndecidedCacheMap = HashMap<u64, ((u64, u64), bool)>;
+static UNDECIDED_MINE_CACHE: OnceLock<Mutex<UndecidedCacheMap>> = OnceLock::new();
+
+fn undecided_mine_cache() -> &'static Mutex<UndecidedCacheMap> {
+    UNDECIDED_MINE_CACHE.get_or_init(Mutex::default)
+}
+
+/// True when this member holds at least one uploaded (`writer_seq <= acked`) proposal in
+/// `share/mine/` without a `share/decided/<hash>` row yet, cached by `(frontier, acked)`.
 pub(in crate::log_sync) async fn has_undecided_mine(store: &FoldDB) -> Result<bool, String> {
-    let manager = store.mutation_manager();
-    let mut after: Option<String> = None;
-    loop {
-        let page = manager
-            .signed_log_rows(MINE, after.as_deref(), PAGE)
-            .await
-            .map_err(|error| failed(&error))?;
-        let full = page.len() == PAGE;
-        for (key, value) in page {
-            let wire: disk_format::dto_store_replay::ShareMineRow = serde_json::from_slice(&value)
-                .map_err(|_| "a proposal row is not valid".to_owned())?;
-            let mine = Mine::from_disk(wire)?;
-            if decided(store, &mine.entry_hash).await?.is_none() {
-                return Ok(true);
-            }
-            after = Some(key);
-        }
-        if !full {
-            return Ok(false);
-        }
+    let runtime = store.db_ops().native_runtime();
+    let instance_id = runtime.instance_id();
+    let acked = runtime.accepted_status().acked;
+    let state_key = (runtime.published_frontier(), acked);
+    let cached_hit = undecided_mine_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&instance_id)
+        .and_then(|&(cached, pending)| (cached == state_key).then_some(pending));
+    if let Some(pending) = cached_hit {
+        return Ok(pending);
     }
+    let pending = scan_undecided_mine(store, acked).await?;
+    let mut guard = undecided_mine_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let stale = guard
+        .get(&instance_id)
+        .is_some_and(|(cached, _)| *cached > state_key);
+    if !stale {
+        if guard.len() >= MAX_CACHED_GRANT_BOOKS && !guard.contains_key(&instance_id) {
+            guard.clear();
+        }
+        guard.insert(instance_id, (state_key, pending));
+    }
+    Ok(pending)
+}
+
+async fn scan_undecided_mine(store: &FoldDB, acked: u64) -> Result<bool, String> {
+    if acked == 0 {
+        return Ok(false);
+    }
+    let manager = store.mutation_manager();
+    manager
+        .in_replay_read_scope(async {
+            let mut after: Option<String> = None;
+            loop {
+                let page = manager
+                    .signed_log_rows(MINE, after.as_deref(), PAGE)
+                    .await?;
+                let full = page.len() == PAGE;
+                for (key, value) in page {
+                    let wire: disk_format::dto_store_replay::ShareMineRow =
+                        serde_json::from_slice(&value).map_err(|_| {
+                            fold_db::schema::types::SchemaError::InvalidData(
+                                "a proposal row is not valid".into(),
+                            )
+                        })?;
+                    let mine = Mine::from_disk(wire)
+                        .map_err(fold_db::schema::types::SchemaError::InvalidData)?;
+                    if mine.writer_seq <= acked {
+                        let dec_key = format!("{DECIDED}{}", mine.entry_hash.to_hex());
+                        if manager.signed_log_row(&dec_key).await?.is_none() {
+                            return Ok(true);
+                        }
+                    }
+                    after = Some(key);
+                }
+                if !full {
+                    return Ok(false);
+                }
+            }
+        })
+        .await
+        .map_err(|error| failed(&error))
 }
 
 /// The owner's latest relay list.

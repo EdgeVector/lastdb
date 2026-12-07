@@ -1,11 +1,12 @@
 //! Reduce per-record recovery candidates to their winning field, attachment,
 //! and creator entries before downloading at most one attachment blob per record.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use fold_db::fold_db_core::mutation_manager::ReplayStamp;
 use fold_db::schema::types::{FileWrite, Mutation, MutationType};
+use relay_protocol::{ErrorAnswer, ErrorCode};
 
 use super::super::apply::prepare;
 use super::super::body::{RecordChange, RecordFile};
@@ -13,6 +14,11 @@ use super::super::{files, Ctx};
 use super::recover::Candidate;
 use crate::log_sync::relay::RelayClient;
 use crate::profile::private_fs as disk;
+
+enum CandidateBlob {
+    Ready(Option<PathBuf>, bool),
+    InvalidMember,
+}
 
 /// Reduce one record's ascending post-floor compatible entries to the minimal
 /// winner set (newest delete, fields, external file, inline file, and creator)
@@ -25,9 +31,10 @@ pub(super) async fn materialize_digest(
     let del_idx = list
         .iter()
         .rposition(|(_, cand)| is_delete(&cand.record.mutation));
-    let mut tail = match del_idx {
-        Some(idx) => list.split_off(idx),
-        None => list,
+    let mut tail = if let Some(idx) = del_idx {
+        list.split_off(idx)
+    } else {
+        list
     };
     let start = usize::from(del_idx.is_some());
     if start == tail.len() {
@@ -83,6 +90,42 @@ pub(super) async fn materialize_digest(
     Ok(prepared)
 }
 
+/// Merge snapshot-extracted entries with post-snapshot stream/spool entries by `ReplayStamp`,
+/// discarding entries older than the newest delete and ordering remaining writes newest-first
+/// after that delete.
+pub(super) fn combine_with_snapshot(
+    snap: Vec<(ReplayStamp, Mutation)>,
+    stream: Vec<(ReplayStamp, Mutation)>,
+) -> Vec<(ReplayStamp, Mutation)> {
+    if snap.is_empty() {
+        return stream;
+    }
+    let mut by_stamp = BTreeMap::new();
+    for (stamp, mutation) in snap {
+        by_stamp.insert(stamp, mutation);
+    }
+    for (stamp, mutation) in stream {
+        by_stamp.insert(stamp, mutation);
+    }
+    let max_del = by_stamp
+        .iter()
+        .rev()
+        .find(|(_, m)| is_delete(m))
+        .map(|(s, _)| s.clone());
+    let mut out = Vec::new();
+    if let Some(ref del_stamp) = max_del {
+        if let Some(del_mut) = by_stamp.remove(del_stamp) {
+            out.push((del_stamp.clone(), del_mut));
+        }
+    }
+    for (stamp, mutation) in by_stamp.into_iter().rev() {
+        if max_del.as_ref().is_none_or(|del_stamp| &stamp > del_stamp) {
+            out.push((stamp, mutation));
+        }
+    }
+    out
+}
+
 async fn select_file_winner(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -99,7 +142,13 @@ async fn select_file_winner(
             }
             RecordFile::Put(_) => {
                 let (blob_path, remove_after) =
-                    fetch_candidate_blob(ctx, client, &tail[idx].1).await?;
+                    match fetch_candidate_blob(ctx, client, &tail[idx].1).await? {
+                        CandidateBlob::Ready(path, rm) => (path, rm),
+                        CandidateBlob::InvalidMember => {
+                            invalid_put.insert(idx);
+                            continue;
+                        }
+                    };
                 let invalid = prepare(
                     ctx,
                     &mut tail[idx].1.record,
@@ -136,17 +185,19 @@ async fn fetch_candidate_blob(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     cand: &Candidate,
-) -> Result<(Option<PathBuf>, bool), String> {
+) -> Result<CandidateBlob, String> {
     let RecordFile::Put(marker) = &cand.record.file else {
-        return Ok((None, false));
+        return Ok(CandidateBlob::Ready(None, false));
     };
     if let Some(spooled) = &cand.spooled_file {
-        return Ok((Some(spooled.clone()), false));
+        return Ok(CandidateBlob::Ready(Some(spooled.clone()), false));
     }
-    let sha256 = cand
-        .file_sha256
-        .as_deref()
-        .ok_or("a record sets a file that its entry does not name")?;
+    let Some(sha256) = cand.file_sha256.as_deref() else {
+        if cand.header.node_key != ctx.owner_key() {
+            return Ok(CandidateBlob::InvalidMember);
+        }
+        return Err("a record sets a file that its entry does not name".into());
+    };
     let dest = ctx
         .host
         .home
@@ -154,13 +205,38 @@ async fn fetch_candidate_blob(
         .join(&ctx.database_id)
         .join(disk_format::layout::LOG_SYNC_INCOMING_DIR)
         .join(format!("recover-{sha256}"));
-    client
+    if let Err(error) = client
         .blob_get(
             &ctx.database_id,
             sha256,
             marker.size_bytes + files::ENVELOPE_OVERHEAD,
             &dest,
         )
-        .await?;
-    Ok((Some(dest), true))
+        .await
+    {
+        let _ = disk::remove_private(&dest);
+        if cand.header.node_key != ctx.owner_key() && is_permanent_member_blob_error(&error) {
+            tracing::warn!(
+                target: "lastdbd::log_sync",
+                %error,
+                "skipping invalid member attachment candidate during schema recovery"
+            );
+            return Ok(CandidateBlob::InvalidMember);
+        }
+        return Err(error);
+    }
+    Ok(CandidateBlob::Ready(Some(dest), true))
+}
+
+fn is_permanent_member_blob_error(error: &str) -> bool {
+    if error.starts_with("blob.get size differs from its entry") {
+        return true;
+    }
+    if !error.contains("HTTP 404") {
+        return false;
+    }
+    error
+        .find('{')
+        .and_then(|at| serde_json::from_str::<ErrorAnswer>(&error[at..]).ok())
+        .is_some_and(|body| body.code == ErrorCode::NotFound)
 }

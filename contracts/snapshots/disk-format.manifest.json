@@ -277,6 +277,7 @@
         "local_author_key": "portable-local-author",
         "replay_chain": "signed-replay-chain:",
         "replay_created": "signed-replay-created:",
+        "replay_created_schema_decl": "signed-replay-created:schema-decl:",
         "replay_delete_winner": "signed-replay-delete-winner:",
         "replay_drop": "signed-replay-drop:",
         "replay_drop_winner": "signed-replay-drop-winner:",
@@ -2968,7 +2969,7 @@
     },
     "ReplayCreationRow": {
       "additionalProperties": false,
-      "description": "First write of a record's current live epoch (`metadata/signed-replay-created:record:<hash>`)\nor first declaration stamp of a schema's current live epoch\n(`metadata/signed-replay-created:schema:<hash>`, with `created_by` omitted).",
+      "description": "First write of a record's current live epoch (`metadata/signed-replay-created:record:<hash>`)\nor live-epoch declaration stamp of a schema (`metadata/signed-replay-created:schema:<hash>` and\n`metadata/signed-replay-created:schema-decl:<hash>:<ordering_ms_hex>:<writer_seq_hex>:<stream_sha256>`,\nwith `created_by` omitted).",
       "properties": {
         "created_by": {
           "type": [

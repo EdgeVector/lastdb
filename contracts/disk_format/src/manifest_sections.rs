@@ -200,6 +200,7 @@ fn metadata_prefixes_section() -> Value {
         "replay_fields": kv::REPLAY_FIELDS_PREFIX,
         "replay_fields_schema": kv::REPLAY_FIELDS_SCHEMA_PREFIX,
         "replay_created": kv::REPLAY_CREATED_PREFIX,
+        "replay_created_schema_decl": kv::REPLAY_CREATED_SCHEMA_DECL_PREFIX,
         "replay_drop_winner": kv::REPLAY_DROP_WINNER_PREFIX,
         "replay_drop_winner_schema_fence": kv::REPLAY_DROP_WINNER_SCHEMA_FENCE_PREFIX,
         "replay_drop": kv::REPLAY_DROP_PREFIX,

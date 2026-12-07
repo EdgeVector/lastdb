@@ -312,6 +312,11 @@ pub(super) async fn reconcile_saved_replay_floor(
         end.as_bytes(),
         page_rows,
     );
+    let has_recovered: std::collections::BTreeSet<String> = recovered
+        .iter()
+        .filter(|(_, list)| !list.is_empty())
+        .map(|(d, _)| d.clone())
+        .collect();
     let mut deferred = Vec::new();
     while !walk.done() {
         let rows = records.walk_store_step(&store, &mut walk).await?;
@@ -339,7 +344,13 @@ pub(super) async fn reconcile_saved_replay_floor(
                                 .collect()
                         });
                     let (cleared, skipped) = metadata
-                        .clear_saved_replay_at_floor(schema_name, keys, floor, target, &skip)
+                        .clear_saved_replay_at_floor(
+                            schema_name,
+                            keys,
+                            floor,
+                            target,
+                            (&skip, &has_recovered),
+                        )
                         .await?;
                     if let Some(live) = &live_schema {
                         for digest in cleared {
@@ -356,7 +367,7 @@ pub(super) async fn reconcile_saved_replay_floor(
                                     continue;
                                 };
                                 manager
-                                    .merge_validated_record(
+                                    .merge_recovered_record(
                                         live,
                                         &address,
                                         mutation.clone(),

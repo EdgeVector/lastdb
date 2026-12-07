@@ -102,6 +102,7 @@ pub(crate) async fn write_path(
             now.saturating_add(crate::database_author::MAX_MEMBER_CLIENT_FUTURE_SKEW_MS);
         if let Some(grant) = book
             .write_grant_for_bounded(author.identity().node_key, now, min_order, max_order)
+            .filter(|grant| min_order.max(grant.position.lamport.saturating_add(1)) <= max_order)
             .and_then(MemberWrite::from_grant)
         {
             return Ok(WritePath::MemberDirect(grant));

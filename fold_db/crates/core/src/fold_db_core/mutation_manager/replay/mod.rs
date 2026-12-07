@@ -5,7 +5,10 @@ mod reconcile;
 mod records;
 mod recover;
 mod saved_fields;
+mod snapshot_recover;
 mod stream;
+mod validate_recover;
+mod window_recover;
 mod winner;
 
 pub use records::ReplayAttachmentSlots;
