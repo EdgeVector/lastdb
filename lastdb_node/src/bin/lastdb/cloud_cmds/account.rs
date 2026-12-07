@@ -110,17 +110,22 @@ fn resolve_checkout_origin_app(
                 "invalid --origin-app '{raw}': expected lowercase [a-z0-9-]{{1,40}}"
             ));
         }
-        if crate::origin_app::is_reserved_first_party(&id) {
-            return Err(format!(
-                "'{id}' is a reserved first-party app and cannot be set as --origin-app"
-            ));
-        }
         let root = crate::app_registry_index::managed::app_root(&id)?;
         let receipt = crate::app_registry_index::managed::receipt(&root.join("current"))
             .map_err(|_| format!("origin app '{id}' is not installed on this home"))?;
         if !crate::origin_app::is_public_registry_receipt(&receipt) {
             return Err(format!(
                 "origin app '{id}' was installed from a non-public registry source and is not eligible"
+            ));
+        }
+        if crate::origin_app::is_first_party_registry_receipt(&receipt) {
+            return Err(format!(
+                "'{id}' is a first-party app and cannot be set as --origin-app"
+            ));
+        }
+        if !crate::origin_app::is_eligible_origin_receipt(&receipt) {
+            return Err(format!(
+                "origin app '{id}' does not carry an eligible public GitHub source"
             ));
         }
         return Ok(Some(id));

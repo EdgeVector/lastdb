@@ -216,23 +216,6 @@ publisher keys stay in `lastdb_node/environments.json` (prod) and runtime DEV
 config (`LASTDB_DEV_ENVIRONMENTS_JSON` or
 `~/.config/lastdb/dev-environments.json`).
 
-### Scoped extension: app dependencies rank proof (Tom, 2026-12-01)
-
-Tom approved ranking from signed app manifests only and required: no unit
-tests; proof is an operations proof script run against LastDB Cloud DEV with
-synthetic data, under the existing proof scripts, that publishes a throwaway
-app with dependencies to DEV next and verifies the signed rank file.
-
-This authorizes only:
-
-- `scripts/operations/app_dependencies_rank_proof.py`
-- `scripts/operations/app_dependencies_rank_http.py`
-
-Fresh generated homes and synthetic DEV listings only. No primary data.
-No unit tests. Keep every other test target retired. This does not add a
-recurring CI workflow; run the script with the standing DEV node identity
-seed on stdin when a proof of the publish/rank path is needed.
-
 ### Scoped extension: Schema Advisor in the lastdb CLI (Tom, 2026-12-02)
 
 Tom decided Schema Advisor is built into the lastdb CLI rather than shipped as
