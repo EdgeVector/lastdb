@@ -72,7 +72,7 @@ fn push_active(
     target: &str,
     releases: Vec<Release>,
 ) -> Result<(), String> {
-    let Some(release) = releases.into_iter().find(|release| release.active()) else {
+    let Some(release) = releases.into_iter().find(Release::active) else {
         if target == REQUIRED_TARGET {
             return Err(
                 "the signed stable list has no active Apple silicon release; the invite was not registered"
