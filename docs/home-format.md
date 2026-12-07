@@ -621,3 +621,9 @@ Version 0.23.62 printed format 16 while the default store was still at
 interim pair on a populated unified home. Older updaters predate this guard.
 Keep the working 0.23.62 installation until a separate fresh home is verified and
 record counts, file contents, and cloud sync match.
+
+Generic database grant operations retain `operation/grant/<sha256(app,id)>`
+rows in the signed-log metadata family. Each row holds the request hash and
+exact grant acknowledgement and commits atomically with the signed entry.
+Snapshots retain these local recovery rows; a reply lost after commit is
+recovered without signing another grant or extending its lifetime.

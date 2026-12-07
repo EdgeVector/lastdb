@@ -181,3 +181,4 @@ export type {
   PermissionCategory,
   TransportErrorKind,
 } from './errors.js';
+export type { MailboxHeader, MailboxReply, MailboxRequest } from './mailbox.js';

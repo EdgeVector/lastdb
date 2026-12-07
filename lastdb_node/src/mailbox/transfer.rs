@@ -15,7 +15,7 @@ use crate::cloud_backup_client::build_shared_http_client;
 use crate::profile::endpoints::{exemem_api_url_for, Environment};
 
 use super::http::{classify_api, field_error, get_object, https_url, post_json, put_object};
-use super::{contract_err, ensure_enabled, public_read_url, MailboxError};
+use super::{contract_err, public_read_url, MailboxError};
 
 /// Key, checksum, and size of an object that was stored.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,7 +45,6 @@ impl std::fmt::Debug for MailboxClient {
 impl MailboxClient {
     /// Open a client for `env` using a bearer API key.
     pub fn connect(env: Environment, api_key: &str) -> Result<Self, MailboxError> {
-        ensure_enabled()?;
         if !acceptable_key(api_key) {
             return Err(MailboxError::Configuration("api_key"));
         }
@@ -62,7 +61,6 @@ impl MailboxClient {
         &self,
         object: &[u8],
     ) -> Result<MailboxUploadResponse, MailboxError> {
-        ensure_enabled()?;
         let prepared = prepare(object)?;
         let request = MailboxUploadRequest {
             kind: prepared.kind,
@@ -87,7 +85,6 @@ impl MailboxClient {
         object: &[u8],
         response: &MailboxUploadResponse,
     ) -> Result<StoredObject, MailboxError> {
-        ensure_enabled()?;
         let prepared = prepare(object)?;
         store(&self.transfer, &prepared, response, object).await
     }
@@ -104,7 +101,6 @@ impl MailboxClient {
         request: &MailboxVoucherRequest,
         now_ms: u64,
     ) -> Result<MailboxVoucherResponse, MailboxError> {
-        ensure_enabled()?;
         check_voucher(request, now_ms).map_err(field_error)?;
         let (status, body) = post_json(
             &self.http,
@@ -135,7 +131,6 @@ pub async fn presign_invite_upload(
     voucher: &str,
     object: &[u8],
 ) -> Result<MailboxUploadResponse, MailboxError> {
-    ensure_enabled()?;
     let prepared = prepare(object)?;
     if prepared.kind != MailboxUploadKind::Mailbox {
         return Err(MailboxError::Contract("object.kind"));
@@ -174,7 +169,6 @@ pub async fn complete_presigned_upload(
     object: &[u8],
     response: &MailboxUploadResponse,
 ) -> Result<StoredObject, MailboxError> {
-    ensure_enabled()?;
     let prepared = prepare(object)?;
     let transfer = transfer_client()?;
     store(&transfer, &prepared, response, object).await
@@ -196,7 +190,6 @@ pub async fn fetch_public(
     kind: ObjectKind,
     address: &ObjectAddress,
 ) -> Result<Option<Vec<u8>>, MailboxError> {
-    ensure_enabled()?;
     read_public(&http_client()?, env, kind, address).await
 }
 

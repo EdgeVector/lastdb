@@ -43,10 +43,20 @@ pub(crate) async fn grant(
     request: GrantRequest,
     user_hash: String,
 ) -> Result<DatabasesGrantReply, ChainError> {
+    grant_with_marker(host, selector, request, user_hash, None).await
+}
+
+pub(super) async fn grant_with_marker(
+    host: &Host,
+    selector: &str,
+    request: GrantRequest,
+    user_hash: String,
+    marker: Option<super::grant_operation::Marker>,
+) -> Result<DatabasesGrantReply, ChainError> {
     if request.grantee == Grantee::Any && request.role != Role::Read {
         return Err(ChainError::Invalid("public access can only be read"));
     }
-    Box::pin(author(
+    Box::pin(author_with_marker(
         host,
         selector,
         request.grantee,
@@ -73,6 +83,7 @@ pub(crate) async fn grant(
                 renew_until_ms: request.renew_until_ms,
             })
         },
+        marker,
     ))
     .await
 }
@@ -114,6 +125,17 @@ pub(super) async fn author(
     user_hash: String,
     make: impl FnOnce(u64, &GrantBook) -> Result<GrantBody, ChainError> + Send,
 ) -> Result<DatabasesGrantReply, ChainError> {
+    author_with_marker(host, selector, grantee, user_hash, make, None).await
+}
+
+async fn author_with_marker(
+    host: &Host,
+    selector: &str,
+    grantee: Grantee,
+    user_hash: String,
+    make: impl FnOnce(u64, &GrantBook) -> Result<GrantBody, ChainError> + Send,
+    marker: Option<super::grant_operation::Marker>,
+) -> Result<DatabasesGrantReply, ChainError> {
     let id = chain_read::database_id(host, selector)?;
     // What this node's key may do is asked first, so a key that may not make a grant is told so.
     chain_author::may_sign(host, &id)?;
@@ -136,12 +158,22 @@ pub(super) async fn author(
         .collect();
     let signing_key = &target.identity.signing_key;
     let signed: Mutex<Option<(GrantBody, u64)>> = Mutex::new(None);
-    let authored = chain_author::author_publisher(&target, &cites, &[], |ctx| {
-        let body = make(ctx.authored_at_ms, &book)?;
-        *signed.lock().unwrap_or_else(PoisonError::into_inner) =
-            Some((body.clone(), ctx.authored_at_ms));
-        author_grant(&ctx, signing_key, body).map_err(|_| ChainError::Unconfirmed)
-    })
+    let authored = chain_author::author_publisher_rows(
+        &target,
+        &cites,
+        &[],
+        |ctx| {
+            let body = make(ctx.authored_at_ms, &book)?;
+            *signed.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some((body.clone(), ctx.authored_at_ms));
+            author_grant(&ctx, signing_key, body).map_err(|_| ChainError::Unconfirmed)
+        },
+        |entry| {
+            marker
+                .as_ref()
+                .map_or_else(|| Ok(Vec::new()), |m| m.rows(entry))
+        },
+    )
     .await?;
     let (body, authored_at_ms) = signed
         .into_inner()

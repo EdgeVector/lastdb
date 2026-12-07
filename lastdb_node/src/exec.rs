@@ -94,6 +94,7 @@ async fn with_data_route_timeout_budget<F: Future<Output = UdsResponse>>(
             | DataRoute::V1AppBind
             | DataRoute::V1Changes
             | DataRoute::V1Databases
+            | DataRoute::V1Mailbox
     );
     if !is_v1 {
         return with_handler_timeout_budget(ctx, budget, fut).await;
@@ -260,6 +261,7 @@ pub(in crate::exec) async fn execute_data_route_with_timeout(
             }
             DataRoute::V1Changes => heap_route!(app_api::changes_route, req, ctx, host),
             DataRoute::V1Databases => heap_route!(app_api::databases_route, req, ctx, host),
+            DataRoute::V1Mailbox => heap_route!(app_api::mailbox_route, req, ctx, host),
             DataRoute::AppRegister => return calling_app::register_route(req, ctx, host),
             DataRoute::AppUnregister => return calling_app::unregister_route(req, ctx, host),
         };
@@ -288,6 +290,7 @@ pub(in crate::exec) fn data_route_budget(route: DataRoute) -> Duration {
         // The handler applies the real deadline and maps a timeout into the app
         // API error shape. This budget only keeps that reply from becoming plain text.
         DataRoute::V1Databases => admin_handler_timeout().saturating_add(handler_timeout()),
+        DataRoute::V1Mailbox => admin_handler_timeout().saturating_add(handler_timeout()),
         _ => handler_timeout(),
     }
 }

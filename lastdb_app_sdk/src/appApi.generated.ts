@@ -691,6 +691,16 @@ export interface ListingAccess {
 /** Schema name to definition id, or * for every schema. */
 export type ListingSchemaSide = AllSchemas | DefinitionMap;
 
+export interface MailboxReply {
+  ok: boolean;
+  [key: string]: unknown;
+}
+
+export interface MailboxRequest {
+  action: 'identity' | 'sign' | 'verify' | 'seal' | 'open' | 'register_voucher' | 'upload' | 'fetch';
+  [key: string]: unknown;
+}
+
 /** The access block a developer writes in the app manifest. Publish reads read, write, and extensions and ignores any other key. read and write are each a list of schema names or the string *. A schema name is 1 to 128 characters of ASCII letters, digits, underscore, dot, slash, or hyphen. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. A name that breaks those rules fails publish with one generic message. The schema entry itself is not defined here. */
 export interface ManifestAccess {
   /** Extension names the app calls. The list is not limited to changes and databases. Install refuses a name this build cannot grant. This build grants changes and databases. * is not a value here. */

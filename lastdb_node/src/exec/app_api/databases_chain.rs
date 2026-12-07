@@ -39,12 +39,19 @@ pub(super) fn handles(action: &str) -> bool {
 pub(super) async fn run(
     action: &str,
     body: &Map<String, Value>,
+    req: &crate::lastdb_uds::uds_http::UdsRequest,
     ctx: &AccessContext,
     host: &Host,
 ) -> Result<UdsResponse, HostError> {
     let user_hash = ctx.user_id.clone();
     match action {
-        "grant" => Ok(ok(&Box::pin(grant(body, host, user_hash)).await?)),
+        "grant" => Ok(ok(&Box::pin(grant(
+            body,
+            host,
+            user_hash,
+            req.header("Idempotency-Key"),
+        ))
+        .await?)),
         "remove_member" => Ok(ok(&Box::pin(remove_member(body, host, user_hash)).await?)),
         "grants" => Ok(ok(&read(body, host, View::Grants, user_hash).await?)),
         "heads" => Ok(ok(&read(body, host, View::Heads, user_hash).await?)),
@@ -57,6 +64,7 @@ async fn grant(
     body: &Map<String, Value>,
     host: &Host,
     user_hash: String,
+    operation: Option<&str>,
 ) -> Result<DatabasesGrantReply, HostError> {
     let _admitted = crate::prepare_stop::admit().ok_or_else(HostError::upgrading)?;
     allow(
@@ -86,14 +94,14 @@ async fn grant(
     // Every grant has a grant end, at most one period ahead. Without until_ms it
     // is one period after the entry is signed.
     let until_ms = millis(body, "until_ms")?;
-    if until_ms.is_some_and(|end| end <= now) {
+    if operation.is_none() && until_ms.is_some_and(|end| end <= now) {
         return Err(bad("until_ms must be in the future"));
     }
-    if until_ms.is_some_and(|end| end > now.saturating_add(period_ms)) {
+    if operation.is_none() && until_ms.is_some_and(|end| end > now.saturating_add(period_ms)) {
         return Err(bad("until_ms must be at most one grant period ahead"));
     }
     let renew_until_ms = millis(body, "renew_until_ms")?;
-    if renew_until_ms.is_some_and(|end| end <= now) {
+    if operation.is_none() && renew_until_ms.is_some_and(|end| end <= now) {
         return Err(bad(
             "renew_until_ms must be in the future; remove_member stops renewal",
         ));
@@ -105,9 +113,21 @@ async fn grant(
         period_ms,
         renew_until_ms,
     };
-    Box::pin(chain_grant::grant(host, &selector, request, user_hash))
+    let result = if let Some(operation) = operation {
+        let app = crate::exec::calling_app::active_app();
+        Box::pin(crate::log_sync::grant_operation::grant(
+            host,
+            &selector,
+            request,
+            user_hash,
+            operation,
+            app.as_ref().map_or("owner", |a| a.app.as_str()),
+        ))
         .await
-        .map_err(|error| refuse(&error))
+    } else {
+        Box::pin(chain_grant::grant(host, &selector, request, user_hash)).await
+    };
+    result.map_err(|error| refuse(&error))
 }
 
 /// Removing a member: renewal stops, and access ends at the current grant end.

@@ -1,7 +1,7 @@
 {
   "name": "@lastdb/app-sdk",
-  "version": "0.28.0",
-  "description": "Runtime SDK for LastDB apps — read, write, and follow changes, and work with named and shared databases.",
+  "version": "0.29.0",
+  "description": "Runtime SDK for LastDB apps \u2014 read, write, and follow changes, and work with named and shared databases.",
   "license": "Apache-2.0",
   "keywords": [
     "lastdb",

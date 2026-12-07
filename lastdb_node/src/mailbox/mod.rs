@@ -121,7 +121,6 @@ pub fn public_read_url(
     kind: ObjectKind,
     address: &ObjectAddress,
 ) -> Result<String, MailboxError> {
-    ensure_enabled()?;
     let origin = mailbox_origin_for(env).trim_end_matches('/');
     if origin.is_empty() {
         return Err(MailboxError::Configuration("mailbox_origin"));

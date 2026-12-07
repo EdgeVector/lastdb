@@ -14,6 +14,7 @@ pub const CALLS: &[(&str, &str)] = &[
     ("write", "Client::write"),
     ("app_bind", "Client::app_bind"),
     ("changes", "Client::changes"),
+    ("mailbox", "Client::mailbox"),
     ("databases.list", "Client::list_databases"),
     ("databases.create", "Client::create_database"),
     ("databases.accept", "Client::accept_database"),

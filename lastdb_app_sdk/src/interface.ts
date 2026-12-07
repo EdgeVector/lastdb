@@ -10,6 +10,7 @@ export const SDK_CALLS = {
   'write': 'LastDbClient.write',
   'app_bind': 'LastDbClient.appBind',
   'changes': 'LastDbClient.changes',
+  'mailbox': 'LastDbClient.mailbox',
   'databases.list': 'LastDbClient.databases',
   'databases.create': 'LastDbClient.databases',
   'databases.accept': 'LastDbClient.databases',

@@ -1083,3 +1083,33 @@ directly.
 - A path for a file that is only in the cloud. Nothing fetches one file from the cloud on a read yet. A file LastDB holds as bytes on this device gets a path on the app socket when the grant names the app's data folder, and on the owner socket when the read names `file_dir`.
 - A limit on which databases an app may name.
 - `keys_only` still loads the records on the node; it only leaves them out of the reply.
+
+## Opaque mailbox extension
+
+An app declaring `mailbox` can call `POST /v1/x/mailbox`. This permission is
+independent of record and database administration grants. The API transports
+opaque application messages; invitation policy belongs to People.
+
+- `identity` returns public node/encryption keys, device id and environment.
+- `sign` takes `purpose` and JSON `payload`, returning a base64 `statement`.
+  `verify` takes that statement and purpose and returns its `signer` and payload.
+  Signatures use the fixed `lastdb-app-mailbox-v1` domain and include the calling
+  app id. A signed app label does not certify which remote executable ran.
+- `seal` takes `header`, `recipient_key` and base64 `plaintext`; `open` takes
+  base64 `object`. Both return base64 bytes. Header `issued_at_ms` is a canonical
+  decimal string. Authenticated plaintext includes the app id; another app
+  cannot obtain the plaintext through this API. No private node key is returned.
+- `register_voucher` takes `voucher_hash`, `address`, `ends_at_ms` and requires
+  the node's connected paid account. It grants one bounded transport upload.
+- `upload` takes base64 `object` and optional `voucher`; `fetch` takes `kind`
+  (`mailbox` or `deliver`) and `address`. Voucher uploads and fetch may specify
+  `environment` (`prod` or configured `dev`); arbitrary endpoint URLs are refused.
+  Fetch returns base64 `object` or null. Upload returns `key`, `sha256`, `size`.
+
+All successful replies include `ok: true`. Refusals use the normal app API error
+shape. App-scoped signing cannot sign ordinary grants or database control entries.
+
+The `databases` grant action accepts `Idempotency-Key`. Repeating the same key
+and exact grant parameters returns its original acknowledgement, including its
+original end and signed-entry identity. Changing parameters returns conflict.
+The retry identity is scoped to the app and database and commits with the grant.

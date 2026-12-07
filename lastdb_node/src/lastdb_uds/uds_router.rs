@@ -149,6 +149,7 @@ pub enum DataRoute {
     V1AppBind,
     V1Changes,
     V1Databases,
+    V1Mailbox,
     AppRegister,
     AppUnregister,
 }
@@ -215,6 +216,7 @@ pub fn route(req: &UdsRequest) -> ControlRoute {
         "/v1/x/app_bind" => Some(("POST", V1AppBind)),
         "/v1/x/changes" => Some(("POST", V1Changes)),
         "/v1/x/databases" => Some(("POST", V1Databases)),
+        "/v1/x/mailbox" => Some(("POST", V1Mailbox)),
         "/api/apps/register" => Some(("POST", AppRegister)),
         "/api/apps/unregister" => Some(("POST", AppUnregister)),
         "/api/system/auto-identity" => Some(("GET", AutoIdentity)),

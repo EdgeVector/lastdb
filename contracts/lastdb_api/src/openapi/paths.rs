@@ -49,6 +49,13 @@ pub(super) fn responses() -> Value {
 
 pub(super) fn app_paths() -> Map<String, Value> {
     let mut paths = Map::new();
+    paths.insert(routes::V1_X_MAILBOX.to_owned(), post_op(OpSpec {
+        operation_id: "mailbox",
+        summary: "App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension. No invitation or database semantics.",
+        parameters: Vec::new(), req_schema: "MailboxRequest",
+        ok_description: "The action result. Node private keys never leave the daemon.",
+        ok_schema: "MailboxReply", extra_success: None,
+    }));
     paths.insert(
         routes::V1_READ.to_owned(),
         post_op(OpSpec {

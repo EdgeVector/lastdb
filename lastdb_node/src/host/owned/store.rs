@@ -141,7 +141,7 @@ impl Tables {
                 owner: owner.to_owned(),
                 link: raw_link.to_owned(),
             },
-            relay: None,
+            relay: Some(opened.relay_url()),
         };
         self.commit_entry(home, &mut state, entry.clone())
             .map_err(|error| error.kind)?;

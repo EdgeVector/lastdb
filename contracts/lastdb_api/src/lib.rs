@@ -12,6 +12,7 @@ pub mod databases_reply;
 pub mod databases_req;
 pub mod error;
 pub mod limits;
+pub mod mailbox;
 #[cfg(feature = "schema")]
 pub mod openapi;
 pub mod owner;
@@ -45,6 +46,7 @@ pub use databases_req::{
     DatabasesWriteStatusRequest,
 };
 pub use error::{normalize_status, Error, ErrorCode, ErrorEnvelope, ErrorReason};
+pub use mailbox::{MailboxReply, MailboxRequest};
 pub use owner::{
     AppBindReply, AppBindRequest, AppDeclareSchemaReply, AppDeclareSchemaRequest,
     AppRegisterAccess, AppRegisterNameList, AppRegisterReply, AppRegisterRequest,

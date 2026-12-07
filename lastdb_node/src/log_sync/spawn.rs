@@ -95,7 +95,8 @@ async fn one_round(
     if crate::soft_restart::requested() {
         return;
     }
-    let base = crate::cloud::relay_base_url(&host.home);
+    let base = crate::cloud::relay_base_url(&host.home)
+        .or_else(|| host.owned.rows().into_iter().find_map(|row| row.relay));
     retries.select(base.as_deref());
     match base {
         None => {
@@ -239,6 +240,22 @@ async fn one_turn(host: &Arc<Host>, client: &RelayClient, retries: &mut Retries,
         }
         let one = Seen::before(host, database);
         let id = one.database.id.as_str();
+        let route = host.owned.row_of(id).and_then(|row| row.relay);
+        if route.is_none() && crate::cloud::relay_base_url(&host.home).is_none() {
+            continue;
+        }
+        let routed = route
+            .as_ref()
+            .map(|base| RelayClient::for_host(host, base))
+            .transpose();
+        let routed = match routed {
+            Ok(client) => client,
+            Err(error) => {
+                host.cloud_sync.record_turn(id, Some(error));
+                continue;
+            }
+        };
+        let client = routed.as_ref().unwrap_or(client);
         let turn = Box::pin(super::personal::turn(host, client, &one.database)).await;
         let permanent = client.take_permanent(id);
         if let Some(reason) = client.take_upgrade(id) {
