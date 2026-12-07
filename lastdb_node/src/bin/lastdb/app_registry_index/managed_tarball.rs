@@ -1,4 +1,8 @@
 //! Registry-mirrored source tarball download, verification, and receipt manifest checks.
+//!
+//! A successful tarball unpack plants a detached-HEAD stub under `.git/` so prepare
+//! scripts that call `git rev-parse HEAD` still learn the listed commit. The stub is
+//! not a real checkout: verification keeps using the tarball receipt manifest.
 
 use std::fs;
 use std::io::Read as _;
@@ -13,6 +17,8 @@ use super::managed_tarball_extract::{unpack_tar_stream, EntryKind, TarballManife
 use super::{str_err, ListEntry, Resolution};
 
 pub(super) const TARBALL_MANIFEST_FILE: &str = ".lastdb-tarball-manifest.json";
+/// Marker that `.git` is the LastDB detached-HEAD stub, not a cloned repository.
+const TARBALL_HEAD_STUB: &str = "lastdb-tarball-head";
 const MAX_TAR_STREAM_BYTES: usize =
     exemem_cloud_api::registry::MAX_APP_TARBALL_UNCOMPRESSED_BYTES + 4 * 1024 * 1024;
 
@@ -60,11 +66,28 @@ pub(super) fn fetch_source(checkout: &Path, resolution: &Resolution) -> Result<(
 }
 
 pub(super) fn verify_source(source: &Path, expected_sha: &str) -> Result<(), String> {
-    if source.join(".git").exists() {
+    // A tarball stub has `.git` only so prepare can run `git rev-parse HEAD`.
+    // Integrity still comes from the tarball receipt, not `git diff`.
+    if source.join(".git").exists() && !is_tarball_head_stub(source) {
         super::managed_manifest::verify_git_source(source, expected_sha)
     } else {
         verify_tarball_source(source, expected_sha)
     }
+}
+
+/// Commit SHA of an installed source: detached HEAD (clone or tarball stub), else
+/// the parent tarball receipt. Used as `LASTDB_APP_SHA` for install steps.
+pub(super) fn read_installed_sha(source: &Path) -> Option<String> {
+    if let Ok(head) = fs::read_to_string(source.join(".git").join("HEAD")) {
+        let trimmed = head.trim();
+        if trimmed.len() == 40 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(trimmed.to_owned());
+        }
+    }
+    let parent = source.parent()?;
+    let raw = fs::read(parent.join(TARBALL_MANIFEST_FILE)).ok()?;
+    let manifest: TarballManifest = serde_json::from_slice(&raw).ok()?;
+    Some(manifest.sha)
 }
 
 fn fetch_and_unpack(checkout: &Path, resolution: &Resolution) -> Result<bool, String> {
@@ -97,7 +120,36 @@ fn fetch_and_unpack(checkout: &Path, resolution: &Resolution) -> Result<bool, St
         .parent()
         .ok_or("tarball staging parent is missing")?;
     write_manifest(parent, &entry.sha, &actual_sha256, entries)?;
+    // Prepare scripts (lastcorp, papercuts) call `git rev-parse HEAD` for the
+    // release tag. The archive has no `.git`; plant a detached HEAD stub.
+    write_tarball_head_stub(checkout, &entry.sha)?;
     Ok(true)
+}
+
+pub(super) fn write_tarball_head_stub(checkout: &Path, sha: &str) -> Result<(), String> {
+    let git = checkout.join(".git");
+    // `git rev-parse HEAD` needs objects/ and refs/ even for a detached SHA with
+    // no objects. Without them Git says the tree is not a repository.
+    fs::create_dir_all(git.join("objects")).map_err(str_err)?;
+    fs::create_dir_all(git.join("refs")).map_err(str_err)?;
+    fs::write(git.join("HEAD"), format!("{sha}\n")).map_err(str_err)?;
+    fs::write(git.join(TARBALL_HEAD_STUB), format!("{sha}\n")).map_err(str_err)?;
+    Ok(())
+}
+
+fn is_tarball_head_stub(source: &Path) -> bool {
+    source.join(".git").join(TARBALL_HEAD_STUB).is_file()
+}
+
+fn verify_tarball_head_stub(source: &Path, expected_sha: &str) -> Result<(), String> {
+    let stub = fs::read_to_string(source.join(".git").join(TARBALL_HEAD_STUB))
+        .map_err(|_| "tarball source unexpectedly contains .git".to_owned())?;
+    let head = fs::read_to_string(source.join(".git").join("HEAD"))
+        .map_err(|_| "tarball source unexpectedly contains .git".to_owned())?;
+    if stub.trim() != expected_sha || head.trim() != expected_sha {
+        return Err("installed source commit drift".into());
+    }
+    Ok(())
 }
 
 fn download_tarball(
@@ -193,7 +245,7 @@ fn gunzip_bounded(checkout: &Path, gz_bytes: &[u8]) -> Result<Vec<u8>, String> {
 
 fn verify_tarball_source(source: &Path, expected_sha: &str) -> Result<(), String> {
     if source.join(".git").exists() {
-        return Err("tarball source unexpectedly contains .git".into());
+        verify_tarball_head_stub(source, expected_sha)?;
     }
     let parent = source
         .parent()

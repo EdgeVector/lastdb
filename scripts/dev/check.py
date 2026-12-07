@@ -69,6 +69,15 @@ def check_hook_env(cli, directory, env, app, data):
     hook.update(LASTDB_APP_ID=app, LASTDB_APP_SOURCE_DIR=str(directory),
                 LASTDB_APP_DATA=str(data), TMPDIR=str(data / "tmp"),
                 LAST_STACK_SETUP_PRESERVE_SERVICES="1")
+    # Match managed install steps: prepare scripts may read LASTDB_APP_SHA or
+    # `git rev-parse HEAD` for the listed commit.
+    head = subprocess.run(
+        ["git", "-C", str(directory), "rev-parse", "HEAD"],
+        capture_output=True, text=True, check=False,
+    )
+    sha = head.stdout.strip()
+    if head.returncode == 0 and len(sha) == 40:
+        hook["LASTDB_APP_SHA"] = sha
     return hook
 
 

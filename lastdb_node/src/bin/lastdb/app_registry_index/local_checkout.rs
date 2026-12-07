@@ -265,7 +265,9 @@ fn stage_checkout_tree(
     if actual_tree_sha256 != expected_tree_sha256 {
         return Err("checkout contents changed during staging; retry install".into());
     }
-    managed_tarball::write_manifest(stage, sha, &actual_tree_sha256, state.entries)
+    managed_tarball::write_manifest(stage, sha, &actual_tree_sha256, state.entries)?;
+    // Same as a registry tarball: prepare scripts call `git rev-parse HEAD`.
+    managed_tarball::write_tarball_head_stub(&dest, sha)
 }
 
 fn should_skip(rel_parts: &[&str], name: &str) -> bool {

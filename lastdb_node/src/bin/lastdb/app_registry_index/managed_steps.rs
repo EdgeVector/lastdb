@@ -236,6 +236,11 @@ fn command(
     cmd.env("LASTDB_APP_ID", app)
         .env("LASTDB_APP_SOURCE_DIR", source)
         .env("LAST_STACK_SETUP_PRESERVE_SERVICES", "1");
+    // Listed commit for prepare scripts. Prefer this over `git rev-parse` when
+    // the source came from a registry tarball (stub `.git` or no git history).
+    if let Some(sha) = super::managed_tarball::read_installed_sha(source) {
+        cmd.env("LASTDB_APP_SHA", sha);
+    }
     Ok(cmd)
 }
 
