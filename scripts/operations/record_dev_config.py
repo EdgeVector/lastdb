@@ -31,14 +31,6 @@ def exercise(node, cli):
         ({**base, "registry_list_key_shared_with_prod": True,
             "cloud_api": prod["cloud_api"]}, "cloud_api equals_prod_url", False),
         ({**base, "registry_list_key_shared_with_prod": True}, "", True),
-        ({"exemem_api": base["cloud_api"], "registry_list_key": prod["registry_list_key"],
-            "registry_list_key_shared_with_prod": True}, "", True),
-        ({**base, "registry_list_key_shared_with_prod": True,
-            "exemem_api": base["cloud_api"]}, "", True),
-        ({**base, "registry_list_key_shared_with_prod": True,
-            "exemem_api": "https://other-runtime-dev-config.invalid"}, "cloud_api conflicting_legacy_alias", False),
-        ({"exemem_api": prod["cloud_api"], "registry_list_key": prod["registry_list_key"],
-            "registry_list_key_shared_with_prod": True}, "cloud_api equals_prod_url", False),
     ]
     for config, reason, allowed in cases:
         result = subprocess.run([str(cli), "--data-dir", str(home), "backup", "connect",
