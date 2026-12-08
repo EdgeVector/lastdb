@@ -104,18 +104,10 @@ fn link(req: &UdsRequest, ctx: &AccessContext, host: &Host, database: &Database)
 }
 
 fn ensure_enrolled(host: &Host, database_id: &str) -> Result<(), ConfigError> {
-    if payment_blocked(host, database_id) {
-        return Err(ConfigError::PaymentRequired);
-    }
     match crate::log_sync::wait_for_enrollment(host, database_id) {
         CloudState::Enrolled => Ok(()),
         CloudState::NoAccount => Err(ConfigError::NoAccount),
     }
-}
-
-fn payment_blocked(host: &Host, database_id: &str) -> bool {
-    host.cloud_sync.snapshot().payment_hold
-        && crate::log_sync::database_cloud_state(&host.home, database_id) == CloudState::Enrolled
 }
 
 fn link_error(
