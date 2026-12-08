@@ -57,10 +57,12 @@ def native_run(plan):
         raise ValueError("The native run is not the accepted stable publication context")
     required = {"plan", "source-gates", "build (aarch64-apple-darwin)",
                 "SDK compatibility with supported nodes", "smoke", "attest"}
+    final_jobs = {"publish", "Notify on failure",
+                  "Notify on failure / Open, update, or close the workflow issue"}
     jobs = api(f"repos/{REPOSITORY}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
     rows = jobs.get("jobs", [])
     if (jobs.get("total_count") != len(rows) or len({row.get("name") for row in rows}) != len(rows)
-            or {row.get("name") for row in rows} - required - {"publish", "Notify on failure"}
+            or {row.get("name") for row in rows} - required - final_jobs
             or any(not any(row.get("name") == name and row.get("status") == "completed"
                            and row.get("conclusion") == "success" for row in rows) for name in required)):
         raise ValueError("The exact native build, signing, gates, compatibility, smoke and attestation jobs did not all pass")
