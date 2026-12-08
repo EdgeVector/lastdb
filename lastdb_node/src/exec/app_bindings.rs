@@ -3,14 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use fold_db::access::AccessContext;
-use lastdb_api::{AppBindReply, AppBindRequest};
 
-use super::{app_api, app_data, reply, UdsServer};
+use super::{reply, UdsServer};
 use crate::host::app_grants::{AppGrant, AppGrants};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
@@ -20,11 +19,20 @@ const MAX_BINDINGS: usize = 256;
 
 type ListenerKey = (String, Option<Arc<str>>, PathBuf, Option<String>);
 
+pub(super) struct ActiveBinding<'a>(&'a AtomicUsize);
+
+impl Drop for ActiveBinding<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
+    }
+}
+
 pub(super) struct AppBinding {
     app: String,
     pub(super) database: Option<Arc<str>>,
     base_data: PathBuf,
     data: PathBuf,
+    in_flight: AtomicUsize,
 }
 
 impl AppBinding {
@@ -39,7 +47,17 @@ impl AppBinding {
             database,
             base_data,
             data,
+            in_flight: AtomicUsize::new(0),
         }
+    }
+
+    pub(super) fn enter(&self) -> ActiveBinding<'_> {
+        self.in_flight.fetch_add(1, Ordering::AcqRel);
+        ActiveBinding(&self.in_flight)
+    }
+
+    fn is_idle(&self) -> bool {
+        self.in_flight.load(Ordering::Acquire) == 0
     }
 
     pub(super) fn app_id(&self) -> &str {
@@ -74,7 +92,7 @@ pub(super) struct AppBindings {
 #[derive(Default)]
 struct State {
     directory: Option<PathBuf>,
-    launcher_dirs: BTreeSet<PathBuf>,
+    sessions: super::app_bindings_ext::LauncherSessions,
     next_id: u64,
     listeners: BTreeMap<ListenerKey, Listener>,
 }
@@ -83,6 +101,9 @@ struct Listener {
     id: u64,
     socket: PathBuf,
     data: PathBuf,
+    caller: Option<String>,
+    consumers: super::app_bindings_ext::ConsumerTracker,
+    binding: Arc<AppBinding>,
     stop: Arc<AtomicBool>,
     thread: JoinHandle<()>,
 }
@@ -94,7 +115,7 @@ impl Drop for State {
         if let Some(directory) = self.directory.take() {
             let _ = std::fs::remove_dir(directory);
         }
-        for directory in std::mem::take(&mut self.launcher_dirs) {
+        for directory in self.sessions.take_active() {
             let _ = std::fs::remove_dir(directory);
         }
     }
@@ -118,11 +139,18 @@ impl AppBindings {
         }
     }
 
-    pub(super) fn reap_stale_before_bind(&self, grants: &AppGrants, app: &str, base: &Path) {
-        let evicted = {
+    pub(super) fn reap_stale_before_bind(
+        &self,
+        grants: &AppGrants,
+        app: &str,
+        base: &Path,
+        caller: Option<&str>,
+        launcher_dir: Option<&str>,
+    ) {
+        let (evicted, touched_dirs) = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let at_capacity = state.listeners.len() >= MAX_BINDINGS;
-            let keys: Vec<_> = state
+            let mut keys: Vec<_> = state
                 .listeners
                 .keys()
                 .filter(|(bound_app, _, entry_base, _)| {
@@ -134,32 +162,66 @@ impl AppBindings {
                 })
                 .cloned()
                 .collect();
+            if state.listeners.len().saturating_sub(keys.len()) >= MAX_BINDINGS {
+                if let Some(victim) = state
+                    .listeners
+                    .iter()
+                    .filter(|(k, l)| {
+                        l.binding.is_idle()
+                            && !keys.contains(*k)
+                            && (k.3.is_some() || l.caller.is_some() || l.consumers.known_exited())
+                    })
+                    .min_by_key(|(k, l)| {
+                        let tier = super::app_bindings_ext::eviction_tier(
+                            k.3.as_deref(),
+                            l.caller.as_deref(),
+                            caller,
+                            launcher_dir,
+                        );
+                        (tier, !l.consumers.known_exited(), l.id)
+                    })
+                    .map(|(k, _)| k.clone())
+                {
+                    keys.push(victim);
+                }
+            }
             let mut removed = Vec::with_capacity(keys.len());
+            let mut dirs = BTreeSet::new();
             for key in keys {
                 if let Some(listener) = state.listeners.remove(&key) {
+                    if let Some(dir_name) = key.3.filter(|d| Some(d.as_str()) != launcher_dir) {
+                        dirs.insert(dir_name);
+                    }
                     listener.stop.store(true, Ordering::Release);
                     removed.push(listener);
                 }
             }
-            if state.listeners.len() >= MAX_BINDINGS {
-                if let Some(oldest_key) = state
-                    .listeners
-                    .iter()
-                    .filter(|(k, _)| k.3.is_some())
-                    .min_by_key(|(_, listener)| listener.id)
-                    .map(|(k, _)| k.clone())
-                {
-                    if let Some(listener) = state.listeners.remove(&oldest_key) {
-                        listener.stop.store(true, Ordering::Release);
-                        removed.push(listener);
-                    }
-                }
-            }
-            removed
+            (removed, dirs)
         };
         if !evicted.is_empty() {
             stop_and_join_listeners(evicted);
         }
+        {
+            let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let state = &mut *guard;
+            let used: BTreeSet<&str> = state
+                .listeners
+                .keys()
+                .filter_map(|k| k.3.as_deref())
+                .collect();
+            state
+                .sessions
+                .prune(&used, &touched_dirs, launcher_dir, grants);
+        }
+    }
+
+    pub(super) fn check_launcher_dir(
+        &self,
+        name: &str,
+        caller: Option<&str>,
+    ) -> Result<(), reply::HostError> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.sessions.ensure_or_restore(name, caller).map(|_| ())
     }
 
     pub(super) fn app_bind_route(
@@ -177,47 +239,15 @@ impl AppBindings {
         ctx: &AccessContext,
         host: &Host,
     ) -> UdsResponse {
-        let result =
-            (|| {
-                if !ctx.is_owner {
-                    return Err(reply::HostError::new(403, "the owner binds the app socket"));
-                }
-                let bind: AppBindRequest = serde_json::from_slice(&req.body).map_err(|error| {
-                    reply::HostError::new(400, format!("invalid app binding: {error}"))
-                })?;
-                let grant = host.app_grants.get(&bind.app).ok_or_else(|| {
-                    reply::HostError::new(403, "install and register the app first")
-                })?;
-                let base = grant.data_dir.as_deref().ok_or_else(|| {
-                    reply::HostError::new(403, "the app grant has no data directory")
-                })?;
-                let (database, data) = match bind.database.as_deref() {
-                    Some(db) => {
-                        let database = app_api::target(Some(db), host)?.id;
-                        let data = app_data::bound_dir(base, &host.home, &database)?;
-                        (Some(Arc::from(database)), data)
-                    }
-                    None => (None, base.to_owned()),
-                };
-                self.reap_stale_before_bind(&host.app_grants, &bind.app, base);
-                let binding = Arc::new(AppBinding {
-                    app: bind.app,
-                    database,
-                    base_data: base.to_owned(),
-                    data,
-                });
-                self.start_in(binding, None)
-            })();
-        match result {
-            Ok((socket, data_dir)) => reply::json_ok(&AppBindReply { socket, data_dir }),
-            Err(error) => app_api::fail(&error),
-        }
+        super::app_bindings_ext::serve_owner_bind(self, req, ctx, host)
     }
 
     pub(super) fn start_in(
         &self,
         binding: Arc<AppBinding>,
+        caller: Option<&str>,
         launcher_dir: Option<&str>,
+        consumer_pid: Option<i32>,
     ) -> Result<(String, String), reply::HostError> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if self.stop.load(Ordering::Acquire) {
@@ -229,7 +259,12 @@ impl AppBindings {
             binding.base_data.clone(),
             launcher_dir.map(str::to_owned),
         );
-        if let Some(listener) = state.listeners.get(&key) {
+        let is_owner = caller.is_none();
+        if let Some(listener) = state.listeners.get_mut(&key) {
+            if is_owner {
+                listener.caller = None;
+            }
+            listener.consumers.record(consumer_pid, is_owner);
             return paths(&listener.socket, &listener.data);
         }
         if state.listeners.len() >= MAX_BINDINGS {
@@ -240,12 +275,12 @@ impl AppBindings {
         }
         let id = state.next_id;
         state.next_id += 1;
-        let path = state.socket_path(id, launcher_dir)?;
+        let path = state.socket_path(id, caller, launcher_dir)?;
         let data = binding.data.clone();
         let socket = UdsSocket::bind_at(path.clone()).map_err(|error| {
             reply::HostError::internal(format!("could not bind app socket: {error}"))
         })?;
-        let server = self.server.clone().bound_to(binding);
+        let server = self.server.clone().bound_to(Arc::clone(&binding));
         let listener_stop = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&listener_stop);
         let thread = thread::Builder::new()
@@ -265,6 +300,9 @@ impl AppBindings {
                 id,
                 socket: path,
                 data,
+                caller: caller.map(str::to_owned),
+                consumers: super::app_bindings_ext::ConsumerTracker::new(consumer_pid, is_owner),
+                binding,
                 stop: listener_stop,
                 thread,
             },
@@ -284,7 +322,7 @@ impl AppBindings {
             (
                 listeners,
                 state.directory.take(),
-                std::mem::take(&mut state.launcher_dirs),
+                state.sessions.take_active(),
             )
         };
         stop_and_join_listeners(listeners);
@@ -307,11 +345,11 @@ impl State {
     fn socket_path(
         &mut self,
         id: u64,
+        caller: Option<&str>,
         launcher_dir: Option<&str>,
     ) -> Result<PathBuf, reply::HostError> {
         if let Some(name) = launcher_dir {
-            let directory = super::app_bindings_ext::ensure_launcher_dir(name)?;
-            self.launcher_dirs.insert(directory.clone());
+            let directory = self.sessions.ensure_or_restore(name, caller)?;
             return Ok(directory.join(id.to_string()));
         }
         if self.directory.is_none() {

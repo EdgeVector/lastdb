@@ -69,7 +69,10 @@ pub(super) fn pick<'a>(
                 ))
             }
         }
-        Mode::Named(None) => Ok(list.releases.iter().find(|r| r.active())),
+        Mode::Named(None) => Ok(list
+            .releases
+            .iter()
+            .find(|r| r.active() && !rejected.contains(&r.version))),
         Mode::Manual => Ok(list.releases.iter().find(|r| {
             r.active()
                 && !rejected.contains(&r.version)

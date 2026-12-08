@@ -11,6 +11,11 @@ use super::bad;
 use crate::exec::reply::HostError;
 use crate::host::Host;
 
+const MAX_ENCODED_FIELD_BYTES: usize = 2 * 1024 * 1024;
+const MAX_SIGNED_STATEMENT_BYTES: usize = (MAX_ENCODED_FIELD_BYTES / 4) * 3;
+/// Conservative margin for `Signed<AppStatement>` envelope metadata around `payload`.
+const STATEMENT_ENVELOPE_RESERVE: usize = 1024;
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AppStatement {
@@ -22,13 +27,41 @@ struct AppStatement {
 impl StatementBody for AppStatement {
     const DOMAIN: &'static str = "lastdb-app-mailbox-v1";
     fn check(&self) -> Result<(), ContractError> {
-        if !app_identity_crypto::valid_app_id(&self.app) || !purpose_ok(&self.purpose) {
+        let valid_scope = self.app == "owner" || app_identity_crypto::valid_app_id(&self.app);
+        if !valid_scope || !purpose_ok(&self.purpose) {
             return Err(ContractError::Invalid("mailbox.statement"));
         }
         Ok(())
     }
 }
 impl StandaloneBody for AppStatement {}
+
+struct BoundedCount {
+    used: usize,
+    limit: usize,
+}
+
+impl std::io::Write for BoundedCount {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let next = self.used.saturating_add(buf.len());
+        if next > self.limit {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "size limit exceeded",
+            ));
+        }
+        self.used = next;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+const fn base64_encoded_len(raw_len: usize) -> usize {
+    raw_len.div_ceil(3) * 4
+}
 
 pub(super) fn run(
     action: &str,
@@ -65,13 +98,18 @@ fn sign(body: &Map<String, Value>, app: &str, host: &Host) -> Result<Value, Host
     let purpose = text(body, "purpose")?;
     let payload = body
         .get("payload")
-        .ok_or_else(|| bad("payload is required"))?
-        .clone();
+        .ok_or_else(|| bad("payload is required"))?;
+    let mut counter = BoundedCount {
+        used: 0,
+        limit: MAX_SIGNED_STATEMENT_BYTES.saturating_sub(STATEMENT_ENVELOPE_RESERVE),
+    };
+    serde_json::to_writer(&mut counter, payload)
+        .map_err(|_| HostError::new(413, "mailbox payload too large"))?;
     let signed = Signed::sign(
         AppStatement {
             app: app.into(),
             purpose: purpose.into(),
-            payload,
+            payload: payload.clone(),
         },
         &key(host),
     )
@@ -81,6 +119,9 @@ fn sign(body: &Map<String, Value>, app: &str, host: &Host) -> Result<Value, Host
             .canonical_bytes()
             .map_err(|_| bad("invalid mailbox statement"))?,
     );
+    if base64_encoded_len(bytes.len()) > MAX_ENCODED_FIELD_BYTES {
+        return Err(HostError::new(413, "mailbox payload too large"));
+    }
     Ok(json!({"ok":true,"statement":STANDARD.encode(&*bytes)}))
 }
 
@@ -104,7 +145,7 @@ fn verify(body: &Map<String, Value>, app: &str) -> Result<Value, HostError> {
 }
 
 fn seal(body: &Map<String, Value>, app: &str) -> Result<Value, HostError> {
-    let header = serde_json::from_value(
+    let header: encrypted_mailbox::ObjectHeader = serde_json::from_value(
         body.get("header")
             .cloned()
             .ok_or_else(|| bad("header is required"))?,
@@ -112,18 +153,38 @@ fn seal(body: &Map<String, Value>, app: &str) -> Result<Value, HostError> {
     .map_err(|_| bad("invalid mailbox header"))?;
     let recipient = encrypted_mailbox::Hex32::from_hex(text(body, "recipient_key")?)
         .map_err(|_| bad("invalid recipient key"))?;
+    let header_len = encrypted_mailbox::associated_data(&header)
+        .map_err(|_| bad("invalid mailbox header"))?
+        .len();
+    let max_object = encrypted_mailbox::ObjectKind::Mailbox.max_bytes();
+    let fixed_overhead = header_len
+        .saturating_add(encrypted_mailbox::MIN_MAILBOX_CIPHERTEXT_BYTES)
+        .saturating_add(b"{\"app\":\"\",\"plaintext\":\"\"}".len())
+        .saturating_add(app.len());
+    let raw_plain = text(body, "plaintext")?;
+    if raw_plain.len() > max_object.saturating_sub(fixed_overhead) {
+        return Err(HostError::new(413, "mailbox object exceeds its size cap"));
+    }
     let plain = decode(body, "plaintext")?;
     let wrapped = Zeroizing::new(
         serde_json::to_vec(&json!({"app":app,"plaintext":STANDARD.encode(&*plain)}))
             .map_err(|_| bad("invalid mailbox plaintext"))?,
     );
+    if header_len
+        .saturating_add(encrypted_mailbox::MIN_MAILBOX_CIPHERTEXT_BYTES)
+        .saturating_add(wrapped.len())
+        > max_object
+    {
+        return Err(HostError::new(413, "mailbox object exceeds its size cap"));
+    }
     let object = crate::mailbox::seal_mailbox(&header, &wrapped, recipient.as_bytes())
         .map_err(super::mailbox::refuse)?;
     Ok(json!({"ok":true,"object":STANDARD.encode(object)}))
 }
 
 fn open(body: &Map<String, Value>, app: &str, host: &Host) -> Result<Value, HostError> {
-    let object = decode(body, "object")?;
+    let max_b64 = base64_encoded_len(encrypted_mailbox::ObjectKind::Mailbox.max_bytes());
+    let object = decode_capped(body, "object", max_b64)?;
     let header = encrypted_mailbox::split_object(&object)
         .map_err(|_| bad("invalid mailbox object"))?
         .header;
@@ -155,8 +216,16 @@ pub(super) fn decode(
     body: &Map<String, Value>,
     field: &str,
 ) -> Result<Zeroizing<Vec<u8>>, HostError> {
+    decode_capped(body, field, MAX_ENCODED_FIELD_BYTES)
+}
+
+fn decode_capped(
+    body: &Map<String, Value>,
+    field: &str,
+    max_raw_bytes: usize,
+) -> Result<Zeroizing<Vec<u8>>, HostError> {
     let raw = text(body, field)?;
-    if raw.len() > 2 * 1024 * 1024 {
+    if raw.len() > max_raw_bytes {
         return Err(HostError::new(413, "mailbox payload too large"));
     }
     let bytes = STANDARD

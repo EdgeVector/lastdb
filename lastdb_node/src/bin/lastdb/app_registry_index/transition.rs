@@ -102,3 +102,44 @@ pub(crate) fn is_entry_revoked_with_rotations(
 ) -> bool {
     matching_revocation_with_rotations(entry, revocations, rotations).is_some()
 }
+
+/// True when `next` widens an installed app's LastDB `access` grant beyond `prior`
+/// by adding an extension, expanding `read` or `write` to `"*"`, or adding a
+/// cross-namespace schema outside `<app_id>/*`.
+pub(crate) fn access_widened(
+    prior: Option<&app_identity_crypto::Access>,
+    next: Option<&app_identity_crypto::Access>,
+    app_id: &str,
+) -> bool {
+    let Some(next) = next else {
+        return false;
+    };
+    let Some(prior) = prior else {
+        return true;
+    };
+    if next
+        .extensions
+        .iter()
+        .any(|ext| !prior.extensions.contains(ext))
+    {
+        return true;
+    }
+    let own_prefix = format!("{app_id}/");
+    schema_set_widened(&prior.read, &next.read, &own_prefix)
+        || schema_set_widened(&prior.write, &next.write, &own_prefix)
+}
+
+fn schema_set_widened(
+    prior: &app_identity_crypto::SchemaSet,
+    next: &app_identity_crypto::SchemaSet,
+    own_prefix: &str,
+) -> bool {
+    use app_identity_crypto::SchemaSet;
+    match (prior, next) {
+        (SchemaSet::All(_), _) => false,
+        (SchemaSet::Named(_), SchemaSet::All(_)) => true,
+        (SchemaSet::Named(prior_map), SchemaSet::Named(next_map)) => next_map
+            .keys()
+            .any(|schema| !schema.starts_with(own_prefix) && !prior_map.contains_key(schema)),
+    }
+}

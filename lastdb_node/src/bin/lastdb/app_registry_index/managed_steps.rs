@@ -120,11 +120,12 @@ fn run_steps(
 fn step_log(app: &str) -> Result<PathBuf, String> {
     let root = super::managed::app_root(app)?;
     std::fs::create_dir_all(&root).map_err(str_err)?;
-    let path = root.join(STEP_LOG_FILE);
-    let file = log_file::append(&path)?;
-    if file.metadata().map_err(str_err)?.len() > STEP_LOG_MAX_BYTES {
-        file.set_len(0).map_err(str_err)?;
+    let root_meta = std::fs::symlink_metadata(&root).map_err(str_err)?;
+    if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
+        return Err("managed app root must be a real directory".into());
     }
+    let path = root.join(STEP_LOG_FILE);
+    log_file::prepare_append(&path, STEP_LOG_MAX_BYTES)?;
     Ok(path)
 }
 

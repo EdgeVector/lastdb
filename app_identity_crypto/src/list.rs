@@ -339,10 +339,11 @@ pub(crate) fn valid_sha(value: &str) -> bool {
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 
-/// A safe path segment for app installation.
+/// A safe path segment for app installation (`"owner"` is reserved for the node owner).
 #[must_use]
 pub fn valid_app_id(value: &str) -> bool {
     (1..=40).contains(&value.len())
+        && !value.eq_ignore_ascii_case("owner")
         && value
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')

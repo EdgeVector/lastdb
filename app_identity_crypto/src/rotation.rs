@@ -14,6 +14,12 @@ use lastdb_cloud_api::registry::{
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 
+#[path = "rotation_path.rs"]
+mod rotation_path;
+
+pub use rotation_path::has_unrevoked_rotation_path;
+pub(crate) use rotation_path::signer_authorized_for_publisher;
+
 /// Maximum directed key-rotation chain length accepted for unattended subscriber upgrades.
 pub const MAX_KEY_ROTATION_HOPS: usize = 16;
 
@@ -197,121 +203,4 @@ fn build_rotation_edges<'a>(
         }
     }
     edges
-}
-
-fn authorized_key_revokers<'a>(
-    app_id: &str,
-    rotations: &'a [SignedAppKeyRotation],
-    revocations: &'a [SignedAppRevocation],
-    self_revoked: &HashSet<&'a str>,
-) -> HashMap<&'a str, Vec<&'a str>> {
-    let mut revokers: HashMap<&'a str, Vec<&'a str>> = HashMap::new();
-    for rev in revocations {
-        if rev.statement.app_id != app_id
-            || rev.statement.target.target_type != AppRevocationTargetType::PublisherKey
-        {
-            continue;
-        }
-        let target = rev.statement.target.value.as_str();
-        let signer = rev.signer_key.as_str();
-        if signer == target
-            || has_directed_rotation_path(app_id, target, signer, rotations, self_revoked)
-        {
-            let list = revokers.entry(target).or_default();
-            if !list.contains(&signer) {
-                list.push(signer);
-            }
-        }
-    }
-    revokers
-}
-
-pub(crate) fn signer_authorized_for_publisher(
-    app_id: &str,
-    entry_publisher_key: &str,
-    signer_key: &str,
-    rotations: &[SignedAppKeyRotation],
-    revocations: &[SignedAppRevocation],
-) -> bool {
-    if signer_key == entry_publisher_key {
-        return true;
-    }
-    let self_revoked = self_revoked_keys(app_id, revocations);
-    has_directed_rotation_path(
-        app_id,
-        entry_publisher_key,
-        signer_key,
-        rotations,
-        &self_revoked,
-    )
-}
-
-/// Return whether a valid, loop-free directed rotation path (up to [`MAX_KEY_ROTATION_HOPS`])
-/// connects `from_key` to `to_key` for `app_id`, allowing successor revocations signed along
-/// (or downstream of) the path to `to_key` while rejecting self-revoked keys, revoked `to_key`,
-/// and forked branches whose key was revoked by a divergent descendant.
-#[must_use]
-pub fn has_unrevoked_rotation_path(
-    app_id: &str,
-    from_key: &str,
-    to_key: &str,
-    rotations: &[SignedAppKeyRotation],
-    revocations: &[SignedAppRevocation],
-) -> bool {
-    let self_revoked = self_revoked_keys(app_id, revocations);
-    let revokers = authorized_key_revokers(app_id, rotations, revocations, &self_revoked);
-    if revokers.contains_key(to_key) {
-        return false;
-    }
-    if from_key == to_key {
-        return true;
-    }
-    if self_revoked.contains(from_key) {
-        return false;
-    }
-    let edges = build_rotation_edges(app_id, rotations, &self_revoked);
-    let mut queue: VecDeque<Vec<&str>> = VecDeque::from([vec![from_key]]);
-    let mut expansions = 0usize;
-    while let Some(path) = queue.pop_front() {
-        if path.len() > MAX_KEY_ROTATION_HOPS || expansions >= 1024 {
-            continue;
-        }
-        expansions += 1;
-        let Some(next_keys) = path.last().and_then(|cur| edges.get(cur)) else {
-            continue;
-        };
-        for &next in next_keys {
-            if path.contains(&next) {
-                continue;
-            }
-            let mut next_path = Vec::with_capacity(path.len() + 1);
-            next_path.extend_from_slice(&path);
-            next_path.push(next);
-            if next == to_key {
-                let valid = next_path.iter().enumerate().all(|(idx, &key)| {
-                    revokers.get(key).is_none_or(|signers| {
-                        let suffix = &next_path[idx + 1..];
-                        signers.iter().all(|s| {
-                            suffix.contains(s)
-                                || has_directed_rotation_path(
-                                    app_id,
-                                    to_key,
-                                    s,
-                                    rotations,
-                                    &self_revoked,
-                                )
-                        })
-                    })
-                });
-                if valid {
-                    return true;
-                }
-                continue;
-            }
-            if !self_revoked.contains(next) {
-                queue.push_back(next_path);
-            }
-        }
-    }
-    false
 }

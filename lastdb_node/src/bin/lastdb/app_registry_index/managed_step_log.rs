@@ -37,6 +37,14 @@ pub(super) fn append(path: &Path) -> Result<File, String> {
     open(path, true)
 }
 
+pub(super) fn prepare_append(path: &Path, max_bytes: u64) -> Result<(), String> {
+    let file = open(path, true)?;
+    if file.metadata().map_err(|error| error.to_string())?.len() > max_bytes {
+        file.set_len(0).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 pub(super) fn read_tail(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
     let mut file = open(path, false)?;
     let size = file.metadata().map_err(|error| error.to_string())?.len();

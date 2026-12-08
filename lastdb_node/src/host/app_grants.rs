@@ -191,7 +191,8 @@ fn same_grant(held: &AppGrant, grant: &AppGrant) -> bool {
 }
 
 fn grant_ok(grant: &AppGrant) -> bool {
-    app_identity_crypto::valid_app_id(&grant.app)
+    !grant.app.eq_ignore_ascii_case("owner")
+        && app_identity_crypto::valid_app_id(&grant.app)
         && schemas_ok(&grant.read)
         && schemas_ok(&grant.write)
         && names_ok(&grant.extensions, extension_name)

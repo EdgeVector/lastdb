@@ -76,12 +76,7 @@ fn withdrawn(
         ))));
     }
     let Some(previous) = paths.link_version(&paths.previous()) else {
-        let outcome = Outcome::needs_human(format!(
-            "{} is withdrawn ({reason}) and there is no previous pair to go back to.",
-            run.version
-        ));
-        record_once(paths, &run.version, "-", &outcome);
-        return Ok(Some(outcome));
+        return withdrawn_without_previous(paths, cfg, list, run, &reason);
     };
     if state::rejected(paths).contains(&previous) {
         let outcome = Outcome::needs_human(format!(
@@ -111,6 +106,67 @@ fn withdrawn(
             label: &label,
             from: run.version.clone(),
             to: previous,
+            trigger: "withdrawn",
+            accept_behind: false,
+            adopt: false,
+            reject_from: true,
+        }
+        .run(),
+    ))
+}
+
+fn withdrawn_without_previous(
+    paths: &Paths,
+    cfg: &Config,
+    list: &NodeList,
+    run: &Running,
+    reason: &str,
+) -> Result<Option<Outcome>, String> {
+    let rejected = state::rejected(paths);
+    let Some(release) = list
+        .releases
+        .iter()
+        .find(|r| r.active() && r.version != run.version && !rejected.contains(&r.version))
+    else {
+        let outcome = Outcome::needs_human(format!(
+            "{} is withdrawn ({reason}) and there is no previous pair or active release to switch to.",
+            run.version
+        ));
+        record_once(paths, &run.version, "-", &outcome);
+        return Ok(Some(outcome));
+    };
+    let label = cfg.label()?.to_owned();
+    let staged = match stage::stage_release(paths, release, &paths.home) {
+        Ok(staged) => staged,
+        Err(StageError::Transient(m)) => {
+            return Ok(Some(Outcome::upgraded(format!(
+                "the download failed and will be tried again: {m}"
+            ))));
+        }
+        Err(StageError::Refused(m)) => {
+            let _ = state::add_rejected(paths, &release.version);
+            let outcome = Outcome::refused(format!(
+                "{} was refused and is now rejected: {m}",
+                release.version
+            ));
+            record(
+                paths,
+                &run.version,
+                &release.version,
+                "withdrawn",
+                &outcome,
+                "download",
+            );
+            return Ok(Some(outcome));
+        }
+    };
+    Ok(Some(
+        Switch {
+            paths,
+            cfg,
+            label: &label,
+            from: run.version.clone(),
+            to: staged.version,
             trigger: "withdrawn",
             accept_behind: false,
             adopt: false,

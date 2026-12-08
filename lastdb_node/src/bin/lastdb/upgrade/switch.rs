@@ -77,6 +77,8 @@ pub(super) struct Progress {
     pub(super) sample: Option<Sample>,
     /// The `acked` the new daemon must reach when cloud sync is on.
     pub(super) ack_target: Option<u64>,
+    /// Per-database `(id, head)` spool targets recorded at drain when `cloud == "current"`.
+    pub(super) db_ack_targets: Vec<(String, u64)>,
     /// What the links named before the switch, to put back on a rollback.
     pub(super) old_current: Option<PathBuf>,
     pub(super) old_previous: Option<PathBuf>,

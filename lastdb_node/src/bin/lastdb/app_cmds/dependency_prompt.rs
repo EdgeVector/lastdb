@@ -62,10 +62,33 @@ fn print_access(access: Option<&app_identity_crypto::Access>) -> Result<(), Stri
     if let Some(access) = access {
         let encoded = serde_json::to_string(access).map_err(|e| e.to_string())?;
         eprintln!("    access: {encoded}");
+        if matches!(access.read, app_identity_crypto::SchemaSet::All(_))
+            || matches!(access.write, app_identity_crypto::SchemaSet::All(_))
+        {
+            eprintln!(
+                "    high-privilege schema access: '*' grants access to every schema in the database"
+            );
+        }
+        for ext in &access.extensions {
+            if let Some(note) = high_privilege_extension_note(ext) {
+                eprintln!("    high-privilege extension '{ext}': {note}");
+            }
+        }
     } else {
         eprintln!("    access: missing (invalid)");
     }
     Ok(())
+}
+
+fn high_privilege_extension_note(ext: &str) -> Option<&'static str> {
+    match ext {
+        "app_bind" => Some("grants cross-app launching and per-app database socket delegation"),
+        "databases" => {
+            Some("grants database creation, schema placement, and whole-database sharing")
+        }
+        "mailbox" => Some("grants node-signed statements and encrypted cloud mailbox transport"),
+        _ => None,
+    }
 }
 
 fn print_install_steps(install: &Value) {

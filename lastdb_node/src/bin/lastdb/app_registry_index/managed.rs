@@ -206,8 +206,15 @@ pub(super) fn stage_version(
     {
         return Err("install manifest changed since plan approval".into());
     }
-    if prior.is_none_or(|r| r.consent_hash != hash || r.inactive != opts.inactive)
-        && !opts.accept_install
+    if prior.is_none_or(|r| {
+        r.consent_hash != hash
+            || r.inactive != opts.inactive
+            || super::access_widened(
+                r.listing.access.as_ref(),
+                entry.access.as_ref(),
+                &entry.app_id,
+            )
+    }) && !opts.accept_install
     {
         print_install_consent(&plan, &entry.app_id, &entry.publisher_key)?;
         return Err("review install instructions and repeat with --accept-install".into());

@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use super::managed::{self, ManagedReceipt};
 use super::{valid_app_id, RECEIPT_FILE};
 
-const TIMEOUT: Duration = Duration::from_secs(10);
+const TIMEOUT: Duration = Duration::from_secs(15);
 /// A hash no app writes, for a text field. The read asks whether the key is
 /// served, not for a record. Another type gets the smallest valid value of it.
 const PROBE_HASH: &str = "lastdb-app-check";

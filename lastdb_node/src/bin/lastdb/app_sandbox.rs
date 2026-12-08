@@ -118,7 +118,7 @@ pub(crate) fn command(program: &OsStr, spec: &SandboxSpec<'_>) -> Result<(Comman
         return Ok((Command::new(program), false));
     }
     if caller_is_sandboxed() {
-        verify_active_sandbox_isolates_home(&home)?;
+        verify_active_sandbox_isolates_home(&home, &apps_root)?;
         return Ok((Command::new(program), true));
     }
     ensure_protected_dirs()?;
@@ -163,7 +163,7 @@ pub(crate) const fn caller_is_sandboxed() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn verify_active_sandbox_isolates_home(home: &Path) -> Result<(), String> {
+fn verify_active_sandbox_isolates_home(home: &Path, apps_root: &Path) -> Result<(), String> {
     const SANDBOX_FILTER_PATH: libc::c_int = 1;
     let check_denied = |target: &Path, op: &std::ffi::CStr| -> Result<bool, String> {
         let text = validated_path_str(target)?;
@@ -185,7 +185,23 @@ fn verify_active_sandbox_isolates_home(home: &Path) -> Result<(), String> {
         c"file-read-data",
     )?;
     let write_denied = check_denied(&home.join("lastdbd.lock"), c"file-write-data")?;
-    if read_denied && write_denied {
+    let private_lists_denied = check_denied(
+        &apps_root.join(disk_format::layout::PRIVATE_LISTS_FILE),
+        c"file-read-data",
+    )?;
+    let socket_denied = read_denied
+        && write_denied
+        && private_lists_denied
+        && std::os::unix::net::UnixStream::connect(
+            home.join(lastdb_node::lastdb_uds::SOCKET_FILE_NAME),
+        )
+        .is_err_and(|err| {
+            matches!(
+                err.kind(),
+                std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound
+            )
+        });
+    if socket_denied {
         Ok(())
     } else {
         Err(

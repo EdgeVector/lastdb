@@ -356,10 +356,11 @@ fn try_bind(home: &Path, app: &str, database: Option<&str>) -> Result<AppPaths, 
     };
     let timeout =
         std::time::Duration::from_secs(lastdb_node::lastdb_uds::DEFAULT_CLI_UDS_TIMEOUT_SECS);
-    match uds_client::post_json_outcome(
+    match uds_client::post_json_outcome_with_headers(
         &socket,
         lastdb_node::lastdb_uds::APP_BIND_PATH,
         &body,
+        &app_run_bind::owner_bind_headers(),
         timeout,
         "app database binding",
     ) {

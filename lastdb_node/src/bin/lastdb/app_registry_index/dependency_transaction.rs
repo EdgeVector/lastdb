@@ -83,11 +83,16 @@ pub(crate) fn prepare(
     // Validate its declared relative path now, and its resulting file after
     // the approved prepare steps in managed::stage_version.
     let hash = plan.consent_hash()?;
-    prepared.consent_needed = prepared
-        .prior
-        .as_ref()
-        .is_none_or(|prior| prior.consent_hash != hash || prior.inactive != inactive)
-        || fs::read_to_string(root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE))
+    prepared.consent_needed =
+        prepared.prior.as_ref().is_none_or(|prior| {
+            prior.consent_hash != hash
+                || prior.inactive != inactive
+                || super::access_widened(
+                    prior.listing.access.as_ref(),
+                    prepared.row.entry.access.as_ref(),
+                    &prepared.row.entry.app_id,
+                )
+        }) || fs::read_to_string(root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE))
             .is_ok_and(|sha| sha.trim() == prepared.row.entry.sha);
     prepared.consent_hash = hash;
     prepared.instructions = serde_json::to_value(plan).map_err(str_err)?;

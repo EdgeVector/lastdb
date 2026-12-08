@@ -201,6 +201,7 @@ pub(in crate::exec) fn serve(
             database: None,
         },
     };
+    let _active_binding = binding.map(AppBinding::enter);
     if route == DataRoute::V1AppBind {
         return match app_bindings {
             Some(bindings) => bindings.app_bind_route(req, host, Some(&call.grant)),

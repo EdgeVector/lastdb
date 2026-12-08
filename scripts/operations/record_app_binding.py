@@ -190,13 +190,25 @@ def _exercise_app_bind_extension(node, normal, bound, base, work_id, cli):
     require(status == 400 and bad_dir["error"]["code"] == "invalid_request",
             f"bad launcher_dir was not refused: {status} {bad_dir}")
 
+    missing_name = f"lastdb-launched-{uuid.uuid4().hex}"
+    status, missing_dir = call(wrapper_bound, "/v1/x/app_bind",
+                               {"app": APP, "database": "work", "launcher_dir": missing_name},
+                               app=WRAPPER)
+    require(status == 400 and missing_dir["error"]["code"] == "invalid_request"
+            and not (Path("/tmp") / missing_name).exists(),
+            f"nonexistent launcher_dir was not refused without creation: {status} {missing_dir}")
+
     launcher_name = f"lastdb-launched-{uuid.uuid4().hex}"
+    launcher_path = Path("/tmp") / launcher_name
+    launcher_path.mkdir(mode=0o700)
     status, reply = call(wrapper_bound, "/v1/x/app_bind",
                          {"app": APP, "database": "work", "launcher_dir": launcher_name},
                          app=None)
+    if status != 200:
+        launcher_path.rmdir()
     require(status == 200, f"valid app_bind failed: {status} {reply}")
     launched_sock = Path(reply["socket"])
-    require(launched_sock.parent == Path("/tmp") / launcher_name and launched_sock.is_socket(),
+    require(launched_sock.parent == launcher_path and launched_sock.is_socket(),
             f"app_bind socket not inside launcher dir: {reply}")
     require(reply["data_dir"] == str(base / "databases" / work_id),
             f"app_bind data_dir mismatch: {reply}")
