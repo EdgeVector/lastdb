@@ -816,7 +816,7 @@
         "description": "`POST /mailbox/v1/upload` body.",
         "properties": {
           "address": {
-            "description": "64 lowercase hex characters, non-zero. Opaque 32-byte object address (or `lastdb-deliver-v3` Deliver address).",
+            "description": "64 lowercase hex characters, non-zero. Opaque 32-byte object address (or a `lastdb-deliver-v3` address).",
             "type": "string"
           },
           "kind": {
