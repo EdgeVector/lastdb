@@ -109,14 +109,14 @@ def _init_repo(repo_dir, origin, app_id, version, access, script_text, schemas=N
     return run(repo_dir, "git", "rev-parse", "HEAD")
 
 
-def _dry_run_listing(repo_dir, origin, exec_node):
+def _dry_run_listing(source, repo_dir, origin, exec_node):
     from dev_session_quickstart import require, run
 
     key = f"url.{repo_dir.as_uri()}.insteadOf"
     run(repo_dir, "git", "config", "--global", "--unset", key)
     try:
         report = json.loads(run(
-            repo_dir, *exec_node, "publish", "--manifest", str(repo_dir / "lastdb-app.json"),
+            source, *exec_node, "publish", "--manifest", str(repo_dir / "lastdb-app.json"),
             "--channel", "next", "--dry-run", "--json",
         ))
         require(report["ok"], f"dry-run publish failed: {report}")
@@ -154,7 +154,7 @@ def _verify_mailbox_and_git_hardening(source, directory, exec_node, h_index, cat
     origin = f"https://github.com/example/{MAILBOX_APP}.git"
     _init_repo(repo, origin, MAILBOX_APP, "0.1.0",
                {"read": [], "write": [], "extensions": ["mailbox"]}, MAILBOX_APP_SCRIPT)
-    listing = _dry_run_listing(repo, origin, exec_node)
+    listing = _dry_run_listing(source, repo, origin, exec_node)
     pub = Ed25519PrivateKey.generate()
     entry = sign_entry(listing, pub)
     write_catalog(h_index, catalog, entry["api_version"], seq, [entry], [entry])
@@ -190,7 +190,7 @@ def _verify_access_widened_consent(source, directory, prefix, exec_node, h_index
 
     _init_repo(repo, origin, CONSENT_APP, "0.1.0",
                {"read": [], "write": [], "extensions": []}, noop_script)
-    e1 = sign_entry(_dry_run_listing(repo, origin, exec_node), pub)
+    e1 = sign_entry(_dry_run_listing(source, repo, origin, exec_node), pub)
     api = e1["api_version"]
     write_catalog(h_index, catalog, api, seq, [e1], [e1])
     seq += 1
@@ -204,7 +204,7 @@ def _verify_access_widened_consent(source, directory, prefix, exec_node, h_index
     sha2 = _init_repo(repo, origin, CONSENT_APP, "0.1.1",
                       {"read": [own_schema_name], "write": [own_schema_name], "extensions": []},
                       noop_script, schemas=[starter_schema])
-    e2 = sign_entry(_dry_run_listing(repo, origin, exec_node), pub)
+    e2 = sign_entry(_dry_run_listing(source, repo, origin, exec_node), pub)
     write_catalog(h_index, catalog, api, seq, [e2], [e1, e2])
     seq += 1
     run(source, *prefix, "exec", "owner", "--", "/usr/bin/env", "LASTDB_APP_REGISTRY_POLL=1",
@@ -218,7 +218,7 @@ def _verify_access_widened_consent(source, directory, prefix, exec_node, h_index
         ("0.2.1", {"read": "*", "write": [own_schema_name], "extensions": []}),
     ):
         sha_w = _init_repo(repo, origin, CONSENT_APP, ver, widened_access, noop_script, schemas=[starter_schema])
-        ew = sign_entry(_dry_run_listing(repo, origin, exec_node), pub)
+        ew = sign_entry(_dry_run_listing(source, repo, origin, exec_node), pub)
         write_catalog(h_index, catalog, api, seq, [ew], [e1, e2, ew])
         seq += 1
         poll_err = run(source, *prefix, "exec", "owner", "--", "/usr/bin/env", "LASTDB_APP_REGISTRY_POLL=1",
@@ -244,40 +244,52 @@ def _verify_three_key_rotation_hardening(source, directory, exec_node, h_index, 
     repo = directory / "rot3-app-repo"
     origin = f"https://github.com/example/{ROT3_APP}.git"
     noop_script = "#!/bin/sh\nexit 0\n"
-    k1, k2, k3, k_evil = (Ed25519PrivateKey.generate() for _ in range(4))
+    kt, ka, kb, kc, ke, kf = (Ed25519PrivateKey.generate() for _ in range(6))
 
     _init_repo(repo, origin, ROT3_APP, "0.1.0", {"read": [], "write": [], "extensions": []}, noop_script)
-    e1 = sign_entry(_dry_run_listing(repo, origin, exec_node), k1)
+    e1 = sign_entry(_dry_run_listing(source, repo, origin, exec_node), kt)
     api = e1["api_version"]
     write_catalog(h_index, catalog, api, seq, [e1], [e1])
     seq += 1
     run(source, *exec_node, "install", ROT3_APP, "--env", "prod", "--channel", "next",
         "--index", str(h_index), "--accept-install", "--json")
 
-    sha2 = _init_repo(repo, origin, ROT3_APP, "0.2.0", {"read": [], "write": [], "extensions": []}, noop_script)
-    e2 = sign_entry(_dry_run_listing(repo, origin, exec_node), k3)
+    sha_f = _init_repo(repo, origin, ROT3_APP, "0.2.0", {"read": [], "write": [], "extensions": []}, noop_script)
+    ef = sign_entry(_dry_run_listing(source, repo, origin, exec_node), kf)
     rots = [
-        sign_rotation_entry(k1, k2, app_id=ROT3_APP),
-        sign_rotation_entry(k2, k3, app_id=ROT3_APP),
-        sign_rotation_entry(k2, k_evil, app_id=ROT3_APP),
+        sign_rotation_entry(kt, ka, app_id=ROT3_APP),
+        sign_rotation_entry(ka, kb, app_id=ROT3_APP),
+        sign_rotation_entry(kb, kc, app_id=ROT3_APP),
+        sign_rotation_entry(kb, ke, app_id=ROT3_APP),
+        sign_rotation_entry(kt, kf, app_id=ROT3_APP),
     ]
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     fut_stmt = {"kind": "lastdb:app-revocation:v2", "app_id": ROT3_APP, "channel": "next",
-                "api_version": api, "target": {"type": "version", "value": "0.2.0"},
-                "reason": "rogue future revocation from revoked k2", "revoked_at": now}
-    rogue_future_rev = {"statement": fut_stmt, "signer_key": encode(k2.public_key().public_bytes_raw()),
-                        "sig": encode(k2.sign(json_bytes(fut_stmt)))}
+                "api_version": api, "target": {"type": "version", "value": "0.3.0"},
+                "reason": "rogue future revocation from revoked kb", "revoked_at": now}
+    rogue_future_rev = {"statement": fut_stmt, "signer_key": encode(kb.public_key().public_bytes_raw()),
+                        "sig": encode(kb.sign(json_bytes(fut_stmt)))}
     revs = [
-        sign_revocation_entry(k3, api, "publisher_key", encode(k2.public_key().public_bytes_raw()), app_id=ROT3_APP),
-        sign_revocation_entry(k_evil, api, "publisher_key", encode(k1.public_key().public_bytes_raw()), app_id=ROT3_APP),
+        sign_revocation_entry(kc, api, "publisher_key", encode(kb.public_key().public_bytes_raw()), app_id=ROT3_APP),
+        sign_revocation_entry(ke, api, "publisher_key", encode(ka.public_key().public_bytes_raw()), app_id=ROT3_APP),
+        sign_revocation_entry(kc, api, "publisher_key", encode(kt.public_key().public_bytes_raw()), app_id=ROT3_APP),
         rogue_future_rev,
     ]
-    write_catalog(h_index, catalog, api, seq, [e2], [e1, e2], revocations=revs, key_rotations=rots)
+    write_catalog(h_index, catalog, api, seq, [ef], [e1, ef], revocations=revs, key_rotations=rots)
+    seq += 1
+    fork_err = run(source, *exec_node, "upgrade", ROT3_APP, "--env", "prod", "--channel", "next",
+                   "--index", str(h_index), "--accept-install", "--json", expected=None, capture_err=True)
+    require(sha_f not in run(source, *exec_node, "status", ROT3_APP, "--json") and fork_err != "",
+            f"forked kf upgraded despite kc revoking kt: {fork_err}")
+
+    sha_c = _init_repo(repo, origin, ROT3_APP, "0.3.0", {"read": [], "write": [], "extensions": []}, noop_script)
+    ec = sign_entry(_dry_run_listing(source, repo, origin, exec_node), kc)
+    write_catalog(h_index, catalog, api, seq, [ec], [e1, ec], revocations=revs, key_rotations=rots)
     seq += 1
     upg = json.loads(run(source, *exec_node, "upgrade", ROT3_APP, "--env", "prod", "--channel", "next",
                          "--index", str(h_index), "--accept-install", "--json"))
-    require(upg[0]["state"] == "current" and upg[0]["receipt"]["sha"] == sha2,
-            f"K1->K2->K3 upgrade blocked by revoked K2/K_evil poisoning: {upg}")
+    require(upg[0]["state"] == "current" and upg[0]["receipt"]["sha"] == sha_c,
+            f"kt->ka->kb->kc upgrade blocked by revoked kb/ke poisoning: {upg}")
     run(source, *exec_node, "remove", ROT3_APP, "--delete-data", "--json")
     return seq
 

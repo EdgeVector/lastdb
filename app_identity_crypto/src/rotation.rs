@@ -206,7 +206,7 @@ fn authorized_key_revokers<'a>(
     self_revoked: &HashSet<&'a str>,
 ) -> HashMap<&'a str, Vec<&'a str>> {
     let edges = build_rotation_edges(app_id, rotations, self_revoked);
-    let mut revokers: HashMap<&'a str, Vec<&'a str>> = HashMap::new();
+    let mut candidates: HashMap<&'a str, Vec<&'a str>> = HashMap::new();
     for rev in revocations {
         if rev.statement.app_id != app_id
             || rev.statement.target.target_type != AppRevocationTargetType::PublisherKey
@@ -218,33 +218,48 @@ fn authorized_key_revokers<'a>(
         if signer == target
             || has_directed_rotation_path(app_id, target, signer, rotations, self_revoked)
         {
-            let list = revokers.entry(target).or_default();
+            let list = candidates.entry(target).or_default();
             if !list.contains(&signer) {
                 list.push(signer);
             }
         }
     }
-    loop {
-        let snapshot = revokers.clone();
+    let evaluate = |assumed: &HashMap<&'a str, Vec<&'a str>>| {
         let search = RevokerSearch {
             app_id,
             edges: &edges,
             rotations,
             self_revoked,
-            revokers: &snapshot,
+            revokers: assumed,
         };
-        let mut changed = false;
-        for (target, signers) in &mut revokers {
-            let before = signers.len();
-            signers.retain(|&signer| signer == *target || search.has_unbroken_path(target, signer));
-            changed |= signers.len() != before;
+        let mut active: HashMap<&'a str, Vec<&'a str>> = HashMap::new();
+        for (&target, signers) in &candidates {
+            let kept: Vec<&'a str> = signers
+                .iter()
+                .copied()
+                .filter(|&s| s == target || search.has_path(target, s, false))
+                .collect();
+            if !kept.is_empty() {
+                active.insert(target, kept);
+            }
         }
-        revokers.retain(|_, signers| !signers.is_empty());
-        if !changed {
-            break;
+        active
+    };
+    // Alternating fixpoint (Van Gelder well-founded semantics): `lower` grows
+    // monotonically with definitely-valid revocations while `upper` shrinks from
+    // `candidates` as definitely-valid revocations defeat unauthorized blockers,
+    // reconsidering temporarily blocked candidates once their blockers disappear.
+    let mut lower: HashMap<&'a str, Vec<&'a str>> = HashMap::new();
+    let mut upper = candidates.clone();
+    loop {
+        let next_lower = evaluate(&upper);
+        let next_upper = evaluate(&next_lower);
+        if next_lower == lower && next_upper == upper {
+            return next_upper;
         }
+        lower = next_lower;
+        upper = next_upper;
     }
-    revokers
 }
 
 struct RevokerSearch<'a> {
@@ -256,11 +271,15 @@ struct RevokerSearch<'a> {
 }
 
 impl RevokerSearch<'_> {
-    fn has_unbroken_path(&self, target: &str, signer: &str) -> bool {
-        if self.self_revoked.contains(target) || self.self_revoked.contains(signer) {
+    fn has_path(&self, from: &str, to: &str, check_from_revokers: bool) -> bool {
+        if self.self_revoked.contains(from)
+            || self.self_revoked.contains(to)
+            || self.revokers.contains_key(to)
+        {
             return false;
         }
-        let mut queue: VecDeque<Vec<&str>> = VecDeque::from([vec![target]]);
+        let start = usize::from(!check_from_revokers);
+        let mut queue: VecDeque<Vec<&str>> = VecDeque::from([vec![from]]);
         let mut expansions = 0usize;
         while let Some(path) = queue.pop_front() {
             if path.len() > MAX_KEY_ROTATION_HOPS || expansions >= 1024 {
@@ -277,16 +296,16 @@ impl RevokerSearch<'_> {
                 let mut next_path = Vec::with_capacity(path.len() + 1);
                 next_path.extend_from_slice(&path);
                 next_path.push(next);
-                if next == signer {
-                    let intermediates_ok = (1..next_path.len() - 1).all(|idx| {
-                        let mid = next_path[idx];
+                if next == to {
+                    let unbroken = (start..next_path.len() - 1).all(|idx| {
+                        let key = next_path[idx];
                         let suffix = &next_path[idx + 1..];
-                        self.revokers.get(mid).is_none_or(|mid_revokers| {
-                            mid_revokers.iter().all(|s| {
+                        self.revokers.get(key).is_none_or(|key_revokers| {
+                            key_revokers.iter().all(|s| {
                                 suffix.contains(s)
                                     || has_directed_rotation_path(
                                         self.app_id,
-                                        signer,
+                                        to,
                                         s,
                                         self.rotations,
                                         self.self_revoked,
@@ -294,7 +313,7 @@ impl RevokerSearch<'_> {
                             })
                         })
                     });
-                    if intermediates_ok {
+                    if unbroken {
                         return true;
                     }
                     continue;
@@ -338,58 +357,19 @@ pub fn has_unrevoked_rotation_path(
 ) -> bool {
     let self_revoked = self_revoked_keys(app_id, revocations);
     let revokers = authorized_key_revokers(app_id, rotations, revocations, &self_revoked);
-    if revokers.contains_key(to_key) {
+    if revokers.contains_key(to_key) || self_revoked.contains(to_key) {
         return false;
     }
     if from_key == to_key {
         return true;
     }
-    if self_revoked.contains(from_key) {
-        return false;
-    }
     let edges = build_rotation_edges(app_id, rotations, &self_revoked);
-    let mut queue: VecDeque<Vec<&str>> = VecDeque::from([vec![from_key]]);
-    let mut expansions = 0usize;
-    while let Some(path) = queue.pop_front() {
-        if path.len() > MAX_KEY_ROTATION_HOPS || expansions >= 1024 {
-            continue;
-        }
-        expansions += 1;
-        let Some(next_keys) = path.last().and_then(|cur| edges.get(cur)) else {
-            continue;
-        };
-        for &next in next_keys {
-            if path.contains(&next) {
-                continue;
-            }
-            let mut next_path = Vec::with_capacity(path.len() + 1);
-            next_path.extend_from_slice(&path);
-            next_path.push(next);
-            if next == to_key {
-                let valid = next_path.iter().enumerate().all(|(idx, &key)| {
-                    revokers.get(key).is_none_or(|signers| {
-                        let suffix = &next_path[idx + 1..];
-                        signers.iter().all(|s| {
-                            suffix.contains(s)
-                                || has_directed_rotation_path(
-                                    app_id,
-                                    to_key,
-                                    s,
-                                    rotations,
-                                    &self_revoked,
-                                )
-                        })
-                    })
-                });
-                if valid {
-                    return true;
-                }
-                continue;
-            }
-            if !self_revoked.contains(next) {
-                queue.push_back(next_path);
-            }
-        }
-    }
-    false
+    let search = RevokerSearch {
+        app_id,
+        edges: &edges,
+        rotations,
+        self_revoked: &self_revoked,
+        revokers: &revokers,
+    };
+    search.has_path(from_key, to_key, true)
 }
