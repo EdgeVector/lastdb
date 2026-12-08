@@ -180,12 +180,16 @@ fn append_socket_rules(
     socket: Option<&Path>,
     apps_root: &Path,
 ) -> Result<(), String> {
-    for prefix in ["lastdb-app-", "lastdb-launched-"] {
+    const TMP_RE: &str = "(/[pP][rR][iI][vV][aA][tT][eE])?/[tT][mM][pP]";
+    for prefix in [
+        "[lL][aA][sS][tT][dD][bB]-[aA][pP][pP]-",
+        "[lL][aA][sS][tT][dD][bB]-[lL][aA][uU][nN][cC][hH][eE][dD]-",
+    ] {
         rules.push(format!(
-            "(deny file-read* file-write* (regex #\"^(/private)?/tmp/{prefix}\"))"
+            "(deny file-read* file-write* (regex #\"^{TMP_RE}/{prefix}\"))"
         ));
         rules.push(format!(
-            "(deny network-outbound (remote unix-socket (regex #\"^(/private)?/tmp/{prefix}\")))"
+            "(deny network-outbound (remote unix-socket (regex #\"^{TMP_RE}/{prefix}\")))"
         ));
     }
     if let Some(socket) = socket {
@@ -195,7 +199,7 @@ fn append_socket_rules(
                 && dir
                     .file_name()
                     .and_then(std::ffi::OsStr::to_str)
-                    .is_some_and(|name| name.starts_with("lastdb-app-"))
+                    .is_some_and(|name| name.to_ascii_lowercase().starts_with("lastdb-app-"))
         }) {
             let q_dir = quote(socket_dir)?;
             rules.push(format!("(deny file-read* file-write* (subpath {q_dir}))"));
@@ -227,7 +231,7 @@ fn append_socket_rules(
         if is_external_socket(home, &launcher_dir) {
             let q_dir = quote(&launcher_dir)?;
             rules.push(format!("(allow file-read-metadata (literal {q_dir}))"));
-            rules.push(format!("(allow file-read* file-write* (subpath {q_dir}))"));
+            rules.push(format!("(allow file-read* (subpath {q_dir}))"));
             rules.push(format!(
                 "(allow network-outbound (remote unix-socket (subpath {q_dir})))"
             ));
@@ -331,25 +335,7 @@ fn append_apps_writable_and_sibling_rules(
         }
     }
     if let Some(log) = spec.step_log {
-        // The logger opened this regular file without following its leaf.
-        // Resolve its directory only, so a later alias cannot retarget a rule.
-        let parent = log.parent().ok_or("step log requires a parent")?;
-        let name = log.file_name().ok_or("step log requires a file name")?;
-        let log = canonical_path(parent).join(name);
-        if is_external_socket(home, &log) {
-            // Runtimes inspect inherited stdout/stderr with fstat. Permit only
-            // metadata for this invocation's log; its contents stay read-denied.
-            rules.push(format!(
-                "(allow file-read-metadata (literal {}))",
-                quote(&log)?
-            ));
-            // The parent creates and rotates the file. A step only writes its
-            // inherited stream; it cannot replace the leaf that this rule names.
-            rules.push(format!(
-                "(allow file-write-data (literal {}))",
-                quote(&log)?
-            ));
-        }
+        append_step_log_rules(rules, log, home, apps_root)?;
     }
     for private_file in [
         disk_format::layout::PRIVATE_LISTS_FILE,
@@ -360,6 +346,38 @@ fn append_apps_writable_and_sibling_rules(
             "(deny file-read* file-write* (literal {}))",
             quote(&apps_root.join(private_file))?
         ));
+    }
+    Ok(())
+}
+
+fn append_step_log_rules(
+    rules: &mut Vec<String>,
+    raw_log: &Path,
+    home: &Path,
+    apps_root: &Path,
+) -> Result<(), String> {
+    let check_regular = |candidate: &Path| match std::fs::symlink_metadata(candidate) {
+        Ok(meta) if !meta.file_type().is_symlink() && meta.is_file() => Ok(()),
+        Ok(_) => Err("step log must be a regular file, not a symlink".to_owned()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!(
+            "cannot inspect step log {}: {e}",
+            candidate.display()
+        )),
+    };
+    check_regular(raw_log)?;
+    let parent = raw_log.parent().ok_or("step log requires a parent")?;
+    let name = raw_log.file_name().ok_or("step log requires a file name")?;
+    let canon_parent = canonical_path(parent);
+    let log = canon_parent.join(name);
+    check_regular(&log)?;
+    if canon_parent.starts_with(apps_root)
+        && log.starts_with(apps_root)
+        && is_external_socket(home, &log)
+    {
+        let q_log = quote(&log)?;
+        rules.push(format!("(allow file-read-metadata (literal {q_log}))"));
+        rules.push(format!("(allow file-write-data (literal {q_log}))"));
     }
     Ok(())
 }

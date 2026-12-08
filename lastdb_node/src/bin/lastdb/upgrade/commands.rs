@@ -222,8 +222,10 @@ fn release_flow(
             cfg.channel.clone_from(&channel);
             cfg.save(paths)?;
         }
-        // A person who named a version that was rejected has now taken it.
-        let _ = state::clear_rejected(paths, &release.version);
+        if args.target_version.is_some() {
+            // A person who explicitly named a version that was rejected has now taken it.
+            let _ = state::clear_rejected(paths, &release.version);
+        }
     }
     Ok(outcome)
 }

@@ -1,7 +1,8 @@
 //! `POST /v1/x/app_bind` validation and launcher socket-directory helpers.
 
+use std::collections::BTreeSet;
 use std::io::ErrorKind;
-use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -34,9 +35,7 @@ pub(super) fn serve_app_bind(
         let bind: AppBindExtensionRequest = serde_json::from_slice(&req.body)
             .map_err(|error| reply::HostError::new(400, format!("invalid app binding: {error}")))?;
         if let Some(dir_name) = bind.launcher_dir.as_deref() {
-            if !valid_launcher_dir(dir_name) {
-                return Err(reply::HostError::new(400, "invalid launcher_dir"));
-            }
+            ensure_launcher_dir(dir_name)?;
         }
         let grant = host
             .app_grants
@@ -54,15 +53,22 @@ pub(super) fn serve_app_bind(
             }
             None => (None, base.to_path_buf()),
         };
-        bindings.reap_stale_before_bind(&host.app_grants, &bind.app, base);
+        let caller_id = calling_grant.map(|g| g.app.as_str());
         let launcher_dir = bind.launcher_dir;
+        bindings.reap_stale_before_bind(
+            &host.app_grants,
+            &bind.app,
+            base,
+            caller_id,
+            launcher_dir.as_deref(),
+        );
         let binding = Arc::new(AppBinding::new(
             bind.app,
             database,
             base.to_path_buf(),
             data,
         ));
-        bindings.start_in(binding, launcher_dir.as_deref())
+        bindings.start_in(binding, caller_id, launcher_dir.as_deref())
     })();
     match result {
         Ok((socket, data_dir)) => reply::json_ok(&AppBindExtensionReply { socket, data_dir }),
@@ -85,18 +91,20 @@ pub(super) fn ensure_launcher_dir(name: &str) -> Result<PathBuf, reply::HostErro
         return Err(reply::HostError::new(400, "invalid launcher_dir"));
     }
     let directory = Path::new("/tmp").join(name);
-    match std::fs::DirBuilder::new().mode(0o700).create(&directory) {
-        Ok(()) => {}
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+    let meta = match std::fs::symlink_metadata(&directory) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return Err(reply::HostError::new(
+                400,
+                "launcher_dir must name an existing private directory under /tmp",
+            ));
+        }
         Err(error) => {
             return Err(reply::HostError::internal(format!(
-                "could not create launcher socket directory: {error}"
+                "could not stat launcher socket directory: {error}"
             )));
         }
-    }
-    let meta = std::fs::symlink_metadata(&directory).map_err(|error| {
-        reply::HostError::internal(format!("could not stat launcher socket directory: {error}"))
-    })?;
+    };
     // SAFETY: `geteuid()` has no preconditions.
     let uid = unsafe { libc::geteuid() };
     let private_mode = (meta.permissions().mode() & 0o077) == 0;
@@ -107,4 +115,35 @@ pub(super) fn ensure_launcher_dir(name: &str) -> Result<PathBuf, reply::HostErro
         ));
     }
     Ok(directory)
+}
+
+pub(super) fn eviction_tier(
+    entry_launcher_dir: Option<&str>,
+    entry_caller: Option<&str>,
+    caller: Option<&str>,
+    launcher_dir: Option<&str>,
+) -> u8 {
+    if launcher_dir.is_some() && entry_launcher_dir == launcher_dir {
+        0
+    } else if caller.is_some() && entry_caller == caller {
+        1
+    } else if entry_launcher_dir.is_some() {
+        2
+    } else {
+        3
+    }
+}
+
+pub(super) fn prune_launcher_dirs(
+    still_used: &BTreeSet<&str>,
+    launcher_dirs: &mut BTreeSet<PathBuf>,
+    touched_dirs: &BTreeSet<String>,
+) {
+    for dir_name in touched_dirs {
+        if !still_used.contains(dir_name.as_str()) {
+            let dir = Path::new("/tmp").join(dir_name);
+            let _ = std::fs::remove_dir(&dir);
+            launcher_dirs.remove(&dir);
+        }
+    }
 }

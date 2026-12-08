@@ -46,7 +46,7 @@ impl Switch<'_> {
         };
         if drained.cloud == "behind" && !self.accept_behind {
             daemon::cancel_stop(&self.socket());
-            let missing = drained.head.saturating_sub(drained.acked);
+            let missing = drained.missing_entries();
             return Err((
                 "drain",
                 Outcome::refused(format!(
@@ -66,8 +66,19 @@ impl Switch<'_> {
             }
         };
         let cloud_on = drained.cloud != "off" && snap.cloud_connected;
+        let db_ack_targets = if drained.cloud == "current" {
+            drained
+                .databases
+                .iter()
+                .filter(|db| db.head > 0)
+                .map(|db| (db.id.clone(), db.head))
+                .collect()
+        } else {
+            Vec::new()
+        };
         Ok(Progress {
             ack_target: (cloud_on && drained.cloud != "behind").then_some(drained.head),
+            db_ack_targets,
             snap,
             sample,
             old_current: std::fs::read_link(self.paths.current()).ok(),

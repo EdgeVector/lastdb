@@ -148,11 +148,12 @@ impl Switch<'_> {
     }
 
     /// Every five seconds: same pid, healthy, writer not failed, memory under the
-    /// limit. With cloud sync on, `acked` must reach the pre-stop head.
+    /// limit. With cloud sync on, `acked` must reach the pre-stop head across synced databases.
     pub(super) fn soak(&self, progress: &Progress, pid: u32) -> Result<(), String> {
         let socket = self.socket();
         let end = Instant::now() + Duration::from_secs(self.cfg.soak_secs);
-        let mut acked_ok = progress.ack_target.is_none();
+        let need_ack = progress.ack_target.is_some() || !progress.db_ack_targets.is_empty();
+        let mut acked_ok = !need_ack;
         loop {
             let (now_pid, _, _) = daemon::boot_identity(&socket)?;
             if now_pid != pid {
@@ -172,10 +173,22 @@ impl Switch<'_> {
                     ));
                 }
             }
-            if let Some(target) = progress.ack_target {
+            if need_ack {
                 let v = crate::get_path(&socket, "/api/status", Duration::from_secs(10))
                     .and_then(|raw| crate::parse_json_response(&raw, "status"))?;
-                if v["status"]["spool"]["acked"].as_u64().unwrap_or(0) >= target {
+                let default_ok = progress.ack_target.is_none_or(|target| {
+                    v["status"]["spool"]["acked"].as_u64().unwrap_or(0) >= target
+                });
+                let per_db_ok = match v["status"]["databases"]["all"].as_array() {
+                    Some(all) => progress.db_ack_targets.iter().all(|(db_id, target)| {
+                        all.iter().any(|row| {
+                            row["id"].as_str() == Some(db_id.as_str())
+                                && row["spool_acked"].as_u64().unwrap_or(0) >= *target
+                        })
+                    }),
+                    None => true,
+                };
+                if default_ok && per_db_ok {
                     acked_ok = true;
                 }
             }

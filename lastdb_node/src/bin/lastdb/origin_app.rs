@@ -14,8 +14,8 @@ fn origin_path(home: &Path) -> PathBuf {
     home.join(ORIGIN_APP_FILE)
 }
 
-/// True only when an installed receipt came from a public registry listing (not a private list
-/// locator, private list URL, or local directory index).
+/// True only when an installed receipt came from a pinned public registry listing (not an
+/// unpinned `--trust-key`, private list locator, private list URL, or local directory index).
 #[must_use]
 pub(crate) fn is_public_registry_receipt(receipt: &ManagedReceipt) -> bool {
     let audience_public = receipt
@@ -23,8 +23,11 @@ pub(crate) fn is_public_registry_receipt(receipt: &ManagedReceipt) -> bool {
         .audience
         .as_deref()
         .is_none_or(|v| v == "public");
-    let index_public = receipt.index.starts_with("https://")
+    let index_public = receipt.trust.starts_with("pinned:")
+        && receipt.index.starts_with("https://")
         && !receipt.index.contains("/private/")
+        && lastdb_node::profile::endpoints::environment_for_registry_index_url(&receipt.index)
+            .is_some()
         && lastdb_node::profile::endpoints::private_list_prefix_for(&receipt.index).is_none();
     audience_public && index_public
 }
@@ -87,7 +90,8 @@ pub(crate) fn record_first_installed(
 /// eligible publicly listed third-party app receipt (when installed).
 #[must_use]
 pub(crate) fn load_recorded(home: &Path) -> Option<String> {
-    let bytes = std::fs::read(origin_path(home)).ok()?;
+    let bytes = lastdb_node::profile::private_fs::read_file_limited(&origin_path(home), 4096, true)
+        .ok()??;
     let parsed: OriginAppFile = serde_json::from_slice(&bytes).ok()?;
     let id = parsed.app_id.trim().to_ascii_lowercase();
     if !crate::app_registry_index::valid_app_id(&id) {

@@ -205,6 +205,7 @@ fn authorized_key_revokers<'a>(
     revocations: &'a [SignedAppRevocation],
     self_revoked: &HashSet<&'a str>,
 ) -> HashMap<&'a str, Vec<&'a str>> {
+    let edges = build_rotation_edges(app_id, rotations, self_revoked);
     let mut revokers: HashMap<&'a str, Vec<&'a str>> = HashMap::new();
     for rev in revocations {
         if rev.statement.app_id != app_id
@@ -223,7 +224,88 @@ fn authorized_key_revokers<'a>(
             }
         }
     }
+    loop {
+        let snapshot = revokers.clone();
+        let search = RevokerSearch {
+            app_id,
+            edges: &edges,
+            rotations,
+            self_revoked,
+            revokers: &snapshot,
+        };
+        let mut changed = false;
+        for (target, signers) in &mut revokers {
+            let before = signers.len();
+            signers.retain(|&signer| signer == *target || search.has_unbroken_path(target, signer));
+            changed |= signers.len() != before;
+        }
+        revokers.retain(|_, signers| !signers.is_empty());
+        if !changed {
+            break;
+        }
+    }
     revokers
+}
+
+struct RevokerSearch<'a> {
+    app_id: &'a str,
+    edges: &'a HashMap<&'a str, Vec<&'a str>>,
+    rotations: &'a [SignedAppKeyRotation],
+    self_revoked: &'a HashSet<&'a str>,
+    revokers: &'a HashMap<&'a str, Vec<&'a str>>,
+}
+
+impl RevokerSearch<'_> {
+    fn has_unbroken_path(&self, target: &str, signer: &str) -> bool {
+        if self.self_revoked.contains(target) || self.self_revoked.contains(signer) {
+            return false;
+        }
+        let mut queue: VecDeque<Vec<&str>> = VecDeque::from([vec![target]]);
+        let mut expansions = 0usize;
+        while let Some(path) = queue.pop_front() {
+            if path.len() > MAX_KEY_ROTATION_HOPS || expansions >= 1024 {
+                continue;
+            }
+            expansions += 1;
+            let Some(next_keys) = path.last().and_then(|cur| self.edges.get(cur)) else {
+                continue;
+            };
+            for &next in next_keys {
+                if path.contains(&next) {
+                    continue;
+                }
+                let mut next_path = Vec::with_capacity(path.len() + 1);
+                next_path.extend_from_slice(&path);
+                next_path.push(next);
+                if next == signer {
+                    let intermediates_ok = (1..next_path.len() - 1).all(|idx| {
+                        let mid = next_path[idx];
+                        let suffix = &next_path[idx + 1..];
+                        self.revokers.get(mid).is_none_or(|mid_revokers| {
+                            mid_revokers.iter().all(|s| {
+                                suffix.contains(s)
+                                    || has_directed_rotation_path(
+                                        self.app_id,
+                                        signer,
+                                        s,
+                                        self.rotations,
+                                        self.self_revoked,
+                                    )
+                            })
+                        })
+                    });
+                    if intermediates_ok {
+                        return true;
+                    }
+                    continue;
+                }
+                if !self.self_revoked.contains(next) {
+                    queue.push_back(next_path);
+                }
+            }
+        }
+        false
+    }
 }
 
 pub(crate) fn signer_authorized_for_publisher(
@@ -233,16 +315,12 @@ pub(crate) fn signer_authorized_for_publisher(
     rotations: &[SignedAppKeyRotation],
     revocations: &[SignedAppRevocation],
 ) -> bool {
-    if signer_key == entry_publisher_key {
-        return true;
-    }
-    let self_revoked = self_revoked_keys(app_id, revocations);
-    has_directed_rotation_path(
+    has_unrevoked_rotation_path(
         app_id,
         entry_publisher_key,
         signer_key,
         rotations,
-        &self_revoked,
+        revocations,
     )
 }
 

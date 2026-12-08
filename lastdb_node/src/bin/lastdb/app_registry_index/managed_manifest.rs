@@ -380,10 +380,18 @@ pub(super) fn clone_source(checkout: &Path, entry: &ListEntry) -> Result<(), Str
 }
 
 pub(super) fn verify_git_source(source: &Path, expected_sha: &str) -> Result<(), String> {
+    const DIFF: &[&str] = &[
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--quiet",
+        "HEAD",
+        "--",
+    ];
     if git_ok(source, &["rev-parse", "HEAD"]).ok().as_deref() != Some(expected_sha) {
         return Err("installed source commit drift".into());
     }
-    git_ok(source, &["diff", "--quiet", "HEAD", "--"])
+    git_ok(source, DIFF)
         .map(|_| ())
         .map_err(|_| "installed tracked source changed".into())
 }

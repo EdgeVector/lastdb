@@ -13,6 +13,7 @@ import tempfile
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from dev_session_hardening import exercise_round9_hardening
 from dev_session_security import exercise_security_controls
 
 GUIDE = Path(__file__).resolve().parents[2] / "docs/develop-app.md"
@@ -145,6 +146,8 @@ def install_and_open(source, directory, rev, index, catalog, publisher, entry1):
         require(status[0]["installed_release"] == rev, "the installed commit differs from the dry run")
         reopened = run(source, *exec_node, "run", APP, APP, "roundtrip", "Hello LastDB")
         require(reopened == TITLE, "the registry launcher did not read the evolved schema")
+        exercise_round9_hardening(source, directory, prefix, exec_node, catalog, entry1["api_version"],
+                                  state["nodes"][0], apps_root)
         exercise_security_controls(source, directory, prefix, exec_node, index, catalog, publisher, entry1, owner_home, apps_root)
     finally:
         run(source, *prefix, "down", "--delete")

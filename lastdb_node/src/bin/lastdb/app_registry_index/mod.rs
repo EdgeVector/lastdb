@@ -59,7 +59,8 @@ pub(crate) use place_schemas::place_installed as place_installed_schemas;
 pub(crate) use place_schemas::portable_definition_id;
 pub(crate) use register_grant::register_access;
 pub(crate) use transition::{
-    check_publisher, is_entry_revoked_with_rotations, matching_revocation_with_rotations,
+    access_widened, check_publisher, is_entry_revoked_with_rotations,
+    matching_revocation_with_rotations,
 };
 
 pub const RECEIPT_FILE: &str = disk_format::layout::MANAGED_RECEIPT_FILE;
