@@ -332,6 +332,12 @@ fn append_apps_writable_and_sibling_rules(
     }
     if let Some(log) = spec.step_log.map(canonical_path) {
         if is_external_socket(home, &log) {
+            // Runtimes inspect inherited stdout/stderr with fstat. Permit only
+            // metadata for this invocation's log; its contents stay read-denied.
+            rules.push(format!(
+                "(allow file-read-metadata (literal {}))",
+                quote(&log)?
+            ));
             rules.push(format!("(allow file-write* (literal {}))", quote(&log)?));
         }
     }

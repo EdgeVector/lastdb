@@ -152,8 +152,8 @@ def provenance(folder, proof, plan):
 
 def merged_promotion(plan, mac_hash):
     rows = api(f'repos/{TAP}/pulls?state=closed&head=EdgeVector:stable/{plan["version"]}&per_page=100')
-    matches = [row for row in rows if row.get("merged_at")
-               and row.get("head", {}).get("repo", {}).get("full_name") == TAP
+    matches = [row for row in rows
+               if row.get("head", {}).get("repo", {}).get("full_name") == TAP
                and row.get("base", {}).get("repo", {}).get("full_name") == TAP
                and row.get("base", {}).get("ref") == "main"
                and "Source: " + plan["source"] in row.get("body", "")
@@ -162,6 +162,8 @@ def merged_promotion(plan, mac_hash):
         return None
     if len(matches) != 1:
         raise ValueError("The stable promotion has ambiguous merged PRs")
+    if not matches[0].get("merged_at"):
+        raise RuntimeError("The exact stable formula PR closed without merging: " + matches[0]["html_url"])
     url = f'https://github.com/{TAP}/releases/download/{plan["tag"]}/lastdb-{TARGET}.tar.gz'
     for name in ("lastdb", "folddb"):
         row = api(f"repos/{TAP}/contents/Formula/{name}.rb?ref=main")
