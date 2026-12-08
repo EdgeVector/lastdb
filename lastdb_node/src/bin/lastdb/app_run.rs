@@ -300,19 +300,22 @@ pub(crate) fn resolve_sandbox_context(
     })
 }
 
-pub(crate) fn unbound_sandbox_context(home: &Path, app: &str) -> Result<AppSandboxContext, String> {
+pub(crate) fn unbound_sandbox_context(
+    _home: &Path,
+    app: &str,
+) -> Result<AppSandboxContext, String> {
     Ok(AppSandboxContext {
-        paths: unbound_paths(home, app)?,
+        paths: unbound_paths(app)?,
         dependency_apps: Vec::new(),
         extra_sockets: Vec::new(),
         bound_sockets_env: None,
     })
 }
 
-fn unbound_paths(home: &Path, app: &str) -> Result<AppPaths, String> {
+fn unbound_paths(app: &str) -> Result<AppPaths, String> {
     let data_dir = crate::app_registry_index::managed::app_root(app)?.join("data");
     Ok(AppPaths {
-        socket: home.join(lastdb_node::lastdb_uds::APP_SOCKET_FILE_NAME),
+        socket: data_dir.join("tmp").join("lastdb-unavailable.sock"),
         data_dir,
         bound: false,
     })
@@ -336,7 +339,7 @@ pub(crate) fn resolve_app_paths(
             if let Some(paths) = app_run_bind::lookup_bound_env(home, app_id) {
                 return Ok(paths);
             }
-            unbound_paths(home, app)
+            unbound_paths(app)
         }
         Err(error) => Err(error.into_message()),
     }

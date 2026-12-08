@@ -231,7 +231,7 @@ pub(super) fn send_ci_publish(
         signing_key: &ci_key.delegate_signing_key,
         delegation: Some(&ci_key.delegation),
     };
-    let tarball_uploaded = upload_source_tarball(
+    upload_source_tarball(
         &input.manifest,
         &target,
         ci_key.api_key.as_str(),
@@ -239,7 +239,6 @@ pub(super) fn send_ci_publish(
         &payload,
         &signer,
     )?;
-    super::interface_publish::verify_public_source_reachable(&payload, tarball_uploaded)?;
     let mut response = crate::block_on(
         "app publish",
         publish_credentials::post_publish(

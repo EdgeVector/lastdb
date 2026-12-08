@@ -160,7 +160,11 @@ pub(crate) fn read_each(
     app: &str,
     keys: &[KeyRead],
 ) -> Result<Vec<Option<String>>, String> {
-    let socket = home.join(lastdb_node::lastdb_uds::APP_SOCKET_FILE_NAME);
+    let socket = match crate::app_run::resolve_app_paths(home, app, app, None, false) {
+        Ok(paths) if paths.bound => paths.socket,
+        Ok(_) => home.join(lastdb_node::lastdb_uds::APP_SOCKET_FILE_NAME),
+        Err(err) => return Err(err),
+    };
     let headers = format!("X-LastDB-App: {app}\r\nContent-Type: application/json\r\n");
     let mut answers = Vec::with_capacity(keys.len());
     for chunk in keys.chunks(MAX_READS) {
