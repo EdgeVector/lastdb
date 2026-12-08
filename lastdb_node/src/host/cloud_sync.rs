@@ -13,10 +13,11 @@ pub(crate) use types::{
 use types::{DatabaseSyncStatus, RelayStatus};
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 struct TrackerState {
+    home: PathBuf,
     connected: bool,
     environment: Option<String>,
     captures_accepted: bool,
@@ -41,20 +42,15 @@ impl TrackerState {
     fn has_payment_error(&self) -> bool {
         self.boot_error.as_deref().is_some_and(is_payment_refusal)
             || self.turn_error.as_deref().is_some_and(is_payment_refusal)
-            || self.databases.values().any(|db| {
-                db.upload
-                    .last_error
-                    .as_deref()
-                    .is_some_and(is_payment_refusal)
-                    || db
-                        .download
-                        .last_error
-                        .as_deref()
-                        .is_some_and(is_payment_refusal)
-                    || db
-                        .last_turn_error
-                        .as_deref()
-                        .is_some_and(is_payment_refusal)
+            || self.databases.values().filter(|db| db.owned).any(|db| {
+                [
+                    db.upload.last_error.as_deref(),
+                    db.download.last_error.as_deref(),
+                    db.last_turn_error.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .any(is_payment_refusal)
             })
     }
 
@@ -76,43 +72,45 @@ impl TrackerState {
         self.payment_hold = self.has_payment_error();
     }
 
-    /// Derive the top-level connection error without letting a clean pull mask a blocked upload.
-    fn effective_last_error(&self) -> Option<String> {
-        if let Some(err) = &self.boot_error {
-            return Some(err.clone());
-        }
-        if let Some(personal_id) = &self.personal_database_id {
-            if let Some(err) = self
-                .databases
-                .get(personal_id)
-                .and_then(|db| db.upload.last_error.as_ref())
-            {
-                return Some(err.clone());
+    fn refresh_connection_if_disconnected(&mut self) {
+        if !self.connected {
+            let (connected, environment, boot_error) = read_home_connection(&self.home);
+            if connected || boot_error != self.boot_error {
+                self.connected = connected;
+                self.environment = environment;
+                self.boot_error = boot_error;
+                self.refresh_payment_hold();
             }
         }
-        if let Some(err) = self
-            .databases
-            .values()
-            .find_map(|db| db.upload.last_error.as_ref())
-        {
-            return Some(err.clone());
-        }
-        if let Some(err) = &self.turn_error {
-            return Some(err.clone());
-        }
-        if let Some(personal_id) = &self.personal_database_id {
-            if let Some(err) = self
-                .databases
-                .get(personal_id)
-                .and_then(|db| db.download.last_error.as_ref())
-            {
-                return Some(err.clone());
-            }
-        }
-        self.databases
-            .values()
+    }
+
+    fn personal_owned(&self) -> Option<&DatabaseSyncStatus> {
+        self.personal_database_id
+            .as_ref()
+            .and_then(|id| self.databases.get(id))
             .filter(|db| db.owned)
-            .find_map(|db| db.download.last_error.as_ref())
+    }
+
+    /// Derive the top-level connection error without letting a clean pull mask a blocked upload
+    /// or letting a foreign `ReadKey::Given` database override this node's own cloud health.
+    fn effective_last_error(&self) -> Option<String> {
+        self.boot_error
+            .as_ref()
+            .or_else(|| self.personal_owned()?.upload.last_error.as_ref())
+            .or_else(|| {
+                self.databases
+                    .values()
+                    .filter(|db| db.owned)
+                    .find_map(|db| db.upload.last_error.as_ref())
+            })
+            .or(self.turn_error.as_ref())
+            .or_else(|| self.personal_owned()?.download.last_error.as_ref())
+            .or_else(|| {
+                self.databases
+                    .values()
+                    .filter(|db| db.owned)
+                    .find_map(|db| db.download.last_error.as_ref())
+            })
             .cloned()
     }
 }
@@ -129,6 +127,7 @@ impl CloudSyncTracker {
         let payment_hold = boot_error.as_deref().is_some_and(is_payment_refusal);
         Self {
             state: Mutex::new(TrackerState {
+                home: home.to_path_buf(),
                 connected,
                 environment,
                 captures_accepted,
@@ -146,9 +145,12 @@ impl CloudSyncTracker {
     /// Trigger a clean in-place soft restart when the daemon booted without
     /// capture and relay credentials now exist.
     pub(crate) fn wake_or_restart_if_uncaptured(&self, home: &Path) -> bool {
-        !self.snapshot().captures_accepted
-            && crate::cloud::relay_base_url(home).is_some()
-            && crate::soft_restart::request()
+        let captures = {
+            let mut guard = self.lock();
+            guard.refresh_connection_if_disconnected();
+            guard.captures_accepted
+        };
+        !captures && crate::cloud::relay_base_url(home).is_some() && crate::soft_restart::request()
     }
 
     pub(crate) fn record_error(&self, error: impl Into<String>) {
@@ -179,7 +181,7 @@ impl CloudSyncTracker {
     ) {
         let mut guard = self.lock();
         let entry = guard.databases.entry(database_id.to_owned()).or_default();
-        entry.owned |= owned;
+        entry.owned = owned;
         entry.upload.spool_head = Some(head);
         entry.upload.spool_confirmed_through = Some(confirmed_through);
         entry.upload.oldest_blocked = if error.is_some() {
@@ -204,7 +206,7 @@ impl CloudSyncTracker {
     ) {
         let mut guard = self.lock();
         let entry = guard.databases.entry(database_id.to_owned()).or_default();
-        entry.owned |= owned;
+        entry.owned = owned;
         entry.upload.spool_head = Some(head);
         entry.upload.spool_confirmed_through = Some(confirmed_through);
         if entry.upload.last_error.is_none() {
@@ -238,7 +240,7 @@ impl CloudSyncTracker {
     ) {
         let mut guard = self.lock();
         let entry = guard.databases.entry(database_id.to_owned()).or_default();
-        entry.owned |= owned;
+        entry.owned = owned;
         if let Some(through) = applied_through {
             entry.download.applied_through = Some(through);
         }
@@ -257,10 +259,11 @@ impl CloudSyncTracker {
 
     /// How the last turn of one database ended: `None` for a clean turn. A clean turn makes
     /// no entry for a database that has none.
-    pub(crate) fn record_turn(&self, database_id: &str, error: Option<String>) {
+    pub(crate) fn record_turn(&self, database_id: &str, error: Option<String>, owned: bool) {
         let mut guard = self.lock();
         if error.is_some() || guard.databases.contains_key(database_id) {
             let entry = guard.databases.entry(database_id.to_owned()).or_default();
+            entry.owned = owned;
             entry.last_turn_error = error;
             guard.refresh_payment_hold();
         }
@@ -323,7 +326,8 @@ impl CloudSyncTracker {
     /// The status of the node. The snapshot and the sweep at its top are the ones of the
     /// default database; every database has its own in its entry.
     pub(crate) fn snapshot(&self) -> CloudSyncStatus {
-        let guard = self.lock();
+        let mut guard = self.lock();
+        guard.refresh_connection_if_disconnected();
         let mut databases = guard.databases.clone();
         guard.attach(&mut databases);
         let default = guard

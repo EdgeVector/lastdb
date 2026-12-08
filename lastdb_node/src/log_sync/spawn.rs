@@ -25,19 +25,6 @@ const IDLE_POLL: Duration = Duration::from_secs(10 * 60);
 /// How often a turn that is in flight looks at the stop flag.
 const STOP_POLL: Duration = Duration::from_millis(50);
 
-fn fast_proof_relay(base: &str) -> bool {
-    // Keep the fast pace for local, in-process relays only.
-    reqwest::Url::parse(base).is_ok_and(|url| {
-        url.host_str()
-            .and_then(|host| {
-                host.trim_matches(['[', ']'])
-                    .parse::<std::net::IpAddr>()
-                    .ok()
-            })
-            .is_some_and(|ip| ip.is_loopback())
-    })
-}
-
 pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHandle<()> {
     // The status names the snapshot and the sweep each database kept, before the first turn
     // runs.
@@ -63,14 +50,14 @@ pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHan
                     () = stopped(&shutdown) => true,
                     () = one_round(&host, &mut retries, &mut cached) => false,
                 };
+                // A turn found a database behind what the relay kept, or enrollment connected an
+                // uncaptured daemon: the node stops cleanly and starts again (`personal::catch_up`).
+                if crate::soft_restart::requested() {
+                    shutdown.store(true, Ordering::Release);
+                }
                 if ended {
                     crate::shutdown::stage_since_stop("sync loop stopped, since the stop signal");
                     break;
-                }
-                // A turn found a database behind what the relay kept: the node stops cleanly
-                // and starts again, and the start catches it up (`personal::catch_up`).
-                if crate::soft_restart::requested() {
-                    shutdown.store(true, Ordering::Release);
                 }
             }
             // A snapshot that is still uploading stops here, and the next start takes it again.
@@ -80,9 +67,9 @@ pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHan
     )
 }
 
-/// Resolves once the stop flag is set.
+/// Resolves once the stop flag or a soft-restart request is set.
 async fn stopped(shutdown: &AtomicBool) {
-    while !shutdown.load(Ordering::Acquire) {
+    while !shutdown.load(Ordering::Acquire) && !crate::soft_restart::requested() {
         tokio::time::sleep(STOP_POLL).await;
     }
 }
@@ -119,7 +106,8 @@ async fn one_round(
     retries: &mut Retries,
     cached: &mut BTreeMap<String, RelayClient>,
 ) {
-    if crate::soft_restart::requested() {
+    if crate::soft_restart::requested() || host.cloud_sync.wake_or_restart_if_uncaptured(&host.home)
+    {
         return;
     }
     note_unconnected_waiting(host);
@@ -238,6 +226,15 @@ async fn open_waiting_databases(host: &Arc<Host>, retries: &mut Retries) {
     }
 }
 
+fn database_is_owned(host: &Host, database_id: &str) -> bool {
+    if let Some(author) = crate::database_author::of(&host.home, database_id) {
+        return author.writes_directly();
+    }
+    host.owned
+        .row_of(database_id)
+        .is_some_and(|row| matches!(row.read_key, crate::host::owned::ReadKey::Derived))
+}
+
 /// One turn of every open database that has a resolved relay URL, the default database first.
 /// Uncaptured personal databases on accountless nodes resolve no relay URL and are skipped.
 async fn one_turn(
@@ -246,6 +243,7 @@ async fn one_turn(
     retries: &mut Retries,
 ) {
     open_waiting_databases(host, retries).await;
+    let home_base = crate::cloud::relay_base_url(&host.home);
     let mut databases = host.databases.all();
     databases.sort_by_key(|database| database.id != host.owned.default_id());
     for database in databases {
@@ -263,18 +261,21 @@ async fn one_turn(
         {
             continue;
         }
+        let owned = database_is_owned(host, &database.id);
         let client = match client_for_base(host, cached, &base) {
             Ok(client) => client,
             Err(err) => {
                 tracing::warn!(target: "lastdbd::log_sync", id = %database.id, %err, "sync turn failed");
-                host.cloud_sync.record_error(err.clone());
-                host.cloud_sync.record_turn(&database.id, Some(err));
+                if home_base.as_deref() == Some(base.as_str()) {
+                    host.cloud_sync.record_error(err.clone());
+                }
+                host.cloud_sync.record_turn(&database.id, Some(err), owned);
                 retries.back_off_transient(&database.id);
                 continue;
             }
         };
-        let fast_proof = fast_proof_relay(&base);
-        run_database_turn(host, client, database, retries, fast_proof).await;
+        let fast_proof = retry::fast_proof_relay(&base);
+        run_database_turn(host, client, database, retries, fast_proof, owned).await;
     }
     if let Some(revision) = announced_revision(host, cached) {
         host.cloud_sync.record_relay_revision(revision);
@@ -314,18 +315,16 @@ async fn run_database_turn(
     database: Arc<Database>,
     retries: &mut Retries,
     fast_proof: bool,
+    owned: bool,
 ) {
     let one = Seen::before(host, database);
     let id = one.database.id.as_str();
     let turn = Box::pin(super::personal::turn(host, client, &one.database)).await;
-    if let Some(revision) = client.announced_revision() {
-        host.cloud_sync.record_relay_revision(revision);
-    }
     let permanent = client.take_permanent(id);
     if let Some(reason) = client.take_upgrade(id) {
         retries.hold(id);
         tracing::warn!(target: "lastdbd::log_sync", %id, %reason, "sync paused for this database");
-        host.cloud_sync.record_turn(id, Some(reason));
+        host.cloud_sync.record_turn(id, Some(reason), owned);
         return;
     }
     match turn {
@@ -342,10 +341,10 @@ async fn run_database_turn(
                 shared: outcome.shared,
                 has_active_submitters: outcome.has_active_submitters,
                 has_pending_proposals: outcome.has_pending_proposals,
-                due_after: next_due_after(outcome.renewal_at_ms, outcome.inbox_due_at_ms),
+                due_after: retry::next_due_after(outcome.renewal_at_ms, outcome.inbox_due_at_ms),
             };
             retries.poll_after(id, &plan);
-            host.cloud_sync.record_turn(id, None);
+            host.cloud_sync.record_turn(id, None, owned);
         }
         Err(err) => {
             if let Some(status) = permanent {
@@ -373,17 +372,7 @@ async fn run_database_turn(
                 }
             }
             host.cloud_sync
-                .record_turn(id, Some(super::personal::normalize_error(&err)));
+                .record_turn(id, Some(super::personal::normalize_error(&err)), owned);
         }
     }
-}
-
-fn next_due_after(renewal_at_ms: Option<u64>, inbox_due_at_ms: Option<u64>) -> Option<Duration> {
-    let due = match (renewal_at_ms, inbox_due_at_ms) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
-    }?;
-    Some(Duration::from_millis(
-        due.saturating_sub(super::chain_grant::now_ms()),
-    ))
 }

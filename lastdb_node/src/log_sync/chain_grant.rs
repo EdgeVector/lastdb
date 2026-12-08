@@ -20,6 +20,14 @@ use super::chain_error::{require_enrolled, ChainError};
 use super::chain_read;
 use crate::host::Host;
 
+/// Serializes grant-book inspection and publisher grant signing across `grant`,
+/// `grant_operation::grant`, `remove_member`, and `chain_renewal::renew_owned`.
+static SIGNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub(super) async fn lock_signing() -> tokio::sync::MutexGuard<'static, ()> {
+    SIGNING.lock().await
+}
+
 /// The grant period when a request names none: 24 hours. The period is a default of
 /// the grant call, not a field of the signed grant: a grant carries its end only.
 pub(crate) const DEFAULT_PERIOD_MS: u64 = 24 * 60 * 60 * 1000;
@@ -36,6 +44,12 @@ pub(crate) struct GrantRequest {
     pub(crate) renew_until_ms: Option<u64>,
 }
 
+struct AuthorTarget<'a> {
+    selector: &'a str,
+    grantee: Grantee,
+    user_hash: String,
+}
+
 /// Append a publisher-signed grant. Every grant has a grant end.
 pub(crate) async fn grant(
     host: &Host,
@@ -43,24 +57,29 @@ pub(crate) async fn grant(
     request: GrantRequest,
     user_hash: String,
 ) -> Result<DatabasesGrantReply, ChainError> {
-    grant_with_marker(host, selector, request, user_hash, None).await
+    let signing = lock_signing().await;
+    grant_locked(host, selector, request, user_hash, None, &signing).await
 }
 
-pub(super) async fn grant_with_marker(
+pub(super) async fn grant_locked(
     host: &Host,
     selector: &str,
     request: GrantRequest,
     user_hash: String,
     marker: Option<super::grant_operation::Marker>,
+    signing: &tokio::sync::MutexGuard<'_, ()>,
 ) -> Result<DatabasesGrantReply, ChainError> {
     if request.grantee == Grantee::Any && request.role != Role::Read {
         return Err(ChainError::Invalid("public access can only be read"));
     }
-    Box::pin(author_with_marker(
-        host,
+    let target = AuthorTarget {
         selector,
-        request.grantee,
+        grantee: request.grantee,
         user_hash,
+    };
+    Box::pin(author_optional_locked(
+        host,
+        target,
         move |authored_at_ms, _| {
             if let Some(until_ms) = request.until_ms {
                 let min_until = if request.role == Role::Read {
@@ -74,18 +93,20 @@ pub(super) async fn grant_with_marker(
                     ));
                 }
             }
-            Ok(GrantBody {
+            Ok(Some(GrantBody {
                 grantee: request.grantee,
                 role: request.role,
                 until_ms: request
                     .until_ms
                     .unwrap_or_else(|| authored_at_ms.saturating_add(request.period_ms)),
                 renew_until_ms: request.renew_until_ms,
-            })
+            }))
         },
         marker,
+        signing,
     ))
-    .await
+    .await?
+    .ok_or(ChainError::Unconfirmed)
 }
 
 /// Removing a member: a grant that copies the grantee's newest grant (its role
@@ -115,9 +136,7 @@ pub(crate) async fn remove_member(
 }
 
 /// Author one grant entry whose body `make` builds from the time it is signed and
-/// the grant book the store's rows hold, and answer with its acknowledgement. The
-/// acknowledgement names the grant's fields as the request and the signed entry do:
-/// `until_ms`, `period_ms`, `renew_until_ms`.
+/// the grant book the store's rows hold, and answer with its acknowledgement.
 pub(super) async fn author(
     host: &Host,
     selector: &str,
@@ -125,23 +144,44 @@ pub(super) async fn author(
     user_hash: String,
     make: impl FnOnce(u64, &GrantBook) -> Result<GrantBody, ChainError> + Send,
 ) -> Result<DatabasesGrantReply, ChainError> {
-    author_with_marker(host, selector, grantee, user_hash, make, None).await
+    author_optional(host, selector, grantee, user_hash, move |at, book| {
+        make(at, book).map(Some)
+    })
+    .await?
+    .ok_or(ChainError::Unconfirmed)
 }
 
-async fn author_with_marker(
+/// Author a grant entry under the shared grant-signing lock when `make` returns `Ok(Some(_))`,
+/// or skip signing cleanly when `make` observes that no entry is needed (`Ok(None)`).
+pub(super) async fn author_optional(
     host: &Host,
     selector: &str,
     grantee: Grantee,
     user_hash: String,
-    make: impl FnOnce(u64, &GrantBook) -> Result<GrantBody, ChainError> + Send,
+    make: impl FnOnce(u64, &GrantBook) -> Result<Option<GrantBody>, ChainError> + Send,
+) -> Result<Option<DatabasesGrantReply>, ChainError> {
+    let signing = lock_signing().await;
+    let target = AuthorTarget {
+        selector,
+        grantee,
+        user_hash,
+    };
+    author_optional_locked(host, target, make, None, &signing).await
+}
+
+async fn author_optional_locked(
+    host: &Host,
+    req: AuthorTarget<'_>,
+    make: impl FnOnce(u64, &GrantBook) -> Result<Option<GrantBody>, ChainError> + Send,
     marker: Option<super::grant_operation::Marker>,
-) -> Result<DatabasesGrantReply, ChainError> {
-    let id = chain_read::database_id(host, selector)?;
+    _signing: &tokio::sync::MutexGuard<'_, ()>,
+) -> Result<Option<DatabasesGrantReply>, ChainError> {
+    let id = chain_read::database_id(host, req.selector)?;
     // What this node's key may do is asked first, so a key that may not make a grant is told so.
     chain_author::may_sign(host, &id)?;
     require_enrolled(host, &id)?;
     let target = chain_author::owned_target(host, &id)?;
-    if grantee == Grantee::Member(target.identity.node_key) {
+    if req.grantee == Grantee::Member(target.identity.node_key) {
         return Err(ChainError::Invalid(
             "the publisher already holds every role",
         ));
@@ -154,16 +194,20 @@ async fn author_with_marker(
         .latest()
         .map(|tip| (tip.entry_hash, tip.lamport))
         .into_iter()
-        .chain(book.latest_for(grantee))
+        .chain(book.latest_for(req.grantee))
         .collect();
     let signing_key = &target.identity.signing_key;
     let signed: Mutex<Option<(GrantBody, u64)>> = Mutex::new(None);
+    let skipped: Mutex<bool> = Mutex::new(false);
     let authored = chain_author::author_publisher_rows(
         &target,
         &cites,
         &[],
         |ctx| {
-            let body = make(ctx.authored_at_ms, &book)?;
+            let Some(body) = make(ctx.authored_at_ms, &book)? else {
+                *skipped.lock().unwrap_or_else(PoisonError::into_inner) = true;
+                return Err(ChainError::Unconfirmed);
+            };
             *signed.lock().unwrap_or_else(PoisonError::into_inner) =
                 Some((body.clone(), ctx.authored_at_ms));
             author_grant(&ctx, signing_key, body).map_err(|_| ChainError::Unconfirmed)
@@ -174,14 +218,19 @@ async fn author_with_marker(
                 .map_or_else(|| Ok(Vec::new()), |m| m.rows(entry))
         },
     )
-    .await?;
+    .await;
+    let authored = match authored {
+        Ok(authored) => authored,
+        Err(_) if skipped.into_inner().unwrap_or_else(PoisonError::into_inner) => return Ok(None),
+        Err(error) => return Err(error),
+    };
     let (body, authored_at_ms) = signed
         .into_inner()
         .unwrap_or_else(PoisonError::into_inner)
         .ok_or(ChainError::Unconfirmed)?;
-    Ok(DatabasesGrantReply {
+    Ok(Some(DatabasesGrantReply {
         ok: true,
-        user_hash,
+        user_hash: req.user_hash,
         database_id: id,
         entry_hash: authored.entry_hash.to_hex(),
         writer_seq: authored.writer_seq,
@@ -190,7 +239,7 @@ async fn author_with_marker(
         period_ms: body.until_ms.saturating_sub(authored_at_ms),
         renew_until_ms: body.renew_until_ms,
         status: None,
-    })
+    }))
 }
 
 /// Milliseconds since the epoch by this node's clock.

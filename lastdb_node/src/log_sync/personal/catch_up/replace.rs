@@ -70,6 +70,10 @@ pub(super) async fn adopt_and_apply(
     let rows: Vec<LogRow> = own
         .mine
         .into_iter()
+        .filter(|(key, _)| {
+            key.starts_with("share/mine/")
+                || key.starts_with(crate::log_sync::grant_operation::PREFIX)
+        })
         .map(|(key, value)| LogRow {
             key,
             value: Some(value),
@@ -80,7 +84,9 @@ pub(super) async fn adopt_and_apply(
             .mutation_manager()
             .stage_signed_log_rows(part)
             .await
-            .map_err(|error| format!("a member's proposal rows could not be kept: {error}"))?;
+            .map_err(|error| {
+                format!("kept proposal and grant operation rows could not be restored: {error}")
+            })?;
     }
     write_mark(host, id, &Mark::Applying { through })?;
     let _ = manifest::remove_tree(&file_of(home, id, KEPT));

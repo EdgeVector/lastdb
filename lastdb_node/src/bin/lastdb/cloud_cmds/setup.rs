@@ -193,8 +193,8 @@ fn connect(
     let seed = dir.seed()?;
     let (pair, account_id) = account_from_seed_bytes(seed.as_ref())?;
     let emit = |registered: bool, api_key: Option<Zeroizing<String>>| -> Result<(), String> {
-        lastdb_node::log_sync::request_wake(home);
         let restart_required = wake_and_check_restart(data_dir_explicit, home);
+        lastdb_node::log_sync::request_wake(home);
         let mut out = serde_json::json!({
             "schema": "lastdb.native-backup-connect.v1", "ok": true, "environment": env.as_str(),
             "account_id": account_id, "home": home, "credential_file": CLOUD_CREDENTIALS_FILE,
@@ -287,8 +287,8 @@ fn connect_existing(
         &encoded,
     )
     .map_err(|e| e.to_string())?;
-    lastdb_node::log_sync::request_wake(home);
     let restart_required = wake_and_check_restart(data_dir_explicit, home);
+    lastdb_node::log_sync::request_wake(home);
     let mut out = serde_json::json!({
         "ok": true, "environment": env.as_str(), "account_id": account_id,
         "credentials_saved": true, "registration_attempted": false,

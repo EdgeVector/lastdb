@@ -11,6 +11,7 @@ mod commit;
 mod drop_ops;
 mod plan;
 mod recover;
+mod recover_blob;
 mod recover_select;
 mod recover_snapshot;
 mod recover_stream;

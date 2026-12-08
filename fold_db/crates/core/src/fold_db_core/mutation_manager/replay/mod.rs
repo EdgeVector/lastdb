@@ -11,6 +11,7 @@ mod snapshot_subslots;
 mod stream;
 mod validate_recover;
 mod window_recover;
+mod window_tombstones;
 mod winner;
 
 pub use records::ReplayAttachmentSlots;

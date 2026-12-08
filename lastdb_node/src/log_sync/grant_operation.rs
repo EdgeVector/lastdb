@@ -6,10 +6,14 @@ use mutation_log::{entry_hash, SignedEntry};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{chain_author, chain_error::ChainError, chain_grant, chain_read};
+use super::{
+    chain_author,
+    chain_error::{require_enrolled, ChainError},
+    chain_grant, chain_read,
+};
 use crate::host::Host;
 
-static SIGNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) const PREFIX: &str = "operation/grant/";
 
 pub(super) struct Marker {
     key: String,
@@ -62,7 +66,7 @@ pub(crate) async fn grant(
     request: chain_grant::GrantRequest,
     user_hash: String,
     operation: &str,
-    app: &str,
+    app: Option<&str>,
 ) -> Result<DatabasesGrantReply, ChainError> {
     if operation.is_empty()
         || operation.len() > 128
@@ -70,18 +74,21 @@ pub(crate) async fn grant(
     {
         return Err(ChainError::Invalid("invalid Idempotency-Key"));
     }
-    let _guard = SIGNING.lock().await;
+    let signing = chain_grant::lock_signing().await;
     let id = chain_read::database_id(host, selector)?;
+    chain_author::may_sign(host, &id)?;
+    require_enrolled(host, &id)?;
     let target = chain_author::owned_target(host, &id)?;
     let params = serde_json::json!({"grantee":request.grantee,"role":request.role,
         "until_ms":request.until_ms,"period_ms":request.period_ms,"renew_until_ms":request.renew_until_ms});
     let encoded = serde_json::to_vec(&params).map_err(|_| ChainError::Unconfirmed)?;
     let request_hash = app_identity_crypto::hex_lower(&Sha256::digest(encoded));
-    let key_hash = Sha256::digest(format!("{app}\0{operation}"));
-    let key = format!(
-        "operation/grant/{}",
-        app_identity_crypto::hex_lower(&key_hash)
-    );
+    let scope = match app {
+        Some(id) => format!("app:{id}\0{operation}"),
+        None => format!("owner\0{operation}"),
+    };
+    let key_hash = Sha256::digest(scope);
+    let key = format!("{PREFIX}{}", app_identity_crypto::hex_lower(&key_hash));
     if let Some(bytes) = target
         .store
         .mutation_manager()
@@ -114,5 +121,5 @@ pub(crate) async fn grant(
         database: id,
         user_hash: user_hash.clone(),
     };
-    chain_grant::grant_with_marker(host, selector, request, user_hash, Some(marker)).await
+    chain_grant::grant_locked(host, selector, request, user_hash, Some(marker), &signing).await
 }

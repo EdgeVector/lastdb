@@ -103,9 +103,14 @@ impl RequestFiles {
         selector: Option<&str>,
     ) -> Result<(String, String), String> {
         let database_id = selected(host, selector)?;
-        // A store with no author keeps no signed log yet, so nothing is asked.
-        let admitted = crate::database_author::of(&host.home, &database_id)
-            .is_none_or(|author| author.admits(&GrantState::empty(), 0, self.operation));
+        let given = host
+            .owned
+            .row_of(&database_id)
+            .is_some_and(|row| matches!(row.read_key, crate::host::owned::ReadKey::Given { .. }));
+        // A store with no author keeps no signed log yet unless registered as a foreign share.
+        let admitted = !given
+            && crate::database_author::of(&host.home, &database_id)
+                .is_none_or(|author| author.admits(&GrantState::empty(), 0, self.operation));
         if !admitted {
             return Err(NOT_ADMITTED.to_owned());
         }

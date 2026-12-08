@@ -18,7 +18,8 @@ use crate::profile::private_fs as disk;
 pub(super) const MARK: &str = disk_format::layout::LOG_SYNC_RESTORE_PENDING_FILE;
 /// The folder of the unsent entries of this device's own stream, kept while the store is replaced.
 pub(super) const KEPT: &str = disk_format::layout::LOG_SYNC_RESTORE_OWN_DIR;
-/// The mark holds a member's rows of its own proposals, so it is not small.
+/// The mark holds device-local proposal (`share/mine/`) and grant (`operation/grant/`)
+/// idempotency rows across snapshot replacement, so it is not small.
 const MARK_LIMIT: usize = 64 << 20;
 /// A signed entry of the spool, read back from the kept folder.
 const ENTRY_LIMIT: usize = 8 << 20;
