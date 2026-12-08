@@ -91,6 +91,12 @@ def _init_repo(repo_dir, origin, app_id, version, access, script_text, schemas=N
     manifest = {
         "app_id": app_id,
         "version": version,
+        "audience": "public",
+        "metadata": {
+            "display_name": app_id,
+            "description": f"LastDB app {app_id}.",
+        },
+        "dependencies": {},
         "schemas": schemas or [],
         "access": access,
         "install": {
