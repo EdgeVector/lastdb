@@ -1,13 +1,22 @@
 """Process and socket primitives shared by developer sessions and product workflows."""
 
+import ctypes
 import http.client
 import json
 import os
 from pathlib import Path
 import signal
 import socket
+import struct
 import subprocess
+import sys
 import time
+
+
+_PROC_PIDTBSDINFO = 3
+_PROC_BSDINFO_SIZE = 136
+_PROC_START_OFFSET = 120
+_MAX_PATH_SIZE = 4096
 
 
 def owner_socket(home):
@@ -51,11 +60,79 @@ def write_state(path, data):
     os.replace(temporary, path)
 
 
+def _darwin_process_identity(pid):
+    try:
+        lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+        lib.proc_pidinfo.argtypes = [
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_uint64,
+            ctypes.c_void_p,
+            ctypes.c_int,
+        ]
+        lib.proc_pidinfo.restype = ctypes.c_int
+        lib.proc_pidpath.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+        lib.proc_pidpath.restype = ctypes.c_int
+    except OSError:
+        return ""
+    bsdinfo = ctypes.create_string_buffer(_PROC_BSDINFO_SIZE)
+    if lib.proc_pidinfo(pid, _PROC_PIDTBSDINFO, 0, ctypes.byref(bsdinfo), ctypes.sizeof(bsdinfo)) < _PROC_BSDINFO_SIZE:
+        return ""
+    path_buf = ctypes.create_string_buffer(_MAX_PATH_SIZE)
+    if lib.proc_pidpath(pid, path_buf, _MAX_PATH_SIZE) <= 0:
+        return ""
+    start_tvsec, start_tvusec = struct.unpack_from("<QQ", bsdinfo.raw, _PROC_START_OFFSET)
+    exe_path = path_buf.value.decode("utf-8", "replace")
+    return f"darwin:{start_tvsec}.{start_tvusec}:{exe_path}"
+
+
+def _linux_process_identity(pid):
+    try:
+        stat_text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        rparen = stat_text.rfind(")")
+        if rparen == -1:
+            return ""
+        fields = stat_text[rparen + 2 :].split()
+        if len(fields) <= 19 or fields[0] == "Z":
+            return ""
+        starttime = fields[19]
+        cmdline_raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return ""
+    cmdline = cmdline_raw.replace(b"\x00", b" ").decode("utf-8", "replace").strip()
+    return f"linux:{starttime}:{cmdline}"
+
+
+def _native_process_identity(pid):
+    if pid <= 0:
+        return ""
+    if sys.platform == "darwin":
+        return _darwin_process_identity(pid)
+    if Path(f"/proc/{pid}/stat").exists():
+        return _linux_process_identity(pid)
+    return ""
+
+
 def process_identity(pid):
     """A reused PID must never select another program when stopping a session."""
-    result = subprocess.run(["/bin/ps", "-ww", "-p", str(pid), "-o", "lstart=", "-o", "command="],
-                            stdout=subprocess.PIPE, text=True, check=False, env={"LC_ALL": "C"})
-    return result.stdout.strip() if result.returncode == 0 else ""
+    if pid <= 0:
+        return ""
+    try:
+        result = subprocess.run(
+            ["/bin/ps", "-ww", "-p", str(pid), "-o", "lstart=", "-o", "command="],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            check=False,
+            env={"LC_ALL": "C"},
+        )
+        if result.returncode == 0:
+            identity = result.stdout.strip()
+            if identity:
+                return identity
+    except OSError:
+        pass
+    return _native_process_identity(pid)
 
 
 def owned_process(directory):
