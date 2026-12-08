@@ -6,7 +6,7 @@ use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SDK_VERSION: &str = "0.28.0";
+const SDK_VERSION: &str = "0.29.0";
 
 pub(crate) fn create(args: AppNewArgs) -> Result<(), String> {
     if !is_valid_scaffold_app_id(&args.app_id) {

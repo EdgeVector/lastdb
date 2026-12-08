@@ -79,6 +79,11 @@ pub const APP_BEHAVIORS: &[AppBehavior] = &[
         promise: "Each refusal has the documented status and error shape.",
     },
     AppBehavior {
+        id: "mailbox",
+        since: 1,
+        promise: "The mailbox extension is required, statements bind app and purpose, sealed plaintext is app-scoped, and invalid explicit paid targets are refused before cloud access.",
+    },
+    AppBehavior {
         id: "restart",
         since: 1,
         promise: "All of the above hold after a clean stop and start and after a crash.",

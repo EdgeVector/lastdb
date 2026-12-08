@@ -1,7 +1,7 @@
 """Generate an SDK app that uses the same manifest in development and in the registry."""
 
 
-STARTER_SDK_VERSION = "0.28.0"
+STARTER_SDK_VERSION = "0.29.0"
 
 STARTER_APP = """\
 import { randomUUID } from 'node:crypto';

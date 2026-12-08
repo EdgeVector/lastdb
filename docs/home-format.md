@@ -74,12 +74,10 @@ not decided (`designs/one-database-type.md`, section 9).
 
 ## The layout
 
-When mailbox is on, daemon start creates `mailbox-invites/`, `mailbox-requests/`,
-and `mailbox-joins/` if they are missing, mode 0700. The same creation runs
-before a mailbox command. It is idempotent: an existing private directory is
-left as it is, and a directory with group or other permission bits is tightened
-to 0700. It does not read cloud credentials, so a home that is offline or has
-no cloud account still starts. Mailbox polling then stays idle.
+The retired native invitation preview used `mailbox-invites/`,
+`mailbox-requests/`, and `mailbox-joins/`. Native startup no longer creates or
+polls them. Existing directories and files stay untouched; there is no migration
+or automatic redemption. People owns invitation state in its app data directory.
 
 `[S]` marks what a snapshot carries.
 
@@ -105,9 +103,9 @@ no cloud account still starts. Mailbox polling then stays idle.
                              `install-id`, `rejected`, `setup-pending`, `list-cache/`, `job-definition.before-adopt`. Not in a snapshot
   ops-history/
     ops-<unix_secs>.jsonl    local request history lines written once a minute. Not in a snapshot.
-  mailbox-invites/           mode-0600 invite tokens an owner is still watching, one file named by the request address, plus `<address>.grant` after the grant is signed, `<address>.join` for the sealed owner join response, and `<address>.upload` while an unexpired 5-minute presigned upload URL is cached across retries. The token is a bearer secret until redemption. Removed when the invite ends, the request cannot be opened, or the join upload succeeds. Not in a snapshot.
-  mailbox-requests/          mode-0600 sealed invite request (`<address>`), written before the voucher is spent and reused on a retry of the same token, plus `<address>.upload` while an unexpired presigned upload URL is cached for the request upload. Not in a snapshot.
-  mailbox-joins/             mode-0600 sealed invite response after the joiner accepts it. Not in a snapshot.
+  mailbox-invites/           retired native preview tokens and grant acknowledgements, if present. Left untouched. Not in a snapshot.
+  mailbox-requests/          retired native preview sealed requests, if present. Left untouched. Not in a snapshot.
+  mailbox-joins/             retired native preview sealed responses, if present. Left untouched. Not in a snapshot.
   mailbox-disabled           optional mode-0600 marker. A regular file turns mailbox off for this home. Absence leaves mailbox on. `LASTDB_MAILBOX` overrides it: `0`, `false`, `off`, and `no` force off; `1`, `true`, `on`, and `yes` force on; any other non-empty value forces off. A symlink is not the marker. Not in a snapshot.
   databases/
     registry.json            every database on this node, the default one included: id, name,

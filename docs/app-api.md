@@ -446,6 +446,7 @@ run your app to learn whether a change is safe.
 | `grant` | An app reads and writes only the schemas of its grant; anything else is refused with the stated error. |
 | `declare` | Declaring a compatible schema again keeps existing records readable. |
 | `errors` | Each refusal has the documented status and error shape. |
+| `mailbox` | The mailbox extension is required, statements bind app and purpose, sealed plaintext is app-scoped, and invalid explicit paid targets are refused before cloud access. |
 | `restart` | All of the above hold after a clean stop and start and after a crash. |
 | `shared-write` | In a shared database the same write call answers by what the node's key may do there: applied, pending with a mutation id, or refused; `write_status` then answers pending, published or not accepted for that id. |
 | `shared-read` | A write that is applied or published in a shared database is returned by the same read call on every node that accepted the share, and still after that node restarts. |
@@ -1170,6 +1171,8 @@ this API. An app permission never overrides that setting.
 - `upload` takes base64 `object` and optional `voucher`; `fetch` takes `kind`
   (`mailbox` or `deliver`) and `address`. Voucher uploads and fetch may specify
   `environment` (`prod` or configured `dev`); arbitrary endpoint URLs are refused.
+  An explicit environment on a paid operation must match the connected account;
+  it cannot redirect that account's upload or voucher registration.
   Fetch returns base64 `object` or null. Upload returns `key`, `sha256`, `size`.
   Retrying the exact sealed object succeeds when the immutable address already
   holds those bytes. A different object conflicts; temporarily unavailable

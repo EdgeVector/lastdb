@@ -750,6 +750,7 @@ export interface MailboxReply {
 
 export interface MailboxRequest {
   action: 'identity' | 'sign' | 'verify' | 'seal' | 'open' | 'register_voucher' | 'upload' | 'fetch';
+  environment?: 'dev' | 'prod';
   [key: string]: unknown;
 }
 

@@ -84,10 +84,19 @@ fn request_environment(body: &Map<String, Value>, host: &Host) -> Result<Environ
     }
 }
 
-fn client(host: &Host) -> Result<MailboxClient, HostError> {
+fn client(body: &Map<String, Value>, host: &Host) -> Result<MailboxClient, HostError> {
+    let requested = body
+        .get("environment")
+        .map(|_| request_environment(body, host))
+        .transpose()?;
     let creds = crate::cloud::load_verified_cloud_credentials(&host.home)
         .map_err(|_| HostError::new(503, "cloud credentials unavailable"))?
         .ok_or_else(|| HostError::new(403, "mailbox upload requires a connected paid account"))?;
+    if requested.is_some_and(|env| env != creds.env) {
+        return Err(bad(
+            "mailbox environment does not match the connected account",
+        ));
+    }
     MailboxClient::connect(creds.env, creds.api_key.as_str()).map_err(refuse)
 }
 
@@ -100,7 +109,7 @@ async fn register(body: &Map<String, Value>, host: &Host) -> Result<Value, HostE
             .and_then(Value::as_u64)
             .ok_or_else(|| bad("invalid ends_at_ms"))?,
     };
-    client(host)?
+    client(body, host)?
         .register_voucher(&request, crate::log_sync::chain_grant::now_ms())
         .await
         .map_err(refuse)?;
@@ -111,14 +120,14 @@ async fn upload(body: &Map<String, Value>, host: &Host) -> Result<Value, HostErr
     let object = decode(body, "object")?;
     let stored = match body.get("voucher") {
         Some(v) => {
-            crate::mailbox::invite_upload(
+            crate::mailbox::voucher_upload(
                 request_environment(body, host)?,
                 v.as_str().ok_or_else(|| bad("invalid voucher"))?,
                 &object,
             )
             .await
         }
-        None => client(host)?.upload(&object).await,
+        None => client(body, host)?.upload(&object).await,
     }
     .map_err(refuse)?;
     Ok(json!({"ok":true,"key":stored.key,"sha256":stored.sha256,"size":stored.size}))
@@ -126,7 +135,7 @@ async fn upload(body: &Map<String, Value>, host: &Host) -> Result<Value, HostErr
 
 pub(super) fn refuse(error: MailboxError) -> HostError {
     let status = match error {
-        MailboxError::AlreadyUsed | MailboxError::WriteOnce => 409,
+        MailboxError::WriteOnce => 409,
         MailboxError::PaymentRequired | MailboxError::CrossAccount => 403,
         MailboxError::SizeExceeded => 413,
         MailboxError::Transport | MailboxError::RateLimited => 503,

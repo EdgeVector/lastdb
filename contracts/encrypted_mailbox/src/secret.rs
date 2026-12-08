@@ -2,6 +2,7 @@
 //! are zeroized on drop.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq as _;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
@@ -117,7 +118,7 @@ macro_rules! redacted_key {
 }
 
 redacted_key!(
-    /// Invite, contact-link, or deliver secret. 32 raw bytes, lowercase hex on the wire.
+    /// Opaque contact-link or deliver secret. 32 raw bytes, lowercase hex on the wire.
     Secret,
     "secret"
 );
@@ -127,12 +128,20 @@ redacted_key!(
     "link_key"
 );
 redacted_key!(
-    /// Database content read key carried in invitation join material.
-    ReadKey,
-    "read_key"
-);
-redacted_key!(
-    /// One-time invite upload voucher. 32 raw bytes. LastDB Cloud stores only its hash.
+    /// One-time opaque upload voucher. 32 raw bytes. LastDB Cloud stores only its hash.
     Voucher,
     "voucher"
 );
+
+/// Stable domain of the opaque LastDB Cloud upload voucher hash. The legacy wire name is unchanged.
+pub const VOUCHER_HASH_DOMAIN: &[u8] = b"lastdb-invite-voucher-v1";
+
+/// Hash LastDB Cloud stores for a generic single-use upload voucher.
+#[must_use]
+pub fn voucher_hash(voucher: &Voucher) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(VOUCHER_HASH_DOMAIN);
+    hasher.update([0u8]);
+    hasher.update(voucher.as_bytes());
+    hasher.finalize().into()
+}

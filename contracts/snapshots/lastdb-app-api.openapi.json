@@ -1456,6 +1456,13 @@
               "fetch"
             ],
             "type": "string"
+          },
+          "environment": {
+            "enum": [
+              "dev",
+              "prod"
+            ],
+            "type": "string"
           }
         },
         "required": [
