@@ -12,6 +12,13 @@ use crate::uds_client::{self, PostOutcome};
 pub(super) const ENV_LAUNCHER_SOCKET_PATH: &str = "LASTDB_LAUNCHER_SOCKET_PATH";
 pub(super) const ENV_LAUNCHER_DIR: &str = "LASTDB_LAUNCHER_DIR";
 
+pub(super) fn owner_bind_headers() -> String {
+    format!(
+        "X-LastDB-Consumer-Pid: {}\r\nContent-Type: application/json\r\n",
+        std::process::id()
+    )
+}
+
 pub(super) fn create_launcher_dir() -> Result<(String, PathBuf), String> {
     let dir_name = format!("lastdb-launched-{}", uuid::Uuid::new_v4().simple());
     let dir_path = PathBuf::from("/tmp").join(&dir_name);
@@ -136,12 +143,13 @@ pub(super) fn try_bind_via_launcher(
         .or_else(|| std::env::var("LASTDB_APP_ID").ok())
         .map(|val| val.trim().to_owned())
         .filter(|val| !val.is_empty() && !val.contains(['\r', '\n']));
+    let pid = std::process::id();
     let extra_headers = match caller_app {
         Some(caller) => format!(
-            "{}: {caller}\r\nContent-Type: application/json\r\n",
+            "{}: {caller}\r\nX-LastDB-Consumer-Pid: {pid}\r\nContent-Type: application/json\r\n",
             lastdb_api::limits::headers::X_LASTDB_APP
         ),
-        None => "Content-Type: application/json\r\n".to_owned(),
+        None => format!("X-LastDB-Consumer-Pid: {pid}\r\nContent-Type: application/json\r\n"),
     };
     let timeout =
         std::time::Duration::from_secs(lastdb_node::lastdb_uds::DEFAULT_CLI_UDS_TIMEOUT_SECS);

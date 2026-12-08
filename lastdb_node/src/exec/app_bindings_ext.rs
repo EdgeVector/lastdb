@@ -50,7 +50,7 @@ pub(super) fn serve_owner_bind(
             base.to_path_buf(),
             data,
         ));
-        bindings.start_in(binding, None, None)
+        bindings.start_in(binding, None, None, request_consumer_pid(req))
     })();
     match result {
         Ok((socket, data_dir)) => reply::json_ok(&AppBindReply { socket, data_dir }),
@@ -59,6 +59,56 @@ pub(super) fn serve_owner_bind(
 }
 
 const MAX_VERIFIED_SESSIONS: usize = 1024;
+
+pub(super) struct ConsumerTracker {
+    pids: BTreeSet<i32>,
+    untracked: bool,
+}
+
+impl ConsumerTracker {
+    pub(super) fn new(consumer_pid: Option<i32>, is_owner: bool) -> Self {
+        let mut pids = BTreeSet::new();
+        if let Some(pid) = consumer_pid {
+            pids.insert(pid);
+        }
+        Self {
+            pids,
+            untracked: is_owner && consumer_pid.is_none(),
+        }
+    }
+
+    pub(super) fn record(&mut self, consumer_pid: Option<i32>, is_owner: bool) {
+        self.pids.retain(|&pid| pid_or_pgrp_alive(pid));
+        if let Some(pid) = consumer_pid {
+            self.pids.insert(pid);
+        } else if is_owner {
+            self.untracked = true;
+        }
+    }
+
+    pub(super) fn known_exited(&self) -> bool {
+        !self.untracked && self.pids.iter().all(|&pid| !pid_or_pgrp_alive(pid))
+    }
+}
+
+fn request_consumer_pid(req: &UdsRequest) -> Option<i32> {
+    req.header("X-LastDB-Consumer-Pid")
+        .and_then(|val| val.trim().parse::<i32>().ok())
+        .filter(|&pid| pid > 1)
+}
+
+fn signal_zero_alive(target: libc::pid_t) -> bool {
+    // SAFETY: signal 0 checks process or process-group existence without delivering a signal.
+    let rc = unsafe { libc::kill(target, 0) };
+    rc == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+
+fn pid_or_pgrp_alive(pid: i32) -> bool {
+    if pid <= 1 {
+        return true;
+    }
+    signal_zero_alive(pid) || signal_zero_alive(-pid)
+}
 
 #[derive(Default)]
 pub(super) struct LauncherSessions {
@@ -211,7 +261,12 @@ pub(super) fn serve_app_bind(
             base.to_path_buf(),
             data,
         ));
-        bindings.start_in(binding, caller_id, launcher_dir.as_deref())
+        bindings.start_in(
+            binding,
+            caller_id,
+            launcher_dir.as_deref(),
+            request_consumer_pid(req),
+        )
     })();
     match result {
         Ok((socket, data_dir)) => reply::json_ok(&AppBindExtensionReply { socket, data_dir }),

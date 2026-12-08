@@ -102,6 +102,7 @@ struct Listener {
     socket: PathBuf,
     data: PathBuf,
     caller: Option<String>,
+    consumers: super::app_bindings_ext::ConsumerTracker,
     binding: Arc<AppBinding>,
     stop: Arc<AtomicBool>,
     thread: JoinHandle<()>,
@@ -165,7 +166,11 @@ impl AppBindings {
                 if let Some(victim) = state
                     .listeners
                     .iter()
-                    .filter(|(k, l)| l.binding.is_idle() && !keys.contains(*k))
+                    .filter(|(k, l)| {
+                        l.binding.is_idle()
+                            && !keys.contains(*k)
+                            && (k.3.is_some() || l.caller.is_some() || l.consumers.known_exited())
+                    })
                     .min_by_key(|(k, l)| {
                         let tier = super::app_bindings_ext::eviction_tier(
                             k.3.as_deref(),
@@ -173,7 +178,7 @@ impl AppBindings {
                             caller,
                             launcher_dir,
                         );
-                        (tier, l.id)
+                        (tier, !l.consumers.known_exited(), l.id)
                     })
                     .map(|(k, _)| k.clone())
                 {
@@ -242,6 +247,7 @@ impl AppBindings {
         binding: Arc<AppBinding>,
         caller: Option<&str>,
         launcher_dir: Option<&str>,
+        consumer_pid: Option<i32>,
     ) -> Result<(String, String), reply::HostError> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if self.stop.load(Ordering::Acquire) {
@@ -253,7 +259,12 @@ impl AppBindings {
             binding.base_data.clone(),
             launcher_dir.map(str::to_owned),
         );
-        if let Some(listener) = state.listeners.get(&key) {
+        let is_owner = caller.is_none();
+        if let Some(listener) = state.listeners.get_mut(&key) {
+            if is_owner {
+                listener.caller = None;
+            }
+            listener.consumers.record(consumer_pid, is_owner);
             return paths(&listener.socket, &listener.data);
         }
         if state.listeners.len() >= MAX_BINDINGS {
@@ -290,6 +301,7 @@ impl AppBindings {
                 socket: path,
                 data,
                 caller: caller.map(str::to_owned),
+                consumers: super::app_bindings_ext::ConsumerTracker::new(consumer_pid, is_owner),
                 binding,
                 stop: listener_stop,
                 thread,
