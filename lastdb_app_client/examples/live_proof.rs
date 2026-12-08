@@ -18,6 +18,8 @@ use serde_json::{json, Value};
 
 #[path = "live_proof/extras.rs"]
 mod extras;
+#[path = "live_proof/parity.rs"]
+mod parity;
 
 const SCHEMA: &str = "clientproof/Item";
 
@@ -60,8 +62,11 @@ fn main() -> ExitCode {
 }
 
 fn run(mode: &str) -> Result<(), String> {
-    if mode == "cli" {
-        return node_facts();
+    match mode {
+        "cli" => return node_facts(),
+        "child-bind" => return parity::child_bind_and_mailbox(),
+        "grants" => return parity::grants_and_publication(),
+        _ => {}
     }
     let client = Client::connect("app-client-proof").map_err(|e| text(&e))?;
     println!("socket: {}", client.socket().display());

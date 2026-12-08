@@ -47,10 +47,6 @@ pub struct Client {
 }
 
 impl Client {
-    /// Generic opaque messaging. Requires the calling app's mailbox extension.
-    pub fn mailbox(&self, request: &serde_json::Value) -> Result<serde_json::Value> {
-        json(&self.app_call("/v1/x/mailbox", request, &[])?)
-    }
     /// Find the socket by [`discover::socket_path`] and name this client. `client_name` goes in
     /// `X-LastDB-Client`, the name `lastdb ops` groups load by. When the launcher set `LASTDB_APP`
     /// (or an install step set `LASTDB_APP_ID`), each request also names that app in
@@ -251,7 +247,8 @@ impl Client {
         self.databases_with_idempotency_key(request, None)
     }
 
-    /// [`Client::databases`] with an optional `Idempotency-Key` header (used by `action: "create"`).
+    /// [`Client::databases`] with an optional `Idempotency-Key` header (used by `action: "create"`
+    /// and `action: "grant"`).
     ///
     /// # Errors
     /// A transport failure or the node's refusal.
@@ -289,7 +286,12 @@ impl Client {
         LoadedSchema::parse_list(&self.databases(request)?)
     }
 
-    fn app_call(&self, path: &str, body: &Value, extra: &[(&str, String)]) -> Result<Response> {
+    pub(crate) fn app_call(
+        &self,
+        path: &str,
+        body: &Value,
+        extra: &[(&str, String)],
+    ) -> Result<Response> {
         let payload = serde_json::to_vec(body)
             .map_err(|error| Error::Request(format!("the request body: {error}")))?;
         self.call("POST", path, Some(&payload), extra)
@@ -338,7 +340,7 @@ fn env_app_id() -> Option<String> {
     })
 }
 
-fn json(reply: &Response) -> Result<Value> {
+pub(crate) fn json(reply: &Response) -> Result<Value> {
     serde_json::from_slice(&reply.body).map_err(|error| {
         Error::Unexpected(format!(
             "the reply (HTTP {}) is not JSON: {error}",

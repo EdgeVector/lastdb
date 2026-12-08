@@ -64,6 +64,22 @@ def clean_environment(**extra):
     return kept | extra
 
 
+def register_app(node, root, app, read, write, extensions):
+    data = (root.resolve() / "apps" / app / "data").resolve()
+    data.mkdir(parents=True, exist_ok=True)
+    reply = v1.reply_body(
+        node.call(
+            "/api/apps/register",
+            {
+                "app": app,
+                "access": {"read": read, "write": write, "extensions": extensions},
+                "data": str(data),
+            },
+        )
+    )
+    require(reply.get("app") == app, f"unexpected app grant reply: {reply!r}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     for name in ("daemon", "program", "revision"):
@@ -83,6 +99,16 @@ def main():
         require(left == ["a", "b"], f"the node holds {left!r} after the proof, expected ['a', 'b']")
         record = v1.read_items(node, [{"schema": SCHEMA, "key": {"hash": "a"}}])[0]["records"][0]["record"]
         require(record["n"] == 10, f"the replace did not land: {record!r}")
+        # Child app_bind while LASTDB_APP=<parent> is set + typed mailbox + canonical base64.
+        register_app(node, args.output, "clientproof-parent", [SCHEMA], [SCHEMA], ["app_bind", "mailbox"])
+        register_app(node, args.output, "clientproof-child", [SCHEMA], [], ["mailbox"])
+        app_sock = Path(node.socket).with_name("apps.sock")
+        bind_log = run(
+            args.program,
+            clean_environment(LASTDB_SOCKET_PATH=str(app_sock), LASTDB_APP="clientproof-parent"),
+            "child-bind",
+        )
+        require(bind_log.count("ok: ") == 9, f"child-bind reported {bind_log.count('ok: ')} checks, expected 9")
         # The discovery rule alone: only LASTDB_HOME, whose folddb.sock leads to the node.
         home = args.output / "discover"
         home.mkdir()
@@ -96,12 +122,34 @@ def main():
         require(cli.count("ok: ") == 2, f"the cli run reported {cli.count('ok: ')} checks, expected 2")
     finally:
         node.close()
+
+    # Second isolated node with an offline local-dev relay target to prove typed
+    # grant_member_with_idempotency_key and publication_status.
+    (args.output / "grants-node").mkdir(parents=True)
+    grants_node = Node(
+        Path(args.daemon),
+        args.revision,
+        args.output / "grants-node",
+        environment={"LASTDB_DEV_LOCAL_RELAY": "1", "LASTDB_RELAY_URL": "http://127.0.0.1:9"},
+    )
+    try:
+        grants_node.start()
+        grants_log = run(
+            args.program,
+            clean_environment(LASTDB_SOCKET_PATH=str(grants_node.socket)),
+            "grants",
+        )
+        require(grants_log.count("ok: ") == 3, f"grants reported {grants_log.count('ok: ')} checks, expected 3")
+    finally:
+        grants_node.close()
+
     append_step_summary(
         "## The Rust app client on a real node\n"
         f"Build under test: `{args.revision}`. `lastdb_app_client` wrote, read, conflicted, read through a marked "
         f"field, paged a key list, followed the changes feed, met the code `schema_absent`, listed the node's schemas, retried, split 150 reads "
-        f"and 100 mutations ({checks} checks passed); the node held exactly the records it reported. A second run "
-        "found the socket from `LASTDB_HOME` alone. A third ran `lastdb status --json` and `lastdb ops --json`.\n")
+        f"and 100 mutations ({checks} checks passed), bound a child capability socket with `with_app_id`, verified typed `mailbox` + base64, "
+        "and exercised `grant_member_with_idempotency_key` + `publication_status`. A discovery run found the socket from `LASTDB_HOME` alone, "
+        "and a CLI run exercised `lastdb status --json` and `lastdb ops --json`.\n")
     print("App client proof passed", flush=True)
 
 

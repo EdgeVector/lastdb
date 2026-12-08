@@ -75,13 +75,13 @@ retention policy.
 
 ## Source
 
-- [Owner replay](../../lastdb_node/src/database_replay/owned.rs) prepares files
-  outside the write transaction and retries against current replay state.
-- [Replay application](../../lastdb_node/src/database_replay/apply.rs) chooses
-  the winner and settles pending local writes.
-- [Record replay](../../fold_db/crates/core/src/fold_db_core/mutation_manager/replay/candidate.rs)
-  owns the confirmed record and its materialization.
-- [Pending state](../../fold_db/crates/core/src/fold_db_core/mutation_manager/replay/state.rs)
-  captures the first preimage and releases temporary holds.
+- [Incoming stream replay](../../lastdb_node/src/log_sync/personal/incoming.rs) fetches
+  and verifies remote files before the store transaction commits.
+- [Replay application](../../lastdb_node/src/log_sync/personal/apply.rs) applies remote
+  record and attachment changes under per-part last-writer stamps.
+- [Record replay](../../fold_db/crates/core/src/fold_db_core/mutation_manager/replay/records.rs)
+  evaluates per-part field, external-file, and inline-file winner rows.
+- [Replay winners](../../fold_db/crates/core/src/fold_db_core/mutation_manager/replay/winner.rs)
+  reads winning stamps, seeds restored clocks, and bounds local stamps.
 - [Native record storage](../../fold_db/crates/core/src/storage/format/records.rs)
   commits record and file changes through the normal storage path.

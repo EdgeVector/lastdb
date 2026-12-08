@@ -47,6 +47,76 @@ def clean_environment(**extra):
     return kept | extra
 
 
+CHILD_APP = "tssdkchild"
+CHILD_BIND_PROOF_JS = """\
+import assert from 'node:assert/strict';
+import { pathToFileURL } from 'node:url';
+
+const { connect, ownerClient } = await import(pathToFileURL(process.env.TS_SDK_ENTRY).href);
+const parentApp = process.env.LASTDB_APP;
+const childApp = process.env.TS_SDK_CHILD_APP;
+const schema = process.env.TS_SDK_SCHEMA;
+
+assert.equal(parentApp, process.env.TS_SDK_APP_ID);
+const parent = await connect({ appId: parentApp });
+await parent.write([
+  { schema, op: 'create', key: { hash: 'child-k' }, record: { id: 'child-k', state: 'open', n: 7 } },
+]);
+const bound = await parent.appBind({ app: childApp });
+assert.ok(bound.socket.length > 0 && bound.data_dir.length > 0);
+console.log('ok: parent.appBind bound child capability socket');
+
+const childAuto = await connect({ appId: childApp, socketPath: bound.socket });
+const [autoPage] = await childAuto.read([{ schema, key: { hash: 'child-k' } }]);
+assert.ok('records' in autoPage && autoPage.records.length === 1);
+console.log('ok: connect({ appId, socketPath: bound.socket }) prefers child appId over LASTDB_APP');
+
+const childSync = ownerClient({ appId: childApp, socketPath: bound.socket });
+const [syncPage] = await childSync.read([{ schema, key: { hash: 'child-k' } }]);
+assert.ok('records' in syncPage && syncPage.records.length === 1);
+console.log('ok: ownerClient({ appId, socketPath: bound.socket }) prefers child appId over LASTDB_APP');
+
+const viaWithApp = parent.withAppId(childApp);
+const [withAppPage] = await viaWithApp.read([{ schema, key: { hash: 'child-k' } }]);
+assert.ok('records' in withAppPage && withAppPage.records.length === 1);
+const identity = await childAuto.mailbox({ action: 'identity' });
+assert.equal(identity.ok, true);
+assert.equal(typeof identity.encryption_key, 'string');
+console.log('ok: withAppId overrides LASTDB_APP on shared app socket and mailbox returns ok');
+"""
+
+
+def register_app(node, root, app, read, write, extensions):
+    data = (root.resolve() / "apps" / app / "data").resolve()
+    data.mkdir(parents=True, exist_ok=True)
+    grant = v1.reply_body(
+        node.call(
+            "/api/apps/register",
+            {
+                "app": app,
+                "access": {"read": read, "write": write, "extensions": extensions},
+                "data": str(data),
+            },
+        )
+    )
+    require(grant.get("app") == app, f"unexpected app grant reply: {grant!r}")
+
+
+def run_node_script(argv, env, label):
+    result = subprocess.run(
+        argv,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    print(result.stdout, end="", flush=True)
+    print(result.stderr, end="", file=sys.stderr, flush=True)
+    require(result.returncode == 0, f"{label} exited {result.returncode}")
+    return result.stdout
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--daemon", required=True)
@@ -70,43 +140,27 @@ def main():
         node.start()
         declare_schema(node, "Item", marked=True)
         declare_schema(node, "Secret", marked=False)
-        grant = v1.reply_body(
-            node.call(
-                "/api/apps/register",
-                {
-                    "app": APP,
-                    "access": {
-                        "read": [SCHEMA],
-                        "write": [SCHEMA],
-                        "extensions": ["changes", "databases"],
-                    },
-                },
-            )
-        )
-        require(grant.get("app") == APP, f"unexpected app grant reply: {grant!r}")
+        register_app(node, args.output, APP, [SCHEMA], [SCHEMA], ["app_bind", "changes", "databases", "mailbox"])
+        register_app(node, args.output, CHILD_APP, [SCHEMA], [], ["mailbox"])
 
+        app_sock = str(Path(node.socket).with_name("apps.sock"))
         env = clean_environment(
             TS_SDK_ENTRY=str(sdk_entry),
             TS_SDK_OWNER_SOCK=str(node.socket),
-            TS_SDK_APP_SOCK=str(Path(node.socket).with_name("apps.sock")),
+            TS_SDK_APP_SOCK=app_sock,
             TS_SDK_APP_ID=APP,
             TS_SDK_SCHEMA=SCHEMA,
             TS_SDK_DENIED_SCHEMA=DENIED_SCHEMA,
             TS_SDK_INLINE_PATH=str(inline_file),
         )
-        result = subprocess.run(
-            ["node", str(_OPS / "ts_sdk_proof.mjs")],
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=120,
-            check=False,
+        stdout1 = run_node_script(["node", str(_OPS / "ts_sdk_proof.mjs")], env, "ts_sdk_proof.mjs")
+        stdout2 = run_node_script(
+            ["node", "--input-type=module", "-e", CHILD_BIND_PROOF_JS],
+            env | {"LASTDB_SOCKET_PATH": app_sock, "LASTDB_APP": APP, "TS_SDK_CHILD_APP": CHILD_APP},
+            "child app_bind proof",
         )
-        print(result.stdout, end="", flush=True)
-        print(result.stderr, end="", file=sys.stderr, flush=True)
-        require(result.returncode == 0, f"ts_sdk_proof.mjs exited {result.returncode}")
-        checks = result.stdout.count("ok: ")
-        require(checks >= 10, f"expected at least 10 TS SDK checks, got {checks}")
+        checks = stdout1.count("ok: ") + stdout2.count("ok: ")
+        require(checks >= 14, f"expected at least 14 TS SDK checks, got {checks}")
     finally:
         node.close()
 
@@ -114,8 +168,9 @@ def main():
         "## The TypeScript app SDK on a real node\n"
         f"Build under test: `{args.revision}`. `@lastdb/app-sdk` passed {checks} live-node checks "
         "(version handshake, create/read/replace/delete, CAS conflict, inline_file round trip, "
-        "marked-field read, changes feed, schema_absent, databases.schemas, and app-socket "
-        "`options.appId` -> `X-LastDB-App` isolation).\n"
+        "marked-field read, changes feed, schema_absent, databases.schemas, app-socket "
+        "`options.appId` -> `X-LastDB-App` isolation, child `appBind` socket header preference, "
+        "`withAppId`, and `mailbox`).\n"
     )
     print("TypeScript SDK live proof passed", flush=True)
 

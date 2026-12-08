@@ -40,24 +40,47 @@ BEGIN, END = "sdk-calls:begin", "sdk-calls:end"
 ROW = re.compile(r"""^\s*\(?\s*['"]([a-z_.]+)['"]\s*[:,]\s*['"]([A-Za-z_]+(?:\.|::)[A-Za-z_]+)['"]""")
 
 
-def _check_exports(sdk, entry_path):
-    """Every request type of the databases actions is exported by the package entrypoint."""
+def _check_exports(sdk, entry_path, extra_types=()):
+    """Every request type of the databases actions and extension DTOs is exported by the package entrypoint."""
     entrypoint = (ROOT / entry_path).read_text()
     spec = json.loads((ROOT / APP_API).read_text())
     errors = []
-    for member in spec["components"]["schemas"]["DatabasesRequest"]["oneOf"]:
-        name = member["$ref"].rsplit("/", 1)[-1]
+    required = [
+        member["$ref"].rsplit("/", 1)[-1]
+        for member in spec["components"]["schemas"]["DatabasesRequest"]["oneOf"]
+    ]
+    for name in [*required, *extra_types]:
         if not re.search(rf"\b{name}\b", entrypoint):
             errors.append(f"{sdk['name']}: {entry_path} does not export the request type {name}")
     return errors
 
 
 def typescript_exports(sdk, calls):
-    return _check_exports(sdk, "lastdb_app_sdk/src/index.ts")
+    return _check_exports(
+        sdk,
+        "lastdb_app_sdk/src/index.ts",
+        (
+            "AppBindExtensionRequest",
+            "AppBindExtensionReply",
+            "MailboxHeader",
+            "MailboxRequest",
+            "MailboxReply",
+        ),
+    )
 
 
 def rust_exports(sdk, calls):
-    return _check_exports(sdk, "lastdb_app_client/src/lib.rs")
+    return _check_exports(
+        sdk,
+        "lastdb_app_client/src/lib.rs",
+        (
+            "AppBind",
+            "AppBindReply",
+            "MailboxHeader",
+            "MailboxRequest",
+            "MailboxReply",
+        ),
+    )
 
 
 SDKS = [
@@ -78,6 +101,7 @@ SDKS = [
         "source": [
             "lastdb_app_client/src/client.rs",
             "lastdb_app_client/src/databases.rs",
+            "lastdb_app_client/src/mailbox.rs",
         ],
         "class": r"impl {owner}\b",
         "method": r"^\s+(?:pub\s+)?fn {method}\s*[<(]",

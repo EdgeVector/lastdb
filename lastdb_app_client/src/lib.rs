@@ -1,9 +1,10 @@
 //! A blocking client for the LastDB app API over the node's Unix socket.
 //!
-//! The Rust twin of `@lastdb/app-sdk`: it speaks `POST /v1/read`, `/v1/write`, `/v1/x/changes` and
-//! `/v1/x/databases`, finds the socket by the same rule, and checks the node's `api_version`. Both
-//! SDKs are checked against `contracts/snapshots/lastdb-app-api.openapi.json` by
-//! `scripts/lints/sdk_interface.py`, and carry one version number.
+//! The Rust twin of `@lastdb/app-sdk`: it speaks `POST /v1/read`, `/v1/write`, `/v1/x/app_bind`,
+//! `/v1/x/changes`, `/v1/x/databases`, and `/v1/x/mailbox`, finds the socket by the same rule, and
+//! checks the node's `api_version`. Both SDKs are checked against
+//! `contracts/snapshots/lastdb-app-api.openapi.json` by `scripts/lints/sdk_interface.py`, and
+//! carry one version number.
 //!
 //! Add the released crate from crates.io in `Cargo.toml`: `lastdb_app_client = "=0.29.1"` and commit
 //! the app's `Cargo.lock`.
@@ -91,6 +92,7 @@ mod error;
 mod files;
 mod http;
 pub mod interface;
+mod mailbox;
 mod node_cli;
 mod retry;
 mod schemas;
@@ -123,6 +125,10 @@ pub use contract::{
 pub use discover::socket_path;
 pub use error::{ApiError, Error, Result, BUSY_CODES, KEY_FILLING_CODE, SCHEMA_ABSENT_CODE};
 pub use files::{FileInfo, FileLink, InlineFileInfo};
+pub use mailbox::{
+    decode_base64, encode_base64, MailboxEnvironment, MailboxHeader, MailboxKind, MailboxReply,
+    MailboxRequest,
+};
 pub use node_cli::{node_ops, node_status};
 pub use retry::{fail_on_busy, retry_busy, retry_key_filling, Retry};
 pub use schemas::LoadedSchema;

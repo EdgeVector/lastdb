@@ -1,6 +1,8 @@
 """A one-shot check of the checkout's install declaration on an isolated node."""
 
 from contextlib import contextmanager
+import pwd
+import uuid
 
 
 CHECK_ERRORS = (OSError, ValueError, RuntimeError, subprocess.SubprocessError, KeyboardInterrupt)
@@ -56,8 +58,84 @@ def check_install(cli, directory, home, env, phase):
     return json.loads(payload)
 
 
-def check_hook_env(cli, directory, env, app, data):
-    """Installer environment with no owner socket or owner credentials."""
+@contextmanager
+def create_probe_home():
+    probe_home = Path("/tmp") / f"lastdb-probe-{uuid.uuid4().hex}"
+    os.mkdir(probe_home, 0o700)
+    try:
+        info = os.lstat(probe_home)
+        if os.path.islink(probe_home) or not os.path.isdir(probe_home) or (info.st_mode & 0o077):
+            raise RuntimeError(f"unsafe probe home {probe_home}")
+        yield probe_home
+    finally:
+        shutil.rmtree(probe_home, ignore_errors=True)
+
+
+def sbpl_quote(path):
+    real = os.path.realpath(path)
+    if not real or any(ch in real for ch in ("\0", "\n", "\r")):
+        raise ValueError(f"invalid sandbox path: {path}")
+    escaped = real.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def can_use_macos_sandbox():
+    if sys.platform != "darwin" or os.environ.get("LASTDB_DISABLE_APP_SANDBOX") == "1":
+        return False
+    sandbox_exec = Path("/usr/bin/sandbox-exec")
+    if not sandbox_exec.is_file():
+        return False
+    probe = subprocess.run(
+        [str(sandbox_exec), "-p", "(version 1)(allow default)", "/usr/bin/true"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+    )
+    return probe.returncode == 0
+
+
+def macos_sandbox_profile(home, apps_root, data, directory, *, writable_source, bound_socket=None):
+    rules = ["(version 1)", "(allow default)", "(deny job-creation)"]
+    real_dir = os.path.realpath(directory)
+    real_data = os.path.realpath(data)
+    denied_homes = {os.path.realpath(home), os.path.realpath(Path.home() / ".lastdb")}
+    try:
+        pw_home = pwd.getpwuid(os.geteuid()).pw_dir
+        if pw_home:
+            denied_homes.add(os.path.realpath(Path(pw_home) / ".lastdb"))
+    except KeyError:
+        pass
+    for target in sorted(denied_homes):
+        if real_dir.startswith(target + "/") or real_data.startswith(target + "/"):
+            continue
+        q_home = sbpl_quote(target)
+        rules.append(f"(deny file-read* file-write* (subpath {q_home}))")
+        rules.append(f"(deny network-outbound (remote unix-socket (subpath {q_home})))")
+        rules.append(f"(allow file-read-metadata (literal {q_home}))")
+    for prefix in ("lastdb-app-", "lastdb-launched-"):
+        rules.append(f'(deny file-read* file-write* (regex #"^(/private)?/tmp/{prefix}"))')
+        rules.append(f'(deny network-outbound (remote unix-socket (regex #"^(/private)?/tmp/{prefix}")))')
+    q_root = sbpl_quote(apps_root)
+    rules.append(f"(deny file-read* file-write* (subpath {q_root}))")
+    rules.append(f"(allow file-read-metadata (literal {q_root}))")
+    if data.parent != apps_root:
+        rules.append(f"(allow file-read-metadata (literal {sbpl_quote(data.parent)}))")
+    q_dir = sbpl_quote(directory)
+    if writable_source:
+        rules.append(f"(allow file-read* file-write* (subpath {q_dir}))")
+    else:
+        rules.append(f"(deny file-write* (subpath {q_dir}))")
+        rules.append(f"(allow file-read* (subpath {q_dir}))")
+    rules.append(f"(allow file-read* file-write* (subpath {sbpl_quote(data)}))")
+    if bound_socket is not None:
+        q_sock_dir = sbpl_quote(Path(os.path.realpath(bound_socket)).parent)
+        q_sock = sbpl_quote(bound_socket)
+        rules.append(f"(allow file-read-metadata (literal {q_sock_dir}))")
+        rules.append(f"(allow file-read* file-write* (literal {q_sock}))")
+        rules.append(f"(allow network-outbound (remote unix-socket (path-literal {q_sock})))")
+    return "\n".join(rules)
+
+
+def check_hook_env(cli, directory, env, app, data, probe_home):
+    """Installer environment with isolated probe home and no owner socket or credentials."""
     hook = {key: env[key] for key in ("HOME", "PATH", "USER", "LOGNAME", "LANG", "LASTDB_APPS_ROOT") if key in env}
     hook["PATH"] = str(cli.parent) + os.pathsep + env.get("PATH", os.defpath)
     # Rustup shims and Cargo keep their toolchains and registries under the real user home.
@@ -67,6 +145,7 @@ def check_hook_env(cli, directory, env, app, data):
         if configured or default.is_dir():
             hook[variable] = configured or str(default)
     hook.update(LASTDB_APP_ID=app, LASTDB_APP_SOURCE_DIR=str(directory),
+                LASTDB_HOME=str(probe_home), LASTDB_DATA_DIR=str(probe_home),
                 LASTDB_APP_DATA=str(data), TMPDIR=str(data / "tmp"),
                 LAST_STACK_SETUP_PRESERVE_SERVICES="1")
     # Match managed install steps: prepare scripts may read LASTDB_APP_SHA or
@@ -81,16 +160,18 @@ def check_hook_env(cli, directory, env, app, data):
     return hook
 
 
-def check_steps(steps, directory, env):
+def check_steps(steps, directory, env, sandbox_profile=None):
+    step_env = {**env, "LASTDB_IN_APP_SANDBOX": "1"} if sandbox_profile else env
     for index, step in enumerate(steps, 1):
-        argv = step["argv"]
-        with check_process(argv, env, directory=directory, stdout=sys.stderr) as child:
+        raw_argv = step["argv"]
+        argv = ["/usr/bin/sandbox-exec", "-p", sandbox_profile, *raw_argv] if sandbox_profile else raw_argv
+        with check_process(argv, step_env, directory=directory, stdout=sys.stderr) as child:
             try:
                 code = child.wait(timeout=step["timeout_s"])
             except subprocess.TimeoutExpired:
-                raise RuntimeError(f"step {index} ({argv[0]}) timed out after {step['timeout_s']} seconds") from None
+                raise RuntimeError(f"step {index} ({raw_argv[0]}) timed out after {step['timeout_s']} seconds") from None
             if code not in step["accept_exit"]:
-                raise RuntimeError(f"step {index} ({argv[0]}) exited {code}; expected {step['accept_exit']}")
+                raise RuntimeError(f"step {index} ({raw_argv[0]}) exited {code}; expected {step['accept_exit']}")
 
 
 class CheckResult:
@@ -113,23 +194,38 @@ class CheckResult:
 
 
 def check_app(cli, directory, home, env, result):
-    with result.stage("prepare"):
-        plan = check_install(cli, directory, home, env, "prepare")
-        result.app = plan["app"]
-        data = Path(env["LASTDB_APPS_ROOT"]) / result.app / "data"
-        (data / "tmp").mkdir(parents=True)
-        hook_env = check_hook_env(cli, directory, env, result.app, data)
-        check_steps(plan["install"]["prepare"], directory, hook_env)
-    with result.stage("install"):
-        installed = check_install(cli, directory, home, env, "install")
-        if installed["app"] != result.app:
-            raise RuntimeError("the app id changed during prepare")
-    with result.stage("probe"):
-        app_socket = home / "apps.sock"
-        if not app_socket.is_socket():
-            raise RuntimeError("the local node's app socket is missing")
-        hook_env.update(LASTDB_SOCKET_PATH=str(app_socket), LASTDB_APP=result.app)
-        check_steps(plan["install"]["probe"], directory, hook_env)
+    apps_root = Path(env["LASTDB_APPS_ROOT"])
+    use_sandbox = can_use_macos_sandbox()
+    with create_probe_home() as probe_home:
+        with result.stage("prepare"):
+            plan = check_install(cli, directory, home, env, "prepare")
+            result.app = plan["app"]
+            data = apps_root / result.app / "data"
+            (data / "tmp").mkdir(parents=True)
+            hook_env = check_hook_env(cli, directory, env, result.app, data, probe_home)
+            prep_profile = (
+                macos_sandbox_profile(home, apps_root, data, directory, writable_source=True)
+                if use_sandbox else None
+            )
+            check_steps(plan["install"]["prepare"], directory, hook_env, prep_profile)
+        with result.stage("install"):
+            installed = check_install(cli, directory, home, env, "install")
+            if installed["app"] != result.app:
+                raise RuntimeError("the app id changed during prepare")
+        with result.stage("probe"):
+            bound = socket_request(owner_socket(home), "/api/apps/bind", {"app": result.app})
+            bound_socket = Path(bound["socket"])
+            if not bound_socket.is_socket():
+                raise RuntimeError("the local node's bound app capability socket is missing")
+            (probe_home / "folddb.sock").symlink_to(bound_socket)
+            probe_env = {**hook_env, "LASTDB_SOCKET_PATH": str(bound_socket), "LASTDB_APP": result.app}
+            probe_profile = (
+                macos_sandbox_profile(
+                    home, apps_root, data, directory, writable_source=False, bound_socket=bound_socket
+                )
+                if use_sandbox else None
+            )
+            check_steps(plan["install"]["probe"], directory, probe_env, probe_profile)
 
 
 def check_run(cli, directory, root, result):

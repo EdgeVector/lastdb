@@ -123,10 +123,11 @@ def dev_check_proof(cli, parent):
     launcher = directory / "launcher"
     launcher.write_text("#!/bin/sh\nexit 0\n")
     launcher.chmod(0o755)
+    marker = parent / "checked-paths.json"
     prepare = {"argv": [sys.executable, "-c",
                         "from pathlib import Path; Path('prepared').touch(); raise SystemExit(3)"],
                "accept_exit": [3]}
-    probe = {"argv": [sys.executable, str(Path(__file__).resolve()), "check-app"]}
+    probe = {"argv": [sys.executable, str(Path(__file__).resolve()), "check-app", str(marker)]}
     declaration["install"] = {"prepare": [prepare], "probe": [probe],
                               "links": [{"source": "launcher", "command": "checkproof"}]}
 
@@ -140,8 +141,9 @@ def dev_check_proof(cli, parent):
     check(status == 0 and report["ok"] and report["app"] == "checkproof", f"check failed: {report}")
     check([row["stage"] for row in report["checks"]] == ["checkout", "node", "prepare", "install", "probe", "cleanup"],
           f"check skipped a stage: {report}")
-    data = Path((directory / "checked-data").read_text())
-    check(not data.exists(), "check left app data after success")
+    recorded = json.loads(marker.read_text())
+    check(not Path(recorded["data"]).exists(), "check left app data after success")
+    check(not Path(recorded["probe_home"]).exists(), "check left /tmp/lastdb-probe-* after success")
 
     declaration["install"]["links"][0]["source"] = "missing"
     status, report = run()
@@ -158,16 +160,40 @@ def dev_check_proof(cli, parent):
     print("dev check --json prepares and probes as the app, names failures, and cleans up")
 
 
-def check_app_identity():
+def check_app_identity(marker_path):
     app, path = os.environ["LASTDB_APP"], os.environ["LASTDB_SOCKET_PATH"]
-    check(app == "checkproof" and Path(path).name == "apps.sock", "check used the wrong socket or app")
+    resolved_sock = Path(path).resolve()
+    check(
+        app == "checkproof"
+        and resolved_sock.parent.name.startswith("lastdb-app-")
+        and resolved_sock.name.isdigit(),
+        f"check used the wrong socket or app: {app} {path}",
+    )
+    ver = socket_request(path, "/api/version")
+    check(isinstance(ver.get("api_version"), int) and ver["api_version"] >= 1, f"bound socket /api/version failed: {ver}")
+    probe_home = Path(os.environ["LASTDB_HOME"])
+    check(
+        os.environ.get("LASTDB_DATA_DIR") == str(probe_home)
+        and probe_home.parent == Path("/tmp")
+        and probe_home.name.startswith("lastdb-probe-")
+        and (probe_home / "folddb.sock").resolve() == resolved_sock,
+        f"probe home paths are incorrect: {probe_home}",
+    )
     check(Path("prepared").is_file(), "probe ran before prepare")
     data = Path(os.environ["LASTDB_APP_DATA"])
     check(data.is_dir() and Path(os.environ["TMPDIR"]) == data / "tmp", "probe data paths are incorrect")
+    (data / "checked-data").write_text(str(data))
+    if os.environ.get("LASTDB_IN_APP_SANDBOX") == "1":
+        denied = False
+        try:
+            Path("probe-write-denied").write_text("x")
+        except PermissionError:
+            denied = True
+        check(denied, "Seatbelt allowed probe to write to checkout source directory")
     item = {"schema": "checkproof/Note", "key": {"hash": "proof"}}
     status, body = post(path, "/v1/write", {"mutations": [{**item, "op": "create", "record": {"text": "hi"}}]}, app)
     check(not refused(status, body), f"probe could not use its installed grant: {status} {body}")
-    Path("checked-data").write_text(str(data))
+    Path(marker_path).write_text(json.dumps({"data": str(data), "probe_home": str(probe_home)}))
 
 
 def post_install_proof(dev, cli, status, parent):
@@ -306,6 +332,6 @@ if __name__ == "__main__":
     if sys.argv[1] == "app":
         print(json.dumps(as_app(sys.argv[2], sys.argv[3])))
     elif sys.argv[1] == "check-app":
-        check_app_identity()
+        check_app_identity(sys.argv[2])
     else:
         main(sys.argv[1])

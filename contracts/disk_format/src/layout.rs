@@ -122,20 +122,20 @@ pub const UPGRADE_SETUP_PENDING_FILE: &str = "setup-pending";
 pub const UPGRADE_LIST_CACHE_DIR: &str = "list-cache";
 /// Saved pre-adopt service job definition (`<home>/upgrade/job-definition.before-adopt`).
 pub const UPGRADE_BEFORE_ADOPT_FILE: &str = "job-definition.before-adopt";
-/// Open encrypted-mailbox owner invite tokens directory (`<home>/mailbox-invites`).
+/// Retired legacy preview mailbox invites directory (`<home>/mailbox-invites`); kept for disk-format manifest compatibility.
 pub const MAILBOX_INVITES_DIR: &str = "mailbox-invites";
-/// Saved encrypted-mailbox sealed invite requests directory (`<home>/mailbox-requests`).
+/// Retired legacy preview mailbox requests directory (`<home>/mailbox-requests`); kept for disk-format manifest compatibility.
 pub const MAILBOX_REQUESTS_DIR: &str = "mailbox-requests";
-/// Saved encrypted-mailbox sealed invite join responses directory (`<home>/mailbox-joins`).
+/// Retired legacy preview mailbox joins directory (`<home>/mailbox-joins`); kept for disk-format manifest compatibility.
 pub const MAILBOX_JOINS_DIR: &str = "mailbox-joins";
 /// Opt-out marker (`<home>/mailbox-disabled`). A regular file turns mailbox off.
 /// Missing means on. Not part of a snapshot.
 pub const MAILBOX_DISABLED_FILE: &str = "mailbox-disabled";
-/// Suffix for recorded grant sidecars inside [`MAILBOX_INVITES_DIR`] (`<address>.grant`).
+/// Retired legacy preview grant sidecar suffix (`<address>.grant`); kept for disk-format manifest compatibility.
 pub const MAILBOX_GRANT_SUFFIX: &str = ".grant";
-/// Suffix for recorded owner join sidecars inside [`MAILBOX_INVITES_DIR`] (`<address>.join`).
+/// Retired legacy preview join sidecar suffix (`<address>.join`); kept for disk-format manifest compatibility.
 pub const MAILBOX_JOIN_SUFFIX: &str = ".join";
-/// Suffix for cached presigned upload URL sidecars inside [`MAILBOX_INVITES_DIR`] and [`MAILBOX_REQUESTS_DIR`] (`<address>.upload`).
+/// Retired legacy preview upload-URL sidecar suffix (`<address>.upload`); kept for disk-format manifest compatibility.
 pub const MAILBOX_UPLOAD_SUFFIX: &str = ".upload";
 
 // --- Managed apps root & registry cache entries (`<apps_root>/...`, `<state>/...`) ---
