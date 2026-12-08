@@ -1,6 +1,8 @@
 //! Schema drop lifecycle, interrupted-drop recovery, and replay compatibility checks.
 
-use super::{require_explicit_record_keys, Schema, SchemaCore, SchemaError, SchemaState};
+use super::{
+    require_explicit_record_keys, Schema, SchemaCatalog, SchemaCore, SchemaError, SchemaState,
+};
 use crate::db_operations::schema_store::{
     is_compatible_schema_update, merge_replay_schemas, prune_fenced_schema,
     replay_field_winners_for, resolve_fenced_merge, SchemaDrop,
