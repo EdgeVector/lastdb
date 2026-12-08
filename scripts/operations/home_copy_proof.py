@@ -31,8 +31,8 @@ import upgrade_proof  # noqa: E402
 import v1_records as v1  # noqa: E402
 from stable_place import expand_manifest_schema  # noqa: E402
 
-# The previous build reads the cloud API URL under its older key name, the build under test
-# under `cloud_api`. Send both until the previous build is one that reads `cloud_api`.
+# The pinned source build (TAG below) reads the cloud API URL only under its older key name.
+# The build under test reads `cloud_api` and ignores the older key.
 SYNTHETIC_DEV_ENDPOINTS = {"cloud_api": "https://dev-proof.invalid", "exemem_api": "https://dev-proof.invalid"}
 
 TAG = "nightly-20261201-b2d0bf971"

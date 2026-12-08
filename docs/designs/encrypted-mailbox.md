@@ -70,8 +70,7 @@ successful PUT. No cloud service receives a decryption key.
 
 DEV endpoints load at runtime from the protected DEV profile. Apps select a known
 environment; they cannot provide arbitrary mailbox hosts through this API.
-The profile accepts the earlier `exemem_api` spelling of `cloud_api`. When both
-names are supplied their values must match; neither supplies an endpoint default.
+The profile supplies no endpoint default.
 
 ## Database authority stays in LastDB
 

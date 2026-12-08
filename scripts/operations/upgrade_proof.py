@@ -52,9 +52,7 @@ from personal_proof_steps import gamma_view  # noqa: E402
 from record_runs import require  # noqa: E402
 import upgrade_cross_format  # noqa: E402
 
-# The previous build reads the cloud API URL under its older key name, the build under test
-# under `cloud_api`. Send both until the previous build is one that reads `cloud_api`.
-SYNTHETIC_DEV_ENDPOINTS = {"cloud_api": "https://dev-proof.invalid", "exemem_api": "https://dev-proof.invalid"}
+SYNTHETIC_DEV_ENDPOINTS = {"cloud_api": "https://dev-proof.invalid"}
 
 REPOSITORY = "EdgeVector/lastdb"
 TARGET = "aarch64-apple-darwin"
