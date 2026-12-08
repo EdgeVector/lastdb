@@ -1,17 +1,55 @@
 //! Schema drop lifecycle, interrupted-drop recovery, and replay compatibility checks.
 
-use super::{require_explicit_record_keys, Schema, SchemaCore, SchemaError, SchemaState};
+use super::{
+    require_explicit_record_keys, Schema, SchemaCatalog, SchemaCore, SchemaError, SchemaState,
+};
 use crate::db_operations::schema_store::{
     is_compatible_schema_update, merge_replay_schemas, prune_fenced_schema,
     replay_field_winners_for, resolve_fenced_merge, SchemaDrop,
 };
-use crate::db_operations::AlternateIndexReport;
+use crate::db_operations::{AlternateIndexReport, DbOperations};
 use crate::storage::disk_pack::transaction;
 use crate::storage::format::metadata::{ReplayStamp, SchemaReplayDrop, SchemaReplayFieldWinners};
+use std::sync::{Arc, RwLock};
+use tracing::Instrument as _;
 
 impl SchemaCore {
+    /// Run a local schema drop inside a spawned runtime task holding the per-store
+    /// `drops` lock so a cancelled caller request never strands `SchemaState::Blocked`.
     pub async fn drop_schema(&self, schema_name: &str) -> Result<bool, SchemaError> {
-        self.drop_with_receipt(schema_name, None).await
+        let drop_guard = Arc::clone(&self.drops).lock_owned().await;
+        let db_ops = Arc::clone(&self.db_ops);
+        let catalog = Arc::clone(&self.catalog);
+        let owned_name = schema_name.to_owned();
+        let handle = tokio::spawn(
+            async move {
+                let _drop = drop_guard;
+                drop_with_receipt_on(&db_ops, &catalog, &owned_name, None).await
+            }
+            .in_current_span(),
+        );
+        handle
+            .await
+            .map_err(|err| SchemaError::InvalidData(format!("schema drop task aborted: {err}")))?
+    }
+
+    pub(super) fn spawn_unblock_if_idle(&self, schema_name: &str) {
+        if tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        let Ok(drop_guard) = Arc::clone(&self.drops).try_lock_owned() else {
+            return;
+        };
+        let db_ops = Arc::clone(&self.db_ops);
+        let catalog = Arc::clone(&self.catalog);
+        let owned_name = schema_name.to_owned();
+        tokio::spawn(
+            async move {
+                let _drop = drop_guard;
+                let _ = recover_interrupted_drop_on(&db_ops, &catalog, &owned_name, None).await;
+            }
+            .in_current_span(),
+        );
     }
 
     /// Apply a signed schema removal once, using bounded native cleanup transactions.
@@ -33,7 +71,10 @@ impl SchemaCore {
         };
         let runtime = self.db_ops.native_runtime();
         runtime
-            .replay_accepted(self.drop_with_receipt(schema_name, Some(&drop_op)))
+            .replay_accepted(async {
+                let _drop = self.drops.lock().await;
+                drop_with_receipt_on(&self.db_ops, &self.catalog, schema_name, Some(&drop_op)).await
+            })
             .await
     }
 
@@ -59,7 +100,7 @@ impl SchemaCore {
             return Ok(());
         }
         let _drop = self.drops.lock().await;
-        self.recover_interrupted_drop(schema_name, None).await
+        recover_interrupted_drop_on(&self.db_ops, &self.catalog, schema_name, None).await
     }
 
     pub async fn replay_receipt_exists(
@@ -201,7 +242,7 @@ impl SchemaCore {
             )));
         };
         if state == SchemaState::Blocked {
-            return Err(SchemaError::InvalidData(format!(
+            return Err(SchemaError::Blocked(format!(
                 "Schema '{schema_name}' is blocked by a drop"
             )));
         }
@@ -230,79 +271,97 @@ impl SchemaCore {
         names.sort();
         Ok(names)
     }
+}
 
-    async fn drop_with_receipt(
-        &self,
-        schema_name: &str,
-        replay: Option<&SchemaReplayDrop<'_>>,
-    ) -> Result<bool, SchemaError> {
-        let _drop = self.drops.lock().await;
-        self.recover_interrupted_drop(schema_name, replay).await?;
-        let SchemaDrop::Ready(schema) = self
-            .db_ops
-            .schemas()
-            .block_for_drop(schema_name, replay, |s| {
-                self.publish_catalog(schema_name.to_owned(), s.cloned(), SchemaState::Blocked)
-            })
-            .await?
-        else {
-            return Ok(false);
-        };
-        if let Some(schema) = schema {
-            let r = self.db_ops.records().release_schema_rows(&schema).await?;
+async fn drop_with_receipt_on(
+    db_ops: &Arc<DbOperations>,
+    catalog: &Arc<RwLock<Arc<SchemaCatalog>>>,
+    schema_name: &str,
+    replay: Option<&SchemaReplayDrop<'_>>,
+) -> Result<bool, SchemaError> {
+    recover_interrupted_drop_on(db_ops, catalog, schema_name, replay).await?;
+    let SchemaDrop::Ready(schema) = db_ops
+        .schemas()
+        .block_for_drop(schema_name, replay, |s| {
+            super::publish_catalog_on(
+                db_ops,
+                catalog,
+                schema_name.to_owned(),
+                s.cloned(),
+                SchemaState::Blocked,
+            )
+        })
+        .await?
+    else {
+        return Ok(false);
+    };
+    if let Some(schema) = schema {
+        let r = db_ops.records().release_schema_rows(&schema).await?;
+        tracing::info!(
+            target: "fold_node::database",
+            schema = schema_name,
+            records = r.records,
+            alternates = r.alternates,
+            "schema drop released the stored rows of the schema"
+        );
+    }
+    db_ops
+        .schemas()
+        .drop_reserved_schema(schema_name, replay, || {
+            super::publish_catalog_on(
+                db_ops,
+                catalog,
+                schema_name.to_owned(),
+                None,
+                SchemaState::Available,
+            )
+        })
+        .await
+}
+
+async fn recover_interrupted_drop_on(
+    db_ops: &Arc<DbOperations>,
+    catalog: &Arc<RwLock<Arc<SchemaCatalog>>>,
+    schema_name: &str,
+    current: Option<&SchemaReplayDrop<'_>>,
+) -> Result<(), SchemaError> {
+    let schemas = db_ops.schemas();
+    let blocked = schemas.get_schema_state(schema_name).await? == Some(SchemaState::Blocked);
+    let pending = schemas.pending_drop_intent(schema_name).await?;
+    if !blocked && pending.is_none() {
+        return Ok(());
+    }
+    if let (Some(op), Some((id, digest))) = (current, pending) {
+        if (&id, &digest) == (op.id, op.digest) {
+            return Ok(());
+        }
+    }
+    let complete = async {
+        if let Some(schema) = schemas.get_schema(schema_name).await? {
+            let r = db_ops.records().release_schema_rows(&schema).await?;
             tracing::info!(
                 target: "fold_node::database",
                 schema = schema_name,
                 records = r.records,
                 alternates = r.alternates,
-                "schema drop released the stored rows of the schema"
+                "recovered interrupted schema drop"
             );
         }
-        self.db_ops
-            .schemas()
-            .drop_reserved_schema(schema_name, replay, || {
-                self.publish_catalog(schema_name.to_owned(), None, SchemaState::Available)
+        schemas
+            .finish_interrupted_drop(schema_name, pending, || {
+                super::publish_catalog_on(
+                    db_ops,
+                    catalog,
+                    schema_name.to_owned(),
+                    None,
+                    SchemaState::Available,
+                )
             })
             .await
-    }
-
-    async fn recover_interrupted_drop(
-        &self,
-        schema_name: &str,
-        current: Option<&SchemaReplayDrop<'_>>,
-    ) -> Result<(), SchemaError> {
-        let schemas = self.db_ops.schemas();
-        let blocked = schemas.get_schema_state(schema_name).await? == Some(SchemaState::Blocked);
-        let pending = schemas.pending_drop_intent(schema_name).await?;
-        if !blocked && pending.is_none() {
-            return Ok(());
-        }
-        if let (Some(op), Some((id, digest))) = (current, pending) {
-            if (&id, &digest) == (op.id, op.digest) {
-                return Ok(());
-            }
-        }
-        let complete = async {
-            if let Some(schema) = schemas.get_schema(schema_name).await? {
-                let r = self.db_ops.records().release_schema_rows(&schema).await?;
-                tracing::info!(
-                    target: "fold_node::database",
-                    schema = schema_name,
-                    records = r.records,
-                    alternates = r.alternates,
-                    "recovered interrupted schema drop"
-                );
-            }
-            schemas
-                .finish_interrupted_drop(schema_name, pending, || {
-                    self.publish_catalog(schema_name.to_owned(), None, SchemaState::Available)
-                })
-                .await
-        };
-        if pending.is_some() {
-            self.db_ops.native_runtime().replay_accepted(complete).await
-        } else {
-            complete.await
-        }
+    };
+    if pending.is_some() {
+        db_ops.native_runtime().replay_accepted(complete).await
+    } else {
+        complete.await
     }
 }

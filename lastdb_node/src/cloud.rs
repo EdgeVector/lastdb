@@ -75,6 +75,19 @@ pub fn relay_base_url(home: &Path) -> Option<String> {
     }
 }
 
+/// Saved relay base URL when `home` holds cloud credentials matching `env`.
+#[must_use]
+pub(crate) fn saved_relay_url_for_environment(home: &Path, env: Environment) -> Option<String> {
+    load_saved_credentials(home)
+        .ok()
+        .flatten()
+        .filter(|saved| saved.environment() == Some(env))
+        .and_then(|saved| {
+            let url = saved.api_url.trim().trim_end_matches('/');
+            (!url.is_empty()).then(|| url.to_owned())
+        })
+}
+
 pub struct SavedCredentials {
     pub api_url: String,
     pub api_key: Zeroizing<String>,

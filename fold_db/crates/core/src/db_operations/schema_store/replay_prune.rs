@@ -130,9 +130,6 @@ pub(crate) fn prune_fenced_schema(
                 .is_some_and(|st| st <= fence)
         })
         .collect();
-    if pruned_names.len() == all_fields.len() && !all_fields.is_empty() {
-        return Ok(None);
-    }
     let mut pruned = stored.clone();
     let mut next = stored_fields.clone();
     for &field in &pruned_names {

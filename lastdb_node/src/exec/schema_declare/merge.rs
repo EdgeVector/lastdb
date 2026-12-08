@@ -112,7 +112,9 @@ fn find_installed(
         .is_schema_blocked(local_id)
         .map_err(|e| HostError::new(409, e.to_string()))?
     {
-        return Err(HostError::new(409, BLOCKED_SCHEMA));
+        return Err(HostError::from(fold_db::schema::SchemaError::Blocked(
+            BLOCKED_SCHEMA.to_owned(),
+        )));
     }
     let entries = mgr
         .get_schemas_with_states()
@@ -128,7 +130,9 @@ fn find_installed(
             continue;
         }
         if entry.state == SchemaState::Blocked {
-            return Err(HostError::new(409, BLOCKED_SCHEMA));
+            return Err(HostError::from(fold_db::schema::SchemaError::Blocked(
+                BLOCKED_SCHEMA.to_owned(),
+            )));
         }
         if let Some(prev) = &found {
             return Err(HostError::new(

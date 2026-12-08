@@ -54,7 +54,7 @@ pub(super) struct Applied {
     pub(super) streams: usize,
     /// True when a stream stopped at an entry that cites one not held yet.
     waited: bool,
-    /// True when any stream paused earlier in this pass (`Wait` or `MissingBlob`).
+    /// True when an owner stream paused earlier in this pass (`Wait` or `MissingBlob`).
     paused_earlier: bool,
 }
 
@@ -230,7 +230,9 @@ async fn apply_entry(
                 DataStep::Applied => {}
                 DataStep::Stopped => return Ok(true),
                 DataStep::Deferred => {
-                    applied.paused_earlier = true;
+                    if cursor.reader.writer == ctx.publisher_hex {
+                        applied.paused_earlier = true;
+                    }
                     return Ok(true);
                 }
                 DataStep::Wait => return Ok(false),

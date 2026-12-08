@@ -182,6 +182,10 @@ pub struct Mutation {
     pub log_note: Option<Vec<u8>>,
     /// Signed-log rows staged in the commit of this write.
     pub log_rows: Vec<LogRow>,
+    /// Internal replay-recovery flag: carry only older subslots (`FILE_SLOT`, `INLINE_SLOT`,
+    /// `CREATED_CTX`) onto an existing or recovered compatible fields winner without installing
+    /// `record_fields` or `WINNER_SLOT`.
+    pub replay_subslots_only: bool,
 }
 
 impl Mutation {
@@ -213,6 +217,7 @@ impl Mutation {
             definition_id: None,
             log_note: None,
             log_rows: Vec::new(),
+            replay_subslots_only: false,
         }
     }
 

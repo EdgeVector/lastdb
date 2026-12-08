@@ -197,7 +197,8 @@ async fn pull_joined_inner(
 /// them in. The pass starts with the default database, so a relay that stops answering is
 /// asked about that one first.
 pub(in crate::log_sync) async fn catch_up_at_start(host: &Arc<Host>) -> HashMap<String, String> {
-    let mut clients: HashMap<String, (RelayClient, bool)> = HashMap::new();
+    let mut clients: std::collections::BTreeMap<String, (RelayClient, bool)> =
+        std::collections::BTreeMap::new();
     let mut failures = HashMap::new();
     let mut databases = host.databases.all();
     databases.sort_by_key(|database| database.id != host.owned.default_id());
@@ -205,20 +206,24 @@ pub(in crate::log_sync) async fn catch_up_at_start(host: &Arc<Host>) -> HashMap<
         if mutation_log::DatabaseId::from_hex(&database.id).is_err() {
             continue;
         }
-        let Some(base) = crate::log_sync::database_relay_url(host, &database.id) else {
+        let Some(base) = crate::log_sync::database_relay_url_by_id(host, &database.id) else {
             continue;
         };
-        let (client, ask) = match clients.entry(base) {
-            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                match RelayClient::for_host(host, entry.key()) {
-                    Ok(client) => entry.insert((client, true)),
-                    Err(error) => {
-                        failures.insert(database.id.clone(), error);
-                        continue;
-                    }
+        if !clients.contains_key(&base) {
+            match RelayClient::for_host(host, &base) {
+                Ok(client) => {
+                    clients.insert(base.clone(), (client, true));
+                }
+                Err(error) => {
+                    tracing::warn!(target: "lastdbd::log_sync", id = %database.id, %error, "the catch-up at start has no relay client");
+                    failures.insert(database.id.clone(), error);
+                    catch_up::settle(host, &database.id);
+                    continue;
                 }
             }
+        }
+        let Some((client, ask)) = clients.get_mut(&base) else {
+            continue;
         };
         if let Err(error) = Box::pin(start(host, client, &database, ask)).await {
             tracing::warn!(target: "lastdbd::log_sync", id = %database.id, %error, "a database did not catch up at start");

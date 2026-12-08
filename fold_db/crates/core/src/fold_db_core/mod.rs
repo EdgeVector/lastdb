@@ -275,6 +275,7 @@ impl FoldDB {
         key: &KeyValue,
     ) -> Result<(String, Option<Arc<StoredRecord>>), FoldDbError> {
         let schema = self.schema_manager.require_schema_metadata(schema_name)?;
+        self.schema_manager.require_queryable_schema(&schema.name)?;
         let records = self.db_ops.records();
         let rk = records.record_key(&schema, key)?;
         let rec = records

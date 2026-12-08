@@ -12,8 +12,22 @@ use sha2::{Digest, Sha256};
 
 use super::super::apply::{failed, stamp_of};
 use super::super::Ctx;
-use super::recover::reconcile_with_recovery;
+use super::recover::{
+    collect_window_recovery, reconcile_with_recovery, LoweredWindowData, ReconcileOutcome,
+};
 use crate::log_sync::relay::RelayClient;
+
+#[derive(PartialEq)]
+struct DropReconcilePlan {
+    pruned_target: Option<Schema>,
+    lowered_window: Option<(Schema, ReplayStamp)>,
+}
+
+struct PreparedDropReconcile {
+    plan: DropReconcilePlan,
+    reconcile: ReconcileOutcome,
+    window: Option<(ReplayStamp, LoweredWindowData)>,
+}
 
 /// A schema drop is a paged removal in several transactions, so the head row
 /// cannot join it. The removal keeps a receipt that makes it run once, and the
@@ -26,7 +40,6 @@ pub(super) async fn drop_schema(
     header: &EntryHeader,
     name: &str,
 ) -> Result<(), String> {
-    let manager = ctx.store.mutation_manager();
     let stamp = stamp_of(header);
     let (id, digest) = schema_receipt(disk_format::crypto::REPLAY_SCHEMA_DROP_DOMAIN, header, next);
     let fail = |error: SchemaError| {
@@ -41,96 +54,186 @@ pub(super) async fn drop_schema(
         .drop_replay_schema(name, &id, &digest, &stamp, Some(&stamp))
         .await
         .map_err(fail)?;
-    let (_reconcile_guard, reconcile) = if dropped {
-        (None, None)
-    } else {
-        let target = planned_fenced_target(ctx, name, &stamp)
+    if dropped {
+        return commit_drop_tx(ctx, stream, next, name, &stamp, None)
+            .await
+            .map_err(fail);
+    }
+    for attempt in 0..2 {
+        ctx.store
+            .schema_manager()
+            .ensure_unblocked(name)
             .await
             .map_err(fail)?;
-        let guard = if target.is_some() {
+        let plan = plan_surviving_drop(ctx, name, &stamp).await.map_err(fail)?;
+        let _reconcile_guard = if plan.pruned_target.is_some() || plan.lowered_window.is_some() {
             Some(ctx.store.schema_manager().lock_schema_reconcile(name).await)
         } else {
             None
         };
-        let outcome = reconcile_with_recovery(
+        let reconcile = reconcile_with_recovery(
             ctx,
             client,
             (stream, header.writer_seq),
             name,
             &stamp,
-            target.as_ref(),
+            plan.pruned_target.as_ref(),
         )
         .await?;
-        (guard, Some(outcome))
-    };
+        let window = if let Some((ref target_schema, ref old_drop)) = plan.lowered_window {
+            let win = collect_window_recovery(
+                ctx,
+                client,
+                (stream, header.writer_seq),
+                target_schema,
+                &stamp,
+                old_drop,
+            )
+            .await?;
+            Some((old_drop.clone(), win))
+        } else {
+            None
+        };
+        let prepared = PreparedDropReconcile {
+            plan,
+            reconcile,
+            window,
+        };
+        match commit_drop_tx(ctx, stream, next, name, &stamp, Some(&prepared)).await {
+            Ok(()) => return Ok(()),
+            Err(SchemaError::Blocked(_)) if attempt == 0 => {}
+            Err(error) => return Err(fail(error)),
+        }
+    }
+    Err("a schema drop of another device conflicted repeatedly during replay".into())
+}
+
+async fn commit_drop_tx(
+    ctx: &Ctx<'_>,
+    stream: &str,
+    next: &ReplayStreamHead,
+    name: &str,
+    stamp: &ReplayStamp,
+    prepared: Option<&PreparedDropReconcile>,
+) -> Result<(), SchemaError> {
+    let manager = ctx.store.mutation_manager();
     manager
         .write_replay_at_head(stream, next, async {
             manager
-                .observe_replay_time(super::super::apply::observed_stamp_order(ctx, &stamp))
+                .observe_replay_time(super::super::apply::observed_stamp_order(ctx, stamp))
                 .await?;
+            if let Some(prep) = prepared {
+                let current = classify_surviving_drop_in_scope(ctx, name, stamp).await?;
+                if current != prep.plan {
+                    return Err(SchemaError::Blocked(
+                        "schema changed during drop replay; retrying reconciliation".into(),
+                    ));
+                }
+            }
             let prev_fence = manager.replay_schema_fence(name).await?;
             let stored_decls = manager.replay_schema_declarations(name).await?;
             let prev_epoch = manager.replay_schema_epoch(name).await?;
             let held_before = manager.replay_schema_winner(name).await?;
             let fields_before = manager.replay_schema_field_winners(name).await?;
-            manager.accept_replay_schema_fence(name, &stamp).await?;
-            if prev_fence.is_some_and(|prev| prev < stamp) {
-                manager.lower_replay_drop_schema(name, &stamp).await?;
+            manager.accept_replay_schema_fence(name, stamp).await?;
+            if prev_fence.is_some_and(|prev| &prev < stamp) {
+                manager.lower_replay_drop_schema(name, stamp).await?;
             }
-            manager.accept_replay_drop_schema(name, &stamp).await?;
-            manager.accept_replay_schema(name, &stamp).await?;
+            manager.accept_replay_drop_schema(name, stamp).await?;
+            manager.accept_replay_schema(name, stamp).await?;
             let next_decls = effective_declarations(
                 &stored_decls,
                 prev_epoch.as_ref(),
                 &fields_before,
                 held_before.as_ref(),
-                &stamp,
+                stamp,
             );
             manager
-                .stage_replay_schema_declarations(name, &next_decls, Some(&stamp))
+                .stage_replay_schema_declarations(name, &next_decls, Some(stamp))
                 .await?;
             reconcile_fenced_fields(ctx, name).await?;
-            if prev_epoch.is_some_and(|epoch| epoch <= stamp) {
+            if prev_epoch.is_some_and(|epoch| &epoch <= stamp) {
                 let next_epoch = next_decls.iter().next().cloned();
                 manager
                     .stage_replay_schema_epoch(name, next_epoch.as_ref())
                     .await?;
             }
-            if let Some(rec) = &reconcile {
+            if let Some(prep) = prepared {
                 manager
-                    .finish_deferred_replay_recovery(name, &stamp, &rec.deferred, &rec.recovered)
+                    .finish_deferred_replay_recovery(
+                        name,
+                        stamp,
+                        &prep.reconcile.deferred,
+                        &prep.reconcile.recovered,
+                    )
                     .await?;
+                if let Some((ref old_drop, ref win_rec)) = prep.window {
+                    manager
+                        .apply_lowered_window_recovery(
+                            name,
+                            (stamp, old_drop),
+                            &win_rec.records,
+                            &win_rec.snapshot_tombstones,
+                            (
+                                &win_rec.synthetic_tombstones,
+                                &win_rec.live_synthetic_subslots,
+                            ),
+                        )
+                        .await?;
+                }
             }
             Ok(())
         })
         .await
         .map(|_| ())
-        .map_err(fail)
 }
 
-async fn planned_fenced_target(
+async fn plan_surviving_drop(
     ctx: &Ctx<'_>,
     name: &str,
     stamp: &ReplayStamp,
-) -> Result<Option<Schema>, SchemaError> {
-    let schema_manager = ctx.store.schema_manager();
-    let _ = schema_manager.resolve_schema(name).await?;
-    let manager = ctx.store.mutation_manager();
-    manager
-        .in_replay_read_scope(async {
-            let Some(stored) = schema_manager.get_schema_metadata(name)? else {
-                return Ok(None);
-            };
-            let prev_fence = manager.replay_schema_fence(name).await?;
-            let fence = prev_fence.map_or_else(|| stamp.clone(), |prev| prev.max(stamp.clone()));
-            let held = manager.replay_schema_winner(name).await?;
-            let stored_fields = manager.replay_schema_field_winners(name).await?;
-            Ok(
-                SchemaCore::prune_fenced_update(&stored, held.as_ref(), &stored_fields, &fence)?
-                    .map(|(pruned, _)| pruned),
-            )
-        })
+) -> Result<DropReconcilePlan, SchemaError> {
+    let _ = ctx.store.schema_manager().resolve_schema(name).await?;
+    ctx.store
+        .mutation_manager()
+        .in_replay_read_scope(async { classify_surviving_drop_in_scope(ctx, name, stamp).await })
         .await
+}
+
+async fn classify_surviving_drop_in_scope(
+    ctx: &Ctx<'_>,
+    name: &str,
+    stamp: &ReplayStamp,
+) -> Result<DropReconcilePlan, SchemaError> {
+    let Some(stored) = ctx.store.schema_manager().get_schema_metadata(name)? else {
+        return Ok(DropReconcilePlan {
+            pruned_target: None,
+            lowered_window: None,
+        });
+    };
+    let manager = ctx.store.mutation_manager();
+    let prev_fence = manager.replay_schema_fence(name).await?;
+    let old_drop = manager.replay_schema_drop_winner(name).await?;
+    let fence = prev_fence
+        .as_ref()
+        .map_or_else(|| stamp.clone(), |prev| prev.clone().max(stamp.clone()));
+    let held = manager.replay_schema_winner(name).await?;
+    let stored_fields = manager.replay_schema_field_winners(name).await?;
+    let pruned_target =
+        SchemaCore::prune_fenced_update(&stored, held.as_ref(), &stored_fields, &fence)?
+            .map(|(pruned, _)| pruned);
+    let lowered_window = if prev_fence.as_ref().is_some_and(|prev| prev < stamp)
+        && old_drop.as_ref().is_some_and(|old| stamp < old)
+    {
+        let effective = pruned_target.clone().unwrap_or(stored);
+        old_drop.map(|old| (effective, old))
+    } else {
+        None
+    };
+    Ok(DropReconcilePlan {
+        pruned_target,
+        lowered_window,
+    })
 }
 
 pub(super) async fn reconcile_fenced_fields(ctx: &Ctx<'_>, name: &str) -> Result<(), SchemaError> {

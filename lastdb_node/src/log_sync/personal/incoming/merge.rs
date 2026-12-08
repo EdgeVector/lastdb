@@ -37,14 +37,18 @@ pub(super) async fn apply(
             if !apply_entry(ctx, client, &mut cursors[index], &entry, applied).await? {
                 cursors[index].reader.stop();
                 applied.waited = true;
-                applied.paused_earlier = true;
+                if cursors[index].reader.writer == ctx.publisher_hex {
+                    applied.paused_earlier = true;
+                }
             }
             continue;
         }
         if !apply_entry(ctx, client, &mut cursors[index], &entry, applied).await? {
             cursors[index].reader.stop();
             applied.waited = true;
-            applied.paused_earlier = true;
+            if cursors[index].reader.writer == ctx.publisher_hex {
+                applied.paused_earlier = true;
+            }
         }
     }
     Ok(())

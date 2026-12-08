@@ -158,10 +158,16 @@ fn is_invalid_recovered_error(error: &SchemaError) -> bool {
     match error {
         SchemaError::RecordTooLarge { .. } | SchemaError::InvalidField(_) => true,
         SchemaError::InvalidData(msg) => {
-            msg.starts_with("the record write is refused:")
-                || msg.starts_with("a mutation requires a stable id")
-                || msg.starts_with("a deletion carries keys")
-                || msg.starts_with("a file clear cannot carry")
+            let trimmed = msg.strip_prefix("Invalid operation: ").unwrap_or(msg);
+            trimmed.starts_with("the record write is refused:")
+                || trimmed.starts_with("a mutation requires a stable id")
+                || trimmed.starts_with("a deletion carries keys")
+                || trimmed.starts_with("a file clear cannot carry")
+                || trimmed.starts_with("an inline file marker has an invalid digest, label or size")
+                || trimmed.starts_with("a record file marker requires a lowercase SHA-256")
+                || trimmed.starts_with("the inline file has an invalid marker, size or encoding")
+                || trimmed.starts_with("the encoded inline file exceeds its stored bound")
+                || trimmed.starts_with("encode inline file:")
         }
         _ => false,
     }

@@ -10,11 +10,30 @@ use super::recover::{consider_entry, Candidate, RecoveryScope};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream, BEHIND_THE_TRIM};
 use crate::log_sync::stream_reader::StreamReader;
 
-type SnapshotAnchors = BTreeMap<String, (u64, EntryHash, u64)>;
+pub(super) type SnapshotAnchors = BTreeMap<String, (u64, EntryHash, u64)>;
 
 pub(super) struct SnapshotCache<'a> {
     pub(super) all_streams: &'a [RelayStream],
     pub(super) anchors: Option<SnapshotAnchors>,
+}
+
+impl SnapshotCache<'_> {
+    pub(super) async fn ensure_loaded(
+        &mut self,
+        ctx: &Ctx<'_>,
+        client: &RelayClient,
+    ) -> Result<(), String> {
+        if self.anchors.is_none() {
+            self.anchors = Some(load_snapshot_anchors(ctx, client, self.all_streams).await?);
+        }
+        Ok(())
+    }
+
+    pub(super) fn snap_seq(&self, stream: &RelayStream) -> u64 {
+        self.anchors.as_ref().map_or(0, |map| {
+            map.get(&stream.row()).map_or(0, |(seq, _, _)| *seq)
+        })
+    }
 }
 
 struct StreamAnchor {
@@ -24,11 +43,14 @@ struct StreamAnchor {
     head_seq: u64,
     head_hash: EntryHash,
     head_order: u64,
+    snap_seq: u64,
 }
 
 /// Stream already-applied entries for `stream` through `head`, verifying entry
 /// signatures, `prev_hash` chain continuity, monotonic lamport, and anchoring to
 /// `head.hash` / `head.order` (or the verified snapshot anchor when trimmed).
+/// Returns `(candidates, used_snapshot)` where `used_snapshot` is true whenever any
+/// scanned range was trimmed or covered by a snapshot anchor.
 pub(super) async fn scan_stream_range(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -36,7 +58,7 @@ pub(super) async fn scan_stream_range(
     stream: &RelayStream,
     head: &ReplayStreamHead,
     snapshots: &mut SnapshotCache<'_>,
-) -> Result<BTreeMap<ReplayStamp, Candidate>, String> {
+) -> Result<(BTreeMap<ReplayStamp, Candidate>, bool), String> {
     if stream.head_seq < head.seq {
         return Err(format!(
             "the relay holds fewer entries than accepted for stream {}",
@@ -45,6 +67,7 @@ pub(super) async fn scan_stream_range(
     }
     let head_hash = EntryHash::from_hex(&head.hash)
         .map_err(|_| "a stream head row has a bad hash".to_owned())?;
+    let snap_seq = snapshots.snap_seq(stream);
     let from_start = StreamAnchor {
         first: 1,
         prev_hash: EntryHash::ZERO,
@@ -52,11 +75,14 @@ pub(super) async fn scan_stream_range(
         head_seq: head.seq,
         head_hash,
         head_order: head.order,
+        snap_seq,
     };
     match scan_authenticated_stream(ctx, client, scope, stream, from_start).await {
-        Ok(found) => Ok(found),
+        Ok(found) => Ok((found, snap_seq > 0)),
         Err(error) if error.contains(BEHIND_THE_TRIM) => {
-            scan_after_snapshot(ctx, client, scope, stream, head, head_hash, snapshots).await
+            let found =
+                scan_after_snapshot(ctx, client, scope, stream, head, head_hash, snapshots).await?;
+            Ok((found, true))
         }
         Err(error) => Err(error),
     }
@@ -71,9 +97,7 @@ async fn scan_after_snapshot(
     head_hash: EntryHash,
     snapshots: &mut SnapshotCache<'_>,
 ) -> Result<BTreeMap<ReplayStamp, Candidate>, String> {
-    if snapshots.anchors.is_none() {
-        snapshots.anchors = Some(load_snapshot_anchors(ctx, client, snapshots.all_streams).await?);
-    }
+    snapshots.ensure_loaded(ctx, client).await?;
     let Some((snap_seq, snap_hash, snap_order)) = snapshots
         .anchors
         .as_ref()
@@ -104,6 +128,7 @@ async fn scan_after_snapshot(
         head_seq: head.seq,
         head_hash,
         head_order: head.order,
+        snap_seq,
     };
     scan_authenticated_stream(ctx, client, scope, stream, after_snap).await
 }
@@ -168,11 +193,12 @@ async fn scan_authenticated_stream(
                 stream.device_id
             )
         })?;
+        let snapshot_covered = expected_seq <= anchor.snap_seq;
         expected_prev = hash;
         last_hash = Some(hash);
         last_lamport = Some(header.lamport);
         expected_seq += 1;
-        consider_entry(ctx, scope, entry, None, &mut found);
+        consider_entry(ctx, scope, entry, None, snapshot_covered, &mut found);
     }
     if expected_seq != anchor.head_seq + 1
         || last_hash != Some(anchor.head_hash)

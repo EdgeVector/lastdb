@@ -24,7 +24,7 @@ fn prepare_stop_state(host: &Host, detail: &str) -> UdsResponse {
         let status = database.store.db_ops().native_runtime().accepted_status();
         status.acked >= status.head
     });
-    let cloud = if crate::cloud::relay_base_url(&host.home).is_none() {
+    let cloud = if !crate::log_sync::has_any_relay(host) {
         "off"
     } else if acked >= head && all_drained {
         "current"
@@ -183,7 +183,7 @@ async fn upload_spool(host: &Host, left: std::time::Duration) -> (String, bool) 
         };
         // With no relay or a permanent refusal the send fails the same way every time.
         let final_try = tried == UPLOAD_TRIES
-            || crate::cloud::relay_base_url(&host.home).is_none()
+            || !crate::log_sync::has_any_relay(host)
             || is_permanent_upload_error(&error);
         if final_try || end.saturating_duration_since(Instant::now()) <= wait {
             return (error, false);

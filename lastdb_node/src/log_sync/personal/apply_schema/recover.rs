@@ -13,7 +13,7 @@ use super::super::apply::{failed, stamp_of};
 use super::super::body::{self, Change, RecordChange, RecordFile};
 use super::super::{member_streams, Ctx};
 use super::recover_select::{combine_with_snapshot, materialize_digest};
-use super::recover_snapshot::{collect_from_snapshot, SnapshotQuery};
+use super::recover_snapshot::{collect_from_snapshot, has_snapshot_stream, SnapshotQuery};
 use super::recover_stream::{scan_stream_range, SnapshotCache};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 
@@ -47,6 +47,7 @@ pub(super) struct Candidate {
     pub(super) file_sha256: Option<String>,
     pub(super) record: RecordChange,
     pub(super) spooled_file: Option<PathBuf>,
+    pub(super) snapshot_covered: bool,
 }
 
 /// Reconcile stored records of `schema_name` against `floor` and optional pruned
@@ -107,7 +108,7 @@ pub(super) async fn reconcile_with_recovery(
 }
 
 /// Collect and materialize compatible records and snapshot tombstones of `target` in
-/// `(new_drop, old_drop]` when an out-of-order compatible schema declaration lowers `drop-winner`.
+/// `(new_drop, old_drop]` when an out-of-order schema operation lowers `drop-winner`.
 pub(super) async fn collect_window_recovery(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -146,23 +147,35 @@ async fn collect_materialized(
     known_keys: &BTreeMap<String, KeyValue>,
 ) -> Result<(RecoveredRecords, BTreeMap<String, ReplayStamp>), String> {
     let listed = member_streams::list(ctx, client).await?;
+    let has_snapshot = has_snapshot_stream(ctx, &listed.streams);
     let mut candidates = BTreeMap::new();
-    collect_from_relay(ctx, client, scope, &listed.streams, &mut candidates).await?;
+    let used_snapshot = collect_from_relay(
+        ctx,
+        client,
+        scope,
+        &listed.streams,
+        has_snapshot,
+        &mut candidates,
+    )
+    .await?;
     collect_from_spool(ctx, scope, &mut candidates).await?;
-    let mut all_known_keys = known_keys.clone();
-    for cand in candidates.values() {
-        all_known_keys
-            .entry(cand.digest.clone())
-            .or_insert_with(|| cand.record.mutation.key_value.clone());
-    }
-    let snap_query = SnapshotQuery {
-        bounds: (scope.floor, scope.ceiling),
-        target: scope.target,
-        filter_digests: scope.digests,
-        known_keys: &all_known_keys,
+    let (mut snap_entries, snap_tombstones) = if has_snapshot || used_snapshot {
+        let mut all_known_keys = known_keys.clone();
+        for cand in candidates.values() {
+            all_known_keys
+                .entry(cand.digest.clone())
+                .or_insert_with(|| cand.record.mutation.key_value.clone());
+        }
+        let snap_query = SnapshotQuery {
+            bounds: (scope.floor, scope.ceiling),
+            target: scope.target,
+            filter_digests: scope.digests,
+            known_keys: &all_known_keys,
+        };
+        collect_from_snapshot(ctx, client, &listed.streams, &snap_query).await?
+    } else {
+        (BTreeMap::new(), BTreeMap::new())
     };
-    let (mut snap_entries, snap_tombstones) =
-        collect_from_snapshot(ctx, client, &listed.streams, &snap_query).await?;
     let mut grouped: BTreeMap<String, Vec<(ReplayStamp, Candidate)>> = BTreeMap::new();
     for (stamp, cand) in candidates {
         grouped
@@ -172,6 +185,7 @@ async fn collect_materialized(
     }
     let mut all_digests: BTreeSet<String> = snap_entries.keys().cloned().collect();
     all_digests.extend(grouped.keys().cloned());
+    let has_ceiling = scope.ceiling.is_some();
     let mut out = BTreeMap::new();
     for digest in all_digests {
         let stream_entries = if let Some(list) = grouped.remove(&digest) {
@@ -180,7 +194,7 @@ async fn collect_materialized(
             Vec::new()
         };
         let from_snap = snap_entries.remove(&digest).unwrap_or_default();
-        let combined = combine_with_snapshot(from_snap, stream_entries);
+        let combined = combine_with_snapshot(from_snap, stream_entries, has_ceiling);
         if !combined.is_empty() {
             out.insert(digest, combined);
         }
@@ -193,8 +207,9 @@ async fn collect_from_relay(
     client: &RelayClient,
     scope: &RecoveryScope<'_>,
     listed_streams: &[RelayStream],
+    has_snapshot: bool,
     candidates: &mut BTreeMap<ReplayStamp, Candidate>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let streams: Vec<&RelayStream> = listed_streams
         .iter()
         .filter(|s| {
@@ -213,17 +228,22 @@ async fn collect_from_relay(
         all_streams: listed_streams,
         anchors: None,
     };
+    if has_snapshot {
+        snapshots.ensure_loaded(ctx, client).await?;
+    }
+    let mut used_snapshot = false;
     for (stream, head) in streams.iter().zip(heads) {
         let Some(head) = head.filter(|held| held.seq > 0) else {
             continue;
         };
-        let stream_candidates =
+        let (stream_candidates, stream_used_snap) =
             scan_stream_range(ctx, client, scope, stream, &head, &mut snapshots).await?;
+        used_snapshot |= stream_used_snap;
         for (stamp, cand) in stream_candidates {
             merge_candidate(candidates, stamp, cand);
         }
     }
-    Ok(())
+    Ok(used_snapshot)
 }
 
 async fn collect_from_spool(
@@ -256,7 +276,14 @@ async fn collect_from_spool(
             after = item.sequence;
             let entry: SignedEntry = serde_json::from_slice(&item.signed)
                 .map_err(|_| "a spool entry is not a signed entry of this device".to_owned())?;
-            consider_entry(ctx, scope, entry, item.file.map(|f| f.path), candidates);
+            consider_entry(
+                ctx,
+                scope,
+                entry,
+                item.file.map(|f| f.path),
+                false,
+                candidates,
+            );
         }
     }
     Ok(())
@@ -267,6 +294,7 @@ pub(super) fn consider_entry(
     scope: &RecoveryScope<'_>,
     entry: SignedEntry,
     spooled_file: Option<PathBuf>,
+    snapshot_covered: bool,
     candidates: &mut BTreeMap<ReplayStamp, Candidate>,
 ) {
     let SignedEntry::Data { header, body } = entry else {
@@ -325,6 +353,7 @@ pub(super) fn consider_entry(
             file_sha256,
             record: *record,
             spooled_file,
+            snapshot_covered,
         },
     );
 }
@@ -338,6 +367,7 @@ fn merge_candidate(
         if existing.spooled_file.is_none() && cand.spooled_file.is_some() {
             existing.spooled_file = cand.spooled_file;
         }
+        existing.snapshot_covered |= cand.snapshot_covered;
         return;
     }
     candidates.insert(stamp, cand);

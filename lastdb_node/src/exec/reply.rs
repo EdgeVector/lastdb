@@ -229,7 +229,18 @@ impl From<SchemaError> for HostError {
             SchemaError::NotFound(m) => Self::new(404, m.clone()),
             SchemaError::StorageRead { .. } => Self::internal(err.to_string()),
             SchemaError::Blocked(m) if m == FILLING => Self::key_filling(),
-            SchemaError::Blocked(m) | SchemaError::InvalidCursor(m) => Self::new(400, m.clone()),
+            SchemaError::Blocked(m) => Self::structured(
+                503,
+                m.clone(),
+                json!({
+                    "error": "schema_blocked",
+                    "retryable": true,
+                    "retry_after_secs": 1,
+                    "message": m,
+                }),
+            )
+            .with_retry_after(1),
+            SchemaError::InvalidCursor(m) => Self::new(400, m.clone()),
             s @ SchemaError::CasConflict { .. } => Self::new(409, or_empty(s.cas_conflict_body())),
             s @ SchemaError::RecordTooLarge { .. } => {
                 Self::new(413, or_empty(s.field_value_too_large_body()))

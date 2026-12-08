@@ -228,7 +228,8 @@ fn is_missing_blob_404(error: &str) -> bool {
         .is_some_and(|body| body.code == ErrorCode::NotFound)
 }
 
-/// Remove any temporary or leftover incoming blob files from an interrupted turn.
+/// Remove any temporary or leftover incoming blob files and `recover-snap-*` directories
+/// from an interrupted turn.
 pub(super) fn clear_orphaned_incoming(ctx: &Ctx<'_>) {
     let dir = ctx
         .host
@@ -240,8 +241,18 @@ pub(super) fn clear_orphaned_incoming(ctx: &Ctx<'_>) {
         return;
     };
     for entry in entries.flatten() {
-        if entry.file_type().is_ok_and(|kind| kind.is_file()) {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_file() {
             let _ = disk::remove_private(&entry.path());
+        } else if kind.is_dir()
+            && entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with("recover-snap-"))
+        {
+            let _ = super::super::snapshot_manifest::remove_tree(&entry.path());
         }
     }
 }

@@ -57,29 +57,6 @@ use fold_db::fold_db_core::FoldDB;
 use fold_db::schema::types::Schema;
 
 pub use crate::cloud::{explicit_relay_url, relay_base_url};
-
-/// Trusted route of one database. An explicit process override takes precedence.
-pub(super) fn database_relay_url(host: &crate::host::Host, database_id: &str) -> Option<String> {
-    if let Some(base) = explicit_relay_url() {
-        return Some(base);
-    }
-    if let Some(row) = host.owned.row_of(database_id) {
-        if let Some(base) = row.relay {
-            return (!base.trim().is_empty()).then_some(base);
-        }
-        // Older normal read-link registrations may have no cached route. Derive it
-        // without rewriting their registry or enabling a personal cloud connection.
-        if let crate::host::owned::ReadKey::Given { link, owner, .. } = row.read_key {
-            let opened = crate::share_link::open(&link).ok()?;
-            if opened.database_id() != database_id || opened.publisher_hex() != owner {
-                return None;
-            }
-            let base = opened.relay_url();
-            return (!base.trim().is_empty()).then_some(base);
-        }
-    }
-    relay_base_url(&host.home)
-}
 pub(crate) use personal::{
     held, holds_birth, known_snapshot, last_reclaim, reclaim_status, request_reclaim,
     request_snapshot, snapshot_status, write_path, WritePath, SNAPSHOT_NOT_ADMITTED,
@@ -90,21 +67,105 @@ pub(crate) use proposal::{
 };
 pub use relay::hung_relay_must_timeout;
 
-/// Send the spool of every open database to the relay, and do nothing else of a sync turn.
-/// `Err` when cloud sync is not connected, or when a send did not finish: the error of the
-/// default database as it is, and the error of any other database after its id.
+/// Resolve the relay base URL for one registered database entry.
+///
+/// Owned databases (`ReadKey::Derived`) use [`relay_base_url`], staying `None` on
+/// an accountless home without `LASTDB_RELAY_URL` so personal stores keep local
+/// capture off. Joined shared databases (`ReadKey::Given`) resolve `LASTDB_RELAY_URL`,
+/// a per-entry `relay` override, or the endpoint for the share link's environment.
+#[must_use]
+pub(crate) fn database_relay_url(home: &Path, entry: &crate::host::owned::Entry) -> Option<String> {
+    match &entry.read_key {
+        crate::host::owned::ReadKey::Derived => relay_base_url(home),
+        crate::host::owned::ReadKey::Given { link, owner, .. } => {
+            if let Some(url) = explicit_relay_url() {
+                return Some(url);
+            }
+            if let Some(url) = entry
+                .relay
+                .as_deref()
+                .map(|raw| raw.trim().trim_end_matches('/'))
+                .filter(|raw| !raw.is_empty())
+            {
+                return Some(url.to_owned());
+            }
+            let opened = crate::share_link::open(link).ok()?;
+            if opened.database_id() != entry.id || opened.publisher_hex() != owner {
+                return None;
+            }
+            let env = opened.environment();
+            let configured = crate::profile::endpoints::cloud_api_url_for(env)
+                .trim()
+                .trim_end_matches('/');
+            if !configured.is_empty() {
+                return Some(configured.to_owned());
+            }
+            crate::cloud::saved_relay_url_for_environment(home, env)
+        }
+    }
+}
+
+#[must_use]
+pub(crate) fn database_relay_url_by_id(
+    host: &crate::host::Host,
+    database_id: &str,
+) -> Option<String> {
+    let entry = host.owned.row_of(database_id)?;
+    database_relay_url(&host.home, &entry)
+}
+
+/// True when the home or at least one registered database has a resolved relay URL.
+pub(crate) fn has_any_relay(host: &crate::host::Host) -> bool {
+    relay_base_url(&host.home).is_some()
+        || host
+            .owned
+            .rows()
+            .iter()
+            .any(|entry| database_relay_url(&host.home, entry).is_some())
+}
+
+/// Send the spool of every open database with a resolved relay to that relay, and do nothing
+/// else of a sync turn. `Err` when no database is connected to cloud sync, or when a send did
+/// not finish: the error of the default database as it is, and the error of any other database
+/// after its id.
 pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
-    let base = relay_base_url(&host.home).ok_or("cloud sync is not connected")?;
-    let client = relay::RelayClient::for_host(host, &base)?;
+    let mut clients: std::collections::BTreeMap<String, relay::RelayClient> =
+        std::collections::BTreeMap::new();
+    let mut any_connected = relay_base_url(&host.home).is_some();
     let mut errors = Vec::new();
     for database in host.databases.all() {
-        if let Err(error) = personal::send_spool(host, &client, &database).await {
+        let Some(base) = database_relay_url_by_id(host, &database.id) else {
+            continue;
+        };
+        any_connected = true;
+        if !clients.contains_key(&base) {
+            match relay::RelayClient::for_host(host, &base) {
+                Ok(client) => {
+                    clients.insert(base.clone(), client);
+                }
+                Err(error) => {
+                    if database.id == host.owned.default_id() {
+                        errors.insert(0, error);
+                    } else {
+                        errors.push(format!("database {}: {error}", database.id));
+                    }
+                    continue;
+                }
+            }
+        }
+        let Some(client) = clients.get(&base) else {
+            continue;
+        };
+        if let Err(error) = personal::send_spool(host, client, &database).await {
             if database.id == host.owned.default_id() {
                 errors.insert(0, error);
             } else {
                 errors.push(format!("database {}: {error}", database.id));
             }
         }
+    }
+    if !any_connected {
+        return Err("cloud sync is not connected".into());
     }
     if errors.is_empty() {
         Ok(())

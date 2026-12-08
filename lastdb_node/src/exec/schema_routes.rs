@@ -224,7 +224,7 @@ pub(in crate::exec) async fn drop_schema(
 }
 
 fn blocked_drop_target(host: &Host, requested: &str, error: &HostError) -> Option<String> {
-    (error.status == 400).then_some(())?;
+    matches!(error.status, 400 | 503).then_some(())?;
     let schemas = host
         .records()
         .ok()?
@@ -327,10 +327,9 @@ fn resolve_matches<'a>(
             .is_none_or(|(_, b)| !names.contains(b))
     });
     match cands.len() {
-        0 if blocked => Err(HostError::new(
-            400,
+        0 if blocked => Err(HostError::from(fold_db::schema::SchemaError::Blocked(
             format!("Schema '{req}' is blocked and cannot be queried or mutated"),
-        )),
+        ))),
         0 => Ok(None),
         1 => Ok(Some(cands[0].name.clone())),
         _ => {

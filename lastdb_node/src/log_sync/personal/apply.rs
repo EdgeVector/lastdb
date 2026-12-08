@@ -13,78 +13,22 @@
 //! by [`remote`], and the head row of its stream is written in the same
 //! transaction as the record.
 
+mod prepare;
+
 use std::path::Path;
 
 use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStamp, ReplayStreamHead};
-use fold_db::schema::types::{FileWrite, Mutation, SchemaError};
-use mutation_log::{EntryHash, EntryHeader, SealOpener};
+use fold_db::schema::types::{Mutation, SchemaError};
+use mutation_log::EntryHeader;
 
-use super::body::{Change, RecordChange, RecordFile};
-use super::{apply_schema, files, Ctx};
+use super::body::Change;
+use super::{apply_schema, Ctx};
 
-/// The stamp an entry gives its record: the order value, then the node key, the
-/// device id and the sequence number. This is the order of the store's stamp row.
-pub(super) fn stamp_of(header: &EntryHeader) -> ReplayStamp {
-    ReplayStamp {
-        ordering_ms: header.lamport,
-        writer_key: header.node_key.to_hex(),
-        writer_device: header.device_id.to_hex(),
-        writer_seq: header.writer_seq,
-    }
-}
-
-pub(super) fn failed(what: &str, error: &SchemaError) -> String {
-    format!("{what}: {error}")
-}
-
-/// Maximum amount by which a remote non-owner member's entry may pull an owner's
-/// local author clock ahead of wall clock time (5 minutes).
-pub(super) const MAX_MEMBER_CLOCK_SKEW_MS: u64 = relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS;
-
-/// Maximum amount by which any remote entry (including an owner entry) may pull a
-/// non-owner member's local author clock ahead of wall clock time (3.5 minutes — 30 seconds
-/// below the 4-minute client pre-spool guard and 90 seconds below the relay's 5-minute ceiling).
-pub(super) const MAX_LOCAL_MEMBER_REPLAY_SKEW_MS: u64 =
-    crate::database_author::MAX_MEMBER_CLIENT_FUTURE_SKEW_MS - 30_000;
-
-/// Current wall-clock ceiling for remote timestamps replayed on a non-owner member node.
-pub(super) fn local_member_replay_ceiling() -> u64 {
-    crate::log_sync::chain_grant::now_ms().saturating_add(MAX_LOCAL_MEMBER_REPLAY_SKEW_MS)
-}
-
-/// Clamp a remote member's ordering timestamp against local wall clock time (5 minutes).
-pub(super) fn clamp_member_order(order_ms: u64) -> u64 {
-    let ceiling = crate::log_sync::chain_grant::now_ms().saturating_add(MAX_MEMBER_CLOCK_SKEW_MS);
-    order_ms.min(ceiling)
-}
-
-/// Ordering timestamp passed to `observe_replay_time`:
-/// - On a non-owner member node, every remote entry (including owner entries) is clamped below
-///   the member pre-spool skew ceiling so an owner with a fast clock cannot wedge the member's
-///   spool against the relay's 5-minute `entries.lamport` guard.
-/// - On an owner node, owner entries are trusted as-is while non-owner member entries are clamped
-///   to wall clock + 5 minutes.
-pub(super) fn observed_order(ctx: &Ctx<'_>, signer: mutation_log::NodeKey, order_ms: u64) -> u64 {
-    if !ctx.may(mutation_log::Operation::DepositSegment) {
-        order_ms.min(local_member_replay_ceiling())
-    } else if signer == ctx.owner_key() {
-        order_ms
-    } else {
-        clamp_member_order(order_ms)
-    }
-}
-
-/// Ordering timestamp for a `ReplayStamp`, applying the same local-member and remote-member
-/// clock-skew bounds as [`observed_order`].
-pub(super) fn observed_stamp_order(ctx: &Ctx<'_>, stamp: &ReplayStamp) -> u64 {
-    if !ctx.may(mutation_log::Operation::DepositSegment) {
-        stamp.ordering_ms.min(local_member_replay_ceiling())
-    } else if stamp.writer_key == ctx.publisher_hex {
-        stamp.ordering_ms
-    } else {
-        clamp_member_order(stamp.ordering_ms)
-    }
-}
+pub(super) use prepare::{
+    clamp_member_order, failed, head_of, local_member_replay_ceiling, observed_stamp_order,
+    prepare, stamp_of,
+};
+use prepare::{invalid_record_error, observed_order};
 
 /// Advance a stream head and the replay clock for an entry that changes no record: one that is
 /// already superseded, or a shared database entry of another kind. `rows` commit with the head.
@@ -274,67 +218,6 @@ async fn remote_inner(ctx: &Ctx<'_>, entry: RemoteEntry<'_>) -> Result<ApplyOutc
     }
 }
 
-/// Classify a store error from applying a remote record entry: return an invalid-entry
-/// reason when the entry itself is malformed so only the offending stream freezes, and
-/// `None` for local storage, I/O, or transient errors.
-fn invalid_record_error(error: &SchemaError, by_member: bool) -> Option<&'static str> {
-    match error {
-        SchemaError::RecordTooLarge { .. } => {
-            Some("a record write exceeds the store record size limit")
-        }
-        SchemaError::InvalidField(_) if by_member => {
-            Some("a member's record carries an invalid field")
-        }
-        SchemaError::InvalidData(msg)
-            if by_member
-                && (msg.starts_with("the record write is refused:")
-                    || msg.starts_with("a mutation requires a stable id")) =>
-        {
-            Some("a member's record write is invalid")
-        }
-        _ => None,
-    }
-}
-
-/// Put the file bytes of a record write into the mutation. Returns an invalid-entry
-/// reason when the sealed blob does not open or does not match the signed marker;
-/// returns `Err` only for local disk or store failures.
-pub(super) fn prepare(
-    ctx: &Ctx<'_>,
-    change: &mut RecordChange,
-    header: &EntryHeader,
-    blob: Option<&Path>,
-) -> Result<Option<&'static str>, String> {
-    match &change.file {
-        RecordFile::Keep => {}
-        RecordFile::Clear => change.mutation.file_write = Some(FileWrite::Clear),
-        RecordFile::Put(marker) => {
-            let path = blob.ok_or_else(|| "a fetched record file is missing on disk".to_owned())?;
-            let sealed = std::fs::read(path)
-                .map_err(|error| format!("cannot read a fetched record file: {error}"))?;
-            let Some(plain) = ctx.sealer.open(header, &sealed) else {
-                return Ok(Some("a record file blob does not open"));
-            };
-            if !files::is_file_of(&plain, marker) {
-                return Ok(Some("the file of a record does not match its entry"));
-            }
-            let write = ctx
-                .store
-                .db_ops()
-                .records()
-                .seal_record_file(&plain, marker.name.clone(), marker.media_type.clone())
-                .map_err(|error| format!("a record file could not be sealed: {error}"))?;
-            if !matches!(&write, FileWrite::Put(sealed) if sealed.marker() == marker) {
-                return Ok(Some("the file marker of a record is not canonical"));
-            }
-            change.mutation.file = Some(marker.clone());
-            change.mutation.file_write = Some(write);
-        }
-    }
-    change.mutation.inline_write = change.inline.take();
-    Ok(None)
-}
-
 /// The last-writer rule for one record entry of another device.
 async fn apply_record(
     ctx: &Ctx<'_>,
@@ -386,15 +269,5 @@ async fn schema_holds(
             "Schema '{}' not found",
             mutation.schema_name
         )))
-    }
-}
-
-/// The hash of an entry as the head row names it.
-pub(super) fn head_of(header: &EntryHeader, hash: &EntryHash) -> ReplayStreamHead {
-    ReplayStreamHead {
-        seq: header.writer_seq,
-        hash: hash.to_hex(),
-        order: header.lamport,
-        frozen: false,
     }
 }

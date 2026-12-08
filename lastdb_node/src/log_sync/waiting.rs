@@ -208,6 +208,7 @@ async fn finish_non_snapshot_join(
 }
 
 fn client_of(host: &Host, database_id: &str) -> Result<RelayClient, String> {
-    let base = super::database_relay_url(host, database_id).ok_or("cloud sync is not connected")?;
+    let base =
+        super::database_relay_url_by_id(host, database_id).ok_or("cloud sync is not connected")?;
     RelayClient::for_host(host, &base)
 }

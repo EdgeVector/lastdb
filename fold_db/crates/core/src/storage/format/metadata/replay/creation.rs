@@ -1,14 +1,14 @@
 //! The `created` row of a record and the compatible declaration history of a schema epoch.
 
 use super::{
-    read_err, ReplayStamp, ReplayTarget, Res, CREATED_CTX, DELETE_SLOT, FILE_SLOT, INLINE_SLOT,
-    SAVED_FIELDS_CTX, WINNER_SLOT,
+    read_err, ReplayStamp, ReplayTarget, Res, CREATED_CTX, DELETE_SLOT, DROP_SLOT, FILE_SLOT,
+    INLINE_SLOT, SAVED_FIELDS_CTX, WINNER_SLOT,
 };
 use crate::schema::types::SchemaError;
 use crate::storage::format::metadata::Metadata;
 use lastdb_model::hex::sha256_hex;
 use lastdb_model::kind_partition::exact_prefix_bounds;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The first write of a record's current live epoch: the lowest stamp of a write
 /// above the record's newest delete, and the writer that the record names as its
@@ -89,7 +89,7 @@ impl Metadata {
         }
         if let Some(bytes) = &rows[2] {
             let created: ReplayCreation = serde_json::from_slice(bytes).map_err(read_err)?;
-            if &created.stamp > floor && &created.stamp < winner {
+            if &created.stamp < winner {
                 return Ok(true);
             }
         }
@@ -270,6 +270,100 @@ impl Metadata {
             return Ok(());
         }
         let staged = rows.into_iter().map(|(key, _)| (key, None)).collect();
+        self.stage(staged).await.map_err(read_err)
+    }
+
+    /// Scan active record delete/purge tombstones by SHA-256 address digest in `(floor, ceiling]`,
+    /// excluding synthetic schema floor-delete stamps.
+    pub(crate) async fn scan_record_delete_digests(
+        &self,
+        bounds: (&ReplayStamp, Option<&ReplayStamp>),
+    ) -> Res<BTreeMap<String, ReplayStamp>> {
+        self.require_scope().map_err(read_err)?;
+        let (drop_start, drop_end) = exact_prefix_bounds(&format!("{DROP_SLOT}schema:"));
+        let drop_rows = self
+            .store
+            .scan_range_paged(drop_start.as_bytes(), drop_end.as_bytes(), 4096)
+            .await
+            .map_err(read_err)?;
+        let mut snap_drops = BTreeSet::new();
+        for (_, val) in drop_rows {
+            if let Ok(stamp) = serde_json::from_slice::<ReplayStamp>(&val) {
+                snap_drops.insert(stamp);
+            }
+        }
+        let prefix = format!("{DELETE_SLOT}record:");
+        let (mut start, end) = exact_prefix_bounds(&prefix);
+        let mut out = BTreeMap::new();
+        loop {
+            let rows = self
+                .store
+                .scan_range_paged(start.as_bytes(), end.as_bytes(), SCHEMA_DECL_PAGE_ROWS)
+                .await
+                .map_err(read_err)?;
+            let has_more = rows.len() == SCHEMA_DECL_PAGE_ROWS;
+            let mut last_key = None;
+            for (k, v) in rows {
+                let Ok(key_str) = String::from_utf8(k) else {
+                    continue;
+                };
+                last_key = Some(key_str.clone());
+                let Some(digest) = key_str
+                    .strip_prefix(&prefix)
+                    .filter(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()))
+                else {
+                    continue;
+                };
+                let d_stamp: ReplayStamp = serde_json::from_slice(&v).map_err(read_err)?;
+                if &d_stamp <= bounds.0
+                    || bounds.1.is_some_and(|c| &d_stamp > c)
+                    || snap_drops.contains(&d_stamp)
+                {
+                    continue;
+                }
+                let winner_key = format!("{WINNER_SLOT}record:{digest}");
+                let Some(w_bytes) = self
+                    .store
+                    .get(winner_key.as_bytes())
+                    .await
+                    .map_err(read_err)?
+                else {
+                    continue;
+                };
+                let w_stamp: ReplayStamp = serde_json::from_slice(&w_bytes).map_err(read_err)?;
+                if w_stamp == d_stamp {
+                    out.insert(digest.to_owned(), d_stamp);
+                }
+            }
+            let Some(cursor) = last_key.filter(|_| has_more) else {
+                break;
+            };
+            start = format!("{cursor}\0");
+        }
+        Ok(out)
+    }
+
+    /// Stage a recovered delete/purge tombstone by record-address SHA-256 digest when no live
+    /// or saved-fields winner already occupies `digest`.
+    pub(crate) async fn accept_replay_tombstone_by_digest(
+        &self,
+        digest: &str,
+        d_stamp: &ReplayStamp,
+    ) -> Res {
+        self.require_scope().map_err(read_err)?;
+        let check_keys = vec![
+            format!("{WINNER_SLOT}record:{digest}").into_bytes(),
+            format!("{SAVED_FIELDS_CTX}record:{digest}").into_bytes(),
+        ];
+        let existing = self.store.get_many(check_keys).await.map_err(read_err)?;
+        if existing.iter().any(Option::is_some) {
+            return Ok(());
+        }
+        let encoded = serde_json::to_vec(d_stamp).map_err(read_err)?;
+        let staged = [WINNER_SLOT, FILE_SLOT, INLINE_SLOT, DELETE_SLOT]
+            .into_iter()
+            .map(|slot| (format!("{slot}record:{digest}"), Some(encoded.clone())))
+            .collect();
         self.stage(staged).await.map_err(read_err)
     }
 }
