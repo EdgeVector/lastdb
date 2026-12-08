@@ -51,13 +51,14 @@ registry app.
 3. **Break-glass workflow:** applying a `*-break-approved` label on a PR and re-running `contracts` queries PR labels live via GitHub API (no dummy commit needed); post-merge `main` pushes inherit the merged PR's labels so releases stay green.
 4. **CLI `--json` scope:** `contracts/lastdb_api/` defines the Unix-socket HTTP API contract plus three explicitly modeled CLI `--json` shapes (`CliStatusJson`, `CliOpsJson`, `CliOpsSinceJson`, with `CliOpsJson` also snapshotted via `GET /api/ops`); other CLI `--json` outputs are outside the OpenAPI snapshots unless promoted.
 
-## Encrypted mailbox (stage 1)
+## Encrypted mailbox
 
-`encrypted_mailbox` is the wire contract for the approved mailbox design: fixed addresses,
-invite request and response addresses, Deliver links, sealed object headers and seal framing,
-and header-bound signing checks. It does not open seals or perform network I/O. `POST /mailbox/v1/upload`,
-`POST /mailbox/v1/voucher`, and `POST /mailbox/v1/invite-upload` are documented on the LastDB Cloud
-cloud API. `m/<address>` is write-once (HTTP 409 `already_exists`, presigned `If-None-Match: *`); live
+`encrypted_mailbox` is the pure wire contract for generic encrypted mailbox and Deliver objects:
+opaque 32-byte object addresses, vouchers, Deliver links, public node contacts, sealed object
+headers and seal framing, and header-bound signing checks. Application invitation protocols live
+in the calling app; this crate performs no seal decryption or network I/O. `POST /mailbox/v1/upload`,
+`POST /mailbox/v1/voucher`, and the legacy-named `POST /mailbox/v1/invite-upload` voucher upload route
+are documented on the LastDB Cloud API. `m/<address>` is write-once (HTTP 409 `already_exists`, presigned `If-None-Match: *`); live
 `d/<address>` objects are bound to their creating account (HTTP 403 on cross-account
 overwrite); vouchers are bound exclusively to their registered `m/<address>`. Public reads use
 `GET /m/<hex>` and `GET /d/<hex>` on the environment's `mailbox_origin` (PROD in

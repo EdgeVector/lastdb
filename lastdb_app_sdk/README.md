@@ -270,15 +270,19 @@ if (answer.status === 'pending') {
 
 An app started by the LastDB launcher runs on the app socket. The launcher sets
 `LASTDB_SOCKET_PATH` to that socket and `LASTDB_APP` to the app id. On an app
-socket (`apps.sock` or a database-bound app socket), `read`, `write`, `changes`,
-and `databases` (along with the convenience wrappers `listSchemas()`, `getSchema()`,
-`resolveSchema()`, `listDatabases()`, `createDatabase()`, and `getWriteStatus()`) send
-`LASTDB_APP` (or the client's `appId` when `LASTDB_APP` is unset) as `X-LastDB-App`
-unless `defaultHeaders` provides an explicit `X-LastDB-App` header. On the owner socket
-(`folddb.sock`), `X-LastDB-App` is omitted unless `LASTDB_APP` or
-`defaultHeaders['X-LastDB-App']` is explicitly set, keeping owner calls unattributed for
-cross-namespace `declare_schema`. Shared `apps.sock` serves only `/v1/*` calls; bound
-per-app capability sockets (`/tmp/lastdb-app-<uuid>/<N>`) also answer `GET /api/version`.
+socket (`apps.sock` or a bound capability socket), `read`, `write`, `appBind`,
+`changes`, `databases`, and `mailbox` (along with the convenience wrappers
+`listSchemas()`, `getSchema()`, `resolveSchema()`, `listDatabases()`,
+`createDatabase()`, and `getWriteStatus()`) send `LASTDB_APP` (or the client's
+`appId` when `LASTDB_APP` is unset) as `X-LastDB-App` unless `withAppId(appId)`
+overrides it, `connect({ appId, socketPath })` / `ownerClient({ appId, socketPath })`
+targets an explicit bound capability socket (`lastdb-app-*` or `lastdb-launched-*`)
+with a different `appId`, or `defaultHeaders` provides an explicit `X-LastDB-App`
+header. On the owner socket (`folddb.sock`), `X-LastDB-App` is omitted unless
+`withAppId(appId)`, `LASTDB_APP`, or `defaultHeaders['X-LastDB-App']` is explicitly
+set, keeping owner calls unattributed for cross-namespace `declare_schema`. Shared
+`apps.sock` serves only `/v1/*` calls; bound per-app capability sockets
+(`/tmp/lastdb-app-<uuid>/<N>`) also answer `GET /api/version`.
 
 Pass `database` on a read, a mutation, or `changes` to name a database. These
 methods do not copy the database chosen by `select`. An omitted `database`
@@ -307,6 +311,10 @@ addresses the default database.
   `file` and `inline_file` are `{ path, name?, media_type? }`, a path on disk. On `replace`,
   JSON `null` clears the record's file or inline file. Omitting it keeps it. Every
   mutation in one list names the same database.
+- `appBind({ app, database?, launcher_dir? })` posts to `POST /v1/x/app_bind` and returns
+  `{ socket, data_dir }` for a registered target app. Requires the `app_bind` extension
+  on an app socket. Connect to `socket` in-process via
+  `await connect({ appId: app, socketPath: socket })` (or `client.withAppId(app)`).
 - `changes({ after?, limit?, schemas?, database?, refresh? })` posts that object to
   `POST /v1/x/changes` and returns `{ id, head, through, gap, changes }`.
   Omit `after` and the read starts at 0. Set `refresh: true` to record
@@ -320,6 +328,10 @@ addresses the default database.
   grants without the `databases` extension and restricts returned `schemas` and
   `newer_identity_algo_*` aggregates to read-granted schemas; every other action
   requires the `databases` extension.
+- `mailbox(request)` posts one action (`identity`, `sign`, `verify`, `seal`, `open`,
+  `register_voucher`, `upload`, or `fetch`) to `POST /v1/x/mailbox` and returns
+  `{ ok: true, ... }`. Requires the `mailbox` extension on an app socket; binary
+  `statement`, `plaintext`, and `object` fields use canonical standard-padded base64.
 
 Version 0.29.1 types the optional explicit environment for voucher registration;
 paid operations require it to match the saved connected account when provided.
@@ -353,10 +365,12 @@ their work on every database), and a database row has `may`, `role` and
 Regenerate them with `python3 scripts/lints/app_api_types.py --write`.
 CI runs the same script with `--check` and fails when the committed file differs.
 `src/interface.ts` lists each app API call and the function that makes it; `scripts/lints/sdk_interface.py` fails in CI when a call of that file has no function, or a function names a call the node no longer serves.
-Use the schema names: `ReadItem`, `WriteItem`, `ChangesRequest`, `ChangesReply`,
-`ChangeEntry`, `ReadResult`, `WriteResult`, `Record`, `FileInfo`, `FileLink`,
-`InlineFileInfo`, `Range`, `ErrorEnvelope`, `WriteCreate`, `WriteReplace`, `WriteDelete`,
-`DatabasesRequest`, and `DatabasesReplyFor`.
+Use the schema names: `ReadItem`, `WriteItem`, `AppBindExtensionRequest`,
+`AppBindExtensionReply`, `ChangesRequest`, `ChangesReply`, `ChangeEntry`,
+`ReadResult`, `WriteResult`, `Record`, `FileInfo`, `FileLink`, `InlineFileInfo`,
+`Range`, `ErrorEnvelope`, `WriteCreate`, `WriteReplace`, `WriteDelete`,
+`DatabasesRequest`, `DatabasesReplyFor`, `MailboxHeader`, `MailboxRequest`,
+and `MailboxReply`.
 `AppApiError` is the class for a refused reply.
 
 A read list holds at most 64 items. A write list holds at most 1024 mutations.
@@ -432,7 +446,7 @@ console.log(feed.head, feed.gap, feed.changes);
   target rejection with `.kind`, `.status`, and `.body`.
 - `PermissionDeniedError` — `403` posture or namespace denial with `.category`.
 - `AuthenticationRequiredError` — `401` credential failure.
-- `AppApiError` — non-200 reply from `read`, `write`, `changes`, or `databases`, with
+- `AppApiError` — non-200 reply from `read`, `write`, `appBind`, `changes`, `databases`, or `mailbox`, with
   `.status`, `.code`, `.message`, and optional `.retryAfter`. A refusal that names one mutation also
   sets `.index`. A failed write condition also sets `.reason` (`exists`,
   `absent`, or `revision`). A per-item read error is a result, not this class.

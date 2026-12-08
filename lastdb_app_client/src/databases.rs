@@ -9,15 +9,16 @@ use crate::contract::{
     DatabasesCreateRequest, DatabasesDatabaseReply, DatabasesDeclareReply, DatabasesDeclareRequest,
     DatabasesGrantReply, DatabasesGrantRequest, DatabasesGrantsReply, DatabasesGrantsRequest,
     DatabasesHeadsReply, DatabasesHeadsRequest, DatabasesListReply, DatabasesListRequest,
-    DatabasesRelaysReply, DatabasesRelaysRequest, DatabasesRemoveMemberRequest, DatabasesRequest,
-    DatabasesSchemasReply, DatabasesSchemasRequest, DatabasesShareLinkReply,
-    DatabasesShareLinkRequest, DatabasesStatusReply, DatabasesWriteStatusRequest,
+    DatabasesPublicationStatusRequest, DatabasesRelaysReply, DatabasesRelaysRequest,
+    DatabasesRemoveMemberRequest, DatabasesRequest, DatabasesSchemasReply, DatabasesSchemasRequest,
+    DatabasesShareLinkReply, DatabasesShareLinkRequest, DatabasesStatusReply,
+    DatabasesWriteStatusRequest,
 };
 use crate::error::{Error, Result};
 
 impl Client {
     /// Send a typed `POST /v1/x/databases` request with an optional `Idempotency-Key` header
-    /// (used by `action: "create"`).
+    /// (used by `action: "create"` and `action: "grant"`).
     ///
     /// # Errors
     /// A serialization error, transport failure, or the node's refusal.
@@ -90,7 +91,20 @@ impl Client {
     /// # Errors
     /// A transport failure, the node's refusal, or an unexpected reply shape.
     pub fn grant_member(&self, request: &DatabasesGrantRequest) -> Result<DatabasesGrantReply> {
-        self.typed_databases(&DatabasesRequest::Grant(request.clone()), None)
+        self.grant_member_with_idempotency_key(request, None)
+    }
+
+    /// `POST /v1/x/databases` (`action = "grant"`) with an optional `Idempotency-Key` header
+    /// binding one durable grant acknowledgement across retries.
+    ///
+    /// # Errors
+    /// A transport failure, the node's refusal, or an unexpected reply shape.
+    pub fn grant_member_with_idempotency_key(
+        &self,
+        request: &DatabasesGrantRequest,
+        idempotency_key: Option<&str>,
+    ) -> Result<DatabasesGrantReply> {
+        self.typed_databases(&DatabasesRequest::Grant(request.clone()), idempotency_key)
     }
 
     /// `POST /v1/x/databases` (`action = "remove_member"`): revoke a member's grant.
@@ -159,6 +173,18 @@ impl Client {
         request: &DatabasesWriteStatusRequest,
     ) -> Result<DatabasesStatusReply> {
         self.typed_databases(&DatabasesRequest::WriteStatus(request.clone()), None)
+    }
+
+    /// `POST /v1/x/databases` (`action = "publication_status"`): check whether an exact grant
+    /// authored on this device has been durably acknowledged by the relay.
+    ///
+    /// # Errors
+    /// A transport failure, the node's refusal, or an unexpected reply shape.
+    pub fn publication_status(
+        &self,
+        request: &DatabasesPublicationStatusRequest,
+    ) -> Result<DatabasesGrantReply> {
+        self.typed_databases(&DatabasesRequest::PublicationStatus(request.clone()), None)
     }
 
     fn typed_databases<R: DeserializeOwned>(

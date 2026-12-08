@@ -3,12 +3,12 @@
 use serde::{Deserialize, Serialize};
 
 /// An `app_bind` request: bind a capability socket for an already-registered app.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppBind {
     pub app: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub database: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launcher_dir: Option<String>,
 }
 
@@ -39,7 +39,7 @@ impl AppBind {
 }
 
 /// Reply from `POST /v1/x/app_bind`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppBindReply {
     pub socket: String,
     pub data_dir: String,

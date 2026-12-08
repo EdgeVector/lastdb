@@ -1,8 +1,9 @@
 # lastdb_app_client
 
 The blocking Rust SDK for the [LastDB app API](https://github.com/EdgeVector/lastdb/blob/main/docs/app-api.md).
-It reads and writes records, follows changes, and operates on named databases
-through the LastDB app socket.
+It reads and writes records, binds app capability sockets, follows changes,
+operates on named databases, and executes app-scoped mailbox actions through the
+LastDB app socket.
 
 Add a released version to your Cargo dependencies and commit the app's
 `Cargo.lock`. LastDB's app launcher and `lastdb dev exec --as-app` supply

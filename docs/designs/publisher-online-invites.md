@@ -1,15 +1,15 @@
 # Simple publisher online invitations
 
-Date: 2026-12-04. Status: **superseded by [encrypted mailbox Addendum A](encrypted-mailbox.md#addendum-a-first-contact-invitations) (approved 2026-12-05, amended 2026-12-06)**.
+Date: 2026-12-04. Status: **superseded by [encrypted mailbox](encrypted-mailbox.md#database-authority-stays-in-lastdb) (approved 2026-12-05, amended 2026-12-06, handed off to People 2026-12-07)**.
 This was the earlier People/VectorPlace invitation draft. The
 [offline proposal](offline-single-use-invites.md) remains withdrawn.
 
-Replacement (approved 2026-12-05, amended 2026-12-06):
-[encrypted mailbox Addendum A](encrypted-mailbox.md#addendum-a-first-contact-invitations)
+Replacement (approved 2026-12-05, amended 2026-12-06, handed off to People 2026-12-07):
+[encrypted mailbox](encrypted-mailbox.md#database-authority-stays-in-lastdb)
 keeps ordinary publisher-signed grants and the two-message request/join flow,
-and replaces this page's LastDB Cloud queue with two fixed, write-once mailbox objects
-under `m/<hex>`, a bearer invite token capped at 24 hours, and a single-use
-address-bound upload voucher.
+and replaces this page's LastDB Cloud queue with write-once mailbox objects
+under `m/<hex>` and a single-use address-bound upload voucher while invitation
+policy lives in People.
 
 ## The user flow
 

@@ -54,14 +54,22 @@ function invalid(message: string, body: unknown): UnexpectedResponseError {
   return new UnexpectedResponseError(message, 200, body);
 }
 
+function resolveAppHeader(ctx: ClientContext): string {
+  const trimmed = ctx.appId.trim();
+  if (ctx.hasExplicitAppId) return trimmed;
+  if (ctx.hasExplicitAppHeader) return '';
+  const envApp = process.env.LASTDB_APP?.trim() || process.env.LASTDB_APP_ID?.trim() || '';
+  if (ctx.hasExplicitSocketPath && ctx.isBoundAppSocket && trimmed.length > 0 && trimmed !== envApp) {
+    return trimmed;
+  }
+  return envApp || (ctx.isAppSocket ? trimmed : '');
+}
+
 function appHeaders(
   ctx: ClientContext,
   extra?: Record<string, string>,
 ): Record<string, string> | undefined {
-  const envApp = process.env.LASTDB_APP?.trim() || process.env.LASTDB_APP_ID?.trim() || '';
-  const app = ctx.hasExplicitAppHeader
-    ? ''
-    : envApp || (ctx.isAppSocket ? ctx.appId.trim() : '');
+  const app = resolveAppHeader(ctx);
   if (!app && !extra) return undefined;
   return app ? { ...(extra ?? {}), 'X-LastDB-App': app } : extra;
 }

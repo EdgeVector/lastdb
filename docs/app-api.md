@@ -244,7 +244,7 @@ POST /v1/x/databases
 
 | `action` | Owner route | Other fields | Success |
 |---|---|---|---|
-| `list` | `GET /api/databases` | none | 200 `{ok, user_hash, databases}` |
+| `list` | `GET /api/databases` | none | 200 `{ok, user_hash, databases, contact, recipient_public_key}` |
 | `create` | `POST /api/databases` | `name`, `databaseId` | 200 `{ok, user_hash, database}` |
 | `accept` | `POST /api/databases/accept` | `link`, `name` | 200 `{ok, user_hash, database}` |
 | `schemas` | `GET /api/databases/{id}/schemas` | `database`, `include_full`, `include_definition_ids` | 200 schema list |
@@ -257,6 +257,7 @@ POST /v1/x/databases
 | `bootstrap_relay` | none: the first signed relay URL | `database` | 200 `{ok, user_hash, databaseId, url}` |
 | `share_link` | `POST /api/databases/{id}/share/link` | `database` | 200 `{ok, user_hash, databaseId, link}` |
 | `write_status` | `POST /api/databases/{id}/write/status` | `database`, `mutation_id` | 200 `{ok, mutation_id, status}` |
+| `publication_status` | none: durable relay ack of an authored grant | `database`, `entry_hash`, `writer_seq` | 200 `{ok, user_hash, databaseId, entryHash, writerSeq, role, until_ms, period_ms, renew_until_ms?, status}` |
 
 - `database` is the id or the name. Omit it, or send JSON null, and the call uses the default database. A bad value is `invalid_request` and the message is `invalid database identifier`. `list`, `create`, and `accept` reject the field as `unknown field database`.
 - `accept` takes open material: required `link` and optional `name`. It registers a received `signed_log` database. A malformed token is `invalid link`. Sealed LastDB Cloud invitations are not accepted.
@@ -1027,12 +1028,14 @@ directly.
   the sandbox without granting access to `<home>`. `POST /api/apps/register`
   answers with that same id: the node returns the `app` it was sent, and install
   sends the receipt's app id. All lifecycle steps receive `LASTDB_APP_ID`,
-  `LASTDB_APP_SOURCE_DIR`, and `LASTDB_APP_SHA` (the listed commit); registered
-  lifecycle steps (`probe`, `post_install`) also receive `LASTDB_APP` and the
-  bound external capability socket (with `LASTDB_SOCKET_PATH` unset inside macOS
-  `sandbox-exec` when `lastdbd` is down, and `<LASTDB_APP_DATA>/tmp/probe-home/folddb.sock`
-  symlinked to the bound socket when bound), while `prepare` and `uninstall`
-  receive no LastDB socket. Background registry polling and quiet status or
+  `LASTDB_APP_SOURCE_DIR`, `LASTDB_APP_SHA` (the listed commit), and
+  `LASTDB_HOME` / `LASTDB_DATA_DIR` set to a disposable `/tmp/lastdb-probe-<uuid>`
+  directory; registered lifecycle steps (`probe`, `post_install`) also receive
+  `LASTDB_APP` and the bound external capability socket (with `LASTDB_SOCKET_PATH`
+  unset inside macOS `sandbox-exec` when `lastdbd` is down, and
+  `/tmp/lastdb-probe-<uuid>/folddb.sock` symlinked to the bound socket when bound),
+  while `prepare` and `uninstall` receive no LastDB socket. Background registry
+  polling and quiet status or
   revocation step runs capture step stdout and stderr into
   `<apps root>/<app>/last-steps.log` (cleared before a pass that finds it over
   1 MiB, reporting trailing lines on failure). A registry tarball or

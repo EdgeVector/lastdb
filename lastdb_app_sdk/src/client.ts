@@ -1,10 +1,10 @@
 /**
  * The LastDB runtime app client facade.
  *
- * Wraps the node's Unix-socket data plane. `read`, `write`, `changes`, and
- * `databases` call the app API (`/v1`). The other methods are owner-socket
- * operations that are not record calls: version, identity, schemas, databases,
- * and the status of a write that waits.
+ * Wraps the node's Unix-socket data plane. `read`, `write`, `appBind`, `changes`,
+ * `databases`, and `mailbox` call the app API (`/v1`). The other methods are
+ * owner-socket operations that are not record calls: version, identity, schemas,
+ * databases, and the status of a write that waits.
  */
 
 import { existsSync, realpathSync } from 'node:fs';
@@ -46,7 +46,12 @@ import {
   type LoadedSchema,
   type SchemaDescriptor,
 } from './schemaOps.js';
-import { openDiscoveredSocket, udsTransport, type Transport } from './transport.js';
+import {
+  openDiscoveredSocket,
+  udsTransport,
+  withoutDefaultHeader,
+  type Transport,
+} from './transport.js';
 import { executeWriteStatus } from './writeStatus.js';
 import type * as Types from './types.js';
 
@@ -85,13 +90,18 @@ function resolveSocketTarget(socketPath: string): string {
   }
 }
 
-/** True for the shared app socket (`apps.sock`) or a database-bound app socket (`.../lastdb-app-<id>/<N>` or `.../lastdb-launched-<id>/<N>`). */
-function isAppSocketPath(socketPath: string): boolean {
+/** True for a per-app or launcher-bound capability socket (`.../lastdb-app-<id>/<N>` or `.../lastdb-launched-<id>/<N>`). */
+function isBoundAppSocketPath(socketPath: string): boolean {
   const resolved = resolveSocketTarget(socketPath);
   const name = basename(resolved);
-  if (name === 'apps.sock') return true;
   const dir = basename(dirname(resolved));
   return (dir.startsWith('lastdb-app-') || dir.startsWith('lastdb-launched-')) && /^\d+$/.test(name);
+}
+
+/** True for the shared app socket (`apps.sock`) or a bound capability socket (`.../lastdb-app-<id>/<N>` or `.../lastdb-launched-<id>/<N>`). */
+function isAppSocketPath(socketPath: string): boolean {
+  const resolved = resolveSocketTarget(socketPath);
+  return basename(resolved) === 'apps.sock' || isBoundAppSocketPath(resolved);
 }
 
 /** Connect to a LastDB node over its Unix-domain socket and verify protocol compatibility. */
@@ -108,6 +118,7 @@ export async function connect<DatabaseId extends string | undefined = undefined>
 
   const client = new LastDbClient<DatabaseId>(options.appId, transport, {
     databaseId: options.databaseId,
+    hasExplicitSocketPath: Boolean(options.socketPath),
   });
   const resolvedSocketPath = options.socketPath ?? socketPathFromTarget(transport.target);
   const skipVersionCheck =
@@ -123,6 +134,8 @@ export async function connect<DatabaseId extends string | undefined = undefined>
 /** Behavior switches for {@link LastDbClient} (set via `ConnectOptions` or `ownerClient`). */
 export interface LastDbClientOptions<DatabaseId extends string | undefined = undefined> {
   databaseId?: DatabaseId;
+  hasExplicitSocketPath?: boolean;
+  hasExplicitAppId?: boolean;
 }
 
 /** A connected LastDB app client. Construct via {@link connect} or `ownerClient`. */
@@ -136,12 +149,16 @@ export class LastDbClient<DatabaseId extends string | undefined = undefined> {
     options: LastDbClientOptions<DatabaseId> = {},
   ) {
     this.databaseId = options.databaseId as DatabaseId;
+    const socketPath = socketPathFromTarget(baseTransport.target);
     this.context = {
       appId,
       transport: baseTransport,
       databasePath: databaseScope(options.databaseId),
-      isAppSocket: isAppSocketPath(socketPathFromTarget(baseTransport.target)),
+      isAppSocket: isAppSocketPath(socketPath),
+      isBoundAppSocket: isBoundAppSocketPath(socketPath),
+      hasExplicitSocketPath: options.hasExplicitSocketPath ?? false,
       hasExplicitAppHeader: EXPLICIT_APP_HEADER_TRANSPORTS.has(baseTransport),
+      hasExplicitAppId: options.hasExplicitAppId ?? false,
     };
   }
 
@@ -252,12 +269,29 @@ export class LastDbClient<DatabaseId extends string | undefined = undefined> {
   }
 
   /**
+   * Return a client that sends `appId` in `X-LastDB-App` (or omits it when empty),
+   * overriding `LASTDB_APP` and `LASTDB_APP_ID`, without mutating `this`.
+   */
+  withAppId(appId: string): LastDbClient<DatabaseId> {
+    const transport = withoutDefaultHeader(this.baseTransport, 'x-lastdb-app');
+    return new LastDbClient(appId, transport, {
+      databaseId: this.databaseId,
+      hasExplicitSocketPath: this.context.hasExplicitSocketPath,
+      hasExplicitAppId: true,
+    });
+  }
+
+  /**
    * Return a client bound to `databaseId` without mutating `this`.
    * Schema list, schema get, and `getWriteStatus` use it.
    * `read`, `write`, and `changes` do not: name `database` on each item.
    */
   select(databaseId: string): LastDbClient<string> {
-    return new LastDbClient(this.appId, this.baseTransport, { databaseId });
+    return new LastDbClient(this.appId, this.baseTransport, {
+      databaseId,
+      hasExplicitSocketPath: this.context.hasExplicitSocketPath,
+      hasExplicitAppId: this.context.hasExplicitAppId,
+    });
   }
 }
 
@@ -295,5 +329,6 @@ export function ownerClient<DatabaseId extends string | undefined = undefined>(
   }
   return new LastDbClient(options.appId, transport, {
     databaseId: options.databaseId,
+    hasExplicitSocketPath: true,
   });
 }
