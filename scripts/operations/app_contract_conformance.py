@@ -10,9 +10,11 @@ proves itself on a released LastDB in its own repository. LastDB CI installs no 
 One node on a fresh generated home. A sample app is installed the way `lastdb app install`
 does it on the owner socket: its grant (POST /api/apps/register) and each schema of its
 manifest (POST /api/apps/declare-schema). After that every call is the app's: the app socket,
-its app id, its grant. The managed-step behavior also installs this repository's
-small local sample through `app install --from-checkout`, without a registry, and
-checks its inherited log descriptors and content isolation. The cases are in
+its app id, its grant. The managed behaviors also install this repository's
+small local sample through `app install --from-checkout`, without a registry,
+declaring the advertised extensions and refusing an unknown extension without
+changing the installed app. They check its mailbox capability, inherited log
+descriptors and content isolation. The cases are in
 app_contract_cases.py, one per behavior.
 
 Three rounds prove the behavior `restart`: every case on the started node, then again after a

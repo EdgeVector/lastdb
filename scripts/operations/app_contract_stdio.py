@@ -46,9 +46,13 @@ print("managed-stdio-metadata-ok")
 """
 
 
-def command(node, environment, *args):
-    done = subprocess.run([str(node.binaries / "lastdb"), "--data-dir", str(node.home), *args],
+def run_command(node, environment, *args):
+    return subprocess.run([str(node.binaries / "lastdb"), "--data-dir", str(node.home), *args],
                           env=environment, capture_output=True, text=True, timeout=90, check=False)
+
+
+def command(node, environment, *args):
+    done = run_command(node, environment, *args)
     if done.returncode:
         raise RuntimeError(f"managed-step stdio operation failed: {done.stderr[-1000:]}")
     return json.loads(done.stdout)
@@ -74,9 +78,12 @@ def exercise(app):
         launcher.chmod(0o755)
         step = {"argv": ["./bin/" + APP, str(log), str(sibling)], "timeout_s": 15}
         schema = APP + "/Output"
+        extensions = node.call("/api/version").get("extensions")
+        if not isinstance(extensions, list) or not extensions or "mailbox" not in extensions:
+            raise RuntimeError("the node does not advertise its app API extensions")
         manifest = {
             "app_id": APP, "version": "0.0.1", "dependencies": {},
-            "access": {"read": [schema], "write": [schema], "extensions": []},
+            "access": {"read": [schema], "write": [schema], "extensions": extensions},
             "schemas": [{"name": schema, "schema_type": "Hash",
                          "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
                          "fields": {"output_id": {"type": "String", "description": "Identifier of sample output."}}}],
