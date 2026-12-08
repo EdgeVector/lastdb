@@ -357,8 +357,8 @@ jobs:
           # script accepts only a release authored by github-actions[bot], so a
           # personal token here makes every publish fail its ownership check.
           GH_TOKEN: ${{ github.token }}
-          # Used for the one call that creates the tag ref: the workflow token is
-          # refused there when the tagged commit changes a workflow file.
+          # Git-only tag push; workflow-changing source needs this credential.
+          # Every REST call keeps the workflow's own GH_TOKEN above.
           NIGHTLY_TAG_TOKEN: ${{ secrets.NIGHTLY_TAG_TOKEN || secrets.GH_PAT }}
         run: python3 scripts/release/nightly_publish.py publish --plan "$RUNNER_TEMP/nightly-plan.json" --assets "$RUNNER_TEMP/nightly-release"
 
