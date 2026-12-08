@@ -9,10 +9,12 @@ on:
     paths:
       - '.github/workflows/stable-release.yml'
       - 'scripts/release/stable_*.py'
+      - 'scripts/release/git_refs.py'
   pull_request:
     paths:
       - '.github/workflows/stable-release.yml'
       - 'scripts/release/stable_*.py'
+      - 'scripts/release/git_refs.py'
       - 'scripts/release/gh_include.py'
       - 'scripts/release/sdk_floor.py'
       - 'lastdb_app_sdk/**'
@@ -112,6 +114,7 @@ jobs:
           head: ${{ needs.plan.outputs.source }}
 
   build:
+    name: build (${{ matrix.target }})
     needs: plan
     if: needs.plan.outputs.skip != 'true'
     # Apple silicon only (Tom, 2026-11-29): the Homebrew formula and the primary use only this target.
@@ -299,20 +302,25 @@ jobs:
         with:
           name: stable-smoke-${{ github.run_id }}
           path: ${{ runner.temp }}/stable-smoke
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: stable-plan-${{ github.run_id }}
+          path: ${{ runner.temp }}
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: |
             ${{ runner.temp }}/stable-bundles/*
             ${{ runner.temp }}/stable-smoke/smoke.json
+            ${{ runner.temp }}/stable-plan.json
 
   publish:
     needs: [plan, build, source-gates, sdk-compatibility, smoke, attest]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     environment: node-release
     runs-on: ubuntu-24.04
-    timeout-minutes: 105
+    timeout-minutes: 150
     permissions:
-      contents: read
+      contents: write
       checks: read
       actions: read
       attestations: read
@@ -340,7 +348,9 @@ jobs:
       - name: Require the smoke test proof and merge the Homebrew PR through its normal gates
         env:
           GH_TOKEN: ${{ github.token }}
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN || secrets.GH_PAT }}
+          # Credentials below are read only by the Git smart HTTP helper.
+          STABLE_GIT_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN || secrets.GH_PAT }}
+          NIGHTLY_TAG_TOKEN: ${{ secrets.NIGHTLY_TAG_TOKEN || secrets.GH_PAT }}
         run: >-
           python3 scripts/release/stable_publish.py --plan "$RUNNER_TEMP/stable-plan.json"
           --bundles "$RUNNER_TEMP/stable-bundles" --proof "$RUNNER_TEMP/stable-smoke"

@@ -18,7 +18,8 @@ from nightly_plan import MetadataError, _capture
 from stable_plan import TAP, TARGET, api, load
 from stable_tap import (HOMEBREW_POLL_SECONDS, _failed_tap_gates, _is_transient_api_error,
                               rate_limit_deadline, retry_rate_limits_for,
-                              run_with_rate_limit_retries, tap_release_for_tag, upload_tap_asset)
+                              run_with_rate_limit_retries, tap_release_for_tag, upload_tap_asset,
+                              tap_gates_pass)
 
 # The formulas are written whole from these templates, so the tap never keeps a
 # service block, a service wrapper or an OpenSSL dependency (design
@@ -149,27 +150,12 @@ def provenance(folder, proof, plan):
             stream.write(f'- [{row["name"]}]({row["archive_download_url"]}) — {row["digest"]}; expires {row["expires_at"]}\n')
 
 
-def formula_tree(plan, mac_hash):
-    parent = api(f"repos/{TAP}/git/ref/heads/main")["object"]["sha"]
-    commit = api(f"repos/{TAP}/git/commits/{parent}")
-    entries = []
-    for name in ("lastdb", "folddb"):
-        path = f"Formula/{name}.rb"
-        old = base64.b64decode(api(f"repos/{TAP}/contents/{path}?ref={parent}")["content"]).decode()
-        previous = re.search(r'^\s*version "(\d+\.\d+\.\d+)"', old, re.M)
-        if previous is None or tuple(map(int, previous[1].split("."))) >= tuple(map(int, plan["version"].split("."))):
-            raise ValueError("Stable publication would not advance the formula")
-        url = f'https://github.com/{TAP}/releases/download/{plan["tag"]}/lastdb-{TARGET}.tar.gz'
-        content = formula_text(name, plan["version"], url, mac_hash)
-        entries.append({"path": path, "mode": "100644", "type": "blob", "content": content})
-    tree = api(f"repos/{TAP}/git/trees", "POST", {"base_tree": commit["tree"]["sha"], "tree": entries})
-    return api(f"repos/{TAP}/git/commits", "POST", {
-        "message": f'Promote smoke-tested LastDB {plan["version"]}', "tree": tree["sha"], "parents": [parent]})["sha"]
-
-
 def merged_promotion(plan, mac_hash):
     rows = api(f'repos/{TAP}/pulls?state=closed&head=EdgeVector:stable/{plan["version"]}&per_page=100')
     matches = [row for row in rows if row.get("merged_at")
+               and row.get("head", {}).get("repo", {}).get("full_name") == TAP
+               and row.get("base", {}).get("repo", {}).get("full_name") == TAP
+               and row.get("base", {}).get("ref") == "main"
                and "Source: " + plan["source"] in row.get("body", "")
                and "Validation: " + plan["run_url"] in row.get("body", "")]
     if not matches:
@@ -228,56 +214,38 @@ def release(plan, folder, hashes, proof):
 
 def tap_pr(plan, commit, deadline=None):
     branch = "stable/" + plan["version"]
-    matches = api(f"repos/{TAP}/pulls?state=all&head=EdgeVector:{branch}&per_page=100")
-    if matches:
-        pr = matches[0]
-        if not pr.get("merged_at") and pr["state"] != "open":
-            raise ValueError("The stable update PR was closed without merging")
-    else:
-        try:
-            existing = api(f"repos/{TAP}/git/ref/heads/{branch}")["object"]["sha"]
-        except MetadataError as error:
-            if error.http_status != 404:
-                raise
-            api(f"repos/{TAP}/git/refs", "POST", {"ref": "refs/heads/" + branch, "sha": commit})
-        else:
-            previous = api(f"repos/{TAP}/git/commits/{existing}")
-            proposed = api(f"repos/{TAP}/git/commits/{commit}")
-            if previous["tree"]["sha"] != proposed["tree"]["sha"]:
-                raise ValueError("The existing stable branch differs; refuse to overwrite it")
-        pr = api(f"repos/{TAP}/pulls", "POST", {"head": branch, "base": "main",
-                 "title": "LastDB " + plan["version"] + " — smoke-tested stable release",
-                 "body": "Promote the matched CLI and daemon after the CI smoke test of the signed, notarized Apple silicon bundle.\n\n"
-                         + "Source: " + plan["source"] + "\n\nValidation: " + plan["run_url"]
-                         + "\n\nRewrite each formula from the release template: new version, URL, and checksum; no service block, service wrapper or OpenSSL dependency; the caveat points to `lastdb setup` and `lastdb upgrade`. The primary is unchanged."})
-    if pr.get("merged_at"):
-        return pr
-    head_sha = pr["head"]["sha"]
-    proposed = api(f"repos/{TAP}/git/commits/{commit}")
-    actual = api(f"repos/{TAP}/git/commits/{head_sha}")
-    if (actual["tree"]["sha"] != proposed["tree"]["sha"]
-            or "Source: " + plan["source"] not in pr.get("body", "")
-            or "Validation: " + plan["run_url"] not in pr.get("body", "")):
-        raise ValueError("The pending Homebrew PR differs from this smoke-tested promotion")
-    run_with_rate_limit_retries(
-        lambda: _capture(["gh", "pr", "merge", str(pr["number"]), "--repo", TAP, "--auto", "--squash",
-                          "--match-head-commit", head_sha], timeout=60),
-        "GitHub PR merge",
-    )
     if deadline is None:
         deadline = rate_limit_deadline()
     if deadline is None:
         deadline = time.monotonic() + HOMEBREW_POLL_SECONDS
+    compare = f"https://github.com/{TAP}/compare/main...{branch}"
+    announced = False
     while time.monotonic() < deadline:
         try:
-            current = api(f'repos/{TAP}/pulls/{pr["number"]}')
-            if current.get("merged_at"):
+            matches = api(f"repos/{TAP}/pulls?state=all&head=EdgeVector:{branch}&per_page=100")
+            if len(matches) > 1:
+                raise ValueError("The immutable formula branch has ambiguous PRs")
+            if not matches:
+                if not announced:
+                    print("waiting-for-PR: an authorized operator creates and arms " + compare, flush=True)
+                    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                        summary.write("## Waiting for the exact formula PR\n\n" + compare
+                                      + "\n\nCreate and arm this branch outside Actions. Org policy forbids bot PR creation.\n")
+                    announced = True
+                time.sleep(min(30, max(0.0, deadline - time.monotonic())))
+                continue
+            current = matches[0]
+            if (current["head"]["sha"] != commit or current["base"]["ref"] != "main"
+                    or current.get("head", {}).get("repo", {}).get("full_name") != TAP
+                    or current.get("base", {}).get("repo", {}).get("full_name") != TAP
+                    or "Source: " + plan["source"] not in current.get("body", "")
+                    or "Validation: " + plan["run_url"] not in current.get("body", "")):
+                raise ValueError("The formula PR does not match this qualified branch/source/run")
+            if current.get("merged_at") and tap_gates_pass(commit):
                 return current
-            if current["state"] != "open":
+            if current["state"] != "open" and not current.get("merged_at"):
                 raise RuntimeError("The stable formula PR closed without merging")
-            if current["head"]["sha"] != head_sha:
-                raise RuntimeError(f'The stable formula PR head changed unexpectedly: {current["html_url"]}')
-            failed = _failed_tap_gates(head_sha)
+            failed = _failed_tap_gates(commit)
         except (MetadataError, RuntimeError) as error:
             if not _is_transient_api_error(error, deadline):
                 raise
@@ -288,7 +256,7 @@ def tap_pr(plan, commit, deadline=None):
             raise RuntimeError(f'Homebrew PR gates failed for {current["html_url"]}: ' + "; ".join(failed))
         print("Waiting for normal Homebrew PR gates: " + current["html_url"], flush=True)
         time.sleep(min(30, max(0.0, deadline - time.monotonic())))
-    raise RuntimeError("Homebrew PR gates are still pending; stable promotion remains incomplete")
+    raise RuntimeError("Stable promotion incomplete: create/arm the exact formula PR and inspect its normal qualification gates: " + compare)
 
 
 def main():
@@ -300,7 +268,9 @@ def main():
     plan = load(args.plan)
     if os.environ.get("GITHUB_REF") != "refs/heads/main" or os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
         raise ValueError("Untrusted release invocation")
-    publish_deadline = retry_rate_limits_for(HOMEBREW_POLL_SECONDS)
+    from stable_candidate import (WAIT_SECONDS, prepare, publish_candidate,
+                                  push_formula, wait_for_tap)
+    publish_deadline = retry_rate_limits_for(WAIT_SECONDS)
     proof = smoke(args.proof, plan)
     expected = {f"lastdb-{target}{suffix}" for target in TARGETS
                 for suffix in (".tar.gz", ".manifest.json", ".proof.json")}
@@ -315,23 +285,14 @@ def main():
             raise ValueError("The native packages report different interfaces")
     provenance(args.bundles, args.proof, plan)
     run_with_rate_limit_retries(lambda: wait_gates(plan, wait_seconds=0), "GitHub release gates")
-    tap_token = os.environ.get("HOMEBREW_TAP_TOKEN", "").strip()
-    if tap_token:
-        os.environ["GH_TOKEN"] = tap_token
-    metadata = {"schema": "lastdb.stable.release.v1", "plan": plan, "smoke": proof}
-    (args.bundles / "stable.json").write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n")
-    hashes = {path.name: digest(path) for path in args.bundles.iterdir()}
-    (args.bundles / "SHA256SUMS.txt").write_text("".join(f"{value}  {name}\n" for name, value in sorted(hashes.items())))
-    hashes["SHA256SUMS.txt"] = digest(args.bundles / "SHA256SUMS.txt")
+    hashes = prepare(plan, args.plan, args.bundles, args.proof, proof)
     mac_hash = hashes[f"lastdb-{TARGET}.tar.gz"]
-    pr = merged_promotion(plan, mac_hash)
-    commit = None if pr else formula_tree(plan, mac_hash)
-    result = release(plan, args.bundles, hashes, proof)
-    pr = pr or tap_pr(plan, commit, deadline=publish_deadline)
-    verified = merged_promotion(plan, mac_hash)
-    if verified is None or verified["number"] != pr["number"]:
-        raise ValueError("The merged Homebrew promotion could not be verified")
-    api(f'repos/{TAP}/releases/{result["id"]}', "PATCH", {"prerelease": False, "make_latest": "true"})
+    # A retry after the formula branch auto-deletes reuses its exact merged PR.
+    # The immutable transfer release remains available for tap manual recovery.
+    if merged_promotion(plan, mac_hash) is None:
+        candidate = publish_candidate(plan, args.plan, args.bundles, args.proof)
+        push_formula(plan, mac_hash, candidate)
+    pr = wait_for_tap(plan, mac_hash, hashes, publish_deadline)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as stream:
         stream.write(f'Published stable {plan["tag"]} after a {proof["duration_seconds"]} s smoke test.\n\n{pr["html_url"]}\n\n{plan["run_url"]}\n')
 

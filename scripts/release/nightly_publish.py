@@ -15,6 +15,7 @@ import tempfile
 from nightly_package import INDEX, MAX_FILE, digest, document, names, prepare, validate
 from nightly_gates import wait_gates
 from nightly_plan import MetadataError, REPOSITORY, SHA, _capture, gh_json, load_plan
+from git_refs import create_ref, read_ref
 
 WORKFLOW = f"{REPOSITORY}/.github/workflows/nightly-release.yml"
 
@@ -54,14 +55,10 @@ def release_by_id(release_id):
 
 
 def tag_source(tag):
-    result = gh_json(f"repos/{REPOSITORY}/git/ref/tags/{tag}")["object"]
-    for _ in range(4):
-        if result["type"] == "commit" and SHA.fullmatch(result["sha"]):
-            return result["sha"]
-        if result["type"] != "tag" or not SHA.fullmatch(result["sha"]):
-            break
-        result = gh_json(f"repos/{REPOSITORY}/git/tags/{result['sha']}")["object"]
-    raise ValueError("The nightly tag does not resolve to one source commit")
+    source = read_ref(REPOSITORY, "refs/tags/" + tag)
+    if source is None:
+        raise MetadataError(1, 404, "The nightly tag does not exist")
+    return source
 
 
 def marker(plan):
@@ -222,25 +219,8 @@ def preflight(plan):
 
 
 def create_tag(plan):
-    """Create the tag ref with NIGHTLY_TAG_TOKEN. Only this one call uses it.
-
-    The workflow token is refused (HTTP 403) when the tagged commit changes a
-    workflow file. Every other call keeps the workflow token, so the release is
-    authored by github-actions[bot], which `owned` requires.
-    """
-    tag_token = os.environ.get("NIGHTLY_TAG_TOKEN")
-    if not tag_token:
-        raise ValueError("The nightly tag creation requires NIGHTLY_TAG_TOKEN")
-    workflow_token = os.environ.get("GH_TOKEN")
-    os.environ["GH_TOKEN"] = tag_token
-    try:
-        gh_json(f"repos/{REPOSITORY}/git/refs", "POST",
-                {"ref": "refs/tags/" + plan["tag"], "sha": plan["source"]})
-    finally:
-        if workflow_token is None:
-            del os.environ["GH_TOKEN"]
-        else:
-            os.environ["GH_TOKEN"] = workflow_token
+    """Use the write credential only for Git smart HTTP; REST remains the workflow bot."""
+    create_ref(REPOSITORY, "refs/tags/" + plan["tag"], plan["source"], "NIGHTLY_TAG_TOKEN")
 
 
 def ensure_tag(plan):
@@ -249,13 +229,7 @@ def ensure_tag(plan):
     except MetadataError as error:
         if error.http_status != 404:
             raise
-        try:
-            create_tag(plan)
-        except MetadataError as create_error:
-            # A simultaneous retry may have created the immutable tag. Re-read
-            # it below, but keep every other GitHub response as the failure.
-            if create_error.http_status != 422:
-                raise
+        create_tag(plan)
         source = tag_source(plan["tag"])
     if source != plan["source"]:
         raise ValueError("The immutable nightly tag already names another source")

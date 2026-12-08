@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 
 from gh_include import _http_envelope
@@ -90,6 +91,8 @@ def _response_json(text):
 def api(path, method="GET", payload=None):
     if not path.startswith(("repos/EdgeVector/lastdb/", "repos/" + TAP + "/")):
         raise ValueError("Release request outside the fixed repositories")
+    if method != "GET" and not path.startswith("repos/" + os.environ.get("GITHUB_REPOSITORY", "") + "/"):
+        raise ValueError("Release REST writes must use the target repository's own workflow token")
     # `--include` retains X-RateLimit-Reset, X-RateLimit-Remaining and Retry-After on limited replies.
     cmd = ["gh", "api", "--include", "--method", method, path]
     body = b""
@@ -121,6 +124,8 @@ def tap_release_for_tag(tag):
 
 def upload_tap_asset(release_id, tag, path, checksum):
     """Upload one release asset with rate-limit retries and partial starter-asset cleanup."""
+    if os.environ.get("GITHUB_REPOSITORY") != TAP:
+        raise ValueError("Only the tap-owned workflow uploads tap release assets")
     size = path.stat().st_size
     first_try = True
 
@@ -148,6 +153,18 @@ TAP_REQUIRED_GATES = {
     "ci-required": "ci-required.yml",
     "generated-evidence": "generated-evidence.yml",
 }
+
+
+def tap_gates_pass(head_sha):
+    checks = api(f"repos/{TAP}/commits/{head_sha}/check-runs?filter=latest&per_page=100").get("check_runs", [])
+    latest = {}
+    for check in checks:
+        if check.get("app", {}).get("id") == ACTIONS_APP_ID:
+            name = check.get("name")
+            if name not in latest or check["id"] > latest[name]["id"]:
+                latest[name] = check
+    return all(name in latest and latest[name].get("status") == "completed"
+               and latest[name].get("conclusion") == "success" for name in TAP_REQUIRED_GATES)
 FAILED_CHECK_CONCLUSIONS = frozenset(
     {"failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"}
 )

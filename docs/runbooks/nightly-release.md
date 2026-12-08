@@ -34,3 +34,41 @@ on main.
 Pull requests and publications use the real selected-source gate evaluation. Fixed-commit expectation
 checks are retired. The required package, build, attestation and publication paths remain in
 `nightly-complete`; publication still requires every exact-source gate.
+
+## Publication credentials and the stable handoff
+
+Release REST calls use only the current repository's `github.token`. Native tag
+creation uses `NIGHTLY_TAG_TOKEN`; tap tags and formula branches use
+`STABLE_GIT_TOKEN`. These write credentials reach Git smart HTTP through an
+in-memory authentication header. They never replace `GH_TOKEN`, enter command
+arguments, or perform REST calls. Existing refs and uploaded bytes are immutable.
+
+The native stable workflow publishes its signed, attested candidate and pushes
+`stable/X.Y.Z` in the tap. The tap's `stable-publisher.yml` validates the exact
+formula commit, accepted native source, original parent tag, plan, signed bundle
+and smoke proof before publishing the candidate assets. An authorized operator
+creates and arms that branch's ordinary PR **outside Actions**; organization
+policy forbids Actions from creating PRs. Both publishers print the compare URL
+and wait at 30-second intervals, with a 140-minute deadline. The PR body must
+include the exact `Source: <40-character source>` and `Validation: <native run URL>`
+shown in the formula commit. No organization permission change is needed.
+
+After the exact PR merges and its normal gates pass, the tap receiver runs or
+reuses the exact accepted-main `post-promotion-qualification.yml` operation. Only
+its successful public installation, upgrade, rollback and DEV operations permit
+stable promotion. The native publisher independently verifies that successful
+run, its exact formula bytes, the merged PR and the release asset hashes before
+reporting success. A prerelease flag alone is never proof of qualification.
+
+For recovery, manually dispatch the tap publisher on `main` with the original
+`stable/X.Y.Z` branch name. If automatic branch deletion already occurred, the
+trusted tap bootstrap resolves the one matching merged PR's immutable pull head.
+It reuses the same source, run, candidate, original tag and successful gates.
+A failed post-promotion attempt needs a fresh real qualification; a completed
+native publication timeout is recoverable only when all its prerequisite jobs
+passed. No new release identity or replacement asset is permitted.
+
+The owned native candidate prerelease retains its original plan and smoke
+attestations for this recovery path. The release maintainer retires it only when
+the corresponding stable release is deliberately retired and no longer supports
+recovery. Raw logs remain in CI; no generated receipts are committed to Git.
