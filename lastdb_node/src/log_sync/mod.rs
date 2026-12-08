@@ -131,7 +131,7 @@ pub(crate) fn has_any_relay(host: &crate::host::Host) -> bool {
 pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
     let mut clients: std::collections::BTreeMap<String, relay::RelayClient> =
         std::collections::BTreeMap::new();
-    let mut any_connected = relay_base_url(&host.home).is_some();
+    let mut any_connected = has_any_relay(host);
     let mut errors = Vec::new();
     for database in host.databases.all() {
         let Some(base) = database_relay_url_by_id(host, &database.id) else {

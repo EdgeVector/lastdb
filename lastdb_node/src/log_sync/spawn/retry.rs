@@ -255,3 +255,29 @@ fn next_poll_wait(
     let wait = prev_quiet.map_or(IDLE_POLL, |w| (w * 2).max(IDLE_POLL).min(MAX_IDLE_POLL));
     (wait, Some(wait), 0)
 }
+
+pub(super) fn fast_proof_relay(base: &str) -> bool {
+    // Keep the fast pace for local, in-process relays only.
+    reqwest::Url::parse(base).is_ok_and(|url| {
+        url.host_str()
+            .and_then(|host| {
+                host.trim_matches(['[', ']'])
+                    .parse::<std::net::IpAddr>()
+                    .ok()
+            })
+            .is_some_and(|ip| ip.is_loopback())
+    })
+}
+
+pub(super) fn next_due_after(
+    renewal_at_ms: Option<u64>,
+    inbox_due_at_ms: Option<u64>,
+) -> Option<Duration> {
+    let due = match (renewal_at_ms, inbox_due_at_ms) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }?;
+    Some(Duration::from_millis(
+        due.saturating_sub(crate::log_sync::chain_grant::now_ms()),
+    ))
+}

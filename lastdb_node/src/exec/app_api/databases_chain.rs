@@ -140,7 +140,7 @@ async fn grant(
             request,
             user_hash,
             operation,
-            app.as_ref().map_or("owner", |a| a.app.as_str()),
+            app.as_ref().map(|a| a.app.as_str()),
         ))
         .await
     } else {

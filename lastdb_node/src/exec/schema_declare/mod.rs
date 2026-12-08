@@ -152,7 +152,12 @@ async fn dispatch_declare(
     let records = host.records()?;
     let mgr = records.schema_manager();
     let _guard = mgr.lock_schema_writes().await;
-    let _ = mgr.recover_blocked_schemas().await;
+    mgr.recover_blocked_schemas().await.map_err(|e| match e {
+        fold_db::schema::SchemaError::Blocked(_)
+        | fold_db::schema::SchemaError::WriteResourceLimit { .. }
+        | fold_db::schema::SchemaError::StorageFull { .. } => HostError::from(e),
+        other => HostError::internal(format!("blocked schema recovery failed: {other}")),
+    })?;
     Box::pin(declare_locked(host, d, caller, layout, user_hash)).await
 }
 

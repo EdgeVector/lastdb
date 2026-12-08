@@ -147,80 +147,96 @@ pub(in crate::exec) async fn drop_schema(
     ctx: &AccessContext,
     host: &Host,
 ) -> UdsResponse {
-    let res = async {
-        let b: DropSchemaRequest = serde_json::from_slice(&req.body)
-            .map_err(|_| HostError::new(400, "invalid /api/schemas/drop body"))?;
-        let (schema, app) = (b.schema.trim(), b.owner_app.trim());
-        if schema.is_empty() == app.is_empty() {
-            return Err(HostError::new(
-                400,
-                "pass exactly one of schema or owner_app",
-            ));
-        }
-        let _admitted = crate::prepare_stop::admit().ok_or_else(HostError::upgrading)?;
-        let records = host.records()?;
-        let mgr = records.schema_manager();
-        let _write_guard = mgr.lock_schema_writes().await;
-        let drop_err = |e| HostError::internal(format!("schema drop failed: {e}"));
-        if !app.is_empty() {
-            let names = mgr
-                .schema_names_owned_by(app)
-                .map_err(|_| HostError::internal("schema drop failed"))?;
-            let mut dropped = Vec::new();
-            for n in names {
-                if mgr.drop_schema(&n).await.map_err(drop_err)? {
-                    dropped.push(n);
-                }
-            }
-            dropped.sort();
-            if !dropped.is_empty() {
-                crate::log_sync::wake_loop(&host.active_database_id());
-            }
-            if b.must_exist && dropped.is_empty() {
-                return Err(HostError::new(
-                    404,
-                    format!("no installed schema is owned by '{app}'"),
-                ));
-            }
-            return Ok(DropSchemaReply {
-                ok: true,
-                user_hash: ctx.user_id.clone(),
-                existed: !dropped.is_empty(),
-                dropped,
-                owner_app: Some(app.to_owned()),
-                schema: None,
-            });
-        }
-        let target = resolve_schema_name(host, schema)
-            .or_else(|e| blocked_drop_target(host, schema, &e).map(Some).ok_or(e))?;
-        let (canonical, existed) = match target {
-            Some(c) => {
-                let ex = mgr.drop_schema(&c).await.map_err(drop_err)?;
-                (c, ex)
-            }
-            None => (schema.to_string(), false),
+    let res = drop_schema_inner(req, ctx, host).await;
+    render_typed(res, ctx)
+}
+
+fn map_drop_error(error: fold_db::schema::SchemaError) -> HostError {
+    match error {
+        fold_db::schema::SchemaError::Blocked(_)
+        | fold_db::schema::SchemaError::WriteResourceLimit { .. }
+        | fold_db::schema::SchemaError::StorageFull { .. } => HostError::from(error),
+        other => HostError::internal(format!("schema drop failed: {other}")),
+    }
+}
+
+async fn drop_schema_inner(
+    req: &UdsRequest,
+    ctx: &AccessContext,
+    host: &Host,
+) -> Result<DropSchemaReply, HostError> {
+    let b: DropSchemaRequest = serde_json::from_slice(&req.body)
+        .map_err(|_| HostError::new(400, "invalid /api/schemas/drop body"))?;
+    let (schema, app) = (b.schema.trim(), b.owner_app.trim());
+    if schema.is_empty() == app.is_empty() {
+        return Err(HostError::new(
+            400,
+            "pass exactly one of schema or owner_app",
+        ));
+    }
+    let admitted = crate::prepare_stop::admit().ok_or_else(HostError::upgrading)?;
+    let records = host.records()?;
+    let mgr = records.schema_manager();
+    let write_guard = mgr.lock_schema_writes_owned().await;
+    if !app.is_empty() {
+        let names = mgr
+            .schema_names_owned_by(app)
+            .map_err(|_| HostError::internal("schema drop failed"))?;
+        let mut dropped = if names.is_empty() {
+            Vec::new()
+        } else {
+            mgr.drop_schemas_locked(names, write_guard, Some(Box::new(admitted)))
+                .await
+                .map_err(map_drop_error)?
         };
-        if existed {
+        dropped.sort();
+        if !dropped.is_empty() {
             crate::log_sync::wake_loop(&host.active_database_id());
         }
-        if b.must_exist && !existed {
+        if b.must_exist && dropped.is_empty() {
             return Err(HostError::new(
                 404,
-                format!("no schema is installed under '{canonical}'"),
+                format!("no installed schema is owned by '{app}'"),
             ));
         }
-        let dropped: Vec<String> = existed.then(|| canonical.clone()).into_iter().collect();
-        Ok(DropSchemaReply {
+        return Ok(DropSchemaReply {
             ok: true,
             user_hash: ctx.user_id.clone(),
+            existed: !dropped.is_empty(),
             dropped,
-            existed,
-            owner_app: None,
-            schema: Some(canonical),
-        })
+            owner_app: Some(app.to_owned()),
+            schema: None,
+        });
     }
-    .await;
-    render_typed(res, ctx)
+    let target = resolve_schema_name(host, schema)
+        .or_else(|e| blocked_drop_target(host, schema, &e).map(Some).ok_or(e))?;
+    let (canonical, existed) = if let Some(c) = target {
+        let dropped = mgr
+            .drop_schemas_locked(vec![c.clone()], write_guard, Some(Box::new(admitted)))
+            .await
+            .map_err(map_drop_error)?;
+        (c, !dropped.is_empty())
+    } else {
+        (schema.to_string(), false)
+    };
+    if existed {
+        crate::log_sync::wake_loop(&host.active_database_id());
+    }
+    if b.must_exist && !existed {
+        return Err(HostError::new(
+            404,
+            format!("no schema is installed under '{canonical}'"),
+        ));
+    }
+    let dropped: Vec<String> = existed.then(|| canonical.clone()).into_iter().collect();
+    Ok(DropSchemaReply {
+        ok: true,
+        user_hash: ctx.user_id.clone(),
+        dropped,
+        existed,
+        owner_app: None,
+        schema: Some(canonical),
+    })
 }
 
 fn blocked_drop_target(host: &Host, requested: &str, error: &HostError) -> Option<String> {

@@ -43,9 +43,15 @@ pub(crate) async fn status(
             .await
             .map_err(|_| ChainError::Unconfirmed)?
             .map_err(|_| ChainError::Unconfirmed)?;
-    let published = checkpoint.is_some_and(|position| {
-        position.writer_seq == position.spool_through && position.writer_seq >= writer_seq
-    });
+    let published = checkpoint.map_or_else(
+        || {
+            let st = target.store.db_ops().native_runtime().accepted_status();
+            !st.gap && !st.snapshot_required && st.acked >= writer_seq
+        },
+        |position| {
+            position.writer_seq == position.spool_through && position.writer_seq >= writer_seq
+        },
+    );
     if !published {
         // Polling publication must preserve the relay's retry backoff.
         super::wake::wake_loop(&id);

@@ -10,6 +10,7 @@
 use super::{read_err, Metadata, ReplayStamp, Res};
 use disk_format::kv as dk;
 use lastdb_model::hex::sha256_hex;
+use std::collections::BTreeSet;
 
 /// Replay drop operation carrying its receipt identity, digest, record floor
 /// stamp, and optional schema-fence stamp (`Some(drop_stamp)` for explicit drops,
@@ -95,5 +96,83 @@ impl Metadata {
             .await
             .map_err(read_err)
             .map(|()| true)
+    }
+
+    /// Every recorded `drop-winner` and `schema-fence` stamp across all schemas in this store,
+    /// used to exclude synthetic schema floor-delete stamps when scanning digest tombstones.
+    pub(crate) async fn all_schema_drop_and_fence_stamps(&self) -> Res<BTreeSet<ReplayStamp>> {
+        self.require_scope().map_err(read_err)?;
+        let mut out = BTreeSet::new();
+        for prefix in [
+            format!("{}schema:", super::DROP_SLOT),
+            dk::REPLAY_DROP_WINNER_SCHEMA_FENCE_PREFIX.to_owned(),
+        ] {
+            let (mut start, end) = super::exact_prefix_bounds(&prefix);
+            loop {
+                let rows = self
+                    .store
+                    .scan_range_paged(start.as_bytes(), end.as_bytes(), 512)
+                    .await
+                    .map_err(read_err)?;
+                let has_more = rows.len() == 512;
+                let last_key = rows
+                    .last()
+                    .and_then(|(k, _)| std::str::from_utf8(k).ok().map(str::to_owned));
+                for (_, val) in rows {
+                    if let Ok(stamp) = serde_json::from_slice::<ReplayStamp>(&val) {
+                        out.insert(stamp);
+                    }
+                }
+                let Some(cursor) = last_key.filter(|_| has_more) else {
+                    break;
+                };
+                start = format!("{cursor}\0");
+            }
+        }
+        Ok(out)
+    }
+
+    /// SHA-256 record-address digests indexed under `replay/fields_schema/<space>:<digest>` for
+    /// any record space other than `target_space`.
+    pub(crate) async fn foreign_saved_replay_digests(
+        &self,
+        target_space: &str,
+    ) -> Res<BTreeSet<String>> {
+        self.require_scope().map_err(read_err)?;
+        let prefix = dk::REPLAY_FIELDS_SCHEMA_PREFIX;
+        let (mut start, end) = super::exact_prefix_bounds(prefix);
+        let mut out = BTreeSet::new();
+        loop {
+            let rows = self
+                .store
+                .scan_range_paged(start.as_bytes(), end.as_bytes(), 512)
+                .await
+                .map_err(read_err)?;
+            let has_more = rows.len() == 512;
+            let last_key = rows
+                .last()
+                .and_then(|(k, _)| std::str::from_utf8(k).ok().map(str::to_owned));
+            for (k, _) in rows {
+                let Some(rest) = std::str::from_utf8(&k)
+                    .ok()
+                    .and_then(|s| s.strip_prefix(prefix))
+                else {
+                    continue;
+                };
+                if let Some((space, digest)) = rest.split_once(':') {
+                    if space != target_space
+                        && digest.len() == 64
+                        && digest.bytes().all(|b| b.is_ascii_hexdigit())
+                    {
+                        out.insert(digest.to_owned());
+                    }
+                }
+            }
+            let Some(cursor) = last_key.filter(|_| has_more) else {
+                break;
+            };
+            start = format!("{cursor}\0");
+        }
+        Ok(out)
     }
 }

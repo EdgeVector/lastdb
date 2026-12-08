@@ -12,6 +12,7 @@ use mutation_log::{EntryHeader, SealOpener, SignedEntry, StreamKind};
 use super::super::apply::{failed, stamp_of};
 use super::super::body::{self, Change, RecordChange, RecordFile};
 use super::super::{member_streams, Ctx};
+use super::recover_blob::MaterializedStream;
 use super::recover_select::{combine_with_snapshot, materialize_digest};
 use super::recover_snapshot::{collect_from_snapshot, has_snapshot_stream, SnapshotQuery};
 use super::recover_stream::{scan_stream_range, SnapshotCache};
@@ -188,12 +189,12 @@ async fn collect_materialized(
     let has_ceiling = scope.ceiling.is_some();
     let mut out = BTreeMap::new();
     for digest in all_digests {
-        let stream_entries = if let Some(list) = grouped.remove(&digest) {
-            materialize_digest(ctx, client, list).await?
-        } else {
-            Vec::new()
-        };
         let from_snap = snap_entries.remove(&digest).unwrap_or_default();
+        let stream_entries = if let Some(list) = grouped.remove(&digest) {
+            materialize_digest(ctx, client, list, &from_snap).await?
+        } else {
+            MaterializedStream::empty()
+        };
         let combined = combine_with_snapshot(from_snap, stream_entries, has_ceiling);
         if !combined.is_empty() {
             out.insert(digest, combined);

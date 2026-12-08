@@ -1,13 +1,14 @@
 //! Schema registry service, RCU catalog snapshots, lifecycle mutations, and core lookup behaviors.
 
+mod drop_ops;
 pub(crate) mod key_work;
 mod replay;
 pub mod types;
 
 use crate::storage::disk_pack::transaction::{self, publication};
 use crate::storage::StorageError;
-use ::schema_types::IdentityRecompute;
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, RwLock, Weak};
 use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock as AsyncRwLock};
 
@@ -40,8 +41,9 @@ pub struct SchemaCore {
     db_ops: Arc<crate::db_operations::DbOperations>,
     /// Outer per-store lock serializing local declarations, seeds, drops, and
     /// remote schema replay so reconcile+load cannot race a drop or replay.
-    schema_writes: tokio::sync::Mutex<()>,
+    schema_writes: Arc<tokio::sync::Mutex<()>>,
     drops: Arc<tokio::sync::Mutex<()>>,
+    stopping: AtomicBool,
     /// Per-schema reader-writer locks held exclusively while remote schema
     /// fencing reconciles incompatible records and installs the pruned schema.
     reconcile_locks: Mutex<HashMap<String, Weak<AsyncRwLock<()>>>>,
@@ -59,8 +61,9 @@ impl SchemaCore {
         Ok(Self {
             catalog: Arc::new(RwLock::new(Arc::new(SchemaCatalog { schemas, states }))),
             db_ops,
-            schema_writes: tokio::sync::Mutex::new(()),
+            schema_writes: Arc::new(tokio::sync::Mutex::new(())),
             drops: Arc::new(tokio::sync::Mutex::new(())),
+            stopping: AtomicBool::new(false),
             reconcile_locks: Mutex::new(HashMap::new()),
         })
     }
@@ -221,7 +224,6 @@ impl SchemaCore {
 
     pub(crate) fn require_queryable_schema(&self, schema_name: &str) -> Result<(), SchemaError> {
         if self.is_schema_blocked(schema_name)? {
-            self.spawn_unblock_if_idle(schema_name);
             let msg = format!("Schema '{schema_name}' is blocked and cannot be queried");
             return Err(SchemaError::Blocked(msg));
         }
@@ -270,7 +272,7 @@ impl SchemaCore {
 
     async fn save_schema(&self, mut schema: Schema) -> Result<(), SchemaError> {
         let existing = self.db_ops.schemas().get_schema(&schema.name).await?;
-        stamp_identity_for_load(&mut schema, existing.as_ref());
+        replay::stamp_identity_for_load(&mut schema, existing.as_ref());
         let refresh = existing.is_some();
         if let Some(stored) = &existing {
             require_compatible_schema_update(stored, &schema)?;
@@ -362,31 +364,4 @@ pub(super) fn require_explicit_record_keys(schema: &Schema) -> Result<(), Schema
     schema
         .validate_owned_schema()
         .map_err(SchemaError::InvalidData)
-}
-
-fn stamp_identity_for_load(schema: &mut Schema, existing: Option<&Schema>) {
-    if let IdentityRecompute::RefusedDowngrade { stored, binary } =
-        schema.recompute_identity_hash_unless_newer()
-    {
-        tracing::warn!(
-            schema = %schema.name, stored_algo_version = stored, binary_algo_version = binary,
-            identity_hash = %schema.identity_hash.as_deref().unwrap_or("<none>"),
-            "refusing to downgrade schema identity minted by a newer algorithm",
-        );
-    }
-    if let Some((s, stored)) = existing.and_then(|s| {
-        ::schema_types::refuses_identity_downgrade(
-            s.identity_hash.as_deref(),
-            s.identity_hash_algo_version,
-        )
-        .map(|v| (s, v))
-    }) {
-        schema.identity_hash.clone_from(&s.identity_hash);
-        schema.identity_hash_algo_version = s.identity_hash_algo_version;
-        tracing::warn!(
-            schema = %schema.name, stored_algo_version = stored,
-            binary_algo_version = ::schema_types::IDENTITY_HASH_ALGO_VERSION,
-            "refusing to overwrite a stored schema identity minted by a newer algorithm",
-        );
-    }
 }

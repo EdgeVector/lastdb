@@ -87,10 +87,34 @@ pub(super) async fn keep(
             after = item.sequence;
         }
     }
+    let mut mine = cited::mine_rows(&ctx.store).await?;
+    mine.extend(grant_operation_rows(&ctx.store).await?);
     Ok(Some(Own {
         head,
         sent: status.acked,
         unsent,
-        mine: cited::mine_rows(&ctx.store).await?,
+        mine,
     }))
+}
+
+async fn grant_operation_rows(
+    store: &fold_db::fold_db_core::FoldDB,
+) -> Result<Vec<(String, Vec<u8>)>, String> {
+    const ROW_PAGE: usize = 500;
+    let manager = store.mutation_manager();
+    let prefix = crate::log_sync::grant_operation::PREFIX;
+    let mut rows = Vec::new();
+    let mut after: Option<String> = None;
+    loop {
+        let page = manager
+            .signed_log_rows(prefix, after.as_deref(), ROW_PAGE)
+            .await
+            .map_err(|error| format!("grant operation rows could not be read: {error}"))?;
+        let full = page.len() == ROW_PAGE;
+        after = page.last().map(|(key, _)| key.clone()).or(after);
+        rows.extend(page);
+        if !full {
+            return Ok(rows);
+        }
+    }
 }

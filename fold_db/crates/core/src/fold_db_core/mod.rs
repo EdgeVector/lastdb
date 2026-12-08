@@ -211,6 +211,7 @@ impl FoldDB {
 
     pub async fn shutdown(&self) -> Result<(), StorageError> {
         info!(target: "fold_node::database", "Shutting down FoldDB: flushing storage");
+        self.schema_manager.stop().await;
         self.db_ops.records().key_fills().stop().await;
         self.flush().await?;
         // A stopped home holds no commit log: its logged commits are sealed into a run.

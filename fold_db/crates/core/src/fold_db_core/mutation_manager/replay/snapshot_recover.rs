@@ -51,21 +51,18 @@ impl MutationManager {
             &mut handled_known,
         )
         .await?;
-        let tombstones = self
-            .collect_unlisted_snapshot_tombstones(
-                schema_name,
-                ctx.bounds,
-                ctx.snap_drop,
-                filter_digests,
-                &handled_known,
-            )
-            .await?;
-        let Some(snap_schema) = transaction::scope(
+        let snap_schema = transaction::scope(
             Arc::clone(&runtime),
             self.resolve_replay_schema(schema_name),
         )
-        .await?
-        else {
+        .await?;
+        let tombstones = if filter_digests.is_none() && snap_schema.is_some() {
+            self.collect_unlisted_snapshot_tombstones(&ctx, &handled_known)
+                .await?
+        } else {
+            BTreeMap::new()
+        };
+        let Some(snap_schema) = snap_schema else {
             return Ok((entries, tombstones));
         };
         let records = self.db_ops.records();
