@@ -15,7 +15,6 @@ import subprocess
 import time
 import uuid
 
-from benchmarks.node import Node
 from harness import send_unix_request
 from record_runs import definition, held, require
 import v1_records as v1
@@ -44,7 +43,7 @@ class _Joiner:
         metrics = os.environ.get("LASTDB_RELAY_HTTP_METRICS_FILE")
         if metrics:
             env["LASTDB_RELAY_HTTP_METRICS_FILE"] = metrics
-        self.node = Node(pub.node.binary, pub.node.revision, self.out, environment=env)
+        self.node = pub.node.fresh(self.out, environment=env)
         self.sock = Path(self.node.socket).with_name("apps.sock")
         self.key = None
 

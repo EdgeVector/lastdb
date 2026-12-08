@@ -7,7 +7,7 @@ import statistics
 import time
 
 from growth import CASES as GROWTH_CASES, GrowthWorkload
-from node import Node, save, validate_breakdown
+from node import save, validate_breakdown
 from workload import HASH, SCHEMA, Workload, key, read_request, read_rows
 
 LIMIT = 1.5
@@ -111,10 +111,9 @@ class DiskBudgetWorkload(GrowthWorkload):
     def run(self):
         output = self.output / "delete"
         output.mkdir()
-        node = Node(self.node.binary, self.node.revision, output,
-                    native_timing=self.node.native_timing, workers=self.node.workers,
-                    environment=self.node.environment, start_seconds=self.node.start_seconds,
-                    arguments=self.node.arguments, record_protocol=True)
+        node = self.node.fresh(output, native_timing=self.node.native_timing, workers=self.node.workers,
+                               environment=self.node.environment, start_seconds=self.node.start_seconds,
+                               arguments=self.node.arguments, record_protocol=True)
         try:
             node.start()
             if node.home_format() != self.node.home_format():

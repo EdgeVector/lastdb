@@ -332,6 +332,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("daemon", "cli", "revision", "relay-url", "output"):
         parser.add_argument(f"--{name}", required=True)
+    parser.add_argument("--version-marker", help="expected /api/version marker of a published binary")
     parser.add_argument("--relay-pid", required=True, type=int)
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true" or urlsplit(args.relay_url).hostname != "127.0.0.1":

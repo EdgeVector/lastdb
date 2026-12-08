@@ -280,6 +280,7 @@ def main():
     where.add_argument("--relay-url", help="run the deployed-relay scenarios against this relay origin")
     parser.add_argument("--entry-audit", type=Path, help="the entry_audit binary (deployed relay run; the relay run finds it beside --relay-bin)")
     parser.add_argument("--revision", required=True)
+    parser.add_argument("--version-marker", help="expected /api/version marker of a published binary")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--scale-writes", type=int, default=int(os.environ.get("PROOF_SCALE_WRITES", "20000")),
                         help="writes of the scale step (default 20000, or PROOF_SCALE_WRITES)")
