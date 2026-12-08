@@ -17,6 +17,9 @@ use super::str_err;
 use crate::app_run::{self, AppSandboxContext, ENV_BOUND_APP_SOCKETS};
 use crate::app_sandbox::{self, SandboxSpec, ENV_IN_APP_SANDBOX};
 
+#[path = "managed_step_log.rs"]
+mod log_file;
+
 const PASS: &str = "HOME PATH TMPDIR USER LOGNAME LASTDB_APPS_ROOT LANG LAST_STACK_APPS_OFF LASTDB_IN_APP_SANDBOX LASTDB_DISABLE_APP_SANDBOX LASTDB_BOUND_APP_SOCKETS";
 
 /// Step output of the background updater, one file per app, next to `current`.
@@ -118,14 +121,15 @@ fn step_log(app: &str) -> Result<PathBuf, String> {
     let root = super::managed::app_root(app)?;
     std::fs::create_dir_all(&root).map_err(str_err)?;
     let path = root.join(STEP_LOG_FILE);
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > STEP_LOG_MAX_BYTES) {
-        std::fs::write(&path, b"").map_err(str_err)?;
+    let file = log_file::append(&path)?;
+    if file.metadata().map_err(str_err)?.len() > STEP_LOG_MAX_BYTES {
+        file.set_len(0).map_err(str_err)?;
     }
     Ok(path)
 }
 
 fn log_tail(log: Option<&Path>) -> String {
-    let Some(text) = log.and_then(|p| std::fs::read(p).ok()) else {
+    let Some(text) = log.and_then(|p| log_file::read_tail(p, STEP_LOG_MAX_BYTES).ok()) else {
         return String::new();
     };
     let text = String::from_utf8_lossy(&text);
@@ -179,6 +183,8 @@ fn command(
 ) -> Result<(Command, ProbeHomeGuard), String> {
     let step_paths = app_paths(invoke.home, invoke.app, invoke.phase)?;
     let apps_root = super::managed::apps_root()?;
+    // Hold the validated file before constructing any permission for its path.
+    let log = invoke.log.map(log_file::append).transpose()?;
     let bound_socket = (invoke.phase == StepPhase::Registered && step_paths.ctx.paths.bound)
         .then_some(step_paths.ctx.paths.socket.as_path());
     let spec = SandboxSpec {
@@ -205,12 +211,7 @@ fn command(
         .current_dir(invoke.source)
         .env_clear();
     cmd.stdin(Stdio::null());
-    if let Some(log) = invoke.log {
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(log)
-            .map_err(|e| format!("could not open {}: {e}", log.display()))?;
+    if let Some(file) = log {
         cmd.stdout(Stdio::from(file.try_clone().map_err(str_err)?))
             .stderr(Stdio::from(file));
     } else {

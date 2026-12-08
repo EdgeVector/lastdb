@@ -56,6 +56,9 @@ def exercise(app):
     environment = dict(node.environment, LASTDB_APPS_ROOT=str(apps_root))
     before = log.read_text().count(MARK) if log.exists() else 0
     if not getattr(app, "managed_stdio_installed", False):
+        bin_dir = Path(environment["HOME"]) / ".local" / "bin"
+        bin_dir.mkdir(parents=True)
+        (bin_dir / "lastdb").symlink_to(node.binaries / "lastdb")
         source = node.root / "managed-stdio-source"
         (source / "bin").mkdir(parents=True)
         sibling.parent.mkdir(parents=True)
