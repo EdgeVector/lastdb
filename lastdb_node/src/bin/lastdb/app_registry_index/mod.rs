@@ -127,39 +127,6 @@ impl IndexLocation {
         }
     }
 
-    pub(super) async fn fetch_interface(
-        &self,
-        channel: &str,
-        api: u32,
-    ) -> Result<(Vec<u8>, Vec<u8>), String> {
-        validate_channel(channel)?;
-        let addr = self.fetch_address(channel, api);
-        let shown = self.describe_interface(channel, api);
-        let sig = format!("{addr}.sig");
-        let shown_sig = format!("{shown}.sig");
-        if matches!(self, Self::Dir(_)) {
-            if !Path::new(&addr).exists() {
-                return Err(format!("{ABSENT}: {shown}"));
-            }
-            let b = std::fs::read(&addr).map_err(|e| format!("{shown}: {e}"))?;
-            let s = std::fs::read(&sig).map_err(|e| format!("{shown_sig}: {e}"))?;
-            return Ok((b, s));
-        }
-        let Self::Url { base, .. } = self else {
-            unreachable!()
-        };
-        if !base.starts_with("https://") {
-            return Err("registry list URL must use HTTPS".into());
-        }
-        let client = registry_http_client()?;
-        let bytes = fetch_url(client, &addr, &shown).await?;
-        // A list without its signature is a failed read, not an absent list.
-        let signature = fetch_url(client, &sig, &shown_sig)
-            .await
-            .map_err(|e| e.replacen(ABSENT, "registry list signature is missing", 1))?;
-        Ok((bytes, signature))
-    }
-
     pub fn resolve(
         flag: Option<&str>,
         env_override: Option<lastdb_node::profile::endpoints::Environment>,
@@ -223,16 +190,6 @@ pub(crate) fn registry_http_client() -> Result<&'static reqwest::Client, String>
         .map_err(str_err)?;
     let _ = CLIENT.set(built);
     CLIENT.get().ok_or_else(|| "HTTP client unavailable".into())
-}
-
-async fn fetch_url(client: &reqwest::Client, url: &str, shown: &str) -> Result<Vec<u8>, String> {
-    fetch_url_capped(
-        client,
-        url,
-        shown,
-        lastdb_cloud_api::registry::MAX_INDEX_OBJECT_BYTES as u64,
-    )
-    .await
 }
 
 /// One GET with the registry's error shapes and a byte cap. A 403 or 404 is the
