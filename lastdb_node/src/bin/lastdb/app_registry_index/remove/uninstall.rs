@@ -23,16 +23,11 @@ pub(super) fn pick(held: &[Held]) -> Option<&Held> {
 /// Run the list in the version's source tree, like the install steps. A failed
 /// step is an error, and the caller has not deleted anything yet.
 pub(super) fn run(app: &str, home: &Path, item: &Held) -> Result<Value, String> {
-    let restricted = item
-        .receipt
-        .as_ref()
-        .is_some_and(|receipt| receipt.listing.access.is_some());
     super::super::managed_steps::steps(
         &item.dir.join("source"),
         home,
         app,
         &item.plan.uninstall,
-        restricted,
         super::super::managed_steps::StepPhase::Uninstall,
     )
     .map_err(|error| format!("app '{app}' was not removed. Its uninstall step failed: {error}"))?;

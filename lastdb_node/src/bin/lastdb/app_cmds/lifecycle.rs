@@ -1,17 +1,16 @@
 //! Installed app status inspection and fleet/per-app upgrade operations.
 
-use super::{dependency_install, parse_catalog_env, print_pretty_json, CatalogSource};
+use super::{dependency_install, parse_catalog_env, CatalogSource};
 #[path = "upgrade_output.rs"]
 mod upgrade_output;
 use crate::app_registry_index::{self as registry, managed as host};
 use app_identity_crypto::DependencyRequirements;
 use lastdb_node::profile::endpoints::Environment;
-use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
-pub(super) use upgrade_output::UpgradeOutcome;
+pub(super) use upgrade_output::{status_apps, UpgradeOutcome};
 
-fn installed_app_ids() -> Result<Vec<String>, String> {
+pub(super) fn installed_app_ids() -> Result<Vec<String>, String> {
     let root = host::apps_root()?;
     if !root.exists() {
         return Ok(Vec::new());
@@ -49,6 +48,7 @@ fn verify_and_skip(root: &Path, home: &Path) -> Result<Option<UpgradeTarget>, St
 
 fn prepare_target(
     home: &Path,
+    all: bool,
     consent: dependency_install::Consent<'_>,
     polling: bool,
     src: &CatalogSource,
@@ -56,7 +56,7 @@ fn prepare_target(
 ) -> Result<Option<UpgradeTarget>, String> {
     let root = host::app_root(app)?;
     let cur = host::receipt(&root.join("current"))?;
-    if polling && cur.trust == "local-checkout" {
+    if (all || polling) && cur.trust == "local-checkout" {
         return verify_and_skip(&root, home);
     }
     let env_override = parse_catalog_env(src.env.as_deref())?;
@@ -92,6 +92,9 @@ fn prepare_target(
     let default_public =
         lastdb_node::profile::endpoints::registry_index_url_for(target_env).trim_end_matches('/');
     let index = src.index.clone().or(migrated).or_else(|| {
+        if cur.trust == "local-checkout" {
+            return None;
+        }
         let cur_index = cur.index.trim().trim_end_matches('/');
         (env_override.is_none() && cur_index != default_public).then(|| cur.index.clone())
     });
@@ -298,7 +301,7 @@ pub(super) fn upgrade_apps(
     let (mut results, mut failed) = (Vec::new(), false);
     let mut targets = Vec::new();
     for app in &names {
-        match prepare_target(home, consent, polling, src, app) {
+        match prepare_target(home, all, consent, polling, src, app) {
             Ok(Some(target)) => targets.push(target),
             Ok(None) => {}
             Err(error) => {
@@ -306,7 +309,7 @@ pub(super) fn upgrade_apps(
                 results.push(UpgradeOutcome::ErrorState {
                     app: app.clone(),
                     state: "red",
-                    error,
+                    error: registry::private_lists::redact_locator(&error),
                 });
             }
         }
@@ -333,7 +336,7 @@ pub(super) fn upgrade_apps(
                     &apps,
                     polling,
                     is_unlisted,
-                    error,
+                    &error,
                 );
             }
         }
@@ -342,45 +345,4 @@ pub(super) fn upgrade_apps(
     (!failed)
         .then_some(())
         .ok_or_else(|| "one or more app upgrades failed; prior versions retained".into())
-}
-
-pub(super) fn status_apps(home: &Path, app_id: Option<&str>, check: bool) -> Result<(), String> {
-    let names = app_id.map_or_else(installed_app_ids, |app| Ok(vec![app.to_owned()]))?;
-    let (mut rows, mut failed) = (Vec::new(), false);
-    for app in names {
-        let root = host::app_root(&app)?;
-        match host::receipt(&root.join("current")) {
-            Ok(mut r) => {
-                // With --check: the app's probe, then one read through every field its
-                // key its manifest declares. A probe can pass while the node refuses those.
-                let probe = host::verify(&root, check.then_some(home), &r)
-                    .and_then(|()| {
-                        if check && !r.inactive {
-                            registry::key_reads::check(&root, home, &r)
-                        } else {
-                            Ok(())
-                        }
-                    })
-                    .err();
-                failed |= probe.is_some();
-                let state = match (probe.is_some(), r.inactive) {
-                    (true, _) => "red",
-                    (false, true) => "inactive",
-                    (false, false) => "current",
-                };
-                let act = std::fs::read_link(root.join("current")).ok();
-                let pri = std::fs::read_link(root.join("previous")).ok();
-                r.index = registry::private_lists::redact_locator(&r.index);
-                rows.push(json!({"app": app, "state": state, "installed_release": r.sha, "active_release": act, "prior_release": pri, "probe": probe, "receipt": r}));
-            }
-            Err(error) => {
-                failed = true;
-                rows.push(json!({"app": app, "state": "not_installed", "error": error}));
-            }
-        }
-    }
-    print_pretty_json(&rows);
-    (!failed)
-        .then_some(())
-        .ok_or_else(|| "one or more apps are unhealthy".into())
 }

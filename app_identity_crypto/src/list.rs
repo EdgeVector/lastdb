@@ -5,8 +5,9 @@ use crate::{
         check_release_identities, decode_v2_entries, quarantine_app_by_id, validate_entry_fields,
         IncompatibleEntry,
     },
-    revocation::inspect_v2_revocations,
-    rotation::{parse_raw_list_doc, signer_authorized_for_publisher, RawListDoc},
+    revocation::{inspect_v2_revocations, FutureRevocation},
+    rotation::signer_authorized_for_publisher,
+    rotation_compat::{inspect_v2_rotations, parse_raw_list_doc, FutureRotation, RawListDoc},
     tarball::decode_v2_tarballs,
     verify, verify_detached_index_signature_with_key, verify_index_envelope_with_key, VerifyingKey,
     LIST_CHANNELS, MAX_LIST_BYTES, SIGNATURE_LEN,
@@ -171,9 +172,7 @@ fn validate_and_decode_list(
     if raw.list_version == 1 {
         return decode_v1_list(raw, channel, api_version);
     }
-    for rotation in &raw.key_rotations {
-        crate::verify_key_rotation(rotation)?;
-    }
+    let (key_rotations, future_rots) = inspect_v2_rotations(&raw.key_rotations)?;
     let (revocations, future_revs) =
         inspect_v2_revocations(&raw.revocations, channel, api_version)?;
     let (mut apps, mut releases, mut incompatible) = decode_v2_entries(
@@ -189,38 +188,13 @@ fn validate_and_decode_list(
         incompatible.iter().map(|inc| inc.app_id.clone()).collect();
     let (mut tarballs, tarball_quarantines) =
         decode_v2_tarballs(&raw.tarballs, &apps, &releases, &already_quarantined)?;
-    for (app_id, reason) in tarball_quarantines {
-        quarantine_app_by_id(
-            &app_id,
-            reason,
-            &mut apps,
-            &mut releases,
-            &mut tarballs,
-            &mut incompatible,
-        );
-    }
-    for (rev_app_id, rev_signer, reason) in future_revs {
-        let authorized = apps.iter().chain(&releases).any(|entry| {
-            entry.app_id == rev_app_id
-                && signer_authorized_for_publisher(
-                    &rev_app_id,
-                    &entry.publisher_key,
-                    &rev_signer,
-                    &raw.key_rotations,
-                    &revocations,
-                )
-        }) || incompatible.iter().any(|inc| inc.app_id == rev_app_id);
-        if authorized {
-            quarantine_app_by_id(
-                &rev_app_id,
-                reason,
-                &mut apps,
-                &mut releases,
-                &mut tarballs,
-                &mut incompatible,
-            );
-        }
-    }
+    apply_v2_quarantines(
+        (&mut apps, &mut releases, &mut tarballs, &mut incompatible),
+        (&key_rotations, &revocations),
+        tarball_quarantines,
+        future_revs,
+        future_rots,
+    );
     Ok(LoadedInterfaceList {
         list: InterfaceList {
             list_version: raw.list_version,
@@ -234,10 +208,65 @@ fn validate_and_decode_list(
             releases,
             tarballs,
             revocations,
-            key_rotations: raw.key_rotations,
+            key_rotations,
         },
         incompatible,
     })
+}
+
+type MutableV2Catalog<'a> = (
+    &'a mut Vec<ListEntry>,
+    &'a mut Vec<ListEntry>,
+    &'a mut BTreeMap<String, crate::RegistryTarballMeta>,
+    &'a mut Vec<IncompatibleEntry>,
+);
+
+fn apply_v2_quarantines(
+    (apps, releases, tarballs, incompatible): MutableV2Catalog<'_>,
+    (key_rotations, revocations): (
+        &[crate::SignedAppKeyRotation],
+        &[crate::SignedAppRevocation],
+    ),
+    tarball_quarantines: Vec<(String, String)>,
+    future_revs: Vec<FutureRevocation>,
+    future_rots: Vec<FutureRotation>,
+) {
+    for (app_id, reason) in tarball_quarantines {
+        quarantine_app_by_id(&app_id, reason, apps, releases, tarballs, incompatible);
+    }
+    for (rev_app_id, rev_signer, reason) in future_revs {
+        let authorized = apps.iter().chain(releases.iter()).any(|entry| {
+            entry.app_id == rev_app_id
+                && signer_authorized_for_publisher(
+                    &rev_app_id,
+                    &entry.publisher_key,
+                    &rev_signer,
+                    key_rotations,
+                    revocations,
+                )
+        }) || incompatible.iter().any(|inc| inc.app_id == rev_app_id);
+        if authorized {
+            quarantine_app_by_id(&rev_app_id, reason, apps, releases, tarballs, incompatible);
+        }
+    }
+    for (rot_app_id, rot_old_key, reason) in future_rots {
+        let authorized = apps.iter().chain(releases.iter()).any(|entry| {
+            entry.app_id == rot_app_id
+                && signer_authorized_for_publisher(
+                    &rot_app_id,
+                    &entry.publisher_key,
+                    &rot_old_key,
+                    key_rotations,
+                    revocations,
+                )
+        }) || key_rotations
+            .iter()
+            .any(|rot| rot.app_id == rot_app_id && rot.new_publisher_key == rot_old_key)
+            || incompatible.iter().any(|inc| inc.app_id == rot_app_id);
+        if authorized {
+            quarantine_app_by_id(&rot_app_id, reason, apps, releases, tarballs, incompatible);
+        }
+    }
 }
 
 fn decode_v1_list(

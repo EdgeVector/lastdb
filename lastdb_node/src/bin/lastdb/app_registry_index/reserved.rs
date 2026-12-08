@@ -85,6 +85,10 @@ pub(super) fn safe_git_command() -> Command {
     .find(|candidate| Path::new(candidate).is_file())
     .unwrap_or("/usr/bin/git");
     let mut cmd = Command::new(program);
+    cmd.env("GIT_CONFIG_NOSYSTEM", "1");
+    if std::env::var_os("GIT_CONFIG_GLOBAL").is_none() {
+        cmd.env("GIT_CONFIG_GLOBAL", "/dev/null");
+    }
     cmd.args([
         "-c",
         "core.hooksPath=/dev/null",

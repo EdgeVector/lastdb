@@ -52,14 +52,18 @@ pub(crate) fn revocation_matches_with_rotations(
     if rotations.is_empty() {
         return false;
     }
+    use app_identity_crypto::AppRevocationTargetType;
     let stmt = &revocation.statement;
+    let key_wide = matches!(
+        stmt.target.target_type,
+        AppRevocationTargetType::DelegateKey | AppRevocationTargetType::PublisherKey
+    );
     if stmt.app_id != entry.app_id
         || stmt.channel != entry.channel
-        || stmt.api_version != entry.api_version
+        || (!key_wide && stmt.api_version != entry.api_version)
     {
         return false;
     }
-    use app_identity_crypto::AppRevocationTargetType;
     let target_matches = match stmt.target.target_type {
         AppRevocationTargetType::Version => entry.app_version == stmt.target.value,
         AppRevocationTargetType::Sha => entry.sha == stmt.target.value,
@@ -72,22 +76,12 @@ pub(crate) fn revocation_matches_with_rotations(
     if !target_matches {
         return false;
     }
-    let filtered: Vec<super::SignedAppRevocation> = all_revocations
-        .iter()
-        .filter(|r| {
-            !(r.statement.app_id == entry.app_id
-                && r.statement.target.target_type == AppRevocationTargetType::PublisherKey
-                && r.statement.target.value == entry.publisher_key
-                && r.signer_key != entry.publisher_key)
-        })
-        .cloned()
-        .collect();
     app_identity_crypto::has_unrevoked_rotation_path(
         &entry.app_id,
         &entry.publisher_key,
         &revocation.signer_key,
         rotations,
-        &filtered,
+        all_revocations,
     )
 }
 

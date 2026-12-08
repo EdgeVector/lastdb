@@ -32,7 +32,10 @@ pub fn key_rotation_statement(
     })
 }
 
-fn validate_canonical_key(key: &str, label: &str) -> Result<crate::VerifyingKey, String> {
+pub(crate) fn validate_canonical_key(
+    key: &str,
+    label: &str,
+) -> Result<crate::VerifyingKey, String> {
     let vk = verifying_key_from_base64(key).map_err(|e| format!("invalid {label}: {e}"))?;
     if BASE64.encode(vk.as_bytes()) != key {
         return Err(format!("{label} is not canonical base64"));
@@ -79,7 +82,7 @@ pub fn verify_key_rotation(rotation: &SignedAppKeyRotation) -> Result<(), String
             rotation.app_id
         ));
     }
-    if rotation.rotated_at.trim().is_empty() || rotation.rotated_at.len() > 64 {
+    if !crate::tarball::valid_rfc3339(&rotation.rotated_at) {
         return Err(format!(
             "key rotation rotated_at timestamp for {} is invalid",
             rotation.app_id
@@ -153,18 +156,7 @@ pub(crate) fn has_directed_rotation_path(
     if blocked_keys.contains(from_key) || blocked_keys.contains(to_key) {
         return false;
     }
-    let mut edges: HashMap<&str, Vec<&str>> = HashMap::new();
-    for rot in rotations {
-        if rot.app_id == app_id
-            && rot.old_publisher_key != rot.new_publisher_key
-            && !blocked_keys.contains(rot.old_publisher_key.as_str())
-        {
-            edges
-                .entry(rot.old_publisher_key.as_str())
-                .or_default()
-                .push(rot.new_publisher_key.as_str());
-        }
-    }
+    let edges = build_rotation_edges(app_id, rotations, blocked_keys);
     let mut visited = HashSet::from([from_key]);
     let mut queue = VecDeque::from([(from_key, 0usize)]);
     while let Some((current, hops)) = queue.pop_front() {
@@ -184,6 +176,54 @@ pub(crate) fn has_directed_rotation_path(
         }
     }
     false
+}
+
+fn build_rotation_edges<'a>(
+    app_id: &str,
+    rotations: &'a [SignedAppKeyRotation],
+    blocked_keys: &HashSet<&str>,
+) -> HashMap<&'a str, Vec<&'a str>> {
+    let mut edges: HashMap<&'a str, Vec<&'a str>> = HashMap::new();
+    for rot in rotations {
+        if rot.app_id == app_id
+            && rot.old_publisher_key != rot.new_publisher_key
+            && !blocked_keys.contains(rot.old_publisher_key.as_str())
+        {
+            let list = edges.entry(rot.old_publisher_key.as_str()).or_default();
+            let next = rot.new_publisher_key.as_str();
+            if !list.contains(&next) {
+                list.push(next);
+            }
+        }
+    }
+    edges
+}
+
+fn authorized_key_revokers<'a>(
+    app_id: &str,
+    rotations: &'a [SignedAppKeyRotation],
+    revocations: &'a [SignedAppRevocation],
+    self_revoked: &HashSet<&'a str>,
+) -> HashMap<&'a str, Vec<&'a str>> {
+    let mut revokers: HashMap<&'a str, Vec<&'a str>> = HashMap::new();
+    for rev in revocations {
+        if rev.statement.app_id != app_id
+            || rev.statement.target.target_type != AppRevocationTargetType::PublisherKey
+        {
+            continue;
+        }
+        let target = rev.statement.target.value.as_str();
+        let signer = rev.signer_key.as_str();
+        if signer == target
+            || has_directed_rotation_path(app_id, target, signer, rotations, self_revoked)
+        {
+            let list = revokers.entry(target).or_default();
+            if !list.contains(&signer) {
+                list.push(signer);
+            }
+        }
+    }
+    revokers
 }
 
 pub(crate) fn signer_authorized_for_publisher(
@@ -207,7 +247,9 @@ pub(crate) fn signer_authorized_for_publisher(
 }
 
 /// Return whether a valid, loop-free directed rotation path (up to [`MAX_KEY_ROTATION_HOPS`])
-/// connects `from_key` to `to_key` for `app_id` without traversing any revoked `old_publisher_key`.
+/// connects `from_key` to `to_key` for `app_id`, allowing successor revocations signed along
+/// (or downstream of) the path to `to_key` while rejecting self-revoked keys, revoked `to_key`,
+/// and forked branches whose key was revoked by a divergent descendant.
 #[must_use]
 pub fn has_unrevoked_rotation_path(
     app_id: &str,
@@ -216,111 +258,60 @@ pub fn has_unrevoked_rotation_path(
     rotations: &[SignedAppKeyRotation],
     revocations: &[SignedAppRevocation],
 ) -> bool {
+    let self_revoked = self_revoked_keys(app_id, revocations);
+    let revokers = authorized_key_revokers(app_id, rotations, revocations, &self_revoked);
+    if revokers.contains_key(to_key) {
+        return false;
+    }
     if from_key == to_key {
         return true;
     }
-    let self_revoked = self_revoked_keys(app_id, revocations);
-    let mut revoked_keys = self_revoked.clone();
-    for rev in revocations {
-        if rev.statement.app_id == app_id
-            && rev.statement.target.target_type == AppRevocationTargetType::PublisherKey
-            && (rev.signer_key == rev.statement.target.value
-                || has_directed_rotation_path(
-                    app_id,
-                    &rev.statement.target.value,
-                    &rev.signer_key,
-                    rotations,
-                    &self_revoked,
-                ))
-        {
-            revoked_keys.insert(rev.statement.target.value.as_str());
+    if self_revoked.contains(from_key) {
+        return false;
+    }
+    let edges = build_rotation_edges(app_id, rotations, &self_revoked);
+    let mut queue: VecDeque<Vec<&str>> = VecDeque::from([vec![from_key]]);
+    let mut expansions = 0usize;
+    while let Some(path) = queue.pop_front() {
+        if path.len() > MAX_KEY_ROTATION_HOPS || expansions >= 1024 {
+            continue;
+        }
+        expansions += 1;
+        let Some(next_keys) = path.last().and_then(|cur| edges.get(cur)) else {
+            continue;
+        };
+        for &next in next_keys {
+            if path.contains(&next) {
+                continue;
+            }
+            let mut next_path = Vec::with_capacity(path.len() + 1);
+            next_path.extend_from_slice(&path);
+            next_path.push(next);
+            if next == to_key {
+                let valid = next_path.iter().enumerate().all(|(idx, &key)| {
+                    revokers.get(key).is_none_or(|signers| {
+                        let suffix = &next_path[idx + 1..];
+                        signers.iter().all(|s| {
+                            suffix.contains(s)
+                                || has_directed_rotation_path(
+                                    app_id,
+                                    to_key,
+                                    s,
+                                    rotations,
+                                    &self_revoked,
+                                )
+                        })
+                    })
+                });
+                if valid {
+                    return true;
+                }
+                continue;
+            }
+            if !self_revoked.contains(next) {
+                queue.push_back(next_path);
+            }
         }
     }
-    has_directed_rotation_path(app_id, from_key, to_key, rotations, &revoked_keys)
-}
-
-pub(crate) struct RawListDoc {
-    pub list_version: u32,
-    pub channel: String,
-    pub api_version: u32,
-    pub generated_at: String,
-    pub expires_at: Option<String>,
-    pub environment: Option<String>,
-    pub seq: u64,
-    pub apps: Vec<Value>,
-    pub releases: Vec<Value>,
-    pub tarballs: serde_json::Map<String, Value>,
-    pub revocations: Vec<Value>,
-    pub key_rotations: Vec<SignedAppKeyRotation>,
-}
-
-pub(crate) fn parse_raw_list_doc(bytes: &[u8]) -> Result<RawListDoc, String> {
-    let invalid = |msg: &str| format!("invalid registry list: {msg}");
-    let root: Value = serde_json::from_slice(bytes).map_err(|e| invalid(&e.to_string()))?;
-    let obj = root
-        .as_object()
-        .ok_or_else(|| invalid("expected JSON object"))?;
-    let parse_u32 = |key: &str| -> Result<u32, String> {
-        let n = obj
-            .get(key)
-            .and_then(Value::as_u64)
-            .ok_or_else(|| invalid(key))?;
-        u32::try_from(n).map_err(|_| invalid(key))
-    };
-    let parse_opt_str = |key: &str| -> Result<Option<String>, String> {
-        match obj.get(key) {
-            None | Some(Value::Null) => Ok(None),
-            Some(Value::String(s)) => Ok(Some(s.clone())),
-            Some(_) => Err(invalid(key)),
-        }
-    };
-    let parse_opt_array = |key: &str| -> Result<Vec<Value>, String> {
-        match obj.get(key) {
-            None => Ok(Vec::new()),
-            Some(Value::Array(arr)) => Ok(arr.clone()),
-            Some(_) => Err(invalid(key)),
-        }
-    };
-    let tarballs = match obj.get("tarballs") {
-        None => serde_json::Map::new(),
-        Some(Value::Object(map)) => map.clone(),
-        Some(_) => return Err(invalid("tarballs")),
-    };
-    let raw_rotations = parse_opt_array("key_rotations")?;
-    let mut key_rotations = Vec::with_capacity(raw_rotations.len());
-    for rot_val in raw_rotations {
-        key_rotations.push(
-            serde_json::from_value::<SignedAppKeyRotation>(rot_val)
-                .map_err(|e| invalid(&e.to_string()))?,
-        );
-    }
-    Ok(RawListDoc {
-        list_version: parse_u32("list_version")?,
-        channel: obj
-            .get("channel")
-            .and_then(Value::as_str)
-            .ok_or_else(|| invalid("channel"))?
-            .to_owned(),
-        api_version: parse_u32("api_version")?,
-        generated_at: obj
-            .get("generated_at")
-            .and_then(Value::as_str)
-            .ok_or_else(|| invalid("generated_at"))?
-            .to_owned(),
-        expires_at: parse_opt_str("expires_at")?,
-        environment: parse_opt_str("environment")?,
-        seq: obj
-            .get("seq")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| invalid("seq"))?,
-        apps: obj
-            .get("apps")
-            .and_then(Value::as_array)
-            .ok_or_else(|| invalid("apps"))?
-            .clone(),
-        releases: parse_opt_array("releases")?,
-        tarballs,
-        revocations: parse_opt_array("revocations")?,
-        key_rotations,
-    })
+    false
 }

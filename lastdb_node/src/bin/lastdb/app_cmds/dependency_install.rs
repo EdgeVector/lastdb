@@ -131,9 +131,7 @@ fn run_plan(
     )?;
     let accepted =
         dependency_consent::approve(&document, &hash, &prepared, &approval_roots, &req.consent)?;
-    if serde_json::to_value(dependency_state::installed_quiet()?).map_err(|e| e.to_string())?
-        != serde_json::to_value(&installed).map_err(|e| e.to_string())?
-    {
+    if !host::same_installed_state(&dependency_state::installed_quiet()?, &installed)? {
         return Err(
             "installed app state changed after resolution; resolve and approve the new plan".into(),
         );

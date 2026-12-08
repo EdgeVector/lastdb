@@ -52,6 +52,7 @@ struct UnpackState {
     member_count: usize,
     total_uncompressed: usize,
     has_manifest: bool,
+    seen_lower: std::collections::HashSet<String>,
     entries: Vec<TarballManifestEntry>,
 }
 
@@ -66,6 +67,7 @@ pub(super) fn unpack_tar_stream(
         member_count: 0,
         total_uncompressed: 0,
         has_manifest: false,
+        seen_lower: std::collections::HashSet::new(),
         entries: Vec::new(),
     };
 
@@ -159,6 +161,11 @@ fn unpack_tar_member(
     let Some(rel_path) = norm_opt else {
         return Ok(());
     };
+    if !state.seen_lower.insert(rel_path.to_ascii_lowercase()) {
+        return Err(format!(
+            "tarball contains duplicate or case-colliding path '{rel_path}'"
+        ));
+    }
 
     if typeflag == b'5' {
         ensure_real_dir(checkout, &rel_path)?;
@@ -329,7 +336,7 @@ fn normalize_tar_path(raw: &str, is_dir: bool) -> Result<Option<String>, String>
     let parts: Vec<&str> = s.split('/').collect();
     if parts
         .iter()
-        .any(|p| p.is_empty() || *p == "." || *p == ".." || *p == ".git")
+        .any(|p| p.is_empty() || *p == "." || *p == ".." || p.eq_ignore_ascii_case(".git"))
     {
         return Err(format!("tarball contains a forbidden path '{raw}'"));
     }

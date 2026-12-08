@@ -179,6 +179,7 @@ fn has_artifacts(root: &Path) -> bool {
         "versions",
         "rejected-source",
         "last-checked",
+        "last-steps.log",
     ] {
         if root.join(name).symlink_metadata().is_ok() {
             return true;

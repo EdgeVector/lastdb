@@ -179,17 +179,17 @@ pub(super) fn push_group_error(
     apps: &[&str],
     polling: bool,
     unlisted: bool,
-    error: String,
+    error: &str,
 ) -> bool {
     if polling && apps.len() == 1 && unlisted {
         results.push(UpgradeOutcome::ErrorState {
             app: apps[0].to_owned(),
             state: "unlisted",
-            error,
+            error: registry::private_lists::redact_locator(error),
         });
         return false;
     }
-    if let Some(mut pending) = super::super::dependency_install::pending_error(&error) {
+    if let Some(mut pending) = super::super::dependency_install::pending_error(error) {
         pending["app"] = json!(apps[0]);
         if apps.len() > 1 {
             pending["apps"] = json!(apps);
@@ -201,11 +201,12 @@ pub(super) fn push_group_error(
         || error.contains("--accept-install")
         || error.contains(super::super::INCOMPATIBLE_APP_NEEDLE);
     let state = if blocked { "blocked" } else { "red" };
+    let redacted = registry::private_lists::redact_locator(error);
     for app in apps {
         results.push(UpgradeOutcome::ErrorState {
             app: (*app).to_owned(),
             state,
-            error: error.clone(),
+            error: redacted.clone(),
         });
     }
     true
@@ -227,4 +228,58 @@ pub(super) fn emit(outcomes: &[UpgradeOutcome], json_mode: bool, polling: bool) 
     for outcome in outcomes {
         println!("{}", outcome.human_line());
     }
+}
+
+pub(crate) fn status_apps(
+    home: &std::path::Path,
+    app_id: Option<&str>,
+    check: bool,
+) -> Result<(), String> {
+    let names = app_id.map_or_else(super::installed_app_ids, |app| Ok(vec![app.to_owned()]))?;
+    let (mut rows, mut failed) = (Vec::new(), false);
+    for app in names {
+        let root = host::app_root(&app)?;
+        match host::receipt(&root.join("current")) {
+            Ok(r) => {
+                // With --check: the app's probe, then one read through every field
+                // key its manifest declares. A probe can pass while the node refuses those.
+                let probe = host::verify(&root, check.then_some(home), &r)
+                    .and_then(|()| {
+                        if check && !r.inactive {
+                            registry::key_reads::check(&root, home, &r)
+                        } else {
+                            Ok(())
+                        }
+                    })
+                    .err();
+                failed |= probe.is_some();
+                let state = match (probe.is_some(), r.inactive) {
+                    (true, _) => "red",
+                    (false, true) => "inactive",
+                    (false, false) => "current",
+                };
+                let act = std::fs::read_link(root.join("current")).ok();
+                let pri = std::fs::read_link(root.join("previous")).ok();
+                let redacted = redact_receipt(&r);
+                rows.push(json!({
+                    "app": app,
+                    "state": state,
+                    "installed_release": redacted.sha,
+                    "active_release": act,
+                    "prior_release": pri,
+                    "probe": probe,
+                    "receipt": redacted,
+                }));
+            }
+            Err(error) => {
+                failed = true;
+                let redacted_err = registry::private_lists::redact_locator(&error);
+                rows.push(json!({"app": app, "state": "not_installed", "error": redacted_err}));
+            }
+        }
+    }
+    super::super::print_pretty_json(&rows);
+    (!failed)
+        .then_some(())
+        .ok_or_else(|| "one or more apps are unhealthy".into())
 }

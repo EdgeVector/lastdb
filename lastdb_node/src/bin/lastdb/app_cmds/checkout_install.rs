@@ -56,13 +56,10 @@ fn build_resolution(
     if !app_identity_crypto::valid_app_version(version) {
         return Err("version must be a valid SemVer 2.0.0 release without +build".into());
     }
-    let access = manifest
-        .get("access")
-        .map(|decl| {
-            let listed = listed_schemas(manifest, app_id)?;
-            serde_json::from_value(declared_access(&listed, decl)?).map_err(|e| e.to_string())
-        })
-        .transpose()?;
+    let decl = manifest.get("access").ok_or("manifest requires access")?;
+    let listed = listed_schemas(manifest, app_id)?;
+    let access =
+        Some(serde_json::from_value(declared_access(&listed, decl)?).map_err(|e| e.to_string())?);
     let dependencies = manifest
         .get("dependencies")
         .is_some()

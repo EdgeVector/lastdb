@@ -58,8 +58,22 @@ pub fn set_home_environment(env: Environment) -> bool {
 }
 
 fn matches_base(configured: &str, url: &str) -> bool {
-    let base = configured.trim_end_matches('/');
-    !base.is_empty() && base == url
+    let base = configured.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return false;
+    }
+    let candidate = url.trim().trim_end_matches('/');
+    if let (Some(norm_base), Some(norm_url)) = (
+        super::url_norm::normalize_http_url(base),
+        super::url_norm::normalize_http_url(candidate),
+    ) {
+        return norm_base == norm_url;
+    }
+    !base.starts_with("http://")
+        && !base.starts_with("https://")
+        && !candidate.starts_with("http://")
+        && !candidate.starts_with("https://")
+        && base == candidate
 }
 
 #[must_use]
@@ -88,14 +102,18 @@ pub fn environment_for_registry_api_url(api_url: &str) -> Option<Environment> {
 
 #[must_use]
 pub fn private_list_prefix_for(index_url: &str) -> Option<(Environment, &str)> {
-    let url = index_url.trim().trim_end_matches('/');
+    let trimmed_raw = index_url.trim().trim_end_matches('/');
+    let norm_url =
+        super::url_norm::normalize_http_url(trimmed_raw).unwrap_or_else(|| trimmed_raw.to_owned());
     for env in [Environment::Prod, Environment::Dev] {
-        let base = registry_index_url_for(env).trim_end_matches('/');
-        if base.is_empty() {
+        let raw_base = registry_index_url_for(env).trim().trim_end_matches('/');
+        if raw_base.is_empty() {
             continue;
         }
-        let Some(prefix) = url
-            .strip_prefix(base)
+        let norm_base =
+            super::url_norm::normalize_http_url(raw_base).unwrap_or_else(|| raw_base.to_owned());
+        let Some(prefix) = norm_url
+            .strip_prefix(&norm_base)
             .and_then(|s| s.strip_prefix("/private/"))
         else {
             continue;
@@ -105,7 +123,11 @@ pub fn private_list_prefix_for(index_url: &str) -> Option<(Environment, &str)> {
                 .bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         {
-            return Some((env, prefix));
+            let start = trimmed_raw.len().checked_sub(prefix.len())?;
+            let raw_slice = trimmed_raw.get(start..)?;
+            if raw_slice.eq_ignore_ascii_case(prefix) && raw_slice == prefix {
+                return Some((env, raw_slice));
+            }
         }
     }
     None

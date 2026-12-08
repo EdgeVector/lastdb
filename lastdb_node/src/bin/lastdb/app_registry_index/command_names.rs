@@ -58,6 +58,7 @@ pub(super) fn ensure_replaceable(
     command: &str,
     owned: &HashSet<String>,
 ) -> Result<(), String> {
+    ensure_no_foreign_case_collision(bin, root, command, owned)?;
     let path = bin.join(command);
     match path.symlink_metadata() {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -75,6 +76,39 @@ pub(super) fn ensure_replaceable(
     ))
 }
 
+fn ensure_no_foreign_case_collision(
+    bin: &Path,
+    root: &Path,
+    command: &str,
+    owned: &HashSet<String>,
+) -> Result<(), String> {
+    let entries = match fs::read_dir(bin) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(str_err(error)),
+    };
+    for entry in entries {
+        let entry = entry.map_err(str_err)?;
+        let Some(existing) = entry.file_name().into_string().ok() else {
+            continue;
+        };
+        if existing == command || !existing.eq_ignore_ascii_case(command) {
+            continue;
+        }
+        let existing_path = entry.path();
+        let meta = existing_path.symlink_metadata().map_err(str_err)?;
+        if !meta.file_type().is_symlink()
+            || !installed_by_app(&existing_path, root, bin, &existing, owned)?
+        {
+            return Err(format!(
+                "refusing to install command '{command}': case-colliding path {} is not a command link installed by this app",
+                existing_path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn installed_version(root: &Path, name: &str) -> Option<PathBuf> {
     let versions = fs::canonicalize(root.join("versions")).ok()?;
     let dir = fs::canonicalize(root.join(name)).ok()?;
@@ -85,7 +119,7 @@ fn add_listed(dir: &Path, app: &str, names: &mut HashSet<String>) -> Result<(), 
     let plan = InstallPlan::load(&dir.join("source"), app)
         .map_err(|error| format!("cannot read commands for installed app '{app}': {error}"))?;
     for link in plan.links {
-        names.insert(link.command);
+        names.insert(link.command.to_ascii_lowercase());
     }
     Ok(())
 }
@@ -131,7 +165,11 @@ fn lists_command(current: &Path, app: &str, command: &str) -> bool {
     }
     InstallPlan::load(&current.join("source"), app)
         .ok()
-        .is_some_and(|plan| plan.links.iter().any(|link| link.command == command))
+        .is_some_and(|plan| {
+            plan.links
+                .iter()
+                .any(|link| link.command.eq_ignore_ascii_case(command))
+        })
 }
 
 fn installed_by_app(
@@ -145,10 +183,46 @@ fn installed_by_app(
     if inside_app(&target, root) {
         return Ok(true);
     }
-    Ok(
-        (owned.contains(command) || !super::reserved::is_reserved_command(command))
-            && points_to_lastdb_launcher(path, &target, bin),
-    )
+    if !points_to_lastdb_launcher(path, &target, bin) {
+        return Ok(false);
+    }
+    if owned.contains(&command.to_ascii_lowercase()) {
+        return Ok(true);
+    }
+    if super::reserved::is_reserved_command(command) {
+        return Ok(false);
+    }
+    no_corrupt_sibling_installs(root)
+}
+
+fn no_corrupt_sibling_installs(self_root: &Path) -> Result<bool, String> {
+    let apps = managed::apps_root()?;
+    let entries = match fs::read_dir(&apps) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+        Err(error) => return Err(str_err(error)),
+    };
+    let self_name = self_root.file_name().and_then(std::ffi::OsStr::to_str);
+    for entry in entries {
+        let entry = entry.map_err(str_err)?;
+        let Some(name) = entry.file_name().into_string().ok() else {
+            continue;
+        };
+        if Some(name.as_str()) == self_name || !valid_app_id(&name) {
+            continue;
+        }
+        let current = entry.path().join("current");
+        if current.symlink_metadata().is_err() {
+            continue;
+        }
+        let Ok(receipt) = managed::receipt(&current) else {
+            return Ok(false);
+        };
+        if receipt.app_id != name || InstallPlan::load(&current.join("source"), &name).is_err() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn points_to_lastdb_launcher(path: &Path, target: &Path, bin: &Path) -> bool {

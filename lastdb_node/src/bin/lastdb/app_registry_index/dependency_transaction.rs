@@ -41,6 +41,13 @@ pub(crate) fn prepare(
     if !row.trust.starts_with("pinned:") {
         return Err("managed activation requires the pinned registry key".into());
     }
+    let allow_legacy_no_access = prior.as_ref().is_some_and(|p| p.listing.access.is_none());
+    if row.entry.access.is_none() && !allow_legacy_no_access {
+        return Err(format!(
+            "app '{}' declares no LastDB access; every app listing must declare `access`",
+            row.entry.app_id
+        ));
+    }
     let root = managed::app_root(&row.entry.app_id)?;
     fs::create_dir_all(&root).map_err(str_err)?;
     let stage = root.join(format!("stage-{}", std::process::id()));
@@ -92,6 +99,15 @@ pub(crate) fn check_manifest(source: &Path, entry: &super::ListEntry) -> Result<
         serde_json::from_slice(&managed_manifest::read_manifest(source)?).map_err(str_err)?;
     if manifest["version"].as_str() != Some(entry.app_version.as_str()) {
         return Err("source manifest version differs from the signed listing".into());
+    }
+    let manifest_has_access = manifest.get("access").is_some_and(|v| !v.is_null());
+    if entry.access.is_some() != manifest_has_access {
+        let msg = if entry.access.is_some() {
+            "source manifest requires access"
+        } else {
+            "source manifest declares access absent from the signed listing"
+        };
+        return Err(msg.into());
     }
     let declared = manifest
         .get("dependencies")
@@ -225,7 +241,7 @@ fn snapshot(prepared: &[Prepared]) -> Result<Vec<Original>, String> {
         let owned = super::command_names::owned_commands(&root, &p.row.entry.app_id)?;
         super::command_names::ensure_available(&root, &p.row.entry.app_id, &plan, &owned)?;
         for link in &plan.links {
-            if !commands.insert(link.command.clone()) {
+            if !commands.insert(link.command.to_ascii_lowercase()) {
                 return Err(format!(
                     "two selected apps claim command '{}'",
                     link.command

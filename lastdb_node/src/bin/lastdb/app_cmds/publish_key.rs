@@ -155,11 +155,10 @@ pub(super) fn load_publish_key(
     Ok(None)
 }
 
-pub(super) fn send_ci_publish(
+fn resolve_ci_publish_url(
     input: &PublishArgs,
     ci_key: &ParsedPublishKey,
-    key_source: &str,
-) -> Result<(Value, Option<String>), String> {
+) -> Result<String, String> {
     let auth = RegistryAuth {
         env: input.env.as_deref(),
         api_key: input.api_key.as_deref(),
@@ -197,6 +196,15 @@ pub(super) fn send_ci_publish(
             ci_key.env
         ));
     }
+    Ok(url)
+}
+
+pub(super) fn send_ci_publish(
+    input: &PublishArgs,
+    ci_key: &ParsedPublishKey,
+    key_source: &str,
+) -> Result<(Value, Option<String>), String> {
+    let url = resolve_ci_publish_url(input, ci_key)?;
     let mut payload = build_publish_payload(None, input, Some(ci_key.env.as_str()))?;
     if let Some(scoped) = ci_key.delegation.app_id.as_deref() {
         let app_id = payload["app_id"].as_str().unwrap_or_default();
@@ -223,7 +231,7 @@ pub(super) fn send_ci_publish(
         signing_key: &ci_key.delegate_signing_key,
         delegation: Some(&ci_key.delegation),
     };
-    upload_source_tarball(
+    let tarball_uploaded = upload_source_tarball(
         &input.manifest,
         &target,
         ci_key.api_key.as_str(),
@@ -231,6 +239,7 @@ pub(super) fn send_ci_publish(
         &payload,
         &signer,
     )?;
+    super::interface_publish::verify_public_source_reachable(&payload, tarball_uploaded)?;
     let mut response = crate::block_on(
         "app publish",
         publish_credentials::post_publish(

@@ -17,6 +17,7 @@ mod list;
 mod list_compat;
 mod revocation;
 mod rotation;
+mod rotation_compat;
 mod tarball;
 
 pub use access::{
