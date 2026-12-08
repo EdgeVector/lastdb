@@ -106,13 +106,11 @@ def write_catalog(directory, catalog, api, seq, apps, releases, tarballs=None, r
     payload = json_bytes(doc)
     digest = hashlib.sha256(payload).hexdigest()
     public = catalog.public_key().public_bytes_raw()
-    target = directory / "next" / "api" / str(api) / "releases.json"
+    target = directory / "next" / "api" / str(api) / "releases.signed.json"
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(payload)
     sig = {"alg": "ed25519", "key_id": hashlib.sha256(public).hexdigest(),
            "payload_sha256": digest, "sig": encode(catalog.sign(digest.encode("ascii")))}
-    target.with_suffix(".json.sig").write_bytes(json_bytes(sig))
-    target.with_suffix(".signed.json").write_bytes(json_bytes({"payload": encode(payload), "signature": sig}))
+    target.write_bytes(json_bytes({"payload": encode(payload), "signature": sig}))
 
 
 def preview(source, rev):

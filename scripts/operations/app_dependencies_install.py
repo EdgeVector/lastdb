@@ -122,17 +122,15 @@ class Operation:
         payload = json_bytes({"list_version": 2, "channel": "next", "api_version": api,
                               "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                               "seq": self.seq, "apps": list(latest.values()), "releases": entries})
-        target = self.index / "next/api" / str(api) / "releases.json"
+        target = self.index / "next/api" / str(api) / "releases.signed.json"
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(payload)
         digest = hashlib.sha256(payload).hexdigest()
         public = self.catalog.public_key().public_bytes_raw()
         signature = {
             "alg": "ed25519", "key_id": hashlib.sha256(public).hexdigest(),
             "payload_sha256": digest, "sig": encode(self.catalog.sign(digest.encode("ascii"))),
         }
-        target.with_suffix(".json.sig").write_bytes(json_bytes(signature))
-        target.with_suffix(".signed.json").write_bytes(json_bytes({"payload": encode(payload), "signature": signature}))
+        target.write_bytes(json_bytes({"payload": encode(payload), "signature": signature}))
 
     def receipt(self, app):
         return json.loads((self.apps / app / "current/lastdb-app-install.json").read_text())

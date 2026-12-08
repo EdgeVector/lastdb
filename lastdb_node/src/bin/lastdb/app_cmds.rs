@@ -136,6 +136,9 @@ fn saved_private_locators(
     home: &Path,
     env_override: Option<Environment>,
 ) -> Result<Vec<String>, String> {
+    if crate::app_sandbox::caller_is_sandboxed() {
+        return Ok(Vec::new());
+    }
     let env = env_override.unwrap_or_else(Environment::from_env_or_prod);
     let preferred = lastdb_node::cloud::load_verified_cloud_credentials(home)
         .ok()

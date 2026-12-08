@@ -41,9 +41,8 @@ def _write_v2_catalog(index_dir, op, seq, apps, releases):
         "apps": apps,
         "releases": releases,
     })
-    target = index_dir / "next/api" / str(api) / "releases.json"
+    target = index_dir / "next/api" / str(api) / "releases.signed.json"
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(payload)
     digest = hashlib.sha256(payload).hexdigest()
     public = op.catalog.public_key().public_bytes_raw()
     signature = {
@@ -52,10 +51,7 @@ def _write_v2_catalog(index_dir, op, seq, apps, releases):
         "payload_sha256": digest,
         "sig": encode(op.catalog.sign(digest.encode("ascii"))),
     }
-    target.with_suffix(".json.sig").write_bytes(json_bytes(signature))
-    target.with_suffix(".signed.json").write_bytes(
-        json_bytes({"payload": encode(payload), "signature": signature})
-    )
+    target.write_bytes(json_bytes({"payload": encode(payload), "signature": signature}))
 
 
 def _with_forged_sig(entry, other_key, extra=None):

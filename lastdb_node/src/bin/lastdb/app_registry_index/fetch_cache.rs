@@ -1,13 +1,17 @@
 //! Rollback-safe signed registry list caching and supported app API range merge.
 
-use std::path::PathBuf;
+use std::fs::{self, File, OpenOptions};
+use std::path::{Path, PathBuf};
 
 use app_identity_crypto::VerifyingKey;
 use disk_format::dto_home::StoredRegistryListFile as StoredList;
+use lastdb_node::profile::endpoints::{
+    environment_for_registry_index_url, registry_index_url_for, registry_list_key_for, Environment,
+};
 
 use super::{
-    str_err, validate_channel, IndexLocation, InterfaceList, LoadedInterfaceList, ABSENT,
-    NO_LIST_PREFIX,
+    retained_revocations as retained, str_err, validate_channel, IndexLocation, InterfaceList,
+    LoadedInterfaceList, ABSENT, NO_LIST_PREFIX,
 };
 
 fn cache_file(
@@ -15,38 +19,38 @@ fn cache_file(
     channel: &str,
     api: u32,
     trust: &VerifyingKey,
-    releases: bool,
 ) -> Result<PathBuf, String> {
-    let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from);
-    let state =
-        state.or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")));
+    let state = std::env::var_os("XDG_STATE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            crate::app_sandbox::caller_is_sandboxed()
+                .then(|| std::env::var_os("LASTDB_APP_DATA"))
+                .flatten()
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .filter(|dir| dir.is_absolute() && dir.is_dir())
+                .map(|dir| dir.join("state"))
+        })
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")));
     let mut root = state
         .ok_or("HOME or XDG_STATE_HOME is required for the registry cache")?
         .join(disk_format::layout::APP_REGISTRY_CACHE_DIR);
-    let prod_index = lastdb_node::profile::endpoints::registry_index_url_for(
-        lastdb_node::profile::endpoints::Environment::Prod,
-    )
-    .trim_end_matches('/');
+    let prod_index = registry_index_url_for(Environment::Prod).trim_end_matches('/');
     let trust_id = app_identity_crypto::key_id(trust);
     let pinned_prod = matches!(location, IndexLocation::Url { base, .. } if base == prod_index)
-        && app_identity_crypto::verifying_key_from_base64(
-            lastdb_node::profile::endpoints::registry_list_key_for(
-                lastdb_node::profile::endpoints::Environment::Prod,
-            ),
-        )
-        .is_ok_and(|pinned| app_identity_crypto::key_id(&pinned) == trust_id);
+        && app_identity_crypto::verifying_key_from_base64(registry_list_key_for(Environment::Prod))
+            .is_ok_and(|pinned| app_identity_crypto::key_id(&pinned) == trust_id);
     if !pinned_prod {
         let key = fold_db::hex::sha256_hex(
             format!("{trust_id}\0{}", location.fetch_address(channel, api)).as_bytes(),
         );
         root = root.join("sources").join(key);
     }
-    let name = if releases {
-        format!("{api}.releases.json")
-    } else {
-        format!("{api}.json")
-    };
-    Ok(root.join(channel).join("api").join(name))
+    Ok(root
+        .join(channel)
+        .join("api")
+        .join(format!("{api}.releases.json")))
 }
 
 enum Download {
@@ -57,7 +61,7 @@ enum Download {
 
 fn check_list_constraints(location: &IndexLocation, list: &InterfaceList) -> Result<(), String> {
     let expected = if let IndexLocation::Url { base, .. } = location {
-        lastdb_node::profile::endpoints::environment_for_registry_index_url(base)
+        environment_for_registry_index_url(base)
     } else {
         None
     };
@@ -87,20 +91,26 @@ fn check_list_constraints(location: &IndexLocation, list: &InterfaceList) -> Res
     Ok(())
 }
 
+enum CacheError {
+    Io(std::io::Error),
+    Verify(String),
+}
+
 fn read_cached_list(
-    path: &std::path::Path,
+    path: &Path,
     trust: &VerifyingKey,
     channel: &str,
     api: u32,
-) -> Result<Option<(String, LoadedInterfaceList)>, String> {
-    if !path.exists() {
-        return Ok(None);
-    }
-    let raw = std::fs::read(path).map_err(str_err)?;
-    let v: StoredList =
-        serde_json::from_slice(&raw).map_err(|e| format!("invalid registry cache: {e}"))?;
+) -> Result<Option<(String, LoadedInterfaceList)>, CacheError> {
+    let raw = match fs::read(path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(CacheError::Io(err)),
+    };
+    let v: StoredList = serde_json::from_slice(&raw)
+        .map_err(|e| CacheError::Verify(format!("invalid registry cache: {e}")))?;
     if v.payload_sha256 != fold_db::hex::sha256_hex(&v.bytes) {
-        return Err("registry cache digest mismatch".into());
+        return Err(CacheError::Verify("registry cache digest mismatch".into()));
     }
     let loaded = app_identity_crypto::load_interface_list_detailed(
         &v.bytes,
@@ -108,19 +118,16 @@ fn read_cached_list(
         trust,
         channel,
         api,
-    )?;
+    )
+    .map_err(CacheError::Verify)?;
     Ok(Some((v.payload_sha256, loaded)))
 }
 
-fn write_cached_list(
-    path: &std::path::Path,
-    parent: &std::path::Path,
-    val: &StoredList,
-) -> Result<(), String> {
+fn write_cached_list(path: &Path, parent: &Path, val: &StoredList) -> Result<(), String> {
     use std::io::Write as _;
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     let encoded = serde_json::to_vec(val).map_err(str_err)?;
-    let mut opts = std::fs::OpenOptions::new();
+    let mut opts = OpenOptions::new();
     opts.create(true).truncate(true).write(true);
     #[cfg(unix)]
     {
@@ -131,8 +138,8 @@ fn write_cached_list(
     file.write_all(&encoded).map_err(str_err)?;
     file.sync_all().map_err(str_err)?;
     drop(file);
-    std::fs::rename(&tmp, path).map_err(str_err)?;
-    std::fs::File::open(parent)
+    fs::rename(&tmp, path).map_err(str_err)?;
+    File::open(parent)
         .and_then(|f| f.sync_all())
         .map_err(str_err)
 }
@@ -142,7 +149,6 @@ fn verify_downloaded_list(
     channel: &str,
     api: u32,
     trust: &VerifyingKey,
-    releases: bool,
     fetched: Result<(Vec<u8>, Vec<u8>), String>,
 ) -> Download {
     match fetched {
@@ -152,7 +158,7 @@ fn verify_downloaded_list(
             )
             .and_then(|loaded| {
                 check_list_constraints(location, &loaded.list)?;
-                if releases != (loaded.list.list_version == 2) {
+                if loaded.list.list_version != 2 {
                     return Err(
                         "registry catalogue grammar does not match the requested path".into(),
                     );
@@ -177,46 +183,101 @@ fn verify_downloaded_list(
     }
 }
 
+struct OpenedCache {
+    parent: PathBuf,
+    path: PathBuf,
+    _lock: File,
+    cached: Option<(String, LoadedInterfaceList)>,
+}
+
+fn open_cache(
+    location: &IndexLocation,
+    channel: &str,
+    api: u32,
+    trust: &VerifyingKey,
+) -> Result<Option<OpenedCache>, String> {
+    let sandboxed = crate::app_sandbox::caller_is_sandboxed();
+    let path = match cache_file(location, channel, api, trust) {
+        Ok(path) => path,
+        Err(_) if sandboxed => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    let parent = path
+        .parent()
+        .ok_or("registry cache parent missing")?
+        .to_path_buf();
+    let opened = (|| -> Result<OpenedCache, CacheError> {
+        fs::create_dir_all(&parent).map_err(CacheError::Io)?;
+        let mut opts = OpenOptions::new();
+        opts.create(true).truncate(false).read(true).write(true);
+        let lock = opts
+            .open(parent.join(format!("{api}.lock")))
+            .map_err(CacheError::Io)?;
+        lock.lock().map_err(CacheError::Io)?;
+        let cached = read_cached_list(&path, trust, channel, api)?;
+        Ok(OpenedCache {
+            parent,
+            path,
+            _lock: lock,
+            cached,
+        })
+    })();
+    match opened {
+        Ok(cache) => Ok(Some(cache)),
+        Err(CacheError::Io(_)) if sandboxed => Ok(None),
+        Err(CacheError::Io(err)) => Err(str_err(err)),
+        Err(CacheError::Verify(err)) => Err(err),
+    }
+}
+
+fn stateless_download(download: Download) -> Result<LoadedInterfaceList, String> {
+    match download {
+        Download::Verified(boxed) => Ok(boxed.1),
+        Download::Rejected(err) => Err(format!("registry list verification failed: {err}")),
+        Download::Transport(err) => Err(err),
+    }
+}
+
 async fn fetch_list(
     location: &IndexLocation,
     channel: &str,
     api: u32,
     trust: &VerifyingKey,
-    releases: bool,
     fresh: bool,
 ) -> Result<LoadedInterfaceList, String> {
     validate_channel(channel)?;
-    let fetched = if releases {
-        location.fetch_releases(channel, api).await
-    } else {
-        location.fetch_interface(channel, api).await
+    let fetched = location.fetch_releases(channel, api).await;
+    let download = verify_downloaded_list(location, channel, api, trust, fetched);
+    let Some(cache) = open_cache(location, channel, api, trust)? else {
+        return stateless_download(download);
     };
-    let download = verify_downloaded_list(location, channel, api, trust, releases, fetched);
-    let path = cache_file(location, channel, api, trust, releases)?;
-    let parent = path.parent().ok_or("registry cache parent missing")?;
-    std::fs::create_dir_all(parent).map_err(str_err)?;
-    let mut opts = std::fs::OpenOptions::new();
-    opts.create(true).truncate(false).read(true).write(true);
-    let lock = opts
-        .open(parent.join(format!("{api}.lock")))
-        .map_err(str_err)?;
-    lock.lock().map_err(str_err)?;
-    let cached = read_cached_list(&path, trust, channel, api)?;
     apply_download(
         location,
-        (parent, &path),
+        (&cache.parent, &cache.path),
         (channel, api),
-        (releases, fresh),
+        fresh,
         download,
-        cached,
+        cache.cached,
     )
+}
+
+fn persist_trust_links(
+    parent: &Path,
+    channel: &str,
+    api: u32,
+    prior_revs: &[app_identity_crypto::SignedAppRevocation],
+    prior_rots: &[app_identity_crypto::SignedAppKeyRotation],
+    list: &mut InterfaceList,
+) -> Result<(), String> {
+    retained::merge_and_persist(parent, channel, api, prior_revs, &mut list.revocations)?;
+    retained::merge_and_persist_rotations(parent, api, prior_rots, &mut list.key_rotations)
 }
 
 fn apply_download(
     location: &IndexLocation,
-    (parent, path): (&std::path::Path, &std::path::Path),
+    (parent, path): (&Path, &Path),
     (channel, api): (&str, u32),
-    (releases, fresh): (bool, bool),
+    fresh: bool,
     download: Download,
     cached: Option<(String, LoadedInterfaceList)>,
 ) -> Result<LoadedInterfaceList, String> {
@@ -238,36 +299,19 @@ fn apply_download(
                             loaded.list.seq
                         ));
                     }
-                    super::retained_revocations::merge_and_persist(
-                        parent,
-                        channel,
-                        api,
-                        &[],
-                        &mut old.list.revocations,
-                    )?;
-                    super::retained_revocations::merge_and_persist_rotations(
-                        parent,
-                        api,
-                        &[],
-                        &mut old.list.key_rotations,
-                    )?;
+                    persist_trust_links(parent, channel, api, &[], &[], &mut old.list)?;
                     return Ok(old);
                 }
                 prior_revs = old.list.revocations;
                 prior_rots = old.list.key_rotations;
             }
-            super::retained_revocations::merge_and_persist(
+            persist_trust_links(
                 parent,
                 channel,
                 api,
                 &prior_revs,
-                &mut loaded.list.revocations,
-            )?;
-            super::retained_revocations::merge_and_persist_rotations(
-                parent,
-                api,
                 &prior_rots,
-                &mut loaded.list.key_rotations,
+                &mut loaded.list,
             )?;
             write_cached_list(path, parent, &val)?;
             Ok(loaded)
@@ -276,7 +320,7 @@ fn apply_download(
         Download::Transport(err) => {
             // Historical releases are selectable only from a fresh signed eligibility view.
             // The cache is an anti-rollback witness, never authority to resurrect a withdrawal.
-            if releases || fresh {
+            if fresh {
                 return Err(if cached.is_some() {
                     format!(
                         "current signed catalogue is required; refusing cached eligibility: {err}"
@@ -289,17 +333,8 @@ fn apply_download(
                 return Err(err);
             };
             check_list_constraints(location, &old.list)?;
-            super::retained_revocations::merge_into_cached(
-                parent,
-                channel,
-                api,
-                &mut old.list.revocations,
-            )?;
-            super::retained_revocations::merge_rotations_into_cached(
-                parent,
-                api,
-                &mut old.list.key_rotations,
-            )?;
+            retained::merge_into_cached(parent, channel, api, &mut old.list.revocations)?;
+            retained::merge_rotations_into_cached(parent, api, &mut old.list.key_rotations)?;
             eprintln!(
                 "note: registry unreachable; using verified cached seq {}: {err}",
                 old.list.seq
@@ -341,26 +376,20 @@ async fn fetch_supported_with_freshness(
     let mut merged: Option<LoadedInterfaceList> = None;
     let mut newest: Option<String> = None;
     for level in (min_api.min(api)..=api).rev() {
-        let fetched = match fetch_list(location, channel, level, trust, true, fresh).await {
-            Err(e) if e.starts_with(ABSENT) => {
-                fetch_list(location, channel, level, trust, false, fresh).await
-            }
-            result => result,
-        };
-        let loaded = match fetched {
+        let loaded = match fetch_list(location, channel, level, trust, fresh).await {
             Ok(loaded) => loaded,
             Err(e) if e.starts_with(ABSENT) => continue,
             Err(e) => return Err(e),
         };
-        newest = super::retained_revocations::newer_generated_at(newest, &loaded.list.generated_at);
+        newest = retained::newer_generated_at(newest, &loaded.list.generated_at);
         if let Some(top) = merged.as_mut() {
-            super::retained_revocations::merge_lower_api_level(top, loaded);
+            retained::merge_lower_api_level(top, loaded);
         } else {
             merged = Some(loaded);
         }
     }
     if let Some(generated_at) = newest.as_deref() {
-        super::retained_revocations::note_stale_list(generated_at);
+        retained::note_stale_list(generated_at);
     }
     merged.ok_or_else(|| {
         format!("{NO_LIST_PREFIX}{channel} list for lastdb app API {min_api} to {api}")
