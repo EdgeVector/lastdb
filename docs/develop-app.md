@@ -77,9 +77,10 @@ The app prints `My first note: Hello LastDB`.
 
 ### Check the checkout
 
-Run `lastdb dev check --json` to run the manifest's real prepare and probe on
-a temporary local node. It checks the app grant and the launcher paths and
-reports the failing stage as JSON. The disposable node is removed afterward.
+Run `lastdb dev check --json` to run the manifest's real `prepare`,
+`post_install`, and `probe` steps on a temporary local node. It checks the app
+grant and the launcher paths and reports the failing stage as JSON. The
+disposable node is removed afterward.
 
 ### Add the SDK to an existing app
 

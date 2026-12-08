@@ -24,11 +24,11 @@ through these routes.
 An installed app keeps using its standard Unix-socket interface. On an ordinary
 launch, the launcher asks `POST /api/apps/bind` on `folddb.sock` with
 `{"app":"brain"}` for a per-app capability socket outside the home
-(`/tmp/lastdb-app-<uuid>/<N>`). On macOS, launches always run inside
-`sandbox-exec` (which denies `<home>`), advertising
-`<LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock` when `lastdbd` is down and
-falling back to `<home>/apps.sock` only when unsandboxed. To bind the launch to
-a particular database, pass its name or stable ID with `--db`:
+(`/tmp/lastdb-app-<uuid>/<N>`), or sets `LASTDB_SOCKET_PATH` to
+`<LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock` when `lastdbd` is unavailable
+or the app is unbound (never falling back to `<home>/apps.sock`). On macOS,
+launches always run inside `sandbox-exec`, which denies `<home>`. To bind the
+launch to a particular database, pass its name or stable ID with `--db`:
 
 ```sh
 lastdb --db work app prepare brain
@@ -390,9 +390,13 @@ goes into the listing, under the publisher signature:
 - An extension is a plain name with no version. `"*"` is not an extension value.
 - `"*"` in `read` or `write` is allowed at every app API version. Publish copies
   it into the listing as `"*"`.
-- Declaring is the permission. Nobody approves the declaration: install does
-  not show it for consent, and a listing that changes it does not ask the
-  owner again. The owner still approves the install steps.
+- Install displays `access` alongside the install steps and highlights
+  high-privilege grants (`"*"` schema wildcards and the `app_bind`,
+  `databases`, and `mailbox` extensions). Changes limited to the app's own
+  `<app_id>/*` schemas do not re-prompt when install steps are unchanged,
+  whereas widening `access` — adding an extension, expanding `read` or `write`
+  to `"*"`, or adding a cross-namespace schema outside `<app_id>/*` — requires
+  fresh owner consent (interactive confirmation or `--accept-install`).
 - Install refuses a listing that names an extension this build does not have.
 - Every managed app (whether installed from the registry, `lastdb app install --from-checkout`, or `lastdb dev install`) must declare `"access"`.
 
@@ -456,6 +460,17 @@ run your app to learn whether a change is safe.
 | `errors` | Each refusal has the documented status and error shape. |
 | `mailbox` | The mailbox extension is required, statements bind app and purpose, sealed plaintext is app-scoped, and invalid explicit paid targets are refused before cloud access. |
 | `managed-extensions` | A managed install can grant the advertised app API extensions; an unknown extension is refused without changing an installed app. |
+| `managed-step-stdio` | Managed app lifecycle steps can inspect and write their inherited stdout and stderr; on macOS, a step cannot replace its managed log, read its contents, or inspect another app's log. |
+| `bound-capability-socket` | A per-app capability socket bound directly or through `app_bind` serves `GET /api/version`, enforces the bound app's grant regardless of `X-LastDB-App`, and pins reads and writes to its bound database. |
+| `changes-feed` | An app granted `changes` reads numbered record writes and deletes in commit order with `after`, `through`, `head`, `deleted`, and `schemas` filtering. |
+| `record-files-and-inline` | A record links an external file outside the node home, reports its path on `file: true` and clears it on null, and stores an `inline_file` with its SHA-256 and base64 bytes. |
+| `compound-alternate-key-order` | A compound `order_by` alternate key returns records in its declared typed order across range bounds and paged cursors. |
+| `asymmetric-access-and-restricted-schemas` | Read and write schema grants are enforced independently, and an app with read grants can call `databases` `schemas` without the `databases` extension, seeing only its granted read schemas. |
+| `sorted-field-range` | A field marked `sorted` answers single-element typed array range bounds (`prefix`, `start`, `end`) in typed sort order across paged cursors. |
+| `wildcard-schema-access` | A `"*"` schema grant on `read` or `write` admits every loaded schema on that side, including cross-namespace schemas, while leaving the other side independent. |
+| `record-author-attribution` | Records read from a shared database report `created_by` and `updated_by` author node keys from the signed log; personal database records omit both keys. |
+| `dynamic-field-key-evolution` | A compatible schema re-declaration can add fields and mark or unmark alternate-key and `sorted` fields while backfilling and serving existing records. |
+| `managed-app-launcher` | Launching an installed app command supplies `LASTDB_APP`, `LASTDB_APP_DATA`, `TMPDIR`, `LASTDB_HOME`, and a bound per-app capability socket in `LASTDB_SOCKET_PATH` (or `<LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock` when unbound). |
 | `restart` | All of the above hold after a clean stop and start and after a crash. |
 | `shared-write` | In a shared database the same write call answers by what the node's key may do there: applied, pending with a mutation id, or refused; `write_status` then answers pending, published or not accepted for that id. |
 | `shared-read` | A write that is applied or published in a shared database is returned by the same read call on every node that accepted the share, and still after that node restarts. |
@@ -587,7 +602,7 @@ capability sockets outside the home (`POST /api/apps/bind`).
 |---|---|---|
 | Owner socket | `folddb.sock` | The app API, plus databases, sharing, status, request counts, the schema catalog, backup, and admin |
 | Per-app capability socket | `/tmp/lastdb-app-<uuid>/<N>` | `/v1/read`, `/v1/write`, `/v1/x/<name>`, and `GET /api/version`, pre-bound to one registered app grant (and optional `--db` database) |
-| Shared app socket (fallback) | `apps.sock` | Only `/v1/read`, `/v1/write` and `/v1/x/<name>`, to a registered app identified by `X-LastDB-App` |
+| Shared app socket | `apps.sock` | Only `/v1/read`, `/v1/write` and `/v1/x/<name>`, to a registered app identified by `X-LastDB-App` (`lastdb dev exec --as-app` and direct app-socket clients) |
 
 - The owner registers one app: `POST /api/apps/register` on the owner socket
   with `{ "app": "notes", "access": { "read": [...], "write": [...], "extensions": [...] }, "data": "<apps root>/notes/data" }`.
@@ -1039,11 +1054,11 @@ directly.
   restricted dependency sockets in `LASTDB_BOUND_APP_SOCKETS`) and starts the
   app's program with `LASTDB_SOCKET_PATH` set to that socket and `LASTDB_APP`
   set to the app id in the installed receipt. When `--db` is not passed and the
-  node is down or does not serve `POST /api/apps/bind`, a macOS `sandbox-exec`
-  launch sets `LASTDB_SOCKET_PATH` to
-  `<LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock` (falling back to
-  `<home>/apps.sock` only when unsandboxed) so the program still starts inside
-  the sandbox without granting access to `<home>`. `POST /api/apps/register`
+  node is down, does not serve `POST /api/apps/bind`, or has not registered the
+  app, the launcher sets `LASTDB_SOCKET_PATH` to
+  `<LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock` (never falling back to
+  `<home>/apps.sock`) so the program still starts without granting access to
+  `<home>`. `POST /api/apps/register`
   answers with that same id: the node returns the `app` it was sent, and install
   sends the receipt's app id. All lifecycle steps receive `LASTDB_APP_ID`,
   `LASTDB_APP_SOURCE_DIR`, `LASTDB_APP_SHA` (the listed commit), and

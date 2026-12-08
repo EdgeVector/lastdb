@@ -64,6 +64,10 @@ def people_source(directory, explicit):
     return cached
 
 
+def sessions_root():
+    return Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local/state")).resolve() / "lastdb/sessions"
+
+
 class Session:
     def __init__(self, cli, name):
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,32}", name):
@@ -72,7 +76,7 @@ class Session:
         self.daemon = cli.with_name("lastdbd")
         project = str(Path.cwd().resolve())
         key = hashlib.sha256((project + "\0" + name).encode()).hexdigest()[:16]
-        self.root = private_dir(Path.home().resolve() / ".local/state/lastdb/sessions" / key)
+        self.root = private_dir(sessions_root() / key)
         self.file = self.root / "session.json"
         self.state = json.loads(self.file.read_text()) if self.file.exists() else {}
         if self.state and (self.state["project"], self.state["name"]) != (project, name):
@@ -242,7 +246,7 @@ class Session:
 
     def delete(self):
         """Remove the session directory this command created, and nothing else."""
-        sessions = Path.home().resolve() / ".local/state/lastdb/sessions"
+        sessions = sessions_root()
         root = self.root
         if root.parent != sessions or not re.fullmatch(r"[0-9a-f]{16}", root.name) or root.is_symlink():
             raise ValueError(f"refusing to delete {root}: not a session directory")

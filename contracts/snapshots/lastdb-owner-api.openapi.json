@@ -1831,6 +1831,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Optional positive process ID (> 1) of the process consuming the bound socket so the daemon retains the binding while that process or process group remains alive.",
+            "in": "header",
+            "name": "X-LastDB-Consumer-Pid",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {

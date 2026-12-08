@@ -34,11 +34,12 @@ The workflow cannot create accounts, scopes or tokens. Someone with the owner's 
 1. Raise `version` in `lastdb_app_sdk/package.json` and `package-lock.json` (`npm version <v> --no-git-tag-version` in `lastdb_app_sdk`). Set the same version in `lastdb_app_client/Cargo.toml` and its entry in `Cargo.lock`.
    Merge that to `main`. The version is its own number; it does not follow the node version.
 2. Tag the merge commit and push the tag: `git tag sdk-v<version> <sha> && git push origin sdk-v<version>`.
+   Pushing the `sdk-v<version>` tag is required: the `release-asset` job runs only on `sdk-v<version>` tag pushes and publishes the GitHub Release tarball (`lastdb-app-sdk-<version>.tgz`) and `SHA256SUMS` consumed by `scripts/release/stable_plan.py`.
 3. The workflow runs: build, typecheck, lint, `npm pack --dry-run` (the tarball file list is in the job summary), the version
    check (the tag, npm manifest and lockfile, and Cargo manifest agree). It builds the packaged Rust crate, then `npm publish` and `cargo publish` run independently.
    A version npm already holds is refused. A tag whose commit is not on `main` is refused.
-   The same run attaches `lastdb-app-sdk-<version>.tgz` and `SHA256SUMS` to a GitHub release named `sdk-v<version>`.
-4. For a manual run, select **SDK release** in Actions and run on `main`. Select `publish` for npm, `publish_rust` for crates.io, or neither for a dry run. Select just the missing registry when one publish has already succeeded.
+   The same tag-triggered run attaches `lastdb-app-sdk-<version>.tgz` and `SHA256SUMS` to a GitHub release named `sdk-v<version>`.
+4. For a manual retry when one registry publish failed after the `sdk-v<version>` tag push, select **SDK release** in Actions and run on `main`. Select `publish` for npm, `publish_rust` for crates.io, or neither for a dry run (`workflow_dispatch` does not run `release-asset`, so never skip pushing the `sdk-v<version>` tag in step 2).
 5. Verify `npm view @lastdb/app-sdk@<version> version` and `cargo info --registry crates-io lastdb_app_client@<version>`. Check the npm package page for provenance.
 
 ### Phase 2: post-publish pins (after both registries serve `<version>`)

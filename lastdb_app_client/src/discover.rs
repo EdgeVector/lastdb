@@ -32,22 +32,13 @@ pub fn socket_path() -> Result<PathBuf> {
     Ok(home.join(SOCKET_FILE_NAME))
 }
 
-/// True for the shared app socket (`apps.sock`) or a database-bound app socket
-/// (`.../lastdb-app-<id>/<N>` or `.../lastdb-launched-<id>/<N>`), resolving symlinks first.
-pub(crate) fn is_app_socket_path(socket: &Path) -> bool {
+/// True for the shared app socket (`apps.sock`), resolving symlinks first.
+///
+/// Bound per-app capability sockets (`.../lastdb-app-<id>/<N>` or `.../lastdb-launched-<id>/<N>`)
+/// already carry their app grant on the listener and accept requests without `X-LastDB-App`.
+pub(crate) fn is_shared_app_socket_path(socket: &Path) -> bool {
     let resolved = std::fs::canonicalize(socket).unwrap_or_else(|_| socket.to_path_buf());
-    let Some(name) = resolved.file_name().and_then(OsStr::to_str) else {
-        return false;
-    };
-    if name == "apps.sock" {
-        return true;
-    }
-    let parent_is_bound = resolved
-        .parent()
-        .and_then(Path::file_name)
-        .and_then(OsStr::to_str)
-        .is_some_and(|dir| dir.starts_with("lastdb-app-") || dir.starts_with("lastdb-launched-"));
-    parent_is_bound && !name.is_empty() && name.as_bytes().iter().all(u8::is_ascii_digit)
+    resolved.file_name().and_then(OsStr::to_str) == Some("apps.sock")
 }
 
 fn variable(name: &str) -> Option<String> {
