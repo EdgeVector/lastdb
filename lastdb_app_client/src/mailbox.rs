@@ -230,7 +230,7 @@ pub fn decode_base64(input: &str) -> Result<Vec<u8>> {
     if input.is_empty() {
         return Ok(Vec::new());
     }
-    if input.len() % 4 != 0 {
+    if !input.len().is_multiple_of(4) {
         return Err(Error::Request(
             "base64 length must be a multiple of 4".into(),
         ));

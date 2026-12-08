@@ -159,7 +159,7 @@ pub fn grants_and_publication() -> Result<(), String> {
     let created = client
         .create_database(
             &DatabasesCreateRequest {
-                name: Some("parity-shared".into()),
+                name: "parity-shared".into(),
                 database_id: None,
             },
             Some("rust-db-idem-1"),
