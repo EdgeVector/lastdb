@@ -188,7 +188,11 @@ pub fn grants_and_publication() -> Result<(), String> {
     different.role = Role::Submit;
     let conflict = client.grant_member_with_idempotency_key(&different, Some("rust-grant-idem-1"));
     check(
-        matches!(&conflict, Err(Error::Api(err)) if err.status == 409),
+        conflict
+            .as_ref()
+            .err()
+            .and_then(Error::api)
+            .is_some_and(|err| err.status == 409),
         "grant_member_with_idempotency_key rejects changed parameters under same key with 409",
     )?;
     let status = client

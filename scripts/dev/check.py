@@ -71,8 +71,8 @@ def create_probe_home():
         shutil.rmtree(probe_home, ignore_errors=True)
 
 
-def sbpl_quote(path):
-    real = os.path.realpath(path)
+def sbpl_quote(path, *, resolve=True):
+    real = os.path.realpath(path) if resolve else str(path)
     if not real or any(ch in real for ch in ("\0", "\n", "\r")):
         raise ValueError(f"invalid sandbox path: {path}")
     escaped = real.replace("\\", "\\\\").replace('"', '\\"')
@@ -106,10 +106,14 @@ def macos_sandbox_profile(home, apps_root, data, directory, *, writable_source, 
     for target in sorted(denied_homes):
         if real_dir.startswith(target + "/") or real_data.startswith(target + "/"):
             continue
-        q_home = sbpl_quote(target)
+        q_home = sbpl_quote(target, resolve=False)
+        q_cur = sbpl_quote(Path(target) / "current", resolve=False)
+        q_prog = sbpl_quote(Path(target) / "programs", resolve=False)
         rules.append(f"(deny file-read* file-write* (subpath {q_home}))")
         rules.append(f"(deny network-outbound (remote unix-socket (subpath {q_home})))")
         rules.append(f"(allow file-read-metadata (literal {q_home}))")
+        rules.append(f"(allow file-read* (literal {q_cur}))")
+        rules.append(f"(allow file-read* (subpath {q_prog}))")
     for prefix in ("lastdb-app-", "lastdb-launched-"):
         rules.append(f'(deny file-read* file-write* (regex #"^(/private)?/tmp/{prefix}"))')
         rules.append(f'(deny network-outbound (remote unix-socket (regex #"^(/private)?/tmp/{prefix}")))')
