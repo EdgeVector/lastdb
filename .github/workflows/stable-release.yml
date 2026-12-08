@@ -114,6 +114,7 @@ jobs:
           head: ${{ needs.plan.outputs.source }}
 
   build:
+    name: build (${{ matrix.target }})
     needs: plan
     if: needs.plan.outputs.skip != 'true'
     # Apple silicon only (Tom, 2026-11-29): the Homebrew formula and the primary use only this target.
