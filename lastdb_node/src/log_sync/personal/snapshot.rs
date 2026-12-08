@@ -180,12 +180,18 @@ async fn upload(ctx: &Ctx<'_>, base: String, frozen: Frozen, request: Option<Str
 /// A snapshot failed. The request it served, if it is still the current one, learns why and
 /// ends. A relay limit is not a failed turn: entries and writes go on, and the status names
 /// the problem. No new automatic attempt starts for a while.
+///
+/// The status is recorded before the error file exists. `lastdb backup snapshot --wait`
+/// returns as soon as that file is there, and a reader of `/api/status` in that moment
+/// must already see `blocked` rather than the state from before the attempt.
 fn failed(ctx: &Ctx<'_>, request: Option<&str>, error: String) -> Result<(), String> {
+    if error.starts_with(TOO_LARGE) {
+        known::refused(ctx, &error);
+    }
     if let Some(nonce) = request {
         SNAPSHOT.fail(&ctx.host.home, &ctx.database_id, nonce, &error);
     }
     if error.starts_with(TOO_LARGE) {
-        known::refused(ctx, &error);
         return Ok(());
     }
     Err(error)
@@ -229,13 +235,15 @@ pub(super) async fn run_first(ctx: &Ctx<'_>, client: &RelayClient) -> Result<(),
             Ok(())
         }
         Err(error) => {
-            if let Some(nonce) = request.as_deref() {
-                SNAPSHOT.fail(&ctx.host.home, &ctx.database_id, nonce, &error);
-            }
+            // Same order as `failed`: the status the waiter reads is already the outcome
+            // when the error file lets `--wait` return.
             if error.starts_with(TOO_LARGE) {
                 known::refused(ctx, &error);
             } else {
                 known::mark(ctx, prior.state, prior.message);
+            }
+            if let Some(nonce) = request.as_deref() {
+                SNAPSHOT.fail(&ctx.host.home, &ctx.database_id, nonce, &error);
             }
             Err(error)
         }
