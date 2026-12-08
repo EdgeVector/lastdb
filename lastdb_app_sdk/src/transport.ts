@@ -161,6 +161,11 @@ function parseRetryAfter(header: string | string[] | undefined): number | undefi
   return Number.isSafeInteger(seconds) ? seconds : undefined;
 }
 
+/** Return a transport sharing the same target and timeout with `lowerName` removed from `defaultHeaders`. */
+export function withoutDefaultHeader(transport: Transport, lowerName: string): Transport {
+  return transport instanceof NodeHttpTransport ? transport.withoutHeader(lowerName) : transport;
+}
+
 class NodeHttpTransport implements Transport {
   private readonly timeoutMs: number;
 
@@ -177,6 +182,17 @@ class NodeHttpTransport implements Transport {
         'protocol',
       );
     }
+  }
+
+  withoutHeader(lowerName: string): NodeHttpTransport {
+    if (!hasHeader(this.defaultHeaders, lowerName)) return this;
+    const filtered: Record<string, string> = {};
+    for (const [key, value] of Object.entries(this.defaultHeaders)) {
+      if (key.toLowerCase() !== lowerName) filtered[key] = value;
+    }
+    return new NodeHttpTransport(this.socketPath, this.target, filtered, {
+      timeoutMs: this.timeoutMs,
+    });
   }
 
   async send(

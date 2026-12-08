@@ -46,7 +46,12 @@ import {
   type LoadedSchema,
   type SchemaDescriptor,
 } from './schemaOps.js';
-import { openDiscoveredSocket, udsTransport, type Transport } from './transport.js';
+import {
+  openDiscoveredSocket,
+  udsTransport,
+  withoutDefaultHeader,
+  type Transport,
+} from './transport.js';
 import { executeWriteStatus } from './writeStatus.js';
 import type * as Types from './types.js';
 
@@ -268,7 +273,8 @@ export class LastDbClient<DatabaseId extends string | undefined = undefined> {
    * overriding `LASTDB_APP` and `LASTDB_APP_ID`, without mutating `this`.
    */
   withAppId(appId: string): LastDbClient<DatabaseId> {
-    return new LastDbClient(appId, this.baseTransport, {
+    const transport = withoutDefaultHeader(this.baseTransport, 'x-lastdb-app');
+    return new LastDbClient(appId, transport, {
       databaseId: this.databaseId,
       hasExplicitSocketPath: this.context.hasExplicitSocketPath,
       hasExplicitAppId: true,

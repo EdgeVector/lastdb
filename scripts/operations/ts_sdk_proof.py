@@ -79,10 +79,19 @@ console.log('ok: ownerClient({ appId, socketPath: bound.socket }) prefers child 
 const viaWithApp = parent.withAppId(childApp);
 const [withAppPage] = await viaWithApp.read([{ schema, key: { hash: 'child-k' } }]);
 assert.ok('records' in withAppPage && withAppPage.records.length === 1);
+const unattributed = ownerClient({
+  appId: parentApp,
+  socketPath: process.env.LASTDB_SOCKET_PATH,
+  defaultHeaders: { 'X-LastDB-App': parentApp },
+}).withAppId('');
+await assert.rejects(
+  () => unattributed.read([{ schema, key: { hash: 'child-k' } }]),
+  (err) => err.status === 403,
+);
 const identity = await childAuto.mailbox({ action: 'identity' });
 assert.equal(identity.ok, true);
 assert.equal(typeof identity.encryption_key, 'string');
-console.log('ok: withAppId overrides LASTDB_APP on shared app socket and mailbox returns ok');
+console.log('ok: withAppId overrides/clears LASTDB_APP and defaultHeaders X-LastDB-App, and mailbox returns ok');
 """
 
 
