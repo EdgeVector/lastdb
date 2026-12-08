@@ -119,9 +119,12 @@ lastdb dev exec owner -- lastdb app install --from-checkout . --accept-install
 ## Publish a release
 
 1. Commit the manifest, code, executable launcher and lockfile. Push the
-   commit to a public GitHub repository with an HTTPS `origin` URL ending in
-   `.git`. Set the manifest's version and review its audience, access and
-   dependencies. The listing names the exact source commit.
+   commit to a GitHub repository with an HTTPS `origin` URL ending in
+   `.git`. Set the manifest's `version`, declare `dependencies` as a JSON object
+   (`{}` when there are none), and review `audience` and `access`. (Apps with
+   `"audience": "private"` can live in a private GitHub repository; teammate
+   installs do not need GitHub credentials because `install` fetches the
+   signed S3 source tarball directly.) The listing names the exact source commit.
 2. Validate the registry submission using the running dev session.
 
    ```sh
@@ -135,24 +138,39 @@ lastdb dev exec owner -- lastdb app install --from-checkout . --accept-install
    launcher. The dry run uses local validation and requires no registry
    credential. The registry verifies publisher ownership when you publish.
 
-3. Publish from a running LastDB home connected to your paid LastDB Cloud account.
-   The node signs the listing and LastDB Cloud supplies the publisher credential.
+3. Publish from a running LastDB home connected to your paid LastDB Cloud account
+   (`lastdb cloud connect` and `lastdb cloud payment checkout`). The node signs
+   the listing, and LastDB Cloud supplies a short-lived publishing credential—external
+   developers need no AWS or S3 credentials.
+
+   Every published release requires a signed source tarball (`<= 5 MiB` gzipped).
+   `lastdb app publish` runs `git archive --format=tar.gz <HEAD>` automatically,
+   computes `tarball_sha256` and `size`, signs
+   `{kind: "lastdb:app-tarball:v1", app_id, sha, tarball_sha256, size}` with your
+   publisher or delegated CI Ed25519 key, and uploads the archive via
+   `POST /v1/apps/{app_id}/tarballs` (where the Registry validates archive
+   safety and stores it in S3) before submitting the listing to `POST /v1/apps`.
+   The first publish of an `app_id` claims it for your LastDB Cloud account and
+   pins your root `publisher_key`; every `(app_id, app_version)` pair is
+   unconditionally immutable once published.
 
    ```sh
    lastdb app publish --manifest lastdb-app.json --env prod --channel next
    ```
 
-   To publish from CI instead of your local node, create an optional delegated
-   CI publish key once on your connected node (`lastdb app publish-key create --app notes-demo`),
-   store the returned `lastdb_pub_v1_...` token as `LASTDB_PUBLISH_KEY` in CI,
-   and run `lastdb app publish --manifest lastdb-app.json --channel next` (no
-   running `lastdbd` or personal node credentials required). Revoke and rotate
-   with `lastdb app publish-key revoke <prefix>` without changing the app's
-   pinned root publisher key.
+   To publish from CI without a running `lastdbd` or personal node credentials,
+   create an optional delegated CI publish key once on your connected node
+   (`lastdb app publish-key create --app notes-demo`), store the returned
+   `lastdb_pub_v1_...` token as `LASTDB_PUBLISH_KEY` in CI, and run
+   `lastdb app publish --manifest lastdb-app.json --channel next`. Revoke and
+   rotate with `lastdb app publish-key revoke <prefix>` without changing the
+   app's pinned root publisher key.
 
 4. Install from `next` in a fresh dev session. Inspect the plan, then consent.
-   The registry installer fetches the source commit, installs from the lockfile,
-   places the manifest's schemas, runs the probe and registers the app's access.
+   The registry installer downloads and verifies the signed S3 source tarball
+   directly instead of running `git clone` (so private `"audience": "private"`
+   apps install without GitHub credentials), installs from the lockfile, places
+   the manifest's schemas, runs the probe, and registers the app's access.
 
    ```sh
    lastdb dev --session registry-proof up
@@ -175,6 +193,27 @@ lastdb dev exec owner -- lastdb app install --from-checkout . --accept-install
    lastdb app publish --manifest lastdb-app.json --env prod --channel stable
    ```
 
+### External developer checklist
+
+- **Clean Git checkout & manifest:** commit `lastdb-app.json` with canonical
+  JSON-object `dependencies` (`{}` when none), `access`, `install` steps, and an
+  HTTPS GitHub `origin` URL ending in `.git`.
+- **Paid LastDB Cloud subscription:** connect a home with `lastdb cloud connect`
+  and activate billing with `lastdb cloud payment checkout`. External
+  developers never need AWS or S3 credentials.
+- **First-publish claim & version immutability:** the first publication of an
+  `app_id` claims it and pins your root `publisher_key`; every published
+  `(app_id, app_version)` pair is unconditionally immutable.
+- **Automatic signed S3 tarball:** `lastdb app publish` creates
+  `git archive --format=tar.gz <HEAD>` (`<= 5 MiB`), signs
+  `{kind: "lastdb:app-tarball:v1", app_id, sha, tarball_sha256, size}`, and
+  uploads it via `POST /v1/apps/{app_id}/tarballs` before listing on
+  `POST /v1/apps`; `lastdb app install` and `lastdb app upgrade` fetch and
+  verify this S3 archive directly instead of `git clone`.
+- **Optional daemon-free CI publishing:** run
+  `lastdb app publish-key create --app <app_id>` once on your connected node and
+  store the resulting `lastdb_pub_v1_...` token in CI as `LASTDB_PUBLISH_KEY`.
+
 ### Key rotation, withdrawal, and revocation
 
 - **Rotate a root publisher key (`lastdb app rotate-key`):** run
@@ -187,10 +226,13 @@ lastdb dev exec owner -- lastdb app install --from-checkout . --accept-install
   to yank one version (or every eligible version when `--version` is omitted)
   from new selections while leaving already-installed copies and data intact.
 - **Revoke a compromised release or key (`lastdb app revoke`):** run
-  `lastdb app revoke <app> --channel <channel> (--version <ver> | --sha <sha> | --delegate-key <pubkey> | --publisher-key <pubkey>) [--reason <text>]`
-  to publish a signed revocation statement; polling or upgrading nodes roll
-  back to an unrevoked retained version or deactivate the app until a clean
-  release is installed.
+  `lastdb app revoke <app> [--channel <channel>] (--version <ver> | --sha <sha> | --delegate-key <pubkey> | --publisher-key <pubkey>) [--reason <text>]`
+  to publish a signed revocation statement; `--delegate-key` and `--publisher-key`
+  omit `--channel` by default so the revocation fans out across both `next` and
+  `stable` and enforces/retracts app-wide across all channels (`--version` and
+  `--sha` default to `next` when `--channel` is omitted). Polling or upgrading
+  nodes roll back to an unrevoked retained version or deactivate the app until a
+  clean release is installed.
 
 `lastdb dev up --env dev` provisions fresh accounts for testing relay behavior
 against LastDB Cloud DEV. Public publisher credentials and registry channels are
