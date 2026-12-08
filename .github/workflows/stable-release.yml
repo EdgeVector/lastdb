@@ -174,10 +174,12 @@ jobs:
           --macos-signing "$MACOS_SIGNING"
       - name: Exercise each native package's durable operations and recovery
         timeout-minutes: 10
+        env:
+          SOURCE_SHA: ${{ needs.plan.outputs.source }}
         run: |
           python3 scripts/release/nightly_probe.py --bundle "$RUNNER_TEMP/stable-bundles/lastdb-$TARGET.tar.gz" \
             --manifest "$RUNNER_TEMP/stable-bundles/lastdb-$TARGET.manifest.json" \
-            --version "$FOLDDB_BUILD_VERSION_OVERRIDE" --source '${{ needs.plan.outputs.source }}' \
+            --version "$FOLDDB_BUILD_VERSION_OVERRIDE" --source "$SOURCE_SHA" \
             --output "$RUNNER_TEMP/native-proof"
           cp "$RUNNER_TEMP/native-proof/probe.json" "$RUNNER_TEMP/stable-bundles/lastdb-$TARGET.proof.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -274,10 +276,12 @@ jobs:
           retention-days: 14
       - name: Summarize the smoke test
         if: always()
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           echo 'The stable smoke test uses only a fresh generated CI home. The primary stays unchanged.' >> "$GITHUB_STEP_SUMMARY"
           echo 'It runs the app contract conformance check on the shipped bundle: every promised behavior of one node, with the sample app of this repository. The shared database behaviors need a relay; the App contract conformance job of ci-required proves them on the source commit.' >> "$GITHUB_STEP_SUMMARY"
-          if [ '${{ github.event_name }}' = pull_request ]; then
+          if [ "$EVENT_NAME" = pull_request ]; then
             echo 'PR preview: the same smoke test on the ad-hoc signed bundle; not eligible for publication.' >> "$GITHUB_STEP_SUMMARY"
           else
             echo 'Publication requires a passed smoke test of the Developer ID signed and notarized bundle.' >> "$GITHUB_STEP_SUMMARY"

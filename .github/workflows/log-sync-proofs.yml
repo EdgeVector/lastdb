@@ -528,11 +528,13 @@ jobs:
           cargo build --locked -p reference_relay --bin reference_relay --bin entry_audit
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
       - name: The part ${{ matrix.part }} of the proof on real nodes and a reference relay
+        env:
+          MATRIX_PART: ${{ matrix.part }}
         run: |
           set -euo pipefail
           OUT="${RUNNER_TEMP}/personal-nodes"
           mkdir -p "$OUT"
-          python3 scripts/operations/personal_database_proof.py --part "${{ matrix.part }}" \
+          python3 scripts/operations/personal_database_proof.py --part "$MATRIX_PART" \
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --relay-bin "$PWD/target/debug/reference_relay" --revision "$GITHUB_SHA" \
             --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
@@ -551,9 +553,11 @@ jobs:
           if-no-files-found: warn
       - name: Publish summary
         if: always()
+        env:
+          MATRIX_PART: ${{ matrix.part }}
         run: |
           {
-            echo "## Personal database on real nodes, part ${{ matrix.part }}"
+            echo "## Personal database on real nodes, part $MATRIX_PART"
             echo "Source: $GITHUB_SHA"
             echo "Device A writes single and batched records in two schemas, device B and restored homes C and D start from the recovery phrase alone, the later edit wins whichever device syncs first, a deleted record stays deleted, alternate keys and files arrive with the relay stopped, the relay holds no key, value or schema name, an idle turn reads nothing, kill -9 under write load loses and repeats nothing, and ten thousand writes run in bounded memory. The proof runs in four parts, one job each: this is one of them. Part keys changes alternate keys on a schema that several devices hold and restores from a snapshot taken during a fill and after it. A snapshot is the checkpoint: a restore installs it and reads only the tail, equals a full replay, survives a kill during the install, and a second snapshot uploads only the changed files."
             if [[ -f "${RUNNER_TEMP}/personal-nodes/nodes/summary.json" ]]; then

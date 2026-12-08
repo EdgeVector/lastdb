@@ -164,11 +164,13 @@ jobs:
         run: python3 scripts/release/macos_sign.py preflight
       - name: Check source syntax and the native host
         shell: bash
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           test -z "$(git status --porcelain)"
-          test "$(uname -m)" = '${{ matrix.architecture }}'
+          test "$(uname -m)" = "$ARCHITECTURE"
           python3 -m py_compile scripts/release/nightly_*.py scripts/release/gh_include.py
           # rustup show auto-installs today and warns that this will stop.
           rustup toolchain install
