@@ -9,6 +9,7 @@ on:
       - '.github/workflows/nightly-release.yml'
       - 'scripts/harness.py'
       - 'scripts/release/nightly_*.py'
+      - 'scripts/release/git_refs.py'
       - 'scripts/operations/app_contract_*.py'
       - 'scripts/release/gh_include.py'
       - 'scripts/release/entitlements.plist'

@@ -150,13 +150,12 @@ def provenance(folder, proof, plan):
             stream.write(f'- [{row["name"]}]({row["archive_download_url"]}) — {row["digest"]}; expires {row["expires_at"]}\n')
 
 
-def formula_tree(plan, mac_hash):
-    raise ValueError("Formula branches are published only through Git smart HTTP")
-
-
 def merged_promotion(plan, mac_hash):
     rows = api(f'repos/{TAP}/pulls?state=closed&head=EdgeVector:stable/{plan["version"]}&per_page=100')
     matches = [row for row in rows if row.get("merged_at")
+               and row.get("head", {}).get("repo", {}).get("full_name") == TAP
+               and row.get("base", {}).get("repo", {}).get("full_name") == TAP
+               and row.get("base", {}).get("ref") == "main"
                and "Source: " + plan["source"] in row.get("body", "")
                and "Validation: " + plan["run_url"] in row.get("body", "")]
     if not matches:
@@ -237,6 +236,8 @@ def tap_pr(plan, commit, deadline=None):
                 continue
             current = matches[0]
             if (current["head"]["sha"] != commit or current["base"]["ref"] != "main"
+                    or current.get("head", {}).get("repo", {}).get("full_name") != TAP
+                    or current.get("base", {}).get("repo", {}).get("full_name") != TAP
                     or "Source: " + plan["source"] not in current.get("body", "")
                     or "Validation: " + plan["run_url"] not in current.get("body", "")):
                 raise ValueError("The formula PR does not match this qualified branch/source/run")
@@ -267,7 +268,7 @@ def main():
     plan = load(args.plan)
     if os.environ.get("GITHUB_REF") != "refs/heads/main" or os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
         raise ValueError("Untrusted release invocation")
-    from stable_candidate import (WAIT_SECONDS, cleanup_candidate, prepare, publish_candidate,
+    from stable_candidate import (WAIT_SECONDS, prepare, publish_candidate,
                                   push_formula, wait_for_tap)
     publish_deadline = retry_rate_limits_for(WAIT_SECONDS)
     proof = smoke(args.proof, plan)
@@ -286,10 +287,12 @@ def main():
     run_with_rate_limit_retries(lambda: wait_gates(plan, wait_seconds=0), "GitHub release gates")
     hashes = prepare(plan, args.plan, args.bundles, args.proof, proof)
     mac_hash = hashes[f"lastdb-{TARGET}.tar.gz"]
-    candidate = publish_candidate(plan, args.plan, args.bundles, args.proof)
-    push_formula(plan, mac_hash, candidate)
+    # A retry after the formula branch auto-deletes reuses its exact merged PR.
+    # The immutable transfer release remains available for tap manual recovery.
+    if merged_promotion(plan, mac_hash) is None:
+        candidate = publish_candidate(plan, args.plan, args.bundles, args.proof)
+        push_formula(plan, mac_hash, candidate)
     pr = wait_for_tap(plan, mac_hash, hashes, publish_deadline)
-    cleanup_candidate(plan, candidate)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as stream:
         stream.write(f'Published stable {plan["tag"]} after a {proof["duration_seconds"]} s smoke test.\n\n{pr["html_url"]}\n\n{plan["run_url"]}\n')
 

@@ -9,10 +9,12 @@ on:
     paths:
       - '.github/workflows/stable-release.yml'
       - 'scripts/release/stable_*.py'
+      - 'scripts/release/git_refs.py'
   pull_request:
     paths:
       - '.github/workflows/stable-release.yml'
       - 'scripts/release/stable_*.py'
+      - 'scripts/release/git_refs.py'
       - 'scripts/release/gh_include.py'
       - 'scripts/release/sdk_floor.py'
       - 'lastdb_app_sdk/**'

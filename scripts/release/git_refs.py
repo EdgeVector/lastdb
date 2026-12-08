@@ -17,9 +17,10 @@ def remote(repository):
 
 def git(command, *, cwd=None, token_name=None, input_bytes=None):
     env = {key: value for key, value in os.environ.items()
-           if not key.startswith(("GIT_CONFIG_", "GIT_TRACE", "GIT_CURL_VERBOSE"))}
+           if not key.startswith(("GIT_CONFIG_", "GIT_TRACE", "GIT_CURL_VERBOSE"))
+           and key not in ("GIT_ASKPASS", "SSH_ASKPASS")}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
-    settings = [("credential.helper", ""), ("core.askPass", "")]
+    settings = [("credential.helper", ""), ("core.askPass", ""), ("http.followRedirects", "false")]
     if token_name:
         token = os.environ.get(token_name, "").strip()
         if not token or any(char.isspace() for char in token):

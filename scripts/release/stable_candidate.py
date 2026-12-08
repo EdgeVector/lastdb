@@ -97,6 +97,31 @@ def push_formula(plan, mac_hash, tag):
         folder = Path(temporary) / "tap"
         parent = clone(TAP, folder)
         branch = "stable/" + plan["version"]
+        current = read_ref(TAP, "refs/heads/" + branch)
+        tagged_parent = read_ref(TAP, "refs/tags/" + plan["tag"])
+        message = (f'Promote smoke-tested LastDB {plan["version"]}\n\nLastDB-Publisher: v1\n'
+                   f'Source: {plan["source"]}\nValidation: {plan["run_url"]}\nCandidate: {tag}\n')
+        if current is not None:
+            checked(["fetch", "origin", "refs/heads/" + branch], cwd=folder)
+            if checked(["rev-parse", "FETCH_HEAD"], cwd=folder).strip() != current:
+                raise ValueError("The formula branch changed while it was being read")
+            parents = checked(["rev-list", "--parents", "-n", "1", current], cwd=folder).split()
+            if len(parents) != 2 or tagged_parent != parents[1]:
+                raise ValueError("The immutable formula branch differs from its original tagged parent")
+            parent = parents[1]
+            checked(["merge-base", "--is-ancestor", parent, "origin/main"], cwd=folder)
+            changed = set(checked(["diff", "--name-only", parent, current], cwd=folder).splitlines())
+            if (changed != {"Formula/lastdb.rb", "Formula/folddb.rb"}
+                    or checked(["show", "-s", "--format=%B", current], cwd=folder).strip() != message.strip()):
+                raise ValueError("The immutable formula branch differs from this qualified candidate")
+        elif tagged_parent is not None:
+            # A tag push may have succeeded before the branch push lost its reply.
+            # Reconstruct from that original parent, never from a newer main tree.
+            checked(["fetch", "origin", "refs/tags/" + plan["tag"]], cwd=folder)
+            if checked(["rev-parse", "FETCH_HEAD^{commit}"], cwd=folder).strip() != tagged_parent:
+                raise ValueError("The immutable formula parent tag changed while it was read")
+            checked(["merge-base", "--is-ancestor", tagged_parent, "origin/main"], cwd=folder)
+            parent = tagged_parent
         for name in FORMULAS:
             path = folder / "Formula" / (name + ".rb")
             old = path.read_text()
@@ -104,24 +129,23 @@ def push_formula(plan, mac_hash, tag):
             if len(versions) != 1 or tuple(map(int, versions[0].split("."))) >= tuple(map(int, plan["version"].split("."))):
                 raise ValueError("The qualified formula would not advance accepted tap main")
             url = f'https://github.com/{TAP}/releases/download/{plan["tag"]}/lastdb-{TARGET}.tar.gz'
-            path.write_text(formula_text(name, plan["version"], url, mac_hash))
-        message = (f'Promote smoke-tested LastDB {plan["version"]}\n\nLastDB-Publisher: v1\n'
-                   f'Source: {plan["source"]}\nValidation: {plan["run_url"]}\nCandidate: {tag}\n')
-        checked(["add", "Formula/lastdb.rb", "Formula/folddb.rb"], cwd=folder)
-        checked(["-c", "user.name=github-actions[bot]", "-c",
-                 "user.email=41898282+github-actions[bot]@users.noreply.github.com", "commit", "-m", message], cwd=folder)
-        commit = checked(["rev-parse", "HEAD"], cwd=folder).strip()
-        # A tag already exists before the receiver's release API call. PAT use is Git only.
-        create_ref(TAP, "refs/tags/" + plan["tag"], parent, "STABLE_GIT_TOKEN", cwd=folder)
-        current = read_ref(TAP, "refs/heads/" + branch)
-        if current is not None:
-            checked(["fetch", "origin", "refs/heads/" + branch], cwd=folder)
-            existing_tree = checked(["rev-parse", "FETCH_HEAD^{tree}"], cwd=folder).strip()
-            if (existing_tree != checked(["rev-parse", "HEAD^{tree}"], cwd=folder).strip()
-                    or checked(["show", "-s", "--format=%B", "FETCH_HEAD"], cwd=folder).strip() != message.strip()):
-                raise ValueError("The immutable formula branch differs from this qualified candidate")
-            commit = current
-        else:
+            expected = formula_text(name, plan["version"], url, mac_hash)
+            if current is not None:
+                mode = checked(["ls-tree", current, "--", "Formula/" + name + ".rb"], cwd=folder).split()[0]
+                if mode != "100644" or checked(["show", current + ":Formula/" + name + ".rb"], cwd=folder) != expected:
+                    raise ValueError("The saved formula differs from the exact qualified bytes")
+        commit = current
+        if current is None:
+            checked(["checkout", "--detach", parent], cwd=folder)
+            for name in FORMULAS:
+                path = folder / "Formula" / (name + ".rb")
+                path.write_text(formula_text(name, plan["version"], url, mac_hash))
+            checked(["add", "Formula/lastdb.rb", "Formula/folddb.rb"], cwd=folder)
+            checked(["-c", "user.name=github-actions[bot]", "-c",
+                     "user.email=41898282+github-actions[bot]@users.noreply.github.com", "commit", "-m", message], cwd=folder)
+            commit = checked(["rev-parse", "HEAD"], cwd=folder).strip()
+            # The tag exists before the receiver's release API call. PAT use is Git only.
+            create_ref(TAP, "refs/tags/" + plan["tag"], parent, "STABLE_GIT_TOKEN", cwd=folder)
             create_ref(TAP, "refs/heads/" + branch, commit, "STABLE_GIT_TOKEN", cwd=folder)
     compare = f"https://github.com/{TAP}/compare/main...{branch}"
     print("Qualified formula branch ready; an authorized operator creates and arms its normal PR: " + compare, flush=True)
@@ -142,15 +166,9 @@ def wait_for_tap(plan, mac_hash, hashes, deadline):
             if result.get("draft") is False and result.get("prerelease") is False and set(assets) == set(hashes):
                 if any(assets[name].get("digest") != "sha256:" + value for name, value in hashes.items()):
                     raise ValueError("The tap published different bytes from the qualified candidate")
-                return promoted
+                from stable_qualification import completed_qualification
+                if completed_qualification(plan, mac_hash, result):
+                    return promoted
         print("Waiting for tap-owned PR, qualification and stable promotion: " + plan["tag"], flush=True)
         time.sleep(min(30, max(0, deadline - time.monotonic())))
     raise RuntimeError("Tap publication incomplete: create/arm the exact formula PR and inspect the tap publisher run")
-
-
-def cleanup_candidate(plan, tag):
-    result = api(f"repos/{REPOSITORY}/releases/tags/{tag}")
-    marker = f'<!-- lastdb-stable-candidate:v1 source={plan["source"]} version={plan["version"]} -->'
-    if result.get("author", {}).get("login") != "github-actions[bot]" or marker not in result.get("body", ""):
-        raise ValueError("Refuse to clean a candidate not owned by this workflow")
-    api(f'repos/{REPOSITORY}/releases/{result["id"]}', "DELETE")
