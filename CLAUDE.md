@@ -29,7 +29,7 @@ Older data moves by a copy into a fresh home. Source work does not authorize a p
 
 This rule supersedes the local build commands and coordination rules below.
 
-- Do not run benchmarks on Tom's machine.
+- Do not run benchmarks on local developer machines.
 - Do not run local builds, `cargo check`, or `cargo clippy` for LastDB.
 - Make the code changes, then open or update the PR. Use GitHub Actions for builds and benchmarks.
 - Do not acquire or wait for the host build or measurement lock.
@@ -122,7 +122,7 @@ Format checks can run locally with `cargo fmt --all -- --check`.
 Use `cargo fmt --all` to format source changes before a commit.
 
 The commands below are CI audit commands. Do not run build or clippy commands
-on Tom's machine.
+on local developer machines.
 
 The required PR gate (`.github/workflows/ci-required.yml`) runs the source
 lints on every PR and main push, discovering workspace crates from `Cargo.toml`:
@@ -135,8 +135,7 @@ PR / merge: this repo is canonical on GitHub since 2026-09-29 (brain
 `decision-2026-09-29-fold-venue-back-to-github`). Open PRs with
 `gh pr create -R EdgeVector/lastdb --head <branch>` and merge with
 `gh pr merge <n> -R EdgeVector/lastdb --auto --squash`. The required checks are
-`ci-required`, `generated-evidence`, `benchmark-complete`, and `log-sync-proofs-complete`. The Forgejo copy is archived: do not push to it and do not use
-`last-stack-forge-api` for fold.
+`ci-required`, `generated-evidence`, `benchmark-complete`, and `log-sync-proofs-complete`.
 
 After you publish or update a PR, read its comments, reviews, and CI results.
 Fix the required changes and check again. Continue until the PR merges or closes.
