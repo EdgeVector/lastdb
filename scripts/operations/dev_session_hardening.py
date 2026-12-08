@@ -247,56 +247,53 @@ def _verify_access_widened_consent(source, directory, prefix, exec_node, h_index
 def _verify_three_key_rotation_hardening(source, directory, exec_node, h_index, catalog, seq):
     from dev_session_quickstart import encode, json_bytes, require, run, sign_entry, write_catalog
 
-    repo = directory / "rot3-app-repo"
-    origin = f"https://github.com/example/{ROT3_APP}.git"
     noop_script = "#!/bin/sh\nexit 0\n"
-    kt, ka, kb, kc, ke, kf = (Ed25519PrivateKey.generate() for _ in range(6))
+    for app_id, use_fork in ((ROT3_APP, False), ("rot3-fork", True)):
+        repo = directory / f"{app_id}-repo"
+        origin = f"https://github.com/example/{app_id}.git"
+        kt, ka, kb, kc, ke, kf = (Ed25519PrivateKey.generate() for _ in range(6))
+        _init_repo(repo, origin, app_id, "0.1.0", {"read": [], "write": [], "extensions": []}, noop_script)
+        e1 = sign_entry(_dry_run_listing(source, repo, origin, exec_node), kt)
+        api = e1["api_version"]
+        write_catalog(h_index, catalog, api, seq, [e1], [e1])
+        seq += 1
+        run(source, *exec_node, "install", app_id, "--env", "prod", "--channel", "next",
+            "--index", str(h_index), "--accept-install", "--json")
 
-    _init_repo(repo, origin, ROT3_APP, "0.1.0", {"read": [], "write": [], "extensions": []}, noop_script)
-    e1 = sign_entry(_dry_run_listing(source, repo, origin, exec_node), kt)
-    api = e1["api_version"]
-    write_catalog(h_index, catalog, api, seq, [e1], [e1])
-    seq += 1
-    run(source, *exec_node, "install", ROT3_APP, "--env", "prod", "--channel", "next",
-        "--index", str(h_index), "--accept-install", "--json")
-
-    sha_f = _init_repo(repo, origin, ROT3_APP, "0.2.0", {"read": [], "write": [], "extensions": []}, noop_script)
-    ef = sign_entry(_dry_run_listing(source, repo, origin, exec_node), kf)
-    rots = [
-        sign_rotation_entry(kt, ka, app_id=ROT3_APP),
-        sign_rotation_entry(ka, kb, app_id=ROT3_APP),
-        sign_rotation_entry(kb, kc, app_id=ROT3_APP),
-        sign_rotation_entry(kb, ke, app_id=ROT3_APP),
-        sign_rotation_entry(kt, kf, app_id=ROT3_APP),
-    ]
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    fut_stmt = {"kind": "lastdb:app-revocation:v2", "app_id": ROT3_APP, "channel": "next",
-                "api_version": api, "target": {"type": "version", "value": "0.3.0"},
-                "reason": "rogue future revocation from revoked kb", "revoked_at": now}
-    rogue_future_rev = {"statement": fut_stmt, "signer_key": encode(kb.public_key().public_bytes_raw()),
-                        "sig": encode(kb.sign(json_bytes(fut_stmt)))}
-    revs = [
-        sign_revocation_entry(kc, api, "publisher_key", encode(kb.public_key().public_bytes_raw()), app_id=ROT3_APP),
-        sign_revocation_entry(ke, api, "publisher_key", encode(ka.public_key().public_bytes_raw()), app_id=ROT3_APP),
-        sign_revocation_entry(kc, api, "publisher_key", encode(kt.public_key().public_bytes_raw()), app_id=ROT3_APP),
-        rogue_future_rev,
-    ]
-    write_catalog(h_index, catalog, api, seq, [ef], [e1, ef], revocations=revs, key_rotations=rots)
-    seq += 1
-    fork_err = run(source, *exec_node, "upgrade", ROT3_APP, "--env", "prod", "--channel", "next",
-                   "--index", str(h_index), "--accept-install", "--json", expected=None, capture_err=True)
-    require(sha_f not in run(source, *exec_node, "status", ROT3_APP, "--json") and fork_err != "",
-            f"forked kf upgraded despite kc revoking kt: {fork_err}")
-
-    sha_c = _init_repo(repo, origin, ROT3_APP, "0.3.0", {"read": [], "write": [], "extensions": []}, noop_script)
-    ec = sign_entry(_dry_run_listing(source, repo, origin, exec_node), kc)
-    write_catalog(h_index, catalog, api, seq, [ec], [e1, ec], revocations=revs, key_rotations=rots)
-    seq += 1
-    upg = json.loads(run(source, *exec_node, "upgrade", ROT3_APP, "--env", "prod", "--channel", "next",
-                         "--index", str(h_index), "--accept-install", "--json"))
-    require(upg[0]["state"] == "current" and upg[0]["receipt"]["sha"] == sha_c,
-            f"kt->ka->kb->kc upgrade blocked by revoked kb/ke poisoning: {upg}")
-    run(source, *exec_node, "remove", ROT3_APP, "--delete-data", "--json")
+        sha2 = _init_repo(repo, origin, app_id, "0.2.0", {"read": [], "write": [], "extensions": []}, noop_script)
+        signer = kf if use_fork else kc
+        e2 = sign_entry(_dry_run_listing(source, repo, origin, exec_node), signer)
+        rots = [
+            sign_rotation_entry(kt, ka, app_id=app_id),
+            sign_rotation_entry(ka, kb, app_id=app_id),
+            sign_rotation_entry(kb, kc, app_id=app_id),
+            sign_rotation_entry(kb, ke, app_id=app_id),
+            sign_rotation_entry(kt, kf, app_id=app_id),
+        ]
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        fut_stmt = {"kind": "lastdb:app-revocation:v2", "app_id": app_id, "channel": "next",
+                    "api_version": api, "target": {"type": "version", "value": "0.2.0"},
+                    "reason": "rogue future revocation from revoked kb", "revoked_at": now}
+        rogue_future_rev = {"statement": fut_stmt, "signer_key": encode(kb.public_key().public_bytes_raw()),
+                            "sig": encode(kb.sign(json_bytes(fut_stmt)))}
+        revs = [
+            sign_revocation_entry(kc, api, "publisher_key", encode(kb.public_key().public_bytes_raw()), app_id=app_id),
+            sign_revocation_entry(ke, api, "publisher_key", encode(ka.public_key().public_bytes_raw()), app_id=app_id),
+            sign_revocation_entry(kc, api, "publisher_key", encode(kt.public_key().public_bytes_raw()), app_id=app_id),
+            rogue_future_rev,
+        ]
+        write_catalog(h_index, catalog, api, seq, [e2], [e1, e2], revocations=revs, key_rotations=rots)
+        seq += 1
+        out = json.loads(run(source, *exec_node, "upgrade", app_id, "--env", "prod", "--channel", "next",
+                             "--index", str(h_index), "--accept-install", "--json"))
+        if use_fork:
+            require(out[0]["state"] == "deactivated" and out[0]["receipt"]["inactive"] is True
+                    and out[0]["receipt"]["sha"] != sha2,
+                    f"forked kf upgraded instead of deactivating revoked kt: {out}")
+        else:
+            require(out[0]["state"] == "current" and out[0]["receipt"]["sha"] == sha2,
+                    f"kt->ka->kb->kc upgrade blocked by revoked kb/ke poisoning: {out}")
+        run(source, *exec_node, "remove", app_id, "--delete-data", "--json")
     return seq
 
 
