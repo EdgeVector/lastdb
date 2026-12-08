@@ -25,16 +25,34 @@ from node_list_write import commit, load_current
 ENVS = ("prod", "dev")
 
 
+def _is_newest_active_in_prod(channel, target, entry):
+    found = read_verified(node_index("prod"), channel, target, pinned_keys("prod"))
+    if found is None:
+        return False
+    active = [item for item in found[0]["releases"] if item["status"] == "active"]
+    if not active:
+        return False
+    newest = active[0]
+    return (
+        newest["version"] == entry["version"]
+        and newest["archive_sha256"] == entry["archive_sha256"]
+        and newest["source_git_oid"] == entry["source_git_oid"]
+    )
+
+
 def cmd_publish(args):
     keys = pinned_keys(args.env)
     channel, release = find_release(args)
     repo = REPOS[channel]
     listed = 0
+    already_prod = True
     for target in (args.target or TARGETS):
         entry = build_entry(channel, repo, release, target)
         if entry is None:
             print(f"{release['tag_name']}: no listable {target} asset; that list is unchanged")
             continue
+        if args.github_output:
+            already_prod = already_prod and _is_newest_active_in_prod(channel, target, entry)
         current = load_current(args, channel, target, keys)
         releases = list(current["releases"]) if current else []
         same = [item for item in releases if item["version"] == entry["version"]]
@@ -52,6 +70,11 @@ def cmd_publish(args):
         listed += 1
     if listed == 0:
         raise ListError(f"{release['tag_name']} has no asset for any requested target")
+    if args.github_output:
+        with open(args.github_output, "a", encoding="utf-8") as stream:
+            stream.write(f"tag={release['tag_name']}\n")
+            stream.write(f"channel={channel}\n")
+            stream.write(f"already_prod={str(already_prod).lower()}\n")
 
 
 # ---------------------------------------------------------------- advance and withdraw
@@ -157,6 +180,7 @@ def main():
 
     publish = sub.add_parser("publish", help="list a release")
     common(publish)
+    publish.add_argument("--github-output", help="write resolved tag, channel, and already_prod to GITHUB_OUTPUT")
     which = publish.add_mutually_exclusive_group(required=True)
     which.add_argument("--tag", help="release tag: nightly-YYYYMMDD-<9 hex> or vX.Y.Z")
     which.add_argument("--latest", choices=CHANNELS, help="the newest published release of a channel")
@@ -186,7 +210,7 @@ def main():
     args = parser.parse_args()
     try:
         args.run(args)
-    except (ListError, subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, KeyError) as error:
+    except (ListError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, KeyError) as error:
         detail = error.stderr.strip()[:500] if isinstance(error, subprocess.CalledProcessError) and error.stderr else error
         print(f"node_list: {type(error).__name__}: {detail}", file=sys.stderr)
         sys.exit(1)

@@ -57,6 +57,7 @@ def manifests():
             {"name": THING, "schema_type": "Hash", "record_keys": HASH, "fields": {
                 "thing_id": text("Stable identifier of the thing.")}}]},
         {"app_id": MAILBOX_OTHER, "access": {"read": [], "write": [], "extensions": ["mailbox"]}, "schemas": []},
+        *ext_manifests(),
     ]
 
 
@@ -345,3 +346,6 @@ def errors(app, tag, kept=False):
     require(codes == ["schema_absent", "invalid_request", None]
             and all(set(page["error"]) == {"code", "message"} and page["error"]["message"] for page in pages[:2]),
             f"a refused read did not carry its own error in the one shape: {pages!r}")
+
+
+from app_contract_cases_ext import cleanup_launcher_dirs, ext_manifests  # noqa: E402, F401
