@@ -10,7 +10,7 @@ import time
 from git_refs import checked, clone, create_ref, read_ref
 from nightly_package import TARGETS, digest
 from nightly_plan import MetadataError, REPOSITORY, _capture
-from stable_tap import api, run_with_rate_limit_retries
+from stable_tap import api, run_with_rate_limit_retries, _is_transient_api_error
 
 WAIT_SECONDS = 140 * 60
 EXTRA_FILES = {"stable-plan.json", "smoke.json"}
@@ -159,16 +159,21 @@ def wait_for_tap(plan, mac_hash, hashes, deadline):
     from stable_publish import merged_promotion
     from stable_plan import TAP
     while time.monotonic() < deadline:
-        promoted = merged_promotion(plan, mac_hash)
-        if promoted is not None:
-            result = api(f'repos/{TAP}/releases/tags/{plan["tag"]}')
-            assets = {row["name"]: row for row in result.get("assets", [])}
-            if result.get("draft") is False and result.get("prerelease") is False and set(assets) == set(hashes):
-                if any(assets[name].get("digest") != "sha256:" + value for name, value in hashes.items()):
-                    raise ValueError("The tap published different bytes from the qualified candidate")
-                from stable_qualification import completed_qualification
-                if completed_qualification(plan, mac_hash, result):
-                    return promoted
+        try:
+            promoted = merged_promotion(plan, mac_hash)
+            if promoted is not None:
+                result = api(f'repos/{TAP}/releases/tags/{plan["tag"]}')
+                assets = {row["name"]: row for row in result.get("assets", [])}
+                if result.get("draft") is False and result.get("prerelease") is False and set(assets) == set(hashes):
+                    if any(assets[name].get("digest") != "sha256:" + value for name, value in hashes.items()):
+                        raise ValueError("The tap published different bytes from the qualified candidate")
+                    from stable_qualification import completed_qualification
+                    if completed_qualification(plan, mac_hash, result):
+                        return promoted
+        except (MetadataError, RuntimeError) as error:
+            if not _is_transient_api_error(error, deadline):
+                raise
+            print("Transient GitHub API failure during bounded stable publication wait", flush=True)
         print("Waiting for tap-owned PR, qualification and stable promotion: " + plan["tag"], flush=True)
         time.sleep(min(30, max(0, deadline - time.monotonic())))
     raise RuntimeError("Tap publication incomplete: create/arm the exact formula PR and inspect the tap publisher run")
