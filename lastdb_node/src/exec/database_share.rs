@@ -1,4 +1,4 @@
-//! Local open-link mint for People consent-code hand-off.
+//! Local owner-authorized content-key export.
 //!
 //! Membership is the signed grant chain (`grant` / `grants`). There
 //! is no LastDB Cloud share/members or sealed-invitation route.
@@ -14,7 +14,6 @@ pub(super) const RETRY_AFTER_SECS: u64 = 2;
 
 #[derive(Clone, Copy)]
 enum ConfigError {
-    PaymentRequired,
     Unconfirmed,
     /// The node has no usable cloud account. The caller does not wait.
     NoAccount,
@@ -22,10 +21,7 @@ enum ConfigError {
 
 /// Classify a cloud failure by the node's saved cloud credentials.
 /// `Unconfirmed` remains when credentials exist or could not be verified.
-fn cloud_failure(home: &Path, error: &str) -> ConfigError {
-    if error == crate::cloud::PAYMENT_REQUIRED_MESSAGE {
-        return ConfigError::PaymentRequired;
-    }
+fn cloud_failure(home: &Path) -> ConfigError {
     match crate::cloud::load_verified_cloud_credentials(home) {
         Ok(Some(creds)) if creds.connection.is_some() => ConfigError::Unconfirmed,
         Ok(Some(_) | None) => ConfigError::NoAccount,
@@ -74,6 +70,9 @@ const MAY_NOT_SHARE: &str = "this node's key may not share this database";
 /// with a grant, and the node that makes grants is the one that makes the link. Every database
 /// (including the default database) is sealed with its own read key, and the same rule decides
 /// each of them: what the signed grants let this node's key do there.
+/// Minting checks local authority and saved connection metadata. Current payment,
+/// publication and delivery are checked by their respective cloud operations;
+/// retained sync errors remain diagnostic history for their own databases.
 fn link(req: &UdsRequest, ctx: &AccessContext, host: &Host, database: &Database) -> UdsResponse {
     if !req.body.is_empty() {
         return error_response(400, "invalid sharing request", ctx);
@@ -104,18 +103,10 @@ fn link(req: &UdsRequest, ctx: &AccessContext, host: &Host, database: &Database)
 }
 
 fn ensure_enrolled(host: &Host, database_id: &str) -> Result<(), ConfigError> {
-    if payment_blocked(host, database_id) {
-        return Err(ConfigError::PaymentRequired);
-    }
     match crate::log_sync::wait_for_enrollment(host, database_id) {
         CloudState::Enrolled => Ok(()),
         CloudState::NoAccount => Err(ConfigError::NoAccount),
     }
-}
-
-fn payment_blocked(host: &Host, database_id: &str) -> bool {
-    host.cloud_sync.snapshot().payment_hold
-        && crate::log_sync::database_cloud_state(&host.home, database_id) == CloudState::Enrolled
 }
 
 fn link_error(
@@ -125,7 +116,7 @@ fn link_error(
 ) -> UdsResponse {
     let (status, message) = error.status();
     if error.is_cloud_connection() {
-        let failure = cloud_failure(&host.home, message);
+        let failure = cloud_failure(&host.home);
         return render(Err(host_error(failure)), ctx);
     }
     error_response(status, message, ctx)
@@ -134,14 +125,6 @@ fn link_error(
 fn host_error(error: ConfigError) -> HostError {
     let retry = matches!(error, ConfigError::Unconfirmed).then_some(RETRY_AFTER_SECS);
     let (status, code, body) = match error {
-        ConfigError::PaymentRequired => (
-            402,
-            "payment_required".to_owned(),
-            json!({
-                "reason": crate::cloud::PAYMENT_REQUIRED_MESSAGE,
-                "message": crate::cloud::PAYMENT_REQUIRED_MESSAGE,
-            }),
-        ),
         ConfigError::NoAccount => (
             409,
             "no_cloud_account".to_owned(),

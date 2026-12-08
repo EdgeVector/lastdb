@@ -6,6 +6,8 @@
 //! supply environment and account id. There is no LastDB Cloud blob/bytes round-trip.
 //! People wraps this token inside a hand-off consent code; LastDB Cloud and the relay
 //! only see signed grant entries on the chain.
+//! A mint confirms local authority and connection metadata. Cloud payment,
+//! grant publication and delivery are confirmed by their own operations.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use cloud_backup_protocol::v2::share_access::ShareEnvironment;
