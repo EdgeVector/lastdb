@@ -15,7 +15,7 @@ export type MailboxRequest =
   | { action: 'verify'; purpose: string; statement: string }
   | { action: 'seal'; header: MailboxHeader; recipient_key: string; plaintext: string }
   | { action: 'open'; object: string }
-  | { action: 'register_voucher'; voucher_hash: string; address: string; ends_at_ms: number }
+  | { action: 'register_voucher'; voucher_hash: string; address: string; ends_at_ms: number; environment?: 'dev' | 'prod' }
   | { action: 'upload'; object: string; voucher?: string; environment?: 'dev' | 'prod' }
   | { action: 'fetch'; kind: 'mailbox' | 'deliver'; address: string; environment?: 'dev' | 'prod' };
 

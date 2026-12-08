@@ -98,7 +98,7 @@ pub fn seal_deliver(
 }
 
 /// Open a deliver object with its link key.
-pub fn open_deliver(object: &[u8], link_key: &LinkKey) -> Result<Vec<u8>, MailboxError> {
+pub fn open_deliver(object: &[u8], link_key: &LinkKey) -> Result<Zeroizing<Vec<u8>>, MailboxError> {
     link_key.check().map_err(contract_err)?;
     let sealed = split_object(object).map_err(contract_err)?;
     require_kind(&sealed.header, ObjectKind::DeliverObject)?;
@@ -108,6 +108,7 @@ pub fn open_deliver(object: &[u8], link_key: &LinkKey) -> Result<Vec<u8>, Mailbo
         &aad,
         sealed.ciphertext,
     )
+    .map(Zeroizing::new)
     .map_err(|_| MailboxError::Seal)
 }
 

@@ -333,6 +333,7 @@ def main():
         record_inline_files.exercise_format_refusal(node)
         node.start()
         refused(lambda: v1.write_items(node, [retry]), "HTTP 409")
+        record_mailbox.check_legacy_retained(node)
         require(query(node, "RecordById", {"HashKey": "four"})[0]["revision"] == acknowledged,
                 "a stale replay changed the record after restart")
         record_inline_files.check_drop_tracking(node)

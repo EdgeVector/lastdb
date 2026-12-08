@@ -5,7 +5,6 @@
 //! and SHA-256, and reads `m/` and `d/` from the public host.
 
 mod http;
-pub mod invite;
 mod seal;
 mod transfer;
 
@@ -15,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use seal::{open_deliver, open_mailbox, seal_deliver, seal_mailbox};
 pub use transfer::{
-    complete_presigned_upload, fetch_public, invite_upload, presign_invite_upload, MailboxClient,
+    complete_presigned_upload, fetch_public, presign_voucher_upload, voucher_upload, MailboxClient,
     StoredObject,
 };
 
@@ -51,14 +50,6 @@ pub fn enabled_for_home(home: &Path) -> bool {
         Flag::On => true,
         Flag::Default => !home_opted_out(home),
     }
-}
-
-/// Refuse a home that turned mailbox off, then create its mailbox directories.
-pub fn prepare_home(home: &Path) -> Result<(), MailboxError> {
-    if !enabled_for_home(home) {
-        return Err(MailboxError::Disabled);
-    }
-    invite::prepare_home_dirs(home)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -140,14 +131,6 @@ pub(super) fn empty_endpoint(env: Environment, field: &'static str) -> MailboxEr
     }
 }
 
-pub(super) fn ensure_enabled() -> Result<(), MailboxError> {
-    if enabled() {
-        Ok(())
-    } else {
-        Err(MailboxError::Disabled)
-    }
-}
-
 pub(super) fn contract_err(err: ContractError) -> MailboxError {
     match err {
         ContractError::Invalid(field) => MailboxError::Contract(field),
@@ -158,8 +141,6 @@ pub(super) fn contract_err(err: ContractError) -> MailboxError {
 /// Refusal from the mailbox client. Display text does not include keys or tokens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MailboxError {
-    /// Mailbox is off for this process or home.
-    Disabled,
     /// A caller-supplied setting is unusable.
     Configuration(&'static str),
     /// A DEV endpoint resolved empty. Display adds a rejection reason when one was recorded.
@@ -178,10 +159,6 @@ pub enum MailboxError {
     SizeExceeded,
     /// HTTP 429, including the storage quota refusal.
     RateLimited,
-    /// The invite token's end has passed.
-    Expired,
-    /// The request address holds a different object's bytes.
-    AlreadyUsed,
     /// The HTTP exchange did not complete.
     Transport,
     /// Another HTTP status.
@@ -200,7 +177,6 @@ impl MailboxError {
 impl fmt::Display for MailboxError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Disabled => f.write_str("mailbox client is off"),
             Self::Configuration(field) => write!(f, "mailbox configuration: {field}"),
             Self::EmptyDevEndpoint(field) => {
                 write!(f, "mailbox configuration: {field}")?;
@@ -216,8 +192,6 @@ impl fmt::Display for MailboxError {
             Self::PaymentRequired => f.write_str("mailbox upload requires a paid account"),
             Self::SizeExceeded => f.write_str("mailbox object exceeds its size cap"),
             Self::RateLimited => f.write_str("mailbox upload is rate limited"),
-            Self::Expired => f.write_str("mailbox invite has ended"),
-            Self::AlreadyUsed => f.write_str("mailbox invite was already used"),
             Self::Transport => f.write_str("mailbox transport failed"),
             Self::Status(code) => write!(f, "mailbox request failed: {code}"),
         }

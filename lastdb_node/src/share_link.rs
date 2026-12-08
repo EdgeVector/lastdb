@@ -191,34 +191,6 @@ pub(crate) fn issue(host: &Host, database: &Database) -> Result<String, IssueErr
     .map_err(IssueError::invalid)
 }
 
-pub(crate) fn encode_mailbox_join(
-    env: crate::profile::endpoints::Environment,
-    owner: encrypted_mailbox::NodeKey,
-    database_id: encrypted_mailbox::DatabaseId,
-    read_key: &[u8; 32],
-) -> Result<zeroize::Zeroizing<String>, &'static str> {
-    use sha2::Digest as _;
-    let environment = ShareEnvironment::parse(env.as_str()).map_err(|_| "invalid link")?;
-    let account_hex = fold_db::hex::hex_lower(&sha2::Sha256::digest(owner.as_bytes())[..16]);
-    let account_id = AccountId::try_from(account_hex).map_err(|_| "invalid link")?;
-    let publisher = Digest::try_from(owner.to_hex()).map_err(|_| "invalid link")?;
-    let device_id = Digest::try_from("0".repeat(64)).map_err(|_| "invalid link")?;
-    let database_id = Id::try_from(database_id.to_hex()).map_err(|_| "invalid link")?;
-    let scope = CloudScope {
-        account_id,
-        account_generation: DecimalU64::new(0),
-    };
-    encode(&OpenedLink {
-        environment,
-        scope,
-        database_id,
-        publisher,
-        device_id,
-        content_key: *read_key,
-    })
-    .map(zeroize::Zeroizing::new)
-}
-
 pub(crate) fn encode(opened: &OpenedLink) -> Result<String, &'static str> {
     let bytes =
         zeroize::Zeroizing::new(canonical_bytes(&payload(opened)?).map_err(|_| "invalid link")?);

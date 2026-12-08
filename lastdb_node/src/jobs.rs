@@ -1,7 +1,6 @@
 //! Host jobs: periodic TTL sweeps and the ops history.
 
 mod erase;
-pub mod mailbox_invite;
 pub mod ops_history;
 
 pub mod ttl_sweep {

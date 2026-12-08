@@ -84,18 +84,18 @@ reports the failing stage as JSON. The disposable node is removed afterward.
 ### Add the SDK to an existing app
 
 Keep the dependency pin and lockfile in the app checkout. These are the
-install paths for SDK version 0.28.0.
+install paths for SDK version 0.29.0.
 
 **TypeScript** uses the published npm package.
 
 ```sh
-bun add --exact @lastdb/app-sdk@0.28.0
+bun add --exact @lastdb/app-sdk@0.29.0
 ```
 
 **Rust** uses this entry under `[dependencies]` in `Cargo.toml`.
 
 ```toml
-lastdb_app_client = "=0.28.0"
+lastdb_app_client = "=0.29.0"
 ```
 
 Commit `Cargo.lock` for a Rust app. Run `lastdb dev check` from the app

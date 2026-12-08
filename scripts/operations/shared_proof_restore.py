@@ -152,11 +152,18 @@ def prove_restore(pub, pub3, c, d, nodes, kit):
           f"sweep {reclaim!r}", flush=True)
 
     # C read up to a position the relay no longer holds: the read is 410, and C restores.
-    c.node.start()
-    kit.converge((c,), "s1", "before-sweep", pub.key, pub.key)
-    installed(c, kit, seq)
+    # Its received database route must suffice without an account or home-wide relay.
+    require(not (c.node.home / "cloud-credentials.json").exists(), "reader acquired cloud credentials")
+    relay_override = c.node.environment["LASTDB_RELAY_URL"]
+    c.node.environment["LASTDB_RELAY_URL"] = ""
+    try:
+        c.node.start()
+        kit.converge((c,), "s1", "before-sweep", pub.key, pub.key)
+        installed(c, kit, seq)
+    finally:
+        c.node.environment["LASTDB_RELAY_URL"] = relay_override
     kit.converge((c,), "k1", "a2", kit.a_key, kit.a_key)
-    print("8b. member C, behind the sweep, restored from the owner's snapshot and read on", flush=True)
+    print("8b. unpaid member C, behind the sweep and without a home relay override, restored from the owner's snapshot and read on", flush=True)
 
     # A third publisher device joins after the sweep: the snapshot is its start.
     kit.enroll_publisher(pub3)

@@ -77,7 +77,7 @@ pub use relay::hung_relay_must_timeout;
 pub(crate) fn database_relay_url(home: &Path, entry: &crate::host::owned::Entry) -> Option<String> {
     match &entry.read_key {
         crate::host::owned::ReadKey::Derived => relay_base_url(home),
-        crate::host::owned::ReadKey::Given { link, .. } => {
+        crate::host::owned::ReadKey::Given { link, owner, .. } => {
             if let Some(url) = explicit_relay_url() {
                 return Some(url);
             }
@@ -89,7 +89,11 @@ pub(crate) fn database_relay_url(home: &Path, entry: &crate::host::owned::Entry)
             {
                 return Some(url.to_owned());
             }
-            let env = crate::share_link::open(link).ok()?.environment();
+            let opened = crate::share_link::open(link).ok()?;
+            if opened.database_id() != entry.id || opened.publisher_hex() != owner {
+                return None;
+            }
+            let env = opened.environment();
             let configured = crate::profile::endpoints::cloud_api_url_for(env)
                 .trim()
                 .trim_end_matches('/');

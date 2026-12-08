@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     ContractError, Hex32, NodeKey, ADDRESS_SEPARATOR, DELIVER_ADDRESS_DOMAIN, DELIVER_KEY_PREFIX,
-    INVITE_REQUEST_DOMAIN, INVITE_RESPONSE_DOMAIN, MAILBOX_KEY_PREFIX,
+    MAILBOX_KEY_PREFIX,
 };
 
 /// SHA-256 address of one object, lowercase hex on the wire and in object headers.
@@ -73,26 +73,10 @@ impl std::fmt::Display for ObjectAddress {
 
 /// Fixed deliver address for one publisher and one secret.
 ///
-/// The domain differs from the invite domains, so those addresses cannot collide.
 /// The secret is 32 bytes.
 #[must_use]
 pub fn deliver_address(publisher: &NodeKey, secret: &[u8; 32]) -> ObjectAddress {
     derive(DELIVER_ADDRESS_DOMAIN, publisher.as_bytes(), secret)
-}
-
-/// Invite request address. It uses the invite secret and no public key.
-///
-/// The object lives at `m/<hex>`. The domain keeps it distinct from the
-/// response address and from a deliver address.
-#[must_use]
-pub fn invite_request_address(secret: &[u8; 32]) -> ObjectAddress {
-    derive_secret(INVITE_REQUEST_DOMAIN, secret)
-}
-
-/// Invite response address. Same secret as [`invite_request_address`], other domain.
-#[must_use]
-pub fn invite_response_address(secret: &[u8; 32]) -> ObjectAddress {
-    derive_secret(INVITE_RESPONSE_DOMAIN, secret)
 }
 
 fn derive(domain: &[u8], public_key: &[u8; 32], secret: &[u8; 32]) -> ObjectAddress {
@@ -100,14 +84,6 @@ fn derive(domain: &[u8], public_key: &[u8; 32], secret: &[u8; 32]) -> ObjectAddr
     hasher.update(domain);
     hasher.update([ADDRESS_SEPARATOR]);
     hasher.update(public_key);
-    hasher.update(secret);
-    ObjectAddress::from_digest(hasher.finalize().into())
-}
-
-fn derive_secret(domain: &[u8], secret: &[u8; 32]) -> ObjectAddress {
-    let mut hasher = Sha256::new();
-    hasher.update(domain);
-    hasher.update([ADDRESS_SEPARATOR]);
     hasher.update(secret);
     ObjectAddress::from_digest(hasher.finalize().into())
 }

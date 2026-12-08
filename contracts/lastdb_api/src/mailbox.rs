@@ -29,7 +29,7 @@ impl schemars::JsonSchema for MailboxRequest {
             "type": "object", "required": ["action"], "additionalProperties": true,
             "properties": {"action": {"type": "string", "enum": [
                 "identity", "sign", "verify", "seal", "open", "register_voucher", "upload", "fetch"
-            ]}}
+            ]}, "environment": {"type": "string", "enum": ["dev", "prod"]}}
         })
     }
 }

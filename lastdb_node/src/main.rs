@@ -47,7 +47,7 @@ fn spawn_background(
         }
         .in_current_span(),
     );
-    let mut tasks = vec![
+    vec![
         (
             "ttl sweep",
             jobs::ttl_sweep::spawn_periodic(Arc::clone(host), Arc::clone(stop)),
@@ -57,12 +57,7 @@ fn spawn_background(
             "ops history",
             jobs::ops_history::spawn_periodic(Arc::clone(host), Arc::clone(stop)),
         ),
-    ];
-    tasks.extend(jobs::mailbox_invite::background(
-        Arc::clone(host),
-        Arc::clone(stop),
-    ));
-    tasks
+    ]
 }
 
 /// Close the node inside ONE budget (`shutdown::BUDGET`, 45 s from the stop signal, under the 60 s
