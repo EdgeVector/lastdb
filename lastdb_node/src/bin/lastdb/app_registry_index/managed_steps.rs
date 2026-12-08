@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use super::managed_manifest::{InstallPlan, InstallStep};
 use super::str_err;
-use crate::app_run::{self, AppPaths, AppSandboxContext, ENV_BOUND_APP_SOCKETS};
+use crate::app_run::{self, AppSandboxContext, ENV_BOUND_APP_SOCKETS};
 use crate::app_sandbox::{self, SandboxSpec, ENV_IN_APP_SANDBOX};
 
 const PASS: &str = "HOME PATH TMPDIR USER LOGNAME LASTDB_APPS_ROOT LANG LAST_STACK_APPS_OFF LASTDB_IN_APP_SANDBOX LASTDB_DISABLE_APP_SANDBOX LASTDB_BOUND_APP_SOCKETS";
@@ -246,7 +246,9 @@ fn configure_restricted_env(
         .env_remove("FOLDDB_SOCKET_PATH");
     if phase == StepPhase::Registered {
         cmd.env("LASTDB_APP", app);
-        if step_paths.ctx.paths.bound || app_sandbox::allow_home_app_socket_fallback() {
+        if step_paths.has_access
+            && (step_paths.ctx.paths.bound || app_sandbox::allow_home_app_socket_fallback())
+        {
             cmd.env("LASTDB_SOCKET_PATH", &step_paths.ctx.paths.socket);
         } else {
             cmd.env_remove("LASTDB_SOCKET_PATH");
@@ -305,23 +307,18 @@ struct StepPaths {
     ctx: AppSandboxContext,
     tmp: PathBuf,
     probe_home: ProbeHomeGuard,
+    has_access: bool,
 }
 
 fn app_paths(home: &Path, app: &str, phase: StepPhase) -> Result<StepPaths, String> {
-    let ctx = if phase == StepPhase::Registered {
+    let has_access = phase == StepPhase::Registered
+        && super::managed::app_root(app)
+            .and_then(|root| super::managed::receipt(&root.join("current")))
+            .is_ok_and(|receipt| receipt.listing.access.is_some());
+    let ctx = if has_access {
         app_run::resolve_sandbox_context(home, app, app, None, true)?
     } else {
-        let data_dir = super::managed::app_root(app)?.join("data");
-        AppSandboxContext {
-            paths: AppPaths {
-                socket: home.join(lastdb_node::lastdb_uds::APP_SOCKET_FILE_NAME),
-                data_dir,
-                bound: false,
-            },
-            dependency_apps: Vec::new(),
-            extra_sockets: Vec::new(),
-            bound_sockets_env: None,
-        }
+        app_run::unbound_sandbox_context(home, app)?
     };
     let tmp = ctx.paths.data_dir.join("tmp");
     std::fs::create_dir_all(&tmp)
@@ -339,5 +336,6 @@ fn app_paths(home: &Path, app: &str, phase: StepPhase) -> Result<StepPaths, Stri
         ctx,
         tmp,
         probe_home,
+        has_access,
     })
 }

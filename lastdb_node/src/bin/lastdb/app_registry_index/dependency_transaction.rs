@@ -41,7 +41,8 @@ pub(crate) fn prepare(
     if !row.trust.starts_with("pinned:") {
         return Err("managed activation requires the pinned registry key".into());
     }
-    if row.entry.access.is_none() {
+    let allow_legacy_no_access = prior.as_ref().is_some_and(|p| p.listing.access.is_none());
+    if row.entry.access.is_none() && !allow_legacy_no_access {
         return Err(format!(
             "app '{}' declares no LastDB access; every app listing must declare `access`",
             row.entry.app_id
@@ -99,8 +100,14 @@ pub(crate) fn check_manifest(source: &Path, entry: &super::ListEntry) -> Result<
     if manifest["version"].as_str() != Some(entry.app_version.as_str()) {
         return Err("source manifest version differs from the signed listing".into());
     }
-    if manifest.get("access").is_none_or(Value::is_null) {
-        return Err("source manifest requires access".into());
+    let manifest_has_access = manifest.get("access").is_some_and(|v| !v.is_null());
+    if entry.access.is_some() != manifest_has_access {
+        let msg = if entry.access.is_some() {
+            "source manifest requires access"
+        } else {
+            "source manifest declares access absent from the signed listing"
+        };
+        return Err(msg.into());
     }
     let declared = manifest
         .get("dependencies")

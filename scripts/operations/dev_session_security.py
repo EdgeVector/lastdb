@@ -204,7 +204,59 @@ def verify_nested_probe_home(source, directory, prefix, index, exec_node):
         "--index", str(index), "--accept-install", "--json")
 
 
-def exercise_missing_access_and_bad_archives(source, exec_node, index, catalog, publisher, entry1, listing2, tar_dir):
+def verify_legacy_installed_no_access(source, exec_node, index, catalog, entry1, listing2, apps_root, os_home, seq):
+    from dev_session_quickstart import commit, json_bytes, require, run, sign_entry, write_catalog
+
+    api, sa_id, sa_origin = entry1["api_version"], "schema-advisor", "https://github.com/example/schema-advisor.git"
+    sa_repo = source.parent / "schema-advisor-repo"
+    (sa_repo / "bin").mkdir(parents=True)
+    sa_plan = {"probe": [{"argv": ["./bin/schema-advisor", "probe"], "timeout_s": 5}],
+               "links": [{"source": "bin/schema-advisor", "command": "schema-advisor"}]}
+    (sa_repo / "lastdb-app.json").write_text(json.dumps({"app_id": sa_id, "version": "0.2.2", "install": sa_plan}) + "\n")
+    (sa_repo / "bin/schema-advisor").write_text("#!/bin/sh\n[ \"${1:-}\" = \"probe\" ] && exit 0\nprintf '%s\\n' \"${LASTDB_SOCKET_PATH:-}\"\n")
+    (sa_repo / "bin/schema-advisor").chmod(0o755)
+    sa_sha1 = commit(sa_repo, "Release 0.2.2")
+    run(source, "git", "config", "--global", f"url.{sa_repo.as_uri()}.insteadOf", sa_origin)
+    sa_pub, sa_base = Ed25519PrivateKey.generate(), {k: v for k, v in dict(listing2, app_id=sa_id).items() if k != "access"}
+    sa_e1 = sign_entry(sa_base, sa_pub, source_override=sa_origin, sha_override=sa_sha1, version_override="0.2.2")
+    write_catalog(index, catalog, api, seq, [entry1, sa_e1], [entry1, sa_e1])
+    seq += 1
+    new_err = run(source, *exec_node, "install", sa_id, "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json", expected=None, capture_err=True)
+    require("no lastdb access" in new_err.lower(), f"new install without access was not refused: {new_err}")
+
+    base_rec = json.loads((apps_root / APP / "current/lastdb-app-install.json").read_text())
+    ver_dir = apps_root / sa_id / "versions" / f"{sa_sha1}-1"
+    shutil.copytree(sa_repo, ver_dir / "source")
+    canon_plan = {"uses": [], "prepare": [], "post_install": [], "requires": [],
+                  "probe": [{"argv": ["./bin/schema-advisor", "probe"], "timeout_s": 5, "accept_exit": [0]}],
+                  "links": [{"source": "bin/schema-advisor", "command": "schema-advisor"}]}
+    sa_rec = dict(base_rec, app_id=sa_id, sha=sa_sha1, version="0.2.2", publisher=sa_e1["publisher_key"],
+                  consent_hash=hashlib.sha256(json_bytes(canon_plan)).hexdigest(), listing=sa_e1)
+    (ver_dir / "lastdb-app-install.json").write_text(json.dumps(sa_rec, indent=2) + "\n")
+    (apps_root / sa_id / "current").symlink_to(ver_dir)
+    (os_home / ".local/bin/schema-advisor").symlink_to(apps_root / sa_id / "current/source/bin/schema-advisor")
+
+    st = json.loads(run(source, *exec_node, "status", sa_id, "--check", "--json"))
+    require(st[0]["state"] == "current" and st[0]["probe"] is None, f"legacy installed status --check failed: {st}")
+    ls = json.loads(run(source, *exec_node, "list", "--env", "prod", "--channel", "next", "--index", str(index), "--json"))
+    require(any(a["app_id"] == sa_id for a in ls["apps"]), f"list missing {sa_id}: {ls}")
+    u0 = json.loads(run(source, *exec_node, "upgrade", sa_id, "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json"))
+    require(u0[0]["state"] == "current" and u0[0]["receipt"]["version"] == "0.2.2", f"legacy unchanged upgrade failed: {u0}")
+
+    (sa_repo / "lastdb-app.json").write_text(json.dumps({"app_id": sa_id, "version": "0.2.3", "install": sa_plan}) + "\n")
+    sa_sha2 = commit(sa_repo, "Release 0.2.3")
+    sa_e2 = sign_entry(sa_base, sa_pub, source_override=sa_origin, sha_override=sa_sha2, version_override="0.2.3")
+    write_catalog(index, catalog, api, seq, [entry1, sa_e2], [entry1, sa_e1, sa_e2])
+    seq += 1
+    u1 = json.loads(run(source, *exec_node, "upgrade", sa_id, "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json"))
+    require(u1[0]["state"] == "current" and u1[0]["receipt"]["version"] == "0.2.3", f"legacy new-version upgrade failed: {u1}")
+    require(run(source, *exec_node, "run", sa_id, sa_id).endswith("lastdb-unavailable.sock"), "legacy no-access app got a LastDB socket")
+    require(json.loads(run(source, *exec_node, "rollback", sa_id, "--json"))["version"] == "0.2.2", "legacy rollback failed")
+    run(source, *exec_node, "remove", sa_id, "--delete-data", "--json")
+    return seq
+
+
+def exercise_missing_access_and_bad_archives(source, exec_node, index, catalog, publisher, entry1, listing2, tar_dir, apps_root, os_home):
     from dev_session_quickstart import require, run, sign_entry, write_catalog
 
     api = entry1["api_version"]
@@ -214,19 +266,9 @@ def exercise_missing_access_and_bad_archives(source, exec_node, index, catalog, 
     na_manifest.pop("access", None)
     na_manifest["app_id"] = "no-access-app"
     (no_access_dir / "lastdb-app.json").write_text(json.dumps(na_manifest, indent=2) + "\n")
-
-    co_err = run(source, *exec_node, "install", "--from-checkout", str(no_access_dir),
-                 "--accept-install", "--json", expected=None, capture_err=True)
+    co_err = run(source, *exec_node, "install", "--from-checkout", str(no_access_dir), "--accept-install", "--json", expected=None, capture_err=True)
     require("access" in co_err.lower(), f"--from-checkout without access was not refused: {co_err}")
-
-    na_pub = Ed25519PrivateKey.generate()
-    na_listing = dict(listing2, app_id="no-access-app")
-    na_listing.pop("access", None)
-    na_entry = sign_entry(na_listing, na_pub, source_override=NOGIT_ORIGIN, sha_override="a" * 40)
-    write_catalog(index, catalog, api, 2, [entry1, na_entry], [entry1, na_entry])
-    cat_na_err = run(source, *exec_node, "install", "no-access-app", "--env", "prod", "--channel", "next",
-                     "--index", str(index), "--accept-install", "--json", expected=None, capture_err=True)
-    require("no lastdb access" in cat_na_err.lower(), f"catalog listing without access was not refused: {cat_na_err}")
+    seq = verify_legacy_installed_no_access(source, exec_node, index, catalog, entry1, listing2, apps_root, os_home, 2)
 
     manifest_bytes = (source / "lastdb-app.json").read_bytes()
     cases = (
@@ -235,7 +277,6 @@ def exercise_missing_access_and_bad_archives(source, exec_node, index, catalog, 
         ("d" * 40, "0.1.4", build_custom_tar_gz(manifest_bytes, files=((".GIT/config", b"x"),)), "forbidden path"),
         ("e" * 40, "0.1.5", build_custom_tar_gz(manifest_bytes, files=(("Foo.txt", b"1"), ("foo.txt", b"2"))), "case-colliding"),
     )
-    seq = 3
     for bad_sha, bad_ver, bad_gz, needle in cases:
         (tar_dir / f"{bad_sha}.tar.gz").write_bytes(bad_gz)
         bad_entry = sign_entry(listing2, publisher, source_override=NOGIT_ORIGIN, sha_override=bad_sha, version_override=bad_ver)
@@ -271,42 +312,34 @@ def exercise_security_controls(source, directory, prefix, exec_node, index, cata
     tar_dir = index / "tarballs" / APP
     tar_dir.mkdir(parents=True, exist_ok=True)
     tar_file = tar_dir / f"{rev2}.tar.gz"
-    seq = exercise_missing_access_and_bad_archives(source, exec_node, index, catalog, publisher, entry1, listing2, tar_dir)
+    seq = exercise_missing_access_and_bad_archives(source, exec_node, index, catalog, publisher, entry1, listing2, tar_dir, apps_root, os_home)
 
-    entry2_git = sign_entry(listing2, publisher)
-    tar_meta2 = sign_tarball_meta(publisher, rev2, gz2)
+    entry2_git, tar_meta2 = sign_entry(listing2, publisher), sign_tarball_meta(publisher, rev2, gz2)
     tar_file.unlink(missing_ok=True)
     write_catalog(index, catalog, api, seq, [entry2_git], [entry1, entry2_git], tarballs=tar_meta2)
     seq += 1
-    missing_err = run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next",
-                      "--index", str(index), "--accept-install", "--json", expected=None, capture_err=True)
+    missing_err = run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json", expected=None, capture_err=True)
     require("missing" in missing_err.lower(), f"missing signed tarball did not fail closed: {missing_err}")
 
     tampered = bytearray(gz2)
     tampered[-1] ^= 0xFF
     tar_file.write_bytes(bytes(tampered))
-    sha_err = run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next",
-                  "--index", str(index), "--accept-install", "--json", expected=None, capture_err=True)
+    sha_err = run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json", expected=None, capture_err=True)
     require("sha-256 mismatch" in sha_err.lower(), f"tampered tarball did not fail closed: {sha_err}")
 
     tar_file.write_bytes(gz2)
     entry2_nogit = sign_entry(listing2, publisher, source_override=NOGIT_ORIGIN)
     write_catalog(index, catalog, api, seq, [entry2_nogit], [entry1, entry2_nogit], tarballs=tar_meta2)
     seq += 1
-    run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next",
-        "--index", str(index), "--accept-install", "--json")
+    run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json")
     probe_args = ["run", APP, APP, "sandbox-probe", str(owner_home), str(apps_root), str(os_home)]
     require(run(source, *exec_node, *probe_args) == "SANDBOX_OK", "sandbox probe failed")
-    spoofed = run(source, *prefix, "exec", "owner", "--", "/usr/bin/env", "LASTDB_IN_APP_SANDBOX=1",
-                  "lastdb", "app", *probe_args)
+    spoofed = run(source, *prefix, "exec", "owner", "--", "/usr/bin/env", "LASTDB_IN_APP_SANDBOX=1", "lastdb", "app", *probe_args)
     require(spoofed == "SANDBOX_OK", "LASTDB_IN_APP_SANDBOX=1 bypassed Seatbelt")
     verify_nested_probe_home(source, directory, prefix, index, exec_node)
     if sys.platform == "darwin":
-        outer_err = run(source, *prefix, "exec", "owner", "--", "sandbox-exec", "-p",
-                        "(version 1)(allow default)", "lastdb", "app", "run", APP, APP, "roundtrip", "Hello",
-                        expected=None, capture_err=True)
-        require("outer macos seatbelt sandbox" in outer_err.lower(),
-                f"permissive outer Seatbelt did not fail closed: {outer_err}")
+        outer_err = run(source, *prefix, "exec", "owner", "--", "sandbox-exec", "-p", "(version 1)(allow default)", "lastdb", "app", "run", APP, APP, "roundtrip", "Hello", expected=None, capture_err=True)
+        require("outer macos seatbelt sandbox" in outer_err.lower(), f"permissive outer Seatbelt did not fail closed: {outer_err}")
 
     # Key rotation K1 -> K2 where K2 revokes K1 upgrades notes-demo smoothly, while future rotation quarantines only its app.
     publisher2 = Ed25519PrivateKey.generate()
@@ -316,49 +349,37 @@ def exercise_security_controls(source, directory, prefix, exec_node, index, cata
     tar_meta23 = {**tar_meta2, **sign_tarball_meta(publisher2, rev3, gz3)}
     rot_k1_k2 = sign_rotation_entry(publisher, publisher2)
     rev_k1_by_k2 = sign_revocation_entry(publisher2, api, "publisher_key", encode(publisher.public_key().public_bytes_raw()))
-
     fut_k1, fut_k2 = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
     fut_e1 = sign_entry(dict(listing3, app_id="future-rot-app"), fut_k1, source_override=NOGIT_ORIGIN, sha_override="9" * 40, version_override="0.1.0")
     fut_entry = sign_entry(dict(listing3, app_id="future-rot-app"), fut_k2, source_override=NOGIT_ORIGIN, sha_override="f" * 40)
     fut_rot = sign_rotation_entry(fut_k1, fut_k2, app_id="future-rot-app", kind="lastdb:app-key-rotation:v2", extra={"future_flag": True})
-
     write_catalog(index, catalog, api, seq, [entry3_k2, fut_entry], [entry1, entry2_nogit, entry3_k2, fut_e1, fut_entry],
                   tarballs=tar_meta23, revocations=[rev_k1_by_k2], key_rotations=[rot_k1_k2, fut_rot])
     seq += 1
-    fut_err = run(source, *exec_node, "install", "future-rot-app", "--env", "prod", "--channel", "next",
-                  "--index", str(index), "--accept-install", "--json", expected=None, capture_err=True)
+    fut_err = run(source, *exec_node, "install", "future-rot-app", "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json", expected=None, capture_err=True)
     require("newer registry format" in fut_err.lower(), f"future rotation app was not quarantined: {fut_err}")
 
-    upg3 = json.loads(run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next",
-                          "--index", str(index), "--accept-install", "--json"))
-    require(upg3[0]["state"] == "current" and upg3[0]["receipt"]["sha"] == rev3,
-            f"K1->K2 rotation with K1 revoked did not upgrade cleanly: {upg3}")
+    upg3 = json.loads(run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json"))
+    require(upg3[0]["state"] == "current" and upg3[0]["receipt"]["sha"] == rev3, f"K1->K2 rotation with K1 revoked did not upgrade cleanly: {upg3}")
     require(run(source, *exec_node, "run", APP, APP, "roundtrip", "Hello LastDB") == TITLE, "K2 release roundtrip failed")
 
     # Cross-publisher forged revocation must NOT deactivate notes-demo.
     other_pub = Ed25519PrivateKey.generate()
-    write_catalog(index, catalog, api, seq, [entry3_k2], [entry3_k2], tarballs=tar_meta23,
-                  revocations=[sign_revocation_entry(other_pub, api, "version", "0.2.0")])
+    write_catalog(index, catalog, api, seq, [entry3_k2], [entry3_k2], tarballs=tar_meta23, revocations=[sign_revocation_entry(other_pub, api, "version", "0.2.0")])
     seq += 1
-    run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next",
-        "--index", str(index), "--accept-install", "--json")
+    run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json")
 
     # Legitimate K2 self-revocation deactivates app, blocks launch, and persists across seq omitting revocations.
     real_rev_k2 = sign_revocation_entry(publisher2, api, "publisher_key", encode(publisher2.public_key().public_bytes_raw()))
     write_catalog(index, catalog, api, seq, [entry3_k2], [entry3_k2], tarballs=tar_meta23, revocations=[real_rev_k2])
     seq += 1
-    deact = json.loads(run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next",
-                           "--index", str(index), "--accept-install", "--json"))
+    deact = json.loads(run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json"))
     require(deact[0]["state"] == "deactivated" and deact[0]["receipt"]["inactive"] is True, f"not deactivated: {deact}")
     run_err = run(source, *exec_node, "run", APP, APP, "roundtrip", "Hello", expected=None, capture_err=True)
     require("deactivated" in run_err, f"deactivated app was allowed to run: {run_err}")
-
     write_catalog(index, catalog, api, seq, [entry3_k2], [entry3_k2], tarballs=tar_meta23)
-    retained_err = run(source, *exec_node, "list", APP, "--env", "prod", "--channel", "next",
-                       "--index", str(index), "--json", expected=None, capture_err=True)
+    retained_err = run(source, *exec_node, "list", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--json", expected=None, capture_err=True)
     require(f"no app '{APP}'" in retained_err, f"omitted revocation resurrected revoked app: {retained_err}")
-
-    # `app remove --delete-data` must delete `last-steps.log` and remove `<apps_root>/notes-demo` cleanly.
     require((apps_root / APP / "last-steps.log").exists(), "expected last-steps.log before remove")
     run(source, *exec_node, "remove", APP, "--delete-data", "--json")
     require(not (apps_root / APP).exists(), f"app directory remained after remove --delete-data: {list((apps_root / APP).iterdir()) if (apps_root / APP).exists() else []}")

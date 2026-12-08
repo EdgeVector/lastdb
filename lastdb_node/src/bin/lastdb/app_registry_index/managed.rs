@@ -147,6 +147,7 @@ pub fn install(
 
 fn validate_stage_preconditions(
     resolution: &Resolution,
+    prior: Option<&ManagedReceipt>,
     allow_local_checkout: bool,
 ) -> Result<(), String> {
     let entry = &resolution.entry;
@@ -156,18 +157,21 @@ fn validate_stage_preconditions(
     if !resolution.trust.starts_with("pinned:") && !local_allowed {
         return Err("managed activation requires the pinned registry key".into());
     }
-    let Some(access) = &entry.access else {
+    let allow_legacy_no_access =
+        !allow_local_checkout && prior.is_some_and(|p| p.listing.access.is_none());
+    if let Some(access) = &entry.access {
+        let unknown = app_identity_crypto::unknown_extensions(access);
+        if !unknown.is_empty() {
+            return Err(format!(
+                "app '{}' names app API extensions this node does not have: {}",
+                entry.app_id,
+                unknown.join(", ")
+            ));
+        }
+    } else if !allow_legacy_no_access {
         return Err(format!(
             "app '{}' declares no LastDB access; every app listing must declare `access`",
             entry.app_id
-        ));
-    };
-    let unknown = app_identity_crypto::unknown_extensions(access);
-    if !unknown.is_empty() {
-        return Err(format!(
-            "app '{}' names app API extensions this node does not have: {}",
-            entry.app_id,
-            unknown.join(", ")
         ));
     }
     Ok(())
@@ -180,7 +184,7 @@ pub(super) fn stage_version(
     prior: Option<&ManagedReceipt>,
     opts: StageOptions<'_>,
 ) -> Result<ManagedReceipt, String> {
-    validate_stage_preconditions(resolution, opts.allow_local_checkout)?;
+    validate_stage_preconditions(resolution, prior, opts.allow_local_checkout)?;
     let entry = &resolution.entry;
     fs::create_dir_all(stage).map_err(|e| {
         format!(
@@ -248,12 +252,6 @@ pub fn verify(
     active_home: Option<&Path>,
     current: &ManagedReceipt,
 ) -> Result<(), String> {
-    if current.listing.access.is_none() {
-        return Err(format!(
-            "app '{}' declares no LastDB access",
-            current.app_id
-        ));
-    }
     let src = root.join("current/source");
     let plan = InstallPlan::load(&src, &current.app_id)?;
     if plan.consent_hash()? != current.consent_hash {
@@ -261,7 +259,7 @@ pub fn verify(
     }
     let verify_links =
         !(current.inactive && super::managed_recovery::is_rejected_source(root, &current.sha));
-    managed_manifest::verify(root, &plan, true, verify_links)?;
+    managed_manifest::verify(root, &plan, current.listing.access.is_some(), verify_links)?;
     super::managed_tarball::verify_source(&src, &current.sha)?;
     if let Some(home) = active_home.filter(|_| !current.inactive) {
         steps_quiet(
@@ -297,7 +295,7 @@ pub(super) fn apply_links(
     p: &InstallPlan,
     owned: &HashSet<String>,
 ) -> Result<(), String> {
-    managed_manifest::install(root, p, true, owned)?;
+    managed_manifest::install(root, p, r.listing.access.is_some(), owned)?;
     if !r.inactive {
         steps(
             &root.join("current/source"),
@@ -316,13 +314,13 @@ pub(super) fn activate(
     home: &Path,
     new: &ManagedReceipt,
 ) -> Result<(), String> {
-    let Some(access) = &new.listing.access else {
+    let old = fs::read_link(root.join("current")).ok();
+    if new.listing.access.is_none() && old.is_none() {
         return Err(format!(
             "app '{}' declares no LastDB access; activation refused",
             new.app_id
         ));
-    };
-    let old = fs::read_link(root.join("current")).ok();
+    }
     let old_restricted = old
         .as_deref()
         .and_then(|p| receipt(p).ok())
@@ -332,7 +330,9 @@ pub(super) fn activate(
     super::command_names::ensure_available(root, &new.app_id, &plan, &owned)?;
     let snap = managed_manifest::snapshot(&plan)?;
     managed_manifest::flip(&root.join("current"), version)?;
-    let declared = super::place_schemas::place(&version.join("source"), &new.app_id, home, access);
+    let declared = new.listing.access.as_ref().map_or(Ok(()), |access| {
+        super::place_schemas::place(&version.join("source"), &new.app_id, home, access)
+    });
     if let Err(error) = declared
         .and_then(|()| super::register_grant::sync_grant(home, new, old_restricted))
         .and_then(|()| apply_links(root, home, new, &plan, &owned))

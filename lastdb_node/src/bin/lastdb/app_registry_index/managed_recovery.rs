@@ -200,12 +200,6 @@ pub(super) fn restore_previous(root: &Path, home: &Path) -> Result<ManagedReceip
                 .into(),
         );
     }
-    if prior.listing.access.is_none() {
-        return Err(format!(
-            "previous version of app '{}' declares no LastDB access; rollback refused",
-            prior.app_id
-        ));
-    }
     let source = target.join("source");
     let _plan = InstallPlan::load(&source, &prior.app_id)?;
     activate(root, &target, home, &prior)?;

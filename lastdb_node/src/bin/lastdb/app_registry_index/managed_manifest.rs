@@ -265,11 +265,12 @@ pub(super) fn install(
     if restricted {
         validate_launcher_target(&bin)?;
     }
+    let use_launcher = restricted || validate_launcher_target(&bin).is_ok();
     for l in &plan.links {
         super::command_names::ensure_replaceable(&bin, root, &l.command, owned)?;
         flip(
             &bin_link_path(&bin, &l.command)?,
-            &link_target(&src, &bin, l, restricted),
+            &link_target(&src, &bin, l, use_launcher),
         )?;
     }
     Ok(())
@@ -290,9 +291,14 @@ pub(super) fn verify(
         validate_launcher_target(&bin)?;
     }
     for l in &plan.links {
-        if fs::read_link(bin.join(&l.command)).map_err(str_err)?
-            != link_target(&src, &bin, l, restricted)
-        {
+        let actual = fs::read_link(bin.join(&l.command)).map_err(str_err)?;
+        let launcher = link_target(&src, &bin, l, true);
+        let ok = if restricted {
+            actual == launcher
+        } else {
+            actual == launcher || actual == link_target(&src, &bin, l, false)
+        };
+        if !ok {
             return Err(format!("command link drift: {}", l.command));
         }
     }
