@@ -94,6 +94,31 @@ pub const APP_BEHAVIORS: &[AppBehavior] = &[
         promise: "Managed app lifecycle steps can inspect and write their inherited stdout and stderr; on macOS, a step cannot replace its managed log, read its contents, or inspect another app's log.",
     },
     AppBehavior {
+        id: "bound-capability-socket",
+        since: 1,
+        promise: "A per-app capability socket bound directly or through `app_bind` serves `GET /api/version`, enforces the bound app's grant regardless of `X-LastDB-App`, and pins reads and writes to its bound database.",
+    },
+    AppBehavior {
+        id: "changes-feed",
+        since: 1,
+        promise: "An app granted `changes` reads numbered record writes and deletes in commit order with `after`, `through`, `head`, `deleted`, and `schemas` filtering.",
+    },
+    AppBehavior {
+        id: "record-files-and-inline",
+        since: 1,
+        promise: "A record links an external file outside the node home, reports its path on `file: true` and clears it on null, and stores an `inline_file` with its SHA-256 and base64 bytes.",
+    },
+    AppBehavior {
+        id: "compound-alternate-key-order",
+        since: 1,
+        promise: "A compound `order_by` alternate key returns records in its declared typed order across range bounds and paged cursors.",
+    },
+    AppBehavior {
+        id: "asymmetric-access-and-restricted-schemas",
+        since: 1,
+        promise: "Read and write schema grants are enforced independently, and an app with read grants can call `databases` `schemas` without the `databases` extension, seeing only its granted read schemas.",
+    },
+    AppBehavior {
         id: "restart",
         since: 1,
         promise: "All of the above hold after a clean stop and start and after a crash.",

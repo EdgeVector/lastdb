@@ -46,7 +46,7 @@ import tempfile
 
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent), str(_OPS.parent / "release")]
-from app_contract_cases import APP, CASES, App, manifests, require  # noqa: E402
+from app_contract_cases import APP, CASES, App, cleanup_launcher_dirs, manifests, require  # noqa: E402
 
 SURFACE = _OPS.parents[1] / "contracts" / "snapshots" / "lastdb-api-surface.json"
 # A round's name is part of a field name the sample app adds in that round.
@@ -69,7 +69,11 @@ def install(node):
         for schema in manifest["schemas"]:
             reply = declare_schema(manifest["app_id"], schema)
             require(reply.get("schema_name") == schema["name"], f"a schema was not declared: {reply!r}")
-        reply = node.call("/api/apps/register", {"app": manifest["app_id"], "access": manifest["access"]})
+        data_dir = node.root / "app-data" / manifest["app_id"] / "data"
+        data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        reply = node.call("/api/apps/register", {
+            "app": manifest["app_id"], "access": manifest["access"], "data": str(data_dir),
+        })
         require(reply.get("app") == manifest["app_id"], f"an app was not registered: {reply!r}")
     return declare_schema
 
@@ -83,18 +87,27 @@ def run(node, say=print):
             f"no case for {sorted(set(behaviors) - covered)}, no behavior for {sorted(covered - set(behaviors))}")
     app = App(node, APP)
     app.declare_schema, app.rounds = install(node), []
-    for tag in ROUNDS:
-        if app.rounds:
-            node.stop(crash=tag == "crash")
-            node.start()
-            for earlier in app.rounds:
-                for behavior, check in CASES.items():
-                    attempt(behavior, f"what round {earlier} left, after the {tag} start", check, app, earlier, True)
-        app.rounds.append(tag)
-        for behavior, check in CASES.items():
-            attempt(behavior, f"round {tag}", check, app, tag, False)
-        say(f"App contract, round {tag}: {len(CASES)} behaviors hold"
-            + ("" if tag == "first" else f", and the records of {len(app.rounds) - 1} earlier round(s) are read"))
+    try:
+        for tag in ROUNDS:
+            if app.rounds:
+                node.stop(crash=tag == "crash")
+                cleanup_launcher_dirs(app)
+                app.launcher_dirs = []
+                node.start()
+                for earlier in app.rounds:
+                    for behavior, check in CASES.items():
+                        attempt(behavior, f"what round {earlier} left, after the {tag} start", check, app, earlier, True)
+            app.rounds.append(tag)
+            for behavior, check in CASES.items():
+                attempt(behavior, f"round {tag}", check, app, tag, False)
+            say(f"App contract, round {tag}: {len(CASES)} behaviors hold"
+                + ("" if tag == "first" else f", and the records of {len(app.rounds) - 1} earlier round(s) are read"))
+    except BaseException:
+        try:
+            node.stop()
+        finally:
+            cleanup_launcher_dirs(app)
+        raise
     proven = sorted(set(behaviors) - set(RELAY_CASES))
     for name in proven:
         say(f"  {name}: {behaviors[name]}")

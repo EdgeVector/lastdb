@@ -27,6 +27,17 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: >-
+    node-list-publish-${{
+      github.event.workflow_run.name ||
+      inputs.channel ||
+      (startsWith(inputs.tag, 'v') && 'Stable Homebrew release') ||
+      (startsWith(inputs.tag, 'nightly-') && 'Nightly LastDB release') ||
+      inputs.tag
+    }}
+  cancel-in-progress: false
+
 jobs:
   publish-dev:
     name: List the release in DEV
@@ -47,7 +58,13 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+      actions: read
+      attestations: read
       id-token: write
+    outputs:
+      tag: ${{ steps.list.outputs.tag }}
+      channel: ${{ steps.list.outputs.channel }}
+      already_prod: ${{ steps.list.outputs.already_prod }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -61,6 +78,7 @@ jobs:
           role-to-assume: ${{ vars.NODE_RELEASE_ROLE_ARN }}
           aws-region: us-east-1
       - name: List the release
+        id: list
         env:
           GH_TOKEN: ${{ github.token }}
           ENV_NAME: dev
@@ -69,11 +87,11 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "$TAG" ]; then
-            python3 scripts/release/node_list.py publish --env "$ENV_NAME" --tag "$TAG"
+            python3 scripts/release/node_list.py publish --env "$ENV_NAME" --tag "$TAG" --github-output "$GITHUB_OUTPUT"
           elif [ "$RUN_NAME" = 'Nightly LastDB release' ]; then
-            python3 scripts/release/node_list.py publish --env "$ENV_NAME" --latest nightly
+            python3 scripts/release/node_list.py publish --env "$ENV_NAME" --latest nightly --github-output "$GITHUB_OUTPUT"
           elif [ "$RUN_NAME" = 'Stable Homebrew release' ]; then
-            python3 scripts/release/node_list.py publish --env "$ENV_NAME" --latest stable
+            python3 scripts/release/node_list.py publish --env "$ENV_NAME" --latest stable --github-output "$GITHUB_OUTPUT"
           else
             echo "Unknown trigger: $RUN_NAME" >&2
             exit 1
@@ -87,7 +105,9 @@ jobs:
     name: Targets the DEV list holds
     needs: publish-dev
     if: >-
-      !cancelled() && (needs.publish-dev.result == 'success' || needs.publish-dev.result == 'skipped') &&
+      !cancelled() &&
+      ((!inputs.proof_only && needs.publish-dev.result == 'success' && needs.publish-dev.outputs.already_prod != 'true') ||
+       (inputs.proof_only && needs.publish-dev.result == 'skipped')) &&
       github.repository == 'EdgeVector/lastdb' &&
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
        (github.event.workflow_run.conclusion == 'success' &&
@@ -100,6 +120,7 @@ jobs:
     outputs:
       targets: ${{ steps.plan.outputs.targets }}
       channel: ${{ steps.plan.outputs.channel }}
+      tag: ${{ steps.plan.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -110,20 +131,22 @@ jobs:
       - run: python3 -m pip install --quiet cryptography==46.0.3
       - id: plan
         env:
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ needs.publish-dev.outputs.tag || inputs.tag }}
           RUN_NAME: ${{ github.event.workflow_run.name }}
           LASTDB_DEV_ENVIRONMENTS_JSON: ${{ secrets.LASTDB_DEV_ENVIRONMENTS_JSON }}
         run: |
           set -euo pipefail
+          test -n "$TAG"
           if [[ "$TAG" == v* || "$RUN_NAME" == 'Stable Homebrew release' ]]; then channel=stable; else channel=nightly; fi
           targets=$(python3 scripts/release/node_updater_proof.py targets --channel "$channel" --tag "$TAG")
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
           echo "targets=$targets" >> "$GITHUB_OUTPUT"
-          echo "Proof targets: $targets"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Proof targets ($TAG): $targets"
 
   proof:
     name: Updater proof (${{ matrix.target }})
-    needs: plan
+    needs: [publish-dev, plan]
     # `!cancelled()`: with proof_only the DEV listing job is skipped, and a skip would otherwise
     # reach this job through plan.
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.targets != '[]' }}
@@ -145,16 +168,23 @@ jobs:
       - run: python3 -m pip install --quiet cryptography==46.0.3
       - name: Prove the updater
         env:
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ needs.publish-dev.outputs.tag || inputs.tag }}
           CHANNEL: ${{ needs.plan.outputs.channel }}
           LASTDB_DEV_ENVIRONMENTS_JSON: ${{ secrets.LASTDB_DEV_ENVIRONMENTS_JSON }}
-        run: python3 scripts/release/node_updater_proof.py run --channel "$CHANNEL" --target "${{ matrix.target }}" --tag "$TAG"
+        run: |
+          set -euo pipefail
+          test -n "$TAG"
+          python3 scripts/release/node_updater_proof.py run --channel "$CHANNEL" --target "${{ matrix.target }}" --tag "$TAG"
 
   publish-prod:
     name: List the release in PROD
-    needs: [plan, proof]
+    needs: [publish-dev, plan, proof]
     if: >-
-      !cancelled() && needs.plan.result == 'success' &&
+      !cancelled() &&
+      needs.publish-dev.result == 'success' &&
+      needs.publish-dev.outputs.already_prod != 'true' &&
+      needs.publish-dev.outputs.tag != '' &&
+      needs.plan.result == 'success' &&
       needs.proof.result == 'success' &&
       !inputs.proof_only &&
       github.repository == 'EdgeVector/lastdb' &&
@@ -170,6 +200,8 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+      actions: read
+      attestations: read
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -187,20 +219,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ENV_NAME: prod
-          TAG: ${{ inputs.tag }}
-          RUN_NAME: ${{ github.event.workflow_run.name }}
+          TAG: ${{ needs.publish-dev.outputs.tag }}
         run: |
           set -euo pipefail
-          if [ -n "$TAG" ]; then
-            python3 scripts/release/node_list.py publish --env "$ENV_NAME" --tag "$TAG"
-          elif [ "$RUN_NAME" = 'Nightly LastDB release' ]; then
-            python3 scripts/release/node_list.py publish --env "$ENV_NAME" --latest nightly
-          elif [ "$RUN_NAME" = 'Stable Homebrew release' ]; then
-            python3 scripts/release/node_list.py publish --env "$ENV_NAME" --latest stable
-          else
-            echo "Unknown trigger: $RUN_NAME" >&2
-            exit 1
-          fi
+          test -n "$TAG"
+          python3 scripts/release/node_list.py publish --env "$ENV_NAME" --tag "$TAG"
       - name: Verify every list that exists
         env:
           ENV_NAME: prod

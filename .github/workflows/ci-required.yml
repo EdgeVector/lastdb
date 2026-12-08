@@ -1,18 +1,12 @@
 name: CI required
 
 # Required merge gate on GitHub Actions (decision-2026-09-29-fold-venue-back-to-github).
-# GitHub owns the required gate. The retired Forgejo workflows are absent from
-# this tree.
-# mutation_log clippy checks --lib only.
-# The gate keeps fmt, clippy, lints, the
-# lastdb_app_sdk typecheck, a tracked-text secret scan, the cargo-deny
-# supply-chain check, the cargo-machete unused dependency check, builds, the
-# record home product proof, the app contract conformance check, the schema
-# advisor CLI proof, the upgrade proof,
-# and the cloud_backup_protocol check against the deployed LastDB Cloud prod-relay-source
-# ref. No job installs, runs or checks out an app: the app contract conformance check
-# proves what an app relies on, shared databases included.
-# The single required check is the `ci-required` job at the bottom.
+# GitHub owns the required gate; retired Forgejo workflows are absent from this tree.
+# mutation_log clippy checks --lib only. The gate runs fmt, clippy, lints, lastdb_app_sdk
+# typecheck, secret scan, cargo-deny, cargo-machete, builds, record home proof, app contract
+# conformance (including shared databases), schema advisor CLI proof, upgrade proof, and
+# cloud_backup_protocol vs deployed LastDB Cloud prod-relay-source. No job installs or
+# checks out an app. The single required check is the `ci-required` job at the bottom.
 
 on:
   push:
@@ -260,8 +254,8 @@ jobs:
   # No cloud credentials. Try the default token, PROTOCOL_PIN_READ_TOKEN and
   # GH_PAT independently; one stale credential must not suppress another.
   # A missing pin fails closed and reports safe per-credential access statuses.
-  # External fork pull requests lack private-repo secrets: allow them only
-  # when cloud_backup_protocol is unchanged from the PR base commit.
+  # External fork and Dependabot pull requests lack private-repo secrets: allow
+  # them only when cloud_backup_protocol is unchanged from the PR base commit.
   protocol_pin:
     name: cloud protocol vs deployed storage
     runs-on: ubuntu-24.04
@@ -278,7 +272,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           PROTOCOL_PIN_READ_TOKEN: ${{ secrets.PROTOCOL_PIN_READ_TOKEN }}
           GH_PAT: ${{ secrets.GH_PAT }}
-          IS_FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          IS_FORK_PR: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]') }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: python3 scripts/lints/lint-cloud-protocol-pin.py
 

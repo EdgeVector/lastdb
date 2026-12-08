@@ -30,9 +30,28 @@ jobs:
     secrets:
       LASTDB_DEV_ENVIRONMENTS_JSON: ${{ secrets.LASTDB_DEV_ENVIRONMENTS_JSON }}
 
+  mailbox_dev:
+    name: DEV mailbox origin probe
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Probe configured DEV mailbox public origin
+        env:
+          LASTDB_DEV_ENVIRONMENTS_JSON: ${{ secrets.LASTDB_DEV_ENVIRONMENTS_JSON }}
+        run: python3 scripts/operations/mailbox_dev_proof.py | tee -a "$GITHUB_STEP_SUMMARY"
+
   notify:
     name: Notify on failure
-    needs: [log_sync_proofs]
+    needs: [log_sync_proofs, mailbox_dev]
     if: always() && github.ref == 'refs/heads/main'
     permissions:
       contents: read
@@ -40,4 +59,4 @@ jobs:
     uses: ./.github/workflows/notify-scheduled-failure.yml
     with:
       workflow_file: cloud-backup-daily.yml
-      job_results: ${{ needs.log_sync_proofs.result }}
+      job_results: ${{ needs.log_sync_proofs.result }} ${{ needs.mailbox_dev.result }}

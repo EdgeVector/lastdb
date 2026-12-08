@@ -9,8 +9,10 @@ from stable_tap import TAP
 VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 
 
-def refs(repository, pattern):
-    raw = checked(["ls-remote", "--refs", remote(repository), pattern])
+def refs(repository, *patterns):
+    if not patterns:
+        raise ValueError("At least one ref pattern is required")
+    raw = checked(["ls-remote", "--refs", remote(repository), *patterns])
     result = {}
     for line in raw.splitlines():
         fields = line.split("\t")
@@ -18,6 +20,16 @@ def refs(repository, pattern):
             raise ValueError("The stable version reservation refs are invalid")
         result[fields[1]] = fields[0]
     return result
+
+
+def reserved_tap_versions():
+    versions = set()
+    for ref in refs(TAP, "refs/tags/v*", "refs/heads/stable/*"):
+        match = (re.fullmatch(r"refs/tags/v(" + VERSION + ")", ref)
+                 or re.fullmatch(r"refs/heads/stable/(" + VERSION + ")", ref))
+        if match:
+            versions.add(tuple(map(int, match[1].split("."))))
+    return versions
 
 
 def choose(current, source, run_id):
@@ -36,14 +48,11 @@ def choose(current, source, run_id):
         if match is None or read_ref(REPOSITORY, ref) != source:
             raise ValueError("The stable reservation differs from this exact source and run")
         return match[1]
-    # Tags survive rejected/closed formula PRs. They reserve their version;
-    # choosing only from the accepted formula would try to overwrite those bytes.
+    # Tags and formula branches survive rejected/closed formula PRs or partial pushes.
+    # Both reserve their version; choosing only from the accepted formula would collide.
     version = tuple(map(int, current.split(".")))
     patches = [version[2]]
-    for ref in refs(TAP, "refs/tags/v*"):
-        match = re.fullmatch(r"refs/tags/v(" + VERSION + ")", ref)
-        if match:
-            reserved = tuple(map(int, match[1].split(".")))
-            if reserved[:2] == version[:2]:
-                patches.append(reserved[2])
+    for reserved in reserved_tap_versions():
+        if reserved[:2] == version[:2]:
+            patches.append(reserved[2])
     return f"{version[0]}.{version[1]}.{max(patches) + 1}"
