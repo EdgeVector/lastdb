@@ -86,7 +86,7 @@ pub const APP_BEHAVIORS: &[AppBehavior] = &[
     AppBehavior {
         id: "managed-step-stdio",
         since: 1,
-        promise: "Managed app lifecycle steps can inspect and write their inherited stdout and stderr; on macOS, managed log contents and other apps' log metadata remain private.",
+        promise: "Managed app lifecycle steps can inspect and write their inherited stdout and stderr; on macOS, a step cannot replace its managed log, read its contents, or inspect another app's log.",
     },
     AppBehavior {
         id: "restart",

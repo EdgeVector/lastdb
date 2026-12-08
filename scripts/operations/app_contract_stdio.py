@@ -20,6 +20,12 @@ if not stat.S_ISREG(first.st_mode) or not stat.S_ISREG(second.st_mode):
 named = log.stat()
 assert (first.st_dev, first.st_ino) == (second.st_dev, second.st_ino) == (named.st_dev, named.st_ino)
 if sys.platform == "darwin":
+    try:
+        log.unlink()
+    except PermissionError:
+        pass
+    else:
+        raise RuntimeError("the app could replace its managed log")
     for path in (log, sibling):
         try:
             with path.open("rb") as source:

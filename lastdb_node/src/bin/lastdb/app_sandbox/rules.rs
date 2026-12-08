@@ -343,7 +343,12 @@ fn append_apps_writable_and_sibling_rules(
                 "(allow file-read-metadata (literal {}))",
                 quote(&log)?
             ));
-            rules.push(format!("(allow file-write* (literal {}))", quote(&log)?));
+            // The parent creates and rotates the file. A step only writes its
+            // inherited stream; it cannot replace the leaf that this rule names.
+            rules.push(format!(
+                "(allow file-write-data (literal {}))",
+                quote(&log)?
+            ));
         }
     }
     for private_file in [
