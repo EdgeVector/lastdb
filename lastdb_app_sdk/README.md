@@ -24,7 +24,7 @@ For a new app, start with [Build and publish a LastDB app](https://github.com/Ed
 For an existing app, install the exact version from npm and commit the lockfile.
 
 ```bash
-bun add --exact @lastdb/app-sdk@0.29.0
+bun add --exact @lastdb/app-sdk@0.29.1
 ```
 
 See the [SDK release runbook](https://github.com/EdgeVector/lastdb/blob/main/docs/runbooks/app-sdk-release.md)
