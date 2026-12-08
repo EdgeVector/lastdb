@@ -7,10 +7,60 @@ Vendor this file unchanged in app repositories; update its policy version togeth
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import sys
-import tomllib
+
+
+def _find_python_311():
+    candidates = [
+        os.environ.get("PYTHON3", ""),
+        shutil.which("python3.13") or "",
+        shutil.which("python3.12") or "",
+        shutil.which("python3.11") or "",
+        "/opt/homebrew/bin/python3",
+        "/opt/homebrew/bin/python3.13",
+        "/opt/homebrew/bin/python3.12",
+        "/opt/homebrew/bin/python3.11",
+        "/usr/local/bin/python3",
+        "/usr/local/bin/python3.13",
+        "/usr/local/bin/python3.12",
+        "/usr/local/bin/python3.11",
+    ]
+    seen = set()
+    for candidate in candidates:
+        if not candidate or candidate in seen or not Path(candidate).is_file():
+            continue
+        seen.add(candidate)
+        try:
+            probe = subprocess.run(
+                [candidate, "-c", "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+        except OSError:
+            continue
+        if probe.returncode == 0:
+            return candidate
+    return None
+
+
+def _ensure_python_311():
+    if sys.version_info >= (3, 11):
+        return
+    if os.environ.get("_LASTDB_APP_VER_REEXEC") != "1":
+        target = _find_python_311()
+        if target is not None:
+            env = dict(os.environ, _LASTDB_APP_VER_REEXEC="1")
+            os.execve(target, [target, *sys.argv], env)
+    raise SystemExit(
+        f"app versioning: Python 3.11+ is required (running {sys.version.split()[0]} at {sys.executable})"
+    )
 
 
 SEMVER = re.compile(
@@ -35,6 +85,8 @@ def read_source(root, spec):
     if path.suffix == ".json":
         value = json.loads(path.read_text(encoding="utf-8"))
     elif path.suffix == ".toml":
+        import tomllib
+
         value = tomllib.loads(path.read_text(encoding="utf-8"))
     else:
         raise ValueError(f"unsupported version source: {spec['path']}")
@@ -82,6 +134,7 @@ def check(root):
 
 
 def main():
+    _ensure_python_311()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
     args = parser.parse_args()
