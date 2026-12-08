@@ -96,7 +96,8 @@ class Member:
         metrics_file = os.environ.get("LASTDB_RELAY_HTTP_METRICS_FILE")
         if metrics_file:
             environment["LASTDB_RELAY_HTTP_METRICS_FILE"] = metrics_file
-        self.node = Node(Path(args.daemon), args.revision, out, environment=environment)
+        self.node = Node(Path(args.daemon), args.revision, out, environment=environment,
+                         version_marker=getattr(args, "version_marker", None))
         self.sock = Path(self.node.socket).with_name("apps.sock")
 
     def start(self):
@@ -355,6 +356,7 @@ def main():
     parser.add_argument("--cli", required=True)
     parser.add_argument("--relay-url", required=True)
     parser.add_argument("--revision", required=True)
+    parser.add_argument("--version-marker", help="expected /api/version marker of a published binary")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--relay-data", type=Path,
                         help="reference relay data dir, also scanned so plaintext never reaches the relay; "

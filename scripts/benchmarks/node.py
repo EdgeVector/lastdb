@@ -164,12 +164,15 @@ def publish_summary(output, report, filename="summary.md"):
 
 class Node:
     def __init__(self, binary, revision, output, native_timing=False, workers=0, environment=None,
-                 start_seconds=120, arguments=(), temporary_directory=None, record_protocol=False):
+                 start_seconds=120, arguments=(), temporary_directory=None, record_protocol=False,
+                 version_marker=None):
         self.binary, self.revision, self.output = binary, revision, output
         self.api_version = 0
         # What the daemon's /api/version must contain. A build under test carries `bench-<revision>`;
-        # a published build is named by its own version, which the caller sets here.
-        self.version_marker = f"bench-{revision}"
+        # a published build is named by the caller's explicit version.
+        self.version_marker = f"bench-{revision}" if version_marker is None else version_marker
+        if not self.version_marker:
+            raise ValueError("The selected daemon version marker must not be empty")
         self.record_protocol = RecordProtocol() if record_protocol else None
         self.native_timing, self.workers = native_timing, workers
         self.environment = environment or {}
@@ -182,6 +185,10 @@ class Node:
         save(self.root / "owner.json", self.owner)
         save(output / "ownership.json", self.owner)
         self.process, self.log = None, None
+
+    def fresh(self, output, **options):
+        """Create an empty home with the same binary identity and the caller's own runtime options."""
+        return Node(self.binary, self.revision, output, version_marker=self.version_marker, **options)
 
     def call(self, path, body=None, receipt=False, request_id=None, transport=None, timeout=60):
         if self.record_protocol is not None:
@@ -251,7 +258,9 @@ class Node:
             self.api_version = version["api_version"]
             save(self.output / "version.json", version)
             if self.version_marker not in json.dumps(version):
-                raise RuntimeError("The actual daemon version differs from the selected revision")
+                raise RuntimeError(f"Daemon identity mismatch for {self.output.name}: expected marker "
+                                   f"{self.version_marker!r}, observed build {version.get('build')!r} "
+                                   f"(selected revision {self.revision})")
             if self.workers:
                 observed = self.call("/api/status")[0]["status"]["uds"]["workers"]
                 save(self.output / "worker-config.json", {"requested": self.workers, "observed": observed})

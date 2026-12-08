@@ -143,7 +143,7 @@ class Device:
         self.out = out / name
         self.out.mkdir(parents=True)
         self.node = Node(Path(args.daemon), args.revision, self.out,
-                         environment={"LASTDB_RELAY_URL": relay.url})
+                         environment={"LASTDB_RELAY_URL": relay.url}, version_marker=getattr(args, "version_marker", None))
         self.cli = Path(args.cli)
         self.node.home.rmdir()
         self.database = None
