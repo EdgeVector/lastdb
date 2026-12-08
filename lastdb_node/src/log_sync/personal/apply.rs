@@ -24,12 +24,11 @@ use mutation_log::EntryHeader;
 use super::body::Change;
 use super::{apply_schema, Ctx};
 
-use prepare::invalid_record_error;
 pub(super) use prepare::{
-    clamp_member_order, failed, head_of, local_member_replay_ceiling, observed_order,
-    observed_stamp_order, prepare, stamp_of, MAX_LOCAL_MEMBER_REPLAY_SKEW_MS,
-    MAX_MEMBER_CLOCK_SKEW_MS,
+    clamp_member_order, failed, head_of, local_member_replay_ceiling, observed_stamp_order,
+    prepare, stamp_of,
 };
+use prepare::{invalid_record_error, observed_order};
 
 /// Advance a stream head and the replay clock for an entry that changes no record: one that is
 /// already superseded, or a shared database entry of another kind. `rows` commit with the head.

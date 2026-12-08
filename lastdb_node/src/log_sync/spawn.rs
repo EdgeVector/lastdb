@@ -267,6 +267,7 @@ async fn one_turn(
             Ok(client) => client,
             Err(err) => {
                 tracing::warn!(target: "lastdbd::log_sync", id = %database.id, %err, "sync turn failed");
+                host.cloud_sync.record_error(err.clone());
                 host.cloud_sync.record_turn(&database.id, Some(err));
                 retries.back_off_transient(&database.id);
                 continue;

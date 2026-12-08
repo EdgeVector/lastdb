@@ -27,13 +27,12 @@ pub(in crate::log_sync::personal) fn failed(what: &str, error: &SchemaError) -> 
 
 /// Maximum amount by which a remote non-owner member's entry may pull an owner's
 /// local author clock ahead of wall clock time (5 minutes).
-pub(in crate::log_sync::personal) const MAX_MEMBER_CLOCK_SKEW_MS: u64 =
-    relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS;
+const MAX_MEMBER_CLOCK_SKEW_MS: u64 = relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS;
 
 /// Maximum amount by which any remote entry (including an owner entry) may pull a
 /// non-owner member's local author clock ahead of wall clock time (3.5 minutes — 30 seconds
 /// below the 4-minute client pre-spool guard and 90 seconds below the relay's 5-minute ceiling).
-pub(in crate::log_sync::personal) const MAX_LOCAL_MEMBER_REPLAY_SKEW_MS: u64 =
+const MAX_LOCAL_MEMBER_REPLAY_SKEW_MS: u64 =
     crate::database_author::MAX_MEMBER_CLIENT_FUTURE_SKEW_MS - 30_000;
 
 /// Current wall-clock ceiling for remote timestamps replayed on a non-owner member node.
@@ -53,11 +52,7 @@ pub(in crate::log_sync::personal) fn clamp_member_order(order_ms: u64) -> u64 {
 ///   spool against the relay's 5-minute `entries.lamport` guard.
 /// - On an owner node, owner entries are trusted as-is while non-owner member entries are clamped
 ///   to wall clock + 5 minutes.
-pub(in crate::log_sync::personal) fn observed_order(
-    ctx: &Ctx<'_>,
-    signer: mutation_log::NodeKey,
-    order_ms: u64,
-) -> u64 {
+pub(super) fn observed_order(ctx: &Ctx<'_>, signer: mutation_log::NodeKey, order_ms: u64) -> u64 {
     if !ctx.may(mutation_log::Operation::DepositSegment) {
         order_ms.min(local_member_replay_ceiling())
     } else if signer == ctx.owner_key() {

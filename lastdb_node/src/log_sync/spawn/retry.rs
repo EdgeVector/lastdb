@@ -65,19 +65,16 @@ impl Retries {
     }
 
     pub(super) fn select_database(&mut self, id: &str, relay: Option<&str>) {
-        match relay {
-            Some(url) => {
-                if self.relays.get(id).map(String::as_str) != Some(url) {
-                    self.blocked.remove(id);
-                    self.streaks.remove(id);
-                    self.relays.insert(id.to_owned(), url.to_owned());
-                }
-            }
-            None => {
-                self.relays.remove(id);
+        if let Some(url) = relay {
+            if self.relays.get(id).map(String::as_str) != Some(url) {
                 self.blocked.remove(id);
                 self.streaks.remove(id);
+                self.relays.insert(id.to_owned(), url.to_owned());
             }
+        } else {
+            self.relays.remove(id);
+            self.blocked.remove(id);
+            self.streaks.remove(id);
         }
     }
 
