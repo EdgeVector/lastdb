@@ -150,7 +150,7 @@ fn held_schema_notes(
 
 #[path = "publish_access.rs"]
 mod publish_access;
-pub(super) use publish_access::{declared_access, verify_public_source_reachable};
+pub(super) use publish_access::declared_access;
 
 pub(super) fn git(root: &Path, args: &[&str]) -> Result<String, String> {
     let out = Command::new("git")
@@ -286,14 +286,13 @@ pub(super) fn publish_interface(home: &Path, input: &PublishArgs) -> Result<(), 
         let pub_b64 = BASE64.encode(key.verifying_key().as_bytes());
         publish_tarball::sign_publish_payload(&mut payload, &pub_b64, &key)?;
         publish_credentials::with_registry_credential(home, &auth, &target, |api_key, source| {
-            let tarball_uploaded = publish_tarball::upload_root(
+            publish_tarball::upload_root(
                 &input.manifest,
                 &target,
                 (api_key, source),
                 &payload,
                 &key,
             )?;
-            verify_public_source_reachable(&payload, tarball_uploaded)?;
             let mut resp = crate::block_on(
                 "app publish",
                 publish_credentials::post_publish(&target.url, api_key, source, &payload),

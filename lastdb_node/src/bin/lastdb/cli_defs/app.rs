@@ -123,9 +123,9 @@ pub(crate) struct RevokeTargetArgs {
 pub(crate) struct RevokeAppArgs {
     /// Owned app whose release or signing key should be revoked.
     pub app_id: String,
-    /// Exact registry channel (`stable` or `next`).
+    /// Exact registry channel (`stable` or `next`). Defaults to `next` for release targets, or both `next` and `stable` for key targets.
     #[arg(long)]
-    pub channel: String,
+    pub channel: Option<String>,
     /// Exact app API interface (defaults to 1).
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..), default_value_t = 1)]
     pub api_version: u32,

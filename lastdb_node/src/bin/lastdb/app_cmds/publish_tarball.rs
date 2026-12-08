@@ -35,18 +35,13 @@ pub(super) struct TarballSigner<'a> {
     pub(super) delegation: Option<&'a PublisherDelegation>,
 }
 
-enum TarballUploadOutcome {
-    Uploaded,
-    Unsupported,
-}
-
 async fn post_tarball(
     url: &str,
     api_key: &str,
     key_source: &str,
     app_id: &str,
     req: &lastdb_cloud_api::registry::UploadTarballRequest,
-) -> Result<TarballUploadOutcome, String> {
+) -> Result<(), String> {
     if !crate::app_registry_index::valid_app_id(app_id) {
         return Err("invalid app_id".into());
     }
@@ -69,9 +64,6 @@ async fn post_tarball(
     if resp.status().is_redirection() || resp.url() != &endpoint {
         return Err("registry tarball upload request redirected unexpectedly".into());
     }
-    if resp.status().as_u16() == 404 {
-        return Ok(TarballUploadOutcome::Unsupported);
-    }
     let app_ctx = json!({ "app_id": app_id });
     let body = publish_credentials::read_registry_json(
         "registry tarball upload",
@@ -83,10 +75,10 @@ async fn post_tarball(
     .await?;
     let _: lastdb_cloud_api::registry::UploadTarballResponse = serde_json::from_value(body)
         .map_err(|e| format!("registry tarball response did not match contract: {e}"))?;
-    Ok(TarballUploadOutcome::Uploaded)
+    Ok(())
 }
 
-fn create_source_tarball(manifest: &Path, sha: &str) -> Result<Option<(Vec<u8>, String)>, String> {
+fn create_source_tarball(manifest: &Path, sha: &str) -> Result<(Vec<u8>, String), String> {
     let canonical = manifest.canonicalize().map_err(|e| e.to_string())?;
     let root = PathBuf::from(git(
         canonical.parent().ok_or("manifest parent is missing")?,
@@ -102,14 +94,13 @@ fn create_source_tarball(manifest: &Path, sha: &str) -> Result<Option<(Vec<u8>, 
         return Err("git archive --format=tar.gz failed".into());
     }
     if out.stdout.len() > lastdb_cloud_api::registry::MAX_APP_TARBALL_BYTES {
-        eprintln!(
-            "note: source archive ({} bytes) exceeds 5 MiB registry mirror limit; skipping tarball upload",
+        return Err(format!(
+            "source archive ({} bytes) exceeds 5 MiB registry limit",
             out.stdout.len()
-        );
-        return Ok(None);
+        ));
     }
     let digest = fold_db::hex::sha256_hex(&out.stdout);
-    Ok(Some((out.stdout, digest)))
+    Ok((out.stdout, digest))
 }
 
 pub(super) fn upload_root(
@@ -118,7 +109,7 @@ pub(super) fn upload_root(
     cred: (&str, &str),
     payload: &Value,
     signing_key: &SigningKey,
-) -> Result<bool, String> {
+) -> Result<(), String> {
     let publisher_key = BASE64.encode(signing_key.verifying_key().as_bytes());
     let signer = TarballSigner {
         publisher_key: &publisher_key,
@@ -135,16 +126,14 @@ pub(super) fn upload_source_tarball(
     key_source: &str,
     payload: &Value,
     signer: &TarballSigner<'_>,
-) -> Result<bool, String> {
+) -> Result<(), String> {
     let app_id = payload["app_id"]
         .as_str()
         .ok_or("publish payload missing app_id")?;
     let sha = payload["sha"]
         .as_str()
         .ok_or("publish payload missing sha")?;
-    let Some((bytes, tarball_sha256)) = create_source_tarball(manifest, sha)? else {
-        return Ok(false);
-    };
+    let (bytes, tarball_sha256) = create_source_tarball(manifest, sha)?;
     let size = bytes.len() as u64;
     let publisher_sig = sign_tarball(signer.signing_key, app_id, sha, &tarball_sha256, size)?;
     let req = lastdb_cloud_api::registry::UploadTarballRequest {
@@ -160,15 +149,8 @@ pub(super) fn upload_source_tarball(
         publisher_delegation: signer.delegation.cloned(),
         publisher_sig,
     };
-    let outcome = crate::block_on(
+    crate::block_on(
         "app tarball upload",
         post_tarball(&target.url, api_key, key_source, app_id, &req),
-    )?;
-    if matches!(outcome, TarballUploadOutcome::Unsupported) {
-        eprintln!(
-            "note: registry does not support source tarball upload yet (HTTP 404); proceeding with git-only listing"
-        );
-        return Ok(false);
-    }
-    Ok(true)
+    )
 }
