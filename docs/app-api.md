@@ -334,11 +334,17 @@ When an owner route returns HTTP 402, its code is `payment_required`; the app AP
 ## Access declaration
 
 `lastdb app publish` runs the same steps against the DEV and the PROD registry.
-The node's own publisher key, derived from the home's identity, signs the
-listing, and the home's LastDB Cloud account owns it. The command gets a temporary
-developer API key from LastDB Cloud for the request and revokes it after. LastDB Cloud
-issues that key only to an active paid account. The README section "Publish an
-app" names the two options that replace the key or the credential.
+Connect a home (`lastdb cloud connect`) with an active paid LastDB Cloud
+subscription (`lastdb cloud payment checkout`); the node's own publisher key,
+derived from the home's identity, signs the listing (or a delegated CI key
+created via `lastdb app publish-key create --app <app_id>` and passed in
+`LASTDB_PUBLISH_KEY` signs without a running daemon). The command gets a
+temporary developer API key from LastDB Cloud for the request and revokes it
+after, so external developers never need AWS or S3 credentials. On first
+publish, the registry claims `app_id` for that account and pins the root
+`publisher_key`; every published `(app_id, app_version)` pair is unconditionally
+immutable. The README section "Publish an app" names the two options that
+replace the key or the credential.
 
 An app published to the registry states the LastDB access it asks for and the
 apps it depends on. The developer writes both in the manifest. `dependencies` is
@@ -472,24 +478,24 @@ A registry listing is filed under the app API version. The app API is version 1.
 the extension mechanism changes in a way that breaks an installed app. Adding
 an extension does not change them. An owner-side change does not change them.
 
-The listing's signed `api_version` member, the list member `api_version`, and
-the list path `<channel>/api/<n>.json` keep those names. The value is the app
-API version. `lastdb app publish` sends the running node's `app_api_version`.
-A node reads the lists from `min_supported_app_api_version` through
-`app_api_version` and merges them. Today that range is the single list
-`api/1.json`.
+The listing's signed `api_version` member and the catalogue member `api_version`
+hold the app API version. `lastdb app publish` sends the running node's
+`app_api_version`. A node reads the atomic signed catalogues from
+`min_supported_app_api_version` through `app_api_version` and merges them. Today
+that range is the single bundle `api/1/releases.signed.json`.
 
-Dependency-aware clients first read the separately signed
-`<channel>/api/<n>/releases.signed.json` object. It holds the base64 exact bytes
-of the catalogue in `payload` and its signature envelope in `signature`, in one
-atomic read. The decoded catalogue has `list_version: 2`. Its `apps` array
-contains the latest entry per app, and `releases` contains currently eligible
-versions. Each entry retains its publisher signature. Withdrawals remove every
-selectable version in that interface. The client requires a live fetch and
-keeps a separate anti-rollback witness; cached history cannot authorize an
-installation. The legacy `<n>.json` projection contains only publications whose
-dependencies are arrays or absent. New range-bearing publications never enter
-that projection, so a pre-resolver client cannot install them ignoring ranges.
+Clients read the atomic signed `<channel>/api/<n>/releases.signed.json`
+bundle (and `<channel>/api/<n>/rank.signed.json` for schema/app dependency
+ranks); legacy `<channel>/api/<n>.json` (`list_version: 1`) projections and
+detached `.json`/`.sig` pairs are retired. Each `.signed.json` object holds the
+base64 exact bytes of the document in `payload` and its KMS Ed25519 signature
+envelope in `signature` in one atomic read, so a concurrent publication cannot
+mix one payload with another's signature. The decoded catalogue has
+`list_version: 2`: its `apps` array contains the latest entry per app, and
+`releases` contains currently eligible versions. Each entry retains its
+publisher signature. Withdrawals remove every selectable version in that
+interface. The client requires a live fetch and keeps a separate anti-rollback
+witness; cached history cannot authorize an installation.
 
 Installation resolves the transitive graph against other installed apps before
 activation (pass `--exclude-app <app>` to refuse an app anywhere in the
@@ -522,16 +528,25 @@ than the raw private URL. `lastdb app show <app>` reads `GET /v1/apps/<app>` for
 the owner, refreshes the saved locator, and displays the list URL (or omits the
 raw URL with `--save`).
 
-`lastdb app publish` also packs a deterministic `.tar.gz` snapshot of the
-published commit (`tarballs/<app_id>/<sha>.tar.gz`) whose SHA-256 and byte size
-are mirrored by the registry and signed into the v2 catalogue. `lastdb app install`
-and `lastdb app upgrade` download, verify, and unpack that mirrored source
-tarball (recording `.lastdb-tarball-manifest.json` and a `.git/lastdb-tarball-head`
-detached-HEAD stub) before falling back to `git clone`. Before publishing,
-`lastdb app install --from-checkout <dir>` stages and activates an unlisted local
-checkout through the same managed pipeline (`trust: "local-checkout"`). Public
-catalogue listings can be browsed with `lastdb app search [query]` and inspected
-(including optional rank scores) with `lastdb app info <app>`.
+Every published release requires a signed source tarball (`<= 5 MiB` gzipped,
+`<= 32 MiB` uncompressed). From a clean Git checkout, `lastdb app publish`
+automatically runs `git archive --format=tar.gz <HEAD>`, computes
+`tarball_sha256` and `size`, signs
+`{kind: "lastdb:app-tarball:v1", app_id, sha, tarball_sha256, size}` with the
+publisher or delegated CI Ed25519 key, and uploads it via
+`POST /v1/apps/{app_id}/tarballs` (where the Registry validates archive safety
+and stores it in S3 at `tarballs/<app_id>/<sha>.tar.gz`) before listing on
+`POST /v1/apps`. The registry projects that signed metadata into the `tarballs`
+map of `releases.signed.json`. `lastdb app install` and `lastdb app upgrade`
+fetch, verify, and unpack that S3 source tarball directly (recording
+`.lastdb-tarball-manifest.json` and a `.git/lastdb-tarball-head` detached-HEAD
+stub) instead of `git clone`, so `"audience": "private"` apps install on
+teammate machines without GitHub credentials and external developers need zero
+AWS or S3 setup. Before publishing, `lastdb app install --from-checkout <dir>`
+stages and activates an unlisted local checkout through the same managed pipeline
+(`trust: "local-checkout"`). Public catalogue listings can be browsed with
+`lastdb app search [query]` and inspected (including optional rank scores) with
+`lastdb app info <app>`.
 
 `lastdb app withdraw <app> --env <dev|prod> --channel <channel> --api-version <n> [--version <ver>]`
 uses the connected owner's temporary publishing credential and the typed
@@ -544,15 +559,18 @@ optional `app_version`, and withdrawal status; it exposes no credential or
 private location. Withdrawal leaves installed copies and data intact.
 
 For a compromised release or signing key,
-`lastdb app revoke <app> --channel <channel> [--api-version <n>] (--version <ver> | --sha <sha> | --delegate-key <pubkey> | --publisher-key <pubkey>) [--reason <text>]`
+`lastdb app revoke <app> [--channel <channel>] [--api-version <n>] (--version <ver> | --sha <sha> | --delegate-key <pubkey> | --publisher-key <pubkey>) [--reason <text>]`
 submits a statement signed by the root publisher key to
-`POST /v1/apps/<app>/revoke`. Signed revocations travel in the v2
-`releases.signed.json` catalogue. When `lastdb app upgrade` or background
-registry polling sees a matching signed revocation for an active installed app,
-it automatically rolls back to a retained unrevoked `previous` version if one is
-available, or otherwise deactivates the app (unregistering its grant, marking
-its receipt `inactive`, holding the revoked SHA in `rejected-source`, and
-refusing launches until a clean release is installed).
+`POST /v1/apps/<app>/revoke`. When `--channel` is omitted, `--delegate-key` and
+`--publisher-key` automatically fan out across both `next` and `stable` (and
+enforcement retracts/blocks releases under that key app-wide across all
+channels); `--version` and `--sha` default to `next`. Signed revocations travel
+in the v2 `releases.signed.json` catalogue. When `lastdb app upgrade` or
+background registry polling sees a matching signed revocation for an active
+installed app, it automatically rolls back to a retained unrevoked `previous`
+version if one is available, or otherwise deactivates the app (unregistering its
+grant, marking its receipt `inactive`, holding the revoked SHA in
+`rejected-source`, and refusing launches until a clean release is installed).
 
 `lastdb app rotate-key <app> --new-key <pubkey>` submits a continuity handoff
 signed by the current root publisher key to `POST /v1/apps/<app>/rotate-key`.
