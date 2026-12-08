@@ -46,7 +46,7 @@ CRATE_ALLOWED_DEPS: dict[str, frozenset[str]] = {
     "lastdb_api": frozenset({"schemars", "serde", "serde_json"}),
     "mutation_log": frozenset({"app_identity_crypto", "base64", "schemars", "serde", "sha2", "thiserror"}),
     "relay_protocol": frozenset({"app_identity_crypto", "base64", "mutation_log", "schemars", "serde", "serde_json", "sha2", "url"}),
-    "app_identity_crypto": frozenset({"base64", "ed25519-dalek", "lastdb_cloud_api", "json-canon", "node-semver", "serde_json", "sha2", "thiserror"}),
+    "app_identity_crypto": frozenset({"base64", "ed25519-dalek", "lastdb_api", "lastdb_cloud_api", "json-canon", "node-semver", "serde_json", "sha2", "thiserror"}),
 }
 DEFAULT_ALLOWED_DEPS = frozenset({"base64", "schemars", "serde", "serde_json", "sha2", "thiserror"})
 FORBIDDEN_DEFAULT_TOKENS = ("schema", "schemars", "dep:schemars", "presigned", "url", "dep:url")

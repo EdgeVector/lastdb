@@ -134,6 +134,7 @@ dependencies = [
  "base64",
  "ed25519-dalek",
  "json-canon",
+ "lastdb_api",
  "lastdb_cloud_api",
  "node-semver",
  "serde_json",

@@ -7,6 +7,7 @@ publish = false
 description = "Shared Ed25519, JCS (RFC 8785), signed registry-list, and schema push statement helpers for app_identity."
 
 [dependencies]
+lastdb_api = { path = "../contracts/lastdb_api" }
 lastdb_cloud_api = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

@@ -12,6 +12,7 @@ import time
 from harness import send_unix_request
 from record_mailbox import exercise_api as exercise_mailbox_api
 from app_contract_stdio import exercise as exercise_managed_stdio
+from app_contract_managed import exercise as exercise_managed_extensions
 
 APP, OTHER = "contract-sample", "contract-other"
 MAILBOX_OTHER = "contract-mailbox"
@@ -307,6 +308,11 @@ def mailbox(app, tag, kept=False):
 @case("managed-step-stdio")
 def managed_step_stdio(app, tag, kept=False):
     exercise_managed_stdio(app)
+
+
+@case("managed-extensions")
+def managed_extensions(app, tag, kept=False):
+    exercise_managed_extensions(app)
 
 
 @case("errors")
