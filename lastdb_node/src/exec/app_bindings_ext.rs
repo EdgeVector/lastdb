@@ -138,12 +138,15 @@ pub(super) fn prune_launcher_dirs(
     still_used: &BTreeSet<&str>,
     launcher_dirs: &mut BTreeSet<PathBuf>,
     touched_dirs: &BTreeSet<String>,
+    active_launcher_dir: Option<&str>,
 ) {
     for dir_name in touched_dirs {
-        if !still_used.contains(dir_name.as_str()) {
+        if Some(dir_name.as_str()) != active_launcher_dir && !still_used.contains(dir_name.as_str())
+        {
             let dir = Path::new("/tmp").join(dir_name);
-            let _ = std::fs::remove_dir(&dir);
-            launcher_dirs.remove(&dir);
+            if std::fs::remove_dir(&dir).is_ok_or(|err| err.kind() == ErrorKind::NotFound) {
+                launcher_dirs.remove(&dir);
+            }
         }
     }
 }

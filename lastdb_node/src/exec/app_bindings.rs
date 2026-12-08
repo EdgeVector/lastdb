@@ -185,7 +185,7 @@ impl AppBindings {
             let mut dirs = BTreeSet::new();
             for key in keys {
                 if let Some(listener) = state.listeners.remove(&key) {
-                    if let Some(dir_name) = key.3 {
+                    if let Some(dir_name) = key.3.filter(|d| Some(d.as_str()) != launcher_dir) {
                         dirs.insert(dir_name);
                     }
                     listener.stop.store(true, Ordering::Release);
@@ -209,6 +209,7 @@ impl AppBindings {
                 &used,
                 &mut state.launcher_dirs,
                 &touched_dirs,
+                launcher_dir,
             );
         }
     }
