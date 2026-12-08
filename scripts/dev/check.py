@@ -79,32 +79,116 @@ def sbpl_quote(path, *, resolve=True):
     return f'"{escaped}"'
 
 
+SANDBOX_WRITE_DENY_REL = (
+    ".zshenv", ".zshrc", ".zprofile", ".zlogin", ".zlogout",
+    ".bashrc", ".bash_profile", ".profile", ".gitconfig", ".git-credentials",
+    ".ssh", ".gnupg", ".aws", ".netrc",
+    ".bun/bin", ".cargo/bin", ".local/bin", ".config/lastdb",
+    "Library/LaunchAgents", "Library/LaunchDaemons",
+    "Library/Application Support", "Library/Preferences", "Library/Cron",
+    ".local/state/lastdb-app-registry",
+)
+SANDBOX_READ_DENY_REL = (
+    ".config/lastdb", ".ssh", ".aws", ".gnupg", "Library/Keychains",
+    ".local/state/lastdb-app-registry",
+)
+SANDBOX_UNLINK_PARENTS_REL = (".config", ".local", ".local/state", ".bun", ".cargo", "Library")
+SANDBOX_SYSTEM_WRITE_DENY = (
+    "/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/usr/local/sbin",
+    "/Library/LaunchAgents", "/Library/LaunchDaemons",
+)
+SANDBOX_PRIVATE_APP_FILES = (
+    "private-lists.json", "private-lists.lock", "dependency-transaction.json",
+)
+
+
+def push_path_views(out, path):
+    for view in (str(path), os.path.realpath(path)):
+        if view and view not in out:
+            out.append(view)
+
+
+def sandbox_user_homes(env):
+    candidates = [Path.home()]
+    if env.get("HOME"):
+        candidates.append(Path(env["HOME"]))
+    try:
+        pw_home = pwd.getpwuid(os.geteuid()).pw_dir
+        if pw_home:
+            candidates.append(Path(pw_home))
+    except KeyError:
+        pass
+    homes = []
+    for candidate in candidates:
+        for view in (candidate, Path(os.path.realpath(candidate))):
+            if view.is_absolute() and view not in homes:
+                homes.append(view)
+    return homes
+
+
 def can_use_macos_sandbox():
-    if sys.platform != "darwin" or os.environ.get("LASTDB_DISABLE_APP_SANDBOX") == "1":
+    if sys.platform != "darwin":
+        return False
+    if os.environ.get("LASTDB_DISABLE_APP_SANDBOX") == "1":
+        print("warning: LASTDB_DISABLE_APP_SANDBOX=1 set; skipping sandbox-exec in lastdb dev check",
+              file=sys.stderr)
         return False
     sandbox_exec = Path("/usr/bin/sandbox-exec")
     if not sandbox_exec.is_file():
+        print("warning: /usr/bin/sandbox-exec unavailable; running lastdb dev check without Seatbelt",
+              file=sys.stderr)
         return False
     probe = subprocess.run(
         [str(sandbox_exec), "-p", "(version 1)(allow default)", "/usr/bin/true"],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
     )
-    return probe.returncode == 0
+    if probe.returncode != 0:
+        print(
+            "warning: outer macOS Seatbelt sandbox is active; skipping nested sandbox-exec in lastdb dev check",
+            file=sys.stderr,
+        )
+        return False
+    return True
 
 
-def macos_sandbox_profile(home, apps_root, data, directory, *, writable_source, bound_socket=None):
+def append_sandbox_persistence_rules(rules, user_homes, env):
+    unlink_parents, write_denied, read_denied = [], [], []
+    for user_home in user_homes:
+        push_path_views(unlink_parents, user_home)
+        for rel in SANDBOX_UNLINK_PARENTS_REL:
+            push_path_views(unlink_parents, user_home / rel)
+        for rel in SANDBOX_WRITE_DENY_REL:
+            push_path_views(write_denied, user_home / rel)
+        for rel in SANDBOX_READ_DENY_REL:
+            push_path_views(read_denied, user_home / rel)
+    for var, child in (("XDG_CONFIG_HOME", "lastdb"), ("XDG_STATE_HOME", "lastdb-app-registry")):
+        for raw in (os.environ.get(var), env.get(var)):
+            if raw:
+                base = Path(os.path.realpath(raw))
+                push_path_views(unlink_parents, base)
+                push_path_views(write_denied, base / child)
+                push_path_views(read_denied, base / child)
+    for sys_path in SANDBOX_SYSTEM_WRITE_DENY:
+        push_path_views(write_denied, sys_path)
+    for parent in unlink_parents:
+        rules.append(f"(deny file-write-unlink (literal {sbpl_quote(parent, resolve=False)}))")
+    for target in write_denied:
+        rules.append(f"(deny file-write* (subpath {sbpl_quote(target, resolve=False)}))")
+    for target in read_denied:
+        rules.append(f"(deny file-read* (subpath {sbpl_quote(target, resolve=False)}))")
+
+
+def macos_sandbox_profile(home, apps_root, data, directory, env, *, writable_source, bound_socket=None):
     rules = ["(version 1)", "(allow default)", "(deny job-creation)"]
+    user_homes = sandbox_user_homes(env)
     real_dir = os.path.realpath(directory)
     real_data = os.path.realpath(data)
-    denied_homes = {os.path.realpath(home), os.path.realpath(Path.home() / ".lastdb")}
-    try:
-        pw_home = pwd.getpwuid(os.geteuid()).pw_dir
-        if pw_home:
-            denied_homes.add(os.path.realpath(Path(pw_home) / ".lastdb"))
-    except KeyError:
-        pass
-    for target in sorted(denied_homes):
-        if real_dir.startswith(target + "/") or real_data.startswith(target + "/"):
+    denied_homes = []
+    push_path_views(denied_homes, home)
+    for user_home in user_homes:
+        push_path_views(denied_homes, user_home / ".lastdb")
+    for target in denied_homes:
+        if real_dir == target or real_dir.startswith(target + "/") or real_data.startswith(target + "/"):
             continue
         q_home = sbpl_quote(target, resolve=False)
         q_cur = sbpl_quote(Path(target) / "current", resolve=False)
@@ -114,11 +198,17 @@ def macos_sandbox_profile(home, apps_root, data, directory, *, writable_source, 
         rules.append(f"(allow file-read-metadata (literal {q_home}))")
         rules.append(f"(allow file-read* (literal {q_cur}))")
         rules.append(f"(allow file-read* (subpath {q_prog}))")
-    for prefix in ("lastdb-app-", "lastdb-launched-"):
-        rules.append(f'(deny file-read* file-write* (regex #"^(/private)?/tmp/{prefix}"))')
-        rules.append(f'(deny network-outbound (remote unix-socket (regex #"^(/private)?/tmp/{prefix}")))')
+    append_sandbox_persistence_rules(rules, user_homes, env)
+    tmp_re = "(/[pP][rR][iI][vV][aA][tT][eE])?/[tT][mM][pP]"
+    for prefix in (
+        "[lL][aA][sS][tT][dD][bB]-[aA][pP][pP]-",
+        "[lL][aA][sS][tT][dD][bB]-[lL][aA][uU][nN][cC][hH][eE][dD]-",
+    ):
+        rules.append(f'(deny file-read* file-write* (regex #"^{tmp_re}/{prefix}"))')
+        rules.append(f'(deny network-outbound (remote unix-socket (regex #"^{tmp_re}/{prefix}")))')
     q_root = sbpl_quote(apps_root)
     rules.append(f"(deny file-read* file-write* (subpath {q_root}))")
+    rules.append(f"(deny file-write-unlink (literal {q_root}))")
     rules.append(f"(allow file-read-metadata (literal {q_root}))")
     if data.parent != apps_root:
         rules.append(f"(allow file-read-metadata (literal {sbpl_quote(data.parent)}))")
@@ -130,11 +220,23 @@ def macos_sandbox_profile(home, apps_root, data, directory, *, writable_source, 
         rules.append(f"(allow file-read* (subpath {q_dir}))")
     rules.append(f"(allow file-read* file-write* (subpath {sbpl_quote(data)}))")
     if bound_socket is not None:
-        q_sock_dir = sbpl_quote(Path(os.path.realpath(bound_socket)).parent)
-        q_sock = sbpl_quote(bound_socket)
+        real_sock = Path(os.path.realpath(bound_socket))
+        q_sock_dir = sbpl_quote(real_sock.parent, resolve=False)
+        q_sock = sbpl_quote(real_sock, resolve=False)
+        rules.append(f"(deny file-read* file-write* (subpath {q_sock_dir}))")
+        rules.append(f"(deny network-outbound (remote unix-socket (subpath {q_sock_dir})))")
         rules.append(f"(allow file-read-metadata (literal {q_sock_dir}))")
         rules.append(f"(allow file-read* file-write* (literal {q_sock}))")
         rules.append(f"(allow network-outbound (remote unix-socket (path-literal {q_sock})))")
+    app_roots = [apps_root, *(uh / ".local/share/lastdb-apps" for uh in user_homes)]
+    if os.environ.get("LASTDB_APPS_ROOT"):
+        app_roots.append(Path(os.environ["LASTDB_APPS_ROOT"]))
+    private_literals = []
+    for root_dir in app_roots:
+        for fname in SANDBOX_PRIVATE_APP_FILES:
+            push_path_views(private_literals, Path(root_dir) / fname)
+    for lit in private_literals:
+        rules.append(f"(deny file-read* file-write* (literal {sbpl_quote(lit, resolve=False)}))")
     return "\n".join(rules)
 
 
@@ -208,7 +310,7 @@ def check_app(cli, directory, home, env, result):
             (data / "tmp").mkdir(parents=True)
             hook_env = check_hook_env(cli, directory, env, result.app, data, probe_home)
             prep_profile = (
-                macos_sandbox_profile(home, apps_root, data, directory, writable_source=True)
+                macos_sandbox_profile(home, apps_root, data, directory, env, writable_source=True)
                 if use_sandbox else None
             )
             check_steps(plan["install"]["prepare"], directory, hook_env, prep_profile)
@@ -216,7 +318,7 @@ def check_app(cli, directory, home, env, result):
             installed = check_install(cli, directory, home, env, "install")
             if installed["app"] != result.app:
                 raise RuntimeError("the app id changed during prepare")
-        with result.stage("probe"):
+        with result.stage("post_install"):
             bound = socket_request(owner_socket(home), "/api/apps/bind", {"app": result.app})
             bound_socket = Path(bound["socket"])
             if not bound_socket.is_socket():
@@ -225,10 +327,12 @@ def check_app(cli, directory, home, env, result):
             probe_env = {**hook_env, "LASTDB_SOCKET_PATH": str(bound_socket), "LASTDB_APP": result.app}
             probe_profile = (
                 macos_sandbox_profile(
-                    home, apps_root, data, directory, writable_source=False, bound_socket=bound_socket
+                    home, apps_root, data, directory, env, writable_source=False, bound_socket=bound_socket
                 )
                 if use_sandbox else None
             )
+            check_steps(plan["install"].get("post_install", ()), directory, probe_env, probe_profile)
+        with result.stage("probe"):
             check_steps(plan["install"]["probe"], directory, probe_env, probe_profile)
 
 
@@ -236,7 +340,10 @@ def check_run(cli, directory, root, result):
     # A check does not need sharing or a relay. The new daemon serves local Unix sockets.
     home = private_dir(root / "node")
     env = node_environment(home, "")
-    env["HOME"] = str(private_dir(root / "user"))
+    user_home = private_dir(root / "user")
+    for rel in (".config", ".local/bin", ".local/state"):
+        (user_home / rel).mkdir(mode=0o700, parents=True, exist_ok=True)
+    env["HOME"] = str(user_home)
     daemon = cli.with_name("lastdbd")
     with check_process([str(daemon), "--data-dir", str(home)], env,
                        stdout=sys.stderr, stderr=sys.stderr) as child:

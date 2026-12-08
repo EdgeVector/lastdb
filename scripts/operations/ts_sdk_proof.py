@@ -50,9 +50,13 @@ def clean_environment(**extra):
 CHILD_APP = "tssdkchild"
 CHILD_BIND_PROOF_JS = """\
 import assert from 'node:assert/strict';
+import http from 'node:http';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const { connect, ownerClient } = await import(pathToFileURL(process.env.TS_SDK_ENTRY).href);
+const { AppApiError, connect, ownerClient } = await import(
+  pathToFileURL(process.env.TS_SDK_ENTRY).href
+);
 const parentApp = process.env.LASTDB_APP;
 const childApp = process.env.TS_SDK_CHILD_APP;
 const schema = process.env.TS_SDK_SCHEMA;
@@ -76,6 +80,25 @@ const [syncPage] = await childSync.read([{ schema, key: { hash: 'child-k' } }]);
 assert.ok('records' in syncPage && syncPage.records.length === 1);
 console.log('ok: ownerClient({ appId, socketPath: bound.socket }) prefers child appId over LASTDB_APP');
 
+const clearedBound = ownerClient({ appId: 'worker-label', socketPath: bound.socket }).withAppId('');
+const [clearedPage] = await clearedBound.read([{ schema, key: { hash: 'child-k' } }]);
+assert.ok('records' in clearedPage && clearedPage.records.length === 1);
+
+const savedLastdbApp = process.env.LASTDB_APP;
+delete process.env.LASTDB_APP;
+try {
+  const uninheritedBound = ownerClient({
+    appId: '',
+    clientId: 'worker-label',
+    socketPath: bound.socket,
+  });
+  const [uninheritedPage] = await uninheritedBound.read([{ schema, key: { hash: 'child-k' } }]);
+  assert.ok('records' in uninheritedPage && uninheritedPage.records.length === 1);
+} finally {
+  process.env.LASTDB_APP = savedLastdbApp;
+}
+console.log('ok: bound socket omits X-LastDB-App with withAppId("") and uninherited empty appId');
+
 const viaWithApp = parent.withAppId(childApp);
 const [withAppPage] = await viaWithApp.read([{ schema, key: { hash: 'child-k' } }]);
 assert.ok('records' in withAppPage && withAppPage.records.length === 1);
@@ -92,6 +115,35 @@ const identity = await childAuto.mailbox({ action: 'identity' });
 assert.equal(identity.ok, true);
 assert.equal(typeof identity.encryption_key, 'string');
 console.log('ok: withAppId overrides/clears LASTDB_APP and defaultHeaders X-LastDB-App, and mailbox returns ok');
+
+const spySocket = join(process.env.TS_SDK_SCRATCH_DIR, 'spy.sock');
+let observedPid = '';
+const spyServer = http.createServer((req, res) => {
+  if (req.url === '/v1/x/app_bind') {
+    observedPid = String(req.headers['x-lastdb-consumer-pid'] ?? '');
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ socket: '/tmp/spy-bound', data_dir: '/tmp/spy-data' }));
+    return;
+  }
+  res.writeHead(413, { 'Content-Type': 'text/plain' });
+  res.end('  request body exceeds 8388608 bytes  \\n');
+});
+await new Promise((resolve) => spyServer.listen(spySocket, resolve));
+try {
+  const spyClient = ownerClient({ appId: childApp, socketPath: spySocket });
+  await spyClient.appBind({ app: childApp });
+  assert.equal(observedPid, String(process.pid));
+  await assert.rejects(
+    () => spyClient.read([{ schema, key: { hash: 'child-k' } }]),
+    (err) =>
+      err instanceof AppApiError &&
+      err.status === 413 &&
+      err.message === 'request body exceeds 8388608 bytes',
+  );
+} finally {
+  await new Promise((resolve) => spyServer.close(resolve));
+}
+console.log('ok: appBind sends X-LastDB-Consumer-Pid and non-200 plain-text UDS errors preserve body text');
 """
 
 
@@ -161,6 +213,7 @@ def main():
             TS_SDK_SCHEMA=SCHEMA,
             TS_SDK_DENIED_SCHEMA=DENIED_SCHEMA,
             TS_SDK_INLINE_PATH=str(inline_file),
+            TS_SDK_SCRATCH_DIR=str(args.output.resolve()),
         )
         stdout1 = run_node_script(["node", str(_OPS / "ts_sdk_proof.mjs")], env, "ts_sdk_proof.mjs")
         stdout2 = run_node_script(

@@ -2,7 +2,9 @@
 
 use serde_json::{json, Map, Value};
 
-use crate::limits::headers::{IDEMPOTENCY_KEY, RETRY_AFTER, X_LASTDB_APP, X_LASTDB_CLIENT};
+use crate::limits::headers::{
+    IDEMPOTENCY_KEY, RETRY_AFTER, X_LASTDB_APP, X_LASTDB_CLIENT, X_LASTDB_CONSUMER_PID,
+};
 
 pub(super) fn owner_responses() -> Value {
     json!({
@@ -36,6 +38,16 @@ fn client_header_param() -> Value {
         "in": "header",
         "required": false,
         "description": "Optional client label reported by GET /api/ops.",
+        "schema": { "type": "string" }
+    })
+}
+
+fn consumer_pid_header_param() -> Value {
+    json!({
+        "name": X_LASTDB_CONSUMER_PID,
+        "in": "header",
+        "required": false,
+        "description": "Optional positive process ID (> 1) of the process consuming the bound socket so the daemon retains the binding while that process or process group remains alive.",
         "schema": { "type": "string" }
     })
 }
@@ -162,7 +174,7 @@ fn add_core_paths(paths: &mut Map<String, Value>) {
             "post": {
                 "operationId": "appsBind",
                 "summary": "Bind an installed app socket to a target database.",
-                "parameters": [client_header_param()],
+                "parameters": [client_header_param(), consumer_pid_header_param()],
                 "requestBody": {
                     "required": true,
                     "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AppBindRequest" } } }
