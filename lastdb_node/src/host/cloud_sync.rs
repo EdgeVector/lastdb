@@ -18,6 +18,7 @@ use std::sync::Mutex;
 
 struct TrackerState {
     home: PathBuf,
+    booted_without_relay: bool,
     connected: bool,
     environment: Option<String>,
     captures_accepted: bool,
@@ -122,12 +123,14 @@ pub(crate) struct CloudSyncTracker {
 impl CloudSyncTracker {
     /// `default_id`: the database whose snapshot and cleanup the status shows at its top.
     pub(crate) fn from_boot(home: &Path, default_id: &str, captures_accepted: bool) -> Self {
+        let booted_without_relay = crate::cloud::relay_base_url(home).is_none();
         let (connected, environment, boot_error) = read_home_connection(home);
         let personal_database_id = Some(default_id.to_owned());
         let payment_hold = boot_error.as_deref().is_some_and(is_payment_refusal);
         Self {
             state: Mutex::new(TrackerState {
                 home: home.to_path_buf(),
+                booted_without_relay,
                 connected,
                 environment,
                 captures_accepted,
@@ -143,14 +146,14 @@ impl CloudSyncTracker {
     }
 
     /// Trigger a clean in-place soft restart when the daemon booted without
-    /// capture and relay credentials now exist.
+    /// a relay and relay credentials have now been enrolled.
     pub(crate) fn wake_or_restart_if_uncaptured(&self, home: &Path) -> bool {
-        let captures = {
+        let eligible = {
             let mut guard = self.lock();
             guard.refresh_connection_if_disconnected();
-            guard.captures_accepted
+            guard.booted_without_relay && !guard.captures_accepted
         };
-        !captures && crate::cloud::relay_base_url(home).is_some() && crate::soft_restart::request()
+        eligible && crate::cloud::relay_base_url(home).is_some() && crate::soft_restart::request()
     }
 
     pub(crate) fn record_error(&self, error: impl Into<String>) {

@@ -100,13 +100,21 @@ fn note_unconnected_waiting(host: &Host) {
     }
 }
 
+fn default_open_uncaptured(host: &Host) -> bool {
+    host.databases
+        .get(host.owned.default_id())
+        .is_some_and(|db| !db.store.db_ops().native_runtime().captures_accepted())
+}
+
 /// One round of the loop: a turn and its pause, or the idle wait when no database has a relay.
 async fn one_round(
     host: &Arc<Host>,
     retries: &mut Retries,
     cached: &mut BTreeMap<String, RelayClient>,
 ) {
-    if crate::soft_restart::requested() || host.cloud_sync.wake_or_restart_if_uncaptured(&host.home)
+    if crate::soft_restart::requested()
+        || (default_open_uncaptured(host)
+            && host.cloud_sync.wake_or_restart_if_uncaptured(&host.home))
     {
         return;
     }

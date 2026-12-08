@@ -60,6 +60,45 @@ impl Marker {
     }
 }
 
+fn operation_key(scope: &str) -> String {
+    let key_hash = Sha256::digest(scope);
+    format!("{PREFIX}{}", app_identity_crypto::hex_lower(&key_hash))
+}
+
+async fn lookup_stored(
+    target: &chain_author::OwnedTarget,
+    primary_key: &str,
+    app: Option<&str>,
+    operation: &str,
+) -> Result<Option<Stored>, ChainError> {
+    let manager = target.store.mutation_manager();
+    if let Some(bytes) = manager
+        .signed_log_row(primary_key)
+        .await
+        .map_err(|_| ChainError::Unconfirmed)?
+    {
+        return serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|_| ChainError::Unconfirmed);
+    }
+    // Preserve recognition of non-colliding `{app}\0{operation}` retry identities committed
+    // before the `app:` prefix was introduced, while keeping `app == Some("owner")` isolated
+    // from owner-socket `"owner\0{operation}"` markers.
+    if let Some(id) = app.filter(|id| *id != "owner") {
+        let legacy_key = operation_key(&format!("{id}\0{operation}"));
+        if let Some(bytes) = manager
+            .signed_log_row(&legacy_key)
+            .await
+            .map_err(|_| ChainError::Unconfirmed)?
+        {
+            return serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|_| ChainError::Unconfirmed);
+        }
+    }
+    Ok(None)
+}
+
 pub(crate) async fn grant(
     host: &Host,
     selector: &str,
@@ -87,16 +126,8 @@ pub(crate) async fn grant(
         Some(id) => format!("app:{id}\0{operation}"),
         None => format!("owner\0{operation}"),
     };
-    let key_hash = Sha256::digest(scope);
-    let key = format!("{PREFIX}{}", app_identity_crypto::hex_lower(&key_hash));
-    if let Some(bytes) = target
-        .store
-        .mutation_manager()
-        .signed_log_row(&key)
-        .await
-        .map_err(|_| ChainError::Unconfirmed)?
-    {
-        let stored: Stored = serde_json::from_slice(&bytes).map_err(|_| ChainError::Unconfirmed)?;
+    let key = operation_key(&scope);
+    if let Some(stored) = lookup_stored(&target, &key, app, operation).await? {
         if stored.request_hash != request_hash {
             return Err(ChainError::Conflict(
                 "Idempotency-Key was used with different grant parameters",
