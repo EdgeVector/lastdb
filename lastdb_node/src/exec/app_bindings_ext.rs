@@ -144,7 +144,7 @@ pub(super) fn prune_launcher_dirs(
         if Some(dir_name.as_str()) != active_launcher_dir && !still_used.contains(dir_name.as_str())
         {
             let dir = Path::new("/tmp").join(dir_name);
-            if std::fs::remove_dir(&dir).is_ok_or(|err| err.kind() == ErrorKind::NotFound) {
+            if !std::fs::remove_dir(&dir).is_err_and(|err| err.kind() != ErrorKind::NotFound) {
                 launcher_dirs.remove(&dir);
             }
         }

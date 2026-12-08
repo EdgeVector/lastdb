@@ -28,6 +28,7 @@ struct AppPaidWindow {
     vouchers: VecDeque<Instant>,
 }
 
+#[derive(Clone, Copy)]
 enum PaidQuota {
     Upload(usize),
     Voucher,
@@ -209,20 +210,17 @@ async fn upload(
     host: &Host,
 ) -> Result<Value, HostError> {
     let object = decode(body, "object")?;
-    let stored = match body.get("voucher") {
-        Some(v) => {
-            crate::mailbox::voucher_upload(
-                request_environment(body, host)?,
-                v.as_str().ok_or_else(|| bad("invalid voucher"))?,
-                &object,
-            )
-            .await
-        }
-        None => {
-            let mailbox_client = client(body, host)?;
-            check_paid_app_budget(&host.home, calling_app_id, PaidQuota::Upload(object.len()))?;
-            mailbox_client.upload(&object).await
-        }
+    let stored = if let Some(v) = body.get("voucher") {
+        crate::mailbox::voucher_upload(
+            request_environment(body, host)?,
+            v.as_str().ok_or_else(|| bad("invalid voucher"))?,
+            &object,
+        )
+        .await
+    } else {
+        let mailbox_client = client(body, host)?;
+        check_paid_app_budget(&host.home, calling_app_id, PaidQuota::Upload(object.len()))?;
+        mailbox_client.upload(&object).await
     }
     .map_err(refuse)?;
     Ok(json!({"ok":true,"key":stored.key,"sha256":stored.sha256,"size":stored.size}))

@@ -179,15 +179,16 @@ impl Switch<'_> {
                 let default_ok = progress.ack_target.is_none_or(|target| {
                     v["status"]["spool"]["acked"].as_u64().unwrap_or(0) >= target
                 });
-                let per_db_ok = match v["status"]["databases"]["all"].as_array() {
-                    Some(all) => progress.db_ack_targets.iter().all(|(db_id, target)| {
-                        all.iter().any(|row| {
-                            row["id"].as_str() == Some(db_id.as_str())
-                                && row["spool_acked"].as_u64().unwrap_or(0) >= *target
+                let per_db_ok = v["status"]["databases"]["all"]
+                    .as_array()
+                    .is_none_or(|all| {
+                        progress.db_ack_targets.iter().all(|(db_id, target)| {
+                            all.iter().any(|row| {
+                                row["id"].as_str() == Some(db_id.as_str())
+                                    && row["spool_acked"].as_u64().unwrap_or(0) >= *target
+                            })
                         })
-                    }),
-                    None => true,
-                };
+                    });
                 if default_ok && per_db_ok {
                     acked_ok = true;
                 }
