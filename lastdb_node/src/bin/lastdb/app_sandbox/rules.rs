@@ -330,9 +330,25 @@ fn append_apps_writable_and_sibling_rules(
             ));
         }
     }
-    if let Some(log) = spec.step_log.map(canonical_path) {
+    if let Some(log) = spec.step_log {
+        // The logger opened this regular file without following its leaf.
+        // Resolve its directory only, so a later alias cannot retarget a rule.
+        let parent = log.parent().ok_or("step log requires a parent")?;
+        let name = log.file_name().ok_or("step log requires a file name")?;
+        let log = canonical_path(parent).join(name);
         if is_external_socket(home, &log) {
-            rules.push(format!("(allow file-write* (literal {}))", quote(&log)?));
+            // Runtimes inspect inherited stdout/stderr with fstat. Permit only
+            // metadata for this invocation's log; its contents stay read-denied.
+            rules.push(format!(
+                "(allow file-read-metadata (literal {}))",
+                quote(&log)?
+            ));
+            // The parent creates and rotates the file. A step only writes its
+            // inherited stream; it cannot replace the leaf that this rule names.
+            rules.push(format!(
+                "(allow file-write-data (literal {}))",
+                quote(&log)?
+            ));
         }
     }
     for private_file in [

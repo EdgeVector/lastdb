@@ -68,6 +68,12 @@ A failed post-promotion attempt needs a fresh real qualification; a completed
 native publication timeout is recoverable only when all its prerequisite jobs
 passed. No new release identity or replacement asset is permitted.
 
+Closing the exact formula PR without merging abandons that publication, and both
+publishers stop. Its tag and assets still reserve the version. A corrected
+publication advances beyond immutable tap version tags, even when its rejected
+predecessor never changed the accepted formula. A retry of the original native
+run keeps the version reserved by its exact source-and-run candidate tag.
+
 The owned native candidate prerelease retains its original plan and smoke
 attestations for this recovery path. The release maintainer retires it only when
 the corresponding stable release is deliberately retired and no longer supports

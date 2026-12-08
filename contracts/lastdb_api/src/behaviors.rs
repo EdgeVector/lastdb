@@ -84,6 +84,11 @@ pub const APP_BEHAVIORS: &[AppBehavior] = &[
         promise: "The mailbox extension is required, statements bind app and purpose, sealed plaintext is app-scoped, and invalid explicit paid targets are refused before cloud access.",
     },
     AppBehavior {
+        id: "managed-step-stdio",
+        since: 1,
+        promise: "Managed app lifecycle steps can inspect and write their inherited stdout and stderr; on macOS, a step cannot replace its managed log, read its contents, or inspect another app's log.",
+    },
+    AppBehavior {
         id: "restart",
         since: 1,
         promise: "All of the above hold after a clean stop and start and after a crash.",
