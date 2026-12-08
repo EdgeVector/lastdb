@@ -158,8 +158,22 @@ def check_info(bin_path: Path, target_id: str, summary: dict[str, object]) -> No
     )
     if info_doc.get("app_id") != target_id or info_doc.get("environment") != "prod" or info_doc.get("channel") != "stable":
         raise SystemExit(f"unexpected app info JSON output: {info_doc!r}")
+    for key in ("tarball", "key_rotations", "revocations"):
+        if key not in info_doc:
+            raise SystemExit(f"app info JSON missing {key!r}: {info_doc!r}")
+    if info_doc["tarball"] is not None and not (
+        isinstance(info_doc["tarball"], dict)
+        and isinstance(info_doc["tarball"].get("sha256"), str)
+        and isinstance(info_doc["tarball"].get("size"), int)
+    ):
+        raise SystemExit(f"app info tarball malformed: {info_doc['tarball']!r}")
+    if not isinstance(info_doc["key_rotations"], list) or not isinstance(info_doc["revocations"], list):
+        raise SystemExit(f"app info key_rotations/revocations must be lists: {info_doc!r}")
+    releases = info_doc.get("releases")
+    if not isinstance(releases, list) or any(type(row.get("has_tarball")) is not bool for row in releases):
+        raise SystemExit(f"app info releases missing boolean 'has_tarball': {releases!r}")
     human = run(bin_path, ["app", "info", target_id, "--env", "prod", "--channel", "stable"]).stdout
-    for header in ("App:", "Version:", "Publisher:"):
+    for header in ("App:", "Version:", "Publisher:", "Tarball:"):
         if header not in human:
             raise SystemExit(f"app info human output missing {header!r}: {human!r}")
     unlisted = run(

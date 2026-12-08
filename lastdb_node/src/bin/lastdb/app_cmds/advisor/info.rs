@@ -2,10 +2,41 @@
 
 use super::registry::{resolve_environment, RegistryClient};
 use crate::cli_defs::AppInfoArgs;
-use app_identity_crypto::ListEntry;
+use app_identity_crypto::{
+    tarball_key, InterfaceList, ListEntry, RegistryTarballMeta, SignedAppKeyRotation,
+    SignedAppRevocation,
+};
 use lastdb_cloud_api::registry::{Dependencies, InterfaceSchemaSet};
 use schema_service_core::ranking::RankedApp;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+struct AppSupplyChain<'a> {
+    current_tarball: Option<&'a RegistryTarballMeta>,
+    tarballs: &'a BTreeMap<String, RegistryTarballMeta>,
+    key_rotations: Vec<&'a SignedAppKeyRotation>,
+    revocations: Vec<&'a SignedAppRevocation>,
+}
+
+impl<'a> AppSupplyChain<'a> {
+    fn from_list(entry: &ListEntry, list: &'a InterfaceList) -> Self {
+        let key = tarball_key(&entry.app_id, &entry.sha);
+        Self {
+            current_tarball: list.tarballs.get(&key),
+            tarballs: &list.tarballs,
+            key_rotations: list
+                .key_rotations
+                .iter()
+                .filter(|r| r.app_id == entry.app_id)
+                .collect(),
+            revocations: list
+                .revocations
+                .iter()
+                .filter(|r| r.statement.app_id == entry.app_id)
+                .collect(),
+        }
+    }
+}
 
 /// Inspect one public app listing from `releases.signed.json` plus optional rank score.
 pub(crate) fn info(args: &AppInfoArgs) -> Result<(), String> {
@@ -38,10 +69,17 @@ pub(crate) fn info(args: &AppInfoArgs) -> Result<(), String> {
         .iter()
         .filter(|row| row.app_id == args.app_id)
         .collect();
+    let supply_chain = AppSupplyChain::from_list(entry, &list);
     if args.json {
-        crate::print_pretty_json(&info_json(entry, env_name, rank.as_ref(), &releases));
+        crate::print_pretty_json(&info_json(
+            entry,
+            env_name,
+            rank.as_ref(),
+            &releases,
+            &supply_chain,
+        ));
     } else {
-        print_human_info(entry, env_name, rank.as_ref(), &releases);
+        print_human_info(entry, env_name, rank.as_ref(), &releases, &supply_chain);
     }
     Ok(())
 }
@@ -51,6 +89,7 @@ fn info_json(
     env: &str,
     rank: Option<&RankedApp>,
     releases: &[&ListEntry],
+    supply_chain: &AppSupplyChain<'_>,
 ) -> Value {
     let release_rows: Vec<Value> = releases
         .iter()
@@ -60,6 +99,9 @@ fn info_json(
                 "sha": row.sha,
                 "published_at": row.published_at,
                 "lastdb_build": row.lastdb_build,
+                "has_tarball": supply_chain
+                    .tarballs
+                    .contains_key(&tarball_key(&row.app_id, &row.sha)),
             })
         })
         .collect();
@@ -78,11 +120,14 @@ fn info_json(
         "publisher_delegation": entry.publisher_delegation,
         "source": entry.source,
         "sha": entry.sha,
+        "tarball": supply_chain.current_tarball,
         "access": entry.access,
         "dependencies": entry.dependencies,
         "indexers": entry.indexers,
         "indexer": entry.indexer,
         "rank": rank,
+        "key_rotations": supply_chain.key_rotations,
+        "revocations": supply_chain.revocations,
         "releases": release_rows,
     })
 }
@@ -92,6 +137,7 @@ fn print_human_info(
     env: &str,
     rank: Option<&RankedApp>,
     releases: &[&ListEntry],
+    supply_chain: &AppSupplyChain<'_>,
 ) {
     println!("App:           {}", entry.app_id);
     println!("Environment:   {env}");
@@ -110,6 +156,11 @@ fn print_human_info(
     }
     println!("Source:        {}", entry.source);
     println!("Commit SHA:    {}", entry.sha);
+    if let Some(tb) = supply_chain.current_tarball {
+        println!("Tarball:       {} ({} bytes)", tb.sha256, tb.size);
+    } else {
+        println!("Tarball:       none");
+    }
     if let Some(ranked) = rank {
         println!(
             "Rank score:    {} (reader_writer={} adoption={} indexer={})",
@@ -125,6 +176,12 @@ fn print_human_info(
     }
     if entry.indexer == Some(true) {
         println!("Indexer:       true");
+    }
+    if !supply_chain.key_rotations.is_empty() {
+        println!("Key rotations: {}", supply_chain.key_rotations.len());
+    }
+    if !supply_chain.revocations.is_empty() {
+        println!("Revocations:   {}", supply_chain.revocations.len());
     }
     if !releases.is_empty() {
         println!("Releases:");
