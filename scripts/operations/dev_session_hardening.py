@@ -71,7 +71,12 @@ def _uds_post(sock_path, route, payload, headers=None):
         conn.request("POST", route, json.dumps(payload), hdrs)
         resp = conn.getresponse()
         raw = resp.read()
-        return resp.status, (json.loads(raw) if raw else {})
+        if not raw:
+            return resp.status, {}
+        try:
+            return resp.status, json.loads(raw)
+        except json.JSONDecodeError:
+            return resp.status, {"raw": raw.decode("utf-8", errors="replace")}
     finally:
         conn.close()
 
@@ -194,7 +199,8 @@ def _verify_access_widened_consent(source, directory, prefix, exec_node, h_index
 
     starter_schema = dict(json.loads((source / "lastdb-app.json").read_text())["schemas"][0])
     starter_schema.pop("owner_app_id", None)
-    own_schema_name = f"{CONSENT_APP}/{starter_schema['name'].split('/')[-1]}"
+    starter_schema["name"] = "Note"
+    own_schema_name = f"{CONSENT_APP}/Note"
     sha2 = _init_repo(repo, origin, CONSENT_APP, "0.1.1",
                       {"read": [own_schema_name], "write": [own_schema_name], "extensions": []},
                       noop_script, schemas=[starter_schema])

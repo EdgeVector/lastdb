@@ -8,9 +8,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use fold_db::access::AccessContext;
-use lastdb_api::{AppBindReply, AppBindRequest};
 
-use super::{app_api, app_data, reply, UdsServer};
+use super::{reply, UdsServer};
 use crate::host::app_grants::{AppGrant, AppGrants};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
@@ -93,7 +92,7 @@ pub(super) struct AppBindings {
 #[derive(Default)]
 struct State {
     directory: Option<PathBuf>,
-    launcher_dirs: BTreeSet<PathBuf>,
+    sessions: super::app_bindings_ext::LauncherSessions,
     next_id: u64,
     listeners: BTreeMap<ListenerKey, Listener>,
 }
@@ -115,7 +114,7 @@ impl Drop for State {
         if let Some(directory) = self.directory.take() {
             let _ = std::fs::remove_dir(directory);
         }
-        for directory in std::mem::take(&mut self.launcher_dirs) {
+        for directory in self.sessions.take_active() {
             let _ = std::fs::remove_dir(directory);
         }
     }
@@ -197,7 +196,7 @@ impl AppBindings {
         if !evicted.is_empty() {
             stop_and_join_listeners(evicted);
         }
-        if !touched_dirs.is_empty() {
+        {
             let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let state = &mut *guard;
             let used: BTreeSet<&str> = state
@@ -205,13 +204,19 @@ impl AppBindings {
                 .keys()
                 .filter_map(|k| k.3.as_deref())
                 .collect();
-            super::app_bindings_ext::prune_launcher_dirs(
-                &used,
-                &mut state.launcher_dirs,
-                &touched_dirs,
-                launcher_dir,
-            );
+            state
+                .sessions
+                .prune(&used, &touched_dirs, launcher_dir, grants);
         }
+    }
+
+    pub(super) fn check_launcher_dir(
+        &self,
+        name: &str,
+        caller: Option<&str>,
+    ) -> Result<(), reply::HostError> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.sessions.ensure_or_restore(name, caller).map(|_| ())
     }
 
     pub(super) fn app_bind_route(
@@ -229,36 +234,7 @@ impl AppBindings {
         ctx: &AccessContext,
         host: &Host,
     ) -> UdsResponse {
-        let result =
-            (|| {
-                if !ctx.is_owner {
-                    return Err(reply::HostError::new(403, "the owner binds the app socket"));
-                }
-                let bind: AppBindRequest = serde_json::from_slice(&req.body).map_err(|error| {
-                    reply::HostError::new(400, format!("invalid app binding: {error}"))
-                })?;
-                let grant = host.app_grants.get(&bind.app).ok_or_else(|| {
-                    reply::HostError::new(403, "install and register the app first")
-                })?;
-                let base = grant.data_dir.as_deref().ok_or_else(|| {
-                    reply::HostError::new(403, "the app grant has no data directory")
-                })?;
-                let (database, data) = match bind.database.as_deref() {
-                    Some(db) => {
-                        let database = app_api::target(Some(db), host)?.id;
-                        let data = app_data::bound_dir(base, &host.home, &database)?;
-                        (Some(Arc::from(database)), data)
-                    }
-                    None => (None, base.to_owned()),
-                };
-                self.reap_stale_before_bind(&host.app_grants, &bind.app, base, None, None);
-                let binding = Arc::new(AppBinding::new(bind.app, database, base.to_owned(), data));
-                self.start_in(binding, None, None)
-            })();
-        match result {
-            Ok((socket, data_dir)) => reply::json_ok(&AppBindReply { socket, data_dir }),
-            Err(error) => app_api::fail(&error),
-        }
+        super::app_bindings_ext::serve_owner_bind(self, req, ctx, host)
     }
 
     pub(super) fn start_in(
@@ -288,7 +264,7 @@ impl AppBindings {
         }
         let id = state.next_id;
         state.next_id += 1;
-        let path = state.socket_path(id, launcher_dir)?;
+        let path = state.socket_path(id, caller, launcher_dir)?;
         let data = binding.data.clone();
         let socket = UdsSocket::bind_at(path.clone()).map_err(|error| {
             reply::HostError::internal(format!("could not bind app socket: {error}"))
@@ -334,7 +310,7 @@ impl AppBindings {
             (
                 listeners,
                 state.directory.take(),
-                std::mem::take(&mut state.launcher_dirs),
+                state.sessions.take_active(),
             )
         };
         stop_and_join_listeners(listeners);
@@ -357,11 +333,11 @@ impl State {
     fn socket_path(
         &mut self,
         id: u64,
+        caller: Option<&str>,
         launcher_dir: Option<&str>,
     ) -> Result<PathBuf, reply::HostError> {
         if let Some(name) = launcher_dir {
-            let directory = super::app_bindings_ext::ensure_launcher_dir(name)?;
-            self.launcher_dirs.insert(directory.clone());
+            let directory = self.sessions.ensure_or_restore(name, caller)?;
             return Ok(directory.join(id.to_string()));
         }
         if self.directory.is_none() {
