@@ -265,11 +265,19 @@ def _verify_three_key_rotation_hardening(source, directory, exec_node, h_index, 
         e2 = sign_entry(_dry_run_listing(source, repo, origin, exec_node), signer)
         rots = [
             sign_rotation_entry(kt, ka, app_id=app_id),
-            sign_rotation_entry(ka, kb, app_id=app_id),
             sign_rotation_entry(kb, kc, app_id=app_id),
             sign_rotation_entry(kb, ke, app_id=app_id),
             sign_rotation_entry(kt, kf, app_id=app_id),
         ]
+        prev_layer = [ka]
+        for _ in range(10):
+            nxt_layer = [Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()]
+            for src_k in prev_layer:
+                for dst_k in nxt_layer:
+                    rots.append(sign_rotation_entry(src_k, dst_k, app_id=app_id))
+            prev_layer = nxt_layer
+        for src_k in prev_layer:
+            rots.append(sign_rotation_entry(src_k, kb, app_id=app_id))
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         fut_stmt = {"kind": "lastdb:app-revocation:v2", "app_id": app_id, "channel": "next",
                     "api_version": api, "target": {"type": "version", "value": "0.2.0"},

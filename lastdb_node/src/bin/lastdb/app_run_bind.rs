@@ -153,14 +153,25 @@ pub(super) fn try_bind_via_launcher(
     };
     let timeout =
         std::time::Duration::from_secs(lastdb_node::lastdb_uds::DEFAULT_CLI_UDS_TIMEOUT_SECS);
-    match uds_client::post_json_outcome_with_headers(
-        &socket,
-        lastdb_api::limits::routes::V1_X_APP_BIND,
-        &body,
-        &extra_headers,
-        timeout,
-        "launcher app binding",
-    ) {
+    let outcome = if extra_headers == "Content-Type: application/json\r\n" {
+        uds_client::post_json_outcome(
+            &socket,
+            lastdb_api::limits::routes::V1_X_APP_BIND,
+            &body,
+            timeout,
+            "launcher app binding",
+        )
+    } else {
+        uds_client::post_json_outcome_with_headers(
+            &socket,
+            lastdb_api::limits::routes::V1_X_APP_BIND,
+            &body,
+            &extra_headers,
+            timeout,
+            "launcher app binding",
+        )
+    };
+    match outcome {
         PostOutcome::Ok(bytes) => {
             let reply: BoundReply = serde_json::from_slice(&bytes)
                 .map_err(|e| BindError::Fatal(format!("invalid launcher app binding: {e}")))?;
