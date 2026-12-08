@@ -198,7 +198,8 @@ impl AppBindings {
             stop_and_join_listeners(evicted);
         }
         if !touched_dirs.is_empty() {
-            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let state = &mut *guard;
             let used: BTreeSet<&str> = state
                 .listeners
                 .keys()

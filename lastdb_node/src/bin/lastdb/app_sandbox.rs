@@ -192,15 +192,15 @@ fn verify_active_sandbox_isolates_home(home: &Path, apps_root: &Path) -> Result<
     let socket_denied = read_denied
         && write_denied
         && private_lists_denied
-        && match std::os::unix::net::UnixStream::connect(
+        && std::os::unix::net::UnixStream::connect(
             home.join(lastdb_node::lastdb_uds::SOCKET_FILE_NAME),
-        ) {
-            Err(err) => matches!(
+        )
+        .is_err_and(|err| {
+            matches!(
                 err.kind(),
                 std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound
-            ),
-            Ok(_) => false,
-        };
+            )
+        });
     if socket_denied {
         Ok(())
     } else {
