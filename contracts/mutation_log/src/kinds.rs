@@ -114,7 +114,8 @@ pub enum Role {
     /// May submit proposals; the publisher accepts creates and changes to
     /// records the member created.
     Submit,
-    /// May submit proposals; the publisher accepts a change to any record.
+    /// May write direct entries and attach files under the publisher's grant.
+    /// May finish uploading proposals already signed while holding submit.
     Write,
 }
 

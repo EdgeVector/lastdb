@@ -804,7 +804,7 @@
           },
           {
             "const": "write",
-            "description": "May submit proposals; the publisher accepts a change to any record.",
+            "description": "May write direct entries and attach files under the publisher's grant.\nMay finish uploading proposals already signed while holding submit.",
             "type": "string"
           }
         ]
