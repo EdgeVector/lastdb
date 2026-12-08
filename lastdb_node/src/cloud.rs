@@ -75,54 +75,17 @@ pub fn relay_base_url(home: &Path) -> Option<String> {
     }
 }
 
-/// Resolve the relay base URL for one registered database entry.
-///
-/// Owned databases (`ReadKey::Derived`) use [`relay_base_url`], staying `None` on
-/// an accountless home without `LASTDB_RELAY_URL` so personal stores keep local
-/// capture off. Joined shared databases (`ReadKey::Given`) resolve `LASTDB_RELAY_URL`,
-/// a per-entry `relay` override, or the endpoint for the share link's environment.
+/// Saved relay base URL when `home` holds cloud credentials matching `env`.
 #[must_use]
-pub(crate) fn database_relay_url(home: &Path, entry: &crate::host::owned::Entry) -> Option<String> {
-    match &entry.read_key {
-        crate::host::owned::ReadKey::Derived => relay_base_url(home),
-        crate::host::owned::ReadKey::Given { link, .. } => {
-            if let Some(url) = explicit_relay_url() {
-                return Some(url);
-            }
-            if let Some(url) = entry
-                .relay
-                .as_deref()
-                .map(|raw| raw.trim().trim_end_matches('/'))
-                .filter(|raw| !raw.is_empty())
-            {
-                return Some(url.to_owned());
-            }
-            let env = crate::share_link::open(link).ok()?.environment();
-            let configured = crate::profile::endpoints::cloud_api_url_for(env)
-                .trim()
-                .trim_end_matches('/');
-            if !configured.is_empty() {
-                return Some(configured.to_owned());
-            }
-            load_saved_credentials(home)
-                .ok()
-                .flatten()
-                .filter(|saved| saved.environment() == Some(env))
-                .and_then(|saved| {
-                    let url = saved.api_url.trim().trim_end_matches('/');
-                    (!url.is_empty()).then(|| url.to_owned())
-                })
-        }
-    }
-}
-
-#[must_use]
-pub(crate) fn database_relay_url_by_id(
-    host: &crate::host::Host,
-    database_id: &str,
-) -> Option<String> {
-    let entry = host.owned.row_of(database_id)?;
-    database_relay_url(&host.home, &entry)
+pub(crate) fn saved_relay_url_for_environment(home: &Path, env: Environment) -> Option<String> {
+    load_saved_credentials(home)
+        .ok()
+        .flatten()
+        .filter(|saved| saved.environment() == Some(env))
+        .and_then(|saved| {
+            let url = saved.api_url.trim().trim_end_matches('/');
+            (!url.is_empty()).then(|| url.to_owned())
+        })
 }
 
 pub struct SavedCredentials {

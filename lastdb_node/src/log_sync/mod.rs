@@ -67,6 +67,49 @@ pub(crate) use proposal::{
 };
 pub use relay::hung_relay_must_timeout;
 
+/// Resolve the relay base URL for one registered database entry.
+///
+/// Owned databases (`ReadKey::Derived`) use [`relay_base_url`], staying `None` on
+/// an accountless home without `LASTDB_RELAY_URL` so personal stores keep local
+/// capture off. Joined shared databases (`ReadKey::Given`) resolve `LASTDB_RELAY_URL`,
+/// a per-entry `relay` override, or the endpoint for the share link's environment.
+#[must_use]
+pub(crate) fn database_relay_url(home: &Path, entry: &crate::host::owned::Entry) -> Option<String> {
+    match &entry.read_key {
+        crate::host::owned::ReadKey::Derived => relay_base_url(home),
+        crate::host::owned::ReadKey::Given { link, .. } => {
+            if let Some(url) = explicit_relay_url() {
+                return Some(url);
+            }
+            if let Some(url) = entry
+                .relay
+                .as_deref()
+                .map(|raw| raw.trim().trim_end_matches('/'))
+                .filter(|raw| !raw.is_empty())
+            {
+                return Some(url.to_owned());
+            }
+            let env = crate::share_link::open(link).ok()?.environment();
+            let configured = crate::profile::endpoints::cloud_api_url_for(env)
+                .trim()
+                .trim_end_matches('/');
+            if !configured.is_empty() {
+                return Some(configured.to_owned());
+            }
+            crate::cloud::saved_relay_url_for_environment(home, env)
+        }
+    }
+}
+
+#[must_use]
+pub(crate) fn database_relay_url_by_id(
+    host: &crate::host::Host,
+    database_id: &str,
+) -> Option<String> {
+    let entry = host.owned.row_of(database_id)?;
+    database_relay_url(&host.home, &entry)
+}
+
 /// True when the home or at least one registered database has a resolved relay URL.
 pub(crate) fn has_any_relay(host: &crate::host::Host) -> bool {
     relay_base_url(&host.home).is_some()
@@ -74,7 +117,7 @@ pub(crate) fn has_any_relay(host: &crate::host::Host) -> bool {
             .owned
             .rows()
             .iter()
-            .any(|entry| crate::cloud::database_relay_url(&host.home, entry).is_some())
+            .any(|entry| database_relay_url(&host.home, entry).is_some())
 }
 
 /// Send the spool of every open database with a resolved relay to that relay, and do nothing
@@ -87,7 +130,7 @@ pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
     let mut any_connected = relay_base_url(&host.home).is_some();
     let mut errors = Vec::new();
     for database in host.databases.all() {
-        let Some(base) = crate::cloud::database_relay_url_by_id(host, &database.id) else {
+        let Some(base) = database_relay_url_by_id(host, &database.id) else {
             continue;
         };
         any_connected = true;

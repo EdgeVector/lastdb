@@ -44,14 +44,13 @@ pub(super) async fn materialize_digest(
             .map(|(stamp, cand)| (stamp, cand.record.mutation))
             .collect());
     }
-    let (file_idx, mut invalid_put) = select_file_winner(ctx, client, &mut tail, start).await?;
+    let mut puts = select_file_winner(ctx, client, &mut tail, start).await?;
     let fields_idx = (start..tail.len())
         .rev()
-        .find(|idx| !invalid_put.contains(idx));
-    let inline_idx =
-        select_inline_winner(ctx, client, &mut tail, start, file_idx, &mut invalid_put).await?;
-    let creator_idx =
-        select_creator_winner(ctx, client, &mut tail, start, file_idx, &mut invalid_put).await?;
+        .find(|idx| !puts.invalid.contains(idx));
+    let inline_idx = select_inline_winner(ctx, client, &mut tail, start, &mut puts).await?;
+    let creator_idx = select_creator_winner(ctx, client, &mut tail, start, &mut puts).await?;
+    let file_idx = puts.file_idx;
 
     let mut chosen = BTreeSet::new();
     for idx in [fields_idx, file_idx, inline_idx, creator_idx]
@@ -164,27 +163,38 @@ fn merge_same_stamp(
     }
 }
 
+#[derive(Default)]
+struct PutSelection {
+    file_idx: Option<usize>,
+    valid: BTreeSet<usize>,
+    invalid: BTreeSet<usize>,
+}
+
 async fn select_file_winner(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     tail: &mut [(ReplayStamp, Candidate)],
     start: usize,
-) -> Result<(Option<usize>, BTreeSet<usize>), String> {
-    let mut invalid_put = BTreeSet::new();
+) -> Result<PutSelection, String> {
+    let mut puts = PutSelection::default();
     for idx in (start..tail.len()).rev() {
         match &tail[idx].1.record.file {
             RecordFile::Keep => {}
             RecordFile::Clear => {
                 tail[idx].1.record.mutation.file_write = Some(FileWrite::Clear);
-                return Ok((Some(idx), invalid_put));
+                puts.file_idx = Some(idx);
+                return Ok(puts);
             }
             RecordFile::Put(_) => {
                 let (blob_path, remove_after) =
                     match fetch_candidate_blob(ctx, client, &tail[idx].1).await? {
                         CandidateBlob::Ready(path, rm) => (path, rm),
-                        CandidateBlob::ReclaimedBySnapshot => return Ok((None, invalid_put)),
+                        CandidateBlob::ReclaimedBySnapshot => {
+                            puts.valid.insert(idx);
+                            return Ok(puts);
+                        }
                         CandidateBlob::InvalidMember => {
-                            invalid_put.insert(idx);
+                            puts.invalid.insert(idx);
                             continue;
                         }
                     };
@@ -200,13 +210,15 @@ async fn select_file_winner(
                     }
                 }
                 if invalid?.is_none() {
-                    return Ok((Some(idx), invalid_put));
+                    puts.file_idx = Some(idx);
+                    puts.valid.insert(idx);
+                    return Ok(puts);
                 }
-                invalid_put.insert(idx);
+                puts.invalid.insert(idx);
             }
         }
     }
-    Ok((None, invalid_put))
+    Ok(puts)
 }
 
 async fn select_inline_winner(
@@ -214,14 +226,13 @@ async fn select_inline_winner(
     client: &RelayClient,
     tail: &mut [(ReplayStamp, Candidate)],
     start: usize,
-    file_idx: Option<usize>,
-    invalid_put: &mut BTreeSet<usize>,
+    puts: &mut PutSelection,
 ) -> Result<Option<usize>, String> {
     for idx in (start..tail.len()).rev() {
-        if invalid_put.contains(&idx) || !has_inline(&tail[idx].1.record) {
+        if puts.invalid.contains(&idx) || !has_inline(&tail[idx].1.record) {
             continue;
         }
-        if validate_non_winner_put(ctx, client, tail, idx, file_idx, invalid_put).await? {
+        if validate_non_winner_put(ctx, client, tail, idx, puts).await? {
             return Ok(Some(idx));
         }
     }
@@ -233,14 +244,13 @@ async fn select_creator_winner(
     client: &RelayClient,
     tail: &mut [(ReplayStamp, Candidate)],
     start: usize,
-    file_idx: Option<usize>,
-    invalid_put: &mut BTreeSet<usize>,
+    puts: &mut PutSelection,
 ) -> Result<Option<usize>, String> {
     for idx in start..tail.len() {
-        if invalid_put.contains(&idx) {
+        if puts.invalid.contains(&idx) {
             continue;
         }
-        if validate_non_winner_put(ctx, client, tail, idx, file_idx, invalid_put).await? {
+        if validate_non_winner_put(ctx, client, tail, idx, puts).await? {
             return Ok(Some(idx));
         }
     }
@@ -252,17 +262,22 @@ async fn validate_non_winner_put(
     client: &RelayClient,
     tail: &mut [(ReplayStamp, Candidate)],
     idx: usize,
-    file_idx: Option<usize>,
-    invalid_put: &mut BTreeSet<usize>,
+    puts: &mut PutSelection,
 ) -> Result<bool, String> {
-    if Some(idx) == file_idx || !matches!(tail[idx].1.record.file, RecordFile::Put(_)) {
+    if Some(idx) == puts.file_idx
+        || puts.valid.contains(&idx)
+        || !matches!(tail[idx].1.record.file, RecordFile::Put(_))
+    {
         return Ok(true);
     }
     let (blob_path, remove_after) = match fetch_candidate_blob(ctx, client, &tail[idx].1).await? {
         CandidateBlob::Ready(path, rm) => (path, rm),
-        CandidateBlob::ReclaimedBySnapshot => return Ok(true),
+        CandidateBlob::ReclaimedBySnapshot => {
+            puts.valid.insert(idx);
+            return Ok(true);
+        }
         CandidateBlob::InvalidMember => {
-            invalid_put.insert(idx);
+            puts.invalid.insert(idx);
             return Ok(false);
         }
     };
@@ -278,9 +293,10 @@ async fn validate_non_winner_put(
         }
     }
     if invalid?.is_none() {
+        puts.valid.insert(idx);
         Ok(true)
     } else {
-        invalid_put.insert(idx);
+        puts.invalid.insert(idx);
         Ok(false)
     }
 }

@@ -308,34 +308,34 @@ impl SchemaCore {
         schema: Option<Schema>,
         state: SchemaState,
     ) -> Result<(), SchemaError> {
-        Self::publish_catalog_on(&self.db_ops, &self.catalog, key, schema, state)
+        publish_catalog_on(&self.db_ops, &self.catalog, key, schema, state)
     }
+}
 
-    pub(super) fn publish_catalog_on(
-        db_ops: &crate::db_operations::DbOperations,
-        catalog: &Arc<RwLock<Arc<SchemaCatalog>>>,
-        key: String,
-        schema: Option<Schema>,
-        state: SchemaState,
-    ) -> Result<(), SchemaError> {
-        let catalog_id = Arc::as_ptr(catalog) as usize;
-        let catalog = Arc::clone(catalog);
-        let staged = CachedSchema { schema, state };
-        publication::publish(
-            &db_ops.native_runtime(),
-            catalog_id,
-            key.clone(),
-            staged.clone(),
-            move || {
-                let mut g = catalog.write().map_err(|e| {
-                    StorageError::BackendError(format!("schema catalog lock poisoned: {e}"))
-                })?;
-                staged.update(Arc::make_mut(&mut *g), key);
-                Ok(())
-            },
-        )?;
-        Ok(())
-    }
+fn publish_catalog_on(
+    db_ops: &crate::db_operations::DbOperations,
+    catalog: &Arc<RwLock<Arc<SchemaCatalog>>>,
+    key: String,
+    schema: Option<Schema>,
+    state: SchemaState,
+) -> Result<(), SchemaError> {
+    let catalog_id = Arc::as_ptr(catalog) as usize;
+    let catalog = Arc::clone(catalog);
+    let staged = CachedSchema { schema, state };
+    publication::publish(
+        &db_ops.native_runtime(),
+        catalog_id,
+        key.clone(),
+        staged.clone(),
+        move || {
+            let mut g = catalog.write().map_err(|e| {
+                StorageError::BackendError(format!("schema catalog lock poisoned: {e}"))
+            })?;
+            staged.update(Arc::make_mut(&mut *g), key);
+            Ok(())
+        },
+    )?;
+    Ok(())
 }
 
 impl CachedSchema {

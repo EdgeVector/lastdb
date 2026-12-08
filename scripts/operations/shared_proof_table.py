@@ -133,8 +133,8 @@ def prove_table(pub, pub2, member, reader, wait, relay):
     unavailable = prove_unavailable(pub2, member, wait)
     status = prove_status(pub, member, wait)
     reads = prove_reads(pub, member, reader, wait, default_id(pub))
+    accountless = prove_accountless(pub, wait, relay)
     admin = prove_admin(pub, member, wait, default_id(pub))
     permission = prove_permission(pub, reader, default_id(pub))
-    accountless = prove_accountless(pub, wait, relay)
     return {"many_received": many, "unavailable": unavailable, "status": status, "reads": reads,
             "admin": admin, "permission": permission, "accountless": accountless}

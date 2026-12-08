@@ -142,7 +142,9 @@ impl MutationManager {
             .clone()
             .unwrap_or_else(|| stamp.writer_key.clone());
         let preimage = self.replay_preimage(address).await?;
-        let is_live = preimage.as_deref().is_some_and(|record| record.is_live());
+        let is_live = preimage
+            .as_deref()
+            .is_some_and(lastdb_model::record_value::StoredRecord::is_live);
         let held_winner = metadata.replay_winner(target).await?;
         if mutation.replay_subslots_only {
             let has_saved = !is_live

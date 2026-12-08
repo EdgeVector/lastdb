@@ -93,7 +93,7 @@ fn active_relay_urls(host: &Host) -> BTreeSet<String> {
         urls.insert(base);
     }
     for entry in host.owned.rows() {
-        if let Some(url) = crate::cloud::database_relay_url(&host.home, &entry) {
+        if let Some(url) = super::database_relay_url(&host.home, &entry) {
             urls.insert(url);
         }
     }
@@ -103,7 +103,7 @@ fn active_relay_urls(host: &Host) -> BTreeSet<String> {
 fn note_unconnected_waiting(host: &Host) {
     for waiting in host.databases.waiting() {
         if waiting.error == NOT_ASKED
-            && crate::cloud::database_relay_url_by_id(host, &waiting.id).is_none()
+            && super::database_relay_url_by_id(host, &waiting.id).is_none()
         {
             host.databases.still_waits(
                 &waiting.id,
@@ -222,7 +222,7 @@ async fn open_waiting_databases(host: &Arc<Host>, retries: &mut Retries) {
         if crate::soft_restart::requested() {
             return;
         }
-        let base = crate::cloud::database_relay_url_by_id(host, &waiting.id);
+        let base = super::database_relay_url_by_id(host, &waiting.id);
         retries.select_database(&waiting.id, base.as_deref());
         if base.is_none() || !retries.due(&waiting.id) {
             continue;
@@ -252,7 +252,7 @@ async fn one_turn(
         if crate::soft_restart::requested() {
             return;
         }
-        let base = crate::cloud::database_relay_url_by_id(host, &database.id);
+        let base = super::database_relay_url_by_id(host, &database.id);
         retries.select_database(&database.id, base.as_deref());
         let Some(base) = base else {
             continue;

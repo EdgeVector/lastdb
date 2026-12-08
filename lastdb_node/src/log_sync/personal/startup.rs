@@ -206,7 +206,7 @@ pub(in crate::log_sync) async fn catch_up_at_start(host: &Arc<Host>) -> HashMap<
         if mutation_log::DatabaseId::from_hex(&database.id).is_err() {
             continue;
         }
-        let Some(base) = crate::cloud::database_relay_url_by_id(host, &database.id) else {
+        let Some(base) = crate::log_sync::database_relay_url_by_id(host, &database.id) else {
             continue;
         };
         if !clients.contains_key(&base) {

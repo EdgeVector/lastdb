@@ -1,8 +1,6 @@
 //! Schema drop lifecycle, interrupted-drop recovery, and replay compatibility checks.
 
-use super::{
-    require_explicit_record_keys, Schema, SchemaCatalog, SchemaCore, SchemaError, SchemaState,
-};
+use super::{require_explicit_record_keys, Schema, SchemaCore, SchemaError, SchemaState};
 use crate::db_operations::schema_store::{
     is_compatible_schema_update, merge_replay_schemas, prune_fenced_schema,
     replay_field_winners_for, resolve_fenced_merge, SchemaDrop,
@@ -283,7 +281,7 @@ async fn drop_with_receipt_on(
     let SchemaDrop::Ready(schema) = db_ops
         .schemas()
         .block_for_drop(schema_name, replay, |s| {
-            SchemaCore::publish_catalog_on(
+            super::publish_catalog_on(
                 db_ops,
                 catalog,
                 schema_name.to_owned(),
@@ -308,7 +306,7 @@ async fn drop_with_receipt_on(
     db_ops
         .schemas()
         .drop_reserved_schema(schema_name, replay, || {
-            SchemaCore::publish_catalog_on(
+            super::publish_catalog_on(
                 db_ops,
                 catalog,
                 schema_name.to_owned(),
@@ -349,7 +347,7 @@ async fn recover_interrupted_drop_on(
         }
         schemas
             .finish_interrupted_drop(schema_name, pending, || {
-                SchemaCore::publish_catalog_on(
+                super::publish_catalog_on(
                     db_ops,
                     catalog,
                     schema_name.to_owned(),

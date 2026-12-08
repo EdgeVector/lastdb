@@ -17,7 +17,7 @@ pub(super) struct SnapshotCache<'a> {
     pub(super) anchors: Option<SnapshotAnchors>,
 }
 
-impl<'a> SnapshotCache<'a> {
+impl SnapshotCache<'_> {
     pub(super) async fn ensure_loaded(
         &mut self,
         ctx: &Ctx<'_>,
@@ -30,10 +30,9 @@ impl<'a> SnapshotCache<'a> {
     }
 
     pub(super) fn snap_seq(&self, stream: &RelayStream) -> u64 {
-        self.anchors
-            .as_ref()
-            .and_then(|map| map.get(&stream.row()).map(|(seq, _, _)| *seq))
-            .unwrap_or(0)
+        self.anchors.as_ref().map_or(0, |map| {
+            map.get(&stream.row()).map_or(0, |(seq, _, _)| *seq)
+        })
     }
 }
 

@@ -153,7 +153,9 @@ pub(in crate::log_sync::personal) fn prepare(
             change.mutation.file_write = Some(write);
         }
     }
-    change.mutation.inline_write = change.inline.take();
+    if let Some(inline) = change.inline.take() {
+        change.mutation.inline_write = Some(inline);
+    }
     Ok(None)
 }
 
