@@ -1,0 +1,9 @@
+{
+  "allow": [
+    {
+      "path": "scripts/lints/protocol_pin/github_source.py",
+      "rule": "private-repo-reference",
+      "reason": "Internal protocol pin check against deployed storage revision"
+    }
+  ]
+}

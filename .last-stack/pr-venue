@@ -1,6 +1,0 @@
-github
-# Gate of record for EdgeVector/lastdb: GitHub (github.com/EdgeVector/lastdb).
-# Only the first line is the venue; last-stack-pr-venue reads that line.
-# Gate of record: GitHub pull requests on EdgeVector/lastdb.
-# Decision: decision-2026-09-29-retire-lastgit-all-repos-to-github.
-# PRs: gh -R EdgeVector/lastdb. Required check: ci-required.

@@ -26,8 +26,8 @@ from protocol_pin.github_cache import (
 from protocol_pin.wire import norm_code
 
 DEPLOYED_SOURCE_REF = "prod-relay-source"
-DEPLOYED_REF_API = f"https://api.github.com/repos/EdgeVector/lastdb-infra/git/ref/heads/{DEPLOYED_SOURCE_REF}"
-INFRA_API = "https://api.github.com/repos/EdgeVector/lastdb-infra"
+DEPLOYED_REF_API = f"https://api.github.com/repos/EdgeVector/lastdb-infra/git/ref/heads/{DEPLOYED_SOURCE_REF}"  # public-boundary-ok: internal protocol pin check against deployed storage revision
+INFRA_API = "https://api.github.com/repos/EdgeVector/lastdb-infra"  # public-boundary-ok: internal protocol pin check against deployed storage revision
 # Rust service sources sit under one `<name>_service/` directory of that repository.
 # The directory name is not pinned here, so a rename there does not break this read.
 SERVICE_DIR = re.compile(r"/[a-z_]+_service/")
