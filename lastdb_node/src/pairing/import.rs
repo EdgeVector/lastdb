@@ -53,6 +53,8 @@ pub struct CommitReport {
 struct Opened {
     bundle: Bundle,
     address: ObjectAddress,
+    recipient: [u8; 32],
+    exp_ms: u64,
 }
 
 pub async fn preview(home: &Path, payload: &str) -> Result<Preview, String> {
@@ -108,13 +110,14 @@ pub async fn cancel(home: &Path) -> Result<(), String> {
     let Some(session) = code::current(home)? else {
         return Ok(());
     };
-    let deleted = transfer::delete(home, &session.address).await;
     code::delete_session(home)?;
-    deleted.map_err(|error| {
-        format!(
-            "pairing cancelled the one-time key but the mailbox object was not deleted: {error}"
-        )
-    })
+    transfer::delete(home, &session.address)
+        .await
+        .map_err(|error| {
+            format!(
+                "pairing cancelled the one-time key but the mailbox object was not deleted: {error}"
+            )
+        })
 }
 
 async fn finish(
@@ -129,6 +132,8 @@ async fn finish(
         return Err("pairing confirmation does not match this node's fingerprint".into());
     }
     let _stopped = lock_stopped(home)?;
+    let session = code::load_session(home)?;
+    require_same_session(&session, opened.address, opened.recipient, opened.exp_ms)?;
     let mut installed = install(home, opened.bundle, place)?;
     let session_deleted = code::delete_session(home);
     let mailbox_deleted = transfer::delete(home, &opened.address).await;
@@ -173,7 +178,12 @@ async fn open_for(home: &Path, payload: &str) -> Result<Opened, String> {
     require_same_session(&session, address, recipient, exp_ms)?;
     let object = transfer::fetch(home, &address).await?;
     let bundle = open_sealed(&object, &session.secret, address, recipient, exp_ms)?;
-    Ok(Opened { bundle, address })
+    Ok(Opened {
+        bundle,
+        address,
+        recipient,
+        exp_ms,
+    })
 }
 
 fn require_same_session(
@@ -215,14 +225,30 @@ struct Installed {
 
 fn install(home: &Path, bundle: Bundle, place: SeedPlace) -> Result<Installed, String> {
     crate::host::owned::refuse_populated(home)?;
+    if matches!(place, SeedPlace::Host)
+        && crate::offline_home::read_home_identity_seed(home)?.is_some()
+    {
+        return Err("the host stores the pairing seed; this home already has identity.key".into());
+    }
     let seed = bundle.seed_bytes()?;
     let shown = view(&bundle);
     let registry = bundle.into_registry();
+    crate::host::owned::validate_pairing_registry(&seed, &registry)?;
+    let previous_registry = snapshot_registry(home)?;
     let new_stores = derived_ids(&registry);
-    place_seed(home, &seed, place)?;
-    crate::host::owned::install_pairing_registry(home, &seed, registry)?;
     crate::pairing_stores::record(home, &new_stores)?;
     let device = crate::device_identity::replace_with_fresh(home)?;
+    crate::host::owned::install_pairing_registry(home, &seed, registry)?;
+    if let Err(error) = place_seed(home, &seed, place) {
+        let seed_replaced = crate::offline_home::read_home_identity_seed(home)
+            .ok()
+            .flatten()
+            .is_some_and(|on_disk| on_disk.as_slice() == seed.as_slice());
+        if !seed_replaced {
+            restore_registry(home, previous_registry.as_deref());
+        }
+        return Err(error);
+    }
     Ok(Installed {
         report: CommitReport {
             name: shown.name,
@@ -238,15 +264,35 @@ fn install(home: &Path, bundle: Bundle, place: SeedPlace) -> Result<Installed, S
     })
 }
 
+fn snapshot_registry(home: &Path) -> Result<Option<Vec<u8>>, String> {
+    let path = home
+        .join(disk_format::layout::DATABASES_DIR)
+        .join(disk_format::layout::REGISTRY_FILE);
+    match std::fs::read(&path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("cannot read databases/registry.json: {error}")),
+    }
+}
+
+fn restore_registry(home: &Path, previous: Option<&[u8]>) {
+    let path = home
+        .join(disk_format::layout::DATABASES_DIR)
+        .join(disk_format::layout::REGISTRY_FILE);
+    match previous {
+        Some(bytes) => {
+            let _ = crate::profile::private_fs::write_private(&path, bytes);
+        }
+        None => {
+            let _ = crate::profile::private_fs::remove_private(&path);
+        }
+    }
+}
+
 fn place_seed(home: &Path, seed: &[u8; 32], place: SeedPlace) -> Result<(), String> {
     match place {
         SeedPlace::File => write_seed(home, seed),
-        SeedPlace::Host => match crate::offline_home::read_home_identity_seed(home)? {
-            Some(_) => {
-                Err("the host stores the pairing seed; this home already has identity.key".into())
-            }
-            None => Ok(()),
-        },
+        SeedPlace::Host => Ok(()),
     }
 }
 

@@ -194,6 +194,7 @@ POST /v1/x/app_bind
 - Requires the `app_bind` extension on the calling app's grant (otherwise `403 permission_denied`).
 - `database` is optional; omit it for an unbound socket using the target app's default data directory.
 - `launcher_dir` is optional; when set it must name an existing private directory owned by the calling user under `/tmp`.
+- The optional `X-LastDB-Consumer-Pid` header records the consumer process ID for bound-socket liveness tracking so the daemon can clean up the socket after that process exits.
 
 ### changes
 

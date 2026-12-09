@@ -49,7 +49,7 @@ def check_socket_path_limit(home):
             raise RuntimeError(
                 f"node home {home} exceeds the {MAX_SOCKET_PATH_LEN}-byte Unix sockaddr_un sun_path limit: "
                 f"{tmp_path} is {path_bytes} bytes ({sock_path} is {sock_bytes} bytes + 4-byte '.tmp' sibling). "
-                f"Use a shorter session directory, XDG_STATE_HOME, or TMPDIR (home <= {max_dir} bytes)."
+                f"Use a shorter session directory or XDG_STATE_HOME (home <= {max_dir} bytes)."
             )
 
 

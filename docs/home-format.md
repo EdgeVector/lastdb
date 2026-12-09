@@ -84,7 +84,9 @@ or automatic redemption. People owns invitation state in its app data directory.
 ```text
 <home>/
   identity.key               the node seed, 32 bytes. It stays on the device except through
-                             the core pairing export, sealed to a one-time key.
+                             the core pairing export, sealed to a one-time key. Embedded hosts
+                             (`open_with_seed` / `commit_for_host`) keep the seed in host storage
+                             without writing `identity.key` (refusing mismatches if present).
   cloud-credentials.json     the saved relay connection (LastDB Cloud)
   developer-api-key          optional mode-0600 saved LastDB Cloud developer API key (`lastdb cloud developer-key create --save`; not in a snapshot)
   origin-app.json            optional write-once mode-0600 Origin App attribution record (`app_id`, `recorded_at`), written on the first top-level publicly listed third-party registry app install (`lastdb setup --app` or `lastdb app install`) and read by `lastdb cloud payment checkout`; local-only (not in a snapshot; after restore, LastDB Cloud's server-side Origin lock remains authoritative once a subscription is paid)
@@ -209,8 +211,11 @@ The seed in `identity.key` leaves the device only through `lastdb pair export`
 list, and the received read keys from this registry into one mailbox object
 for the new device's one-time X25519 key. The object lives in the core mailbox
 namespace `lastdb:core:pairing`, which is not an app id, and the app API
-refuses to open it. Import writes the seed and the registry, then a fresh
-stream device id, and deletes the one-time key and the mailbox object. The new
+refuses to open it. Import records derived non-default databases in
+`log-sync/pairing-new-stores`, writes a fresh stream device id, writes the
+registry, writes `identity.key` (or returns the seed without writing
+`identity.key` on embedded hosts via `commit_for_host`), and deletes the
+one-time key and the mailbox object. The new
 device is another writer of the same node key. It is not a grantee.
 
 A paired device holds the node seed, so it is the owner. There is no per-device
@@ -390,7 +395,9 @@ it again. The store of a database this node joins opens only once the node
 learned the birth of the database from the relay: until then the database
 waits, with no store folder contents, and `databases.waiting` names it with the
 cause. The start fails only when the home itself cannot be used: no identity
-key, no readable `databases/registry.json`, or another process that holds a
+key (or on an embedded host using `open_with_seed`, an existing `identity.key`
+whose seed does not match the host-supplied seed), no readable
+`databases/registry.json`, or another process that holds a
 store of this home. An
 entry of another device is compared with the stamp rows when it arrives, part
 by part: the fields, the file and the inline file each take the value of their

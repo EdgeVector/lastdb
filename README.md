@@ -95,6 +95,7 @@ See [`SECURITY.md`](SECURITY.md#telemetry-and-crash-reporting) for details.
 │   └── crates/{core,model,observability}
 ├── lastdb_app_client/          # blocking Rust app client (Unix-socket app API)
 ├── lastdb_app_sdk/             # TypeScript app SDK (Unix-socket app API)
+├── lastdb_ffi/                 # UniFFI embedded-node bindings for mobile hosts
 ├── lastdb_node/                # Mini product: lastdb + lastdbd (host, UDS, sync)
 ├── reference_relay/            # in-repo relay for the CI proofs
 ├── relay_probe/                # relay checks a real node cannot make (raw signed entries, no model)

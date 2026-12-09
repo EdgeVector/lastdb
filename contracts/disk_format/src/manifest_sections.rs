@@ -99,6 +99,8 @@ fn home_entries_section() -> Value {
         "log_sync_dir": layout::LOG_SYNC_DIR,
         "device_id_file": layout::DEVICE_ID_FILE,
         "log_sync_wake_file": layout::LOG_SYNC_WAKE_FILE,
+        "log_sync_pairing_session_file": layout::LOG_SYNC_PAIRING_SESSION_FILE,
+        "log_sync_pairing_new_stores_file": layout::LOG_SYNC_PAIRING_NEW_STORES_FILE,
         "ops_history_dir": layout::OPS_HISTORY_DIR,
         "ops_history_file_prefix": layout::OPS_HISTORY_FILE_PREFIX,
         "ops_history_file_suffix": layout::OPS_HISTORY_FILE_SUFFIX,

@@ -7,7 +7,7 @@ use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use x25519_dalek::{PublicKey, StaticSecret};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::{require_enabled, SESSION_FILE, TTL_MS, VERSION};
 
@@ -25,6 +25,12 @@ struct SessionFile {
     secret: String,
     address: String,
     exp_ms: u64,
+}
+
+impl Drop for SessionFile {
+    fn drop(&mut self) {
+        self.secret.zeroize();
+    }
 }
 
 pub(crate) struct Session {

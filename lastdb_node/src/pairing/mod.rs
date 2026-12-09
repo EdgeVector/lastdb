@@ -52,7 +52,7 @@ pub const SIZE_ERROR: &str = "pairing export exceeds the 64 KiB mailbox cap";
 
 pub(crate) const NOT_IN_MAILBOX: &str = "pairing object is not in the mailbox";
 
-const SESSION_FILE: &str = "pairing-session";
+const SESSION_FILE: &str = disk_format::layout::LOG_SYNC_PAIRING_SESSION_FILE;
 const TTL_MS: u64 = 10 * 60 * 1000;
 const VERSION: u32 = 1;
 

@@ -62,6 +62,10 @@ pub const LOG_SYNC_DIR: &str = "log-sync";
 pub const DEVICE_ID_FILE: &str = "device-id";
 /// Wake trigger file inside `log-sync/`.
 pub const LOG_SYNC_WAKE_FILE: &str = "wake";
+/// Pairing one-time session file inside `log-sync/`.
+pub const LOG_SYNC_PAIRING_SESSION_FILE: &str = "pairing-session";
+/// Pairing pending derived-database store list inside `log-sync/`.
+pub const LOG_SYNC_PAIRING_NEW_STORES_FILE: &str = "pairing-new-stores";
 /// Per-database birth proof file (`<home>/log-sync/<id>/birth.json`).
 pub const LOG_SYNC_BIRTH_FILE: &str = "birth.json";
 /// Per-database cached cloud usage file (`<home>/log-sync/<id>/cloud-usage.json`).

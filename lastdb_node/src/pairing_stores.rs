@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-const FILE: &str = "pairing-new-stores";
+const FILE: &str = disk_format::layout::LOG_SYNC_PAIRING_NEW_STORES_FILE;
 
 pub(crate) fn record(home: &Path, ids: &[String]) -> Result<(), String> {
     if ids.is_empty() {
