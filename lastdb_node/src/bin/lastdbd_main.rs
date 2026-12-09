@@ -202,42 +202,6 @@ fn boot(rt: &tokio::runtime::Runtime, home: &Path) -> Result<Arc<Host>, String> 
     Ok(host)
 }
 
-/// Serve the owner socket under its old name, `folddb.sock`, for the one release after the
-/// rename: an older `lastdb upgrade` probes the new daemon there, and older app builds that are
-/// not launched with `LASTDB_SOCKET_PATH` connect there. The same server and worker pool answer
-/// it. Only a daemon on the default socket path gets it. A bind or accept failure is logged
-/// and only ends the old name.
-fn serve_legacy_owner_socket(
-    default_sock: bool,
-    home: &Path,
-    server: &UdsServer,
-    stop: &Arc<AtomicBool>,
-) -> Result<Option<std::thread::JoinHandle<()>>, String> {
-    if !default_sock {
-        return Ok(None);
-    }
-    let path = home.join(lastdb_uds::LEGACY_OWNER_SOCKET_FILE_NAME);
-    let socket = match UdsSocket::bind_at(path.clone()) {
-        Ok(socket) => socket,
-        Err(error) => {
-            tracing::warn!(path = %path.display(), error = %error, "legacy owner socket not bound");
-            return Ok(None);
-        }
-    };
-    let server = server.clone();
-    let stop = Arc::clone(stop);
-    std::thread::Builder::new()
-        .name("lastdbd-legacy-owner-socket".into())
-        .spawn(move || {
-            if let Err(error) = server.serve(&socket, &stop) {
-                tracing::warn!(error = %error, "legacy owner socket accept loop failed");
-            }
-            drop(socket);
-        })
-        .map(Some)
-        .map_err(|e| format!("failed to start the legacy owner socket: {e}"))
-}
-
 fn combine_accept_errors(
     owner: Result<(), String>,
     app: std::thread::Result<Result<(), String>>,
@@ -330,7 +294,8 @@ fn serve_node(
             res
         })
         .map_err(|e| format!("failed to start the app socket: {e}"))?;
-    let legacy_thread = serve_legacy_owner_socket(default_sock, home, &server, &stop)?;
+    let legacy_thread =
+        lastdb_node::exec::serve_legacy_owner_socket(default_sock, home, &server, &stop)?;
     let owner_err = server.serve(&socket, &stop);
     stop.store(true, Ordering::Release);
     let _ = legacy_thread.map(std::thread::JoinHandle::join);
