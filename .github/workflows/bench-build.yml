@@ -178,19 +178,18 @@ jobs:
         run: |
           set -euo pipefail
           args=()
-          # On a cache miss for PRs, skip the baseline build to avoid the critical path delay.
-          # Candidate-limits jobs enforce absolute limits; relative comparison is advisory.
+          # On a cache miss for PRs only, skip the baseline build to avoid the critical path delay.
+          # Candidate-only limits enforce absolute limits; relative comparison is advisory.
+          # Other event types (push, workflow_dispatch, schedule, merge_group) always build baseline.
           if [ "$BASELINE_CACHE_HIT" = true ]; then
             args+=(--reuse)
-          elif [ "$EVENT_NAME" = push ] && [ "$REF" = refs/heads/main ]; then
-            # Main builds the baseline to populate the cache for future PRs
-            :
-          else
+          elif [ "$EVENT_NAME" = pull_request ] && [ "$BASELINE_CACHE_HIT" != true ]; then
             # PR with cache miss: skip baseline build, fall back to candidate-only limits
-            echo "Baseline not cached; skipping baseline build (advisory relative comparison unavailable)"
+            echo "Baseline not cached; skipping baseline build on PR (advisory relative comparison unavailable)"
             echo "compiled=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # All other events build baseline when not cached (main, workflow_dispatch, schedule, merge_group)
           python3 driver/scripts/benchmarks/build.py build "${args[@]}" \
             --source baseline --revision "$BASELINE_SHA" --label baseline \
             --context "$BENCH_OUTPUT/build-context.json" \
