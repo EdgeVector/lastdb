@@ -1,0 +1,151 @@
+//! Restore a fresh home from a recovery phrase, and read this home's device id.
+//!
+//! The phrase is parsed and then wiped. The destination receives `identity.key`
+//! and nothing else from the source: the restore mints its own device id and
+//! does not copy a stream.
+
+use std::path::{Path, PathBuf};
+
+use zeroize::Zeroize;
+
+use super::Node;
+
+/// Restore `database_ids` into a fresh `destination`, the way
+/// `lastdb backup restore --recovery-phrase-stdin --into <home> --database <id>`
+/// does. The default database is included. The phrase is not logged.
+///
+/// # Errors
+///
+/// The phrase is not a 32-byte BIP39 phrase, `destination` already exists, or
+/// the relay has nothing to restore. A failed attempt leaves `destination`
+/// untouched so the caller can retry it.
+pub fn restore_from_recovery_phrase(
+    mut phrase: String,
+    destination: &Path,
+    relay_url: &str,
+    database_ids: &[String],
+) -> Result<(), String> {
+    let seed = match crate::cloud::seed_from_phrase(&phrase) {
+        Ok(seed) => {
+            phrase.zeroize();
+            zeroize::Zeroizing::new(seed)
+        }
+        Err(error) => {
+            phrase.zeroize();
+            return Err(error);
+        }
+    };
+    let staged = Staged::create(destination)?;
+    let key = staged.path.join(crate::profile::IDENTITY_KEY_FILE);
+    crate::profile::private_fs::write_private(&key, seed.as_ref())
+        .map_err(|error| format!("the restored identity could not be written: {error}"))?;
+    let runtime = runtime()?;
+    runtime.block_on(crate::log_sync::restore_databases(
+        &staged.path,
+        &seed,
+        relay_url,
+        database_ids,
+    ))?;
+    // The stage started empty, so this id is new. A relay is not required:
+    // the file is written here when the restore did not already write one.
+    crate::device_identity::device_id(&staged.path)?;
+    staged.publish(destination)
+}
+
+/// A disposable home. Drop removes it unless `publish` already renamed it
+/// onto the destination.
+struct Staged {
+    path: PathBuf,
+    inode: crate::offline_home::DirInode,
+}
+
+impl Staged {
+    fn create(destination: &Path) -> Result<Self, String> {
+        if destination.exists() {
+            return Err("a restore needs a fresh home".into());
+        }
+        let parent = destination
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let path = parent.join(format!(".lastdb-restore-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&path)
+            .map_err(|error| format!("the staged home could not be created: {error}"))?;
+        let inode =
+            crate::offline_home::DirInode::of_dir(&path).map_err(|error| error.to_string())?;
+        Ok(Self { path, inode })
+    }
+
+    fn publish(self, destination: &Path) -> Result<(), String> {
+        if !self.inode.matches_dir(&self.path) {
+            return Err("the staged recovery home changed".into());
+        }
+        std::fs::File::open(&self.path)
+            .and_then(|file| file.sync_all())
+            .map_err(|error| format!("cannot sync the staged recovery home: {error}"))?;
+        rustix::fs::renameat_with(
+            rustix::fs::CWD,
+            &self.path,
+            rustix::fs::CWD,
+            destination,
+            rustix::fs::RenameFlags::NOREPLACE,
+        )
+        .map_err(|error| format!("cannot publish the recovered home: {error}"))?;
+        if let Some(parent) = destination
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::File::open(parent)
+                .and_then(|file| file.sync_all())
+                .map_err(|error| format!("cannot sync the recovered home parent: {error}"))?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        self.inode.remove_dir_if_owned(&self.path);
+    }
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime, String> {
+    let stack = fold_db::env_flag::var_or("RUST_MIN_STACK", 0usize).max(64 * 1024 * 1024);
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(stack)
+        .build()
+        .map_err(|error| format!("tokio runtime construction failed: {error}"))
+}
+
+impl Node {
+    /// The device id of this home, as 64 lowercase hex characters.
+    ///
+    /// A home that does not have one yet gets a new random id, written to
+    /// `log-sync/device-id`. That write does not need a relay. A phrase
+    /// restore does not copy this id.
+    ///
+    /// # Errors
+    ///
+    /// The id could not be read or written.
+    pub fn device_id(&self) -> Result<String, String> {
+        Ok(crate::device_identity::device_id(self.home())?.to_string())
+    }
+
+    /// True when an open database still has spool entries the relay has not
+    /// acked. The proof uses this. It is not part of the phone API.
+    ///
+    /// # Errors
+    ///
+    /// The node is closed.
+    pub fn spool_pending(&self) -> Result<bool, String> {
+        let host = self.current()?;
+        for database in host.databases.all() {
+            let status = database.store.db_ops().native_runtime().accepted_status();
+            if status.head != status.acked {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}

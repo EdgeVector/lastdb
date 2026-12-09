@@ -12,8 +12,15 @@ use std::sync::Arc;
 #[cfg(feature = "embedded")]
 mod pairing;
 #[cfg(feature = "embedded")]
+mod social;
+#[cfg(feature = "embedded")]
 pub use pairing::{
     pairing_cancel, pairing_commit, pairing_poll, pairing_start, PairingImported, PairingPreview,
+};
+#[cfg(feature = "embedded")]
+pub use social::{
+    restore_from_recovery_phrase, AttachedBytes, DatabaseInfo, RecordAddress, RecordWrite,
+    StoredRecord,
 };
 
 uniffi::setup_scaffolding!();

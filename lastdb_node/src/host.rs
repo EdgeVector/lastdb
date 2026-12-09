@@ -126,7 +126,13 @@ impl Host {
         let (seed, fresh) = identity_file::load(home, provided)?;
         if fresh {
             match bip39::Mnemonic::from_entropy(seed.as_ref()) {
-                Ok(m) => recovery::emit_fresh_recovery_phrase(&m.to_string()),
+                Ok(m) => {
+                    // The words stay in the core. An embedded host can read them
+                    // until the person confirms, and this line still does not log them.
+                    #[cfg(feature = "embedded")]
+                    recovery::note_unconfirmed(home);
+                    recovery::emit_fresh_recovery_phrase(&m.to_string());
+                }
                 Err(e) => tracing::warn!(error = %e, "BIP39 phrase could not be encoded"),
             }
         }

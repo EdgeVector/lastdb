@@ -178,15 +178,14 @@ async fn restore_one(
         adopt(&ctx, base, None).await?;
     }
     cited::keep_birth(&database.store, &birth).await?;
-    let (_, applied) = incoming::receive(&ctx, &client, false)
-        .await
-        .map_err(|error| {
-            if is_unborn_403(&error) {
-                none_held(&database.id)
-            } else {
-                error
-            }
-        })?;
+    let (_, applied) = match incoming::receive(&ctx, &client, false).await {
+        Ok(received) => received,
+        Err(error) if unpublished_default(host, database, base.is_none(), &error) => {
+            return Ok(empty_report(&database.id));
+        }
+        Err(error) if is_unborn_403(&error) => return Err(none_held(&database.id)),
+        Err(error) => return Err(error),
+    };
     let applied = applied?;
     Ok(RestoreReport {
         database_id: database.id.clone(),
@@ -195,4 +194,34 @@ async fn restore_one(
         devices: applied.streams,
         snapshot: base,
     })
+}
+
+/// The default database was never published. An embedded restore still opens
+/// the empty one the phrase names. The shipping daemon keeps the refusal.
+fn unpublished_default(host: &Host, database: &Database, no_snapshot: bool, error: &str) -> bool {
+    no_snapshot && is_unborn_403(error) && fresh_default(host, database)
+}
+
+#[cfg(feature = "embedded")]
+fn fresh_default(host: &Host, database: &Database) -> bool {
+    if !matches!(database.keys, databases::KeySource::SeedAndId) {
+        return false;
+    }
+    let seed = zeroize::Zeroizing::new(host.keypair.secret_key_bytes());
+    crate::personal_identity::database_id(&seed) == database.id
+}
+
+#[cfg(not(feature = "embedded"))]
+fn fresh_default(_host: &Host, _database: &Database) -> bool {
+    false
+}
+
+fn empty_report(database_id: &str) -> RestoreReport {
+    RestoreReport {
+        database_id: database_id.to_owned(),
+        replayed: 0,
+        through: 0,
+        devices: 0,
+        snapshot: None,
+    }
 }

@@ -36,6 +36,12 @@ Default features stay `sentry-telemetry`.
 | `pairing_commit` | Confirm the fingerprint, install the registry and a fresh device id, and return the 32-byte seed. Does not write `identity.key`. A cleanup failure is `mailbox_cleanup`; the seed is still returned. |
 | `pairing_cancel` | Delete the one-time key and the mailbox object. The payload cannot be imported after this. |
 | `open_with_seed` | Open the home with the seed the host stored. Does not read or write `identity.key`. |
+| `recovery_phrase` / `confirm_recovery_phrase` | Words for a node this process just created, until the person confirms. Derived from the in-memory seed. Not logged, and not read from `identity.key`. |
+| `create_database` / `list_databases` | Create a database from a setup document the caller passes (JSON bytes) and list the registry. LastDB does not vendor that document. |
+| `put_record` / `get_record` / `list_records` / `read_original` | Keyed records in the schemas that setup declared. Each call refuses `lastdb:core:pairing`, any other `lastdb:core:` namespace, and a schema the setup did not declare. The grant is those names, never `"*"`. A file-backed record is keyed by the content hash of its original, and those bytes are sealed into the store before the call returns. |
+| `read_inline` | A thumbnail of at most 64 KiB. The same consent check as `read_original`. |
+| `restore_from_recovery_phrase` | Restore into a staged home and publish it only after success. A failure leaves the destination untouched. The published home mints a new device id. The default database, when the relay has never seen it, is opened empty so the databases that were published still restore. |
+| `device_id` | This home's device id, 64 lowercase hex characters. The first call mints one and writes `log-sync/device-id`, including when the node has not contacted a relay. A phrase restore mints its own id and does not copy the source home's file. |
 
 The crate builds a `staticlib` for an app to link. The Linux proof binary
 `embedded_proof` is not part of the UniFFI surface.
@@ -56,12 +62,18 @@ does not re-exec.
 
 `.github/workflows/ci-required.yml` job `embedded_node` builds
 `lastdb_ffi` with `--features embedded` on the existing Linux runner and runs
-`embedded_proof`. One device writes a record and syncs it. A second device is
-restored from the same identity and does not see that record. The writer
-publishes a snapshot and sweeps, so the relay drops the log the second device
-has not read. In-process catch-up installs the snapshot, and the writer's
-record is readable. The process is not replaced. The relay sends its bound
-address on a channel. The proof does not sleep.
+`embedded_proof` and `social_proof`. `embedded_proof`: one device writes a
+record and syncs it. A second device is restored from the same identity and
+does not see that record. The writer publishes a snapshot and sweeps, so the
+relay drops the log the second device has not read. In-process catch-up
+installs the snapshot, and the writer's record is readable. The process is
+not replaced. `social_proof` goes through the same FFI: a new node returns
+its recovery phrase (checked, never printed), creates Family and Friends from
+the caller's setup fixture, writes a photo with an original and a thumbnail
+and a post, and restores a second home from the phrase. The
+databases and records come back, the original bytes match, and the second
+home's device id is new. The relay sends its bound address on a channel.
+Neither proof sleeps.
 
 ## iOS simulator
 
@@ -82,8 +94,10 @@ That produces `target/aarch64-apple-ios-sim/debug/liblastdb_ffi.a`. The job
 then writes Swift bindings from that static library with the host
 `uniffi-bindgen` binary (`lastdb_ffi` feature `bindgen`, UniFFI 0.33 library
 mode) and checks that `lastdb_ffi.swift` contains `catchUpInProcess`,
-`pairingStart`, `pairingCommit`, and `openWithSeed`. The generated files
-stay in the runner's temporary directory.
+`pairingStart`, `pairingCommit`, `openWithSeed`, and the last-social calls
+(`recoveryPhrase`, `createDatabase`, `putRecord`, `readOriginal`,
+`restoreFromRecoveryPhrase`, `deviceId`). The generated files stay in the
+runner's temporary directory.
 
 A Linux host cannot run this build. `sha2-asm`'s build script looks up the
 iphonesimulator SDK with `xcrun`, and `ring` and `aws-lc-sys` need that SDK
