@@ -78,7 +78,10 @@ async fn post_tarball(
     Ok(())
 }
 
-fn create_source_tarball(manifest: &Path, sha: &str) -> Result<(Vec<u8>, String), String> {
+pub(super) fn create_source_tarball(
+    manifest: &Path,
+    sha: &str,
+) -> Result<(Vec<u8>, String), String> {
     let canonical = manifest.canonicalize().map_err(|e| e.to_string())?;
     let root = PathBuf::from(git(
         canonical.parent().ok_or("manifest parent is missing")?,

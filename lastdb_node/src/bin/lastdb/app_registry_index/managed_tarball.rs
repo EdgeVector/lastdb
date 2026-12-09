@@ -213,6 +213,38 @@ fn download_tarball(
     fs::read(&archive_path).map_err(str_err)
 }
 
+struct TempPreflightDir(PathBuf);
+
+impl Drop for TempPreflightDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+pub(crate) fn preflight_tarball(
+    gz_bytes: &[u8],
+    expected_app_id: &str,
+    expected_version: &str,
+) -> Result<(), String> {
+    let stage_root = TempPreflightDir(
+        std::env::temp_dir().join(format!("lastdb-tarball-preflight-{}", uuid::Uuid::new_v4())),
+    );
+    let checkout = stage_root.0.join("checkout");
+    fs::create_dir_all(&checkout).map_err(str_err)?;
+    let tar_bytes = gunzip_bounded(&checkout, gz_bytes)?;
+    unpack_tar_stream(&checkout, &tar_bytes)?;
+    let raw = super::managed_manifest::read_manifest(&checkout)?;
+    let manifest: serde_json::Value = serde_json::from_slice(&raw)
+        .map_err(|e| format!("tarball lastdb-app.json is not valid JSON: {e}"))?;
+    if manifest["app_id"].as_str() != Some(expected_app_id) {
+        return Err("tarball lastdb-app.json app_id differs from listing".into());
+    }
+    if manifest["version"].as_str() != Some(expected_version) {
+        return Err("tarball lastdb-app.json version differs from listing".into());
+    }
+    Ok(())
+}
+
 fn gunzip_bounded(checkout: &Path, gz_bytes: &[u8]) -> Result<Vec<u8>, String> {
     let parent = checkout
         .parent()
