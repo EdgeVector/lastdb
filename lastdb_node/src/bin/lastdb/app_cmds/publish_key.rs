@@ -17,7 +17,7 @@ use rand::rngs::OsRng;
 use rand::RngCore as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::io::{self, Read};
+use std::io::{self, IsTerminal as _, Read};
 use std::path::Path;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
@@ -303,20 +303,32 @@ fn create_key(home: &Path, app: Option<&str>, json: bool) -> Result<(), String> 
             "publish_key": token.as_str(),
         }));
     } else {
-        println!("Publish key:   {}", token.as_str());
-        println!("Prefix:        {}", issued.prefix);
-        println!("Environment:   {}", issued.env.as_str());
-        println!("Publisher key: {publisher_key}");
-        println!("Delegate key:  {}", delegation.delegate_key);
+        let piped = !io::stdout().is_terminal();
         println!(
-            "App scope:     {}",
-            app.unwrap_or("* (all apps on account)")
+            "{}{}",
+            if piped { "" } else { "Publish key:   " },
+            token.as_str()
         );
-        println!("Created at:    {}", issued.created_at);
-        println!(
-            "Store Publish key in CI as {PUBLISH_KEY_ENV}; revoke anytime with: lastdb app publish-key revoke {}",
-            issued.prefix
-        );
+        let scope = app.unwrap_or("* (all apps on account)");
+        let lines = [
+            format!("Prefix:        {}", issued.prefix),
+            format!("Environment:   {}", issued.env.as_str()),
+            format!("Publisher key: {publisher_key}"),
+            format!("Delegate key:  {}", delegation.delegate_key),
+            format!("App scope:     {scope}"),
+            format!("Created at:    {}", issued.created_at),
+            format!(
+                "Store Publish key in CI as {PUBLISH_KEY_ENV}; revoke anytime with: lastdb app publish-key revoke {}",
+                issued.prefix
+            ),
+        ];
+        for line in lines {
+            if piped {
+                eprintln!("{line}");
+            } else {
+                println!("{line}");
+            }
+        }
     }
     Ok(())
 }

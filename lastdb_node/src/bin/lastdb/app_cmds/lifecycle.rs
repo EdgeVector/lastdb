@@ -61,18 +61,25 @@ fn prepare_target(
     }
     let env_override = parse_catalog_env(src.env.as_deref())?;
     let target_env = env_override.unwrap_or_else(Environment::from_env_or_prod);
-    let migrated = if src.index.is_none() && cur.index.trim().starts_with("lastsecrets://") {
-        Some(
-            registry::private_lists::saved_locator_for_account(
-                target_env,
-                &cur.listing.publisher_account,
-            )?
-            .ok_or_else(|| {
+    let cur_trimmed = cur.index.trim();
+    let migrated = if src.index.is_none()
+        && (cur_trimmed.starts_with("lastsecrets://")
+            || registry::private_lists::is_account_only_locator(cur_trimmed))
+    {
+        let saved = registry::private_lists::saved_locator_for_app(
+            target_env,
+            &cur.listing.publisher_account,
+            Some(app),
+        )?;
+        if cur_trimmed.starts_with("lastsecrets://") {
+            Some(saved.ok_or_else(|| {
                 format!(
                     "saved private registry index is no longer supported; run 'lastdb app show {app} --save'"
                 )
-            })?,
-        )
+            })?)
+        } else {
+            saved.filter(|loc| loc != cur_trimmed)
+        }
     } else {
         None
     };

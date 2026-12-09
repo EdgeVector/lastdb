@@ -84,7 +84,12 @@ def people_source(directory, explicit):
 
 
 def sessions_root():
-    return Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local/state")).resolve() / "lastdb/sessions"
+    candidate = Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local/state")).resolve() / "lastdb/sessions"
+    worst_case = candidate / ("0" * 16) / "contributor" / "folddb.sock.tmp"
+    if len(os.fsencode(os.fspath(worst_case))) > MAX_SOCKET_PATH_LEN:
+        fallback_base = private_dir(Path("/tmp").resolve() / f"ldb-dev-{os.getuid()}")
+        return private_dir(fallback_base / "sessions")
+    return candidate
 
 
 class Session:
