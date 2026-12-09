@@ -202,18 +202,35 @@ fn boot(rt: &tokio::runtime::Runtime, home: &Path) -> Result<Arc<Host>, String> 
     Ok(host)
 }
 
-/// The owner socket under its old name, `folddb.sock`, for the one release after the rename.
-/// An older `lastdb upgrade` probes the new daemon there, and older app builds that are not
-/// launched with `LASTDB_SOCKET_PATH` connect there. A bind failure is logged and skipped.
-fn bind_legacy_owner_socket(home: &Path) -> Option<UdsSocket> {
+/// Serve the owner socket under its old name, `folddb.sock`, for the one release after the
+/// rename: an older `lastdb upgrade` probes the new daemon there, and older app builds that are
+/// not launched with `LASTDB_SOCKET_PATH` connect there. The same server and worker pool answer
+/// it. A bind or accept failure is logged and only ends the old name.
+fn serve_legacy_owner_socket(
+    home: &Path,
+    server: &UdsServer,
+    stop: &Arc<AtomicBool>,
+) -> Result<Option<std::thread::JoinHandle<()>>, String> {
     let path = home.join(lastdb_uds::LEGACY_OWNER_SOCKET_FILE_NAME);
-    match UdsSocket::bind_at(path.clone()) {
-        Ok(socket) => Some(socket),
+    let socket = match UdsSocket::bind_at(path.clone()) {
+        Ok(socket) => socket,
         Err(error) => {
             tracing::warn!(path = %path.display(), error = %error, "legacy owner socket not bound");
-            None
+            return Ok(None);
         }
-    }
+    };
+    let server = server.clone();
+    let stop = Arc::clone(stop);
+    std::thread::Builder::new()
+        .name("lastdbd-legacy-owner-socket".into())
+        .spawn(move || {
+            if let Err(error) = server.serve(&socket, &stop) {
+                tracing::warn!(error = %error, "legacy owner socket accept loop failed");
+            }
+            drop(socket);
+        })
+        .map(Some)
+        .map_err(|e| format!("failed to start the legacy owner socket: {e}"))
 }
 
 fn combine_accept_errors(
@@ -274,11 +291,6 @@ fn serve_node(
         .map_err(|e| format!("failed to bind socket in {}: {e}", home.display()))?;
     let app_socket = UdsSocket::bind_at(app_sock)
         .map_err(|e| format!("failed to bind app socket in {}: {e}", home.display()))?;
-    let legacy_socket = if default_sock {
-        bind_legacy_owner_socket(home)
-    } else {
-        None
-    };
     let signal_task = spawn_stop_signals(&rt, &stop)?;
     println!("lastdbd serving the owner socket");
     let pool = UdsWorkerPool::from_env();
@@ -313,24 +325,10 @@ fn serve_node(
             res
         })
         .map_err(|e| format!("failed to start the app socket: {e}"))?;
-    let legacy_thread = match legacy_socket {
-        Some(legacy_socket) => {
-            let legacy_server = server.clone();
-            let legacy_stop = Arc::clone(&stop);
-            Some(
-                std::thread::Builder::new()
-                    .name("lastdbd-legacy-owner-socket".into())
-                    .spawn(move || {
-                        // A failure here only ends the old name; the owner socket keeps serving.
-                        if let Err(error) = legacy_server.serve(&legacy_socket, &legacy_stop) {
-                            tracing::warn!(error = %error, "legacy owner socket accept loop failed");
-                        }
-                        drop(legacy_socket);
-                    })
-                    .map_err(|e| format!("failed to start the legacy owner socket: {e}"))?,
-            )
-        }
-        None => None,
+    let legacy_thread = if default_sock {
+        serve_legacy_owner_socket(home, &server, &stop)?
+    } else {
+        None
     };
     let owner_err = server.serve(&socket, &stop);
     stop.store(true, Ordering::Release);
