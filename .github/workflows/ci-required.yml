@@ -386,7 +386,7 @@ jobs:
   pairing_proof:
     name: Device pairing proof
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       CARGO_BUILD_JOBS: "2"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -404,12 +404,23 @@ jobs:
         run: |
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
           cargo build --locked -p reference_relay --bin reference_relay
+          mkdir -p "$RUNNER_TEMP/pairing-bins"
+          cp target/debug/lastdbd target/debug/lastdb target/debug/reference_relay "$RUNNER_TEMP/pairing-bins/"
       - name: Pair two fresh homes through a loopback mailbox
         run: |
           python3 scripts/operations/pairing_proof.py \
-            --daemon target/debug/lastdbd \
-            --cli target/debug/lastdb \
-            --relay target/debug/reference_relay \
+            --daemon "$RUNNER_TEMP/pairing-bins/lastdbd" \
+            --cli "$RUNNER_TEMP/pairing-bins/lastdb" \
+            --relay "$RUNNER_TEMP/pairing-bins/reference_relay" \
+            --revision "$GITHUB_SHA"
+      - name: Pair an embedded node through the FFI
+        run: |
+          cargo build -p lastdb_ffi --features embedded --locked --bin pairing_ffi_proof
+          python3 scripts/operations/pairing_ffi_proof.py \
+            --daemon "$RUNNER_TEMP/pairing-bins/lastdbd" \
+            --cli "$RUNNER_TEMP/pairing-bins/lastdb" \
+            --relay "$RUNNER_TEMP/pairing-bins/reference_relay" \
+            --ffi target/debug/pairing_ffi_proof \
             --revision "$GITHUB_SHA"
 
   embedded_node:

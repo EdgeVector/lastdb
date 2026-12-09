@@ -46,6 +46,13 @@ test = false
 required-features = ["embedded"]
 
 [[bin]]
+name = "pairing_ffi_proof"
+path = "src/bin/pairing_ffi_proof.rs"
+bench = false
+test = false
+required-features = ["embedded"]
+
+[[bin]]
 name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 bench = false

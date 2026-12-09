@@ -31,7 +31,11 @@ Default features stay `sentry-telemetry`.
 | `sync_tick()` | One sync turn, no pause. An embedded build that fell behind catches up before this returns. |
 | `put` / `get` / `list` | Records in the app namespace schema `{namespace}/Item` (hash key, `body` string). `list` is that schema's primary keys, capped at 4096. |
 | `catch_up_in_process()` | Close the store, open it again, replay from the relay. Does not re-exec. |
-| `pairing_start` / `pairing_poll` / `pairing_commit` / `pairing_cancel` / `open_with_seed` | Phone pairing. Still requires `LASTDB_PAIRING=1`. The seed is returned to the host; this path does not write `identity.key`. |
+| `pairing_start` | QR payload for this home: one-time public key, mailbox address, 10-minute expiry. Requires `LASTDB_PAIRING=1`. |
+| `pairing_poll` | Fetch the sealed object. Returns the node fingerprint and database names, or nothing when the Mac has not exported. Does not commit. |
+| `pairing_commit` | Confirm the fingerprint, install the registry and a fresh device id, and return the 32-byte seed. Does not write `identity.key`. A cleanup failure is `mailbox_cleanup`; the seed is still returned. |
+| `pairing_cancel` | Delete the one-time key and the mailbox object. The payload cannot be imported after this. |
+| `open_with_seed` | Open the home with the seed the host stored. Does not read or write `identity.key`. |
 | `recovery_phrase` / `confirm_recovery_phrase` | Words for a node this process just created, until the person confirms. Derived from the in-memory seed. Not logged, and not read from `identity.key`. |
 | `create_database` / `list_databases` | Create a database from the `last-social-v1` setup and list the registry. |
 | `put_record` / `get_record` / `list_records` | Keyed records in the setup's schemas. A file-backed record is keyed by the content hash of its original. |
@@ -89,10 +93,11 @@ cargo build -p lastdb_ffi --features embedded --locked --target aarch64-apple-io
 That produces `target/aarch64-apple-ios-sim/debug/liblastdb_ffi.a`. The job
 then writes Swift bindings from that static library with the host
 `uniffi-bindgen` binary (`lastdb_ffi` feature `bindgen`, UniFFI 0.33 library
-mode) and checks that `lastdb_ffi.swift` contains `catchUpInProcess` and the
-last-social calls (`recoveryPhrase`, `createDatabase`, `putRecord`,
-`readOriginal`, `restoreFromRecoveryPhrase`, `deviceId`). The generated
-files stay in the runner's temporary directory.
+mode) and checks that `lastdb_ffi.swift` contains `catchUpInProcess`,
+`pairingStart`, `pairingCommit`, `openWithSeed`, and the last-social calls
+(`recoveryPhrase`, `createDatabase`, `putRecord`, `readOriginal`,
+`restoreFromRecoveryPhrase`, `deviceId`). The generated files stay in the
+runner's temporary directory.
 
 A Linux host cannot run this build. `sha2-asm`'s build script looks up the
 iphonesimulator SDK with `xcrun`, and `ring` and `aws-lc-sys` need that SDK
@@ -101,3 +106,19 @@ too. `xcrun` ships with Xcode, which the macOS runner has.
 `.cargo/config.toml` sets the same ARMv8 AES cfgs on
 `aarch64-apple-ios` and `aarch64-apple-ios-sim` as on the other Apple ARM
 targets, so the simulator build uses the hardware cipher.
+
+## Pairing
+
+The phone calls `lastdb_node::pairing`. It does not implement the seal.
+`pairing_commit` returns the node seed to the host and does not write
+`identity.key`. If deleting the mailbox object fails after that, the seed is
+still returned and `mailbox_cleanup` names the failure. The iOS app stores
+those bytes in the Keychain as ThisDeviceOnly and passes them to
+`open_with_seed` on the next launch.
+The CLI `lastdb pair import --commit` still writes the file. The shipping
+daemon does not call this path, and pairing stays off unless
+`LASTDB_PAIRING=1`.
+
+The Linux proof is a second step of the `pairing_proof` job. A daemon
+exports. `pairing_ffi_proof` imports only through `lastdb_ffi`. It does
+not sleep.

@@ -69,6 +69,10 @@ pub(crate) fn load_session(home: &Path) -> Result<Session, String> {
     read_session(home)?.ok_or_else(|| "pairing code is not valid".to_string())
 }
 
+pub(crate) fn current(home: &Path) -> Result<Option<Session>, String> {
+    read_session(home)
+}
+
 pub(crate) fn delete_session(home: &Path) -> Result<(), String> {
     crate::profile::private_fs::remove_private(&session_path(home))
         .map_err(|error| format!("cannot delete the pairing session: {error}"))

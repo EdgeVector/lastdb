@@ -69,6 +69,10 @@ jobs:
           test -s "$out/lastdb_ffi.swift"
           for symbol in \
             catchUpInProcess \
+            pairingStart \
+            pairingCommit \
+            mailboxCleanup \
+            openWithSeed \
             recoveryPhrase \
             confirmRecoveryPhrase \
             createDatabase \

@@ -15,7 +15,7 @@ pub(super) fn boot_host(rt: &tokio::runtime::Runtime, home: &Path) -> Result<Arc
     let host = rt.block_on(async { Host::boot(home).await.map(Arc::new) })?;
     #[cfg(feature = "embedded")]
     {
-        replay(rt, home, host)
+        replay(rt, home, host, None)
     }
     #[cfg(not(feature = "embedded"))]
     rt.block_on(async {
@@ -24,15 +24,28 @@ pub(super) fn boot_host(rt: &tokio::runtime::Runtime, home: &Path) -> Result<Arc
     })
 }
 
+/// Boot with the host's seed, then the same startup catch-up as [`boot_host`].
+#[cfg(feature = "embedded")]
+pub(super) fn boot_host_with_seed(
+    rt: &tokio::runtime::Runtime,
+    home: &Path,
+    seed: &zeroize::Zeroizing<[u8; 32]>,
+) -> Result<Arc<Host>, String> {
+    let host =
+        rt.block_on(async { Host::boot_with_seed(home, seed.clone()).await.map(Arc::new) })?;
+    replay(rt, home, host, Some(seed))
+}
+
 /// Close the open store, open it again, and replay from the relay. A snapshot
 /// installed beside a store is moved in by the next open. A store that is
 /// still held is an error: this process does not re-exec.
 #[cfg(feature = "embedded")]
 pub(super) fn run(node: &super::Node) -> Result<(), String> {
     let home = node.home().to_path_buf();
+    let seed = node.external_seed();
     let host = node.take_host()?;
-    let host = reopen(node.runtime(), &home, host)?;
-    let host = replay(node.runtime(), &home, host)?;
+    let host = reopen(node.runtime(), &home, host, seed.as_ref())?;
+    let host = replay(node.runtime(), &home, host, seed.as_ref())?;
     node.install_host(host);
     clear();
     Ok(())
@@ -41,14 +54,19 @@ pub(super) fn run(node: &super::Node) -> Result<(), String> {
 /// The startup catch-up, then the close-and-open the daemon does before it
 /// serves, for each snapshot that is waiting to move in.
 #[cfg(feature = "embedded")]
-fn replay(rt: &tokio::runtime::Runtime, home: &Path, host: Arc<Host>) -> Result<Arc<Host>, String> {
+fn replay(
+    rt: &tokio::runtime::Runtime,
+    home: &Path,
+    host: Arc<Host>,
+    seed: Option<&zeroize::Zeroizing<[u8; 32]>>,
+) -> Result<Arc<Host>, String> {
     let host = rt.block_on(async {
         crate::log_sync::catch_up_at_start(&host).await;
         Ok::<_, String>(host)
     })?;
     let mut host = host;
     while crate::snapshot_move::take_waiting() {
-        host = reopen(rt, home, host)?;
+        host = reopen(rt, home, host, seed)?;
         host = rt.block_on(async {
             crate::log_sync::catch_up_at_start(&host).await;
             Ok::<_, String>(host)
@@ -58,7 +76,12 @@ fn replay(rt: &tokio::runtime::Runtime, home: &Path, host: Arc<Host>) -> Result<
 }
 
 #[cfg(feature = "embedded")]
-fn reopen(rt: &tokio::runtime::Runtime, home: &Path, host: Arc<Host>) -> Result<Arc<Host>, String> {
+fn reopen(
+    rt: &tokio::runtime::Runtime,
+    home: &Path,
+    host: Arc<Host>,
+    seed: Option<&zeroize::Zeroizing<[u8; 32]>>,
+) -> Result<Arc<Host>, String> {
     let folders = host.store_folders();
     // A snapshot upload keeps its own handle to this host. The daemon aborts
     // that lane when it stops. Drop it before the store closes, or the close
@@ -71,5 +94,10 @@ fn reopen(rt: &tokio::runtime::Runtime, home: &Path, host: Arc<Host>) -> Result<
     if !crate::snapshot_move::released(&folders) {
         return Err("a closed store is still held; the embedded node does not re-exec".into());
     }
-    rt.block_on(async { Host::boot(home).await.map(Arc::new) })
+    rt.block_on(async {
+        match seed {
+            Some(seed) => Host::boot_with_seed(home, seed.clone()).await.map(Arc::new),
+            None => Host::boot(home).await.map(Arc::new),
+        }
+    })
 }

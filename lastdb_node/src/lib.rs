@@ -1,4 +1,13 @@
 //! Library surface of the minimal `lastdbd` daemon.
+//!
+//! An embedded or iOS build has no owner socket, so the socket's callers are
+//! compiled out and a large part of this crate has no caller. Those items stay
+//! for the daemon. This allow covers that configuration only.
+
+#![cfg_attr(
+    any(feature = "embedded", target_os = "ios"),
+    allow(dead_code, unused_imports)
+)]
 
 pub(crate) mod accepted_body;
 pub(crate) mod author_identity;

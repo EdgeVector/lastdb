@@ -132,7 +132,7 @@ async fn local_fetch(origin: &Url, address: &ObjectAddress) -> Result<Vec<u8>, S
         .await
         .map_err(|_| "pairing mailbox transport failed".to_string())?;
     if response.status().as_u16() == 404 {
-        return Err("pairing object is not in the mailbox".into());
+        return Err(super::NOT_IN_MAILBOX.into());
     }
     if response.status() != 200 {
         return Err(format!(
@@ -200,7 +200,7 @@ async fn cloud_fetch(home: &Path, address: &ObjectAddress) -> Result<Vec<u8>, St
     crate::mailbox::fetch_public(env, encrypted_mailbox::ObjectKind::Mailbox, address)
         .await
         .map_err(map_mailbox)?
-        .ok_or_else(|| "pairing object is not in the mailbox".to_string())
+        .ok_or_else(|| super::NOT_IN_MAILBOX.to_string())
 }
 
 async fn cloud_delete(home: &Path, address: &ObjectAddress) -> Result<(), String> {

@@ -60,7 +60,10 @@ def join_without_the_relay(pub, member, gate, wait):
         cause = waits(member, created, RELAY, wait)
     finally:
         gate.open = True
-    wait(f"{member.name} to open {created[:8]} once the relay is back", lambda: created not in waiting(member))
+    # The store leaves the waiting table while it is still held for the snapshot
+    # tail. A read in that window is refused. Wait until a request is accepted.
+    wait(f"{member.name} to open {created[:8]} once the relay is back",
+         lambda: created not in waiting(member) and table().read(member, created)[0] != 503)
     require(table().read(member, created)[0] != 503, f"{member.name} still refuses requests to {created[:8]}")
     require(restarts(member) == before and member.node.process.pid == pid,
             f"{member.name} restarted to join a database it accepted without its relay")

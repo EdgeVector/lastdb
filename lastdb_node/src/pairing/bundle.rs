@@ -53,6 +53,15 @@ impl Bundle {
         self.databases.databases.len()
     }
 
+    pub(crate) fn database_names(&self) -> Vec<String> {
+        self.databases
+            .databases
+            .iter()
+            .filter_map(|row| row.name.clone())
+            .filter(|name| !name.is_empty())
+            .collect()
+    }
+
     pub(crate) fn into_registry(self) -> DatabaseRegistryFile {
         self.databases.clone()
     }

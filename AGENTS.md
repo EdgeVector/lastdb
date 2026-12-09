@@ -292,7 +292,10 @@ This authorizes only:
 
 - `lastdb_ffi/src/bin/embedded_proof.rs`
 - `lastdb_ffi/src/bin/social_proof.rs`
+- `lastdb_ffi/src/bin/pairing_ffi_proof.rs`
+- `scripts/operations/pairing_ffi_proof.py`
 - the `embedded_node` job in `.github/workflows/ci-required.yml`
+- the embedded pairing leg of the `pairing_proof` job in `.github/workflows/ci-required.yml`
 - `.github/workflows/embedded-ios.yml`
 
 `embedded_node` builds `lastdb_ffi` with `--features embedded` on the existing
@@ -303,6 +306,11 @@ readable. `social_proof`: a new node returns its recovery phrase, creates
 Family and Friends from `last-social-v1`, writes a photo and a post, and
 restores a fresh home from the phrase. The phrase is never printed. Neither
 proof sleeps.
+
+`pairing_proof` also builds that FFI binary and runs `pairing_ffi_proof.py`.
+A daemon exports. The FFI process imports, reads the personal database, and
+cancels a second session. The seed stays in the FFI process. The proof does
+not sleep.
 
 `embedded-ios.yml` runs on pull requests that touch `lastdb_ffi` or
 `lastdb_node` (and the workspace files those builds use), on main for those
