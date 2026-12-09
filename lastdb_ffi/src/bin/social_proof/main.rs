@@ -3,15 +3,18 @@
 //! `lastdb_ffi`. The phrase is checked and never printed. This program does
 //! not sleep.
 
+mod device;
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use device::{hex_id, offline_device, stored_device};
 use lastdb_ffi::{restore_from_recovery_phrase, AttachedBytes, Node, RecordWrite};
 
 const PHOTO_HASH: &str = "3b2f8b8022c71a82ee5a376fe6389489dfc35c669a5d6d1872ae05d0447dab14";
 const POST_KEY: &str = "post-1";
 const TURNS: u32 = 40;
-const SETUP: &[u8] = include_bytes!("../../fixtures/last-social-v1.json");
+const SETUP: &[u8] = include_bytes!("../../../fixtures/last-social-v1.json");
 const RESERVED_SETUP: &[u8] =
     br#"[{"app_id":"lastdb:core:pairing","schema":{"name":"lastdb:core:pairing/Item"}}]"#;
 
@@ -47,6 +50,7 @@ struct Homes {
 
 fn prove() -> Result<(), String> {
     let homes = prepare()?;
+    offline_device(&homes.root)?;
     let original = vec![0x11u8; 100];
     let thumbnail = vec![0xABu8; 32];
     let writer_home = homes.root.join("writer");
@@ -82,6 +86,7 @@ fn prove() -> Result<(), String> {
     let device_a = writer
         .device_id()
         .map_err(|error| safe(&error.to_string()))?;
+    stored_device(&writer_home, &device_a)?;
     let restored = homes.root.join("restored");
     let ids = [family.id.clone(), friends.id.clone()];
     restore_from_recovery_phrase(phrase, &restored.display().to_string(), &homes.relay, &ids)
@@ -96,6 +101,10 @@ fn prove() -> Result<(), String> {
         &original,
         &thumbnail,
     )?;
+    let restored_id = reader
+        .device_id()
+        .map_err(|error| safe(&error.to_string()))?;
+    stored_device(&restored, &restored_id)?;
     writer
         .confirm_recovery_phrase()
         .map_err(|error| safe(&error.to_string()))?;
@@ -322,13 +331,6 @@ fn check_restored(
         return Err("the photo key was not listed".into());
     }
     Ok(())
-}
-
-fn hex_id(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
 fn prepare() -> Result<Homes, String> {

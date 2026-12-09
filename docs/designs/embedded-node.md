@@ -41,7 +41,7 @@ Default features stay `sentry-telemetry`.
 | `put_record` / `get_record` / `list_records` / `read_original` | Keyed records in the schemas that setup declared. Each call refuses `lastdb:core:pairing`, any other `lastdb:core:` namespace, and a schema the setup did not declare. The grant is those names, never `"*"`. A file-backed record is keyed by the content hash of its original, and those bytes are sealed into the store before the call returns. |
 | `read_inline` | A thumbnail of at most 64 KiB. The same consent check as `read_original`. |
 | `restore_from_recovery_phrase` | Restore into a staged home and publish it only after success. A failure leaves the destination untouched. The published home mints a new device id. The default database, when the relay has never seen it, is opened empty so the databases that were published still restore. |
-| `device_id` | This home's device id, 64 lowercase hex characters. |
+| `device_id` | This home's device id, 64 lowercase hex characters. The first call mints one and writes `log-sync/device-id`, including when the node has not contacted a relay. A phrase restore mints its own id and does not copy the source home's file. |
 
 The crate builds a `staticlib` for an app to link. The Linux proof binary
 `embedded_proof` is not part of the UniFFI surface.

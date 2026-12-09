@@ -291,7 +291,7 @@ service.
 This authorizes only:
 
 - `lastdb_ffi/src/bin/embedded_proof.rs`
-- `lastdb_ffi/src/bin/social_proof.rs`
+- `lastdb_ffi/src/bin/social_proof/`
 - `lastdb_ffi/src/bin/pairing_ffi_proof.rs`
 - `scripts/operations/pairing_ffi_proof.py`
 - the `embedded_node` job in `.github/workflows/ci-required.yml`
@@ -304,8 +304,9 @@ record, and a second device of the same identity is behind the relay's trim.
 In-process catch-up installs the snapshot, and the other device's record is
 readable. `social_proof`: a new node returns its recovery phrase, creates
 Family and Friends from `last-social-v1`, writes a photo and a post, and
-restores a fresh home from the phrase. The phrase is never printed. Neither
-proof sleeps.
+restores a fresh home from the phrase. An open with no relay writes no
+device id until `deviceId`, which stores `log-sync/device-id`; the restored
+home stores a different id. The phrase is never printed. Neither proof sleeps.
 
 `pairing_proof` also builds that FFI binary and runs `pairing_ffi_proof.py`.
 A daemon exports. The FFI process imports, reads the personal database, and

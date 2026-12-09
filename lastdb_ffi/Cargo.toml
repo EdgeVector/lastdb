@@ -40,7 +40,7 @@ required-features = ["embedded"]
 
 [[bin]]
 name = "social_proof"
-path = "src/bin/social_proof.rs"
+path = "src/bin/social_proof/main.rs"
 bench = false
 test = false
 required-features = ["embedded"]

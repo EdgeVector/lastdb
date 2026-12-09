@@ -46,6 +46,9 @@ pub fn restore_from_recovery_phrase(
         relay_url,
         database_ids,
     ))?;
+    // The stage started empty, so this id is new. A relay is not required:
+    // the file is written here when the restore did not already write one.
+    crate::device_identity::device_id(&staged.path)?;
     staged.publish(destination)
 }
 
@@ -118,7 +121,8 @@ fn runtime() -> Result<tokio::runtime::Runtime, String> {
 impl Node {
     /// The device id of this home, as 64 lowercase hex characters.
     ///
-    /// A home that does not have one yet gets a new random id. A phrase
+    /// A home that does not have one yet gets a new random id, written to
+    /// `log-sync/device-id`. That write does not need a relay. A phrase
     /// restore does not copy this id.
     ///
     /// # Errors
