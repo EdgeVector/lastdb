@@ -46,6 +46,7 @@ mod database_routes;
 mod database_share;
 mod database_write_status;
 mod key_states;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod legacy_owner_socket;
 mod mutation;
 mod prepare_stop_routes;
@@ -58,6 +59,7 @@ mod wire;
 
 use reply::{content_free, error_response, json_ok, render, HostError};
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use legacy_owner_socket::serve_legacy_owner_socket;
 pub use schema_declare::normalize_app_manifest_schema;
 pub use uds_server::UdsServer;
