@@ -57,6 +57,8 @@ use fold_db::fold_db_core::FoldDB;
 use fold_db::schema::types::Schema;
 
 pub use crate::cloud::{explicit_relay_url, relay_base_url};
+#[cfg(feature = "embedded")]
+pub(crate) use personal::stop_snapshot_lane;
 pub(crate) use personal::{
     held, holds_birth, known_snapshot, last_reclaim, reclaim_status, request_reclaim,
     request_snapshot, snapshot_status, write_path, WritePath, SNAPSHOT_NOT_ADMITTED,
@@ -182,7 +184,14 @@ pub async fn catch_up_at_start(host: &Arc<crate::host::Host>) {
     let failures = personal::catch_up_at_start(host).await;
     personal::settle_replacing_at_start(host, &failures).await;
 }
-pub use spawn::spawn;
+pub use spawn::{spawn, sync_once};
+
+/// Ask the embedded catch-up to run for `database_id`. The shipping daemon
+/// does not call this: a device that fell behind re-execs instead.
+#[cfg(feature = "embedded")]
+pub(crate) fn note_database_behind(host: &crate::host::Host, database_id: &str) {
+    personal::note_behind(host, database_id);
+}
 pub(crate) use waiting::{open_waiting, Waited};
 pub use wake::request_wake;
 pub(crate) use wake::{wake_for_read, wake_loop, wake_retry_now};

@@ -42,5 +42,13 @@ RUST_MIN_STACK = "16777216"
 [target.aarch64-apple-darwin]
 rustflags = ["--cfg", "aes_armv8", "--cfg", "polyval_armv8"]
 
+# The embedded node on iPhone and the simulator. Same hardware AES cfgs as
+# the other 64-bit ARM targets. They do not change the macOS or Linux daemon.
+[target.aarch64-apple-ios]
+rustflags = ["--cfg", "aes_armv8", "--cfg", "polyval_armv8"]
+
+[target.aarch64-apple-ios-sim]
+rustflags = ["--cfg", "aes_armv8", "--cfg", "polyval_armv8"]
+
 [target.aarch64-unknown-linux-gnu]
 rustflags = ["--cfg", "aes_armv8", "--cfg", "polyval_armv8"]

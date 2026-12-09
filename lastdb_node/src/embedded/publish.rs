@@ -1,0 +1,68 @@
+//! Snapshot and sweep for the embedded proof, and a second device restored
+//! from this home's identity. Neither is part of the UniFFI surface.
+
+use std::path::Path;
+
+use crate::host::cloud_sync::{ReclaimStatus, SnapshotState};
+use crate::host::Host;
+
+const TURNS: u32 = 40;
+
+pub(super) fn restore_peer(
+    node: &super::Node,
+    destination: &Path,
+    relay_url: &str,
+) -> Result<(), String> {
+    let seed = crate::offline_home::read_home_identity_seed(node.home())?
+        .ok_or("the home has no identity key")?;
+    std::fs::create_dir_all(destination).map_err(|error| error.to_string())?;
+    let key = destination.join(crate::profile::IDENTITY_KEY_FILE);
+    crate::profile::private_fs::write_private(&key, seed.as_ref())
+        .map_err(|error| format!("the peer identity could not be written: {error}"))?;
+    node.runtime().block_on(crate::log_sync::restore_databases(
+        destination,
+        &seed,
+        relay_url,
+        &[],
+    ))?;
+    Ok(())
+}
+
+pub(super) fn publish_and_sweep(node: &super::Node) -> Result<(), String> {
+    let host = node.current()?;
+    crate::log_sync::request_snapshot(&host, None).map(|_| ())?;
+    node.runtime().block_on(async {
+        for _ in 0..TURNS {
+            crate::log_sync::sync_once(&host).await;
+            if let Some(error) = blocked(&host) {
+                return Err(error);
+            }
+            if swept(&host) {
+                return Ok(());
+            }
+            tokio::task::yield_now().await;
+        }
+        Err("the snapshot was not published and the log was not swept".into())
+    })
+}
+
+fn blocked(host: &Host) -> Option<String> {
+    let status = crate::log_sync::known_snapshot(&host.home, host.owned.default_id())?;
+    if status.state == SnapshotState::Blocked {
+        Some(
+            status
+                .message
+                .unwrap_or_else(|| "the snapshot was refused".into()),
+        )
+    } else {
+        None
+    }
+}
+
+fn swept(host: &Host) -> bool {
+    reclaim(host).is_some_and(|status| status.swept_at_ms.is_some() && status.message.is_none())
+}
+
+fn reclaim(host: &Host) -> Option<ReclaimStatus> {
+    crate::log_sync::last_reclaim(&host.home, host.owned.default_id())
+}

@@ -134,11 +134,21 @@ fn announced_revision(option: Option<&str>) -> Result<Option<HeaderValue>, Strin
 
 /// Run the independent reference-relay program with its full CLI.
 pub async fn run() -> Result<(), String> {
-    serve(Cli::parse(), false).await
+    serve(Cli::parse(), false, None).await
 }
 
 /// Serve the SDK relay on this machine. Its store belongs to this dev session.
 pub async fn serve_local(data_dir: PathBuf, port: u16) -> Result<(), String> {
+    serve_local_ready(data_dir, port, None).await
+}
+
+/// [`serve_local`], and send the bound address before accepting. `port` 0
+/// picks a free port. The sender fires once, after the socket is bound.
+pub async fn serve_local_ready(
+    data_dir: PathBuf,
+    port: u16,
+    ready: Option<tokio::sync::oneshot::Sender<SocketAddr>>,
+) -> Result<(), String> {
     let args = [
         std::ffi::OsString::from("reference_relay"),
         "--data-dir".into(),
@@ -146,10 +156,14 @@ pub async fn serve_local(data_dir: PathBuf, port: u16) -> Result<(), String> {
     ];
     let mut cli = Cli::try_parse_from(args).map_err(|error| error.to_string())?;
     cli.listen = ([127, 0, 0, 1], port).into();
-    serve(cli, true).await
+    serve(cli, true, ready).await
 }
 
-async fn serve(cli: Cli, announce_file: bool) -> Result<(), String> {
+async fn serve(
+    cli: Cli,
+    announce_file: bool,
+    ready: Option<tokio::sync::oneshot::Sender<SocketAddr>>,
+) -> Result<(), String> {
     let announced = announced_revision(cli.announce_revision.as_deref())?;
     let store = Store::open(cli.data_dir.clone())
         .await
@@ -169,6 +183,9 @@ async fn serve(cli: Cli, announce_file: bool) -> Result<(), String> {
         tokio::fs::rename(temporary, cli.data_dir.join("address"))
             .await
             .map_err(|e| e.to_string())?;
+    }
+    if let Some(ready) = ready {
+        let _ = ready.send(addr);
     }
     println!("{addr}");
     let grants = grant_load::rebuild(store.root()).await;

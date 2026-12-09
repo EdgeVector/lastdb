@@ -1,0 +1,70 @@
+name: Embedded iOS simulator
+
+# Public macOS runners. No secrets. The job does not sleep.
+# Path filters keep it on changes that affect lastdb_ffi and lastdb_node.
+
+on:
+  pull_request:
+    paths:
+      - "lastdb_ffi/**"
+      - "lastdb_node/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - ".github/workflows/embedded-ios.yml"
+      - ".github/actions/setup-rust/**"
+  push:
+    branches: [main]
+    paths:
+      - "lastdb_ffi/**"
+      - "lastdb_node/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - ".github/workflows/embedded-ios.yml"
+      - ".github/actions/setup-rust/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: embedded-ios-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_BUILD_JOBS: "4"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ios_sim:
+    name: iOS simulator build and Swift bindings
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          profile: minimal
+      - name: Cache cargo and target (embedded ios)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: embedded-ios
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build lastdb_ffi for the iOS simulator and generate Swift bindings
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-apple-ios-sim
+          cargo build -p lastdb_ffi --features embedded --locked --target aarch64-apple-ios-sim
+          out="${RUNNER_TEMP}/lastdb-swift"
+          cargo run -p lastdb_ffi --bin uniffi-bindgen --features bindgen --locked -- \
+            generate --language swift --out-dir "$out" --no-format \
+            target/aarch64-apple-ios-sim/debug/liblastdb_ffi.a
+          test -s "$out/lastdb_ffi.swift"
+          grep -q catchUpInProcess "$out/lastdb_ffi.swift"

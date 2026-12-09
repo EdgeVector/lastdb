@@ -23,6 +23,7 @@ modules = [
   "prepare_stop",
   "snapshot_move",
   "soft_restart",
+  "in_process",
   "shutdown",
   "profile",
 ]
@@ -78,5 +79,6 @@ name = "jobs"
 doc = "Background and on-demand work over a booted host (TTL sweep) and crate-root exports."
 modules = [
   "crate",
+  "embedded",
   "jobs",
 ]

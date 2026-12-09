@@ -76,7 +76,7 @@ pub(crate) use permission::{held, write_path, WritePath};
 pub(crate) use reclaim_state::last as last_reclaim;
 pub use restore::{restore_databases, RestoreReport};
 pub(crate) use snapshot_known::known as known_snapshot;
-pub(super) use snapshot_lane::stop as stop_snapshot_lane;
+pub(crate) use snapshot_lane::stop as stop_snapshot_lane;
 pub use snapshot_restore::SnapshotBase;
 pub(crate) use snapshot_state::{
     reclaim_status, request as request_snapshot, request_reclaim, status as snapshot_status,
@@ -148,6 +148,13 @@ pub(super) fn normalize_error(error: &str) -> String {
     } else {
         error.to_owned()
     }
+}
+
+/// The same mark a running daemon leaves before it re-execs. The embedded
+/// build then catches up in this process.
+#[cfg(feature = "embedded")]
+pub(crate) fn note_behind(host: &Host, database_id: &str) {
+    catch_up::note_behind(host, database_id);
 }
 
 /// Whether the store of the registered database `id` is open to requests and holds its birth.

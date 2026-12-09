@@ -118,8 +118,14 @@ pub(super) fn note_behind(host: &Host, database_id: &str) {
         }
         _ => false,
     };
+    #[cfg(not(feature = "embedded"))]
     if restart && crate::soft_restart::request() {
         tracing::info!(target: "lastdbd::log_sync", %database_id, "a database is behind what the relay kept; the node restarts in place");
+    }
+    #[cfg(feature = "embedded")]
+    if restart {
+        crate::in_process::request();
+        tracing::info!(target: "lastdbd::log_sync", %database_id, "a database is behind what the relay kept; the node catches up in process");
     }
 }
 
@@ -162,7 +168,10 @@ pub(super) async fn in_turn(ctx: &Ctx<'_>, client: &RelayClient) -> Result<bool,
                     at_ms: now_ms(),
                 };
                 write_mark(host, id, &mark)?;
+                #[cfg(not(feature = "embedded"))]
                 crate::soft_restart::request();
+                #[cfg(feature = "embedded")]
+                crate::in_process::request();
                 Err(error)
             }
             Err(error) => Err(error),
@@ -171,7 +180,10 @@ pub(super) async fn in_turn(ctx: &Ctx<'_>, client: &RelayClient) -> Result<bool,
             // A start stopped while it replaced the store. The next start goes on.
             show(host, id, &mark);
             if mark::age(&host.home, id).is_some_and(|age| age >= RETRY) {
+                #[cfg(not(feature = "embedded"))]
                 crate::soft_restart::request();
+                #[cfg(feature = "embedded")]
+                crate::in_process::request();
             }
             Err(format!(
                 "{BEHIND_THE_TRIM}: this database catches up when the node starts"
