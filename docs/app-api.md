@@ -22,7 +22,7 @@ through these routes.
 ## Launch an app on a database
 
 An installed app keeps using its standard Unix-socket interface. On an ordinary
-launch, the launcher asks `POST /api/apps/bind` on `folddb.sock` with
+launch, the launcher asks `POST /api/apps/bind` on `owner.sock` with
 `{"app":"brain"}` for a per-app capability socket outside the home
 (`/tmp/lastdb-app-<uuid>/<N>`), or sets `LASTDB_SOCKET_PATH` to
 `<LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock` when `lastdbd` is unavailable
@@ -271,7 +271,7 @@ POST /v1/x/databases
 - Without the `databases` extension, `schemas` returns only entries whose canonical schema names match the app's `access.read` grant, using the same matcher as `/v1/read`. This includes `include_full: true` field metadata such as `field_classifications`. The schema `count`, `newer_identity_algo_schemas`, and `newer_identity_algo_count` are computed from those visible entries. An empty read grant returns an empty list. Database selection and a bound app socket's database restriction stay the same as record reads. This permission does not authorize schema declarations, database creation, sharing, or another databases action. Owner callers and apps with the `databases` extension keep their existing unfiltered metadata response.
 - This schema-read permission is additive within app API version 1. Older nodes can still return `permission_denied` without the `databases` extension; app API version 1 alone does not establish support. An app that needs this path must probe its actual restricted full-metadata request during installation. It must not retry with database administration authority or an owner socket. A failed restricted install probe restores the prior app through the installer's existing activation rollback.
 - `declare_schema` is allowed by the `databases` extension. An app that declared the extension may place a schema. The read list and the write list are not consulted for `declare_schema`. Those lists govern `/v1/read` and `/v1/write`.
-- On the app socket `declare_schema` takes an optional `app_id`. A present string is passed to the owner handler as that `app_id`. Omit the field, or send JSON null, and `app_id` is the calling app's id. A value that is not a string is `app_id must be a string`. The owner handler requires that name to be `{app_id}/{local}`, or a local name with no slash, which it prefixes with the app id. An app places a schema in another namespace by setting `app_id` to that namespace, with two cross-namespace limits: `retention` is only allowed on the calling app's own namespace (otherwise 403 `permission_denied`), and `field_keys` merge additively onto the installed schema — existing `field_keys` are always preserved when omitted, new sparse `field_keys` may be added on unmarked fields (up to the 16-key limit), and attempting to modify or clear an already-installed `field_key` is refused with 403 `permission_denied`. Those same cross-namespace limits apply on the owner socket (`folddb.sock`) whenever the caller passes the optional `X-LastDB-App` header with a value different from `app_id` (used e.g. by `lastdb app install` on `POST /api/apps/declare-schema`, `POST /api/databases/{id}/apps/declare-schema`, and `POST /v1/x/databases` `declare_schema`); omit `X-LastDB-App` on `folddb.sock` for unattributed owner authority. Without `app_id`, the owner handler refuses a foreign namespace: `invalid_request` and the message is `schema.name namespace must match request.app_id`. A missing or empty name is the owner handler's refusal. On the owner socket `app_id` is required. A missing or empty value is `app_id is required`.
+- On the app socket `declare_schema` takes an optional `app_id`. A present string is passed to the owner handler as that `app_id`. Omit the field, or send JSON null, and `app_id` is the calling app's id. A value that is not a string is `app_id must be a string`. The owner handler requires that name to be `{app_id}/{local}`, or a local name with no slash, which it prefixes with the app id. An app places a schema in another namespace by setting `app_id` to that namespace, with two cross-namespace limits: `retention` is only allowed on the calling app's own namespace (otherwise 403 `permission_denied`), and `field_keys` merge additively onto the installed schema — existing `field_keys` are always preserved when omitted, new sparse `field_keys` may be added on unmarked fields (up to the 16-key limit), and attempting to modify or clear an already-installed `field_key` is refused with 403 `permission_denied`. Those same cross-namespace limits apply on the owner socket (`owner.sock`) whenever the caller passes the optional `X-LastDB-App` header with a value different from `app_id` (used e.g. by `lastdb app install` on `POST /api/apps/declare-schema`, `POST /api/databases/{id}/apps/declare-schema`, and `POST /v1/x/databases` `declare_schema`); omit `X-LastDB-App` on `owner.sock` for unattributed owner authority. Without `app_id`, the owner handler refuses a foreign namespace: `invalid_request` and the message is `schema.name namespace must match request.app_id`. A missing or empty name is the owner handler's refusal. On the owner socket `app_id` is required. A missing or empty value is `app_id is required`.
 - `intent` is `catalog_sync`. Omit it for that value. `retention` sits beside `schema`, not inside it. It has `ttl_days` or `ttl_seconds`, and optional `confirm_expire_existing`.
 - `grant`, `grants`, `heads`, `relays`, and `bootstrap_relay` are answered on this node from the signed log. `grantee` is a 64-character lowercase hex node key, or `any` (public read, which only `read` can give). `role` is `read`, `submit`, or `write`. Every grant has a grant end, `until_ms`, in milliseconds since the epoch (exclusive): in the future and at most one grant period (`period_ms`, default 24 hours) ahead, and one period after signing when omitted. `period_ms` is a default of this call and not a field of the signed grant, which carries its end only. The reply to `grant` and `remove_member`, and each member of `grants`, name a grant's fields as the request and the signed entry do: `until_ms`, `period_ms` (the time from signing to the end), `renew_until_ms`. `renew_until_ms` (renew-until, in the future) asks owner devices to renew the grant: in each sync turn, an owner device renews a grant whose newest grant ends within half a period while renew-until is ahead, copying its role and renew-until. A role change is a new grant, so a weaker role applies from the next period. `remove_member` writes a grant that copies the grantee's newest grant with renew-until now: renewal stops, and access ends at the current grant end. The relay checks only `until_ms`. `grant` authors a publisher-signed `grant` entry with this node's key and device, accepts it locally, appends it to the signed log, and wakes sync. `entryHash` and `writerSeq` name that entry, and `until_ms`, `period_ms` and `renew_until_ms` describe it. Grants only add: a grantee holds the strongest role among its grants still in force, and a grant ends only when its `until_ms` passes. There is no revoke, and a weaker grant does not narrow a stronger one. `grant` and `remove_member` are served where this node's key may make grants (`may.grant` of the row); where it may not, they are 403 with the message `this node's key may not sign that entry in this database`. An unknown database is 404.
 - `grants` lists each member with its strongest role in force now, and `until_ms`, the latest end among its grants of that role or stronger; `any_until_ms` is the latest end of public read. A key whose grants have all ended, and a key that was never granted, are absent. `any` is `read` while public read is in force. `heads` and `relays` read the publisher-signed tips and the latest signed relays entry. `bootstrap_relay` returns the first signed relay URL and is 404 when no relays entry is held. It does not store the URL. This node syncs with `LASTDB_RELAY_URL` when that is set, and otherwise with the LastDB Cloud API in its saved cloud credentials, which serves `/relay/v1`.
@@ -601,7 +601,7 @@ capability sockets outside the home (`POST /api/apps/bind`).
 
 | Socket | File | Serves |
 |---|---|---|
-| Owner socket | `folddb.sock` | The app API, plus databases, sharing, status, request counts, the schema catalog, backup, and admin |
+| Owner socket | `owner.sock` | The app API, plus databases, sharing, status, request counts, the schema catalog, backup, and admin |
 | Per-app capability socket | `/tmp/lastdb-app-<uuid>/<N>` | `/v1/read`, `/v1/write`, `/v1/x/<name>`, and `GET /api/version`, pre-bound to one registered app grant (and optional `--db` database) |
 | Shared app socket | `apps.sock` | Only `/v1/read`, `/v1/write` and `/v1/x/<name>`, to a registered app identified by `X-LastDB-App` (`lastdb dev exec --as-app` and direct app-socket clients) |
 
@@ -646,7 +646,7 @@ capability sockets outside the home (`POST /api/apps/bind`).
 - A request on the app socket carries the app id in the header
   `X-LastDB-App`. An app id the node has no grant for is refused with
   `permission_denied` and the message `the app socket needs a registered app`.
-  On the owner socket (`folddb.sock`), `X-LastDB-App` is optional and is honored
+  On the owner socket (`owner.sock`), `X-LastDB-App` is optional and is honored
   for caller attribution on `declare_schema`, `POST /api/apps/declare-schema`,
   and `POST /api/databases/{id}/apps/declare-schema` (applying cross-namespace
   `retention` and `field_keys` limits whenever `X-LastDB-App != app_id`).
@@ -844,7 +844,7 @@ Schema declarations follow a two-level model — **Declaration (by hash,
     node returns `resolution: "reuse"` without rewriting the store.
   - **Sparse `field_keys` and namespace control:** alternate keys and sorted
     marks are sparse (records missing an indexed field simply have no index
-    entry). Cross-namespace callers — on `apps.sock`, or on `folddb.sock` when
+    entry). Cross-namespace callers — on `apps.sock`, or on `owner.sock` when
     the optional `X-LastDB-App` header names an app different from `app_id` —
     always preserve existing `field_keys`, may add new sparse `field_keys` on
     unmarked fields (up to the 16-key limit), and are refused with HTTP 403
@@ -1050,7 +1050,7 @@ directly.
 - The installer points each of the app's command links at the `lastdb` command.
   Called under the app's command name, `lastdb` finds the app that owns the
   name and starts it. `lastdb app run <app> <command> [args]` does the same by name.
-- The launcher asks `POST /api/apps/bind` on `folddb.sock` for a per-app
+- The launcher asks `POST /api/apps/bind` on `owner.sock` for a per-app
   capability socket outside the home (`/tmp/lastdb-app-<uuid>/<N>`, plus any
   restricted dependency sockets in `LASTDB_BOUND_APP_SOCKETS`) and starts the
   app's program with `LASTDB_SOCKET_PATH` set to that socket and `LASTDB_APP`
@@ -1067,7 +1067,7 @@ directly.
   directory; registered lifecycle steps (`probe`, `post_install`) also receive
   `LASTDB_APP` and the bound external capability socket (with `LASTDB_SOCKET_PATH`
   unset inside macOS `sandbox-exec` when `lastdbd` is down, and
-  `/tmp/lastdb-probe-<uuid>/folddb.sock` symlinked to the bound socket when bound),
+  `/tmp/lastdb-probe-<uuid>/owner.sock` (and the old name `folddb.sock`) symlinked to the bound socket when bound),
   while `prepare` and `uninstall` receive no LastDB socket. Background registry
   polling and quiet status or
   revocation step runs capture step stdout and stderr into

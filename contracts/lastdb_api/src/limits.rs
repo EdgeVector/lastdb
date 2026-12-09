@@ -19,7 +19,12 @@ pub mod headers {
 /// Socket filenames created under a LastDB home directory.
 pub mod sockets {
     /// Owner control and data Unix socket.
-    pub const OWNER_SOCKET_FILE_NAME: &str = "folddb.sock";
+    pub const OWNER_SOCKET_FILE_NAME: &str = "owner.sock";
+    /// The owner socket's old name. For one release the daemon also listens here and
+    /// clients fall back to it, so an older `lastdb upgrade` (which probes the new daemon
+    /// at this name), an older daemon after a rollback, and older app builds keep working.
+    /// Remove it, with the second listener and the fallbacks, in the release after.
+    pub const LEGACY_OWNER_SOCKET_FILE_NAME: &str = "folddb.sock";
     /// Installed-app Unix socket serving only `/v1/*`.
     pub const APP_SOCKET_FILE_NAME: &str = "apps.sock";
 }

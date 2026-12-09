@@ -39,7 +39,7 @@ MAX_SOCKET_PATH_LEN = 103
 
 def check_socket_path_limit(home):
     """Match lastdbd's sockaddr_un preflight (socket + 4-byte '.tmp' atomic bind sibling)."""
-    for sock_name in ("folddb.sock", "apps.sock"):
+    for sock_name in ("owner.sock", "folddb.sock", "apps.sock"):
         tmp_path = home / f"{sock_name}.tmp"
         path_bytes = len(os.fsencode(os.fspath(tmp_path)))
         if path_bytes > MAX_SOCKET_PATH_LEN:

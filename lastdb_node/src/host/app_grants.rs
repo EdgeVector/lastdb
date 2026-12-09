@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::profile::private_fs;
 
-/// File name beside `folddb.sock` and `apps.sock`.
+/// File name beside `owner.sock` and `apps.sock`.
 pub(crate) const GRANTS_FILE: &str = disk_format::layout::APP_GRANTS_FILE;
 
 /// File grammar. Stays 1. `"*"` does not deserialize as a name list, so an

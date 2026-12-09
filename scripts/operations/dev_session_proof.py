@@ -225,7 +225,7 @@ def check_app_identity(marker_path, caller_home_str):
         os.environ.get("LASTDB_DATA_DIR") == str(probe_home)
         and probe_home.parent == Path("/tmp")
         and probe_home.name.startswith("lastdb-probe-")
-        and (probe_home / "folddb.sock").resolve() == resolved_sock,
+        and (probe_home / "owner.sock").resolve() == resolved_sock,
         f"probe home paths are incorrect: {probe_home}",
     )
     data = Path(os.environ["LASTDB_APP_DATA"])

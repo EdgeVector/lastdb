@@ -6,10 +6,13 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
 
-const SOCKET_FILE_NAME: &str = "folddb.sock";
+const SOCKET_FILE_NAME: &str = "owner.sock";
+/// The owner socket's name before the rename; used only when `owner.sock` is absent.
+const LEGACY_SOCKET_FILE_NAME: &str = "folddb.sock";
 
 /// `LASTDB_SOCKET_PATH` (the launcher sets it to the app socket), then `FOLDDB_SOCKET_PATH`,
-/// then `<LASTDB_HOME or ~/.lastdb>/folddb.sock`. A path never comes from a constant under `data/`.
+/// then `<LASTDB_HOME or ~/.lastdb>/owner.sock` (or `folddb.sock` when only that one exists).
+/// A path never comes from a constant under `data/`.
 ///
 /// # Errors
 /// [`Error::NoSocket`] when no variable names a socket and `HOME` is not set.
@@ -29,7 +32,13 @@ pub fn socket_path() -> Result<PathBuf> {
             })?
             .join(".lastdb"),
     };
-    Ok(home.join(SOCKET_FILE_NAME))
+    let path = home.join(SOCKET_FILE_NAME);
+    let legacy = home.join(LEGACY_SOCKET_FILE_NAME);
+    Ok(if !path.exists() && legacy.exists() {
+        legacy
+    } else {
+        path
+    })
 }
 
 /// True for the shared app socket (`apps.sock`), resolving symlinks first.

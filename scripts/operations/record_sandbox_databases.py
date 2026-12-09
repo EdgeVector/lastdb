@@ -36,14 +36,15 @@ if sys.platform == "darwin":
         pass
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        s.connect(str(Path(home) / "folddb.sock"))
-        raise SystemExit("sandbox allowed connecting to folddb.sock")
+        s.connect(str(Path(home) / "owner.sock"))
+        raise SystemExit("sandbox allowed connecting to owner.sock")
     except PermissionError:
         pass
     finally:
         s.close()
 else:
-    (Path(home) / "folddb.sock").unlink(missing_ok=True)
+    for sock_name in ("owner.sock", "folddb.sock"):
+        (Path(home) / sock_name).unlink(missing_ok=True)
 
 for attempt in (1, 2):
     prep = subprocess.run(
@@ -89,7 +90,8 @@ conn.close()
 assert resp.status == 403 and body["error"]["code"] == "permission_denied", (resp.status, body)
 
 if sys.platform != "darwin":
-    (Path(home) / "folddb.sock").unlink(missing_ok=True)
+    for sock_name in ("owner.sock", "folddb.sock"):
+        (Path(home) / sock_name).unlink(missing_ok=True)
 contact_env = dict(os.environ)
 if sys.platform != "darwin":
     contact_env["LASTDB_DISABLE_APP_SANDBOX"] = "1"
@@ -115,7 +117,7 @@ assert "did not declare the extension databases" in p_res.stderr or (
 def _run_app(node, cli, app_id, *args):
     apps_root = (node.root / "app-bind-apps").resolve()
     env = {**os.environ, "LASTDB_APPS_ROOT": str(apps_root), "LASTDB_HOME": str(node.home)}
-    owner_link = node.home / "folddb.sock"
+    owner_link = node.home / "owner.sock"
     owner_link.unlink(missing_ok=True)
     owner_link.symlink_to(node.socket)
     try:

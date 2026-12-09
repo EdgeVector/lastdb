@@ -32,7 +32,7 @@ const BLOCKED_SCHEMA: &str = "schema removal is in progress";
 
 /// Caller authorization scope for `field_keys` and field metadata reconciliation.
 pub(super) enum CallerScope<'a> {
-    /// Owner socket (`folddb.sock` without cross-namespace `X-LastDB-App`) or same-namespace app.
+    /// Owner socket (`owner.sock` without cross-namespace `X-LastDB-App`) or same-namespace app.
     OwnerOrNamespace,
     /// Cross-namespace app (`caller != namespace`).
     CrossNamespace { caller: &'a str, namespace: &'a str },
