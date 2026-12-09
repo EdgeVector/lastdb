@@ -334,9 +334,10 @@ impl<'a> Scope<'a> {
         // A broken unrelated private store must not hide a readable public
         // receipt source already loaded above.
         let target = self.env.unwrap_or_else(Environment::from_env_or_prod);
-        let Ok(native) = registry::private_lists::saved_locator_for_account(
+        let Ok(native) = registry::private_lists::saved_locator_for_app(
             target,
             &receipt.listing.publisher_account,
+            Some(&receipt.app_id),
         ) else {
             return Ok(Some("the saved owner-locator metadata could not be read"));
         };

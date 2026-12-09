@@ -281,7 +281,7 @@ pub(crate) fn expected_receipt_index(resolution: &super::Resolution) -> String {
         .as_deref()
         .and_then(lastdb_node::profile::endpoints::private_list_prefix_for)
     {
-        format!("private:{env}:{}", entry.publisher_account)
+        format!("private:{env}:{}:{}", entry.publisher_account, entry.app_id)
     } else {
         super::strip_interface_suffix(&resolution.index, &entry.channel, entry.api_version)
             .unwrap_or(&resolution.index)
@@ -295,7 +295,12 @@ pub(super) fn persist_receipt_index(resolution: &super::Resolution) -> Result<St
         .as_deref()
         .and_then(lastdb_node::profile::endpoints::private_list_prefix_for)
     {
-        return super::private_lists::save(env, &resolution.entry.publisher_account, prefix);
+        return super::private_lists::save_for_app(
+            env,
+            &resolution.entry.publisher_account,
+            Some(&resolution.entry.app_id),
+            prefix,
+        );
     }
     Ok(expected_receipt_index(resolution))
 }
