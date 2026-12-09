@@ -211,21 +211,21 @@ def _verify_app_bind_eviction_and_launcher_prune(
     from dev_session_quickstart import require, run, sign_entry, write_catalog
 
     l_app, t_app = "evict-launcher", "evict-target"
-    l_data, t_data = directory / "evict-l-data", directory / "evict-t-data"
+    l_data, t_data = directory / l_app / "data", directory / t_app / "data"
     l_data.mkdir(parents=True, exist_ok=True)
     t_data.mkdir(parents=True, exist_ok=True)
     temp_ldirs = []
     try:
-        st, _ = _uds_post(owner_socket, "/api/apps/register", {
+        st, body = _uds_post(owner_socket, "/api/apps/register", {
             "app": l_app, "data": str(l_data),
             "access": {"read": [], "write": [], "extensions": ["app_bind"]},
         })
-        require(st == 200, f"register {l_app} failed: {st}")
-        st, _ = _uds_post(owner_socket, "/api/apps/register", {
+        require(st == 200, f"register {l_app} failed: {st} {body}")
+        st, body = _uds_post(owner_socket, "/api/apps/register", {
             "app": t_app, "data": str(t_data),
             "access": {"read": [], "write": [], "extensions": []},
         })
-        require(st == 200, f"register {t_app} failed: {st}")
+        require(st == 200, f"register {t_app} failed: {st} {body}")
         st, l_bind = _uds_post(owner_socket, "/api/apps/bind", {"app": l_app})
         require(st == 200, f"bind {l_app} failed: {st} {l_bind}")
         launcher_sock = Path(l_bind["socket"])
