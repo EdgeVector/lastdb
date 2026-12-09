@@ -73,6 +73,7 @@ fn prove() -> Result<(), String> {
     write_photo(&writer, &family.id, &original, &thumbnail)?;
     write_post(&writer, &family.id)?;
     refuse_other_schema(&writer, &family.id)?;
+    refuse_closed_namespaces(&writer, &family.id)?;
     refuse_large_thumbnail(&writer, &family.id, &original)?;
     drain(&writer)?;
     let device_a = writer
@@ -200,6 +201,32 @@ fn refuse_other_schema(node: &Node, database: &str) -> Result<(), String> {
     } else {
         Ok(())
     }
+}
+
+fn refuse_closed_namespaces(node: &Node, database: &str) -> Result<(), String> {
+    for schema in [
+        "lastdb:core:pairing",
+        "lastdb:core:pairing/Item",
+        "notes/Item",
+    ] {
+        let put = node.put_record(RecordWrite {
+            database: database.to_owned(),
+            schema: schema.to_owned(),
+            hash: "k".to_owned(),
+            range: None,
+            record_json: r#"{"body":"no"}"#.to_owned(),
+            file: None,
+            inline_file: None,
+        });
+        let open = put.is_ok()
+            || node.get_record(database, schema, "k", None).is_ok()
+            || node.list_records(database, schema).is_ok()
+            || node.read_original(database, schema, "k", None).is_ok();
+        if open {
+            return Err(format!("{schema} was accepted"));
+        }
+    }
+    Ok(())
 }
 
 fn refuse_large_thumbnail(node: &Node, database: &str, original: &[u8]) -> Result<(), String> {

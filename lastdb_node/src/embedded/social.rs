@@ -1,7 +1,10 @@
 //! Records in the last-social setup.
 //!
-//! The caller is the last-social app. A schema is accepted only when the
-//! vendored setup names it. Writes replace the whole record. A file-backed
+//! The caller is the last-social app. `put`, `get`, `list`, and both reads
+//! ask `setup::require` first. That refuses `lastdb:core:pairing` and any
+//! other reserved core namespace, any namespace the setup does not consent,
+//! and any schema the setup does not name. The grant is those names, never
+//! `"*"`. Writes replace the whole record. A file-backed
 //! record is keyed by the content hash of its original, and that original is
 //! committed before the call returns so a later sync can upload the blob.
 

@@ -19,12 +19,33 @@ pub(super) struct Piece {
     schema: serde_json::Value,
 }
 
+/// The schema the last-social app may use.
+///
+/// The caller is that app. Its consent is the schema names in the vendored
+/// setup, never `"*"`. A reserved core namespace is refused before that list
+/// is consulted, including `lastdb:core:pairing`. A namespace that owns none
+/// of those schemas is refused as well.
 pub(super) fn require(name: &str) -> Result<Piece, String> {
-    pieces()?
+    let namespace = name
+        .split_once('/')
+        .map_or(name, |(namespace, _)| namespace);
+    if crate::pairing::is_reserved_namespace(namespace) {
+        return Err(
+            "lastdb:core:pairing is reserved; last-social is not consented for that namespace"
+                .into(),
+        );
+    }
+    let consented = pieces()?;
+    if !consented.iter().any(|piece| piece.app_id == namespace) {
+        return Err(format!(
+            "last-social is not consented for namespace {namespace}"
+        ));
+    }
+    consented
         .iter()
         .find(|piece| piece.name == name)
         .cloned()
-        .ok_or_else(|| "last-social can use only the schemas in last-social-v1".to_owned())
+        .ok_or_else(|| format!("last-social is not consented to use {name}"))
 }
 
 pub(super) async fn declare(store: &FoldDB) -> Result<(), String> {

@@ -38,7 +38,7 @@ Default features stay `sentry-telemetry`.
 | `open_with_seed` | Open the home with the seed the host stored. Does not read or write `identity.key`. |
 | `recovery_phrase` / `confirm_recovery_phrase` | Words for a node this process just created, until the person confirms. Derived from the in-memory seed. Not logged, and not read from `identity.key`. |
 | `create_database` / `list_databases` | Create a database from the `last-social-v1` setup and list the registry. |
-| `put_record` / `get_record` / `list_records` | Keyed records in the setup's schemas. A file-backed record is keyed by the content hash of its original. |
+| `put_record` / `get_record` / `list_records` / `read_original` | Keyed records in the setup's schemas. Each call refuses `lastdb:core:pairing`, any other `lastdb:core:` namespace, a namespace the setup does not consent, and a schema the setup does not name. The grant is those names, never `"*"`. A file-backed record is keyed by the content hash of its original. |
 | `read_original` / `read_inline` | The original bytes, and a thumbnail of at most 64 KiB. |
 | `restore_from_recovery_phrase` | Restore a fresh home from the phrase. The home mints a new device id. |
 | `device_id` | This home's device id, 64 lowercase hex characters. |
