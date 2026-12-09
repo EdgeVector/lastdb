@@ -122,11 +122,7 @@ impl Node {
         let relay_url = normalize_relay_url(relay_url)?;
         let lock = lock_home(home)?;
         let rt = runtime()?;
-        #[cfg(feature = "embedded")]
-        let boot_relay = relay_url.clone();
-        #[cfg(not(feature = "embedded"))]
-        let boot_relay = relay_url;
-        let host = boot_open(&rt, home, seed, boot_relay)?;
+        let host = boot_open(&rt, home, seed, relay_url.as_deref())?;
         Ok(Self {
             rt,
             #[cfg(feature = "embedded")]
@@ -337,7 +333,7 @@ fn boot_open(
     rt: &tokio::runtime::Runtime,
     home: &Path,
     seed: Option<&Zeroizing<[u8; 32]>>,
-    relay_url: Option<String>,
+    relay_url: Option<&str>,
 ) -> Result<Arc<Host>, String> {
     #[cfg(feature = "embedded")]
     if let Some(seed) = seed {
