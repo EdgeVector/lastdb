@@ -59,9 +59,12 @@ jobs:
 
   benchmark-complete:
     # The nightly schedule is advisory. Its result must not replace the merge and admission gate.
+    # !cancelled() is the whole condition. A superseded run cancels this job before it starts,
+    # so the required check is cancelled rather than failed. A skipped check would pass.
+    # On a live run the job still starts, and a failed or cancelled required lane fails the step.
     name: ${{ github.event_name == 'schedule' && 'benchmark-nightly' || 'benchmark-complete' }}
     needs: [plan, benchmark]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

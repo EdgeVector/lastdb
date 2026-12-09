@@ -1,0 +1,140 @@
+name: LastDB benchmark capture (advisory)
+
+# The same captured-write measurement on a Mac, where an acknowledgement waits for an ordered
+# write (F_BARRIERFSYNC). This workflow is not benchmark-complete. It stays outside bench-run.yml
+# because a cancelled job there cancels the reusable result the required gate reads.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "27 9 * * *"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: lastdb-bench-capture-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      required: ${{ steps.plan.outputs.required }}
+      baseline: ${{ steps.plan.outputs.baseline }}
+      candidate: ${{ steps.plan.outputs.candidate }}
+      driver: ${{ steps.plan.outputs.driver }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select exact product revisions and changed paths
+        id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          args=()
+          if [ "$EVENT_NAME" != pull_request ] && [ "$EVENT_NAME" != merge_group ]; then args+=(--always); fi
+          python3 scripts/benchmarks/plan.py "${args[@]}" --output "$RUNNER_TEMP/benchmark-plan.json"
+
+  capture:
+    name: capture (macOS, advisory)
+    needs: plan
+    if: needs.plan.outputs.required == 'true'
+    runs-on: macos-15
+    continue-on-error: true
+    timeout-minutes: 180
+    steps:
+      - name: Prepare external result directory
+        run: |
+          echo "CAPTURE_OUTPUT=$RUNNER_TEMP/capture-macos-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+          echo "CAPTURE_PROGRAMS=$RUNNER_TEMP/capture-programs" >> "$GITHUB_ENV"
+
+      - name: Checkout benchmark driver from the workflow revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.plan.outputs.driver }}
+          path: driver
+          persist-credentials: false
+
+      - name: Checkout candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.plan.outputs.candidate }}
+          path: candidate
+          persist-credentials: false
+
+      - name: Checkout baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.plan.outputs.baseline }}
+          path: baseline
+          persist-credentials: false
+
+      - name: Install pinned Rust toolchain
+        uses: ./driver/.github/actions/setup-rust
+        with:
+          working-directory: candidate
+
+      - name: Cache the Mac builds
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            candidate -> ${{ runner.temp }}/capture-target-candidate
+            baseline -> ${{ runner.temp }}/capture-target-baseline
+            driver -> ${{ runner.temp }}/capture-target-relay
+          key: capture-macos
+
+      - name: Build both programs and the reference relay
+        env:
+          CANDIDATE_SHA: ${{ needs.plan.outputs.candidate }}
+          BASELINE_SHA: ${{ needs.plan.outputs.baseline }}
+        run: |
+          set -euo pipefail
+          for pair in "candidate:$CANDIDATE_SHA" "baseline:$BASELINE_SHA"; do
+            label="${pair%%:*}"; sha="${pair#*:}"
+            (cd "$label" && CARGO_TARGET_DIR="$RUNNER_TEMP/capture-target-$label" \
+              FOLDDB_BUILD_VERSION_OVERRIDE="bench-$sha" \
+              cargo build --locked --profile dev-release -p lastdb_node --bin lastdbd --bin lastdb)
+            mkdir -p "$CAPTURE_PROGRAMS/$label"
+            cp "$RUNNER_TEMP/capture-target-$label/dev-release/lastdbd" \
+               "$RUNNER_TEMP/capture-target-$label/dev-release/lastdb" "$CAPTURE_PROGRAMS/$label/"
+            "$CAPTURE_PROGRAMS/$label/lastdbd" --version | grep -F "bench-$sha"
+          done
+          (cd driver && CARGO_TARGET_DIR="$RUNNER_TEMP/capture-target-relay" \
+            cargo build --locked --release -p reference_relay --bin reference_relay)
+
+      - name: Measure what capturing a write costs the caller
+        env:
+          CANDIDATE_SHA: ${{ needs.plan.outputs.candidate }}
+          BASELINE_SHA: ${{ needs.plan.outputs.baseline }}
+        run: |
+          work="$RUNNER_TEMP/capture-work"
+          python3 driver/scripts/operations/capture_cost.py \
+            --relay-bin "$RUNNER_TEMP/capture-target-relay/release/reference_relay" \
+            --baseline-daemon "$CAPTURE_PROGRAMS/baseline/lastdbd" \
+            --baseline-cli "$CAPTURE_PROGRAMS/baseline/lastdb" \
+            --baseline-revision "$BASELINE_SHA" \
+            --candidate-daemon "$CAPTURE_PROGRAMS/candidate/lastdbd" \
+            --candidate-cli "$CAPTURE_PROGRAMS/candidate/lastdb" \
+            --candidate-revision "$CANDIDATE_SHA" \
+            --output "$work"
+          mkdir -p "$CAPTURE_OUTPUT"
+          cp "$work/capture-cost.json" "$CAPTURE_OUTPUT/"
+
+      - name: Upload the measurement
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: lastdb-capture-macos-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.CAPTURE_OUTPUT }}/
+          retention-days: 14
+          if-no-files-found: warn
