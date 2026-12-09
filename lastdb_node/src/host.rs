@@ -19,7 +19,7 @@ mod identity_file;
 mod logging;
 pub(crate) mod ops;
 pub(crate) mod owned;
-mod recovery;
+pub(crate) mod recovery;
 mod select;
 
 pub use logging::init_daemon_logging;
@@ -91,11 +91,17 @@ pub struct Host {
     pub(crate) owned: owned::Tables,
     pub(crate) app_grants: app_grants::AppGrants,
     pub(crate) ops: ops::Ops,
+    pub(crate) relay_url_override: Option<String>,
 }
 
 impl Host {
     pub async fn boot(home: &Path) -> Result<Self, String> {
-        Self::boot_inner(home, false, None).await
+        Self::boot_inner(home, false, None, None).await
+    }
+
+    /// Boot with an explicit per-host relay URL override instead of `LASTDB_RELAY_URL`.
+    pub async fn boot_with_relay(home: &Path, relay_url: Option<String>) -> Result<Self, String> {
+        Self::boot_inner(home, false, None, relay_url).await
     }
 
     /// Boot the staged home of a restore. The registry names the databases to restore, and
@@ -103,21 +109,26 @@ impl Host {
     /// the home syncs from its first turn.
     #[doc(hidden)]
     pub async fn boot_for_restore(home: &Path) -> Result<Self, String> {
-        Self::boot_inner(home, true, None).await
+        Self::boot_inner(home, true, None, None).await
     }
 
     /// Boot with a seed the host already holds. Does not write `identity.key`.
     ///
     /// The embedded phone uses this. The shipping daemon calls [`Self::boot`].
     #[cfg(feature = "embedded")]
-    pub async fn boot_with_seed(home: &Path, seed: Zeroizing<[u8; 32]>) -> Result<Self, String> {
-        Self::boot_inner(home, false, Some(seed)).await
+    pub async fn boot_with_seed(
+        home: &Path,
+        seed: Zeroizing<[u8; 32]>,
+        relay_url: Option<String>,
+    ) -> Result<Self, String> {
+        Self::boot_inner(home, false, Some(seed), relay_url).await
     }
 
     async fn boot_inner(
         home: &Path,
         signed_restore: bool,
         provided: Option<Zeroizing<[u8; 32]>>,
+        relay_url_override: Option<String>,
     ) -> Result<Self, String> {
         owned::preflight_home(home)?;
         recovery::ensure_node_home(home)
@@ -125,14 +136,11 @@ impl Host {
         clear_prior_shutdown_proof(home)?;
         let (seed, fresh) = identity_file::load(home, provided)?;
         if fresh {
+            #[cfg(feature = "embedded")]
+            recovery::note_unconfirmed(home);
+            #[cfg(not(feature = "embedded"))]
             match bip39::Mnemonic::from_entropy(seed.as_ref()) {
-                Ok(m) => {
-                    // The words stay in the core. An embedded host can read them
-                    // until the person confirms, and this line still does not log them.
-                    #[cfg(feature = "embedded")]
-                    recovery::note_unconfirmed(home);
-                    recovery::emit_fresh_recovery_phrase(&m.to_string());
-                }
+                Ok(m) => recovery::emit_fresh_recovery_phrase(&m.to_string()),
                 Err(e) => tracing::warn!(error = %e, "BIP39 phrase could not be encoded"),
             }
         }
@@ -144,7 +152,9 @@ impl Host {
         // database captures every write exactly when something sends the spool: the home has
         // a relay to sync with, the store already has a spool (the open looks), or the home
         // is a restore, which syncs from its first turn.
-        let sent = signed_restore || crate::cloud::relay_base_url(home).is_some();
+        let has_relay =
+            relay_url_override.is_some() || crate::cloud::relay_base_url(home).is_some();
+        let sent = signed_restore || has_relay;
         let owned = owned::Tables::open(home, &seed)?;
         // Every database the registry names opens here, with the one open, before anything
         // is served. One that does not open stays in the table with its cause: the node
@@ -186,7 +196,8 @@ impl Host {
             }
         }
         let user_hash = user_hash_from_pubkey(&keypair.public_key_base64())?;
-        let cloud_sync = cloud_sync::CloudSyncTracker::from_boot(home, owned.default_id());
+        let cloud_sync =
+            cloud_sync::CloudSyncTracker::from_boot(home, owned.default_id(), has_relay);
         if databases.unavailable().is_empty() {
             let _ = std::fs::remove_file(home.join(recovery::LAST_BOOT_ERROR_FILE));
         }
@@ -205,6 +216,7 @@ impl Host {
             owned,
             app_grants: app_grants::AppGrants::open(home),
             ops: ops::Ops::default(),
+            relay_url_override,
         })
     }
 

@@ -91,7 +91,7 @@ impl Tables {
         }
         let entry = self.register_link(&host.home, raw_link, opened, name)?;
         if host.databases.get(&entry.id).is_none() {
-            let sent = crate::cloud::relay_base_url(&host.home).is_some();
+            let sent = host.relay_base_url().is_some();
             let opening = databases::Entry::of_registry(&host.home, &entry, false, sent, true)
                 .map_err(|_| OwnedError::Unavailable)?;
             host.databases.wait(opening, databases::NOT_ASKED);
@@ -185,7 +185,7 @@ impl Tables {
         if host.databases.get(id).is_some() {
             return Err(OwnedError::AlreadyRegistered);
         }
-        let sent = crate::cloud::relay_base_url(home).is_some();
+        let sent = host.relay_base_url().is_some();
         let opening = databases::Entry::of_registry(home, &entry, false, sent, true)
             .map_err(|_| OwnedError::Unavailable)?;
         // This device joins a database another device made: it does not hold the birth. The

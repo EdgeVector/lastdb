@@ -12,10 +12,17 @@ use std::sync::Arc;
 use fold_db::fold_db_core::FoldDB;
 use fold_db::schema::types::Schema;
 
+const MAX_SETUP_BYTES: usize = 1_048_576;
+
 pub(super) struct Piece {
     app_id: String,
     name: String,
-    schema: serde_json::Value,
+    schema: Schema,
+}
+
+fn is_reserved(namespace: &str) -> bool {
+    let normalized = namespace.trim().to_ascii_lowercase();
+    crate::pairing::is_reserved_namespace(&normalized)
 }
 
 /// Refuse a reserved namespace, then accept `name` only when this database
@@ -27,7 +34,7 @@ pub(super) struct Piece {
 /// setup that declared it.
 pub(super) async fn require(store: &FoldDB, name: &str) -> Result<(), String> {
     let namespace = namespace_of(name);
-    if crate::pairing::is_reserved_namespace(namespace) {
+    if is_reserved(namespace) {
         return Err(
             "lastdb:core:pairing is reserved; the app is not consented for that namespace".into(),
         );
@@ -47,6 +54,12 @@ pub(super) async fn require(store: &FoldDB, name: &str) -> Result<(), String> {
 }
 
 pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Piece>, String> {
+    if bytes.len() > MAX_SETUP_BYTES {
+        return Err(format!(
+            "the setup document is {} bytes; at most {MAX_SETUP_BYTES} bytes are allowed",
+            bytes.len()
+        ));
+    }
     let raw: Vec<serde_json::Value> = serde_json::from_slice(bytes)
         .map_err(|_| "the setup document is a JSON array".to_owned())?;
     if raw.is_empty() {
@@ -64,19 +77,18 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Piece>, String> {
     Ok(pieces)
 }
 
-pub(super) async fn declare(store: &FoldDB, pieces: &[Piece]) -> Result<(), String> {
+pub(super) async fn declare(store: &FoldDB, pieces: Vec<Piece>) -> Result<(), String> {
     for piece in pieces {
         declare_one(store, piece).await?;
     }
     Ok(())
 }
 
-async fn declare_one(store: &FoldDB, piece: &Piece) -> Result<(), String> {
-    let schema = prepared(piece)?;
-    let name = schema.name.clone();
+async fn declare_one(store: &FoldDB, piece: Piece) -> Result<(), String> {
+    let name = piece.schema.name.clone();
     store
         .schema_manager()
-        .load_schema_internal(schema)
+        .load_schema_internal(piece.schema)
         .await
         .map_err(|error| error.to_string())?;
     let stored = store
@@ -91,16 +103,14 @@ async fn declare_one(store: &FoldDB, piece: &Piece) -> Result<(), String> {
     Ok(())
 }
 
-fn prepared(piece: &Piece) -> Result<Schema, String> {
-    let mut value = piece.schema.clone();
-    schema_types::expand_manifest_schema(&mut value)
-        .map_err(|error| format!("{}: {error}", piece.name))?;
+fn prepared(mut value: serde_json::Value, app_id: &str, name: &str) -> Result<Schema, String> {
+    schema_types::expand_manifest_schema(&mut value).map_err(|error| format!("{name}: {error}"))?;
     let wire: schema_types::DeclarativeSchemaDefinition =
-        serde_json::from_value(value).map_err(|error| format!("{}: {error}", piece.name))?;
+        serde_json::from_value(value).map_err(|error| format!("{name}: {error}"))?;
     let mut schema = Schema::from(wire);
     schema
-        .normalize_owned_declaration("app_id", &piece.app_id)
-        .map_err(|error| format!("{}: {error}", piece.name))?;
+        .normalize_owned_declaration("app_id", app_id)
+        .map_err(|error| format!("{name}: {error}"))?;
     Ok(schema)
 }
 
@@ -108,19 +118,25 @@ fn piece(entry: &serde_json::Value) -> Result<Piece, String> {
     let app_id = entry
         .get("app_id")
         .and_then(serde_json::Value::as_str)
-        .filter(|app| !app.is_empty() && !app.contains('/') && *app != "*")
+        .filter(|app| {
+            !app.is_empty()
+                && *app == app.trim()
+                && !app.chars().any(char::is_control)
+                && !app.contains('/')
+                && *app != "*"
+        })
         .ok_or("a setup entry needs an app_id")?
         .to_owned();
-    if crate::pairing::is_reserved_namespace(&app_id) {
+    if is_reserved(&app_id) {
         return Err(
             "lastdb:core:pairing is reserved; the app is not consented for that namespace".into(),
         );
     }
-    let schema = entry
+    let raw_schema = entry
         .get("schema")
         .cloned()
         .ok_or("a setup entry needs a schema")?;
-    let name = schema
+    let name = raw_schema
         .get("name")
         .and_then(serde_json::Value::as_str)
         .filter(|name| *name != "*")
@@ -130,6 +146,7 @@ fn piece(entry: &serde_json::Value) -> Result<Piece, String> {
     if !name.starts_with(&prefix) || name.len() == prefix.len() {
         return Err(format!("{name} is not in the {app_id} namespace"));
     }
+    let schema = prepared(raw_schema, &app_id, &name)?;
     Ok(Piece {
         app_id,
         name,

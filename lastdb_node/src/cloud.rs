@@ -39,6 +39,51 @@ pub fn explicit_relay_url() -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
+/// True when `raw` is an `http://` URL targeting a loopback address or `localhost`.
+pub(crate) fn is_loopback_http_url(raw: &str) -> bool {
+    reqwest::Url::parse(raw).is_ok_and(|url| {
+        url.scheme() == "http"
+            && url.host_str().is_some_and(|host| {
+                host.eq_ignore_ascii_case("localhost")
+                    || host
+                        .trim_matches(['[', ']'])
+                        .parse::<std::net::IpAddr>()
+                        .is_ok_and(|ip| ip.is_loopback())
+            })
+    })
+}
+
+/// Validate and normalize an explicit relay URL supplied to an embedded node or restore.
+///
+/// Accepts `https://` URLs and loopback `http://` URLs (`127.0.0.1`, `[::1]`, `localhost`).
+/// Rejects NUL bytes, control characters, credentials, and other schemes.
+///
+/// # Errors
+///
+/// The URL is empty, malformed, contains control characters, or uses a disallowed scheme.
+pub fn validate_relay_url(raw: &str) -> Result<String, String> {
+    if raw.chars().any(|c| c == '\0' || c.is_control()) {
+        return Err("relay_url contains control characters".into());
+    }
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err("relay_url is empty".into());
+    }
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_| "relay_url is not a valid URL")?;
+    if parsed.host_str().is_none() {
+        return Err("relay_url must include a host".into());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("relay_url must not contain credentials".into());
+    }
+    match parsed.scheme() {
+        "https" => Ok(trimmed.to_owned()),
+        "http" if is_loopback_http_url(trimmed) => Ok(trimmed.to_owned()),
+        "http" => Err("relay_url must use https:// (http:// is allowed only on loopback)".into()),
+        _ => Err("relay_url must use https:// (or http:// on loopback)".into()),
+    }
+}
+
 /// The SDK explicitly selects a literal loopback relay for isolated developer nodes.
 pub(crate) fn local_development_relay() -> bool {
     std::env::var("LASTDB_DEV_LOCAL_RELAY").as_deref() == Ok("1")
@@ -72,6 +117,26 @@ pub fn relay_base_url(home: &Path) -> Option<String> {
             (!url.is_empty()).then(|| url.to_owned())
         }
         _ => None,
+    }
+}
+
+impl crate::host::Host {
+    /// The relay URL for this host: its per-host override first, then env/saved credentials.
+    #[must_use]
+    pub(crate) fn relay_base_url(&self) -> Option<String> {
+        self.relay_url_override
+            .clone()
+            .or_else(|| relay_base_url(&self.home))
+    }
+
+    /// True when this host targets a local loopback development relay via its own override
+    /// or `LASTDB_DEV_LOCAL_RELAY=1`.
+    #[must_use]
+    pub(crate) fn is_local_dev_relay(&self) -> bool {
+        self.relay_url_override
+            .as_deref()
+            .is_some_and(is_loopback_http_url)
+            || local_development_relay()
     }
 }
 

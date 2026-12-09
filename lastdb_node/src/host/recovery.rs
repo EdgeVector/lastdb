@@ -1,11 +1,14 @@
 //! Boot recovery-phrase emission, Spotlight opt-out, and `last_boot_error.txt`.
 
 use std::fmt;
-use std::io::{self, IsTerminal};
+use std::io;
+#[cfg(not(feature = "embedded"))]
+use std::io::IsTerminal;
 use std::path::Path;
 
 pub const LAST_BOOT_ERROR_FILE: &str = disk_format::layout::LAST_BOOT_ERROR_FILE;
 
+#[cfg(not(feature = "embedded"))]
 pub(super) fn emit_fresh_recovery_phrase(mnemonic: &str) {
     let suppress = std::env::var_os("CI").is_some()
         || std::env::var_os("LASTDB_SUPPRESS_RECOVERY_PHRASE").is_some();
@@ -164,6 +167,15 @@ pub(super) fn note_unconfirmed(home: &Path) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     slots.insert(home_key(home));
+}
+
+/// Drop any unconfirmed recovery-phrase state for `home` when its embedded node closes.
+#[cfg(feature = "embedded")]
+pub(crate) fn clear_unconfirmed(home: &Path) {
+    unconfirmed()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&home_key(home));
 }
 
 #[cfg(feature = "embedded")]

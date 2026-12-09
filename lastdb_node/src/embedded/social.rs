@@ -23,6 +23,7 @@ use super::Node;
 
 const LIST_CAP: usize = 4096;
 const PAGE: usize = 256;
+const MAX_RECORD_JSON_BYTES: usize = fold_db::record_value::MAX_RECORD_BYTES * 2;
 
 /// One primary key.
 pub struct SocialAddress {
@@ -64,8 +65,7 @@ impl Node {
     /// The schema was not declared for this database, the key does not match
     /// the schema, a file's content hash is not the key, or the write was refused.
     pub fn put_record(&self, write: SocialWrite<'_>) -> Result<String, String> {
-        let host = self.current()?;
-        self.runtime().block_on(put(&host, write))
+        self.with_host(|host| self.runtime().block_on(put(host, write)))
     }
 
     /// The live record at this key, or none.
@@ -80,9 +80,10 @@ impl Node {
         hash: &str,
         range: Option<&str>,
     ) -> Result<Option<SocialRecord>, String> {
-        let host = self.current()?;
-        self.runtime()
-            .block_on(get(&host, database, schema, hash, range))
+        self.with_host(|host| {
+            self.runtime()
+                .block_on(get(host, database, schema, hash, range))
+        })
     }
 
     /// Primary keys of `schema`, up to 4096. This is the key list, not a
@@ -92,8 +93,7 @@ impl Node {
     ///
     /// The schema was not declared for this database, or it holds more than 4096 keys.
     pub fn list_records(&self, database: &str, schema: &str) -> Result<Vec<SocialAddress>, String> {
-        let host = self.current()?;
-        self.runtime().block_on(list(&host, database, schema))
+        self.with_host(|host| self.runtime().block_on(list(host, database, schema)))
     }
 
     /// Original bytes of a file-backed record.
@@ -109,11 +109,12 @@ impl Node {
         hash: &str,
         range: Option<&str>,
     ) -> Result<Vec<u8>, String> {
-        let host = self.current()?;
-        self.runtime().block_on(async {
-            let store = opened(&host, database, schema).await?;
-            let key = address(&store, schema, hash, range).await?;
-            social_file::read_original(&store, schema, &key).await
+        self.with_host(|host| {
+            self.runtime().block_on(async {
+                let store = opened(host, database, schema).await?;
+                let key = address(&store, schema, hash, range).await?;
+                social_file::read_original(&store, schema, &key).await
+            })
         })
     }
 
@@ -130,11 +131,12 @@ impl Node {
         hash: &str,
         range: Option<&str>,
     ) -> Result<Option<Vec<u8>>, String> {
-        let host = self.current()?;
-        self.runtime().block_on(async {
-            let store = opened(&host, database, schema).await?;
-            let key = address(&store, schema, hash, range).await?;
-            social_file::read_inline(&store, schema, &key).await
+        self.with_host(|host| {
+            self.runtime().block_on(async {
+                let store = opened(host, database, schema).await?;
+                let key = address(&store, schema, hash, range).await?;
+                social_file::read_inline(&store, schema, &key).await
+            })
         })
     }
 }
@@ -286,6 +288,12 @@ async fn mutation(
         ),
         None => (MutationType::Create, CasExpectation::Absent),
     };
+    if record_json.len() > MAX_RECORD_JSON_BYTES {
+        return Err(format!(
+            "the record JSON is {} bytes; at most {MAX_RECORD_JSON_BYTES} bytes are allowed",
+            record_json.len()
+        ));
+    }
     let value: Value =
         serde_json::from_str(record_json).map_err(|_| "the record is a JSON object".to_owned())?;
     let Value::Object(map) = value else {

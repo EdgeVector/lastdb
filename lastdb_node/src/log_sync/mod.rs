@@ -49,7 +49,6 @@ pub(crate) mod usage;
 mod waiting;
 mod wake;
 
-use std::path::Path;
 use std::sync::Arc;
 
 use cloud_backup_protocol::Digest;
@@ -73,16 +72,20 @@ pub use relay::hung_relay_must_timeout;
 
 /// Resolve the relay base URL for one registered database entry.
 ///
-/// Owned databases (`ReadKey::Derived`) use [`relay_base_url`], staying `None` on
-/// an accountless home without `LASTDB_RELAY_URL` so personal stores keep local
-/// capture off. Joined shared databases (`ReadKey::Given`) resolve `LASTDB_RELAY_URL`,
-/// a per-entry `relay` override, or the endpoint for the share link's environment.
+/// Owned databases (`ReadKey::Derived`) use [`crate::host::Host::relay_base_url`], staying
+/// `None` on an accountless home without an explicit relay so personal stores keep local
+/// capture off. Joined shared databases (`ReadKey::Given`) resolve the host override,
+/// `LASTDB_RELAY_URL`, a per-entry `relay` override, or the endpoint for the share link's
+/// environment.
 #[must_use]
-pub(crate) fn database_relay_url(home: &Path, entry: &crate::host::owned::Entry) -> Option<String> {
+pub(crate) fn database_relay_url(
+    host: &crate::host::Host,
+    entry: &crate::host::owned::Entry,
+) -> Option<String> {
     match &entry.read_key {
-        crate::host::owned::ReadKey::Derived => relay_base_url(home),
+        crate::host::owned::ReadKey::Derived => host.relay_base_url(),
         crate::host::owned::ReadKey::Given { link, owner, .. } => {
-            if let Some(url) = explicit_relay_url() {
+            if let Some(url) = host.relay_url_override.clone().or_else(explicit_relay_url) {
                 return Some(url);
             }
             if let Some(url) = entry
@@ -104,7 +107,7 @@ pub(crate) fn database_relay_url(home: &Path, entry: &crate::host::owned::Entry)
             if !configured.is_empty() {
                 return Some(configured.to_owned());
             }
-            crate::cloud::saved_relay_url_for_environment(home, env)
+            crate::cloud::saved_relay_url_for_environment(&host.home, env)
         }
     }
 }
@@ -115,17 +118,17 @@ pub(crate) fn database_relay_url_by_id(
     database_id: &str,
 ) -> Option<String> {
     let entry = host.owned.row_of(database_id)?;
-    database_relay_url(&host.home, &entry)
+    database_relay_url(host, &entry)
 }
 
 /// True when the home or at least one registered database has a resolved relay URL.
 pub(crate) fn has_any_relay(host: &crate::host::Host) -> bool {
-    relay_base_url(&host.home).is_some()
+    host.relay_base_url().is_some()
         || host
             .owned
             .rows()
             .iter()
-            .any(|entry| database_relay_url(&host.home, entry).is_some())
+            .any(|entry| database_relay_url(host, entry).is_some())
 }
 
 /// Send the spool of every open database with a resolved relay to that relay, and do nothing
@@ -217,17 +220,13 @@ pub enum CloudState {
     Enrolled,
 }
 
-pub(crate) fn database_cloud_state(home: &Path, _database_id: &str) -> CloudState {
-    if !crate::cloud::local_development_relay() && !crate::host::has_cloud_credentials(home) {
+pub(crate) fn wait_for_enrollment(host: &crate::host::Host, _database_id: &str) -> CloudState {
+    if !host.is_local_dev_relay() && !crate::host::has_cloud_credentials(&host.home) {
         return CloudState::NoAccount;
     }
     // Saved credentials count as enrolled; this check does not ask the
     // account service.
     CloudState::Enrolled
-}
-
-pub(crate) fn wait_for_enrollment(host: &crate::host::Host, database_id: &str) -> CloudState {
-    database_cloud_state(&host.home, database_id)
 }
 
 /// Record the pending count of a database whose open store a request reached: the

@@ -2,7 +2,9 @@
 //! from this home's identity. Neither is part of the UniFFI surface.
 
 use std::path::Path;
+use std::sync::Arc;
 
+use super::run_on_worker;
 use crate::host::cloud_sync::{ReclaimStatus, SnapshotState};
 use crate::host::Host;
 
@@ -19,30 +21,32 @@ pub(super) fn restore_peer(
     let key = destination.join(crate::profile::IDENTITY_KEY_FILE);
     crate::profile::private_fs::write_private(&key, seed.as_ref())
         .map_err(|error| format!("the peer identity could not be written: {error}"))?;
-    node.runtime().block_on(crate::log_sync::restore_databases(
-        destination,
-        &seed,
-        relay_url,
-        &[],
-    ))?;
-    Ok(())
+    let destination = destination.to_path_buf();
+    let relay_url = relay_url.to_owned();
+    run_on_worker(node.runtime(), async move {
+        crate::log_sync::restore_databases(&destination, &seed, &relay_url, &[])
+            .await
+            .map(|_| ())
+    })
 }
 
 pub(super) fn publish_and_sweep(node: &super::Node) -> Result<(), String> {
-    let host = node.current()?;
-    crate::log_sync::request_snapshot(&host, None).map(|_| ())?;
-    node.runtime().block_on(async {
-        for _ in 0..TURNS {
-            crate::log_sync::sync_once(&host).await;
-            if let Some(error) = blocked(&host) {
-                return Err(error);
+    node.with_host(|host| {
+        crate::log_sync::request_snapshot(host, None).map(|_| ())?;
+        let host = Arc::clone(host);
+        run_on_worker(node.runtime(), async move {
+            for _ in 0..TURNS {
+                crate::log_sync::sync_once(&host).await;
+                if let Some(error) = blocked(&host) {
+                    return Err(error);
+                }
+                if swept(&host) {
+                    return Ok(());
+                }
+                tokio::task::yield_now().await;
             }
-            if swept(&host) {
-                return Ok(());
-            }
-            tokio::task::yield_now().await;
-        }
-        Err("the snapshot was not published and the log was not swept".into())
+            Err("the snapshot was not published and the log was not swept".into())
+        })
     })
 }
 

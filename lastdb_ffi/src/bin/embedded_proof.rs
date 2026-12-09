@@ -62,8 +62,8 @@ fn prove() -> Result<(), String> {
     writer
         .restore_peer(&peer_home, &homes.relay)
         .map_err(|error| error.to_string())?;
-    let peer =
-        Node::open(peer_home.display().to_string(), None).map_err(|error| error.to_string())?;
+    let peer = Node::open(peer_home.display().to_string(), Some(homes.relay.clone()))
+        .map_err(|error| error.to_string())?;
     absent(&peer, namespace, key, "before the other device wrote")?;
     writer
         .put(namespace, key, body)

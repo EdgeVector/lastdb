@@ -140,7 +140,7 @@ fn content_key(
 /// Local development uses the development environment on the existing wire format.
 /// Hosted links still verify the saved connection against this home's identity.
 fn link_environment(host: &Host, account_id: &AccountId) -> Result<ShareEnvironment, IssueError> {
-    if crate::cloud::local_development_relay() {
+    if host.is_local_dev_relay() {
         return Ok(ShareEnvironment::Dev);
     }
     let creds = match load_verified_cloud_credentials(&host.home) {

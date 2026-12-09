@@ -26,8 +26,7 @@ impl Node {
     /// load.
     pub fn create_database(&self, name: &str, setup: &[u8]) -> Result<ListedDatabase, String> {
         let pieces = setup::parse(setup)?;
-        let host = self.current()?;
-        self.runtime().block_on(create(&host, name, &pieces))
+        self.with_host(|host| self.runtime().block_on(create(host, name, pieces)))
     }
 
     /// Every database in the registry, default first.
@@ -36,20 +35,21 @@ impl Node {
     ///
     /// The node is closed.
     pub fn list_databases(&self) -> Result<Vec<ListedDatabase>, String> {
-        let host = self.current()?;
-        Ok(host
-            .owned
-            .rows()
-            .into_iter()
-            .map(|entry| ListedDatabase {
-                id: entry.id,
-                name: entry.name.unwrap_or_default(),
-            })
-            .collect())
+        self.with_host(|host| {
+            Ok(host
+                .owned
+                .rows()
+                .into_iter()
+                .map(|entry| ListedDatabase {
+                    id: entry.id,
+                    name: entry.name.unwrap_or_default(),
+                })
+                .collect())
+        })
     }
 }
 
-async fn create(host: &Host, name: &str, pieces: &[Piece]) -> Result<ListedDatabase, String> {
+async fn create(host: &Host, name: &str, pieces: Vec<Piece>) -> Result<ListedDatabase, String> {
     let creating = host.owned.lock_creating().await;
     let entry = host
         .owned

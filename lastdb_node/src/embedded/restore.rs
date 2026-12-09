@@ -6,9 +6,9 @@
 
 use std::path::{Path, PathBuf};
 
-use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
-use super::Node;
+use super::{run_on_worker, runtime, Node};
 
 /// Restore `database_ids` into a fresh `destination`, the way
 /// `lastdb backup restore --recovery-phrase-stdin --into <home> --database <id>`
@@ -16,36 +16,34 @@ use super::Node;
 ///
 /// # Errors
 ///
-/// The phrase is not a 32-byte BIP39 phrase, `destination` already exists, or
-/// the relay has nothing to restore. A failed attempt leaves `destination`
-/// untouched so the caller can retry it.
+/// The phrase is not a 32-byte BIP39 phrase, `destination` is empty or already
+/// exists, `relay_url` is invalid, or the relay has nothing to restore. A
+/// failed attempt leaves `destination` untouched so the caller can retry it.
 pub fn restore_from_recovery_phrase(
-    mut phrase: String,
+    phrase: String,
     destination: &Path,
     relay_url: &str,
     database_ids: &[String],
 ) -> Result<(), String> {
-    let seed = match crate::cloud::seed_from_phrase(&phrase) {
-        Ok(seed) => {
-            phrase.zeroize();
-            zeroize::Zeroizing::new(seed)
-        }
-        Err(error) => {
-            phrase.zeroize();
-            return Err(error);
-        }
-    };
+    let phrase = Zeroizing::new(phrase);
+    if destination.as_os_str().is_empty() {
+        return Err("destination is empty".into());
+    }
+    let relay_url = crate::cloud::validate_relay_url(relay_url)?;
+    let seed = Zeroizing::new(crate::cloud::seed_from_phrase(&phrase)?);
+    drop(phrase);
     let staged = Staged::create(destination)?;
     let key = staged.path.join(crate::profile::IDENTITY_KEY_FILE);
     crate::profile::private_fs::write_private(&key, seed.as_ref())
         .map_err(|error| format!("the restored identity could not be written: {error}"))?;
-    let runtime = runtime()?;
-    runtime.block_on(crate::log_sync::restore_databases(
-        &staged.path,
-        &seed,
-        relay_url,
-        database_ids,
-    ))?;
+    let rt = runtime()?;
+    let staged_path = staged.path.clone();
+    let ids = database_ids.to_vec();
+    run_on_worker(&rt, async move {
+        crate::log_sync::restore_databases(&staged_path, &seed, &relay_url, &ids)
+            .await
+            .map(|_| ())
+    })?;
     // The stage started empty, so this id is new. A relay is not required:
     // the file is written here when the restore did not already write one.
     crate::device_identity::device_id(&staged.path)?;
@@ -61,6 +59,9 @@ struct Staged {
 
 impl Staged {
     fn create(destination: &Path) -> Result<Self, String> {
+        if destination.as_os_str().is_empty() {
+            return Err("destination is empty".into());
+        }
         if destination.exists() {
             return Err("a restore needs a fresh home".into());
         }
@@ -68,8 +69,20 @@ impl Staged {
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
+        if !parent.exists() {
+            std::fs::create_dir_all(parent).map_err(|error| {
+                format!("the restore parent directory could not be created: {error}")
+            })?;
+        }
         let path = parent.join(format!(".lastdb-restore-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&path)
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt as _;
+            builder.mode(0o700);
+        }
+        builder
+            .create(&path)
             .map_err(|error| format!("the staged home could not be created: {error}"))?;
         let inode =
             crate::offline_home::DirInode::of_dir(&path).map_err(|error| error.to_string())?;
@@ -109,15 +122,6 @@ impl Drop for Staged {
     }
 }
 
-fn runtime() -> Result<tokio::runtime::Runtime, String> {
-    let stack = fold_db::env_flag::var_or("RUST_MIN_STACK", 0usize).max(64 * 1024 * 1024);
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .thread_stack_size(stack)
-        .build()
-        .map_err(|error| format!("tokio runtime construction failed: {error}"))
-}
-
 impl Node {
     /// The device id of this home, as 64 lowercase hex characters.
     ///
@@ -139,13 +143,14 @@ impl Node {
     ///
     /// The node is closed.
     pub fn spool_pending(&self) -> Result<bool, String> {
-        let host = self.current()?;
-        for database in host.databases.all() {
-            let status = database.store.db_ops().native_runtime().accepted_status();
-            if status.head != status.acked {
-                return Ok(true);
+        self.with_host(|host| {
+            for database in host.databases.all() {
+                let status = database.store.db_ops().native_runtime().accepted_status();
+                if status.head != status.acked {
+                    return Ok(true);
+                }
             }
-        }
-        Ok(false)
+            Ok(false)
+        })
     }
 }

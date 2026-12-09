@@ -49,20 +49,27 @@ impl FfiError {
 impl Node {
     /// Open the node at `data_dir`.
     ///
-    /// `relay_url`, when set, is this process's `LASTDB_RELAY_URL`. An empty
-    /// string leaves the environment alone. A loopback URL also sets
-    /// `LASTDB_DEV_LOCAL_RELAY` so the node treats it as its own relay.
+    /// `relay_url`, when set and non-empty, configures this node's relay URL
+    /// without mutating process environment variables. Non-empty URLs must use
+    /// `https://` or loopback `http://`.
     ///
     /// # Errors
     ///
-    /// The home could not be opened.
+    /// The relay URL is invalid or the home could not be opened.
     #[uniffi::constructor]
     pub fn open(data_dir: String, relay_url: Option<String>) -> Result<Arc<Self>, FfiError> {
-        if let Some(url) = relay_url.filter(|url| !url.is_empty()) {
-            apply_relay_url(&url);
-        }
-        let inner = lastdb_node::embedded::Node::open(data_dir).map_err(FfiError::node)?;
+        let inner = lastdb_node::embedded::Node::open_with_relay(data_dir, relay_url)
+            .map_err(FfiError::node)?;
         Ok(Arc::new(Self { inner }))
+    }
+
+    /// Flush and close every open database on this node. Safe to call more than once.
+    ///
+    /// # Errors
+    ///
+    /// A database did not flush cleanly before the close timeout.
+    pub fn close(&self) -> Result<(), FfiError> {
+        self.inner.close().map_err(FfiError::node)
     }
 
     /// One sync turn. An embedded build that fell behind catches up in this
@@ -123,22 +130,19 @@ impl Node {
     /// Open the node with a seed the host stored.
     ///
     /// `seed` is the 32 bytes [`pairing_commit`] returned. This does not write
-    /// `identity.key`. `relay_url` is applied the same way as [`open`].
+    /// `identity.key`. `relay_url` is scoped to this node just like [`open`].
     ///
     /// # Errors
     ///
-    /// The seed is not 32 bytes, or the home could not be opened.
+    /// The seed is not 32 bytes, the relay URL is invalid, or the home could not be opened.
     #[uniffi::constructor]
     pub fn open_with_seed(
         data_dir: String,
         relay_url: Option<String>,
         seed: Vec<u8>,
     ) -> Result<Arc<Self>, FfiError> {
-        if let Some(url) = relay_url.filter(|url| !url.is_empty()) {
-            apply_relay_url(&url);
-        }
-        let inner =
-            lastdb_node::embedded::Node::open_with_seed(data_dir, seed).map_err(FfiError::node)?;
+        let inner = lastdb_node::embedded::Node::open_with_seed(data_dir, relay_url, seed)
+            .map_err(FfiError::node)?;
         Ok(Arc::new(Self { inner }))
     }
 }
@@ -182,13 +186,5 @@ impl Node {
         self.inner
             .publish_snapshot_and_sweep()
             .map_err(FfiError::node)
-    }
-}
-
-fn apply_relay_url(url: &str) {
-    std::env::set_var("LASTDB_RELAY_URL", url);
-    let loopback = url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:");
-    if loopback {
-        std::env::set_var("LASTDB_DEV_LOCAL_RELAY", "1");
     }
 }
