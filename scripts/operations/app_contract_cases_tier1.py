@@ -24,6 +24,10 @@ ROUND_BANDS = {"first": 0, "clean": 1, "crash": 2}
 LAUNCHER_BIN = """\
 import http.client, json, os, socket, sys
 
+if len(sys.argv) >= 2 and sys.argv[1] == "probe":
+    print("ok")
+    raise SystemExit(0)
+
 class UnixHTTP(http.client.HTTPConnection):
     def __init__(self, path):
         super().__init__("localhost", timeout=30)
@@ -303,7 +307,10 @@ def managed_app_launcher(app, tag, kept=False):
             "access": {"read": [LAUNCHER_SCHEMA], "write": [LAUNCHER_SCHEMA], "extensions": []},
             "schemas": [{"name": LAUNCHER_SCHEMA, "schema_type": "Hash", "record_keys": HASH, "fields": {
                 "note_id": text("Stable note identifier."), "body": text("Note text.")}}],
-            "install": {"links": [{"source": "bin/" + LAUNCHER_APP, "command": LAUNCHER_APP}]},
+            "install": {
+                "links": [{"source": "bin/" + LAUNCHER_APP, "command": LAUNCHER_APP}],
+                "probe": [{"argv": ["./bin/" + LAUNCHER_APP, "probe"], "timeout_s": 15}],
+            },
         }
         (source / "lastdb-app.json").write_text(json.dumps(manifest) + "\n")
         cli_json(node, env, "app", "install", "--from-checkout", str(source), "--accept-install", "--json")
