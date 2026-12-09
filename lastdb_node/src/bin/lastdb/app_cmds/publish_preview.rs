@@ -5,13 +5,14 @@ use super::{
     PublishArgs,
 };
 use serde_json::{json, Value};
+use std::path::Path;
 
 fn validate(args: &PublishArgs) -> Result<Value, (&'static str, String)> {
     if !matches!(args.env.as_deref(), None | Some("dev" | "prod")) {
         return Err(("declaration", "--env must be dev or prod".into()));
     }
-    let listing = build_publish_payload(None, args, None)
-        .map_err(|error| ("declaration", error))?;
+    let listing =
+        build_publish_payload(None, args, None).map_err(|error| ("declaration", error))?;
     let manifest = args
         .manifest
         .canonicalize()
