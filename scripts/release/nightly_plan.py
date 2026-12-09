@@ -90,7 +90,7 @@ def _metadata_error(out, err, code):
                          _uint(fields.get("x-ratelimit-remaining")))
 
 
-def _capture(command, body=b"", timeout=45):
+def _capture(command, body=b"", timeout=45, env=None):
     """Read bounded child output without exposing its stderr or environment."""
     streams, buffers = selectors.DefaultSelector(), {"out": bytearray(), "err": bytearray()}
     process = None
@@ -99,7 +99,7 @@ def _capture(command, body=b"", timeout=45):
             source.write(body)
             source.seek(0)
             process = subprocess.Popen(command, stdin=source, stdout=subprocess.PIPE,
-                                       stderr=subprocess.PIPE)
+                                       stderr=subprocess.PIPE, env=env)
             streams.register(process.stdout, selectors.EVENT_READ, "out")
             streams.register(process.stderr, selectors.EVENT_READ, "err")
             deadline = time.monotonic() + timeout
