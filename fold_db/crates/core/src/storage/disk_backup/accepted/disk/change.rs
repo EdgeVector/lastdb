@@ -51,7 +51,9 @@ impl Log {
             |state| state.opened_frontier,
         );
         let Some(seq) = store::chain_seq(physical, chain_key)?.filter(|&seq| seq > 0) else {
-            if (inner.history || inner.state.as_ref().is_none_or(|s| s.snapshot_required))
+            if inner.state.is_none()
+                && inner.history
+                && !crate::storage::disk_backup::prearm::has_ready(physical)
                 && store::has_any_stream_head(physical)?
             {
                 inner.state = Some(fresh(opened, false));
@@ -105,6 +107,57 @@ impl Log {
             _ => return Err(Error::Snapshot),
         };
         inner.change(state, Vec::new())
+    }
+
+    /// True when this home still owes its first snapshot and has never acknowledged or
+    /// checkpointed any spool upload.
+    pub(in crate::storage::disk_backup) fn is_unstarted_initial(&self) -> bool {
+        self.lock().is_ok_and(|inner| match &inner.state {
+            Some(state) => {
+                state.version == STATE_VERSION
+                    && state.snapshot_required
+                    && state.acked == 0
+                    && state.upload.is_none()
+            }
+            None => inner.history && !inner.blocked,
+        })
+    }
+
+    /// Clear unsent local spool entries and the local device chain head before re-cutting the
+    /// initial snapshot, preserving `snapshot_required = true` and `acked = 0`.
+    pub(in crate::storage::disk_backup) fn clear_for_initial_snapshot(
+        &self,
+        physical: &V2Home,
+        chain_key: Option<&str>,
+    ) -> Result<Option<Change>, Error> {
+        let inner = self.lock()?;
+        let unstarted = match &inner.state {
+            Some(state) => {
+                state.version == STATE_VERSION
+                    && state.snapshot_required
+                    && state.acked == 0
+                    && state.upload.is_none()
+            }
+            None => inner.history && !inner.blocked,
+        };
+        if !unstarted {
+            return Err(Error::Snapshot);
+        }
+        let mut ops = store::clear_ops(physical)?;
+        if let Some(key) = chain_key {
+            if let Some(hides) = store::chain_bytes(physical, key)? {
+                ops.push(
+                    HomeMutation::new(crate::storage::format::METADATA_NAMESPACE, key, None)
+                        .with_hides(hides),
+                );
+            }
+        }
+        if ops.is_empty() && !inner.blocked && inner.head == 0 {
+            return Ok(None);
+        }
+        let mut change = inner.change(fresh(physical.current_root().frontier(), true), ops)?;
+        change.clears = true;
+        Ok(Some(change))
     }
 
     /// The change that empties the spool of a restored home: the installed files carry the

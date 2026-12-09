@@ -61,7 +61,7 @@ use super::snapshot_known as known;
 use super::snapshot_lane as lane;
 use super::snapshot_manifest::{self as manifest, Manifest};
 use super::snapshot_state::{
-    clear_unverified, load_last, record_published, unverified, Last, PublishedCut, Report, SNAPSHOT,
+    clear_unverified, load_last, record_published, unverified, PublishedCut, Report, SNAPSHOT,
 };
 use super::snapshot_upload::{
     check_unchanged, elapsed_ms, ensure_birth, upload_and_name, UnchangedCheck, UploadOpts,
@@ -157,6 +157,7 @@ async fn upload(ctx: &Ctx<'_>, base: String, frozen: Frozen, request: Option<Str
         Ok((report, fresh)) => {
             tracing::info!(target: "lastdbd::log_sync", seq = report.snapshot_seq, files = report.files, uploaded = report.uploaded_files, "snapshot published");
             if !fresh {
+                known::clear_refusal(&ctx.host.home, &ctx.database_id);
                 known::mark(ctx, prior.0, prior.1);
             }
             if let Some(nonce) = &request {
@@ -168,11 +169,11 @@ async fn upload(ctx: &Ctx<'_>, base: String, frozen: Frozen, request: Option<Str
             }
         }
         Err(error) => {
-            known::mark(ctx, prior.0, prior.1);
-            let _ = failed(ctx, request.as_deref(), error.clone());
             if !error.starts_with(TOO_LARGE) {
+                known::mark(ctx, prior.0, prior.1);
                 tracing::warn!(target: "lastdbd::log_sync", %error, "snapshot failed");
             }
+            let _ = failed(ctx, request.as_deref(), error);
         }
     }
 }
@@ -198,22 +199,12 @@ fn failed(ctx: &Ctx<'_>, request: Option<&str>, error: String) -> Result<(), Str
 }
 
 async fn auto_due(ctx: &Ctx<'_>, client: &RelayClient) -> Result<bool, String> {
-    let last =
-        load_last(&ctx.host.home, &ctx.database_id)?.filter(|last| same_relay(ctx, client, last));
+    let last = load_last(&ctx.host.home, &ctx.database_id)?
+        .filter(|last| known::same_relay(ctx, &client.base, last.relay.as_deref()));
     let (through, own_seq) = last
         .as_ref()
         .map_or((&[][..], 0), |last| (last.through.as_slice(), last.own_seq));
     Ok(super::snapshot_entry::entries_since(ctx, through, own_seq).await? >= AUTO_SNAPSHOT_ENTRIES)
-}
-
-fn same_relay(ctx: &Ctx<'_>, client: &RelayClient, last: &Last) -> bool {
-    let want = known::origin(&client.base);
-    match &last.relay {
-        Some(saved) => saved == &want,
-        None => known::known(&ctx.host.home, &ctx.database_id)
-            .and_then(|status| status.relay)
-            .is_some_and(|saved| saved == want),
-    }
 }
 
 /// Publish the first snapshot of a home that held data before it began to capture writes.
@@ -224,9 +215,10 @@ pub(super) async fn run_first(ctx: &Ctx<'_>, client: &RelayClient) -> Result<(),
             return Err(message);
         }
     }
-    let prior = ctx.host.cloud_sync.snapshot_for(&ctx.database_id);
+    let recut = request.is_some() || known::has_refusal(&ctx.host.home, &ctx.database_id);
+    let prior = known::resting_state(&ctx.host.home, &ctx.database_id);
     known::mark(ctx, SnapshotState::InProgress, None);
-    let outcome = run_first_inner(ctx, client).await;
+    let outcome = run_first_inner(ctx, client, recut).await;
     match outcome {
         Ok(report) => {
             if let Some(nonce) = request.as_deref() {
@@ -240,7 +232,7 @@ pub(super) async fn run_first(ctx: &Ctx<'_>, client: &RelayClient) -> Result<(),
             if error.starts_with(TOO_LARGE) {
                 known::refused(ctx, &error);
             } else {
-                known::mark(ctx, prior.state, prior.message);
+                known::mark(ctx, prior.0, prior.1);
             }
             if let Some(nonce) = request.as_deref() {
                 SNAPSHOT.fail(&ctx.host.home, &ctx.database_id, nonce, &error);
@@ -250,7 +242,19 @@ pub(super) async fn run_first(ctx: &Ctx<'_>, client: &RelayClient) -> Result<(),
     }
 }
 
-async fn run_first_inner(ctx: &Ctx<'_>, client: &RelayClient) -> Result<Report, String> {
+async fn run_first_inner(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    recut: bool,
+) -> Result<Report, String> {
+    if recut {
+        let streams = list_streams(ctx, client).await?.unwrap_or_default();
+        require_empty_for_first(ctx, client, &streams).await?;
+        let db = ctx.store.db_ops();
+        db.recut_initial_snapshot()
+            .await
+            .map_err(|error| format!("cannot recut initial snapshot: {error}"))?;
+    }
     let Some(frozen) = freeze(ctx, true).await? else {
         return Err("the preserved files of the first snapshot are missing".into());
     };
@@ -272,7 +276,7 @@ async fn run_first_inner(ctx: &Ctx<'_>, client: &RelayClient) -> Result<Report, 
 async fn freeze(ctx: &Ctx<'_>, first: bool) -> Result<Option<Frozen>, String> {
     let work = NativeCloudWorkGuard::acquire().map_err(|error| error.to_string())?;
     let started = Instant::now();
-    let held = ctx.host.cloud_sync.snapshot_for(&ctx.database_id);
+    let prior = known::resting_state(&ctx.host.home, &ctx.database_id);
     let db = ctx.store.db_ops();
     let captured = if first {
         db.capture_initial_snapshot().await
@@ -288,7 +292,7 @@ async fn freeze(ctx: &Ctx<'_>, first: bool) -> Result<Option<Frozen>, String> {
         through: through_of(ctx, &cut.heads)?,
         cut,
         started,
-        prior: (held.state, held.message),
+        prior,
         _work: work,
     }))
 }
@@ -318,7 +322,7 @@ async fn publish_cut(
     let streams = list_streams(ctx, client).await?.unwrap_or_default();
     let mut cached_held = None;
     if let Some(last) = load_last(&ctx.host.home, &ctx.database_id)?
-        .filter(|last| same_relay(ctx, client, last))
+        .filter(|last| known::same_relay(ctx, &client.base, last.relay.as_deref()))
         .filter(|last| last.manifest.files == files && last.through == through)
     {
         match check_unchanged(ctx, client, &streams, &last).await? {

@@ -21,7 +21,6 @@ struct TrackerState {
     booted_without_relay: bool,
     connected: bool,
     environment: Option<String>,
-    captures_accepted: bool,
     payment_hold: bool,
     boot_error: Option<String>,
     turn_error: Option<String>,
@@ -122,7 +121,7 @@ pub(crate) struct CloudSyncTracker {
 
 impl CloudSyncTracker {
     /// `default_id`: the database whose snapshot and cleanup the status shows at its top.
-    pub(crate) fn from_boot(home: &Path, default_id: &str, captures_accepted: bool) -> Self {
+    pub(crate) fn from_boot(home: &Path, default_id: &str) -> Self {
         let booted_without_relay = crate::cloud::relay_base_url(home).is_none();
         let (connected, environment, boot_error) = read_home_connection(home);
         let personal_database_id = Some(default_id.to_owned());
@@ -133,7 +132,6 @@ impl CloudSyncTracker {
                 booted_without_relay,
                 connected,
                 environment,
-                captures_accepted,
                 payment_hold,
                 boot_error,
                 turn_error: None,
@@ -146,12 +144,13 @@ impl CloudSyncTracker {
     }
 
     /// Trigger a clean in-place soft restart when the daemon booted without
-    /// a relay and relay credentials have now been enrolled.
-    pub(crate) fn wake_or_restart_if_uncaptured(&self, home: &Path) -> bool {
+    /// a relay, at least one open owned database is still uncaptured, and
+    /// relay credentials have now been enrolled.
+    pub(crate) fn wake_or_restart_if_uncaptured(&self, home: &Path, has_uncaptured: bool) -> bool {
         let eligible = {
             let mut guard = self.lock();
             guard.refresh_connection_if_disconnected();
-            guard.booted_without_relay && !guard.captures_accepted
+            guard.booted_without_relay && has_uncaptured
         };
         eligible && crate::cloud::relay_base_url(home).is_some() && crate::soft_restart::request()
     }
@@ -277,15 +276,6 @@ impl CloudSyncTracker {
         self.lock().maintenance(database_id).snapshot = snapshot;
     }
 
-    /// The recorded snapshot status of one database (empty when none is recorded yet).
-    pub(crate) fn snapshot_for(&self, database_id: &str) -> SnapshotStatus {
-        self.lock()
-            .maintenance
-            .get(database_id)
-            .map(|kept| kept.snapshot.clone())
-            .unwrap_or_default()
-    }
-
     /// Mark the snapshot of the database as `state` (in progress or blocked), keeping the facts
     /// of the newest one.
     pub(crate) fn mark_snapshot(
@@ -328,7 +318,7 @@ impl CloudSyncTracker {
 
     /// The status of the node. The snapshot and the sweep at its top are the ones of the
     /// default database; every database has its own in its entry.
-    pub(crate) fn snapshot(&self) -> CloudSyncStatus {
+    pub(crate) fn snapshot(&self, captures_accepted: bool) -> CloudSyncStatus {
         let mut guard = self.lock();
         guard.refresh_connection_if_disconnected();
         let mut databases = guard.databases.clone();
@@ -342,7 +332,7 @@ impl CloudSyncTracker {
         CloudSyncStatus {
             connected: guard.connected,
             environment: guard.environment.clone(),
-            captures_accepted: guard.captures_accepted,
+            captures_accepted,
             payment_hold: guard.payment_hold,
             last_error: guard.effective_last_error(),
             databases,

@@ -19,6 +19,12 @@ const SOURCE_FRONTIER: &str = disk_format::layout::PREARM_SOURCE_FRONTIER_FILE;
 const MAX_FILES: usize = 4096;
 const MAX_FILE_BYTES: u64 = 5_000_000_000;
 
+pub(in crate::storage::disk_backup) fn has_ready(physical: &V2Home) -> bool {
+    checkpoint_path(physical, READY)
+        .and_then(|ready| private_directory(&ready))
+        .unwrap_or(false)
+}
+
 /// Keep the files of the home exactly as they are now, as the cut of its first snapshot, and
 /// record that cut in the spool.
 ///
@@ -28,29 +34,67 @@ const MAX_FILE_BYTES: u64 = 5_000_000_000;
 /// A cut left by an earlier start that still matches the files is kept.
 pub(super) fn stage_and_pin(runtime: &PackRuntime, log: &Log, key: &[u8; 32]) -> StorageResult<()> {
     let physical = &runtime.physical;
-    let data_root = data(physical)?;
     let ready = checkpoint_path(physical, READY)?;
     let frontier = physical.current_root().frontier();
-    let pin = |frontier| {
-        let change = log
-            .pin_initial_frontier(frontier)
-            .map_err(accepted::storage)?;
-        log.apply(change, |ops| runtime.commit(ops))?;
-        laststore::flush_drive(physical.path()).map_err(map)
-    };
     if let Some(saved) = open(physical, key)? {
         if saved.native_frontier == frontier {
             File::open(ready.parent().ok_or_else(unavailable)?)?.sync_all()?;
-            return pin(frontier);
+            return pin_frontier(runtime, log, frontier);
         }
         // No entry exists yet, so the files may be cut again.
         release(physical)?;
     }
+    runtime.settle_runs()?;
+    stage_fresh(runtime, log, key)
+}
+
+/// Replace the preserved first-snapshot cut with the freshly settled live store and clear
+/// any unsent local spool entries now baked into that cut.
+///
+/// The caller holds the write gate and has confirmed the relay holds no streams or snapshot
+/// covering streams yet. Releasing the previous cut before clearing the spool ensures an
+/// interrupted clear is finished on the next boot by [`PackRuntime::begin_first_snapshot`].
+pub(super) fn recut_and_pin(runtime: &PackRuntime, log: &Log, key: &[u8; 32]) -> StorageResult<()> {
+    if !log.is_unstarted_initial() {
+        return Err(StorageError::invalid(
+            "initial snapshot can only be re-cut before any entry is uploaded",
+        ));
+    }
+    cas_delete::require_clear(&runtime.physical)?;
+    release(&runtime.physical)?;
+    let chain = runtime
+        .capture_author()
+        .map(|author| crate::storage::format::metadata::chain_key(author.device()));
+    if let Some(change) = log
+        .clear_for_initial_snapshot(&runtime.physical, chain.as_deref())
+        .map_err(accepted::storage)?
+    {
+        log.apply(change, |ops| runtime.commit(ops))?;
+    }
+    runtime.settle_runs()?;
+    stage_fresh(runtime, log, key)
+}
+
+fn stage_fresh(runtime: &PackRuntime, log: &Log, key: &[u8; 32]) -> StorageResult<()> {
+    let physical = &runtime.physical;
+    let data_root = data(physical)?;
+    let ready = checkpoint_path(physical, READY)?;
     cas_delete::require_clear(physical)?;
+    let _references = crate::storage::local_file_ref::catalog_lock(runtime)?;
     let cut =
         DatabaseSnapshot::from_roots(physical, Vec::new())?.with_local_files(physical, key)?;
+    let frontier = cut.native_frontier;
+    drop(_references);
     stage(data_root, &ready, &cut)?;
-    pin(frontier)
+    pin_frontier(runtime, log, frontier)
+}
+
+fn pin_frontier(runtime: &PackRuntime, log: &Log, frontier: u64) -> StorageResult<()> {
+    let change = log
+        .pin_initial_frontier(frontier)
+        .map_err(accepted::storage)?;
+    log.apply(change, |ops| runtime.commit(ops))?;
+    laststore::flush_drive(runtime.physical.path()).map_err(map)
 }
 
 pub(super) fn open(physical: &V2Home, key: &[u8; 32]) -> StorageResult<Option<DatabaseSnapshot>> {

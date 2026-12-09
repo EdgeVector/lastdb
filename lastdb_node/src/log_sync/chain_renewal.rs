@@ -80,10 +80,21 @@ pub(super) async fn renew_owned(
         {
             next_deadline = Some(next_deadline.map_or(later, |held: u64| held.min(later)));
         }
-        if let Err(error) = renewed {
-            let error = format!("grant renewal on {database_id}: {error:?}");
-            tracing::warn!(target: "lastdbd::log_sync", %error, "grant renewal failed");
-            last_error = Err(error);
+        match renewed {
+            Ok(Some(reply))
+                if reply.renew_until_ms.is_some_and(|ru| ru > reply.until_ms)
+                    && reply.period_ms >= mutation_log::MIN_RENEWAL_PERIOD_MS =>
+            {
+                let next_due = reply.until_ms.saturating_sub(reply.period_ms / 2);
+                next_deadline =
+                    Some(next_deadline.map_or(next_due, |held: u64| held.min(next_due)));
+            }
+            Ok(_) => {}
+            Err(error) => {
+                let error = format!("grant renewal on {database_id}: {error:?}");
+                tracing::warn!(target: "lastdbd::log_sync", %error, "grant renewal failed");
+                last_error = Err(error);
+            }
         }
     }
     last_error.map(|()| next_deadline)
