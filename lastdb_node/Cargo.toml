@@ -1,5 +1,6 @@
 [package]
 autotests = false
+autobins = false
 name = "lastdb_node"
 version.workspace = true
 edition.workspace = true
@@ -33,6 +34,9 @@ path = "src/bin/log_sync_relay_timeout_probe.rs"
 # `<home>/telemetry-opt-in`. See README.md and SECURITY.md for disclosures.
 default = ["sentry-telemetry"]
 sentry-telemetry = ["observability/sentry"]
+# In-process node for an app (the iOS shard client). Compiles out the Unix
+# socket server and peer credentials. Default features stay the shipping daemon.
+embedded = ["fold_db/embedded"]
 
 [dependencies]
 cloud_backup_protocol = { path = "../cloud_backup_protocol" }

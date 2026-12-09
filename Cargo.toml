@@ -52,6 +52,10 @@ members = [
     # archive/desktop-dmg-pre-removal.)
     "lastdb_node",
 
+    # In-process FFI for an app that links the node. The shipping daemon
+    # does not depend on this crate. Default features do not enable `embedded`.
+    "lastdb_ffi",
+
     # Storage-v2 disk engine crate (`laststore::disk_run`) vendored in-tree so
     # workspace builds require no sibling repos.
     "vendor/laststore",

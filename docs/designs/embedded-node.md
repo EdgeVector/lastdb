@@ -1,0 +1,89 @@
+# Embedded node
+
+Date: 2026-12-09. Status: in review.
+
+The shipping `lastdbd` / `lastdb` binaries are unchanged. They are built
+without the `embedded` feature. A device that falls behind the relay still
+stops cleanly and re-execs (`lastdb_node/src/soft_restart.rs`).
+
+## Feature
+
+`lastdb_node`'s `embedded` feature compiles out:
+
+- the Unix socket server (`exec`, including `uds_server.rs`, and `lastdb_uds`)
+- Unix peer-credential reads (`fold_db`'s `embedded` feature drops `peer_cred`)
+- Seatbelt, launchd, and the updater (the `lastdb` CLI source is not linked)
+
+An iOS build of the library (`target_os = "ios"`) also omits the socket
+server, because that target has no owner-socket peer credentials. In-process
+catch-up is on only for the `embedded` feature, not for every iOS compile.
+
+Default features stay `sentry-telemetry`.
+
+## FFI
+
+`lastdb_ffi` is a UniFFI proc-macro crate (`uniffi::setup_scaffolding`).
+`Node` exposes:
+
+| Call | Behavior |
+|---|---|
+| `open(data_dir, relay_url)` | Lock and boot that home. A relay URL sets `LASTDB_RELAY_URL`. |
+| `sync_tick()` | One sync turn, no pause. An embedded build that fell behind catches up before this returns. |
+| `put` / `get` / `list` | Records in the app namespace schema `{namespace}/Item` (hash key, `body` string). `list` is that schema's primary keys, capped at 4096. |
+| `catch_up_in_process()` | Close the store, open it again, replay from the relay. Does not re-exec. |
+| `pairing_import` | Named stub. It will call `lastdb_node::pairing::pairing_import` when that function exists. This change does not implement pairing. |
+
+The crate builds a `staticlib` for an app to link. The Linux proof binary
+`embedded_proof` is not part of the UniFFI surface.
+
+## Catch-up
+
+The daemon path is the same: a behind mark, `soft_restart::request`, clean
+stop, `exec`. The embedded build writes the same mark and sets an in-process
+flag instead. Catch-up stops the snapshot upload lane (the same stop the
+daemon uses when it shuts down), closes every store, drops the last handle,
+opens the home, and runs the existing startup catch-up
+(`log_sync::catch_up_at_start`).
+A snapshot waiting beside a store is moved in by that next open, still in
+this process. If a closed store is still held, the call returns an error. It
+does not re-exec.
+
+## Proof
+
+`.github/workflows/ci-required.yml` job `embedded_node` builds
+`lastdb_ffi` with `--features embedded` on the existing Linux runner and runs
+`embedded_proof`. One device writes a record and syncs it. A second device is
+restored from the same identity and does not see that record. The writer
+publishes a snapshot and sweeps, so the relay drops the log the second device
+has not read. In-process catch-up installs the snapshot, and the writer's
+record is readable. The process is not replaced. The relay sends its bound
+address on a channel. The proof does not sleep.
+
+## iOS simulator
+
+`.github/workflows/embedded-ios.yml` runs on the public `macos-latest` runner.
+It has no secrets and does not sleep. It runs on pull requests that change
+`lastdb_ffi` or `lastdb_node`, or the workspace files those builds use
+(`Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo`, the Rust setup
+action, and the workflow itself). The same path filter applies to pushes to
+`main`. `workflow_dispatch` runs it with no path filter.
+
+The job adds the `aarch64-apple-ios-sim` target and runs:
+
+```
+cargo build -p lastdb_ffi --features embedded --locked --target aarch64-apple-ios-sim
+```
+
+That produces `target/aarch64-apple-ios-sim/debug/liblastdb_ffi.a`. The job
+then writes Swift bindings from that static library with the host
+`uniffi-bindgen` binary (`lastdb_ffi` feature `bindgen`, UniFFI 0.33 library
+mode) and checks that `lastdb_ffi.swift` contains `catchUpInProcess`. The
+generated files stay in the runner's temporary directory.
+
+A Linux host cannot run this build. `sha2-asm`'s build script looks up the
+iphonesimulator SDK with `xcrun`, and `ring` and `aws-lc-sys` need that SDK
+too. `xcrun` ships with Xcode, which the macOS runner has.
+
+`.cargo/config.toml` sets the same ARMv8 AES cfgs on
+`aarch64-apple-ios` and `aarch64-apple-ios-sim` as on the other Apple ARM
+targets, so the simulator build uses the hardware cipher.

@@ -282,6 +282,31 @@ publish-time advice/links printing, the README/SDK pointers, and the CI proof:
 The proof runs the CI-built CLI against the signed PROD rank file and the
 bundled examples. No unit tests. No primary data.
 
+### Scoped extension: embedded node proof (2026-12-09)
+
+The embedded node leaves the shipping daemon unchanged. Two CI checks cover
+the in-process build. Neither uses a primary home, a secret, or a paid Apple
+service.
+
+This authorizes only:
+
+- `lastdb_ffi/src/bin/embedded_proof.rs`
+- the `embedded_node` job in `.github/workflows/ci-required.yml`
+- `.github/workflows/embedded-ios.yml`
+
+`embedded_node` builds `lastdb_ffi` with `--features embedded` on the existing
+Linux runner and runs the proof. One device writes a record. A second device
+of the same identity is behind the relay's trim. In-process catch-up installs
+the snapshot, and the other device's record is readable. The proof does not sleep.
+
+`embedded-ios.yml` runs on pull requests that touch `lastdb_ffi` or
+`lastdb_node` (and the workspace files those builds use), on main for those
+paths, and on `workflow_dispatch`. It builds `lastdb_ffi` with
+`--features embedded` for `aarch64-apple-ios-sim` and writes Swift bindings
+from that static library. It has no secrets and does not sleep.
+
+Keep every other test target retired.
+
 ### Scoped extension: signed snapshot round trip — RETIRED (cloud API v3)
 
 Snapshot roundtrip DEV CI and `snapshot_gate*.py` were removed with the
