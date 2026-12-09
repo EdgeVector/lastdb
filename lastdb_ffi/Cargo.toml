@@ -13,6 +13,8 @@ workspace = true
 default = []
 # Compiles out the Unix socket server in lastdb_node and turns on in-process catch-up.
 embedded = ["lastdb_node/embedded", "dep:reference_relay"]
+# Host-only UniFFI CLI. The iOS job uses it to write Swift bindings.
+bindgen = ["uniffi/cli"]
 
 [dependencies]
 lastdb_node = { path = "../lastdb_node" }
@@ -35,3 +37,10 @@ path = "src/bin/embedded_proof.rs"
 bench = false
 test = false
 required-features = ["embedded"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+bench = false
+test = false
+required-features = ["bindgen"]
