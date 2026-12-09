@@ -79,7 +79,7 @@ def _sign_delegated_tarball_meta(root_pub, delegate_key, sha, gz_bytes, app_id):
     root_b64 = encode(root_pub.public_key().public_bytes_raw())
     del_b64 = encode(delegate_key.public_key().public_bytes_raw())
     del_stmt = {
-        "kind": "lastdb:publisher-delegation:v1",
+        "kind": "lastdb:app-publisher-delegation:v1",
         "publisher_key": root_b64,
         "delegate_key": del_b64,
         "app_id": app_id,
