@@ -73,14 +73,14 @@ fn dispatch(line: &str, seeds: &Mutex<HashMap<String, Vec<u8>>>) -> Result<Strin
 }
 
 fn start(home: &str) -> Result<String, String> {
-    let payload = pairing_start(home.to_owned()).map_err(|error| error.to_string())?;
+    let payload = pairing_start(home).map_err(|error| error.to_string())?;
     Ok(format!("ok\t{payload}"))
 }
 
 fn poll(mut parts: std::str::Split<'_, char>) -> Result<String, String> {
     let home = parts.next().ok_or("poll needs a home")?;
     let payload = parts.next().ok_or("poll needs a payload")?;
-    match pairing_poll(home.to_owned(), payload.to_owned()).map_err(|error| error.to_string())? {
+    match pairing_poll(home, payload).map_err(|error| error.to_string())? {
         None => Ok("waiting".to_owned()),
         Some(preview) => Ok(format!(
             "ready\t{}\t{}\t{}",
@@ -98,8 +98,8 @@ fn commit(
     let home = parts.next().ok_or("commit needs a home")?.to_owned();
     let payload = parts.next().ok_or("commit needs a payload")?;
     let fingerprint = parts.next().ok_or("commit needs a fingerprint")?;
-    let imported = pairing_commit(home.clone(), payload.to_owned(), fingerprint.to_owned())
-        .map_err(|error| error.to_string())?;
+    let imported =
+        pairing_commit(&home, payload, fingerprint).map_err(|error| error.to_string())?;
     if imported.seed.len() != 32 {
         return Err("commit returned a seed that is not 32 bytes".into());
     }
@@ -157,7 +157,7 @@ fn synced_body(node: &Node, namespace: &str, key: &str) -> Result<String, String
 }
 
 fn cancel(home: &str) -> Result<String, String> {
-    pairing_cancel(home.to_owned()).map_err(|error| error.to_string())?;
+    pairing_cancel(home).map_err(|error| error.to_string())?;
     Ok("ok".to_owned())
 }
 

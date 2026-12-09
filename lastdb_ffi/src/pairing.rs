@@ -43,8 +43,8 @@ pub struct PairingImported {
 ///
 /// Pairing is off, or the session could not be written.
 #[uniffi::export]
-pub fn pairing_start(data_dir: String) -> Result<String, FfiError> {
-    let home = home(&data_dir)?;
+pub fn pairing_start(data_dir: &str) -> Result<String, FfiError> {
+    let home = home(data_dir)?;
     lastdb_node::pairing::show_code(home).map_err(FfiError::node)
 }
 
@@ -56,9 +56,9 @@ pub fn pairing_start(data_dir: String) -> Result<String, FfiError> {
 ///
 /// Pairing is off, the code expired, or the object is not this session's.
 #[uniffi::export]
-pub fn pairing_poll(data_dir: String, payload: String) -> Result<Option<PairingPreview>, FfiError> {
-    let home = home(&data_dir)?;
-    let found = block_on(lastdb_node::pairing::poll(home, &payload))?;
+pub fn pairing_poll(data_dir: &str, payload: &str) -> Result<Option<PairingPreview>, FfiError> {
+    let home = home(data_dir)?;
+    let found = block_on(lastdb_node::pairing::poll(home, payload))?;
     Ok(found.map(preview_from))
 }
 
@@ -74,15 +74,15 @@ pub fn pairing_poll(data_dir: String, payload: String) -> Result<Option<PairingP
 /// home is not free to take the identity.
 #[uniffi::export]
 pub fn pairing_commit(
-    data_dir: String,
-    payload: String,
-    fingerprint: String,
+    data_dir: &str,
+    payload: &str,
+    fingerprint: &str,
 ) -> Result<PairingImported, FfiError> {
-    let home = home(&data_dir)?;
+    let home = home(data_dir)?;
     let committed = block_on(lastdb_node::pairing::commit_for_host(
         home,
-        &payload,
-        &fingerprint,
+        payload,
+        fingerprint,
     ))?;
     Ok(PairingImported {
         fingerprint: committed.fingerprint,
@@ -99,8 +99,8 @@ pub fn pairing_commit(
 ///
 /// Pairing is off, or the mailbox object could not be deleted after the key was.
 #[uniffi::export]
-pub fn pairing_cancel(data_dir: String) -> Result<(), FfiError> {
-    let home = home(&data_dir)?;
+pub fn pairing_cancel(data_dir: &str) -> Result<(), FfiError> {
+    let home = home(data_dir)?;
     block_on(lastdb_node::pairing::cancel(home))
 }
 

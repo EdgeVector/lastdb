@@ -78,6 +78,8 @@ impl AppGrant {
     }
 }
 
+/// Registration failures. The owner socket is the only caller.
+#[cfg(not(any(feature = "embedded", target_os = "ios")))]
 pub(crate) enum RegisterError {
     Invalid,
     Limit,
@@ -109,10 +111,13 @@ impl AppGrants {
 
     /// Replace the grant for this app. The same app id keeps one grant.
     ///
+    /// The owner socket is the only caller. An embedded or iOS build has no socket.
+    ///
     /// A grant equal to the one already held answers success and does not
     /// write the file. Equal compares the read side, the write side, the
     /// extensions, and the data folder. A side is equal when both are `"*"`
     /// or both are the same set of schema names.
+    #[cfg(not(any(feature = "embedded", target_os = "ios")))]
     pub(crate) fn register(&self, grant: AppGrant) -> Result<(), RegisterError> {
         if !grant_ok(&grant) {
             return Err(RegisterError::Invalid);
@@ -138,7 +143,9 @@ impl AppGrants {
     /// Drop the grant for this app.
     ///
     /// No stored grant answers success and does not write the file. A later
-    /// `register` of the same app id creates a new grant.
+    /// `register` of the same app id creates a new grant. The owner socket is
+    /// the only caller.
+    #[cfg(not(any(feature = "embedded", target_os = "ios")))]
     pub(crate) fn unregister(&self, app: &str) -> Result<bool, RegisterError> {
         if !app_identity_crypto::valid_app_id(app) {
             return Err(RegisterError::Invalid);
@@ -163,6 +170,7 @@ impl AppGrants {
     }
 }
 
+#[cfg(not(any(feature = "embedded", target_os = "ios")))]
 fn store_next(
     store: &mut Store,
     next: BTreeMap<String, Arc<AppGrant>>,
@@ -183,6 +191,7 @@ fn store_next(
     Ok(())
 }
 
+#[cfg(not(any(feature = "embedded", target_os = "ios")))]
 fn same_grant(held: &AppGrant, grant: &AppGrant) -> bool {
     held.read == grant.read
         && held.write == grant.write
@@ -232,6 +241,7 @@ fn data_ok(data: Option<&Path>) -> bool {
         .is_some_and(|text| (1..=MAX_DATA_LEN).contains(&text.len()) && path.is_absolute())
 }
 
+#[cfg(not(any(feature = "embedded", target_os = "ios")))]
 fn encode(grants: &BTreeMap<String, Arc<AppGrant>>) -> Option<Vec<u8>> {
     let apps = grants
         .iter()
@@ -244,6 +254,7 @@ fn encode(grants: &BTreeMap<String, Arc<AppGrant>>) -> Option<Vec<u8>> {
     .ok()
 }
 
+#[cfg(not(any(feature = "embedded", target_os = "ios")))]
 fn stored_from(grant: &AppGrant) -> StoredGrant {
     StoredGrant {
         read: stored_schemas(&grant.read),
@@ -256,6 +267,7 @@ fn stored_from(grant: &AppGrant) -> StoredGrant {
     }
 }
 
+#[cfg(not(any(feature = "embedded", target_os = "ios")))]
 fn stored_schemas(schemas: &SchemaGrant) -> StoredSchemas {
     match schemas {
         SchemaGrant::All => StoredSchemas::All(app_identity_crypto::ALL_SCHEMAS.to_owned()),

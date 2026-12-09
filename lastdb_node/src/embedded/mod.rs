@@ -54,7 +54,6 @@ impl Node {
     #[cfg(feature = "embedded")]
     pub fn open_with_seed(data_dir: impl AsRef<Path>, seed: Vec<u8>) -> Result<Self, String> {
         let bytes: [u8; 32] = seed
-            .as_slice()
             .try_into()
             .map_err(|_| "the node seed is 32 bytes".to_string())?;
         let seed = Zeroizing::new(bytes);
@@ -239,7 +238,7 @@ fn boot_open(
 ) -> Result<Arc<Host>, String> {
     #[cfg(feature = "embedded")]
     if let Some(seed) = seed {
-        return catch_up::boot_host_with_seed(rt, home, seed.clone());
+        return catch_up::boot_host_with_seed(rt, home, seed);
     }
     #[cfg(not(feature = "embedded"))]
     let _ = seed;

@@ -26,7 +26,12 @@ def participant(action, argument=None):
                        "field_descriptions": {"text": "Note text."}}})
     item = {"database": db, "schema": SCHEMA, "key": {"hash": "offline-edit"}}
     if action == "read":
-        return socket_request(sock, "/v1/read", {"reads": [item]})["results"][0]["records"]
+        result = socket_request(sock, "/v1/read", {"reads": [item]})["results"][0]
+        # A database that is not open yet answers an item error and no records.
+        # The caller retries. An empty list is a live database with no row.
+        if "records" not in result:
+            raise SystemExit(1)
+        return result["records"]
     if action == "write":
         return socket_request(sock, "/v1/write", {"mutations": [{**item, "op": "create",
                                                                "record": {"text": "From the writer"}}]})

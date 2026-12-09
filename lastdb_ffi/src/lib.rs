@@ -58,29 +58,6 @@ impl Node {
         Ok(Arc::new(Self { inner }))
     }
 
-    /// Open the node with a seed the host stored.
-    ///
-    /// `seed` is the 32 bytes [`pairing_commit`] returned. This does not write
-    /// `identity.key`. `relay_url` is applied the same way as [`open`].
-    ///
-    /// # Errors
-    ///
-    /// The seed is not 32 bytes, or the home could not be opened.
-    #[cfg(feature = "embedded")]
-    #[uniffi::constructor]
-    pub fn open_with_seed(
-        data_dir: String,
-        relay_url: Option<String>,
-        seed: Vec<u8>,
-    ) -> Result<Arc<Self>, FfiError> {
-        if let Some(url) = relay_url.filter(|url| !url.is_empty()) {
-            apply_relay_url(&url);
-        }
-        let inner =
-            lastdb_node::embedded::Node::open_with_seed(data_dir, seed).map_err(FfiError::node)?;
-        Ok(Arc::new(Self { inner }))
-    }
-
     /// One sync turn. An embedded build that fell behind catches up in this
     /// process before returning.
     ///
@@ -126,6 +103,36 @@ impl Node {
     /// This build is not embedded, or the store could not be reopened.
     pub fn catch_up_in_process(&self) -> Result<(), FfiError> {
         self.inner.catch_up_in_process().map_err(FfiError::node)
+    }
+}
+
+/// Open with a seed the host stored. A separate export so the constructor
+/// is absent unless this crate's `embedded` feature is on. A `cfg` on a
+/// method inside the impl above is dropped by the UniFFI export, which then
+/// looks up `Node::open_with_seed` on a build that does not have it.
+#[cfg(feature = "embedded")]
+#[uniffi::export]
+impl Node {
+    /// Open the node with a seed the host stored.
+    ///
+    /// `seed` is the 32 bytes [`pairing_commit`] returned. This does not write
+    /// `identity.key`. `relay_url` is applied the same way as [`open`].
+    ///
+    /// # Errors
+    ///
+    /// The seed is not 32 bytes, or the home could not be opened.
+    #[uniffi::constructor]
+    pub fn open_with_seed(
+        data_dir: String,
+        relay_url: Option<String>,
+        seed: Vec<u8>,
+    ) -> Result<Arc<Self>, FfiError> {
+        if let Some(url) = relay_url.filter(|url| !url.is_empty()) {
+            apply_relay_url(&url);
+        }
+        let inner =
+            lastdb_node::embedded::Node::open_with_seed(data_dir, seed).map_err(FfiError::node)?;
+        Ok(Arc::new(Self { inner }))
     }
 }
 

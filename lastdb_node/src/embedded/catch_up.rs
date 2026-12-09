@@ -29,7 +29,7 @@ pub(super) fn boot_host(rt: &tokio::runtime::Runtime, home: &Path) -> Result<Arc
 pub(super) fn boot_host_with_seed(
     rt: &tokio::runtime::Runtime,
     home: &Path,
-    seed: zeroize::Zeroizing<[u8; 32]>,
+    seed: &zeroize::Zeroizing<[u8; 32]>,
 ) -> Result<Arc<Host>, String> {
     let host =
         rt.block_on(async { Host::boot_with_seed(home, seed.clone()).await.map(Arc::new) })?;
@@ -44,8 +44,8 @@ pub(super) fn run(node: &super::Node) -> Result<(), String> {
     let home = node.home().to_path_buf();
     let seed = node.external_seed();
     let host = node.take_host()?;
-    let host = reopen(node.runtime(), &home, host, seed.clone())?;
-    let host = replay(node.runtime(), &home, host, seed)?;
+    let host = reopen(node.runtime(), &home, host, seed.as_ref())?;
+    let host = replay(node.runtime(), &home, host, seed.as_ref())?;
     node.install_host(host);
     clear();
     Ok(())
@@ -58,7 +58,7 @@ fn replay(
     rt: &tokio::runtime::Runtime,
     home: &Path,
     host: Arc<Host>,
-    seed: Option<zeroize::Zeroizing<[u8; 32]>>,
+    seed: Option<&zeroize::Zeroizing<[u8; 32]>>,
 ) -> Result<Arc<Host>, String> {
     let host = rt.block_on(async {
         crate::log_sync::catch_up_at_start(&host).await;
@@ -66,7 +66,7 @@ fn replay(
     })?;
     let mut host = host;
     while crate::snapshot_move::take_waiting() {
-        host = reopen(rt, home, host, seed.clone())?;
+        host = reopen(rt, home, host, seed)?;
         host = rt.block_on(async {
             crate::log_sync::catch_up_at_start(&host).await;
             Ok::<_, String>(host)
@@ -80,7 +80,7 @@ fn reopen(
     rt: &tokio::runtime::Runtime,
     home: &Path,
     host: Arc<Host>,
-    seed: Option<zeroize::Zeroizing<[u8; 32]>>,
+    seed: Option<&zeroize::Zeroizing<[u8; 32]>>,
 ) -> Result<Arc<Host>, String> {
     let folders = host.store_folders();
     // A snapshot upload keeps its own handle to this host. The daemon aborts
@@ -96,7 +96,7 @@ fn reopen(
     }
     rt.block_on(async {
         match seed {
-            Some(seed) => Host::boot_with_seed(home, seed).await.map(Arc::new),
+            Some(seed) => Host::boot_with_seed(home, seed.clone()).await.map(Arc::new),
             None => Host::boot(home).await.map(Arc::new),
         }
     })
