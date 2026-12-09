@@ -107,6 +107,11 @@ pub(super) enum Command {
     /// Inspect this home's cryptographic identity and recovery phrase.
     #[command(subcommand)]
     Identity(crate::identity_cmds::IdentityCommand),
+    /// Pair a new device by sealing this node's identity to its one-time key.
+    ///
+    /// Off unless `LASTDB_PAIRING=1`. These commands never open the app socket.
+    #[command(subcommand)]
+    Pair(crate::pair_cmds::PairCommand),
     /// Enable, disable, or inspect opt-in crash and error reporting.
     #[command(subcommand)]
     Telemetry(crate::telemetry_cmds::TelemetryCommand),

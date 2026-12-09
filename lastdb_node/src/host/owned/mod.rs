@@ -17,9 +17,11 @@ use zeroize::Zeroizing;
 use super::Host;
 
 mod registry;
+mod registry_pair;
 mod store;
 
 pub(crate) use registry::{preflight_home, registered_databases, validate_create};
+pub(crate) use registry_pair::{install_pairing_registry, wire_for_pairing};
 pub(crate) use store::{CreateArgs, Source};
 
 /// AES content key for one owned sibling. Callers must not treat this as a

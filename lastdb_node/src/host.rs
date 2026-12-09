@@ -310,6 +310,13 @@ pub(crate) fn has_cloud_credentials(home: &Path) -> bool {
     }
 }
 
+/// Load the node seed, or create `identity.key` on an empty home.
+///
+/// The seed stays in that file. The only sanctioned copy that leaves the device
+/// is [`crate::pairing`], sealed to a one-time key. Pairing does not add a
+/// revocation command: publisher, developer, and app keys still revoke through
+/// `lastdb app revoke`, `lastdb app publish-key revoke`, and
+/// `lastdb cloud developer-key revoke`.
 fn load_or_generate_seed_with_meta(home: &Path) -> Result<(Zeroizing<[u8; 32]>, bool), String> {
     if let Some(seed) = crate::offline_home::read_home_identity_seed(home)? {
         return Ok((seed, false));

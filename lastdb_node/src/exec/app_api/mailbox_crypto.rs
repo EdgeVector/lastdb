@@ -192,6 +192,18 @@ fn open(body: &Map<String, Value>, app: &str, host: &Host) -> Result<Value, Host
     let plain = crate::mailbox::open_mailbox(&object, &secret).map_err(super::mailbox::refuse)?;
     let wrapped: Value =
         serde_json::from_slice(&plain).map_err(|_| bad("invalid app mailbox envelope"))?;
+    if wrapped
+        .get("app")
+        .and_then(Value::as_str)
+        .is_some_and(crate::pairing::is_reserved_namespace)
+    {
+        drop(wrapped);
+        drop(plain);
+        return Err(HostError::new(
+            403,
+            "core pairing mailbox cannot be opened through the app API",
+        ));
+    }
     if wrapped.get("app").and_then(Value::as_str) != Some(app) {
         return Err(HostError::new(403, "mailbox belongs to another app"));
     }

@@ -25,7 +25,7 @@ pub(crate) struct RegisteredDatabase {
     pub default: bool,
 }
 
-pub(super) struct RegistryFile {
+pub(crate) struct RegistryFile {
     pub format: u32,
     pub default_id: String,
     pub databases: Vec<Entry>,
@@ -54,7 +54,7 @@ pub(crate) fn preflight_home(home: &Path) -> Result<(), String> {
 /// The registry of `home`, or a fresh one. The personal database of a home is
 /// the one its node seed names, so a registry whose owner row is another
 /// database is refused. A home that was made before that rule is not converted.
-pub(super) fn load(home: &Path, node_seed: &[u8; 32]) -> Result<RegistryFile, String> {
+pub(crate) fn load(home: &Path, node_seed: &[u8; 32]) -> Result<RegistryFile, String> {
     let owner = crate::personal_identity::database_id(node_seed);
     match read(home)? {
         Some(file) => check(file, &owner),
@@ -147,7 +147,7 @@ impl std::fmt::Display for WriteError {
     }
 }
 
-pub(super) fn write(home: &Path, registry: &RegistryFile) -> Result<(), WriteError> {
+pub(crate) fn write(home: &Path, registry: &RegistryFile) -> Result<(), WriteError> {
     let dir = home.join(REGISTRY_DIR);
     std::fs::create_dir_all(&dir)
         .map_err(|error| WriteError::unchanged(format!("create database registry dir: {error}")))?;
@@ -259,7 +259,7 @@ fn fresh(owner_id: String) -> RegistryFile {
     }
 }
 
-fn check(file: RegistryFile, owner_id: &str) -> Result<RegistryFile, String> {
+pub(crate) fn check(file: RegistryFile, owner_id: &str) -> Result<RegistryFile, String> {
     if file.format != FORMAT {
         return Err("unsupported database registry format".into());
     }

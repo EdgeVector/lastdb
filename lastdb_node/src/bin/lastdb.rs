@@ -28,6 +28,8 @@ mod mutate_cmds;
 mod ops_cmds;
 #[path = "lastdb/origin_app.rs"]
 mod origin_app;
+#[path = "lastdb/pair_cmds.rs"]
+mod pair_cmds;
 #[path = "lastdb/record_get_cmds.rs"]
 mod record_get_cmds;
 #[path = "lastdb/setup.rs"]
@@ -181,6 +183,7 @@ fn run(cli: Cli) -> Result<(), String> {
         }
         Command::Cloud(CloudCommand::Account(c)) => cloud_account_command(cli.data_dir, c),
         Command::Identity(c) => identity_cmds::run(cli.data_dir, &c),
+        Command::Pair(c) => pair_cmds::run(cli.data_dir, c),
         Command::Telemetry(c) => telemetry_cmds::run(cli.data_dir, &c),
         Command::Share(a) => share_cmds::run(cli.data_dir, a),
         Command::Db(DatabaseCommand::List { json }) => list_databases(cli.data_dir, json),

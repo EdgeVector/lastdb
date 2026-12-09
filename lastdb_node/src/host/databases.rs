@@ -391,7 +391,8 @@ pub(crate) fn entries(home: &Path, registry: &owned::Tables, default_sent: bool)
     let mut listed = Vec::new();
     for row in registry.rows() {
         let is_default = row.id == default_id;
-        let may_be_new = is_default || matches!(row.read_key, owned::ReadKey::Given { .. });
+        let given = matches!(row.read_key, owned::ReadKey::Given { .. });
+        let may_be_new = crate::pairing_stores::may_create_store(home, &row.id, is_default, given);
         let entry = Entry::of_registry(home, &row, is_default, default_sent, may_be_new);
         listed.push((row.id, entry));
     }

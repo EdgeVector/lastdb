@@ -3,7 +3,7 @@ name: CI required
 # Required merge gate on GitHub Actions (decision-2026-09-29-fold-venue-back-to-github).
 # GitHub owns the required gate; retired Forgejo workflows are absent from this tree.
 # mutation_log clippy checks --lib only. The gate runs fmt, clippy, lints, lastdb_app_sdk
-# typecheck, secret scan, cargo-deny, cargo-machete, builds, record home proof, app contract
+# typecheck, secret scan, cargo-deny, cargo-machete, builds, record home proof, device pairing proof, app contract
 # conformance (including shared databases), schema advisor CLI proof, upgrade proof, and
 # cloud_backup_protocol vs deployed LastDB Cloud prod-relay-source. No job installs or
 # checks out an app. The single required check is the `ci-required` job at the bottom.
@@ -383,6 +383,35 @@ jobs:
             --oasdiff "$RUNNER_TEMP/oasdiff/oasdiff" \
             "${flags[@]}"
 
+  pairing_proof:
+    name: Device pairing proof
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: schema-node-operations-debug
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build the product and the reference relay
+        run: |
+          cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
+          cargo build --locked -p reference_relay --bin reference_relay
+      - name: Pair two fresh homes through a loopback mailbox
+        run: |
+          python3 scripts/operations/pairing_proof.py \
+            --daemon target/debug/lastdbd \
+            --cli target/debug/lastdb \
+            --relay target/debug/reference_relay \
+            --revision "$GITHUB_SHA"
+
   ci-required:
     name: ci-required
     needs:
@@ -398,6 +427,7 @@ jobs:
       - upgrade_proof
       - protocol_pin
       - contracts
+      - pairing_proof
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -409,7 +439,7 @@ jobs:
           echo "Required job results: $RESULTS"
           # Every non-test required job must succeed.
           # A skip is a failure.
-          if [ "$RESULTS" != "success,success,success,success,success,success,success,success,success,success,success,success" ]; then
+          if [ "$RESULTS" != "success,success,success,success,success,success,success,success,success,success,success,success,success" ]; then
             echo "A required job did not succeed"
             exit 1
           fi
