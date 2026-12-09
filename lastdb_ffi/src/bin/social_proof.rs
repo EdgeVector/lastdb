@@ -83,13 +83,9 @@ fn prove() -> Result<(), String> {
         .device_id()
         .map_err(|error| safe(&error.to_string()))?;
     let restored = homes.root.join("restored");
-    restore_from_recovery_phrase(
-        phrase,
-        &restored.display().to_string(),
-        &homes.relay,
-        vec![family.id.clone(), friends.id.clone()],
-    )
-    .map_err(|error| safe(&error.to_string()))?;
+    let ids = [family.id.clone(), friends.id.clone()];
+    restore_from_recovery_phrase(phrase, &restored.display().to_string(), &homes.relay, &ids)
+        .map_err(|error| safe(&error.to_string()))?;
     let reader = Node::open(restored.display().to_string(), Some(homes.relay.clone()))
         .map_err(|error| safe(&error.to_string()))?;
     check_restored(
@@ -143,13 +139,14 @@ fn write_photo(
     original: &[u8],
     thumbnail: &[u8],
 ) -> Result<(), String> {
-    let record = format!(concat!(
-        r#"{{"camera_make":"none","camera_model":"none","file_media_type":"image/jpeg","#,
+    let record = concat!(
+        r#"{"camera_make":"none","camera_model":"none","file_media_type":"image/jpeg","#,
         r#""file_size_bytes":100,"geographic_latitude_degrees":0.0,"#,
         r#""geographic_longitude_degrees":0.0,"image_height_pixels":1,"#,
         r#""image_width_pixels":1,"photo_caption":"day","#,
-        r#""photo_taken_at":"2026-12-09T10:00:00Z"}}"#
-    ),);
+        r#""photo_taken_at":"2026-12-09T10:00:00Z"}"#
+    )
+    .to_string();
     node.put_record(RecordWrite {
         database: database.to_owned(),
         schema: "social/Photo".to_owned(),
@@ -279,7 +276,7 @@ fn check_restored(
     thumbnail: &[u8],
 ) -> Result<(), String> {
     let device_b = node.device_id().map_err(|error| safe(&error.to_string()))?;
-    if device_a == &device_b || !hex_id(device_a) || !hex_id(&device_b) {
+    if device_a == device_b || !hex_id(device_a) || !hex_id(&device_b) {
         return Err("the restored home did not mint a new device id".into());
     }
     let rows = node

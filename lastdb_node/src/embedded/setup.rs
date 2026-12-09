@@ -55,7 +55,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Piece>, String> {
     let mut pieces = Vec::with_capacity(raw.len());
     let mut names = BTreeSet::new();
     for entry in raw {
-        let piece = piece(entry)?;
+        let piece = piece(&entry)?;
         if !names.insert(piece.name.clone()) {
             return Err(format!("{} is declared more than once", piece.name));
         }
@@ -104,7 +104,7 @@ fn prepared(piece: &Piece) -> Result<Schema, String> {
     Ok(schema)
 }
 
-fn piece(entry: serde_json::Value) -> Result<Piece, String> {
+fn piece(entry: &serde_json::Value) -> Result<Piece, String> {
     let app_id = entry
         .get("app_id")
         .and_then(serde_json::Value::as_str)

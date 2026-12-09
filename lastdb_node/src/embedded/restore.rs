@@ -42,7 +42,7 @@ pub fn restore_from_recovery_phrase(
     let runtime = runtime()?;
     runtime.block_on(crate::log_sync::restore_databases(
         &staged.path,
-        seed.as_ref(),
+        &seed,
         relay_url,
         database_ids,
     ))?;
