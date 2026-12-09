@@ -49,7 +49,7 @@ def behind_the_gates(pub, cut, rest, kit, relay, gates):
     kit.converge(cut, "s9", "through-the-gates", pub.key, pub.key)
     for gate in gates.values():
         gate.refused = ("/log/read",)
-    time.sleep(1.5)
+    time.sleep(2.5)
     floor = {device.name: stream_head(relay, device, pub.db) for device in cut}
     write(pub, kit.schema, "s10", "in-the-snapshot")
     kit.converge(rest, "s10", "in-the-snapshot", pub.key, pub.key)
@@ -59,10 +59,10 @@ def behind_the_gates(pub, cut, rest, kit, relay, gates):
     sent, before = sent_past_the_snapshot(pub, b, pub3, kit, relay, "10s", floor)
     for gate in gates.values():
         gate.open = False
-    time.sleep(1.5)
+    time.sleep(2.5)
     unsent = b.propose("create", "k10", {"id": "k10", "note": "b10"}, {"type": "absent"})
     write(pub3, kit.schema, "w10", "pub3-unsent")
-    time.sleep(1.5)
+    time.sleep(2.5)
     require({device.name: stream_head(relay, device, pub.db) for device in cut} == before,
             f"an unsent entry reached the relay while the gates were shut: {before!r}")
     return seq, floor, before, sent, unsent

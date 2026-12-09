@@ -1,13 +1,21 @@
 name: Embedded iOS simulator
 
 # Public macOS runners. No secrets. The job does not sleep.
-# Path filters keep it on changes that affect lastdb_ffi and lastdb_node.
+# Path filters keep it on changes that affect lastdb_ffi, lastdb_node, and their workspace dependencies.
 
 on:
   pull_request:
     paths:
       - "lastdb_ffi/**"
       - "lastdb_node/**"
+      - "fold_db/crates/**"
+      - "vendor/laststore/**"
+      - "contracts/**"
+      - "relay_transfer/**"
+      - "shared_record/**"
+      - "app_identity_crypto/**"
+      - "cloud_backup_protocol/**"
+      - "schema_service/crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
@@ -19,6 +27,14 @@ on:
     paths:
       - "lastdb_ffi/**"
       - "lastdb_node/**"
+      - "fold_db/crates/**"
+      - "vendor/laststore/**"
+      - "contracts/**"
+      - "relay_transfer/**"
+      - "shared_record/**"
+      - "app_identity_crypto/**"
+      - "cloud_backup_protocol/**"
+      - "schema_service/crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"

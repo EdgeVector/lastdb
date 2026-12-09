@@ -169,6 +169,12 @@ jobs:
             -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
           cargo clippy --locked -p relay_protocol --features schema,presigned --bins \
             -- -D warnings -A clippy::disallowed_methods -A clippy::disallowed_types
+      - name: cargo clippy (lastdb_ffi optional features)
+        run: |
+          cargo clippy --locked -p lastdb_ffi --features embedded,proofs --lib --bins \
+            -- -D warnings
+          cargo clippy --locked -p lastdb_ffi --features bindgen --bins \
+            -- -D warnings
 
   diff_file_size:
     name: Changed-file size lint
@@ -440,9 +446,9 @@ jobs:
         with:
           shared-key: embedded
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build lastdb_ffi with the embedded feature and prove catch-up and restore
+      - name: Build lastdb_ffi with the embedded and proofs features and prove catch-up and restore
         run: |
-          cargo build -p lastdb_ffi --features embedded --locked --bin embedded_proof --bin social_proof
+          cargo build -p lastdb_ffi --features embedded,proofs --locked --bin embedded_proof --bin social_proof
           ./target/debug/embedded_proof
           ./target/debug/social_proof
 
@@ -463,7 +469,7 @@ jobs:
       - contracts
       - pairing_proof
       - embedded_node
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

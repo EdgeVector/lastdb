@@ -51,7 +51,7 @@ jobs:
     if: needs.plan.outputs.required == 'true'
     runs-on: macos-15
     continue-on-error: true
-    timeout-minutes: 180
+    timeout-minutes: 90
     steps:
       - name: Prepare external result directory
         run: |
@@ -92,6 +92,7 @@ jobs:
             baseline -> ${{ runner.temp }}/capture-target-baseline
             driver -> ${{ runner.temp }}/capture-target-relay
           key: capture-macos
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build both programs and the reference relay
         env:

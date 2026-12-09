@@ -78,6 +78,8 @@ jobs:
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           languages: ${{ matrix.language }}
+          # For Rust, build-mode: none enables all Cargo features by default when
+          # cargo_features is unset (covering embedded, proofs, bindgen, schema, etc.).
           build-mode: none
           dependency-caching: true
 

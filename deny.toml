@@ -9,7 +9,8 @@
 # names the dep path and why the fix is blocked or not reachable.
 
 [graph]
-all-features = false
+# Audit optional-feature dependency trees (embedded, proofs, bindgen, schema, presigned).
+all-features = true
 
 # ---------------------------------------------------------------------------
 # Advisories — open RustSec advisories against the dep graph.
