@@ -1,0 +1,68 @@
+name: Setup pinned Rust toolchain
+description: Install the pinned Rust toolchain from rust-toolchain.toml, repairing partial preinstalled toolchains on failure.
+inputs:
+  components:
+    description: Optional comma-separated rustup components override (for example clippy,rustfmt).
+    required: false
+    default: ''
+  profile:
+    description: Optional rustup profile override (minimal, default, complete).
+    required: false
+    default: ''
+  working-directory:
+    description: Directory containing rust-toolchain.toml relative to GITHUB_WORKSPACE.
+    required: false
+    default: '.'
+outputs:
+  toolchain:
+    description: Resolved active toolchain identifier.
+    value: ${{ steps.install.outputs.toolchain }}
+runs:
+  using: composite
+  steps:
+    - name: Install pinned Rust toolchain
+      id: install
+      shell: bash
+      env:
+        SETUP_RUST_COMPONENTS: ${{ inputs.components }}
+        SETUP_RUST_PROFILE: ${{ inputs.profile }}
+        SETUP_RUST_WORKDIR: ${{ inputs.working-directory }}
+      run: |
+        set -euo pipefail
+        cd "$SETUP_RUST_WORKDIR"
+        args=(--no-self-update)
+        if [[ -n "$SETUP_RUST_PROFILE" ]]; then
+          args+=(--profile "$SETUP_RUST_PROFILE")
+        fi
+        if [[ -n "$SETUP_RUST_COMPONENTS" ]]; then
+          args+=(--component "$SETUP_RUST_COMPONENTS")
+        fi
+        if ! rustup toolchain install "${args[@]}"; then
+          channel=""
+          if [[ -f rust-toolchain.toml ]]; then
+            while IFS= read -r line || [[ -n "$line" ]]; do
+              if [[ "$line" =~ ^[[:space:]]*channel[[:space:]]*=[[:space:]]*[\"\']([A-Za-z0-9._-]+)[\"\'] ]]; then
+                channel="${BASH_REMATCH[1]}"
+                break
+              fi
+            done < rust-toolchain.toml
+          fi
+          if [[ -z "$channel" ]]; then
+            echo "::error::Could not extract toolchain.channel from rust-toolchain.toml" >&2
+            exit 1
+          fi
+          echo "::warning::rustup toolchain install failed for $channel; removing broken toolchain state and retrying"
+          rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
+          rustup toolchain uninstall "$channel" || true
+          shopt -s nullglob
+          for dir in "$rustup_home/toolchains/${channel}-"* "$rustup_home/toolchains/${channel}"; do
+            tc_name="$(basename "$dir")"
+            rustup toolchain uninstall "$tc_name" || true
+            rm -rf "$dir" "$rustup_home/update-hashes/$tc_name"
+          done
+          shopt -u nullglob
+          rustup toolchain install "${args[@]}"
+        fi
+        active="$(rustup show active-toolchain)"
+        echo "$active"
+        echo "toolchain=${active%% *}" >> "$GITHUB_OUTPUT"

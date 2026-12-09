@@ -90,7 +90,7 @@ SDKS = [
         "source": ["lastdb_app_sdk/src/client.ts"],
         "class": r"class {owner}\b",
         "method": r"^\s+(?:async\s+)?{method}\s*[<(]",
-        "sources": "lastdb_app_sdk/src/*.ts",
+        "sources": ("lastdb_app_sdk/src", "*.ts"),
         "route": r"'(/v1/[A-Za-z0-9_/-]*)'",
         "version": ("lastdb_app_sdk/package.json", r'^\s*"version":\s*"([^"]+)"'),
         "extra": typescript_exports,
@@ -105,7 +105,7 @@ SDKS = [
         ],
         "class": r"impl {owner}\b",
         "method": r"^\s+(?:pub\s+)?fn {method}\s*[<(]",
-        "sources": "lastdb_app_client/src/*.rs",
+        "sources": ("lastdb_app_client/src", "*.rs"),
         "route": r'"(/v1/[A-Za-z0-9_/-]*)"',
         "version": ("lastdb_app_client/Cargo.toml", r'^version\s*=\s*"([^"]+)"'),
         "extra": rust_exports,
@@ -168,7 +168,8 @@ def dead_paths(sdk):
     """No hand-written source of the SDK names a `/v1/` path the interface file lacks."""
     served = set(json.loads((ROOT / APP_API).read_text())["paths"])
     errors = []
-    for path in sorted(ROOT.glob(sdk["sources"])):
+    src_dir, pattern = sdk["sources"]
+    for path in sorted((ROOT / src_dir).rglob(pattern)):
         if ".generated." in path.name:
             continue
         for route in sorted(set(re.findall(sdk["route"], path.read_text())) - served):

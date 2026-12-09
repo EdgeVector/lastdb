@@ -243,6 +243,7 @@ async fn serve(cli: Cli, announce_file: bool) -> Result<(), String> {
 /// its connection that way. The spawned task finishes the handler, and its answer is dropped
 /// when nobody waits for it any more.
 async fn run_detached(request: Request, next: Next) -> Response {
+    // lint:spawn-bare-ok: reference_relay local ceiling excludes tracing; request_log writes stderr lines
     tokio::spawn(next.run(request)).await.unwrap_or_else(|_| {
         error::ApiError::unavailable(relay_protocol::error_fields::STORAGE).into_response()
     })

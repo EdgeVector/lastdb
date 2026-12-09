@@ -162,6 +162,7 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: python3 scripts/release/macos_sign.py preflight
+      - uses: ./.github/actions/setup-rust
       - name: Check source syntax and the native host
         shell: bash
         env:
@@ -172,9 +173,6 @@ jobs:
           test -z "$(git status --porcelain)"
           test "$(uname -m)" = "$ARCHITECTURE"
           python3 -m py_compile scripts/release/nightly_*.py scripts/release/gh_include.py
-          # rustup show auto-installs today and warns that this will stop.
-          rustup toolchain install
-          rustup show active-toolchain
           mkdir "$RUNNER_TEMP/nightly-evidence"
           { rustc --version; cargo --version; uname -a; printf '%s\n' "$SOURCE_SHA" "$NIGHTLY_VERSION"; } > "$RUNNER_TEMP/nightly-evidence/build.txt"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2

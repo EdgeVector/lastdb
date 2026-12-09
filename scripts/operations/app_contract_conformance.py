@@ -47,6 +47,7 @@ import tempfile
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent), str(_OPS.parent / "release")]
 from app_contract_cases import APP, CASES, App, cleanup_launcher_dirs, manifests, require  # noqa: E402
+from app_contract_cases_tier1 import tier1_manifests  # noqa: E402
 
 SURFACE = _OPS.parents[1] / "contracts" / "snapshots" / "lastdb-api-surface.json"
 # A round's name is part of a field name the sample app adds in that round.
@@ -65,7 +66,7 @@ def install(node):
     def declare_schema(app_id, schema):
         return node.call("/api/apps/declare-schema", {"app_id": app_id, "schema": schema})
 
-    for manifest in manifests():
+    for manifest in [*manifests(), *tier1_manifests()]:
         for schema in manifest["schemas"]:
             reply = declare_schema(manifest["app_id"], schema)
             require(reply.get("schema_name") == schema["name"], f"a schema was not declared: {reply!r}")
@@ -103,11 +104,10 @@ def run(node, say=print):
             say(f"App contract, round {tag}: {len(CASES)} behaviors hold"
                 + ("" if tag == "first" else f", and the records of {len(app.rounds) - 1} earlier round(s) are read"))
     except BaseException:
-        try:
-            node.stop()
-        finally:
-            cleanup_launcher_dirs(app)
+        node.stop()
         raise
+    finally:
+        cleanup_launcher_dirs(app)
     proven = sorted(set(behaviors) - set(RELAY_CASES))
     for name in proven:
         say(f"  {name}: {behaviors[name]}")
