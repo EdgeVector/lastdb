@@ -107,15 +107,24 @@ impl Node {
     /// The schema was not declared for this database, the file's content hash
     /// is not the key, or the write was refused.
     pub fn put_record(&self, write: RecordWrite) -> Result<String, FfiError> {
-        let file = write.file.as_ref().map(borrowed);
-        let inline = write.inline_file.as_ref().map(borrowed);
+        let RecordWrite {
+            database,
+            schema,
+            hash,
+            range,
+            record_json,
+            file,
+            inline_file,
+        } = write;
+        let file = file.as_ref().map(borrowed);
+        let inline = inline_file.as_ref().map(borrowed);
         self.inner
             .put_record(lastdb_node::embedded::SocialWrite {
-                database: &write.database,
-                schema: &write.schema,
-                hash: &write.hash,
-                range: write.range.as_deref(),
-                record_json: &write.record_json,
+                database: &database,
+                schema: &schema,
+                hash: &hash,
+                range: range.as_deref(),
+                record_json: &record_json,
                 file,
                 inline,
             })
@@ -127,6 +136,10 @@ impl Node {
     /// # Errors
     ///
     /// The schema is outside the setup, or the read was refused.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI lifts Option<String> and does not lift Option<&str>"
+    )]
     pub fn get_record(
         &self,
         database: &str,
@@ -161,6 +174,10 @@ impl Node {
     /// # Errors
     ///
     /// The schema is outside the setup, or this node does not hold the original.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI lifts Option<String> and does not lift Option<&str>"
+    )]
     pub fn read_original(
         &self,
         database: &str,
@@ -178,6 +195,10 @@ impl Node {
     /// # Errors
     ///
     /// The schema is outside the setup, or the inline file is unreadable.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI lifts Option<String> and does not lift Option<&str>"
+    )]
     pub fn read_inline(
         &self,
         database: &str,
@@ -215,13 +236,13 @@ pub fn restore_from_recovery_phrase(
     phrase: String,
     destination: &str,
     relay_url: &str,
-    database_ids: Vec<String>,
+    database_ids: &[String],
 ) -> Result<(), FfiError> {
     lastdb_node::embedded::restore_from_recovery_phrase(
         phrase,
         Path::new(destination),
         relay_url,
-        &database_ids,
+        database_ids,
     )
     .map_err(FfiError::node)
 }

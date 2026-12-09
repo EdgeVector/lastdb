@@ -11,7 +11,7 @@ use fold_db::schema::types::{FileWrite, KeyValue, Mutation};
 use sha2::{Digest, Sha256};
 
 pub(super) fn content_hash(bytes: &[u8]) -> String {
-    fold_db::hex::hex_lower(&Sha256::digest(bytes))
+    fold_db::hex::hex_lower(Sha256::digest(bytes))
 }
 
 /// Seal `bytes` as the record's original. The sealed row is committed with
