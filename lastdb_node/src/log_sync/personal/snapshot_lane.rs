@@ -72,13 +72,9 @@ pub(crate) async fn stop_for_home(home: &Path) {
     let prefix = home.join("log-sync");
     let tasks: Vec<JoinHandle<()>> = {
         let mut lanes = lock();
-        let keys: Vec<PathBuf> = lanes
-            .keys()
-            .filter(|key| key.starts_with(&prefix))
-            .cloned()
-            .collect();
-        keys.into_iter()
-            .filter_map(|key| lanes.remove(&key).map(|entry| entry.task))
+        lanes
+            .extract_if(|key, _| key.starts_with(&prefix))
+            .map(|(_, entry)| entry.task)
             .collect()
     };
     for task in tasks {

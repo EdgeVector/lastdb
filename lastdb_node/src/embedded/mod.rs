@@ -341,11 +341,11 @@ fn boot_open(
 ) -> Result<Arc<Host>, String> {
     #[cfg(feature = "embedded")]
     if let Some(seed) = seed {
-        return catch_up::boot_host_with_seed(rt, home, seed, relay_url);
+        return catch_up::boot_host_with_seed(rt, home, seed, relay_url.as_deref());
     }
     #[cfg(not(feature = "embedded"))]
     let _ = seed;
-    catch_up::boot_host(rt, home, relay_url)
+    catch_up::boot_host(rt, home, relay_url.as_deref())
 }
 
 pub(super) fn run_on_worker<F, T>(rt: &tokio::runtime::Runtime, future: F) -> Result<T, String>
