@@ -70,4 +70,5 @@ jobs:
           grep -q catchUpInProcess "$out/lastdb_ffi.swift"
           grep -q pairingStart "$out/lastdb_ffi.swift"
           grep -q pairingCommit "$out/lastdb_ffi.swift"
+          grep -q mailboxCleanup "$out/lastdb_ffi.swift"
           grep -q openWithSeed "$out/lastdb_ffi.swift"

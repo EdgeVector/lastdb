@@ -21,12 +21,17 @@ pub struct PairingPreview {
 }
 
 /// The committed identity. `seed` is 32 bytes for the host to store.
+///
+/// `mailbox_cleanup` is set when that seed is installed but the one-time key
+/// or the mailbox object could not be deleted. Store the seed anyway. The
+/// object cannot be opened once the one-time key is gone.
 #[derive(uniffi::Record)]
 pub struct PairingImported {
     pub fingerprint: String,
     pub device_id: String,
     pub database_names: Vec<String>,
     pub seed: Vec<u8>,
+    pub mailbox_cleanup: Option<String>,
 }
 
 /// Start a pairing session and return the QR payload.
@@ -60,7 +65,8 @@ pub fn pairing_poll(data_dir: String, payload: String) -> Result<Option<PairingP
 /// Commit the import. Returns the seed and does not write `identity.key`.
 ///
 /// `fingerprint` is the value [`pairing_poll`] returned. The one-time key and
-/// the mailbox object are deleted.
+/// the mailbox object are deleted. When that cleanup fails, the seed is still
+/// returned and `mailbox_cleanup` says what remained.
 ///
 /// # Errors
 ///
@@ -83,6 +89,7 @@ pub fn pairing_commit(
         device_id: committed.device_id,
         database_names: committed.database_names,
         seed: committed.seed.to_vec(),
+        mailbox_cleanup: committed.mailbox_cleanup,
     })
 }
 

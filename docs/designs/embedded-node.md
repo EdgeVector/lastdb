@@ -33,7 +33,7 @@ Default features stay `sentry-telemetry`.
 | `catch_up_in_process()` | Close the store, open it again, replay from the relay. Does not re-exec. |
 | `pairing_start` | QR payload for this home: one-time public key, mailbox address, 10-minute expiry. Requires `LASTDB_PAIRING=1`. |
 | `pairing_poll` | Fetch the sealed object. Returns the node fingerprint and database names, or nothing when the Mac has not exported. Does not commit. |
-| `pairing_commit` | Confirm the fingerprint, install the registry and a fresh device id, and return the 32-byte seed. Does not write `identity.key`. |
+| `pairing_commit` | Confirm the fingerprint, install the registry and a fresh device id, and return the 32-byte seed. Does not write `identity.key`. A cleanup failure is `mailbox_cleanup`; the seed is still returned. |
 | `pairing_cancel` | Delete the one-time key and the mailbox object. The payload cannot be imported after this. |
 | `open_with_seed` | Open the home with the seed the host stored. Does not read or write `identity.key`. |
 
@@ -97,8 +97,10 @@ targets, so the simulator build uses the hardware cipher.
 
 The phone calls `lastdb_node::pairing`. It does not implement the seal.
 `pairing_commit` returns the node seed to the host and does not write
-`identity.key`. The iOS app stores those bytes in the Keychain as
-ThisDeviceOnly and passes them to `open_with_seed` on the next launch.
+`identity.key`. If deleting the mailbox object fails after that, the seed is
+still returned and `mailbox_cleanup` names the failure. The iOS app stores
+those bytes in the Keychain as ThisDeviceOnly and passes them to
+`open_with_seed` on the next launch.
 The CLI `lastdb pair import --commit` still writes the file. The shipping
 daemon does not call this path, and pairing stays off unless
 `LASTDB_PAIRING=1`.

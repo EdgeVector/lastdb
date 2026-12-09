@@ -35,6 +35,9 @@ pub struct HostCommit {
     pub device_id: String,
     pub database_names: Vec<String>,
     pub seed: Zeroizing<[u8; 32]>,
+    /// Set when the identity is installed but the one-time key or the mailbox
+    /// object could not be deleted. The host still has to store `seed`.
+    pub mailbox_cleanup: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -76,6 +79,10 @@ pub async fn commit(home: &Path, payload: &str, confirm: &str) -> Result<CommitR
 }
 
 /// Commit and return the seed instead of writing `identity.key`.
+///
+/// A mailbox or session cleanup failure is `mailbox_cleanup`. The seed is
+/// still returned: this path has not written `identity.key`, and the one-time
+/// key may already be gone, so the host cannot retry the same import.
 pub async fn commit_for_host(
     home: &Path,
     payload: &str,
@@ -88,6 +95,7 @@ pub async fn commit_for_host(
         device_id: installed.report.device_id,
         database_names: installed.database_names,
         seed: installed.seed,
+        mailbox_cleanup: installed.mailbox_cleanup,
     })
 }
 
@@ -121,14 +129,42 @@ async fn finish(
         return Err("pairing confirmation does not match this node's fingerprint".into());
     }
     let _stopped = lock_stopped(home)?;
-    let installed = install(home, opened.bundle, place)?;
+    let mut installed = install(home, opened.bundle, place)?;
     let session_deleted = code::delete_session(home);
     let mailbox_deleted = transfer::delete(home, &opened.address).await;
-    session_deleted?;
-    mailbox_deleted.map_err(|error| {
-        format!("pairing committed the identity but the mailbox object was not deleted: {error}")
-    })?;
+    if matches!(place, SeedPlace::File) {
+        session_deleted?;
+        mailbox_deleted.map_err(|error| {
+            format!(
+                "pairing committed the identity but the mailbox object was not deleted: {error}"
+            )
+        })?;
+        return Ok(installed);
+    }
+    installed.mailbox_cleanup = host_cleanup(session_deleted, mailbox_deleted);
     Ok(installed)
+}
+
+/// The host path has no `identity.key` to fall back on. Cleanup notes travel
+/// with the seed. The CLI path still returns those failures as errors.
+fn host_cleanup(
+    session_deleted: Result<(), String>,
+    mailbox_deleted: Result<(), String>,
+) -> Option<String> {
+    let mut notes = Vec::new();
+    if let Err(error) = session_deleted {
+        notes.push(format!("the one-time key was not deleted: {error}"));
+    }
+    if let Err(error) = mailbox_deleted {
+        notes.push(format!(
+            "pairing committed the identity but the mailbox object was not deleted: {error}"
+        ));
+    }
+    if notes.is_empty() {
+        None
+    } else {
+        Some(notes.join("; "))
+    }
 }
 
 async fn open_for(home: &Path, payload: &str) -> Result<Opened, String> {
@@ -174,6 +210,7 @@ struct Installed {
     report: CommitReport,
     database_names: Vec<String>,
     seed: Zeroizing<[u8; 32]>,
+    mailbox_cleanup: Option<String>,
 }
 
 fn install(home: &Path, bundle: Bundle, place: SeedPlace) -> Result<Installed, String> {
@@ -197,6 +234,7 @@ fn install(home: &Path, bundle: Bundle, place: SeedPlace) -> Result<Installed, S
         },
         database_names: shown.database_names,
         seed,
+        mailbox_cleanup: None,
     })
 }
 
