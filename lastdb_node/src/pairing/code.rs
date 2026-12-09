@@ -85,7 +85,7 @@ pub(crate) fn now_ms() -> Result<u64, String> {
 fn payload_for(session: &Session) -> Result<String, String> {
     let code = PairCode {
         v: VERSION,
-        k: app_identity_crypto::hex_lower(session.public_key),
+        k: app_identity_crypto::hex_lower(&session.public_key),
         a: session.address.hex(),
         exp: session.exp_ms,
     };
@@ -153,7 +153,7 @@ pub(crate) fn random_address() -> Result<ObjectAddress, String> {
     for _ in 0..4 {
         let mut bytes = [0u8; 32];
         OsRng.fill_bytes(&mut bytes);
-        if let Ok(address) = ObjectAddress::parse(&app_identity_crypto::hex_lower(bytes)) {
+        if let Ok(address) = ObjectAddress::parse(&app_identity_crypto::hex_lower(&bytes)) {
             return Ok(address);
         }
     }

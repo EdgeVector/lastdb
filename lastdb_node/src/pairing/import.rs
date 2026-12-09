@@ -66,7 +66,7 @@ async fn open_for(home: &Path, payload: &str) -> Result<Opened, String> {
     let session = code::load_session(home)?;
     require_same_session(&session, address, recipient, exp_ms)?;
     let object = transfer::fetch(home, &address).await?;
-    let bundle = open_sealed(&object, session.secret.as_ref(), address, recipient, exp_ms)?;
+    let bundle = open_sealed(&object, &*session.secret, address, recipient, exp_ms)?;
     Ok(Opened { bundle, address })
 }
 
@@ -98,8 +98,8 @@ fn install(home: &Path, bundle: Bundle) -> Result<CommitReport, String> {
     let report = view(&bundle);
     let registry = bundle.into_registry();
     let new_stores = derived_ids(&registry);
-    write_seed(home, seed.as_ref())?;
-    crate::host::owned::install_pairing_registry(home, seed.as_ref(), registry)?;
+    write_seed(home, &*seed)?;
+    crate::host::owned::install_pairing_registry(home, &*seed, registry)?;
     crate::pairing_stores::record(home, &new_stores)?;
     let device = crate::device_identity::replace_with_fresh(home)?;
     Ok(CommitReport {
@@ -150,7 +150,7 @@ fn lock_stopped(home: &Path) -> Result<StoppedHome, String> {
     let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
     if rc != 0 {
         let error = std::io::Error::last_os_error();
-        if matches!(error.raw_os_error(), Some(libc::EWOULDBLOCK | libc::EAGAIN)) {
+        if error.raw_os_error() == Some(libc::EWOULDBLOCK) {
             return Err("stop lastdbd before committing a paired identity".into());
         }
         return Err(format!("cannot lock the home: {error}"));

@@ -18,7 +18,7 @@ pub fn seal_canary(home: &Path) -> Result<String, String> {
     require_enabled()?;
     let seed = crate::offline_home::read_home_identity_seed(home)?
         .ok_or_else(|| "home has no identity.key".to_string())?;
-    let signing = SigningKey::from_bytes(seed.as_ref());
+    let signing = SigningKey::from_bytes(&*seed);
     let recipient = signing.verifying_key().to_montgomery().to_bytes();
     let header = ObjectHeader {
         version: OBJECT_VERSION,

@@ -71,7 +71,7 @@ fn http_client() -> Result<reqwest::Client, String> {
 }
 
 async fn local_put(origin: &Url, address: &ObjectAddress, object: &[u8]) -> Result<(), String> {
-    let sha = app_identity_crypto::hex_lower(Sha256::digest(object));
+    let sha = app_identity_crypto::hex_lower(&Sha256::digest(object));
     let request = MailboxUploadRequest {
         kind: MailboxUploadKind::Mailbox,
         address: address.hex(),

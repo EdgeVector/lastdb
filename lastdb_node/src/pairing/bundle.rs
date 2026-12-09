@@ -61,7 +61,7 @@ impl Bundle {
         let bytes = lowercase_hex32(&self.seed)?;
         let pair = Ed25519KeyPair::from_secret_key(bytes.as_slice())
             .map_err(|_| "pairing bundle does not match its node key".to_string())?;
-        if app_identity_crypto::hex_lower(pair.public_key_bytes()) != self.node_key {
+        if app_identity_crypto::hex_lower(&pair.public_key_bytes()) != self.node_key {
             return Err("pairing bundle does not match its node key".into());
         }
         Ok(Zeroizing::new(bytes))
@@ -77,7 +77,7 @@ pub(crate) fn seal_export(
 ) -> Result<Vec<u8>, String> {
     let pair = Ed25519KeyPair::from_secret_key(seed)
         .map_err(|_| "home identity.key is not a node seed".to_string())?;
-    let node_key = app_identity_crypto::hex_lower(pair.public_key_bytes());
+    let node_key = app_identity_crypto::hex_lower(&pair.public_key_bytes());
     let registry = crate::host::owned::wire_for_pairing(home, seed)?;
     let name = default_name(&registry)?;
     let account = crate::profile::user_hash_from_pubkey(&pair.public_key_base64())?;
@@ -85,7 +85,7 @@ pub(crate) fn seal_export(
         v: VERSION,
         session: address.hex(),
         exp_ms,
-        recipient: app_identity_crypto::hex_lower(recipient),
+        recipient: app_identity_crypto::hex_lower(&recipient),
         name,
         fingerprint: short_fingerprint(&pair.public_key_bytes()),
         account,
@@ -186,7 +186,7 @@ fn check_bound(
     recipient: [u8; 32],
     exp_ms: u64,
 ) -> Result<(), String> {
-    let recipient_hex = app_identity_crypto::hex_lower(recipient);
+    let recipient_hex = app_identity_crypto::hex_lower(&recipient);
     if bundle.v != VERSION
         || bundle.session != address.hex()
         || bundle.exp_ms != exp_ms
