@@ -41,7 +41,7 @@ use zeroize::Zeroizing;
 use crate::host::{lock_home, HomeLock, Host};
 
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
-const WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
+const WORKER_STACK_BYTES: usize = 64 * 1024 * 1024;
 const WORKER_THREADS: usize = 2;
 
 /// One open home. The lock is held until this value is dropped.
@@ -122,7 +122,11 @@ impl Node {
         let relay_url = normalize_relay_url(relay_url)?;
         let lock = lock_home(home)?;
         let rt = runtime()?;
-        let host = boot_open(&rt, home, seed, relay_url.clone())?;
+        #[cfg(feature = "embedded")]
+        let boot_relay = relay_url.clone();
+        #[cfg(not(feature = "embedded"))]
+        let boot_relay = relay_url;
+        let host = boot_open(&rt, home, seed, boot_relay)?;
         Ok(Self {
             rt,
             #[cfg(feature = "embedded")]
@@ -154,7 +158,7 @@ impl Node {
         run_on_worker(&self.rt, async move {
             tokio::time::timeout(CLOSE_TIMEOUT, async move {
                 #[cfg(feature = "embedded")]
-                crate::log_sync::stop_snapshot_lane().await;
+                crate::log_sync::stop_snapshot_lanes_for_home(&host.home).await;
                 host.shutdown_databases().await
             })
             .await

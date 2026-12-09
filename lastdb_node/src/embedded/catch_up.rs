@@ -116,7 +116,7 @@ fn reopen(
     // waits on a handle this process still holds. Moving `host` into the
     // worker ensures it is dropped before `run_on_worker` returns.
     run_on_worker(rt, async move {
-        crate::log_sync::stop_snapshot_lane().await;
+        crate::log_sync::stop_snapshot_lanes_for_home(&host.home).await;
         host.shutdown_databases().await
     })?;
     if !crate::snapshot_move::released(&folders) {

@@ -66,6 +66,27 @@ pub(crate) async fn stop() {
     }
 }
 
+/// End every active lane belonging to `home` and wait until each is gone.
+#[cfg(feature = "embedded")]
+pub(crate) async fn stop_for_home(home: &Path) {
+    let prefix = home.join("log-sync");
+    let tasks: Vec<JoinHandle<()>> = {
+        let mut lanes = lock();
+        let keys: Vec<PathBuf> = lanes
+            .keys()
+            .filter(|key| key.starts_with(&prefix))
+            .cloned()
+            .collect();
+        keys.into_iter()
+            .filter_map(|key| lanes.remove(&key).map(|entry| entry.task))
+            .collect()
+    };
+    for task in tasks {
+        task.abort();
+        let _ = task.await;
+    }
+}
+
 fn lock() -> std::sync::MutexGuard<'static, LaneMap> {
     LANES
         .lock()

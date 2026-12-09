@@ -57,7 +57,7 @@ use fold_db::schema::types::Schema;
 
 pub use crate::cloud::{explicit_relay_url, relay_base_url};
 #[cfg(feature = "embedded")]
-pub(crate) use personal::stop_snapshot_lane;
+pub(crate) use personal::stop_snapshot_lanes_for_home;
 pub(crate) use personal::{
     held, holds_birth, known_snapshot, last_reclaim, reclaim_status, request_reclaim,
     request_snapshot, snapshot_status, write_path, WritePath, SNAPSHOT_NOT_ADMITTED,

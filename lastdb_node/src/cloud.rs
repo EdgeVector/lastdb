@@ -120,26 +120,6 @@ pub fn relay_base_url(home: &Path) -> Option<String> {
     }
 }
 
-impl crate::host::Host {
-    /// The relay URL for this host: its per-host override first, then env/saved credentials.
-    #[must_use]
-    pub(crate) fn relay_base_url(&self) -> Option<String> {
-        self.relay_url_override
-            .clone()
-            .or_else(|| relay_base_url(&self.home))
-    }
-
-    /// True when this host targets a local loopback development relay via its own override
-    /// or `LASTDB_DEV_LOCAL_RELAY=1`.
-    #[must_use]
-    pub(crate) fn is_local_dev_relay(&self) -> bool {
-        self.relay_url_override
-            .as_deref()
-            .is_some_and(is_loopback_http_url)
-            || local_development_relay()
-    }
-}
-
 /// Saved relay base URL when `home` holds cloud credentials matching `env`.
 #[must_use]
 pub(crate) fn saved_relay_url_for_environment(home: &Path, env: Environment) -> Option<String> {
