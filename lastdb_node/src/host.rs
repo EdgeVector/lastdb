@@ -15,6 +15,7 @@ pub use crate::profile::{user_hash_from_pubkey, IDENTITY_KEY_FILE};
 pub(crate) mod app_grants;
 pub(crate) mod cloud_sync;
 pub(crate) mod databases;
+mod identity_file;
 mod logging;
 pub(crate) mod ops;
 pub(crate) mod owned;
@@ -94,7 +95,7 @@ pub struct Host {
 
 impl Host {
     pub async fn boot(home: &Path) -> Result<Self, String> {
-        Self::boot_inner(home, false).await
+        Self::boot_inner(home, false, None).await
     }
 
     /// Boot the staged home of a restore. The registry names the databases to restore, and
@@ -102,15 +103,27 @@ impl Host {
     /// the home syncs from its first turn.
     #[doc(hidden)]
     pub async fn boot_for_restore(home: &Path) -> Result<Self, String> {
-        Self::boot_inner(home, true).await
+        Self::boot_inner(home, true, None).await
     }
 
-    async fn boot_inner(home: &Path, signed_restore: bool) -> Result<Self, String> {
+    /// Boot with a seed the host already holds. Does not write `identity.key`.
+    ///
+    /// The embedded phone uses this. The shipping daemon calls [`Self::boot`].
+    #[cfg(feature = "embedded")]
+    pub async fn boot_with_seed(home: &Path, seed: Zeroizing<[u8; 32]>) -> Result<Self, String> {
+        Self::boot_inner(home, false, Some(seed)).await
+    }
+
+    async fn boot_inner(
+        home: &Path,
+        signed_restore: bool,
+        provided: Option<Zeroizing<[u8; 32]>>,
+    ) -> Result<Self, String> {
         owned::preflight_home(home)?;
         recovery::ensure_node_home(home)
             .map_err(|e| format!("failed to create node home {}: {e}", home.display()))?;
         clear_prior_shutdown_proof(home)?;
-        let (seed, fresh) = load_or_generate_seed_with_meta(home)?;
+        let (seed, fresh) = identity_file::load(home, provided)?;
         if fresh {
             match bip39::Mnemonic::from_entropy(seed.as_ref()) {
                 Ok(m) => recovery::emit_fresh_recovery_phrase(&m.to_string()),
@@ -312,33 +325,6 @@ pub(crate) fn has_cloud_credentials(home: &Path) -> bool {
             false
         }
     }
-}
-
-/// Load the node seed, or create `identity.key` on an empty home.
-///
-/// The seed stays in that file. The only sanctioned copy that leaves the device
-/// is [`crate::pairing`], sealed to a one-time key. Pairing does not add a
-/// revocation command: publisher, developer, and app keys still revoke through
-/// `lastdb app revoke`, `lastdb app publish-key revoke`, and
-/// `lastdb cloud developer-key revoke`.
-fn load_or_generate_seed_with_meta(home: &Path) -> Result<(Zeroizing<[u8; 32]>, bool), String> {
-    if let Some(seed) = crate::offline_home::read_home_identity_seed(home)? {
-        return Ok((seed, false));
-    }
-    let pair =
-        Ed25519KeyPair::generate().map_err(|e| format!("identity generation failed: {e}"))?;
-    let seed = Zeroizing::new(pair.secret_key_bytes());
-    std::fs::create_dir_all(home)
-        .map_err(|e| format!("failed to create node home {}: {e}", home.display()))?;
-    let key_path = home.join(IDENTITY_KEY_FILE);
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    opts.mode(0o600);
-    opts.open(&key_path)
-        .and_then(|mut f| f.write_all(seed.as_ref()).and_then(|()| f.sync_all()))
-        .map_err(|e| format!("failed to write {}: {e}", key_path.display()))?;
-    Ok((seed, true))
 }
 
 fn configured_home() -> Result<Option<PathBuf>, String> {

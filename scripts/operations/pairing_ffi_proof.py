@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""A daemon exports. An embedded node imports through lastdb_ffi only.
+
+Node A is the shipping daemon. Node B is the pairing_ffi_proof process: it
+calls pairing_start, pairing_poll, pairing_commit, and Node.open_with_seed.
+The seed stays in that process. B's preview fingerprint matches A's, B reads
+A's personal database, B's device id is new, and a cancelled session cannot
+be imported. This program does not sleep.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+_OPS = Path(__file__).resolve().parent
+sys.path[:0] = [str(_OPS), str(_OPS.parent)]
+from benchmarks.node import Node  # noqa: E402
+from harness import send_unix_request  # noqa: E402
+from pairing_proof import (  # noqa: E402
+    Mailbox, contact_key, mailbox_get, pair_json, start_relay, stop_node,
+)
+from record_runs import definition, require  # noqa: E402
+import v1_records as v1  # noqa: E402
+
+NAMESPACE = "phone"
+SCHEMA = "phone/Item"
+KEY = "note"
+BODY = "from-mac"
+
+
+def main():
+    args = parse_args()
+    root = Path(tempfile.mkdtemp(prefix="pairing-ffi-proof-"))
+    mailbox = MailboxServer()
+    relay, relay_url = start_relay(args.relay, root / "relay")[:2]
+    owner = None
+    phone = None
+    try:
+        owner = start_owner(args, root, relay_url)
+        publish_personal(owner)
+        phone = Phone(args.ffi, relay_url, mailbox.origin)
+        prove_import(args, owner, phone, root, mailbox.origin, relay_url)
+        prove_cancel(args, owner, phone, root, mailbox.origin)
+        print("pairing ffi proof passed", flush=True)
+    finally:
+        if phone is not None:
+            phone.close()
+        if owner is not None:
+            stop_node(owner)
+        if relay.poll() is None:
+            relay.terminate()
+            try:
+                relay.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                relay.kill()
+        mailbox.close()
+
+
+def parse_args():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--daemon", required=True)
+    parser.add_argument("--cli", required=True)
+    parser.add_argument("--relay", required=True)
+    parser.add_argument("--ffi", required=True)
+    parser.add_argument("--revision", required=True)
+    return parser.parse_args()
+
+
+class MailboxServer:
+    """The loopback mailbox from the device pairing proof."""
+
+    def __init__(self):
+        import threading
+        from http.server import ThreadingHTTPServer
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Mailbox)
+        self.httpd.objects = {}
+        self.origin = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+
+
+class Phone:
+    """One long-lived FFI process. The seed never crosses this pipe."""
+
+    def __init__(self, binary, relay_url, origin):
+        env = os.environ.copy()
+        env.update(
+            LASTDB_PAIRING="1",
+            LASTDB_DEV_LOCAL_MAILBOX=origin,
+            LASTDB_RELAY_URL=relay_url,
+            LASTDB_DEV_LOCAL_RELAY="1",
+            LASTDB_SUPPRESS_RECOVERY_PHRASE="1",
+        )
+        self.proc = subprocess.Popen(
+            [binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+
+    def call(self, *parts):
+        self.proc.stdin.write("\t".join(parts) + "\n")
+        self.proc.stdin.flush()
+        line = self.proc.stdout.readline()
+        require(line, "the FFI process stopped")
+        kind, _, rest = line.rstrip("\n").partition("\t")
+        if kind == "err":
+            raise RuntimeError(rest)
+        return kind, rest
+
+    def close(self):
+        if self.proc.poll() is not None:
+            return
+        try:
+            self.proc.stdin.write("quit\n")
+            self.proc.stdin.flush()
+            self.proc.wait(timeout=10)
+        except Exception:
+            self.proc.kill()
+
+
+def start_owner(args, root, relay_url):
+    out = root / "owner"
+    out.mkdir()
+    env = {"LASTDB_RELAY_URL": relay_url, "LASTDB_DEV_LOCAL_RELAY": "1"}
+    node = Node(args.daemon, args.revision, out, environment=env)
+    try:
+        node.start()
+    except Exception:
+        stop_node(node)
+        raise
+    return node
+
+
+def publish_personal(owner):
+    personal = json.loads((owner.home / "databases" / "registry.json").read_text())["default_id"]
+    owner.call("/api/apps/register", {"app": NAMESPACE, "access": {
+        "read": [SCHEMA], "write": [SCHEMA], "extensions": ["databases"]}})
+    schema = definition(SCHEMA, "Hash", ["id", "body"], description_prefix="Pairing phone ")
+    schema.pop("source", None)
+    declare(owner, personal, schema)
+    v1.write_items(owner, [v1.create_item(
+        SCHEMA, {"hash": KEY}, {"id": KEY, "body": BODY}, database=personal)])
+    reply = owner.call(
+        "/api/system/prepare-stop",
+        {"upload": True, "deadline_ms": 60_000, "hold_ms": 60_000})[0]
+    owner.call("/api/system/prepare-stop/cancel", {})
+    require(reply.get("detail") == "uploaded the spool", f"prepare-stop: {reply!r}")
+
+
+def declare(owner, personal, schema):
+    socket = Path(owner.socket).with_name("apps.sock")
+    status, raw, *_ = send_unix_request(
+        socket, "POST", "/v1/x/databases",
+        {"action": "declare_schema", "database": personal, "schema": schema},
+        {"Content-Type": "application/json", "X-LastDB-App": NAMESPACE})
+    require(status == 200, f"declare_schema: HTTP {status} {raw!r}")
+
+
+def prove_import(args, owner, phone, root, origin, relay_url):
+    home = fresh_home(root, "phone")
+    kind, payload = phone.call("start", str(home))
+    require(kind == "ok" and payload.startswith("{"), "pairing_start did not return a code")
+    kind, _rest = phone.call("poll", str(home), payload)
+    require(kind == "waiting", "poll committed before the export")
+    pair_json(args.cli, owner, origin, "export", payload)
+    kind, rest = phone.call("poll", str(home), payload)
+    require(kind == "ready", f"poll after export returned {kind}")
+    fingerprint, name, names = rest.split("\t", 2)
+    check_preview(args, owner, fingerprint, name, names)
+    kind, rest = phone.call("commit", str(home), payload, fingerprint)
+    require(kind == "ok", "commit failed")
+    device_id, committed_fp, _names = rest.split("\t", 2)
+    check_commit(owner, home, device_id, committed_fp, fingerprint)
+    require(mailbox_get(origin, payload)[0] == 404, "commit left the mailbox object")
+    require(not (home / "log-sync" / "pairing-session").exists(), "commit left the one-time key")
+    kind, body = phone.call("read", str(home), relay_url, NAMESPACE, KEY)
+    require(kind == "ok" and body == BODY, f"personal read returned {body!r}")
+    require(not (home / "identity.key").exists(), "open wrote identity.key")
+
+
+def prove_cancel(args, owner, phone, root, origin):
+    home = fresh_home(root, "cancelled")
+    kind, payload = phone.call("start", str(home))
+    require(kind == "ok", "the cancelled session did not start")
+    pair_json(args.cli, owner, origin, "export", payload)
+    require(mailbox_get(origin, payload)[0] == 200, "the cancelled export was not stored")
+    kind, _rest = phone.call("cancel", str(home))
+    require(kind == "ok", "cancel failed")
+    require(not (home / "log-sync" / "pairing-session").exists(), "cancel left the one-time key")
+    require(not (home / "identity.key").exists(), "cancel wrote identity.key")
+    require(mailbox_get(origin, payload)[0] == 404, "cancel left an importable object")
+    try:
+        phone.call("poll", str(home), payload)
+    except RuntimeError as error:
+        require("pairing code is not valid" in str(error), f"cancel poll: {error}")
+        return
+    raise RuntimeError("a cancelled session was still importable")
+
+
+def fresh_home(root, name):
+    home = root / name
+    home.mkdir(mode=0o700)
+    return home
+
+
+def check_preview(args, owner, fingerprint, name, names):
+    key = contact_key(args.cli, owner)
+    expect = hashlib.sha256(bytes.fromhex(key)).hexdigest()[:16]
+    require(fingerprint == expect, f"preview fingerprint {fingerprint} != {expect}")
+    require(name == "personal", f"preview name {name}")
+    require("personal" in json.loads(names), f"preview databases {names}")
+    require("seed" not in names, "preview included a seed field")
+
+
+def check_commit(owner, home, device_id, committed_fp, fingerprint):
+    source = (owner.home / "log-sync" / "device-id").read_text().strip()
+    require(len(device_id) == 64 and device_id != source, "commit reused A's device id")
+    require(committed_fp == fingerprint, "commit fingerprint changed")
+    require(not (home / "identity.key").exists(), "commit wrote identity.key")
+    installed = (home / "log-sync" / "device-id").read_text().strip()
+    require(installed == device_id, "the home device id is not the committed id")
+
+
+if __name__ == "__main__":
+    main()

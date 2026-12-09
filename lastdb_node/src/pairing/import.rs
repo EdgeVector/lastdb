@@ -21,6 +21,20 @@ pub struct Preview {
     pub account: String,
     pub node_key: String,
     pub databases: usize,
+    pub database_names: Vec<String>,
+}
+
+/// A commit that leaves the node seed with the caller.
+///
+/// The CLI writes `identity.key`. The phone does not: the host stores these
+/// 32 bytes (on iOS, the Keychain, ThisDeviceOnly) and passes them back when
+/// it opens the node. `Debug` is not derived, so the seed is not printed.
+pub struct HostCommit {
+    pub name: String,
+    pub fingerprint: String,
+    pub device_id: String,
+    pub database_names: Vec<String>,
+    pub seed: Zeroizing<[u8; 32]>,
 }
 
 #[derive(Serialize)]
@@ -44,21 +58,77 @@ pub async fn preview(home: &Path, payload: &str) -> Result<Preview, String> {
     Ok(view(&opened.bundle))
 }
 
+/// Preview when the sealed object is already in the mailbox.
+///
+/// `Ok(None)` means the object is not there yet. The one-time key stays, and
+/// nothing is written. Any other failure is returned.
+pub async fn poll(home: &Path, payload: &str) -> Result<Option<Preview>, String> {
+    match preview(home, payload).await {
+        Ok(view) => Ok(Some(view)),
+        Err(error) if error == super::NOT_IN_MAILBOX => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 pub async fn commit(home: &Path, payload: &str, confirm: &str) -> Result<CommitReport, String> {
+    let installed = finish(home, payload, confirm, SeedPlace::File).await?;
+    Ok(installed.report)
+}
+
+/// Commit and return the seed instead of writing `identity.key`.
+pub async fn commit_for_host(
+    home: &Path,
+    payload: &str,
+    confirm: &str,
+) -> Result<HostCommit, String> {
+    let installed = finish(home, payload, confirm, SeedPlace::Host).await?;
+    Ok(HostCommit {
+        name: installed.report.name,
+        fingerprint: installed.report.fingerprint,
+        device_id: installed.report.device_id,
+        database_names: installed.database_names,
+        seed: installed.seed,
+    })
+}
+
+/// Delete the one-time key, and the mailbox object when the mailbox answers.
+///
+/// A session that is already gone is finished. After this returns, the payload
+/// cannot be opened: the key that would open it is gone.
+pub async fn cancel(home: &Path) -> Result<(), String> {
+    require_enabled()?;
+    let Some(session) = code::current(home)? else {
+        return Ok(());
+    };
+    let deleted = transfer::delete(home, &session.address).await;
+    code::delete_session(home)?;
+    deleted.map_err(|error| {
+        format!(
+            "pairing cancelled the one-time key but the mailbox object was not deleted: {error}"
+        )
+    })
+}
+
+async fn finish(
+    home: &Path,
+    payload: &str,
+    confirm: &str,
+    place: SeedPlace,
+) -> Result<Installed, String> {
     require_enabled()?;
     let opened = open_for(home, payload).await?;
     if opened.bundle.fingerprint() != confirm.trim() {
         return Err("pairing confirmation does not match this node's fingerprint".into());
     }
     let _stopped = lock_stopped(home)?;
-    let report = install(home, opened.bundle)?;
+    let installed = install(home, opened.bundle, place)?;
     let session_deleted = code::delete_session(home);
     let mailbox_deleted = transfer::delete(home, &opened.address).await;
     session_deleted?;
     mailbox_deleted.map_err(|error| {
         format!("pairing committed the identity but the mailbox object was not deleted: {error}")
     })?;
-    Ok(report)
+    Ok(installed)
 }
 
 async fn open_for(home: &Path, payload: &str) -> Result<Opened, String> {
@@ -90,27 +160,55 @@ fn view(bundle: &Bundle) -> Preview {
         account: bundle.account().to_owned(),
         node_key: bundle.node_key().to_owned(),
         databases: bundle.database_count(),
+        database_names: bundle.database_names(),
     }
 }
 
-fn install(home: &Path, bundle: Bundle) -> Result<CommitReport, String> {
+enum SeedPlace {
+    File,
+    Host,
+}
+
+struct Installed {
+    report: CommitReport,
+    database_names: Vec<String>,
+    seed: Zeroizing<[u8; 32]>,
+}
+
+fn install(home: &Path, bundle: Bundle, place: SeedPlace) -> Result<Installed, String> {
     crate::host::owned::refuse_populated(home)?;
     let seed = bundle.seed_bytes()?;
-    let report = view(&bundle);
+    let shown = view(&bundle);
     let registry = bundle.into_registry();
     let new_stores = derived_ids(&registry);
-    write_seed(home, &seed)?;
+    place_seed(home, &seed, place)?;
     crate::host::owned::install_pairing_registry(home, &seed, registry)?;
     crate::pairing_stores::record(home, &new_stores)?;
     let device = crate::device_identity::replace_with_fresh(home)?;
-    Ok(CommitReport {
-        name: report.name,
-        fingerprint: report.fingerprint,
-        account: report.account,
-        node_key: report.node_key,
-        device_id: device.to_hex(),
-        databases: report.databases,
+    Ok(Installed {
+        report: CommitReport {
+            name: shown.name,
+            fingerprint: shown.fingerprint,
+            account: shown.account,
+            node_key: shown.node_key,
+            device_id: device.to_hex(),
+            databases: shown.databases,
+        },
+        database_names: shown.database_names,
+        seed,
     })
+}
+
+fn place_seed(home: &Path, seed: &[u8; 32], place: SeedPlace) -> Result<(), String> {
+    match place {
+        SeedPlace::File => write_seed(home, seed),
+        SeedPlace::Host => match crate::offline_home::read_home_identity_seed(home)? {
+            Some(_) => {
+                Err("the host stores the pairing seed; this home already has identity.key".into())
+            }
+            None => Ok(()),
+        },
+    }
 }
 
 fn derived_ids(registry: &DatabaseRegistryFile) -> Vec<String> {
