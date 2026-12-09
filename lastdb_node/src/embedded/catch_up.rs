@@ -60,7 +60,13 @@ fn replay(rt: &tokio::runtime::Runtime, home: &Path, host: Arc<Host>) -> Result<
 #[cfg(feature = "embedded")]
 fn reopen(rt: &tokio::runtime::Runtime, home: &Path, host: Arc<Host>) -> Result<Arc<Host>, String> {
     let folders = host.store_folders();
-    rt.block_on(host.shutdown_databases())?;
+    // A snapshot upload keeps its own handle to this host. The daemon aborts
+    // that lane when it stops. Drop it before the store closes, or the close
+    // waits on a handle this process still holds.
+    rt.block_on(async {
+        crate::log_sync::stop_snapshot_lane().await;
+        host.shutdown_databases().await
+    })?;
     drop(host);
     if !crate::snapshot_move::released(&folders) {
         return Err("a closed store is still held; the embedded node does not re-exec".into());

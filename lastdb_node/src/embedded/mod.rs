@@ -6,6 +6,8 @@
 //! does not call this module: it re-execs.
 
 mod catch_up;
+#[cfg(feature = "embedded")]
+mod publish;
 mod records;
 
 use std::path::Path;
@@ -110,6 +112,31 @@ impl Node {
         {
             Err("in-process catch-up is compiled only with the embedded feature".into())
         }
+    }
+
+    /// Copy this home's identity into a fresh `destination` and restore its
+    /// database from `relay_url`. The restored home is a second device. It is
+    /// not opened.
+    ///
+    /// # Errors
+    ///
+    /// This build is the shipping daemon, or the relay holds nothing to restore.
+    #[cfg(feature = "embedded")]
+    pub fn restore_peer(&self, destination: &Path, relay_url: &str) -> Result<(), String> {
+        publish::restore_peer(self, destination, relay_url)
+    }
+
+    /// Publish a snapshot of this home and sweep the log entries it covers.
+    ///
+    /// The call runs sync turns until the sweep has finished. It does not sleep.
+    ///
+    /// # Errors
+    ///
+    /// This build is the shipping daemon, the snapshot was refused, or the sweep
+    /// did not finish.
+    #[cfg(feature = "embedded")]
+    pub fn publish_snapshot_and_sweep(&self) -> Result<(), String> {
+        publish::publish_and_sweep(self)
     }
 
     /// Leave the behind mark the sync loop leaves, without re-exec. The proof
