@@ -148,10 +148,10 @@ def push_formula(plan, mac_hash, tag):
             create_ref(TAP, "refs/tags/" + plan["tag"], parent, "STABLE_GIT_TOKEN", cwd=folder)
             create_ref(TAP, "refs/heads/" + branch, commit, "STABLE_GIT_TOKEN", cwd=folder)
     compare = f"https://github.com/{TAP}/compare/main...{branch}"
-    print("Qualified formula branch ready; an authorized operator creates and arms its normal PR: " + compare, flush=True)
+    print("Qualified formula branch ready; waiting for tap publisher PR and promotion: " + compare, flush=True)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-        summary.write("## Waiting for the formula PR\n\n" + compare
-                      + "\n\nCreate and arm the exact branch outside Actions; no org permission or PAT REST fallback is used.\n")
+        summary.write("## Tap formula promotion started\n\n" + compare
+                      + "\n\nThe tap-owned publisher verifies the candidate, opens and arms the formula PR, and promotes after normal Homebrew gates pass.\n")
     return commit
 
 

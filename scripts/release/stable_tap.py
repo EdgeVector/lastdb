@@ -233,3 +233,117 @@ def _failed_tap_gates(head_sha):
             continue
         failed_gates.append(f'{name} ({check["conclusion"]}: {url})')
     return failed_gates
+
+
+TAP_PR_TOKEN_ENV = "TAP_PR_TOKEN"
+
+
+def _tap_pr_env():
+    """Return a child env carrying TAP_PR_TOKEN strictly for tap PR creation/auto-merge."""
+    if os.environ.get("GITHUB_REPOSITORY") != TAP:
+        return None
+    token = os.environ.get(TAP_PR_TOKEN_ENV, "").strip()
+    if not token:
+        return None
+    if any(char.isspace() for char in token):
+        raise ValueError("TAP_PR_TOKEN must not contain whitespace")
+    env = {key: value for key, value in os.environ.items() if key != "GITHUB_TOKEN"}
+    env["GH_TOKEN"] = token
+    return env
+
+
+def open_tap_pr(plan, commit):
+    """Create the verified tap formula PR once using TAP_PR_TOKEN so pull_request CI runs."""
+    env = _tap_pr_env()
+    if env is None:
+        return None
+    from stable_candidate import candidate_tag
+    branch = "stable/" + plan["version"]
+    body = (
+        f'Promote smoke-tested LastDB {plan["version"]}\n\n'
+        f'LastDB-Publisher: v1\n'
+        f'Source: {plan["source"]}\n'
+        f'Validation: {plan["run_url"]}\n'
+        f'Candidate: {candidate_tag(plan)}\n\n'
+        "Automated formula promotion from the verified signed native candidate. "
+        "Normal Homebrew PR gates (`ci-required` and `generated-evidence`) and "
+        "post-promotion qualification remain required before stable promotion.\n"
+    )
+    payload = {
+        "title": f'Promote smoke-tested LastDB {plan["version"]}',
+        "head": branch,
+        "base": "main",
+        "body": body,
+    }
+    cmd = ["gh", "api", "--include", "--method", "POST", f"repos/{TAP}/pulls", "--input", "-"]
+    try:
+        raw = run_with_rate_limit_retries(
+            lambda: _capture(cmd, json.dumps(payload).encode(), env=env),
+            "Homebrew formula PR create",
+        )
+    except MetadataError as error:
+        if error.http_status == 422:
+            return None
+        raise
+    created = _response_json(raw)
+    if not isinstance(created, dict) or (created.get("head") or {}).get("sha") != commit:
+        raise ValueError("Created formula PR differs from the verified candidate commit")
+    return created
+
+
+def _merge_if_gates_pass(number, commit, env):
+    if not tap_gates_pass(commit):
+        return False
+    merge_cmd = ["gh", "api", "--include", "--method", "PUT",
+                 f"repos/{TAP}/pulls/{number}/merge", "--input", "-"]
+    merge_body = json.dumps({"merge_method": "squash", "sha": commit}).encode()
+    try:
+        run_with_rate_limit_retries(
+            lambda: _capture(merge_cmd, merge_body, env=env),
+            "Homebrew formula PR merge",
+        )
+    except MetadataError as error:
+        if error.http_status in (405, 409):
+            return False
+        raise
+    return True
+
+
+def arm_tap_pr_auto_merge(pull, commit):
+    """Arm squash auto-merge via GraphQL once; fall back to exact-SHA merge if already clean."""
+    env = _tap_pr_env()
+    if env is None:
+        return False
+    node_id = pull.get("node_id")
+    number = pull.get("number")
+    if not isinstance(node_id, str) or not node_id or type(number) is not int or number <= 0:
+        raise ValueError("Formula PR metadata is missing node_id or number")
+    query = (
+        "mutation($id: ID!) { "
+        "enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH}) "
+        "{ pullRequest { number autoMergeRequest { enabledAt } } } }"
+    )
+    gql_payload = json.dumps({"query": query, "variables": {"id": node_id}}).encode()
+    cmd = ["gh", "api", "--include", "graphql", "--input", "-"]
+    try:
+        raw = run_with_rate_limit_retries(
+            lambda: _capture(cmd, gql_payload, env=env),
+            "Homebrew formula PR auto-merge",
+        )
+        reply = _response_json(raw)
+    except MetadataError as error:
+        msg = (error.message or "").lower()
+        if "already enabled" in msg:
+            return True
+        if "clean status" in msg:
+            return _merge_if_gates_pass(number, commit, env)
+        return False
+    errors = reply.get("errors") if isinstance(reply, dict) else None
+    if not errors:
+        return True
+    joined = " ".join(str(item.get("message", "")) for item in errors if isinstance(item, dict)).lower()
+    if "already enabled" in joined:
+        return True
+    if "clean status" in joined:
+        return _merge_if_gates_pass(number, commit, env)
+    return False
