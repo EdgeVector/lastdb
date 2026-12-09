@@ -3,7 +3,7 @@ name: lastdb-apps
 description: Discover locally installed LastDB apps and read their workflow skills. Use for tasks in a LastDB app, including shared canvases, databases, projects, people, notes, or other app data on this machine.
 ---
 
-# Use LastDB apps
+# Use installed LastDB apps
 
 1. Run `lastdb app skills list --json`. Entries contain an app ID, installed
    version and source revision, and skill names and descriptions. Choose by the

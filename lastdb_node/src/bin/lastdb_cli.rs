@@ -4,7 +4,7 @@
 
 #[path = "lastdb/admin_cmds.rs"]
 mod admin_cmds;
-#[path = "lastdb/agent_skill_setup.rs"]
+#[path = "lastdb/app_registry_index/agent_skill_setup.rs"]
 mod agent_skill_setup;
 #[path = "lastdb/alternate_index_cmd.rs"]
 mod alternate_index_cmd;

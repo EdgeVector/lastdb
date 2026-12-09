@@ -1,4 +1,4 @@
-//! Install the built-in app discovery skill for local agents on the main home.
+//! Register the built-in app discovery skill for local agents on the main home.
 
 use std::fs;
 use std::io::ErrorKind;

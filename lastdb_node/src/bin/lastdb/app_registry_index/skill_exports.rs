@@ -91,9 +91,8 @@ pub(crate) fn backfill() -> Result<(), String> {
         if current.join(FILE).exists() {
             continue;
         }
-        let _app_lock = match managed::lock(&root) {
-            Ok(lock) => lock,
-            Err(_) => continue,
+        let Ok(_app_lock) = managed::lock(&root) else {
+            continue;
         };
         if let Ok(version) = current.canonicalize() {
             match managed::receipt(&version) {
