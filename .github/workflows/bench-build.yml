@@ -168,33 +168,29 @@ jobs:
           path: ${{ runner.temp }}/benchmark-programs/${{ inputs.baseline }}
           key: lastdb-benchmark-program-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.build-context.outputs.fingerprint }}-${{ inputs.baseline }}
 
-      - name: Await an active trusted main cache producer
-        id: baseline-ready
-        if: steps.baseline-build.outputs.cache-hit != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/main')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BASELINE_SHA: ${{ inputs.baseline }}
-          BASELINE_KEY: lastdb-benchmark-program-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.build-context.outputs.fingerprint }}-${{ inputs.baseline }}
-        run: python3 driver/scripts/benchmarks/build.py cache --revision "$BASELINE_SHA" --key "$BASELINE_KEY"
-
-      - name: Restore the baseline after the main cache upload
-        id: baseline-retry
-        if: steps.baseline-ready.outputs.ready == 'true'
-        continue-on-error: true
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/benchmark-programs/${{ inputs.baseline }}
-          key: lastdb-benchmark-program-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.build-context.outputs.fingerprint }}-${{ inputs.baseline }}
-
       - name: Prepare the verified baseline
         id: prepare-baseline
         env:
           BASELINE_SHA: ${{ inputs.baseline }}
-          BASELINE_CACHE_HIT: ${{ steps.baseline-build.outputs.cache-hit == 'true' || steps.baseline-retry.outputs.cache-hit == 'true' }}
+          BASELINE_CACHE_HIT: ${{ steps.baseline-build.outputs.cache-hit == 'true' }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
         run: |
           set -euo pipefail
           args=()
-          if [ "$BASELINE_CACHE_HIT" = true ]; then args+=(--reuse); fi
+          # On a cache miss for PRs, skip the baseline build to avoid the critical path delay.
+          # Candidate-limits jobs enforce absolute limits; relative comparison is advisory.
+          if [ "$BASELINE_CACHE_HIT" = true ]; then
+            args+=(--reuse)
+          elif [ "$EVENT_NAME" = push ] && [ "$REF" = refs/heads/main ]; then
+            # Main builds the baseline to populate the cache for future PRs
+            :
+          else
+            # PR with cache miss: skip baseline build, fall back to candidate-only limits
+            echo "Baseline not cached; skipping baseline build (advisory relative comparison unavailable)"
+            echo "compiled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           python3 driver/scripts/benchmarks/build.py build "${args[@]}" \
             --source baseline --revision "$BASELINE_SHA" --label baseline \
             --context "$BENCH_OUTPUT/build-context.json" \
