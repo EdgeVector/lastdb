@@ -270,7 +270,7 @@ pub(super) async fn get_owned_app(
     api_key: &str,
     key_source: &str,
     app_id: &str,
-) -> Result<lastdb_cloud_api::registry::OwnerAppResponse, String> {
+) -> Result<(lastdb_cloud_api::registry::OwnerAppResponse, Value), String> {
     if !crate::app_registry_index::valid_app_id(app_id) {
         return Err("invalid app_id".into());
     }
@@ -293,8 +293,9 @@ pub(super) async fn get_owned_app(
         .map_err(|e| format!("registry owner read failed: {}", e.without_url()))?;
     let value =
         read_registry_json("registry owner read", resp, &endpoint, key_source, None).await?;
-    serde_json::from_value(value)
-        .map_err(|e| format!("registry owner response did not match contract: {e}"))
+    let owned = serde_json::from_value(value.clone())
+        .map_err(|e| format!("registry owner response did not match contract: {e}"))?;
+    Ok((owned, value))
 }
 
 pub(super) async fn read_registry_json(
@@ -346,7 +347,7 @@ async fn stale_publisher_key_error(
     let Some(app_id) = payload.get("app_id").and_then(Value::as_str) else {
         return error;
     };
-    let Ok(owned) = Box::pin(get_owned_app(url, api_key, key_source, app_id)).await else {
+    let Ok((owned, _)) = Box::pin(get_owned_app(url, api_key, key_source, app_id)).await else {
         return error;
     };
     let key = owned.metadata.publisher_key.as_str();

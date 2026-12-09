@@ -34,7 +34,7 @@ pub(super) fn record_published_location(
     let app_id = payload["app_id"]
         .as_str()
         .ok_or("publish payload missing app_id")?;
-    let owned = crate::block_on(
+    let (owned, _) = crate::block_on(
         "app owner read",
         publish_credentials::get_owned_app(&target.url, api_key, key_source, app_id),
     )?;
@@ -67,7 +67,7 @@ pub(super) fn show_owned_app(home: &Path, args: &OwnerAppArgs) -> Result<(), Str
         registry_url: args.registry_url.as_deref(),
     };
     let target = publish_credentials::resolve_target(home, &auth)?;
-    let owned = publish_credentials::with_registry_credential(
+    let (owned, raw) = publish_credentials::with_registry_credential(
         home,
         &auth,
         &target,
@@ -79,7 +79,14 @@ pub(super) fn show_owned_app(home: &Path, args: &OwnerAppArgs) -> Result<(), Str
         },
     )?;
     let reg_env = environment_for_registry_api_url(&target.url);
-    let summary = build_summary(&args.app_id, target.target_env, reg_env, &owned, args.save)?;
+    let summary = build_summary(
+        &args.app_id,
+        target.target_env,
+        reg_env,
+        &owned,
+        &raw,
+        args.save,
+    )?;
     if args.json {
         print_pretty_json(&summary);
     } else {
@@ -93,6 +100,7 @@ fn build_summary(
     target_env: Environment,
     reg_env: Option<Environment>,
     owned: &lastdb_cloud_api::registry::OwnerAppResponse,
+    raw: &Value,
     save_only: bool,
 ) -> Result<Value, String> {
     let meta = &owned.metadata;
@@ -127,6 +135,9 @@ fn build_summary(
         }
     }
     let interfaces = clean_interfaces(&owned.interfaces);
+    let tarballs = raw_array(raw, "tarballs");
+    let key_rotations = raw_array(raw, "key_rotations");
+    let revocations = raw_array(raw, "revocations");
     let mut out = json!({
         "app_id": app_id,
         "environment": reg_env.unwrap_or(target_env).as_str(),
@@ -138,6 +149,9 @@ fn build_summary(
         "index": index,
         "saved": saved,
         "interfaces": interfaces,
+        "tarballs": tarballs,
+        "key_rotations": key_rotations,
+        "revocations": revocations,
     });
     if let (Some(url), Some(obj)) = (list_url, out.as_object_mut()) {
         obj.insert("list_url".into(), json!(url));
@@ -206,5 +220,51 @@ fn print_human_summary(summary: &Value) {
                 r["published_at"].as_str().unwrap_or(""),
             );
         }
+    }
+    print_owner_supply_chain(summary);
+}
+
+fn raw_array(raw: &Value, key: &str) -> Vec<Value> {
+    raw.get(key)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn print_owner_supply_chain(summary: &Value) {
+    let tarballs = raw_array(summary, "tarballs");
+    println!("Tarballs:      {}", tarballs.len());
+    for row in &tarballs {
+        println!(
+            "  {}\t{}\t{} bytes\t{}",
+            row["sha"].as_str().unwrap_or(""),
+            row["tarball_sha256"].as_str().unwrap_or(""),
+            row["size"].as_u64().unwrap_or(0),
+            row["uploaded_at"].as_str().unwrap_or(""),
+        );
+    }
+    let rotations = raw_array(summary, "key_rotations");
+    println!("Key rotations: {}", rotations.len());
+    for row in &rotations {
+        println!(
+            "  {} -> {}\t{}",
+            row["old_publisher_key"].as_str().unwrap_or(""),
+            row["new_publisher_key"].as_str().unwrap_or(""),
+            row["rotated_at"].as_str().unwrap_or(""),
+        );
+    }
+    let revocations = raw_array(summary, "revocations");
+    println!("Revocations:   {}", revocations.len());
+    for row in &revocations {
+        let stmt = &row["statement"];
+        let target = &stmt["target"];
+        println!(
+            "  {}\tapp API {}\t{}={}\t{}",
+            stmt["channel"].as_str().unwrap_or(""),
+            stmt["api_version"].as_u64().unwrap_or(0),
+            target["type"].as_str().unwrap_or(""),
+            target["value"].as_str().unwrap_or(""),
+            stmt["revoked_at"].as_str().unwrap_or(""),
+        );
     }
 }

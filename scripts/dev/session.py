@@ -34,6 +34,25 @@ def node_environment(home, relay):
     return env
 
 
+MAX_SOCKET_PATH_LEN = 103
+
+
+def check_socket_path_limit(home):
+    """Match lastdbd's sockaddr_un preflight (socket + 4-byte '.tmp' atomic bind sibling)."""
+    for sock_name in ("folddb.sock", "apps.sock"):
+        tmp_path = home / f"{sock_name}.tmp"
+        path_bytes = len(os.fsencode(os.fspath(tmp_path)))
+        if path_bytes > MAX_SOCKET_PATH_LEN:
+            sock_path = home / sock_name
+            sock_bytes = len(os.fsencode(os.fspath(sock_path)))
+            max_dir = MAX_SOCKET_PATH_LEN - len(os.fsencode(f"/{sock_name}.tmp"))
+            raise RuntimeError(
+                f"node home {home} exceeds the {MAX_SOCKET_PATH_LEN}-byte Unix sockaddr_un sun_path limit: "
+                f"{tmp_path} is {path_bytes} bytes ({sock_path} is {sock_bytes} bytes + 4-byte '.tmp' sibling). "
+                f"Use a shorter session directory, XDG_STATE_HOME, or TMPDIR (home <= {max_dir} bytes)."
+            )
+
+
 def ready_node(home):
     try:
         return bool(socket_request(owner_socket(home), "/api/version"))
@@ -150,6 +169,7 @@ class Session:
 
     def start_node(self, name):
         home = self.home(name)
+        check_socket_path_limit(home)
         env = node_environment(home, self.relay_url())
         start_process(home, [str(self.daemon), "--data-dir", str(home)], env, lambda: ready_node(home))
         if self.state.get("env"):

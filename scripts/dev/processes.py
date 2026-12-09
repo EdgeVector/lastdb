@@ -145,6 +145,31 @@ def owned_process(directory):
     return None
 
 
+def _tail_log_lines(log_path, max_lines=10, max_chars=1000):
+    try:
+        with log_path.open("rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            fh.seek(max(0, size - 65536))
+            raw = fh.read()
+    except OSError:
+        return ""
+    lines = [line.rstrip() for line in raw.decode("utf-8", errors="replace").splitlines() if line.strip()]
+    if not lines:
+        return ""
+    tail = "\n".join(lines[-max_lines:])
+    if len(tail) > max_chars:
+        tail = "...\n" + tail[-(max_chars - 4):]
+    return tail
+
+
+def _startup_error(directory, reason):
+    log_path = directory / "process.log"
+    message = f"{directory.name} {reason}; see {log_path}"
+    tail = _tail_log_lines(log_path)
+    return RuntimeError(f"{message}\n{tail}" if tail else message)
+
+
 def start_process(directory, argv, env, ready):
     pid = owned_process(directory)
     if pid is not None and ready():
@@ -154,7 +179,7 @@ def start_process(directory, argv, env, ready):
             child = launch_process(argv, env, output, detached=True)
         identity = process_identity(child.pid)
         if not identity or child.poll() is not None:
-            raise RuntimeError(f"{directory.name} exited; see {directory / 'process.log'}")
+            raise _startup_error(directory, "exited")
         write_state(directory / "process.json", {"pid": child.pid, "identity": identity})
         pid = child.pid
     deadline = time.monotonic() + 90
@@ -162,7 +187,7 @@ def start_process(directory, argv, env, ready):
         if ready():
             return
         time.sleep(0.15)
-    raise RuntimeError(f"{directory.name} did not become ready; see {directory / 'process.log'}")
+    raise _startup_error(directory, "did not become ready")
 
 
 def stop_process(directory):
