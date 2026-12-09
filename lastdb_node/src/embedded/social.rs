@@ -205,7 +205,7 @@ async fn list(
     database: &str,
     schema: &str,
 ) -> Result<Vec<SocialAddress>, String> {
-    let _ = setup::require(schema)?;
+    setup::require(schema)?;
     let store = setup::open_store(host, database)?;
     let mut keys = Vec::new();
     let mut cursor = None;
@@ -233,7 +233,7 @@ async fn list(
 }
 
 fn opened(host: &crate::host::Host, database: &str, schema: &str) -> Result<Arc<FoldDB>, String> {
-    let _ = setup::require(schema)?;
+    setup::require(schema)?;
     setup::open_store(host, database)
 }
 
