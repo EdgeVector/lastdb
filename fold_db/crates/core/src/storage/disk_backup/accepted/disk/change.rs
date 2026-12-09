@@ -43,7 +43,11 @@ impl Log {
             .state
             .as_ref()
             .is_some_and(|state| state.acked != 0 || state.upload.is_some());
-        if inner.blocked || inner.head != 0 || started {
+        let awaits_initial = inner
+            .state
+            .as_ref()
+            .is_some_and(|state| state.snapshot_required);
+        if inner.blocked || inner.head != 0 || started || awaits_initial {
             return Ok(());
         }
         let opened = inner.state.as_ref().map_or_else(
@@ -143,7 +147,9 @@ impl Log {
         if !unstarted {
             return Err(Error::Snapshot);
         }
-        let mut ops = store::clear_ops(physical)?;
+        // Delete the local device chain row in the first chunk so a crash after clearing
+        // a full `CLEAR_PART` batch of spool entries never leaves a stale chain row behind.
+        let mut ops = Vec::new();
         if let Some(key) = chain_key {
             if let Some(hides) = store::chain_bytes(physical, key)? {
                 ops.push(
@@ -152,6 +158,7 @@ impl Log {
                 );
             }
         }
+        ops.extend(store::clear_ops(physical)?);
         if ops.is_empty() && !inner.blocked && inner.head == 0 {
             return Ok(None);
         }
