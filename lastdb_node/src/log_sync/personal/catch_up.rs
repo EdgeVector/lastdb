@@ -124,7 +124,7 @@ pub(super) fn note_behind(host: &Host, database_id: &str) {
     }
     #[cfg(feature = "embedded")]
     if restart {
-        crate::in_process::request();
+        crate::in_process::request(&host.home);
         tracing::info!(target: "lastdbd::log_sync", %database_id, "a database is behind what the relay kept; the node catches up in process");
     }
 }
@@ -171,7 +171,7 @@ pub(super) async fn in_turn(ctx: &Ctx<'_>, client: &RelayClient) -> Result<bool,
                 #[cfg(not(feature = "embedded"))]
                 crate::soft_restart::request();
                 #[cfg(feature = "embedded")]
-                crate::in_process::request();
+                crate::in_process::request(&host.home);
                 Err(error)
             }
             Err(error) => Err(error),
@@ -183,7 +183,7 @@ pub(super) async fn in_turn(ctx: &Ctx<'_>, client: &RelayClient) -> Result<bool,
                 #[cfg(not(feature = "embedded"))]
                 crate::soft_restart::request();
                 #[cfg(feature = "embedded")]
-                crate::in_process::request();
+                crate::in_process::request(&host.home);
             }
             Err(format!(
                 "{BEHIND_THE_TRIM}: this database catches up when the node starts"

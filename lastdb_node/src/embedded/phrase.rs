@@ -16,7 +16,7 @@ impl Node {
     ///
     /// This node was not created in this process, or the phrase was confirmed.
     pub fn recovery_phrase(&self) -> Result<String, String> {
-        self.current()?.unconfirmed_recovery_phrase()
+        self.with_host(|host| host.unconfirmed_recovery_phrase())
     }
 
     /// Drop the phrase. The seed stays in the core.
@@ -25,6 +25,6 @@ impl Node {
     ///
     /// The phrase was already confirmed, or this node was not new.
     pub fn confirm_recovery_phrase(&self) -> Result<(), String> {
-        self.current()?.confirm_recovery_phrase()
+        self.with_host(|host| host.confirm_recovery_phrase())
     }
 }

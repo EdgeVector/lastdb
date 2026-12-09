@@ -114,7 +114,7 @@ impl RequestFiles {
         if !admitted {
             return Err(NOT_ADMITTED.to_owned());
         }
-        if crate::cloud::relay_base_url(&host.home).is_none() {
+        if host.relay_base_url().is_none() {
             return Err("no relay is configured for this home".into());
         }
         let nonce = uuid::Uuid::new_v4().simple().to_string();

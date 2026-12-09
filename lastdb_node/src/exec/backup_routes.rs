@@ -98,7 +98,7 @@ pub(super) fn cloud_wake(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> 
         require_empty_json_body(&req.body, msg)?;
         let restarting = host
             .cloud_sync
-            .wake_or_restart_if_uncaptured(&host.home, host.has_open_uncaptured_owned());
+            .wake_or_restart_if_uncaptured(host, host.has_open_uncaptured_owned());
         crate::log_sync::wake_retry_now();
         Ok(CloudWakeReply {
             ok: true,

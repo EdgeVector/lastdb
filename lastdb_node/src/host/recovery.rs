@@ -1,11 +1,14 @@
 //! Boot recovery-phrase emission, Spotlight opt-out, and `last_boot_error.txt`.
 
 use std::fmt;
-use std::io::{self, IsTerminal};
+use std::io;
+#[cfg(not(feature = "embedded"))]
+use std::io::IsTerminal;
 use std::path::Path;
 
 pub const LAST_BOOT_ERROR_FILE: &str = disk_format::layout::LAST_BOOT_ERROR_FILE;
 
+#[cfg(not(feature = "embedded"))]
 pub(super) fn emit_fresh_recovery_phrase(mnemonic: &str) {
     let suppress = std::env::var_os("CI").is_some()
         || std::env::var_os("LASTDB_SUPPRESS_RECOVERY_PHRASE").is_some();
@@ -166,6 +169,15 @@ pub(super) fn note_unconfirmed(home: &Path) {
     slots.insert(home_key(home));
 }
 
+/// Drop any unconfirmed recovery-phrase state for `home` when its embedded node closes.
+#[cfg(feature = "embedded")]
+pub(crate) fn clear_unconfirmed(home: &Path) {
+    unconfirmed()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&home_key(home));
+}
+
 #[cfg(feature = "embedded")]
 impl super::Host {
     /// The BIP39 phrase for a node this process just created, until it is confirmed.
@@ -205,5 +217,81 @@ impl super::Host {
         } else {
             Err("the recovery phrase is already confirmed".into())
         }
+    }
+}
+
+impl super::Host {
+    /// The relay URL for this host: its per-host override first, then env/saved credentials.
+    #[must_use]
+    pub(crate) fn relay_base_url(&self) -> Option<String> {
+        self.relay_url_override
+            .clone()
+            .or_else(|| crate::cloud::relay_base_url(&self.home))
+    }
+
+    /// True when this host targets a local loopback development relay via its own override
+    /// or `LASTDB_DEV_LOCAL_RELAY=1`.
+    #[must_use]
+    pub(crate) fn is_local_dev_relay(&self) -> bool {
+        self.relay_url_override
+            .as_deref()
+            .is_some_and(crate::cloud::is_loopback_http_url)
+            || crate::cloud::local_development_relay()
+    }
+}
+
+fn configured_home() -> Result<Option<std::path::PathBuf>, String> {
+    use crate::profile::paths;
+    let path = if let Some(p) = std::env::var_os("LASTDBD_SERVICE_HOME_CONFIG") {
+        std::path::PathBuf::from(p)
+    } else {
+        let sub = if cfg!(target_os = "macos") {
+            "Library/Application Support/LastDB/lastdbd-service-home"
+        } else {
+            ".config/lastdb/lastdbd-service-home"
+        };
+        let h = std::env::var_os("HOME")
+            .ok_or("Cannot locate lastdb admin service-home config: HOME is not set")?;
+        std::path::PathBuf::from(h).join(sub)
+    };
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(r) if r.trim().is_empty() => return Ok(None),
+        Ok(r) => r,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(format!(
+                "Failed to read lastdb admin service-home config {}: {e}",
+                path.display()
+            ));
+        }
+    };
+    let home = paths::expand_tilde_path(raw.trim())?;
+    if !home.is_absolute() {
+        return Err(format!(
+            "lastdbd service home must be absolute after ~ expansion (got {})",
+            home.display()
+        ));
+    }
+    let primary =
+        std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(paths::LASTDB_DIR));
+    if let Some(p) = primary.filter(|p| p.is_dir()) {
+        let canon = std::fs::canonicalize(&p).unwrap_or(p);
+        if std::fs::canonicalize(&home).unwrap_or_else(|_| home.clone()) == canon {
+            return Err(format!(
+                "Refusing to configure lastdbd service home as the primary live database home {}. Choose a separate directory for a second node.",
+                canon.display()
+            ));
+        }
+    }
+    Ok(Some(home))
+}
+
+pub fn resolve_home(data_dir: Option<std::path::PathBuf>) -> Result<std::path::PathBuf, String> {
+    match data_dir {
+        Some(dir) => crate::profile::paths::expand_tilde_path(dir),
+        None if std::env::var_os(crate::profile::paths::LASTDB_HOME_ENV).is_some() => {
+            crate::profile::paths::folddb_home()
+        }
+        None => configured_home()?.map_or_else(crate::profile::paths::folddb_home, Ok),
     }
 }

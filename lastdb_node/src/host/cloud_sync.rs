@@ -121,8 +121,8 @@ pub(crate) struct CloudSyncTracker {
 
 impl CloudSyncTracker {
     /// `default_id`: the database whose snapshot and cleanup the status shows at its top.
-    pub(crate) fn from_boot(home: &Path, default_id: &str) -> Self {
-        let booted_without_relay = crate::cloud::relay_base_url(home).is_none();
+    pub(crate) fn from_boot(home: &Path, default_id: &str, has_relay: bool) -> Self {
+        let booted_without_relay = !has_relay;
         let (connected, environment, boot_error) = read_home_connection(home);
         let personal_database_id = Some(default_id.to_owned());
         let payment_hold = boot_error.as_deref().is_some_and(is_payment_refusal);
@@ -146,15 +146,19 @@ impl CloudSyncTracker {
     /// Trigger a clean in-place soft restart when the daemon booted without
     /// a relay, at least one open owned database is still uncaptured, and
     /// relay credentials have now been enrolled.
-    pub(crate) fn wake_or_restart_if_uncaptured(&self, home: &Path, has_uncaptured: bool) -> bool {
+    pub(crate) fn wake_or_restart_if_uncaptured(
+        &self,
+        host: &crate::host::Host,
+        has_uncaptured: bool,
+    ) -> bool {
         let eligible = {
             let mut guard = self.lock();
             guard.refresh_connection_if_disconnected();
             guard.booted_without_relay && has_uncaptured
         };
         eligible
-            && crate::cloud::relay_base_url(home).is_some()
-            && crate::in_process::restart_after_enrollment()
+            && host.relay_base_url().is_some()
+            && crate::in_process::restart_after_enrollment(&host.home)
     }
 
     pub(crate) fn record_error(&self, error: impl Into<String>) {

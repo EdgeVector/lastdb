@@ -5,27 +5,48 @@
 //! module; it sits under both of them.
 
 #[cfg(feature = "embedded")]
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::HashSet;
+#[cfg(feature = "embedded")]
+use std::path::{Path, PathBuf};
+#[cfg(feature = "embedded")]
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 #[cfg(feature = "embedded")]
-static REQUESTED: AtomicBool = AtomicBool::new(false);
-
-/// Ask the embedded node to close its store, open it again, and replay.
-#[cfg(feature = "embedded")]
-pub(crate) fn request() {
-    REQUESTED.store(true, Ordering::Release);
+fn requested_homes() -> &'static Mutex<HashSet<PathBuf>> {
+    static HOMES: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    HOMES.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-/// Whether [`request`] has run since the last [`clear`].
 #[cfg(feature = "embedded")]
-pub(crate) fn requested() -> bool {
-    REQUESTED.load(Ordering::Acquire)
+fn home_key(home: &Path) -> PathBuf {
+    std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf())
 }
 
-/// The in-process catch-up finished.
+/// Ask the embedded node at `home` to close its store, open it again, and replay.
 #[cfg(feature = "embedded")]
-pub(crate) fn clear() {
-    REQUESTED.store(false, Ordering::Release);
+pub(crate) fn request(home: &Path) {
+    requested_homes()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(home_key(home));
+}
+
+/// Whether [`request`] has run for `home` since the last [`clear`].
+#[cfg(feature = "embedded")]
+pub(crate) fn requested(home: &Path) -> bool {
+    requested_homes()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(&home_key(home))
+}
+
+/// The in-process catch-up for `home` finished.
+#[cfg(feature = "embedded")]
+pub(crate) fn clear(home: &Path) {
+    requested_homes()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&home_key(home));
 }
 
 /// After enrollment connects an uncaptured store.
@@ -33,12 +54,15 @@ pub(crate) fn clear() {
 /// The daemon returns whatever `soft_restart::request` returns, which asks to
 /// re-exec. The embedded node records an in-process catch-up and returns
 /// false, so the sync loop does not treat the turn as a restart.
-pub(crate) fn restart_after_enrollment() -> bool {
+pub(crate) fn restart_after_enrollment(home: &std::path::Path) -> bool {
     #[cfg(feature = "embedded")]
     {
-        request();
+        request(home);
         false
     }
     #[cfg(not(feature = "embedded"))]
-    crate::soft_restart::request()
+    {
+        let _ = home;
+        crate::soft_restart::request()
+    }
 }

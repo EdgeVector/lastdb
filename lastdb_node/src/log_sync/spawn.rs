@@ -84,11 +84,11 @@ async fn stopped(shutdown: &AtomicBool) {
 
 fn active_relay_urls(host: &Host) -> BTreeSet<String> {
     let mut urls = BTreeSet::new();
-    if let Some(base) = crate::cloud::relay_base_url(&host.home) {
+    if let Some(base) = host.relay_base_url() {
         urls.insert(base);
     }
     for entry in host.owned.rows() {
-        if let Some(url) = super::database_relay_url(&host.home, &entry) {
+        if let Some(url) = super::database_relay_url(host, &entry) {
             urls.insert(url);
         }
     }
@@ -117,7 +117,7 @@ async fn one_round(
     if crate::soft_restart::requested()
         || host
             .cloud_sync
-            .wake_or_restart_if_uncaptured(&host.home, host.has_open_uncaptured_owned())
+            .wake_or_restart_if_uncaptured(host, host.has_open_uncaptured_owned())
     {
         return;
     }
@@ -254,7 +254,7 @@ async fn one_turn(
     retries: &mut Retries,
 ) {
     open_waiting_databases(host, retries).await;
-    let home_base = crate::cloud::relay_base_url(&host.home);
+    let home_base = host.relay_base_url();
     let mut databases = host.databases.all();
     databases.sort_by_key(|database| database.id != host.owned.default_id());
     for database in databases {
@@ -309,7 +309,7 @@ fn client_for_base<'a>(
 }
 
 fn announced_revision(host: &Host, cached: &BTreeMap<String, RelayClient>) -> Option<u32> {
-    if let Some(home_base) = crate::cloud::relay_base_url(&host.home) {
+    if let Some(home_base) = host.relay_base_url() {
         if let Some(rev) = cached
             .get(&home_base)
             .and_then(RelayClient::announced_revision)
