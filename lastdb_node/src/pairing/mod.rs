@@ -53,14 +53,12 @@ const TTL_MS: u64 = 10 * 60 * 1000;
 const VERSION: u32 = 1;
 
 pub fn enabled() -> bool {
-    std::env::var(FLAG)
-        .map(|value| {
-            matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "on" | "yes"
-            )
-        })
-        .unwrap_or(false)
+    std::env::var(FLAG).is_ok_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "on" | "yes"
+        )
+    })
 }
 
 pub fn require_enabled() -> Result<(), String> {

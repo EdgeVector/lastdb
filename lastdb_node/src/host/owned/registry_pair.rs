@@ -45,43 +45,40 @@ fn entry_wire(row: Entry) -> RegistryEntryFile {
     }
 }
 
+const POPULATED: &str = "pairing import refuses a home that already holds data; use a fresh home";
+
 /// A pairing commit may replace only a home whose registry is the untouched
-/// personal database and whose store has no runs.
+/// personal database and whose store holds none of the caller's records.
 pub(crate) fn refuse_populated(home: &Path) -> Result<(), String> {
     let Some(file) = registry::read(home)? else {
         return Ok(());
     };
-    let disposable = file.databases.len() == 1
+    let fresh = file.databases.len() == 1
         && file.databases[0].id == file.default_id
         && file.databases[0].name.as_deref() == Some("personal")
-        && matches!(file.databases[0].read_key, ReadKey::Derived)
-        && !store_has_records(home, &file.default_id);
-    if disposable {
-        Ok(())
-    } else {
-        Err("pairing import refuses a home that already holds data; use a fresh home".into())
+        && matches!(file.databases[0].read_key, ReadKey::Derived);
+    if !fresh {
+        return Err(POPULATED.into());
     }
-}
-
-fn store_has_records(home: &Path, id: &str) -> bool {
     let data = home
         .join(disk_format::layout::DATABASES_DIR)
-        .join(id)
+        .join(&file.default_id)
         .join(disk_format::layout::DATABASE_DATA_DIR);
-    dir_has_file(&data.join("disk-run").join("runs"))
-        || dir_has_file(&data.join("disk-cas").join("runs"))
-        || dir_has_file(&data.join("disk-run").join("accepted-files"))
-        || data.join("local-file-refs.enc").is_file()
-}
-
-fn dir_has_file(dir: &std::path::Path) -> bool {
-    std::fs::read_dir(dir).is_ok_and(|entries| {
-        entries.flatten().any(|entry| {
-            entry
-                .file_type()
-                .is_ok_and(|kind| kind.is_file() && !kind.is_symlink())
-        })
-    })
+    if !data
+        .join(fold_db::storage::disk_pack::NODE_MARKER)
+        .is_file()
+    {
+        return Ok(());
+    }
+    let seed =
+        crate::offline_home::read_home_identity_seed(home)?.ok_or_else(|| POPULATED.to_string())?;
+    let key = super::content_keys(&seed, &file.default_id)?.encryption_key();
+    if fold_db::storage::disk_pack::path_holds_user_data(&data, &key)
+        .map_err(|error| format!("pairing import cannot read the home: {error}"))?
+    {
+        return Err(POPULATED.into());
+    }
+    Ok(())
 }
 
 fn entry_from_wire(row: RegistryEntryFile) -> Entry {

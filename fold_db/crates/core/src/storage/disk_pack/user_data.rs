@@ -9,6 +9,14 @@ use crate::storage::format::{
 };
 use laststore::disk_run::home::ReadBudget;
 
+/// True when the store at `path` holds a schema, a record, a file blob, or
+/// metadata other than the rows a new home writes.
+pub fn path_holds_user_data(path: &std::path::Path, content_key: &[u8; 32]) -> StorageResult<bool> {
+    let store = super::PackNamespacedStore::open_keyed(path, Some(content_key), false)?;
+    let root = store.runtime.physical.current_root();
+    has_user_data(&store.runtime.physical, &root)
+}
+
 pub(super) fn has_user_data(v2: &physical::V2Home, root: &physical::V2Root) -> StorageResult<bool> {
     if root.cas.frontier() > 0 {
         return Ok(true);
