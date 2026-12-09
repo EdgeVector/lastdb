@@ -57,6 +57,8 @@ name = "host"
 doc = "The booted node host: its one table of open databases, the one registry of every database, and open read links."
 modules = [
   "host",
+  "pairing",
+  "pairing_stores",
   "share_link",
 ]
 

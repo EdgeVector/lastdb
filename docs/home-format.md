@@ -83,7 +83,8 @@ or automatic redemption. People owns invitation state in its app data directory.
 
 ```text
 <home>/
-  identity.key               the node seed, 32 bytes. Never leaves the device.
+  identity.key               the node seed, 32 bytes. It stays on the device except through
+                             the core pairing export, sealed to a one-time key.
   cloud-credentials.json     the saved relay connection (LastDB Cloud)
   developer-api-key          optional mode-0600 saved LastDB Cloud developer API key (`lastdb cloud developer-key create --save`; not in a snapshot)
   origin-app.json            optional write-once mode-0600 Origin App attribution record (`app_id`, `recorded_at`), written on the first top-level publicly listed third-party registry app install (`lastdb setup --app` or `lastdb app install`) and read by `lastdb cloud payment checkout`; local-only (not in a snapshot; after restore, LastDB Cloud's server-side Origin lock remains authoritative once a subscription is paid)
@@ -142,7 +143,13 @@ or automatic redemption. People owns invitation state in its app data directory.
                              prearm snapshot copy (holding `source-frontier`) kept beside `data/` when
                              a populated store begins syncing until its initial snapshot is published
   log-sync/
-    device-id                  the device id of this installation
+    device-id                  the device id of this installation. Pairing import writes a fresh
+                               32-byte id and never copies the source device's id.
+    pairing-session            optional mode-0600 one-time X25519 secret from `lastdb pair show-code`.
+                               Deleted when import commits. Not in a snapshot.
+    pairing-new-stores         optional mode-0600 list of derived databases whose stores this
+                               device may create after pairing. An id is removed once its store
+                               exists. Not in a snapshot.
     wake                       wakes the daemon's sync loop from the `lastdb` command
     <database id>/
       birth.json               birth salt, signature, and author time for an owned shareable database.
@@ -196,6 +203,22 @@ its id by the same function as the read key of any database this node made
 (`owned::content_keys`: HKDF-SHA256 with the salt `lastdb:owned-database:content:v1`,
 the seed as input and the database id as `info`, then the content key of that
 result). A database this node received seals with the read key its link gave.
+
+The seed in `identity.key` leaves the device only through `lastdb pair export`
+(`LASTDB_PAIRING=1`). That command seals the seed, the node key, the database
+list, and the received read keys from this registry into one mailbox object
+for the new device's one-time X25519 key. The object lives in the core mailbox
+namespace `lastdb:core:pairing`, which is not an app id, and the app API
+refuses to open it. Import writes the seed and the registry, then a fresh
+stream device id, and deletes the one-time key and the mailbox object. The new
+device is another writer of the same node key. It is not a grantee.
+
+A paired device holds the node seed, so it is the owner. There is no per-device
+node-key revoke and no node-key rotation. Publisher, developer, and app keys
+still revoke through `lastdb app revoke`, `lastdb app publish-key revoke`, and
+`lastdb cloud developer-key revoke`. `lastdb share remove-member` ends a grant;
+it does not unpair a device that already holds the seed. Destroying the
+one-time key on import is cleanup, not a new revocation protocol.
 
 A database's store seals its run files with the database's read key,
 which every member holds, so the owner's snapshot of it opens as a member's

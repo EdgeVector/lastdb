@@ -21,6 +21,8 @@ pub mod log_sync;
 pub mod mailbox;
 pub mod offline_home;
 pub(crate) mod owner_seal;
+pub mod pairing;
+pub(crate) mod pairing_stores;
 pub(crate) mod personal_identity;
 pub(crate) mod personal_seal;
 pub mod prepare_stop;

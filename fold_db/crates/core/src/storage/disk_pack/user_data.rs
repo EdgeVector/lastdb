@@ -9,6 +9,36 @@ use crate::storage::format::{
 };
 use laststore::disk_run::home::ReadBudget;
 
+/// True when the store at `path` holds a caller schema, record, or file.
+///
+/// A first boot also writes the format row, the local author, the content-key
+/// proof, and the personal database birth. Those rows are not caller data.
+pub fn path_holds_user_data(path: &std::path::Path, content_key: &[u8; 32]) -> StorageResult<bool> {
+    if path
+        .join(disk_format::layout::LOCAL_FILE_REFS_FILE)
+        .is_file()
+    {
+        return Ok(true);
+    }
+    let store = super::PackNamespacedStore::open_keyed(path, Some(content_key), false)?;
+    let root = store.runtime.physical.current_root();
+    caller_data(&store.runtime.physical, &root)
+}
+
+fn caller_data(v2: &physical::V2Home, root: &physical::V2Root) -> StorageResult<bool> {
+    if root.cas.frontier() > 0 {
+        return Ok(true);
+    }
+    for col in [SCHEMAS_NAMESPACE, SCHEMA_STATES_NAMESPACE] {
+        if !first_live_rows(v2, root, col, 1)?.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(first_live_rows(v2, root, RECORDS_COLLECTION, 2)?
+        .iter()
+        .any(|(key, _)| key != CURRENT_KEY_FORMAT_KEY))
+}
+
 pub(super) fn has_user_data(v2: &physical::V2Home, root: &physical::V2Root) -> StorageResult<bool> {
     if root.cas.frontier() > 0 {
         return Ok(true);
