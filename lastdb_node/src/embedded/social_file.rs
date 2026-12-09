@@ -1,12 +1,8 @@
-//! Original bytes and a thumbnail for one social record.
+//! Original bytes and a thumbnail for one record.
 //!
-//! An original is staged outside the home, linked the way the app socket links
-//! a file, and removed after the write commits it into the spool. A thumbnail
-//! is an inline file of at most [`MAX_INLINE_FILE_BYTES`].
-
-use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
+//! An original is sealed into the store as owned bytes before the write
+//! returns. The writing node can read it back without a temporary file. A
+//! thumbnail is an inline file of at most [`MAX_INLINE_FILE_BYTES`].
 
 use base64::Engine;
 use fold_db::fold_db_core::FoldDB;
@@ -14,40 +10,23 @@ use fold_db::record_value::{FileMarker, InlineFile, InlineWrite, MAX_INLINE_FILE
 use fold_db::schema::types::{FileWrite, KeyValue, Mutation};
 use sha2::{Digest, Sha256};
 
-const UNUSABLE: &str =
-    "the file cannot be linked: it must be a regular file outside the LastDB home";
-
-pub(super) struct StagedOriginal {
-    _file: TempFile,
-}
-
-struct TempFile(PathBuf);
-
-impl Drop for TempFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
 pub(super) fn content_hash(bytes: &[u8]) -> String {
     fold_db::hex::hex_lower(&Sha256::digest(bytes))
 }
 
-/// Link `bytes` as the record's original. The returned guard deletes the
-/// staged file when dropped, which must be after the write commits.
+/// Seal `bytes` as the record's original. The sealed row is committed with
+/// the mutation, so the bytes stay after this call returns.
 ///
 /// # Errors
 ///
-/// The bytes are over the record-file limit, or the staged file is not a
-/// regular file outside the home.
-pub(super) async fn attach_original(
+/// The bytes are over the record-file limit, or they cannot be sealed.
+pub(super) fn attach_original(
     store: &FoldDB,
-    home: &Path,
     mutation: &mut Mutation,
     name: Option<String>,
     media_type: Option<String>,
     bytes: &[u8],
-) -> Result<StagedOriginal, String> {
+) -> Result<(), String> {
     let limit = fold_db::storage::MAX_RECORD_FILE_BYTES;
     if bytes.len() as u64 > limit {
         return Err(format!(
@@ -55,19 +34,17 @@ pub(super) async fn attach_original(
             bytes.len()
         ));
     }
-    let staged = stage(home, bytes)?;
     let write = store
         .db_ops()
         .records()
-        .reference_local_file(&staged.0, name, media_type)
-        .await
-        .map_err(|_| UNUSABLE.to_owned())?;
-    let FileWrite::LocalPath(reference) = &write else {
-        return Err("a local file reference is a local path".into());
+        .seal_record_file(bytes, name, media_type)
+        .map_err(|error| error.to_string())?;
+    let FileWrite::Put(sealed) = &write else {
+        return Err("a sealed file is owned bytes".into());
     };
-    mutation.file = Some(reference.marker().clone());
+    mutation.file = Some(sealed.marker().clone());
     mutation.file_write = Some(write);
-    Ok(StagedOriginal { _file: staged })
+    Ok(())
 }
 
 pub(super) fn attach_inline(
@@ -92,7 +69,7 @@ pub(super) fn attach_inline(
         data: base64::engine::general_purpose::STANDARD.encode(bytes),
     };
     if !file.is_well_formed() {
-        return Err(UNUSABLE.into());
+        return Err("the inline file is not valid".into());
     }
     mutation.inline_write = Some(InlineWrite::Put(file));
     Ok(())
@@ -109,13 +86,6 @@ pub(super) async fn read_original(
         .map_err(|error| error.to_string())?
     {
         return Ok(bytes);
-    }
-    let local = store
-        .record_file_local_path(schema, key)
-        .await
-        .map_err(|error| error.to_string())?;
-    if let Some(file) = local.filter(|file| file.intact) {
-        return std::fs::read(&file.path).map_err(|error| error.to_string());
     }
     Err("the original is not on this node".into())
 }
@@ -136,23 +106,4 @@ pub(super) async fn read_inline(
         .decode(file.data)
         .map(Some)
         .map_err(|_| "the inline file is not valid".to_owned())
-}
-
-fn stage(home: &Path, bytes: &[u8]) -> Result<TempFile, String> {
-    let path = std::env::temp_dir().join(format!("lastdb-orig-{}", uuid::Uuid::new_v4()));
-    let file = TempFile(path);
-    let mut staged = std::fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&file.0)
-        .map_err(|_| UNUSABLE.to_owned())?;
-    staged.write_all(bytes).map_err(|_| UNUSABLE.to_owned())?;
-    let real = std::fs::canonicalize(&file.0).map_err(|_| UNUSABLE.to_owned())?;
-    let home = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
-    if real.starts_with(&home) {
-        return Err(UNUSABLE.into());
-    }
-    Ok(file)
 }

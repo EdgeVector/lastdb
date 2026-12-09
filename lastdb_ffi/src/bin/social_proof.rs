@@ -11,6 +11,9 @@ use lastdb_ffi::{restore_from_recovery_phrase, AttachedBytes, Node, RecordWrite}
 const PHOTO_HASH: &str = "3b2f8b8022c71a82ee5a376fe6389489dfc35c669a5d6d1872ae05d0447dab14";
 const POST_KEY: &str = "post-1";
 const TURNS: u32 = 40;
+const SETUP: &[u8] = include_bytes!("../../fixtures/last-social-v1.json");
+const RESERVED_SETUP: &[u8] =
+    br#"[{"app_id":"lastdb:core:pairing","schema":{"name":"lastdb:core:pairing/Item"}}]"#;
 
 fn main() -> ExitCode {
     let started = std::thread::Builder::new()
@@ -60,13 +63,13 @@ fn prove() -> Result<(), String> {
         return Err("the recovery phrase changed before confirmation".into());
     }
     let family = writer
-        .create_database("Family", "last-social-v1")
+        .create_database("Family", SETUP)
         .map_err(|error| safe(&error.to_string()))?;
     let friends = writer
-        .create_database("Friends", "last-social-v1")
+        .create_database("Friends", SETUP)
         .map_err(|error| safe(&error.to_string()))?;
-    if writer.create_database("Other", "shared-albums-v1").is_ok() {
-        return Err("a setup other than last-social-v1 was accepted".into());
+    if writer.create_database("Other", RESERVED_SETUP).is_ok() {
+        return Err("a reserved namespace was declared".into());
     }
     expect_named(&writer, &family.id, "Family")?;
     expect_named(&writer, &friends.id, "Friends")?;

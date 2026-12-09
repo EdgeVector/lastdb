@@ -1,55 +1,71 @@
-//! The `last-social-v1` setup, vendored from the people app.
+//! Apply a setup document the caller supplies, and enforce it later.
 //!
-//! The file is the setup: shared albums plus Post, Reaction, and Member.
-//! Schema names and the owning app come from that file. This module does not
-//! keep a second list, and it does not grant `*`.
+//! The document is a JSON array of `{ "app_id", "schema" }`. This module does
+//! not name an app or a schema of its own, and it does not grant `"*"`.
+//! `lastdb:core:pairing` and every `lastdb:core:` namespace are reserved.
+//! A record call accepts a schema only when that document declared it into
+//! this database.
 
-use std::sync::{Arc, OnceLock};
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use fold_db::fold_db_core::FoldDB;
 use fold_db::schema::types::Schema;
 
-const TEMPLATE: &str = include_str!("setups/last-social-v1.json");
-pub(super) const SETUP: &str = "last-social-v1";
-
-#[derive(Clone)]
 pub(super) struct Piece {
-    pub app_id: String,
-    pub name: String,
+    app_id: String,
+    name: String,
     schema: serde_json::Value,
 }
 
-/// The schema the last-social app may use.
+/// Refuse a reserved namespace, then accept `name` only when this database
+/// holds that owned declaration.
 ///
-/// The caller is that app. Its consent is the schema names in the vendored
-/// setup, never `"*"`. A reserved core namespace is refused before that list
-/// is consulted, including `lastdb:core:pairing`. A namespace that owns none
-/// of those schemas is refused as well.
-pub(super) fn require(name: &str) -> Result<Piece, String> {
-    let namespace = name
-        .split_once('/')
-        .map_or(name, |(namespace, _)| namespace);
+/// # Errors
+///
+/// The namespace is reserved, or this database was not given `name` by the
+/// setup that declared it.
+pub(super) async fn require(store: &FoldDB, name: &str) -> Result<(), String> {
+    let namespace = namespace_of(name);
     if crate::pairing::is_reserved_namespace(namespace) {
         return Err(
-            "lastdb:core:pairing is reserved; last-social is not consented for that namespace"
-                .into(),
+            "lastdb:core:pairing is reserved; the app is not consented for that namespace".into(),
         );
     }
-    let consented = pieces()?;
-    if !consented.iter().any(|piece| piece.app_id == namespace) {
-        return Err(format!(
-            "last-social is not consented for namespace {namespace}"
-        ));
+    let stored = store
+        .schema_manager()
+        .resolve_schema(name)
+        .await
+        .map_err(|error| error.to_string())?;
+    match stored {
+        Some(schema) if schema.owner_app_id.as_deref() == Some(namespace) => Ok(()),
+        Some(_) => Err(format!(
+            "the app is not consented for namespace {namespace}"
+        )),
+        None => Err(format!("the app is not consented to use {name}")),
     }
-    consented
-        .iter()
-        .find(|piece| piece.name == name)
-        .cloned()
-        .ok_or_else(|| format!("last-social is not consented to use {name}"))
 }
 
-pub(super) async fn declare(store: &FoldDB) -> Result<(), String> {
-    for piece in pieces()? {
+pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Piece>, String> {
+    let raw: Vec<serde_json::Value> = serde_json::from_slice(bytes)
+        .map_err(|_| "the setup document is a JSON array".to_owned())?;
+    if raw.is_empty() {
+        return Err("the setup declares no schemas".into());
+    }
+    let mut pieces = Vec::with_capacity(raw.len());
+    let mut names = BTreeSet::new();
+    for entry in raw {
+        let piece = piece(entry)?;
+        if !names.insert(piece.name.clone()) {
+            return Err(format!("{} is declared more than once", piece.name));
+        }
+        pieces.push(piece);
+    }
+    Ok(pieces)
+}
+
+pub(super) async fn declare(store: &FoldDB, pieces: &[Piece]) -> Result<(), String> {
+    for piece in pieces {
         declare_one(store, piece).await?;
     }
     Ok(())
@@ -70,7 +86,7 @@ async fn declare_one(store: &FoldDB, piece: &Piece) -> Result<(), String> {
         .map_err(|error| error.to_string())?
         .ok_or_else(|| format!("{name} did not store"))?;
     if stored.name != piece.name || stored.owner_app_id.as_deref() != Some(piece.app_id.as_str()) {
-        return Err(format!("{name} is not owned by its template app"));
+        return Err(format!("{name} is not owned by its declaring app"));
     }
     Ok(())
 }
@@ -88,46 +104,27 @@ fn prepared(piece: &Piece) -> Result<Schema, String> {
     Ok(schema)
 }
 
-fn pieces() -> Result<&'static [Piece], String> {
-    static CACHE: OnceLock<Vec<Piece>> = OnceLock::new();
-    if CACHE.get().is_none() {
-        let parsed = parse_template()?;
-        let _ = CACHE.set(parsed);
-    }
-    CACHE
-        .get()
-        .map(Vec::as_slice)
-        .ok_or_else(|| "last-social-v1 template is unavailable".to_owned())
-}
-
-fn parse_template() -> Result<Vec<Piece>, String> {
-    let raw: Vec<serde_json::Value> = serde_json::from_str(TEMPLATE)
-        .map_err(|error| format!("last-social-v1 template: {error}"))?;
-    let mut pieces = Vec::with_capacity(raw.len());
-    for entry in raw {
-        pieces.push(piece(entry)?);
-    }
-    if pieces.is_empty() {
-        return Err("last-social-v1 template is empty".into());
-    }
-    Ok(pieces)
-}
-
 fn piece(entry: serde_json::Value) -> Result<Piece, String> {
     let app_id = entry
         .get("app_id")
         .and_then(serde_json::Value::as_str)
-        .filter(|app| !app.is_empty() && !app.contains('/'))
-        .ok_or("last-social-v1 template entry has no app_id")?
+        .filter(|app| !app.is_empty() && !app.contains('/') && *app != "*")
+        .ok_or("a setup entry needs an app_id")?
         .to_owned();
+    if crate::pairing::is_reserved_namespace(&app_id) {
+        return Err(
+            "lastdb:core:pairing is reserved; the app is not consented for that namespace".into(),
+        );
+    }
     let schema = entry
         .get("schema")
         .cloned()
-        .ok_or("last-social-v1 template entry has no schema")?;
+        .ok_or("a setup entry needs a schema")?;
     let name = schema
         .get("name")
         .and_then(serde_json::Value::as_str)
-        .ok_or("last-social-v1 template schema has no name")?
+        .filter(|name| *name != "*")
+        .ok_or("a setup schema needs a name")?
         .to_owned();
     let prefix = format!("{app_id}/");
     if !name.starts_with(&prefix) || name.len() == prefix.len() {
@@ -138,6 +135,11 @@ fn piece(entry: serde_json::Value) -> Result<Piece, String> {
         name,
         schema,
     })
+}
+
+fn namespace_of(name: &str) -> &str {
+    name.split_once('/')
+        .map_or(name, |(namespace, _)| namespace)
 }
 
 pub(super) fn open_store(host: &crate::host::Host, database: &str) -> Result<Arc<FoldDB>, String> {

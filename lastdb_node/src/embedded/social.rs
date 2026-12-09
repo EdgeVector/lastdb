@@ -1,12 +1,11 @@
-//! Records in the last-social setup.
+//! Records in the schemas a setup declared.
 //!
-//! The caller is the last-social app. `put`, `get`, `list`, and both reads
-//! ask `setup::require` first. That refuses `lastdb:core:pairing` and any
-//! other reserved core namespace, any namespace the setup does not consent,
-//! and any schema the setup does not name. The grant is those names, never
-//! `"*"`. Writes replace the whole record. A file-backed
-//! record is keyed by the content hash of its original, and that original is
-//! committed before the call returns so a later sync can upload the blob.
+//! `put`, `get`, `list`, and both reads ask `setup::require` first. That
+//! refuses `lastdb:core:pairing` and any other reserved core namespace, and
+//! any schema this database's setup did not declare. The grant is those
+//! names, never `"*"`. Writes replace the whole record. A file-backed record
+//! is keyed by the content hash of its original, and that original is sealed
+//! into the store before the call returns.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -19,7 +18,7 @@ use fold_db::schema::types::{CasExpectation, KeyValue, Mutation, MutationType};
 use serde_json::Value;
 
 use super::setup;
-use super::social_file::{self, StagedOriginal};
+use super::social_file;
 use super::Node;
 
 const LIST_CAP: usize = 4096;
@@ -62,8 +61,8 @@ impl Node {
     ///
     /// # Errors
     ///
-    /// The schema is outside last-social-v1, the key does not match the
-    /// schema, a file's content hash is not the key, or the write was refused.
+    /// The schema was not declared for this database, the key does not match
+    /// the schema, a file's content hash is not the key, or the write was refused.
     pub fn put_record(&self, write: SocialWrite<'_>) -> Result<String, String> {
         let host = self.current()?;
         self.runtime().block_on(put(&host, write))
@@ -73,7 +72,7 @@ impl Node {
     ///
     /// # Errors
     ///
-    /// The schema is outside last-social-v1, or the read was refused.
+    /// The schema was not declared for this database, or the read was refused.
     pub fn get_record(
         &self,
         database: &str,
@@ -91,7 +90,7 @@ impl Node {
     ///
     /// # Errors
     ///
-    /// The schema is outside last-social-v1, or it holds more than 4096 keys.
+    /// The schema was not declared for this database, or it holds more than 4096 keys.
     pub fn list_records(&self, database: &str, schema: &str) -> Result<Vec<SocialAddress>, String> {
         let host = self.current()?;
         self.runtime().block_on(list(&host, database, schema))
@@ -101,8 +100,8 @@ impl Node {
     ///
     /// # Errors
     ///
-    /// The schema is outside last-social-v1, or this node does not hold the
-    /// original.
+    /// The schema was not declared for this database, or this node does not
+    /// hold the original.
     pub fn read_original(
         &self,
         database: &str,
@@ -112,7 +111,7 @@ impl Node {
     ) -> Result<Vec<u8>, String> {
         let host = self.current()?;
         self.runtime().block_on(async {
-            let store = opened(&host, database, schema)?;
+            let store = opened(&host, database, schema).await?;
             let key = address(&store, schema, hash, range).await?;
             social_file::read_original(&store, schema, &key).await
         })
@@ -122,7 +121,8 @@ impl Node {
     ///
     /// # Errors
     ///
-    /// The schema is outside last-social-v1, or the inline file is unreadable.
+    /// The schema was not declared for this database, or the inline file is
+    /// unreadable.
     pub fn read_inline(
         &self,
         database: &str,
@@ -132,7 +132,7 @@ impl Node {
     ) -> Result<Option<Vec<u8>>, String> {
         let host = self.current()?;
         self.runtime().block_on(async {
-            let store = opened(&host, database, schema)?;
+            let store = opened(&host, database, schema).await?;
             let key = address(&store, schema, hash, range).await?;
             social_file::read_inline(&store, schema, &key).await
         })
@@ -140,7 +140,7 @@ impl Node {
 }
 
 async fn put(host: &crate::host::Host, write: SocialWrite<'_>) -> Result<String, String> {
-    let store = opened(host, write.database, write.schema)?;
+    let store = opened(host, write.database, write.schema).await?;
     let key = address(&store, write.schema, write.hash, write.range).await?;
     if let Some(file) = &write.file {
         if social_file::content_hash(file.bytes) != write.hash.to_ascii_lowercase() {
@@ -148,7 +148,7 @@ async fn put(host: &crate::host::Host, write: SocialWrite<'_>) -> Result<String,
         }
     }
     let mut mutation = mutation(&store, write.schema, &key, write.record_json).await?;
-    let _staged = attach(&store, host, &mut mutation, &write).await?;
+    attach(&store, &mut mutation, &write)?;
     store
         .mutation_manager()
         .write_mutations_receipt(vec![mutation])
@@ -160,26 +160,16 @@ async fn put(host: &crate::host::Host, write: SocialWrite<'_>) -> Result<String,
         .ok_or_else(|| "the record did not commit".to_owned())
 }
 
-async fn attach(
-    store: &FoldDB,
-    host: &crate::host::Host,
-    mutation: &mut Mutation,
-    write: &SocialWrite<'_>,
-) -> Result<Option<StagedOriginal>, String> {
-    let staged = match &write.file {
-        Some(file) => Some(
-            social_file::attach_original(
-                store,
-                &host.home,
-                mutation,
-                file.name.map(str::to_owned),
-                file.media_type.map(str::to_owned),
-                file.bytes,
-            )
-            .await?,
-        ),
-        None => None,
-    };
+fn attach(store: &FoldDB, mutation: &mut Mutation, write: &SocialWrite<'_>) -> Result<(), String> {
+    if let Some(file) = &write.file {
+        social_file::attach_original(
+            store,
+            mutation,
+            file.name.map(str::to_owned),
+            file.media_type.map(str::to_owned),
+            file.bytes,
+        )?;
+    }
     if let Some(inline) = &write.inline {
         social_file::attach_inline(
             mutation,
@@ -188,7 +178,7 @@ async fn attach(
             inline.bytes,
         )?;
     }
-    Ok(staged)
+    Ok(())
 }
 
 async fn get(
@@ -198,7 +188,7 @@ async fn get(
     hash: &str,
     range: Option<&str>,
 ) -> Result<Option<SocialRecord>, String> {
-    let store = opened(host, database, schema)?;
+    let store = opened(host, database, schema).await?;
     let key = address(&store, schema, hash, range).await?;
     read_live(&store, schema, &key).await
 }
@@ -208,8 +198,8 @@ async fn list(
     database: &str,
     schema: &str,
 ) -> Result<Vec<SocialAddress>, String> {
-    setup::require(schema)?;
     let store = setup::open_store(host, database)?;
+    setup::require(&store, schema).await?;
     let mut keys = Vec::new();
     let mut cursor = None;
     loop {
@@ -235,9 +225,14 @@ async fn list(
     }
 }
 
-fn opened(host: &crate::host::Host, database: &str, schema: &str) -> Result<Arc<FoldDB>, String> {
-    setup::require(schema)?;
-    setup::open_store(host, database)
+async fn opened(
+    host: &crate::host::Host,
+    database: &str,
+    schema: &str,
+) -> Result<Arc<FoldDB>, String> {
+    let store = setup::open_store(host, database)?;
+    setup::require(&store, schema).await?;
+    Ok(store)
 }
 
 async fn address(

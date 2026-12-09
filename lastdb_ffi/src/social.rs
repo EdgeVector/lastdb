@@ -73,12 +73,15 @@ impl Node {
         self.inner.confirm_recovery_phrase().map_err(FfiError::node)
     }
 
-    /// Create `name` from `setup` (`last-social-v1`) and declare its schemas.
+    /// Create `name` and declare the schemas in `setup`.
+    ///
+    /// `setup` is a JSON array of `{ "app_id", "schema" }` supplied by the
+    /// app. A reserved namespace is refused.
     ///
     /// # Errors
     ///
-    /// The setup or the name was refused, or a schema did not load.
-    pub fn create_database(&self, name: &str, setup: &str) -> Result<DatabaseInfo, FfiError> {
+    /// The document or the name was refused, or a schema did not load.
+    pub fn create_database(&self, name: &str, setup: &[u8]) -> Result<DatabaseInfo, FfiError> {
         self.inner
             .create_database(name, setup)
             .map(listed)
@@ -101,8 +104,8 @@ impl Node {
     ///
     /// # Errors
     ///
-    /// The schema is outside the setup, the file's content hash is not the
-    /// key, or the write was refused.
+    /// The schema was not declared for this database, the file's content hash
+    /// is not the key, or the write was refused.
     pub fn put_record(&self, write: RecordWrite) -> Result<String, FfiError> {
         let file = write.file.as_ref().map(borrowed);
         let inline = write.inline_file.as_ref().map(borrowed);

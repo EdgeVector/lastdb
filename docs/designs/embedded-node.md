@@ -37,10 +37,10 @@ Default features stay `sentry-telemetry`.
 | `pairing_cancel` | Delete the one-time key and the mailbox object. The payload cannot be imported after this. |
 | `open_with_seed` | Open the home with the seed the host stored. Does not read or write `identity.key`. |
 | `recovery_phrase` / `confirm_recovery_phrase` | Words for a node this process just created, until the person confirms. Derived from the in-memory seed. Not logged, and not read from `identity.key`. |
-| `create_database` / `list_databases` | Create a database from the `last-social-v1` setup and list the registry. |
-| `put_record` / `get_record` / `list_records` / `read_original` | Keyed records in the setup's schemas. Each call refuses `lastdb:core:pairing`, any other `lastdb:core:` namespace, a namespace the setup does not consent, and a schema the setup does not name. The grant is those names, never `"*"`. A file-backed record is keyed by the content hash of its original. |
-| `read_original` / `read_inline` | The original bytes, and a thumbnail of at most 64 KiB. |
-| `restore_from_recovery_phrase` | Restore a fresh home from the phrase. The home mints a new device id. |
+| `create_database` / `list_databases` | Create a database from a setup document the caller passes (JSON bytes) and list the registry. LastDB does not vendor that document. |
+| `put_record` / `get_record` / `list_records` / `read_original` | Keyed records in the schemas that setup declared. Each call refuses `lastdb:core:pairing`, any other `lastdb:core:` namespace, and a schema the setup did not declare. The grant is those names, never `"*"`. A file-backed record is keyed by the content hash of its original, and those bytes are sealed into the store before the call returns. |
+| `read_inline` | A thumbnail of at most 64 KiB. The same consent check as `read_original`. |
+| `restore_from_recovery_phrase` | Restore into a staged home and publish it only after success. A failure leaves the destination untouched. The published home mints a new device id. |
 | `device_id` | This home's device id, 64 lowercase hex characters. |
 
 The crate builds a `staticlib` for an app to link. The Linux proof binary
@@ -69,8 +69,8 @@ relay drops the log the second device has not read. In-process catch-up
 installs the snapshot, and the writer's record is readable. The process is
 not replaced. `social_proof` goes through the same FFI: a new node returns
 its recovery phrase (checked, never printed), creates Family and Friends from
-`last-social-v1`, writes a `social/Photo` with an original and a thumbnail
-and a `social/Post`, and restores a second home from the phrase. The
+the caller's setup fixture, writes a photo with an original and a thumbnail
+and a post, and restores a second home from the phrase. The
 databases and records come back, the original bytes match, and the second
 home's device id is new. The relay sends its bound address on a channel.
 Neither proof sleeps.

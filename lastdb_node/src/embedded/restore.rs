@@ -4,7 +4,7 @@
 //! and nothing else from the source: the restore mints its own device id and
 //! does not copy a stream.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use zeroize::Zeroize;
 
@@ -16,8 +16,9 @@ use super::Node;
 ///
 /// # Errors
 ///
-/// The phrase is not a 32-byte BIP39 phrase, `destination` already holds a
-/// database, or the relay has nothing to restore.
+/// The phrase is not a 32-byte BIP39 phrase, `destination` already exists, or
+/// the relay has nothing to restore. A failed attempt leaves `destination`
+/// untouched so the caller can retry it.
 pub fn restore_from_recovery_phrase(
     mut phrase: String,
     destination: &Path,
@@ -34,33 +35,74 @@ pub fn restore_from_recovery_phrase(
             return Err(error);
         }
     };
-    prepare_home(destination)?;
-    let key = destination.join(crate::profile::IDENTITY_KEY_FILE);
+    let staged = Staged::create(destination)?;
+    let key = staged.path.join(crate::profile::IDENTITY_KEY_FILE);
     crate::profile::private_fs::write_private(&key, seed.as_ref())
         .map_err(|error| format!("the restored identity could not be written: {error}"))?;
     let runtime = runtime()?;
     runtime.block_on(crate::log_sync::restore_databases(
-        destination,
+        &staged.path,
         seed.as_ref(),
         relay_url,
         database_ids,
     ))?;
-    Ok(())
+    staged.publish(destination)
 }
 
-fn prepare_home(destination: &Path) -> Result<(), String> {
-    match std::fs::read_dir(destination) {
-        Ok(mut entries) => {
-            if entries.next().is_some() {
-                Err("a restore needs a fresh home".into())
-            } else {
-                Ok(())
-            }
+/// A disposable home. Drop removes it unless `publish` already renamed it
+/// onto the destination.
+struct Staged {
+    path: PathBuf,
+    inode: crate::offline_home::DirInode,
+}
+
+impl Staged {
+    fn create(destination: &Path) -> Result<Self, String> {
+        if destination.exists() {
+            return Err("a restore needs a fresh home".into());
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            std::fs::create_dir_all(destination).map_err(|error| error.to_string())
+        let parent = destination
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let path = parent.join(format!(".lastdb-restore-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&path)
+            .map_err(|error| format!("the staged home could not be created: {error}"))?;
+        let inode =
+            crate::offline_home::DirInode::of_dir(&path).map_err(|error| error.to_string())?;
+        Ok(Self { path, inode })
+    }
+
+    fn publish(self, destination: &Path) -> Result<(), String> {
+        if !self.inode.matches_dir(&self.path) {
+            return Err("the staged recovery home changed".into());
         }
-        Err(error) => Err(error.to_string()),
+        std::fs::File::open(&self.path)
+            .and_then(|file| file.sync_all())
+            .map_err(|error| format!("cannot sync the staged recovery home: {error}"))?;
+        rustix::fs::renameat_with(
+            rustix::fs::CWD,
+            &self.path,
+            rustix::fs::CWD,
+            destination,
+            rustix::fs::RenameFlags::NOREPLACE,
+        )
+        .map_err(|error| format!("cannot publish the recovered home: {error}"))?;
+        if let Some(parent) = destination
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::File::open(parent)
+                .and_then(|file| file.sync_all())
+                .map_err(|error| format!("cannot sync the recovered home parent: {error}"))?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        self.inode.remove_dir_if_owned(&self.path);
     }
 }
 

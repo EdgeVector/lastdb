@@ -1,10 +1,9 @@
 //! Create and list databases on the embedded node.
 //!
-//! `create` is the owner action behind `people db create <name> --setup
-//! last-social-v1`: mint the database, then declare the setup's schemas into
-//! it. Listing reads the registry. It is not a scan of records.
+//! `create` mints a database, then declares the schemas in the setup document
+//! the caller passed. Listing reads the registry. It is not a scan of records.
 
-use super::setup::{self, SETUP};
+use super::setup::{self, Piece};
 use super::Node;
 use crate::host::owned::{CreateArgs, Source};
 use crate::host::Host;
@@ -16,18 +15,19 @@ pub struct ListedDatabase {
 }
 
 impl Node {
-    /// Create `name` from `setup` and declare that setup's schemas.
+    /// Create `name` and declare every schema in `setup`.
+    ///
+    /// `setup` is a JSON array of `{ "app_id", "schema" }`. A reserved
+    /// namespace is refused before the database is created.
     ///
     /// # Errors
     ///
-    /// `setup` is not `last-social-v1`, the name is refused, or a schema does
-    /// not load.
-    pub fn create_database(&self, name: &str, setup: &str) -> Result<ListedDatabase, String> {
-        if setup != SETUP {
-            return Err("the setup is last-social-v1".into());
-        }
+    /// The document is not a setup, the name is refused, or a schema does not
+    /// load.
+    pub fn create_database(&self, name: &str, setup: &[u8]) -> Result<ListedDatabase, String> {
+        let pieces = setup::parse(setup)?;
         let host = self.current()?;
-        self.runtime().block_on(create(&host, name))
+        self.runtime().block_on(create(&host, name, &pieces))
     }
 
     /// Every database in the registry, default first.
@@ -49,7 +49,7 @@ impl Node {
     }
 }
 
-async fn create(host: &Host, name: &str) -> Result<ListedDatabase, String> {
+async fn create(host: &Host, name: &str, pieces: &[Piece]) -> Result<ListedDatabase, String> {
     let creating = host.owned.lock_creating().await;
     let entry = host
         .owned
@@ -74,7 +74,7 @@ async fn create(host: &Host, name: &str) -> Result<ListedDatabase, String> {
         .map_err(|error| error.status().1)?;
     drop(creating);
     let store = setup::open_store(host, &entry.id)?;
-    setup::declare(&store).await?;
+    setup::declare(&store, pieces).await?;
     Ok(ListedDatabase {
         id: entry.id,
         name: entry.name.unwrap_or_default(),
