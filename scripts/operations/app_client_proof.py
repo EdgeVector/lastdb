@@ -13,7 +13,7 @@ into calls of 64, 64 and 22, and a list of 100 mutations split into two batches,
 fails in its second batch (the first batch stays: a split list is not atomic), and 164 deletes in three
 batches. This script reads the node's own records through the proof harness to check that the crate
 left exactly what it reported. A second run finds the socket by the discovery rule alone: only
-`LASTDB_HOME` is set, and its `folddb.sock` leads to the node. A third run calls `node_status` and
+`LASTDB_HOME` is set, and its `owner.sock` leads to the node. A third run calls `node_status` and
 `node_ops` (the `lastdb` command, found on PATH) with that home and a wrong app socket in the environment.
 
 Real processes only. No switch of the daemon is set for this proof.
@@ -109,10 +109,10 @@ def main():
             "child-bind",
         )
         require(bind_log.count("ok: ") == 9, f"child-bind reported {bind_log.count('ok: ')} checks, expected 9")
-        # The discovery rule alone: only LASTDB_HOME, whose folddb.sock leads to the node.
+        # The discovery rule alone: only LASTDB_HOME, whose owner.sock leads to the node.
         home = args.output / "discover"
         home.mkdir()
-        (home / "folddb.sock").symlink_to(node.socket)
+        (home / "owner.sock").symlink_to(node.socket)
         run(args.program, clean_environment(LASTDB_HOME=str(home)), "discover")
         # The `lastdb` command is built beside the daemon. The app socket variable names a path that
         # does not exist: the crate must run the command without it.

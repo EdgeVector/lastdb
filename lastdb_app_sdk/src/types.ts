@@ -13,7 +13,7 @@ export type JsonValue =
 /**
  * Connection options. Pass `socketPath` to use that Unix socket verbatim, or
  * omit it to discover `LASTDB_SOCKET_PATH` → `FOLDDB_SOCKET_PATH` →
- * `<LASTDB_HOME or ~/.lastdb>/folddb.sock`.
+ * `<LASTDB_HOME or ~/.lastdb>/owner.sock` (or `folddb.sock` when only that one exists).
  */
 export interface ConnectOptions<DatabaseId extends string | undefined = undefined> {
   /** Canonical app id this client acts as. */

@@ -253,6 +253,7 @@ fn serve_node(
         return Ok(());
     }
     let stop = Arc::new(AtomicBool::new(false));
+    let default_sock = sock_path.is_none();
     let target_sock = sock_path.unwrap_or_else(|| home.join(lastdb_uds::SOCKET_FILE_NAME));
     let app_sock = target_sock.with_file_name(lastdb_uds::APP_SOCKET_FILE_NAME);
     let socket = UdsSocket::bind_at(target_sock)
@@ -293,8 +294,11 @@ fn serve_node(
             res
         })
         .map_err(|e| format!("failed to start the app socket: {e}"))?;
+    let legacy_thread =
+        lastdb_node::exec::serve_legacy_owner_socket(default_sock, home, &server, &stop)?;
     let owner_err = server.serve(&socket, &stop);
     stop.store(true, Ordering::Release);
+    let _ = legacy_thread.map(std::thread::JoinHandle::join);
     let accept_err = combine_accept_errors(owner_err, app_thread.join());
     server.stop_app_bindings();
     shutdown::stage_since_stop("accept loops closed, since the stop signal");

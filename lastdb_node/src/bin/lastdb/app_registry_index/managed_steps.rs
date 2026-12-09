@@ -1,7 +1,7 @@
 //! Install steps. Every managed app step runs restricted.
 //!
 //! No install, probe, post_install, or uninstall step ever receives the owner
-//! socket (`folddb.sock`), `<home>/apps.sock` (on macOS), or `LASTDB_HOME = <home>`.
+//! socket (`owner.sock`), `<home>/apps.sock` (on macOS), or `LASTDB_HOME = <home>`.
 //! On macOS, steps always run inside the deny-only Seatbelt boundary.
 //! `prepare` gets write access to `stage/source` and no LastDB socket; registered
 //! steps (`probe`, `post_install`) keep `current/source` read-only and receive
@@ -357,11 +357,15 @@ fn app_paths(home: &Path, app: &str, phase: StepPhase) -> Result<StepPaths, Stri
     let probe_home = create_probe_home()?;
     #[cfg(unix)]
     if phase == StepPhase::Registered && ctx.paths.bound {
-        let probe_sock = probe_home
-            .path()
-            .join(lastdb_node::lastdb_uds::SOCKET_FILE_NAME);
-        std::os::unix::fs::symlink(&ctx.paths.socket, &probe_sock)
-            .map_err(|error| format!("could not link {}: {error}", probe_sock.display()))?;
+        // Both names, so an app built with an SDK from before the rename finds it too.
+        for name in [
+            lastdb_node::lastdb_uds::SOCKET_FILE_NAME,
+            lastdb_node::lastdb_uds::LEGACY_OWNER_SOCKET_FILE_NAME,
+        ] {
+            let probe_sock = probe_home.path().join(name);
+            std::os::unix::fs::symlink(&ctx.paths.socket, &probe_sock)
+                .map_err(|error| format!("could not link {}: {error}", probe_sock.display()))?;
+        }
     }
     Ok(StepPaths {
         ctx,

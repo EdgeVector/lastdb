@@ -33,14 +33,15 @@ if sys.platform == "darwin":
         pass
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        s.connect(str(Path(home) / "folddb.sock"))
-        raise SystemExit("sandbox allowed connecting to folddb.sock")
+        s.connect(str(Path(home) / "owner.sock"))
+        raise SystemExit("sandbox allowed connecting to owner.sock")
     except PermissionError:
         pass
     finally:
         s.close()
 if sys.platform != "darwin":
-    (Path(home) / "folddb.sock").unlink(missing_ok=True)
+    for sock_name in ("owner.sock", "folddb.sock"):
+        (Path(home) / sock_name).unlink(missing_ok=True)
 subprocess.run(
     [cli, "--data-dir", home, "--db", db_name, "app", "run", "targetrun", "targetrun", home, ldir],
     check=True,
@@ -84,8 +85,8 @@ if sys.platform == "darwin":
         pass
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        s.connect(str(Path(home) / "folddb.sock"))
-        raise SystemExit("target sandbox allowed connecting to folddb.sock")
+        s.connect(str(Path(home) / "owner.sock"))
+        raise SystemExit("target sandbox allowed connecting to owner.sock")
     except PermissionError:
         pass
     finally:
@@ -232,7 +233,7 @@ def _exercise_app_bind_extension(node, normal, bound, base, work_id, cli):
             "access": {"read": ["RecordById"], "write": ["RecordById"], "extensions": []},
         })
         env = {**os.environ, "LASTDB_APPS_ROOT": str(apps_root), "LASTDB_HOME": str(node.home)}
-        owner_link = node.home / "folddb.sock"
+        owner_link = node.home / "owner.sock"
         owner_link.unlink(missing_ok=True)
         owner_link.symlink_to(node.socket)
         try:

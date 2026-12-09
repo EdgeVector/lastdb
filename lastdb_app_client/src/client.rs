@@ -103,7 +103,7 @@ impl Client {
         &self.socket
     }
 
-    /// `GET /api/version`, served on `folddb.sock` and bound per-app capability sockets
+    /// `GET /api/version`, served on `owner.sock` and bound per-app capability sockets
     /// (`/tmp/lastdb-app-<uuid>/<N>`), though not shared `apps.sock` (where the launcher
     /// already refuses to start an app on a node that is too old).
     ///

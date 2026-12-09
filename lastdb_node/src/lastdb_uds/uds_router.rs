@@ -14,15 +14,23 @@ pub use lastdb_api::limits::routes::{
     DATABASE_SCOPE_PREFIX,
 };
 pub use lastdb_api::limits::sockets::{
-    APP_SOCKET_FILE_NAME, OWNER_SOCKET_FILE_NAME as SOCKET_FILE_NAME,
+    APP_SOCKET_FILE_NAME, LEGACY_OWNER_SOCKET_FILE_NAME, OWNER_SOCKET_FILE_NAME as SOCKET_FILE_NAME,
 };
 pub use lastdb_api::version::API_VERSION;
 
 const SOCKET_TMP_SUFFIX: &str = ".tmp";
 const MAX_SOCKET_PATH_LEN: usize = 103;
 
+/// The owner socket of the node in `home`: `owner.sock`, or the old `folddb.sock` when only
+/// that one exists (a node from before the rename, for example after a rollback).
 pub fn socket_path(home: &Path) -> PathBuf {
-    home.join(SOCKET_FILE_NAME)
+    let path = home.join(SOCKET_FILE_NAME);
+    let legacy = home.join(LEGACY_OWNER_SOCKET_FILE_NAME);
+    if !path.exists() && legacy.exists() {
+        legacy
+    } else {
+        path
+    }
 }
 
 fn check_len(path: &Path) -> io::Result<()> {
@@ -44,11 +52,20 @@ fn tmp_socket_path(path: &Path) -> PathBuf {
 }
 
 pub fn preflight_data_dir(home: &Path) -> io::Result<()> {
-    let worst = socket_path(home);
+    // The longest socket name the daemon binds in `home` sets the limit.
+    let name = [
+        SOCKET_FILE_NAME,
+        LEGACY_OWNER_SOCKET_FILE_NAME,
+        APP_SOCKET_FILE_NAME,
+    ]
+    .into_iter()
+    .max_by_key(|name| name.len())
+    .unwrap_or(SOCKET_FILE_NAME);
+    let worst = home.join(name);
     if tmp_socket_path(&worst).as_os_str().len() <= MAX_SOCKET_PATH_LEN {
         return Ok(());
     }
-    let max_dir = MAX_SOCKET_PATH_LEN - (SOCKET_FILE_NAME.len() + SOCKET_TMP_SUFFIX.len() + 1);
+    let max_dir = MAX_SOCKET_PATH_LEN - (name.len() + SOCKET_TMP_SUFFIX.len() + 1);
     let msg = format!(
         "home {} is too deep to host a Unix control socket: its socket path {} is {} bytes, and binding needs {} more for the atomic temp sibling, over the {MAX_SOCKET_PATH_LEN}-byte sockaddr_un limit. Use a home at most {max_dir} bytes long.",
         home.display(), worst.display(), worst.as_os_str().len(), SOCKET_TMP_SUFFIX.len()

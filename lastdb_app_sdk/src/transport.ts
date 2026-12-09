@@ -2,7 +2,7 @@
  * HTTP/1.1 JSON and binary transport over the node's Unix-domain socket.
  *
  * `lastdbd` serves its route table (`lastdb_uds::uds_router::route`) on
- * `folddb.sock`. Node's built-in `http` client reaches that socket through
+ * `owner.sock`. Node's built-in `http` client reaches that socket through
  * the `socketPath` request option.
  */
 
@@ -14,7 +14,9 @@ import { join } from 'node:path';
 
 import { TransportError } from './errors.js';
 
-const SOCKET_FILE_NAME = 'folddb.sock';
+const SOCKET_FILE_NAME = 'owner.sock';
+/** The owner socket's name before the rename; used only when `owner.sock` is absent. */
+const LEGACY_SOCKET_FILE_NAME = 'folddb.sock';
 const LASTDB_SOCKET_PATH_ENV = 'LASTDB_SOCKET_PATH';
 const FOLDDB_SOCKET_PATH_ENV = 'FOLDDB_SOCKET_PATH';
 
@@ -104,12 +106,15 @@ function resolveSocketPath(env: NodeJS.ProcessEnv): string | null {
         ? join(homedir(), '.lastdb')
         : null;
   if (home === null) return null;
-  return join(home, SOCKET_FILE_NAME);
+  const path = join(home, SOCKET_FILE_NAME);
+  const legacy = join(home, LEGACY_SOCKET_FILE_NAME);
+  return !existsSync(path) && existsSync(legacy) ? legacy : path;
 }
 
 /**
  * Open the discovered data-plane socket (`LASTDB_SOCKET_PATH`, then
- * `FOLDDB_SOCKET_PATH`, then `<LASTDB_HOME or ~/.lastdb>/folddb.sock`).
+ * `FOLDDB_SOCKET_PATH`, then `<LASTDB_HOME or ~/.lastdb>/owner.sock`, or
+ * `folddb.sock` when only that one exists).
  */
 export function openDiscoveredSocket(options: {
   defaultHeaders?: Record<string, string>;

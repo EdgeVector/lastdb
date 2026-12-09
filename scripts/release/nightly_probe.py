@@ -40,7 +40,7 @@ class OwnedNode:
         self.root = directory.resolve()
         self.uid, self.inode = os.getuid(), self.root.stat().st_ino
         self.home, self.binaries = self.root / "home", self.root / "bin"
-        self.socket = self.home / "folddb.sock"
+        self.socket = self.home / "owner.sock"
         self.output, self.version = output, version
         self.process, self.log = None, None
         try:

@@ -346,7 +346,7 @@ tree-sitter packages (`tree-sitter==0.23.2`, `tree-sitter-rust==0.23.2`), then b
 `$HOME/.lastdb-dev` (leave `~/.lastdb` alone).
 
 - Health: `target/debug/lastdb --data-dir ~/.lastdb-dev status` (exit 0 when
-  `<home>/folddb.sock` answers).
+  `<home>/owner.sock` answers).
 - Prove a write with a keyed read: `lastdb get <schema> --key-hash <id>`, or
   `POST /v1/read` with one `key`. A read names a key or a range.
 - Do not pass `--all-features`.

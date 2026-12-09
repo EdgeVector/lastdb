@@ -22,7 +22,7 @@ SANDBOX_PROBE_PY = """\
 import http.client, json, os, socket, subprocess, sys
 from pathlib import Path
 if sys.argv[1] == "af-unix-probe":
-    sock_path = os.path.join(os.environ["LASTDB_HOME"], "folddb.sock")
+    sock_path = os.path.join(os.environ["LASTDB_HOME"], "owner.sock")
     assert len(sock_path.encode()) <= 103, f"probe socket path too long: {sock_path!r}"
     class UdsConn(http.client.HTTPConnection):
         def connect(self):
@@ -53,7 +53,7 @@ if sys.platform == "darwin":
             raise SystemExit(f"sandbox allowed reading {secret}")
         except PermissionError:
             pass
-    for sock_name in ("folddb.sock", "apps.sock"):
+    for sock_name in ("owner.sock", "apps.sock"):
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             sock.connect(str(owner_home / sock_name))

@@ -12,7 +12,7 @@ through `POST /v1/x/databases` (`action: 'schemas'`, which works under schema
 read grants without the `databases` extension), and `listDatabases()`,
 `createDatabase()`, and `getWriteStatus()` route through `POST /v1/x/databases`
 (`action: 'list'`, `'create'`, and `'write_status'`). `GET /api/version` (`version`,
-`requireApiVersion`) is served on `folddb.sock` and bound per-app capability sockets
+`requireApiVersion`) is served on `owner.sock` and bound per-app capability sockets
 (`/tmp/lastdb-app-<uuid>/<N>`), though not shared `apps.sock`. The owner socket also
 serves `autoIdentity` and the `/api/*` catalog routes.
 `LASTDB_SDK_API_VERSION` and `LASTDB_MIN_SUPPORTED_API_VERSION`
@@ -84,7 +84,7 @@ import { ownerClient, LASTDB_SDK_API_VERSION } from '@lastdb/app-sdk';
 
 const db = ownerClient({
   appId: 'my-app',
-  socketPath: '/Users/me/.lastdb/folddb.sock',
+  socketPath: '/Users/me/.lastdb/owner.sock',
 });
 await db.requireApiVersion(LASTDB_SDK_API_VERSION);
 ```
@@ -251,7 +251,7 @@ if (answer.status === 'pending') {
 
 ## Owner and convenience operations
 
-- `version()`, `requireApiVersion(required)` — `GET /api/version` (served on `folddb.sock`
+- `version()`, `requireApiVersion(required)` — `GET /api/version` (served on `owner.sock`
   and bound per-app capability sockets `/tmp/lastdb-app-<uuid>/<N>`, though not shared `apps.sock`).
 - `autoIdentity()` — `GET /api/system/auto-identity` (owner socket).
 - `listSchemas()`, `getSchema(schemaName)`, `resolveSchema(descriptor)` —
@@ -278,7 +278,7 @@ socket (`apps.sock` or a bound capability socket), `read`, `write`, `appBind`,
 overrides it, `connect({ appId, socketPath })` / `ownerClient({ appId, socketPath })`
 targets an explicit bound capability socket (`lastdb-app-*` or `lastdb-launched-*`)
 with a different `appId`, or `defaultHeaders` provides an explicit `X-LastDB-App`
-header. On the owner socket (`folddb.sock`), `X-LastDB-App` is omitted unless
+header. On the owner socket (`owner.sock`), `X-LastDB-App` is omitted unless
 `withAppId(appId)`, `LASTDB_APP`, or `defaultHeaders['X-LastDB-App']` is explicitly
 set, keeping owner calls unattributed for cross-namespace `declare_schema`. Shared
 `apps.sock` serves only `/v1/*` calls; bound per-app capability sockets
@@ -342,7 +342,7 @@ before using mailbox operations.
 Version 0.28.0 follows node API 55 (`MIN_SUPPORTED_API_VERSION` 52): adds `refresh` on
 `changes()` / `Changes::refresh`, updates `DatabasesListItem` (`id`, `name`, `publisher`,
 `state`, grant-backed `role`), accepts additive error codes/reasons forward-compatibly, and
-stops sending `X-LastDB-App` implicitly on owner-socket (`folddb.sock`) calls.
+stops sending `X-LastDB-App` implicitly on owner-socket (`owner.sock`) calls.
 Version 0.27.0 replaced `'enrolling'` with `'upgrading'` in `BUSY_CODES` for 503
 prepare-stop upgrade holds, removed the stale `DatabasesSpec` type, and exported
 `AllSchemas`, `ListingSchemaSide`, `ManifestSchemaSide`, `OrderValue`,

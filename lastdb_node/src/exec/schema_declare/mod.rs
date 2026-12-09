@@ -68,7 +68,7 @@ fn normalize_proposal(
 }
 
 /// Resolve the calling app id for cross-namespace enforcement.
-/// On `apps.sock`, `active_app()` is authoritative. On `folddb.sock`, callers
+/// On `apps.sock`, `active_app()` is authoritative. On `owner.sock`, callers
 /// such as `lastdb app install` pass `X-LastDB-App` to attribute the installing app.
 fn calling_app_id(req: &UdsRequest) -> Option<String> {
     if let Some(app) = active_app() {

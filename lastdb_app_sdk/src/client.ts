@@ -167,7 +167,7 @@ export class LastDbClient<DatabaseId extends string | undefined = undefined> {
     return this.context.transport.target;
   }
 
-  /** `GET /api/version` — client↔node compatibility handshake (served on `folddb.sock` and bound per-app capability sockets `/tmp/lastdb-app-<uuid>/<N>`, not shared `apps.sock`). */
+  /** `GET /api/version` — client↔node compatibility handshake (served on `owner.sock` and bound per-app capability sockets `/tmp/lastdb-app-<uuid>/<N>`, not shared `apps.sock`). */
   version(): Promise<Types.NodeVersion> {
     return executeVersion(this.context);
   }

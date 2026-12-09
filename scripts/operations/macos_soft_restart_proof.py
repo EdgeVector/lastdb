@@ -162,7 +162,7 @@ def install_service(device, cli, relay_url):
     print(f"lastdb service install -> exit {done.returncode}: {done.stdout.strip()[:400]}", flush=True)
     require(done.returncode == 0, f"service install exited {done.returncode}: {done.stderr[-1500:]}")
     launchctl("bootout", f"gui/{os.getuid()}/{UPDATE_CHECK}")
-    device.node.socket = device.node.home / "folddb.sock"
+    device.node.socket = device.node.home / "owner.sock"
     registry = json.loads((device.node.home / "databases" / "registry.json").read_text())
     device.database = registry.get("default_id") or registry["owner"]["id"]
 
