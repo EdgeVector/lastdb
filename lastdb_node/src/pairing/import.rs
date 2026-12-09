@@ -240,7 +240,13 @@ fn install(home: &Path, bundle: Bundle, place: SeedPlace) -> Result<Installed, S
     let device = crate::device_identity::replace_with_fresh(home)?;
     crate::host::owned::install_pairing_registry(home, &seed, registry)?;
     if let Err(error) = place_seed(home, &seed, place) {
-        restore_registry(home, previous_registry.as_deref());
+        let seed_replaced = crate::offline_home::read_home_identity_seed(home)
+            .ok()
+            .flatten()
+            .is_some_and(|on_disk| on_disk.as_slice() == seed.as_slice());
+        if !seed_replaced {
+            restore_registry(home, previous_registry.as_deref());
+        }
         return Err(error);
     }
     Ok(Installed {
