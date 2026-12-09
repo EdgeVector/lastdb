@@ -247,7 +247,12 @@ async fn run_first_inner(
     client: &RelayClient,
     recut: bool,
 ) -> Result<Report, String> {
-    if recut {
+    if recut
+        && super::cited::grant_book(&ctx.store)
+            .await?
+            .newest()
+            .is_empty()
+    {
         let streams = list_streams(ctx, client).await?.unwrap_or_default();
         require_empty_for_first(ctx, client, &streams).await?;
         let db = ctx.store.db_ops();
