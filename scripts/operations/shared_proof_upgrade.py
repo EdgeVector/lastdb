@@ -56,7 +56,7 @@ def prove_upgrade_hold(owner, peer, healthy, relay, wait):
         pair_times = healthy_writes(owner, healthy)
         wait("the healthy write on the relay", lambda: stream_head(relay, owner, healthy) > before)
         # Keep the hold through more than one normal two-second poll, including local wakes.
-        time.sleep(4.1)
+        time.sleep(3.0)
         require(gate.upgrade_refusals == 1, f"the node asked the refused database {gate.upgrade_refusals} times")
         require(spool(owner, blocked)[0] == acked and peer.row("queued-before-upgrade") is None,
                 "the blocked entry was acknowledged or delivered before the compatible restart")

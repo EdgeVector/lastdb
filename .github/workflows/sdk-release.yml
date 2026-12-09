@@ -432,7 +432,7 @@ jobs:
               break
             fi
             echo "Waiting for crates.io sparse index propagation (attempt $attempt/6)..."
-            sleep 5
+            sleep 3
           done
           if [ "$verified" != "true" ]; then
             echo "::error::lastdb_app_client@$CRATE_VERSION did not appear in crates.io sparse index after 6 attempts"

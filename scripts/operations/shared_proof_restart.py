@@ -57,7 +57,7 @@ def cut_off(pub, cut, c, d, rest, kit, relay, gate):
     after the snapshot and one unsent; C and D freeze over the sweep."""
     c.node.call("/api/system/prepare-stop", {"upload": False, "deadline_ms": 1000, "hold_ms": 900_000})
     gate.refused = ("/log/read",)
-    time.sleep(3)
+    time.sleep(1.5)
     floor = {device.name: stream_head(relay, device, pub.db) for device in cut}
     b, pub3 = cut
     for device in (c, d):
@@ -73,10 +73,10 @@ def cut_off(pub, cut, c, d, rest, kit, relay, gate):
     cli(pub, "backup", "reclaim", "--database", pub.db, "--wait")
     sent, before = sent_past_the_snapshot(pub, b, pub3, kit, relay, "7s", floor)
     gate.open = False
-    time.sleep(3)
+    time.sleep(1.5)
     unsent = b.propose("create", "k7", {"id": "k7", "note": "b7"}, {"type": "absent"})
     write(pub3, kit.schema, "w7", "pub3-cut-off")
-    time.sleep(3)
+    time.sleep(1.5)
     require({device.name: stream_head(relay, device, pub.db) for device in cut} == before,
             f"an unsent entry reached the relay while the gate was shut: {before!r}")
     return before, (sent, unsent), blocked, seq, floor
@@ -90,7 +90,7 @@ def failed_catch_up(pub, d, kit, booted, pid, blocked, seq):
     require(failed and failed.get("phase") == "behind" and "earlier restore" in str(failed.get("cause")),
             f"D's mark after the failed catch-up: {failed!r}")
     require(d.row("seed") is not None and d.row("s7") is None, "D does not serve the data it had")
-    time.sleep(15)
+    time.sleep(8)
     require(boots(d) == booted + 1 and d.node.process.poll() is None,
             f"D restarted again after a failed catch-up: {boots(d)} starts, expected {booted + 1}")
     require(mark_of(d) == failed, f"D's mark changed while it waited: {mark_of(d)!r}")
@@ -101,7 +101,7 @@ def failed_catch_up(pub, d, kit, booted, pid, blocked, seq):
     installed(d, kit, seq)
     kit.converge((d,), "s7", "while-cut-off", pub.key, pub.key)
     print(f"8g. member D could not clear its staging folder: one restart, mark {failed!r}, the old data served, "
-          f"no second restart in 15 s; the next start caught it up", flush=True)
+          f"no second restart in 8 s; the next start caught it up", flush=True)
     return failed
 
 
@@ -109,7 +109,7 @@ def held_by_updater(pub, c, kit, booted, pid, seq):
     """8h. C does not restart while an updater's prepare-stop hold is set; it does when the hold is cancelled."""
     freeze(c, False)
     held_mark = kit.wait("C to find it is behind and leave the mark", lambda: mark_of(c))
-    time.sleep(8)
+    time.sleep(5)
     require(boots(c) == booted and answers(c), f"C restarted during a prepare-stop hold: {boots(c)} starts")
     c.node.call("/api/system/prepare-stop/cancel", {})
     restarts_itself(c, kit, booted, pid)

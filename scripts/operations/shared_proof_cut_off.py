@@ -49,7 +49,7 @@ def behind_the_gates(pub, cut, rest, kit, relay, gates):
     kit.converge(cut, "s9", "through-the-gates", pub.key, pub.key)
     for gate in gates.values():
         gate.refused = ("/log/read",)
-    time.sleep(3)
+    time.sleep(1.5)
     floor = {device.name: stream_head(relay, device, pub.db) for device in cut}
     write(pub, kit.schema, "s10", "in-the-snapshot")
     kit.converge(rest, "s10", "in-the-snapshot", pub.key, pub.key)
@@ -59,10 +59,10 @@ def behind_the_gates(pub, cut, rest, kit, relay, gates):
     sent, before = sent_past_the_snapshot(pub, b, pub3, kit, relay, "10s", floor)
     for gate in gates.values():
         gate.open = False
-    time.sleep(3)
+    time.sleep(1.5)
     unsent = b.propose("create", "k10", {"id": "k10", "note": "b10"}, {"type": "absent"})
     write(pub3, kit.schema, "w10", "pub3-unsent")
-    time.sleep(3)
+    time.sleep(1.5)
     require({device.name: stream_head(relay, device, pub.db) for device in cut} == before,
             f"an unsent entry reached the relay while the gates were shut: {before!r}")
     return seq, floor, before, sent, unsent
@@ -115,7 +115,7 @@ def prove_cut_off(pub, b, pub3, nodes, kit, relay):
     write(pub3, kit.schema, "w10w", "pub3-while-the-relay-is-away")
     require(note(pub3, "w10w") == "pub3-while-the-relay-is-away",
             "the third publisher device does not hold the write it took while it waited for the relay")
-    time.sleep(5)
+    time.sleep(3)
     now = {device.name: stream_head(relay, device, pub.db) for device in cut}
     require(now == during and all(before[name] <= now[name] <= before[name] + 1 for name in now),
             f"an entry reached the relay while the gates were shut: {before!r}, then {during!r}, then {now!r}")

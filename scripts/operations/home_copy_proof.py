@@ -175,7 +175,7 @@ def wait_for_device_trim(relay, database, device_id, seconds=90):
         if floor > 0 and snapshots_on(relay, database) == 1 and previous == current:
             return True, floor, count
         previous = current
-        time.sleep(1)
+        time.sleep(0.5)
     return False, floor, count
 
 
@@ -259,7 +259,7 @@ def cloud_first_start(args, previous, work):
                 break
             if "cannot publish an initial snapshot" in str(seen["error"]) and time.monotonic() - started > 30:
                 break
-            time.sleep(2)
+            time.sleep(1)
         print(f"C4. observed on the new home: {json.dumps(seen, default=str)}", flush=True)
         for line in new.warnings(all_lines=True)[:40]:
             print("    node.log: " + line[:300], flush=True)

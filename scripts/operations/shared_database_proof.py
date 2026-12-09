@@ -78,7 +78,7 @@ def wait(what, probe, seconds=WAIT_SECONDS):
         last = probe()
         if last:
             return last
-        time.sleep(1)
+        time.sleep(0.5)
     raise RuntimeError(f"timed out after {seconds}s waiting for {what}; last value {last!r}")
 
 
