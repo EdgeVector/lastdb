@@ -27,7 +27,7 @@ from shared_proof_write import plain
 import v1_records as v1
 
 FILE_BYTES = b"record file written by an org member"
-SHORT_PERIOD_MS = 16_000
+SHORT_PERIOD_MS = 10_000
 
 
 def now_ms():

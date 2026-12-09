@@ -34,7 +34,7 @@ from record_runs import definition, require
 import v1_records as v1
 
 OUTCOMES = {}
-MARGIN_S = 15
+MARGIN_S = 10
 
 
 def now_ms():
@@ -97,7 +97,7 @@ def renewals(pub, member, first_end, period_s):
         if end > ends[-1]:
             require(now_ms() < ends[-1], f"renewal came after the grant end {ends[-1]}: {end}")
             ends.append(end)
-        time.sleep(1)
+        time.sleep(0.5)
     require(len(ends) >= 3, f"fewer than two renewals in {3 * period_s + MARGIN_S}s: ends {ends}")
     return ends
 
@@ -121,7 +121,7 @@ def prove(pub, member, period_ms):
           flush=True)
 
     ends = renewals(pub, member, granted["until_ms"], period_s)
-    time.sleep(max(0.0, granted["until_ms"] / 1000 + 2 - time.time()))
+    time.sleep(max(0.0, granted["until_ms"] / 1000 + 0.5 - time.time()))
     write(pub, "after-renewal", "renewed")
     converge((member,), "after-renewal", "renewed", pub.key, pub.key)
     # write = direct on the member's own stream (Tom, 2026-12-03, lastdb #2186).

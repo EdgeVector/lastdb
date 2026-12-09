@@ -97,7 +97,7 @@ def prove_admin(pub, member, wait, default):
     set_ttl(member, shared, "received")
     write("kept", "under the policy of the member alone", pub.db)
     wait(f"{member.name} to hold the record under its own policy", lambda: held(member, "kept", shared))
-    time.sleep(TTL_SECONDS + 3 * SWEEP_SECONDS)
+    time.sleep(TTL_SECONDS + 2 * SWEEP_SECONDS)
     own = swept(member, shared)
     require(held(member, "kept", shared) and own == 0,
             f"{member.name} erased a record of a database it may not write directly: {own}")

@@ -189,7 +189,7 @@ def wait_gone(node, keys, message, seconds=SWEEP_SECONDS):
     deadline = time.time() + seconds
     while v1.flat_records(v1.read_all(node, reads)):
         require(time.time() < deadline, message)
-        time.sleep(1)
+        time.sleep(0.5)
 
 
 def ttl_resume(node):

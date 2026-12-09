@@ -119,7 +119,7 @@ def stop_with_the_relay_held(gate, b, write):
     gate.hang = True
     if write:
         b.write([create(ALPHA, "unsent-at-the-stop", "one")])
-    time.sleep(6)  # a turn is now waiting on the relay
+    time.sleep(4)  # a turn is now waiting on the relay
     spool = b.spool_state()
     require(spool is not None and (spool["head"] > spool["acked"]) == write,
             f"the spool is not as the step needs it (write={write}): {spool!r}")
