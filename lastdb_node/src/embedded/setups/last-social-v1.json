@@ -1,0 +1,266 @@
+[
+  {
+    "app_id": "social",
+    "schema": {
+      "name": "social/Album",
+      "descriptive_name": "Album",
+      "purpose_statement": "A titled set of photos.",
+      "schema_type": "Hash",
+      "record_keys": {
+        "primary": {
+          "kind": "hash"
+        },
+        "alternates": {}
+      },
+      "fields": [
+        "title",
+        "description",
+        "cover_photo_id",
+        "created_at"
+      ],
+      "field_types": {
+        "title": "String",
+        "description": "String",
+        "cover_photo_id": "String",
+        "created_at": "DateTime"
+      },
+      "field_descriptions": {
+        "title": "Album title.",
+        "description": "Album description.",
+        "cover_photo_id": "photo_id of the cover photo.",
+        "created_at": "When this album was created, RFC 3339."
+      }
+    }
+  },
+  {
+    "app_id": "social",
+    "schema": {
+      "name": "social/AlbumItem",
+      "descriptive_name": "Album item",
+      "purpose_statement": "One photo placed in one album.",
+      "schema_type": "HashRange",
+      "record_keys": {
+        "primary": {
+          "kind": "hash_range",
+          "range_type": "String"
+        },
+        "alternates": {}
+      },
+      "fields": [
+        "photo_id",
+        "added_by",
+        "position"
+      ],
+      "field_types": {
+        "photo_id": "String",
+        "added_by": "String",
+        "position": "Integer"
+      },
+      "field_descriptions": {
+        "photo_id": "photo_id of the photo in this album.",
+        "added_by": "person_id of who added it.",
+        "position": "Order within the album. Lower comes first."
+      }
+    }
+  },
+  {
+    "app_id": "social",
+    "schema": {
+      "name": "social/Photo",
+      "descriptive_name": "Photo",
+      "purpose_statement": "One photo. The hash coordinate is the content hash of the original bytes.",
+      "schema_type": "Hash",
+      "record_keys": {
+        "primary": {
+          "kind": "hash"
+        },
+        "alternates": {}
+      },
+      "fields": [
+        "photo_taken_at",
+        "photo_caption",
+        "image_width_pixels",
+        "image_height_pixels",
+        "file_media_type",
+        "file_size_bytes",
+        "camera_make",
+        "camera_model",
+        "geographic_latitude_degrees",
+        "geographic_longitude_degrees"
+      ],
+      "field_types": {
+        "photo_taken_at": "DateTime",
+        "photo_caption": "String",
+        "image_width_pixels": "Integer",
+        "image_height_pixels": "Integer",
+        "file_media_type": "String",
+        "file_size_bytes": "Integer",
+        "camera_make": "String",
+        "camera_model": "String",
+        "geographic_latitude_degrees": "Float",
+        "geographic_longitude_degrees": "Float"
+      },
+      "field_descriptions": {
+        "photo_taken_at": "When the photo was taken, RFC 3339.",
+        "photo_caption": "Caption.",
+        "image_width_pixels": "Width in pixels after EXIF orientation.",
+        "image_height_pixels": "Height in pixels after EXIF orientation.",
+        "file_media_type": "Media type of the original file.",
+        "file_size_bytes": "Byte length of the original file.",
+        "camera_make": "Camera manufacturer.",
+        "camera_model": "Camera model.",
+        "geographic_latitude_degrees": "Latitude in decimal degrees.",
+        "geographic_longitude_degrees": "Longitude in decimal degrees."
+      }
+    }
+  },
+  {
+    "app_id": "social",
+    "schema": {
+      "name": "social/Comment",
+      "descriptive_name": "Comment",
+      "purpose_statement": "A comment on one record in any canonical database.",
+      "schema_type": "HashRange",
+      "record_keys": {
+        "primary": {
+          "kind": "hash_range",
+          "range_type": "String"
+        },
+        "alternates": {}
+      },
+      "fields": [
+        "target",
+        "author_id",
+        "social_comment_text",
+        "created_at"
+      ],
+      "field_types": {
+        "target": {
+          "Object": {
+            "database": "String",
+            "schema": "String",
+            "key": "String"
+          }
+        },
+        "author_id": "String",
+        "social_comment_text": "String",
+        "created_at": "DateTime"
+      },
+      "field_descriptions": {
+        "target": "The record this comment is about: database, schema, and key.",
+        "author_id": "person_id of the author.",
+        "social_comment_text": "Comment text.",
+        "created_at": "When the comment was written, RFC 3339."
+      }
+    }
+  },
+  {
+    "app_id": "social",
+    "schema": {
+      "name": "social/Post",
+      "descriptive_name": "Post",
+      "purpose_statement": "One post in a family share. The hash coordinate post_id is a UUID v7.",
+      "schema_type": "Hash",
+      "record_keys": {
+        "primary": {
+          "kind": "hash"
+        },
+        "alternates": {}
+      },
+      "fields": [
+        "title",
+        "body",
+        "kind",
+        "album_id",
+        "created_at",
+        "updated_at"
+      ],
+      "field_types": {
+        "title": "String",
+        "body": "String",
+        "kind": "String",
+        "album_id": "String",
+        "created_at": "DateTime",
+        "updated_at": "DateTime"
+      },
+      "field_descriptions": {
+        "title": "Optional post title.",
+        "body": "Post text.",
+        "kind": "Post kind: text, photos, or album.",
+        "album_id": "Optional album_id when this post refers to an album.",
+        "created_at": "When this post was created, RFC 3339.",
+        "updated_at": "When this post was last updated, RFC 3339."
+      }
+    }
+  },
+  {
+    "app_id": "social",
+    "schema": {
+      "name": "social/Reaction",
+      "descriptive_name": "Reaction",
+      "purpose_statement": "One person's reaction to one record. The hash coordinate is social/Post: plus the target key. The range coordinate is the reactor's node key.",
+      "schema_type": "HashRange",
+      "record_keys": {
+        "primary": {
+          "kind": "hash_range",
+          "range_type": "String"
+        },
+        "alternates": {}
+      },
+      "fields": [
+        "target",
+        "kind",
+        "created_at"
+      ],
+      "field_types": {
+        "target": {
+          "Object": {
+            "database": "String",
+            "schema": "String",
+            "key": "String"
+          }
+        },
+        "kind": "String",
+        "created_at": "DateTime"
+      },
+      "field_descriptions": {
+        "target": "The record this reaction is about: database, schema, and key.",
+        "kind": "Reaction kind: like, love, laugh, wow, sad, or care.",
+        "created_at": "When this reaction was written, RFC 3339."
+      }
+    }
+  },
+  {
+    "app_id": "social",
+    "schema": {
+      "name": "social/Member",
+      "descriptive_name": "Member",
+      "purpose_statement": "One person in this share. The hash coordinate is that person's node key.",
+      "schema_type": "Hash",
+      "record_keys": {
+        "primary": {
+          "kind": "hash"
+        },
+        "alternates": {}
+      },
+      "fields": [
+        "node_key",
+        "display_name",
+        "joined_at",
+        "avatar_photo_id"
+      ],
+      "field_types": {
+        "node_key": "String",
+        "display_name": "String",
+        "joined_at": "DateTime",
+        "avatar_photo_id": "String"
+      },
+      "field_descriptions": {
+        "node_key": "Node key of this member. The hash coordinate is this key.",
+        "display_name": "Name shown for this member.",
+        "joined_at": "When this member joined, RFC 3339.",
+        "avatar_photo_id": "photo_id of the avatar. Only the owner's card stores one."
+      }
+    }
+  }
+]

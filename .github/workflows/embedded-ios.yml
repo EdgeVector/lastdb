@@ -67,4 +67,22 @@ jobs:
             generate --language swift --out-dir "$out" --no-format \
             target/aarch64-apple-ios-sim/debug/liblastdb_ffi.a
           test -s "$out/lastdb_ffi.swift"
-          grep -q catchUpInProcess "$out/lastdb_ffi.swift"
+          for symbol in \
+            catchUpInProcess \
+            recoveryPhrase \
+            confirmRecoveryPhrase \
+            createDatabase \
+            listDatabases \
+            putRecord \
+            getRecord \
+            listRecords \
+            readOriginal \
+            readInline \
+            restoreFromRecoveryPhrase \
+            deviceId
+          do
+            grep -q "$symbol" "$out/lastdb_ffi.swift" || {
+              echo "missing Swift symbol $symbol"
+              exit 1
+            }
+          done

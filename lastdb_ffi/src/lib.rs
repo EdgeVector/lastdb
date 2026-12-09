@@ -9,6 +9,14 @@
 
 use std::sync::Arc;
 
+#[cfg(feature = "embedded")]
+mod social;
+#[cfg(feature = "embedded")]
+pub use social::{
+    restore_from_recovery_phrase, AttachedBytes, DatabaseInfo, RecordAddress, RecordWrite,
+    StoredRecord,
+};
+
 uniffi::setup_scaffolding!();
 
 /// One open node home.
@@ -24,7 +32,7 @@ pub enum FfiError {
 }
 
 impl FfiError {
-    fn node(message: impl Into<String>) -> Self {
+    pub(crate) fn node(message: impl Into<String>) -> Self {
         Self::Node {
             message: message.into(),
         }

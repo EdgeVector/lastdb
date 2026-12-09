@@ -39,6 +39,13 @@ test = false
 required-features = ["embedded"]
 
 [[bin]]
+name = "social_proof"
+path = "src/bin/social_proof.rs"
+bench = false
+test = false
+required-features = ["embedded"]
+
+[[bin]]
 name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 bench = false

@@ -138,3 +138,72 @@ pub(super) fn map_and_record_boot_error(
     }
     msg
 }
+
+/// Homes whose recovery phrase has not been confirmed.
+///
+/// The set holds paths, never the words. The words are derived from the
+/// in-memory node seed when the host asks, and only until confirmation.
+/// Nothing here is written to disk or to a log.
+#[cfg(feature = "embedded")]
+fn unconfirmed() -> &'static std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>> {
+    static SLOTS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>,
+    > = std::sync::OnceLock::new();
+    SLOTS.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+#[cfg(feature = "embedded")]
+fn home_key(home: &Path) -> std::path::PathBuf {
+    std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf())
+}
+
+/// Remember that `home` was just created, so its phrase can be shown.
+#[cfg(feature = "embedded")]
+pub(super) fn note_unconfirmed(home: &Path) {
+    let mut slots = unconfirmed()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    slots.insert(home_key(home));
+}
+
+#[cfg(feature = "embedded")]
+impl super::Host {
+    /// The BIP39 phrase for a node this process just created, until it is confirmed.
+    ///
+    /// # Errors
+    ///
+    /// The node was not created in this process, or the phrase was confirmed.
+    pub(crate) fn unconfirmed_recovery_phrase(&self) -> Result<String, String> {
+        let pending = unconfirmed()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&home_key(&self.home));
+        if !pending {
+            return Err(
+                "the recovery phrase is available only for a new node, until it is confirmed"
+                    .into(),
+            );
+        }
+        let seed = zeroize::Zeroizing::new(self.keypair.secret_key_bytes());
+        bip39::Mnemonic::from_entropy(seed.as_ref())
+            .map(|mnemonic| mnemonic.to_string())
+            .map_err(|_| "the recovery phrase could not be encoded".to_owned())
+    }
+
+    /// Forget the phrase. A later read fails, and the seed stays in the core.
+    ///
+    /// # Errors
+    ///
+    /// The phrase was already confirmed, or this node was not new.
+    pub(crate) fn confirm_recovery_phrase(&self) -> Result<(), String> {
+        let removed = unconfirmed()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&home_key(&self.home));
+        if removed {
+            Ok(())
+        } else {
+            Err("the recovery phrase is already confirmed".into())
+        }
+    }
+}

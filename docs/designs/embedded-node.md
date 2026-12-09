@@ -31,7 +31,13 @@ Default features stay `sentry-telemetry`.
 | `sync_tick()` | One sync turn, no pause. An embedded build that fell behind catches up before this returns. |
 | `put` / `get` / `list` | Records in the app namespace schema `{namespace}/Item` (hash key, `body` string). `list` is that schema's primary keys, capped at 4096. |
 | `catch_up_in_process()` | Close the store, open it again, replay from the relay. Does not re-exec. |
-| `pairing_import` | Named stub. It will call `lastdb_node::pairing::pairing_import` when that function exists. This change does not implement pairing. |
+| `pairing_start` / `pairing_poll` / `pairing_commit` / `pairing_cancel` / `open_with_seed` | Phone pairing. Still requires `LASTDB_PAIRING=1`. The seed is returned to the host; this path does not write `identity.key`. |
+| `recovery_phrase` / `confirm_recovery_phrase` | Words for a node this process just created, until the person confirms. Derived from the in-memory seed. Not logged, and not read from `identity.key`. |
+| `create_database` / `list_databases` | Create a database from the `last-social-v1` setup and list the registry. |
+| `put_record` / `get_record` / `list_records` | Keyed records in the setup's schemas. A file-backed record is keyed by the content hash of its original. |
+| `read_original` / `read_inline` | The original bytes, and a thumbnail of at most 64 KiB. |
+| `restore_from_recovery_phrase` | Restore a fresh home from the phrase. The home mints a new device id. |
+| `device_id` | This home's device id, 64 lowercase hex characters. |
 
 The crate builds a `staticlib` for an app to link. The Linux proof binary
 `embedded_proof` is not part of the UniFFI surface.
@@ -52,12 +58,18 @@ does not re-exec.
 
 `.github/workflows/ci-required.yml` job `embedded_node` builds
 `lastdb_ffi` with `--features embedded` on the existing Linux runner and runs
-`embedded_proof`. One device writes a record and syncs it. A second device is
-restored from the same identity and does not see that record. The writer
-publishes a snapshot and sweeps, so the relay drops the log the second device
-has not read. In-process catch-up installs the snapshot, and the writer's
-record is readable. The process is not replaced. The relay sends its bound
-address on a channel. The proof does not sleep.
+`embedded_proof` and `social_proof`. `embedded_proof`: one device writes a
+record and syncs it. A second device is restored from the same identity and
+does not see that record. The writer publishes a snapshot and sweeps, so the
+relay drops the log the second device has not read. In-process catch-up
+installs the snapshot, and the writer's record is readable. The process is
+not replaced. `social_proof` goes through the same FFI: a new node returns
+its recovery phrase (checked, never printed), creates Family and Friends from
+`last-social-v1`, writes a `social/Photo` with an original and a thumbnail
+and a `social/Post`, and restores a second home from the phrase. The
+databases and records come back, the original bytes match, and the second
+home's device id is new. The relay sends its bound address on a channel.
+Neither proof sleeps.
 
 ## iOS simulator
 
@@ -77,8 +89,10 @@ cargo build -p lastdb_ffi --features embedded --locked --target aarch64-apple-io
 That produces `target/aarch64-apple-ios-sim/debug/liblastdb_ffi.a`. The job
 then writes Swift bindings from that static library with the host
 `uniffi-bindgen` binary (`lastdb_ffi` feature `bindgen`, UniFFI 0.33 library
-mode) and checks that `lastdb_ffi.swift` contains `catchUpInProcess`. The
-generated files stay in the runner's temporary directory.
+mode) and checks that `lastdb_ffi.swift` contains `catchUpInProcess` and the
+last-social calls (`recoveryPhrase`, `createDatabase`, `putRecord`,
+`readOriginal`, `restoreFromRecoveryPhrase`, `deviceId`). The generated
+files stay in the runner's temporary directory.
 
 A Linux host cannot run this build. `sha2-asm`'s build script looks up the
 iphonesimulator SDK with `xcrun`, and `ring` and `aws-lc-sys` need that SDK

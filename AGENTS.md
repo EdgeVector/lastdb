@@ -291,13 +291,18 @@ service.
 This authorizes only:
 
 - `lastdb_ffi/src/bin/embedded_proof.rs`
+- `lastdb_ffi/src/bin/social_proof.rs`
 - the `embedded_node` job in `.github/workflows/ci-required.yml`
 - `.github/workflows/embedded-ios.yml`
 
 `embedded_node` builds `lastdb_ffi` with `--features embedded` on the existing
-Linux runner and runs the proof. One device writes a record. A second device
-of the same identity is behind the relay's trim. In-process catch-up installs
-the snapshot, and the other device's record is readable. The proof does not sleep.
+Linux runner and runs both proofs. `embedded_proof`: one device writes a
+record, and a second device of the same identity is behind the relay's trim.
+In-process catch-up installs the snapshot, and the other device's record is
+readable. `social_proof`: a new node returns its recovery phrase, creates
+Family and Friends from `last-social-v1`, writes a photo and a post, and
+restores a fresh home from the phrase. The phrase is never printed. Neither
+proof sleeps.
 
 `embedded-ios.yml` runs on pull requests that touch `lastdb_ffi` or
 `lastdb_node` (and the workspace files those builds use), on main for those

@@ -7,8 +7,27 @@
 
 mod catch_up;
 #[cfg(feature = "embedded")]
+mod databases;
+#[cfg(feature = "embedded")]
+mod phrase;
+#[cfg(feature = "embedded")]
 mod publish;
 mod records;
+#[cfg(feature = "embedded")]
+mod restore;
+#[cfg(feature = "embedded")]
+mod setup;
+#[cfg(feature = "embedded")]
+mod social;
+#[cfg(feature = "embedded")]
+mod social_file;
+
+#[cfg(feature = "embedded")]
+pub use databases::ListedDatabase;
+#[cfg(feature = "embedded")]
+pub use restore::restore_from_recovery_phrase;
+#[cfg(feature = "embedded")]
+pub use social::{SocialAddress, SocialBytes, SocialRecord, SocialWrite};
 
 use std::path::Path;
 #[cfg(feature = "embedded")]
