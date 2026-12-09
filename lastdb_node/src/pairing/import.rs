@@ -234,11 +234,15 @@ fn install(home: &Path, bundle: Bundle, place: SeedPlace) -> Result<Installed, S
     let shown = view(&bundle);
     let registry = bundle.into_registry();
     crate::host::owned::validate_pairing_registry(&seed, &registry)?;
+    let previous_registry = snapshot_registry(home)?;
     let new_stores = derived_ids(&registry);
     crate::pairing_stores::record(home, &new_stores)?;
     let device = crate::device_identity::replace_with_fresh(home)?;
     crate::host::owned::install_pairing_registry(home, &seed, registry)?;
-    place_seed(home, &seed, place)?;
+    if let Err(error) = place_seed(home, &seed, place) {
+        restore_registry(home, previous_registry.as_deref());
+        return Err(error);
+    }
     Ok(Installed {
         report: CommitReport {
             name: shown.name,
@@ -252,6 +256,31 @@ fn install(home: &Path, bundle: Bundle, place: SeedPlace) -> Result<Installed, S
         seed,
         mailbox_cleanup: None,
     })
+}
+
+fn snapshot_registry(home: &Path) -> Result<Option<Vec<u8>>, String> {
+    let path = home
+        .join(disk_format::layout::DATABASES_DIR)
+        .join(disk_format::layout::REGISTRY_FILE);
+    match std::fs::read(&path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("cannot read databases/registry.json: {error}")),
+    }
+}
+
+fn restore_registry(home: &Path, previous: Option<&[u8]>) {
+    let path = home
+        .join(disk_format::layout::DATABASES_DIR)
+        .join(disk_format::layout::REGISTRY_FILE);
+    match previous {
+        Some(bytes) => {
+            let _ = crate::profile::private_fs::write_private(&path, bytes);
+        }
+        None => {
+            let _ = crate::profile::private_fs::remove_private(&path);
+        }
+    }
 }
 
 fn place_seed(home: &Path, seed: &[u8; 32], place: SeedPlace) -> Result<(), String> {
