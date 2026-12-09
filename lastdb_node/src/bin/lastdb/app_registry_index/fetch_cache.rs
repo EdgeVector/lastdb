@@ -1,57 +1,16 @@
 //! Rollback-safe signed registry list caching and supported app API range merge.
 
-use std::fs::{self, File, OpenOptions};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use app_identity_crypto::VerifyingKey;
 use disk_format::dto_home::StoredRegistryListFile as StoredList;
-use lastdb_node::profile::endpoints::{
-    environment_for_registry_index_url, registry_index_url_for, registry_list_key_for, Environment,
-};
+use lastdb_node::profile::endpoints::environment_for_registry_index_url;
 
+use super::fetch_cache_path::{open_cache, write_cached_list};
 use super::{
-    retained_revocations as retained, str_err, validate_channel, IndexLocation, InterfaceList,
+    retained_revocations as retained, validate_channel, IndexLocation, InterfaceList,
     LoadedInterfaceList, ABSENT, NO_LIST_PREFIX,
 };
-
-fn cache_file(
-    location: &IndexLocation,
-    channel: &str,
-    api: u32,
-    trust: &VerifyingKey,
-) -> Result<PathBuf, String> {
-    let state = std::env::var_os("XDG_STATE_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            crate::app_sandbox::caller_is_sandboxed()
-                .then(|| std::env::var_os("LASTDB_APP_DATA"))
-                .flatten()
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-                .filter(|dir| dir.is_absolute() && dir.is_dir())
-                .map(|dir| dir.join("state"))
-        })
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")));
-    let mut root = state
-        .ok_or("HOME or XDG_STATE_HOME is required for the registry cache")?
-        .join(disk_format::layout::APP_REGISTRY_CACHE_DIR);
-    let prod_index = registry_index_url_for(Environment::Prod).trim_end_matches('/');
-    let trust_id = app_identity_crypto::key_id(trust);
-    let pinned_prod = matches!(location, IndexLocation::Url { base, .. } if base == prod_index)
-        && app_identity_crypto::verifying_key_from_base64(registry_list_key_for(Environment::Prod))
-            .is_ok_and(|pinned| app_identity_crypto::key_id(&pinned) == trust_id);
-    if !pinned_prod {
-        let key = fold_db::hex::sha256_hex(
-            format!("{trust_id}\0{}", location.fetch_address(channel, api)).as_bytes(),
-        );
-        root = root.join("sources").join(key);
-    }
-    Ok(root
-        .join(channel)
-        .join("api")
-        .join(format!("{api}.releases.json")))
-}
 
 enum Download {
     Verified(Box<(StoredList, LoadedInterfaceList)>),
@@ -89,59 +48,6 @@ fn check_list_constraints(location: &IndexLocation, list: &InterfaceList) -> Res
         return Err(format!("registry list expired at {expires_at}"));
     }
     Ok(())
-}
-
-enum CacheError {
-    Io(std::io::Error),
-    Verify(String),
-}
-
-fn read_cached_list(
-    path: &Path,
-    trust: &VerifyingKey,
-    channel: &str,
-    api: u32,
-) -> Result<Option<(String, LoadedInterfaceList)>, CacheError> {
-    let raw = match fs::read(path) {
-        Ok(raw) => raw,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(CacheError::Io(err)),
-    };
-    let v: StoredList = serde_json::from_slice(&raw)
-        .map_err(|e| CacheError::Verify(format!("invalid registry cache: {e}")))?;
-    if v.payload_sha256 != fold_db::hex::sha256_hex(&v.bytes) {
-        return Err(CacheError::Verify("registry cache digest mismatch".into()));
-    }
-    let loaded = app_identity_crypto::load_interface_list_detailed(
-        &v.bytes,
-        &v.signature,
-        trust,
-        channel,
-        api,
-    )
-    .map_err(CacheError::Verify)?;
-    Ok(Some((v.payload_sha256, loaded)))
-}
-
-fn write_cached_list(path: &Path, parent: &Path, val: &StoredList) -> Result<(), String> {
-    use std::io::Write as _;
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-    let encoded = serde_json::to_vec(val).map_err(str_err)?;
-    let mut opts = OpenOptions::new();
-    opts.create(true).truncate(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        opts.mode(disk_format::layout::PRIVATE_FILE_MODE);
-    }
-    let mut file = opts.open(&tmp).map_err(str_err)?;
-    file.write_all(&encoded).map_err(str_err)?;
-    file.sync_all().map_err(str_err)?;
-    drop(file);
-    fs::rename(&tmp, path).map_err(str_err)?;
-    File::open(parent)
-        .and_then(|f| f.sync_all())
-        .map_err(str_err)
 }
 
 fn verify_downloaded_list(
@@ -183,53 +89,6 @@ fn verify_downloaded_list(
     }
 }
 
-struct OpenedCache {
-    parent: PathBuf,
-    path: PathBuf,
-    _lock: File,
-    cached: Option<(String, LoadedInterfaceList)>,
-}
-
-fn open_cache(
-    location: &IndexLocation,
-    channel: &str,
-    api: u32,
-    trust: &VerifyingKey,
-) -> Result<Option<OpenedCache>, String> {
-    let sandboxed = crate::app_sandbox::caller_is_sandboxed();
-    let path = match cache_file(location, channel, api, trust) {
-        Ok(path) => path,
-        Err(_) if sandboxed => return Ok(None),
-        Err(err) => return Err(err),
-    };
-    let parent = path
-        .parent()
-        .ok_or("registry cache parent missing")?
-        .to_path_buf();
-    let opened = (|| -> Result<OpenedCache, CacheError> {
-        fs::create_dir_all(&parent).map_err(CacheError::Io)?;
-        let mut opts = OpenOptions::new();
-        opts.create(true).truncate(false).read(true).write(true);
-        let lock = opts
-            .open(parent.join(format!("{api}.lock")))
-            .map_err(CacheError::Io)?;
-        lock.lock().map_err(CacheError::Io)?;
-        let cached = read_cached_list(&path, trust, channel, api)?;
-        Ok(OpenedCache {
-            parent,
-            path,
-            _lock: lock,
-            cached,
-        })
-    })();
-    match opened {
-        Ok(cache) => Ok(Some(cache)),
-        Err(CacheError::Io(_)) if sandboxed => Ok(None),
-        Err(CacheError::Io(err)) => Err(str_err(err)),
-        Err(CacheError::Verify(err)) => Err(err),
-    }
-}
-
 fn stateless_download(download: Download) -> Result<LoadedInterfaceList, String> {
     match download {
         Download::Verified(boxed) => Ok(boxed.1),
@@ -248,7 +107,7 @@ async fn fetch_list(
     validate_channel(channel)?;
     let fetched = location.fetch_releases(channel, api).await;
     let download = verify_downloaded_list(location, channel, api, trust, fetched);
-    let Some(cache) = open_cache(location, channel, api, trust)? else {
+    let Some(cache) = open_cache(location, channel, api, trust, fresh)? else {
         return stateless_download(download);
     };
     apply_download(

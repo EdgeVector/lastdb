@@ -24,11 +24,11 @@ through these routes.
 An installed app keeps using its standard Unix-socket interface. On an ordinary
 launch, the launcher asks `POST /api/apps/bind` on `folddb.sock` with
 `{"app":"brain"}` for a per-app capability socket outside the home
-(`/tmp/lastdb-app-<uuid>/<N>`). On macOS, launches always run inside
-`sandbox-exec` (which denies `<home>`), advertising
-`<LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock` when `lastdbd` is down and
-falling back to `<home>/apps.sock` only when unsandboxed. To bind the launch to
-a particular database, pass its name or stable ID with `--db`:
+(`/tmp/lastdb-app-<uuid>/<N>`), or sets `LASTDB_SOCKET_PATH` to
+`<LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock` when `lastdbd` is unavailable
+or the app is unbound (never falling back to `<home>/apps.sock`). On macOS,
+launches always run inside `sandbox-exec`, which denies `<home>`. To bind the
+launch to a particular database, pass its name or stable ID with `--db`:
 
 ```sh
 lastdb --db work app prepare brain
@@ -334,11 +334,17 @@ When an owner route returns HTTP 402, its code is `payment_required`; the app AP
 ## Access declaration
 
 `lastdb app publish` runs the same steps against the DEV and the PROD registry.
-The node's own publisher key, derived from the home's identity, signs the
-listing, and the home's LastDB Cloud account owns it. The command gets a temporary
-developer API key from LastDB Cloud for the request and revokes it after. LastDB Cloud
-issues that key only to an active paid account. The README section "Publish an
-app" names the two options that replace the key or the credential.
+Connect a home (`lastdb cloud connect`) with an active paid LastDB Cloud
+subscription (`lastdb cloud payment checkout`); the node's own publisher key,
+derived from the home's identity, signs the listing (or a delegated CI key
+created via `lastdb app publish-key create --app <app_id>` and passed in
+`LASTDB_PUBLISH_KEY` signs without a running daemon). The command gets a
+temporary developer API key from LastDB Cloud for the request and revokes it
+after, so external developers never need AWS or S3 credentials. On first
+publish, the registry claims `app_id` for that account and pins the root
+`publisher_key`; every published `(app_id, app_version)` pair is unconditionally
+immutable. The README section "Publish an app" names the two options that
+replace the key or the credential.
 
 An app published to the registry states the LastDB access it asks for and the
 apps it depends on. The developer writes both in the manifest. `dependencies` is
@@ -384,9 +390,13 @@ goes into the listing, under the publisher signature:
 - An extension is a plain name with no version. `"*"` is not an extension value.
 - `"*"` in `read` or `write` is allowed at every app API version. Publish copies
   it into the listing as `"*"`.
-- Declaring is the permission. Nobody approves the declaration: install does
-  not show it for consent, and a listing that changes it does not ask the
-  owner again. The owner still approves the install steps.
+- Install displays `access` alongside the install steps and highlights
+  high-privilege grants (`"*"` schema wildcards and the `app_bind`,
+  `databases`, and `mailbox` extensions). Changes limited to the app's own
+  `<app_id>/*` schemas do not re-prompt when install steps are unchanged,
+  whereas widening `access` — adding an extension, expanding `read` or `write`
+  to `"*"`, or adding a cross-namespace schema outside `<app_id>/*` — requires
+  fresh owner consent (interactive confirmation or `--accept-install`).
 - Install refuses a listing that names an extension this build does not have.
 - Every managed app (whether installed from the registry, `lastdb app install --from-checkout`, or `lastdb dev install`) must declare `"access"`.
 
@@ -450,6 +460,17 @@ run your app to learn whether a change is safe.
 | `errors` | Each refusal has the documented status and error shape. |
 | `mailbox` | The mailbox extension is required, statements bind app and purpose, sealed plaintext is app-scoped, and invalid explicit paid targets are refused before cloud access. |
 | `managed-extensions` | A managed install can grant the advertised app API extensions; an unknown extension is refused without changing an installed app. |
+| `managed-step-stdio` | Managed app lifecycle steps can inspect and write their inherited stdout and stderr; on macOS, a step cannot replace its managed log, read its contents, or inspect another app's log. |
+| `bound-capability-socket` | A per-app capability socket bound directly or through `app_bind` serves `GET /api/version`, enforces the bound app's grant regardless of `X-LastDB-App`, and pins reads and writes to its bound database. |
+| `changes-feed` | An app granted `changes` reads numbered record writes and deletes in commit order with `after`, `through`, `head`, `deleted`, and `schemas` filtering. |
+| `record-files-and-inline` | A record links an external file outside the node home, reports its path on `file: true` and clears it on null, and stores an `inline_file` with its SHA-256 and base64 bytes. |
+| `compound-alternate-key-order` | A compound `order_by` alternate key returns records in its declared typed order across range bounds and paged cursors. |
+| `asymmetric-access-and-restricted-schemas` | Read and write schema grants are enforced independently, and an app with read grants can call `databases` `schemas` without the `databases` extension, seeing only its granted read schemas. |
+| `sorted-field-range` | A field marked `sorted` answers single-element typed array range bounds (`prefix`, `start`, `end`) in typed sort order across paged cursors. |
+| `wildcard-schema-access` | A `"*"` schema grant on `read` or `write` admits every loaded schema on that side, including cross-namespace schemas, while leaving the other side independent. |
+| `record-author-attribution` | Records read from a shared database report `created_by` and `updated_by` author node keys from the signed log; personal database records omit both keys. |
+| `dynamic-field-key-evolution` | A compatible schema re-declaration can add fields and mark or unmark alternate-key and `sorted` fields while backfilling and serving existing records. |
+| `managed-app-launcher` | Launching an installed app command supplies `LASTDB_APP`, `LASTDB_APP_DATA`, `TMPDIR`, `LASTDB_HOME`, and a bound per-app capability socket in `LASTDB_SOCKET_PATH` (or `<LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock` when unbound). |
 | `restart` | All of the above hold after a clean stop and start and after a crash. |
 | `shared-write` | In a shared database the same write call answers by what the node's key may do there: applied, pending with a mutation id, or refused; `write_status` then answers pending, published or not accepted for that id. |
 | `shared-read` | A write that is applied or published in a shared database is returned by the same read call on every node that accepted the share, and still after that node restarts. |
@@ -472,24 +493,24 @@ A registry listing is filed under the app API version. The app API is version 1.
 the extension mechanism changes in a way that breaks an installed app. Adding
 an extension does not change them. An owner-side change does not change them.
 
-The listing's signed `api_version` member, the list member `api_version`, and
-the list path `<channel>/api/<n>.json` keep those names. The value is the app
-API version. `lastdb app publish` sends the running node's `app_api_version`.
-A node reads the lists from `min_supported_app_api_version` through
-`app_api_version` and merges them. Today that range is the single list
-`api/1.json`.
+The listing's signed `api_version` member and the catalogue member `api_version`
+hold the app API version. `lastdb app publish` sends the running node's
+`app_api_version`. A node reads the atomic signed catalogues from
+`min_supported_app_api_version` through `app_api_version` and merges them. Today
+that range is the single bundle `api/1/releases.signed.json`.
 
-Dependency-aware clients first read the separately signed
-`<channel>/api/<n>/releases.signed.json` object. It holds the base64 exact bytes
-of the catalogue in `payload` and its signature envelope in `signature`, in one
-atomic read. The decoded catalogue has `list_version: 2`. Its `apps` array
-contains the latest entry per app, and `releases` contains currently eligible
-versions. Each entry retains its publisher signature. Withdrawals remove every
-selectable version in that interface. The client requires a live fetch and
-keeps a separate anti-rollback witness; cached history cannot authorize an
-installation. The legacy `<n>.json` projection contains only publications whose
-dependencies are arrays or absent. New range-bearing publications never enter
-that projection, so a pre-resolver client cannot install them ignoring ranges.
+Clients read the atomic signed `<channel>/api/<n>/releases.signed.json`
+bundle (and `<channel>/api/<n>/rank.signed.json` for schema/app dependency
+ranks); legacy `<channel>/api/<n>.json` (`list_version: 1`) projections and
+detached `.json`/`.sig` pairs are retired. Each `.signed.json` object holds the
+base64 exact bytes of the document in `payload` and its KMS Ed25519 signature
+envelope in `signature` in one atomic read, so a concurrent publication cannot
+mix one payload with another's signature. The decoded catalogue has
+`list_version: 2`: its `apps` array contains the latest entry per app, and
+`releases` contains currently eligible versions. Each entry retains its
+publisher signature. Withdrawals remove every selectable version in that
+interface. The client requires a live fetch and keeps a separate anti-rollback
+witness; cached history cannot authorize an installation.
 
 Installation resolves the transitive graph against other installed apps before
 activation (pass `--exclude-app <app>` to refuse an app anywhere in the
@@ -522,16 +543,25 @@ than the raw private URL. `lastdb app show <app>` reads `GET /v1/apps/<app>` for
 the owner, refreshes the saved locator, and displays the list URL (or omits the
 raw URL with `--save`).
 
-`lastdb app publish` also packs a deterministic `.tar.gz` snapshot of the
-published commit (`tarballs/<app_id>/<sha>.tar.gz`) whose SHA-256 and byte size
-are mirrored by the registry and signed into the v2 catalogue. `lastdb app install`
-and `lastdb app upgrade` download, verify, and unpack that mirrored source
-tarball (recording `.lastdb-tarball-manifest.json` and a `.git/lastdb-tarball-head`
-detached-HEAD stub) before falling back to `git clone`. Before publishing,
-`lastdb app install --from-checkout <dir>` stages and activates an unlisted local
-checkout through the same managed pipeline (`trust: "local-checkout"`). Public
-catalogue listings can be browsed with `lastdb app search [query]` and inspected
-(including optional rank scores) with `lastdb app info <app>`.
+Every published release requires a signed source tarball (`<= 5 MiB` gzipped,
+`<= 32 MiB` uncompressed). From a clean Git checkout, `lastdb app publish`
+automatically runs `git archive --format=tar.gz <HEAD>`, computes
+`tarball_sha256` and `size`, signs
+`{kind: "lastdb:app-tarball:v1", app_id, sha, tarball_sha256, size}` with the
+publisher or delegated CI Ed25519 key, and uploads it via
+`POST /v1/apps/{app_id}/tarballs` (where the Registry validates archive safety
+and stores it in S3 at `tarballs/<app_id>/<sha>.tar.gz`) before listing on
+`POST /v1/apps`. The registry projects that signed metadata into the `tarballs`
+map of `releases.signed.json`. `lastdb app install` and `lastdb app upgrade`
+fetch, verify, and unpack that S3 source tarball directly (recording
+`.lastdb-tarball-manifest.json` and a `.git/lastdb-tarball-head` detached-HEAD
+stub) instead of `git clone`, so `"audience": "private"` apps install on
+teammate machines without GitHub credentials and external developers need zero
+AWS or S3 setup. Before publishing, `lastdb app install --from-checkout <dir>`
+stages and activates an unlisted local checkout through the same managed pipeline
+(`trust: "local-checkout"`). Public catalogue listings can be browsed with
+`lastdb app search [query]` and inspected (including optional rank scores) with
+`lastdb app info <app>`.
 
 `lastdb app withdraw <app> --env <dev|prod> --channel <channel> --api-version <n> [--version <ver>]`
 uses the connected owner's temporary publishing credential and the typed
@@ -544,15 +574,18 @@ optional `app_version`, and withdrawal status; it exposes no credential or
 private location. Withdrawal leaves installed copies and data intact.
 
 For a compromised release or signing key,
-`lastdb app revoke <app> --channel <channel> [--api-version <n>] (--version <ver> | --sha <sha> | --delegate-key <pubkey> | --publisher-key <pubkey>) [--reason <text>]`
+`lastdb app revoke <app> [--channel <channel>] [--api-version <n>] (--version <ver> | --sha <sha> | --delegate-key <pubkey> | --publisher-key <pubkey>) [--reason <text>]`
 submits a statement signed by the root publisher key to
-`POST /v1/apps/<app>/revoke`. Signed revocations travel in the v2
-`releases.signed.json` catalogue. When `lastdb app upgrade` or background
-registry polling sees a matching signed revocation for an active installed app,
-it automatically rolls back to a retained unrevoked `previous` version if one is
-available, or otherwise deactivates the app (unregistering its grant, marking
-its receipt `inactive`, holding the revoked SHA in `rejected-source`, and
-refusing launches until a clean release is installed).
+`POST /v1/apps/<app>/revoke`. When `--channel` is omitted, `--delegate-key` and
+`--publisher-key` automatically fan out across both `next` and `stable` (and
+enforcement retracts/blocks releases under that key app-wide across all
+channels); `--version` and `--sha` default to `next`. Signed revocations travel
+in the v2 `releases.signed.json` catalogue. When `lastdb app upgrade` or
+background registry polling sees a matching signed revocation for an active
+installed app, it automatically rolls back to a retained unrevoked `previous`
+version if one is available, or otherwise deactivates the app (unregistering its
+grant, marking its receipt `inactive`, holding the revoked SHA in
+`rejected-source`, and refusing launches until a clean release is installed).
 
 `lastdb app rotate-key <app> --new-key <pubkey>` submits a continuity handoff
 signed by the current root publisher key to `POST /v1/apps/<app>/rotate-key`.
@@ -569,7 +602,7 @@ capability sockets outside the home (`POST /api/apps/bind`).
 |---|---|---|
 | Owner socket | `folddb.sock` | The app API, plus databases, sharing, status, request counts, the schema catalog, backup, and admin |
 | Per-app capability socket | `/tmp/lastdb-app-<uuid>/<N>` | `/v1/read`, `/v1/write`, `/v1/x/<name>`, and `GET /api/version`, pre-bound to one registered app grant (and optional `--db` database) |
-| Shared app socket (fallback) | `apps.sock` | Only `/v1/read`, `/v1/write` and `/v1/x/<name>`, to a registered app identified by `X-LastDB-App` |
+| Shared app socket | `apps.sock` | Only `/v1/read`, `/v1/write` and `/v1/x/<name>`, to a registered app identified by `X-LastDB-App` (`lastdb dev exec --as-app` and direct app-socket clients) |
 
 - The owner registers one app: `POST /api/apps/register` on the owner socket
   with `{ "app": "notes", "access": { "read": [...], "write": [...], "extensions": [...] }, "data": "<apps root>/notes/data" }`.
@@ -1021,11 +1054,11 @@ directly.
   restricted dependency sockets in `LASTDB_BOUND_APP_SOCKETS`) and starts the
   app's program with `LASTDB_SOCKET_PATH` set to that socket and `LASTDB_APP`
   set to the app id in the installed receipt. When `--db` is not passed and the
-  node is down or does not serve `POST /api/apps/bind`, a macOS `sandbox-exec`
-  launch sets `LASTDB_SOCKET_PATH` to
-  `<LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock` (falling back to
-  `<home>/apps.sock` only when unsandboxed) so the program still starts inside
-  the sandbox without granting access to `<home>`. `POST /api/apps/register`
+  node is down, does not serve `POST /api/apps/bind`, or has not registered the
+  app, the launcher sets `LASTDB_SOCKET_PATH` to
+  `<LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock` (never falling back to
+  `<home>/apps.sock`) so the program still starts without granting access to
+  `<home>`. `POST /api/apps/register`
   answers with that same id: the node returns the `app` it was sent, and install
   sends the receipt's app id. All lifecycle steps receive `LASTDB_APP_ID`,
   `LASTDB_APP_SOURCE_DIR`, `LASTDB_APP_SHA` (the listed commit), and

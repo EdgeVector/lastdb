@@ -5,13 +5,13 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use app_identity_crypto::{DependencyDeclaration, DependencyRequirements};
 use disk_format::dto_home::DependencyTransactionEntryFile as Original;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use super::managed::{self, ManagedReceipt};
 use super::managed_manifest::{self, InstallPlan};
+pub(crate) use super::managed_manifest_access::check_manifest;
 use super::{str_err, Resolution};
 
 pub(crate) struct Prepared {
@@ -97,38 +97,6 @@ pub(crate) fn prepare(
     prepared.consent_hash = hash;
     prepared.instructions = serde_json::to_value(plan).map_err(str_err)?;
     Ok(prepared)
-}
-
-pub(crate) fn check_manifest(source: &Path, entry: &super::ListEntry) -> Result<(), String> {
-    let manifest: Value =
-        serde_json::from_slice(&managed_manifest::read_manifest(source)?).map_err(str_err)?;
-    if manifest["version"].as_str() != Some(entry.app_version.as_str()) {
-        return Err("source manifest version differs from the signed listing".into());
-    }
-    let manifest_has_access = manifest.get("access").is_some_and(|v| !v.is_null());
-    if entry.access.is_some() != manifest_has_access {
-        let msg = if entry.access.is_some() {
-            "source manifest requires access"
-        } else {
-            "source manifest declares access absent from the signed listing"
-        };
-        return Err(msg.into());
-    }
-    let declared = manifest
-        .get("dependencies")
-        .filter(|v| !v.is_null())
-        .map(|value| {
-            serde_json::from_value::<app_identity_crypto::Dependencies>(value.clone())
-                .map_err(str_err)
-        })
-        .transpose()?
-        .map(|dependencies| dependencies.requirements(&entry.app_id))
-        .transpose()?
-        .unwrap_or_default();
-    if declared != entry.dependency_requirements()? {
-        return Err("source manifest dependency ranges differ from the signed listing".into());
-    }
-    Ok(())
 }
 
 pub(crate) fn plan_document(

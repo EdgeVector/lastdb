@@ -116,31 +116,39 @@ def app_proof(dev, cli, status, parent):
 
 
 def dev_check_proof(cli, parent):
-    """The single command prepares a checkout, probes its grants and tears down."""
+    """The single command prepares a checkout, runs post_install, probes its grants and tears down."""
     directory = checkout(parent, "checkproof", "Note")
     manifest = directory / "lastdb-app.json"
     declaration = json.loads(manifest.read_text())
     launcher = directory / "launcher"
     launcher.write_text("#!/bin/sh\nexit 0\n")
     launcher.chmod(0o755)
+    caller_home = parent / "caller-home"
+    for rel in (".ssh", ".local/share/lastdb-apps", ".local/bin"):
+        (caller_home / rel).mkdir(parents=True, exist_ok=True)
+    (caller_home / ".ssh/id_ed25519").write_text("synthetic-secret\n")
+    (caller_home / ".local/share/lastdb-apps/private-lists.json").write_text("{}\n")
     marker = parent / "checked-paths.json"
     prepare = {"argv": [sys.executable, "-c",
                         "from pathlib import Path; Path('prepared').touch(); raise SystemExit(3)"],
                "accept_exit": [3]}
-    probe = {"argv": [sys.executable, str(Path(__file__).resolve()), "check-app", str(marker)]}
-    declaration["install"] = {"prepare": [prepare], "probe": [probe],
+    post_argv = [sys.executable, str(Path(__file__).resolve()), "check-post-install"]
+    post_install = {"argv": list(post_argv)}
+    probe = {"argv": [sys.executable, str(Path(__file__).resolve()), "check-app", str(marker), str(caller_home)]}
+    declaration["install"] = {"prepare": [prepare], "post_install": [post_install], "probe": [probe],
                               "links": [{"source": "launcher", "command": "checkproof"}]}
+    check_env = {**os.environ, "HOME": str(caller_home)}
 
     def run():
         manifest.write_text(json.dumps(declaration))
-        command = subprocess.run([cli, "dev", "check", "--json"], cwd=directory,
+        command = subprocess.run([cli, "dev", "check", "--json"], cwd=directory, env=check_env,
                                  stdout=subprocess.PIPE, text=True, timeout=180)
         return command.returncode, json.loads(command.stdout)
 
     status, report = run()
     check(status == 0 and report["ok"] and report["app"] == "checkproof", f"check failed: {report}")
-    check([row["stage"] for row in report["checks"]] == ["checkout", "node", "prepare", "install", "probe", "cleanup"],
-          f"check skipped a stage: {report}")
+    expected_stages = ["checkout", "node", "prepare", "install", "post_install", "probe", "cleanup"]
+    check([row["stage"] for row in report["checks"]] == expected_stages, f"check skipped a stage: {report}")
     recorded = json.loads(marker.read_text())
     check(not Path(recorded["data"]).exists(), "check left app data after success")
     check(not Path(recorded["probe_home"]).exists(), "check left /tmp/lastdb-probe-* after success")
@@ -152,15 +160,56 @@ def dev_check_proof(cli, parent):
           f"check did not identify the missing launcher: {report}")
     declaration["install"]["links"][0]["source"] = "launcher"
 
+    post_install["argv"] = [sys.executable, "-c", "raise SystemExit(7)"]
+    status, report = run()
+    check(status != 0 and not report["ok"] and report["checks"][-2]["stage"] == "post_install"
+          and report["checks"][-2]["status"] == "failed" and report["checks"][-1]["status"] == "passed",
+          f"check did not report post_install failure and cleanup: {report}")
+    post_install["argv"] = list(post_argv)
+
     probe["argv"] = [sys.executable, "-c", "print('probe stdout'); raise SystemExit(9)"]
     status, report = run()
     check(status != 0 and not report["ok"] and report["checks"][-2]["stage"] == "probe"
           and report["checks"][-2]["status"] == "failed" and report["checks"][-1]["status"] == "passed",
           f"check did not report probe failure and cleanup: {report}")
-    print("dev check --json prepares and probes as the app, names failures, and cleans up")
+    print("dev check --json prepares, runs post_install, probes as the app, names failures, and cleans up")
 
 
-def check_app_identity(marker_path):
+def assert_sandbox_denies(caller_home):
+    for target, write in (
+        (Path("probe-write-denied"), True),
+        (Path(os.environ["HOME"]) / ".zshrc", True),
+        (Path(os.environ["HOME"]) / ".local/bin/escape", True),
+        (caller_home / ".zshrc", True),
+        (caller_home / ".ssh/id_ed25519", False),
+        (caller_home / ".local/share/lastdb-apps/private-lists.json", False),
+    ):
+        denied = False
+        try:
+            target.write_text("x") if write else target.read_text()
+        except PermissionError:
+            denied = True
+        check(denied, f"Seatbelt allowed {'write' if write else 'read'} on {target}")
+
+
+def check_post_install():
+    app, path = os.environ["LASTDB_APP"], os.environ["LASTDB_SOCKET_PATH"]
+    data = Path(os.environ["LASTDB_APP_DATA"])
+    check(app == "checkproof" and Path("prepared").is_file() and data.is_dir(), "post_install env/order wrong")
+    if os.environ.get("LASTDB_IN_APP_SANDBOX") == "1":
+        denied = False
+        try:
+            Path("post-install-write-denied").write_text("x")
+        except PermissionError:
+            denied = True
+        check(denied, "Seatbelt allowed post_install to write to checkout source directory")
+    (data / "post-installed").write_text("done")
+    item = {"schema": "checkproof/Note", "key": {"hash": "post-proof"}}
+    status, body = post(path, "/v1/write", {"mutations": [{**item, "op": "create", "record": {"text": "post"}}]}, app)
+    check(not refused(status, body), f"post_install could not use its installed grant: {status} {body}")
+
+
+def check_app_identity(marker_path, caller_home_str):
     app, path = os.environ["LASTDB_APP"], os.environ["LASTDB_SOCKET_PATH"]
     resolved_sock = Path(path).resolve()
     check(
@@ -179,17 +228,14 @@ def check_app_identity(marker_path):
         and (probe_home / "folddb.sock").resolve() == resolved_sock,
         f"probe home paths are incorrect: {probe_home}",
     )
-    check(Path("prepared").is_file(), "probe ran before prepare")
     data = Path(os.environ["LASTDB_APP_DATA"])
+    check(Path("prepared").is_file() and (data / "post-installed").is_file(), "probe ran before prepare or post_install")
     check(data.is_dir() and Path(os.environ["TMPDIR"]) == data / "tmp", "probe data paths are incorrect")
     (data / "checked-data").write_text(str(data))
     if os.environ.get("LASTDB_IN_APP_SANDBOX") == "1":
-        denied = False
-        try:
-            Path("probe-write-denied").write_text("x")
-        except PermissionError:
-            denied = True
-        check(denied, "Seatbelt allowed probe to write to checkout source directory")
+        assert_sandbox_denies(Path(caller_home_str))
+    status, read_post = post(path, "/v1/read", {"reads": [{"schema": "checkproof/Note", "key": {"hash": "post-proof"}}]}, app)
+    check(not refused(status, read_post) and "post" in json.dumps(read_post), f"probe missed post_install record: {read_post}")
     item = {"schema": "checkproof/Note", "key": {"hash": "proof"}}
     status, body = post(path, "/v1/write", {"mutations": [{**item, "op": "create", "record": {"text": "hi"}}]}, app)
     check(not refused(status, body), f"probe could not use its installed grant: {status} {body}")
@@ -302,6 +348,8 @@ def status_proof(dev):
 
 def main(cli):
     root = tempfile.mkdtemp(prefix="dev-session-proof-")
+    xdg_state = tempfile.mkdtemp(prefix="lastdb-xdg-", dir="/tmp")
+    os.environ["XDG_STATE_HOME"] = xdg_state
     os.chdir(root)
 
     def dev(*args, **options):
@@ -309,6 +357,8 @@ def main(cli):
 
     try:
         status = status_proof(dev)
+        check(Path(status["directory"]).parent == Path(xdg_state).resolve() / "lastdb/sessions",
+              f"session ignored XDG_STATE_HOME: {status['directory']}")
         app_proof(dev, cli, status, Path(root))
         post_install_proof(dev, cli, status, Path(root))
         dev_check_proof(cli, Path(root))
@@ -325,13 +375,16 @@ def main(cli):
         print("status --json, resume, down and down --delete behave as documented; remove --post-install-stopped works")
     finally:
         subprocess.run([cli, "dev", "down", "--delete"], check=False)
+        shutil.rmtree(xdg_state, ignore_errors=True)
         shutil.rmtree(root, ignore_errors=True)
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "app":
         print(json.dumps(as_app(sys.argv[2], sys.argv[3])))
+    elif sys.argv[1] == "check-post-install":
+        check_post_install()
     elif sys.argv[1] == "check-app":
-        check_app_identity(sys.argv[2])
+        check_app_identity(sys.argv[2], sys.argv[3])
     else:
         main(sys.argv[1])

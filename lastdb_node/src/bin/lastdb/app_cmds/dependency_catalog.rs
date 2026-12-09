@@ -26,11 +26,11 @@ pub fn revalidate(
         if is_unchanged_local_checkout(row, &installed) {
             continue;
         }
-        let suffix = format!("/{}/api/{}.json", row.entry.channel, row.entry.api_version);
-        let index = row
-            .raw_base
-            .clone()
-            .unwrap_or_else(|| row.index.trim_end_matches(&suffix).to_owned());
+        let index = row.raw_base.clone().unwrap_or_else(|| {
+            registry::strip_interface_suffix(&row.index, &row.entry.channel, row.entry.api_version)
+                .unwrap_or(&row.index)
+                .to_owned()
+        });
         if scope
             .include(Some(&index), &row.entry.channel, false)?
             .is_some()
@@ -95,9 +95,12 @@ pub(super) fn ingest_catalog(scope: &mut Scope<'_>, catalog: Catalog) -> Result<
         (&scope.revocations, &scope.key_rotations),
     )?;
     let (revs, rots) = (&scope.revocations, &scope.key_rotations);
-    scope
-        .rows
-        .retain(|row| !registry::is_entry_revoked_with_rotations(&row.entry, revs, rots));
+    scope.rows.retain(|row| {
+        !registry::is_entry_revoked_with_rotations(&row.entry, revs, rots)
+            && row.tarball.as_ref().is_none_or(|meta| {
+                !registry::is_tarball_revoked_with_rotations(&row.entry.app_id, meta, revs, rots)
+            })
+    });
     for row in &mut scope.rows {
         for rev in &scope.revocations {
             if rev.statement.app_id == row.entry.app_id && !row.revocations.contains(rev) {
@@ -157,6 +160,19 @@ pub(super) fn append_candidates(
                     "tarball publisher key does not match release entry for {}",
                     entry.app_id
                 ));
+            }
+            if registry::is_tarball_revoked_with_rotations(
+                &entry.app_id,
+                meta,
+                &list_revocations,
+                &list_rotations,
+            ) || registry::is_tarball_revoked_with_rotations(
+                &entry.app_id,
+                meta,
+                scope_revocations,
+                scope_rotations,
+            ) {
+                continue;
             }
         }
         if rows.iter().any(|row| {

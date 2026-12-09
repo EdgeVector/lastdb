@@ -20,18 +20,19 @@ require_python_311(__file__)
 import tomllib  # noqa: E402
 from pathlib import Path
 
-EGRESS_RE = re.compile(r"reqwest::(?:Client|ClientBuilder)::(?:new|default|builder)\(\)")
+EGRESS_RE = re.compile(r"reqwest::(?:(?:blocking::)?(?:Client|ClientBuilder)::(?:new|default|builder)\(\)|(?:blocking::)?get\s*\()")
 SENSITIVE = "password|token|api_key|secret|auth_token|email|phone|ssn|user_hash|user_id"
-REDACT_FIELD_RE = re.compile(rf"tracing::(?:info|warn|debug|error|trace)!.*?(?:{SENSITIVE})\s*=\s*[^,]")
-REDACT_RHS_RE = re.compile(rf"(?:{SENSITIVE})\s*=[^,]*")
+TRACING_CALL_RE = re.compile(r"\btracing::(?:info|warn|debug|error|trace)!\s*\(")
+REDACT_RHS_RE = re.compile(rf"\b(?:{SENSITIVE})\s*=(?!=)[^,)]*")
 REDACT_CALL_RE = re.compile(r"redact(?:_id)?!\(")
 ISOLATED_RE = re.compile(
     r"\b(?:filter|range_filter|hash_range_filter|record_key|key_value|payload)\b\s*=\s*(?:\{:\?\}|\?[A-Za-z_&])"
 )
 BYTE_SLICE_RE = re.compile(r"\[\.\.[^\]]*\.len\(\)\.min\([0-9]+\)\]")
-SPAWN_ASYNC_RE = re.compile(r"tokio::spawn\(\s*async|^\s*async\s+(?:move\s+)?\{|^\s*async\s*\{", re.M)
+SPAWN_CALL_RE = re.compile(r"\btokio::(?:task::)?spawn\s*\(")
 SPAWN_OK_RE = re.compile(r"\.instrument\(|\.in_current_span\(\)|// lint:spawn-bare-ok")
 CHAR_LIT_RE = re.compile(r"^'(?:\\.|[^'\\])'")
+STR_LIT_RE = re.compile(r'"(?:\\.|[^"\\])*"')
 STATICS_RAW_RE = re.compile(r"static\s+mut|lazy_static")
 STATICS_CODE_RE = re.compile(r"\b(?:OnceLock|LazyLock)\b")
 MODEL_ALLOWED_DEPS = ("base64", "disk_format", "hmac", "schema_types", "serde", "serde_json", "sha2", "zeroize")
@@ -162,37 +163,30 @@ def _has_override(lines: list[str], idx: int, marker: str) -> bool:
     return marker in lines[idx] or (idx > 0 and marker in lines[idx - 1])
 
 
-def _scan_line(
-    rel: str, lines: list[str], i: int, counts: list[int], errs: dict[str, list[str]]
-) -> None:
+def _scan_line(rel: str, lines: list[str], i: int, counts: list[int], errs: dict[str, list[str]]) -> None:
     line, lineno = lines[i], i + 1
-    if EGRESS_RE.search(line):
+    is_comment = line.lstrip().startswith(("//", "*", "/*"))
+    if not is_comment and EGRESS_RE.search(line):
         counts[0] += 1
         if not any("// trace-egress:" in p for p in lines[max(0, i - 3) : i]):
-            errs["egress"].append(
-                f"ERROR: {rel}:{lineno} — reqwest::Client construction without // trace-egress: classifier in preceding 3 lines"
-            )
-    if REDACT_FIELD_RE.search(line) and not _has_override(lines, i, "lint:redaction-ok"):
-        rhs = REDACT_RHS_RE.search(line)
-        if not (rhs and REDACT_CALL_RE.search(rhs.group(0))):
-            errs["redact"].append(
-                f"ERROR: {rel}:{lineno} — sensitive field emitted without redact!() / redact_id!()\n    {line}"
-            )
+            errs["egress"].append(f"ERROR: {rel}:{lineno} — reqwest egress call without // trace-egress: classifier in preceding 3 lines")
+    if not is_comment and TRACING_CALL_RE.search(line) and not _has_override(lines, i, "lint:redaction-ok"):
+        call_text = _spawn_call_text(lines, i)
+        if "lint:redaction-ok" not in call_text:
+            code_only = STR_LIT_RE.sub('""', "\n".join(l.split("//", 1)[0] for l in call_text.splitlines()))
+            for match in REDACT_RHS_RE.finditer(code_only):
+                if not REDACT_CALL_RE.search(match.group(0)):
+                    errs["redact"].append(f"ERROR: {rel}:{lineno} — sensitive field emitted without redact!() / redact_id!()\n    {match.group(0).strip()}")
+                    break
     if ISOLATED_RE.search(line) and not _has_override(lines, i, "lint:redaction-ok"):
-        errs["redact"].append(
-            f"ERROR: {rel}:{lineno} — query-filter, key, or payload value Debug-emitted without redaction\n    {line}\n"
-            "    Omit raw filter/key/payload Debug values from tracing, or wrap sensitive identifiers in redact!() / redact_id!()"
-        )
+        errs["redact"].append(f"ERROR: {rel}:{lineno} — query-filter, key, or payload value Debug-emitted without redaction\n    {line}\n    Omit raw filter/key/payload Debug values from tracing, or wrap sensitive identifiers in redact!() / redact_id!()")
     if BYTE_SLICE_RE.search(line) and not _has_override(lines, i, "lint:byte-slice-ok"):
         errs["slice"].append(f"ERROR: {rel}:{lineno} — UTF-8-unsafe byte-index slice on a string\n    {line}")
-    if "tokio::spawn(" in line and not line.lstrip().startswith(("//", "*", "/*")):
-        if SPAWN_ASYNC_RE.search("\n".join(lines[i : i + 3])):
-            counts[1] += 1
-            prev_ok = i > 0 and "// lint:spawn-bare-ok" in lines[i - 1]
-            if not (prev_ok or SPAWN_OK_RE.search(_spawn_call_text(lines, i))):
-                errs["spawn"].append(
-                    f"ERROR: {rel}:{lineno} — tokio::spawn(async ...) without .instrument() / .in_current_span() / override inside the spawn call"
-                )
+    if not is_comment and SPAWN_CALL_RE.search(line):
+        counts[1] += 1
+        prev_ok = i > 0 and "// lint:spawn-bare-ok" in lines[i - 1]
+        if not (prev_ok or SPAWN_OK_RE.search(_spawn_call_text(lines, i))):
+            errs["spawn"].append(f"ERROR: {rel}:{lineno} — tokio::spawn without .instrument() / .in_current_span() / override inside the spawn call")
 
 
 def _check_src_trees(files: list[tuple[str, list[str]]], num_trees: int) -> bool:
@@ -202,10 +196,10 @@ def _check_src_trees(files: list[tuple[str, list[str]]], num_trees: int) -> bool
         for i in range(len(lines)):
             _scan_line(rel, lines, i, counts, errs)
     summaries = (
-        ("egress", f"lint-tracing-egress: ok — all {counts[0]} reqwest construction sites in {num_trees} src tree(s) are classified."),
+        ("egress", f"lint-tracing-egress: ok — all {counts[0]} reqwest egress sites in {num_trees} src tree(s) are classified."),
         ("redact", f"lint-redaction: ok — no unredacted sensitive-field or query-filter tracing call sites in {num_trees} src tree(s)."),
         ("slice", f"lint-byte-slice: ok — no UTF-8-unsafe byte-index slice sites in {num_trees} src tree(s)."),
-        ("spawn", f"lint-spawn-instrument: ok — all {counts[1]} tokio::spawn(async) sites in {num_trees} src tree(s) are instrumented or explicitly marked."),
+        ("spawn", f"lint-spawn-instrument: ok — all {counts[1]} tokio::spawn sites in {num_trees} src tree(s) are instrumented or explicitly marked."),
     )
     ok = True
     for key, summary in summaries:

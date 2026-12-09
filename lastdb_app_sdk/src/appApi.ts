@@ -14,13 +14,7 @@ import type { JsonValue } from './types.js';
 import type { MailboxReply, MailboxRequest } from './mailbox.js';
 
 export {
-  AppApiError,
-  BUSY_CODES,
-  isBusy,
-  isKeyFilling,
-  isSchemaAbsent,
-  KEY_FILLING_CODE,
-  SCHEMA_ABSENT_CODE,
+  AppApiError, BUSY_CODES, isBusy, isKeyFilling, isSchemaAbsent, KEY_FILLING_CODE, SCHEMA_ABSENT_CODE,
 } from './appApiError.js';
 
 /** Reply from `POST /api/apps/register`. `app` is the app id. There is no expiry. */
@@ -65,17 +59,14 @@ function resolveAppHeader(ctx: ClientContext): string {
   return envApp || (ctx.isAppSocket ? trimmed : '');
 }
 
-function appHeaders(
-  ctx: ClientContext,
-  extra?: Record<string, string>,
-): Record<string, string> | undefined {
+function appHeaders(ctx: ClientContext, extra?: Record<string, string>): Record<string, string> | undefined {
   const app = resolveAppHeader(ctx);
   if (!app && !extra) return undefined;
   return app ? { ...(extra ?? {}), 'X-LastDB-App': app } : extra;
 }
 
-async function postAppApi(ctx: ClientContext, path: string, body: unknown): Promise<unknown> {
-  const headers = appHeaders(ctx);
+async function postAppApi(ctx: ClientContext, path: string, body: unknown, extra?: Record<string, string>): Promise<unknown> {
+  const headers = appHeaders(ctx, extra);
   const opts = headers ? { body, headers } : { body };
   const res = await ctx.transport.send('POST', path, opts);
   if (res.status !== 200) throw appApiFailure(res.status, res.body, res.retryAfter);
@@ -363,7 +354,8 @@ export async function executeAppBind(
   const payload: Record<string, unknown> = { app: request.app };
   if (request.database !== undefined) payload.database = request.database;
   if (request.launcher_dir !== undefined) payload.launcher_dir = request.launcher_dir;
-  const body = await postAppApi(ctx, APP_BIND_PATH, payload);
+  const extra = { 'X-LastDB-Consumer-Pid': String(process.pid) };
+  const body = await postAppApi(ctx, APP_BIND_PATH, payload, extra);
   if (!isObject(body) || typeof body['socket'] !== 'string' || typeof body['data_dir'] !== 'string') {
     throw invalid('app API app_bind returned an invalid reply', body);
   }

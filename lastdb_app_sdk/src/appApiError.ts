@@ -44,7 +44,9 @@ export function appApiFailure(status: number, body: unknown, retryAfter?: number
     typeof rawIndex === 'number' && Number.isInteger(rawIndex) && rawIndex >= 0
       ? rawIndex
       : undefined;
-  const message = text('message') ?? `app API request returned status ${status}`;
+  const plain = typeof body === 'string' ? body.trim().slice(0, 300) : '';
+  const message =
+    text('message') ?? (plain.length > 0 ? plain : `app API request returned status ${status}`);
   const rawReason = text('reason');
   const reason = rawReason && rawReason.length > 0 ? rawReason : undefined;
   const rawCode = text('code');

@@ -38,13 +38,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install pinned Rust toolchain
+        if: matrix.language == 'rust'
+        uses: ./.github/actions/setup-rust
+
       - name: Locate the Rust dependency target
         if: matrix.language == 'rust'
         id: rust-target
         run: |
-          # rustup show auto-installs today and warns that this will stop.
-          rustup toolchain install
-          rustup show active-toolchain
           target="$RUNNER_TEMP/codeql-rust-target"
           echo "CARGO_TARGET_DIR=$target" >> "$GITHUB_ENV"
           echo "CODEQL_EXTRACTOR_RUST_OPTION_CARGO_TARGET_DIR=$target" >> "$GITHUB_ENV"

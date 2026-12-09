@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::app_bind::{AppBind, AppBindReply};
 use crate::changes::{Changes, ChangesReply};
 use crate::contract::APP_API_READS_PER_REQUEST;
-use crate::discover::{self, is_app_socket_path};
+use crate::discover::{self, is_shared_app_socket_path};
 use crate::error::{ApiError, Error, Result};
 use crate::http::{self, Request, Response};
 use crate::schemas::LoadedSchema;
@@ -20,6 +20,12 @@ use crate::wire::{read_body, write_body, Answer, Read, Write, Written};
 pub const READS_PER_REQUEST: usize = APP_API_READS_PER_REQUEST;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Clone)]
+enum AppHeader {
+    Inherited(Option<String>),
+    Explicit(Option<String>),
+}
 
 /// The node's answer to `GET /api/version`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,15 +48,13 @@ pub struct Version {
 pub struct Client {
     socket: PathBuf,
     client_name: String,
-    app: Option<String>,
+    app: AppHeader,
     timeout: Duration,
 }
 
 impl Client {
-    /// Find the socket by [`discover::socket_path`] and name this client. `client_name` goes in
-    /// `X-LastDB-Client`, the name `lastdb ops` groups load by. When the launcher set `LASTDB_APP`
-    /// (or an install step set `LASTDB_APP_ID`), each request also names that app in
-    /// `X-LastDB-App`.
+    /// Find the socket by [`discover::socket_path`] and name this client (`X-LastDB-Client`).
+    /// When `LASTDB_APP` (or `LASTDB_APP_ID`) is set, each request also sends `X-LastDB-App`.
     ///
     /// # Errors
     /// [`Error::NoSocket`] when the path is unknown or no socket is there.
@@ -71,22 +75,22 @@ impl Client {
         Self {
             socket: socket.to_path_buf(),
             client_name: client_name.to_owned(),
-            app: env_app_id(),
+            app: AppHeader::Inherited(env_app_id()),
             timeout: DEFAULT_TIMEOUT,
         }
     }
 
-    /// Set the app identifier sent in `X-LastDB-App`, overriding `LASTDB_APP` and `LASTDB_APP_ID`.
+    /// Set `X-LastDB-App` (or omit it on every socket when `app_id` is empty), overriding
+    /// `LASTDB_APP`, `LASTDB_APP_ID`, and the `apps.sock` `client_name` fallback.
     #[must_use]
     pub fn with_app_id(mut self, app_id: &str) -> Self {
-        self.app = (!app_id.is_empty()).then(|| app_id.to_owned());
+        let trimmed = app_id.trim();
+        self.app = AppHeader::Explicit((!trimmed.is_empty()).then(|| trimmed.to_owned()));
         self
     }
 
-    /// The longest one socket read or write of a call waits for the node. The default is 30
-    /// seconds; a zero duration is rejected with [`Error::Request`] on send. A call that times out
-    /// leaves the outcome of a write unknown: read the records before a write is sent again (the
-    /// retry helpers never resend after a timeout).
+    /// Max socket read/write wait per call (default 30s; zero fails with [`Error::Request`]).
+    /// On write timeout the outcome is unknown: read before resending (retry helpers never resend).
     #[must_use]
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
@@ -217,11 +221,16 @@ impl Client {
 
     /// `POST /v1/x/app_bind`: bind a capability socket for a registered app.
     ///
+    /// Sends `X-LastDB-Consumer-Pid` so `lastdbd` retains the bound socket while this process
+    /// remains alive. When connecting to the returned child socket from a process with
+    /// `LASTDB_APP` set, call [`Client::with_app_id`] with the child app id or `""`.
+    ///
     /// # Errors
     /// A transport failure or the node's refusal.
     pub fn app_bind(&self, request: &AppBind) -> Result<AppBindReply> {
         let body = serde_json::to_value(request).map_err(|e| Error::Request(e.to_string()))?;
-        let reply = self.app_call("/v1/x/app_bind", &body, &[])?;
+        let headers = [("X-LastDB-Consumer-Pid", std::process::id().to_string())];
+        let reply = self.app_call("/v1/x/app_bind", &body, &headers)?;
         serde_json::from_value(json(&reply)?).map_err(|e| Error::Unexpected(e.to_string()))
     }
 
@@ -309,10 +318,13 @@ impl Client {
             return Err(Error::Request("timeout must be greater than zero".into()));
         }
         let mut headers: Vec<(&str, String)> = vec![("X-LastDB-Client", self.client_name.clone())];
-        let app_header = self.app.as_deref().or_else(|| {
-            (is_app_socket_path(&self.socket) && !self.client_name.is_empty())
-                .then_some(self.client_name.as_str())
-        });
+        let app_header = match &self.app {
+            AppHeader::Explicit(app) => app.as_deref(),
+            AppHeader::Inherited(Some(app)) => Some(app.as_str()),
+            AppHeader::Inherited(None) => (is_shared_app_socket_path(&self.socket)
+                && !self.client_name.is_empty())
+            .then_some(self.client_name.as_str()),
+        };
         if let Some(app) = app_header {
             headers.push(("X-LastDB-App", app.to_owned()));
         }
@@ -341,23 +353,17 @@ fn env_app_id() -> Option<String> {
 }
 
 pub(crate) fn json(reply: &Response) -> Result<Value> {
-    serde_json::from_slice(&reply.body).map_err(|error| {
-        Error::Unexpected(format!(
-            "the reply (HTTP {}) is not JSON: {error}",
-            reply.status
-        ))
-    })
+    let st = reply.status;
+    serde_json::from_slice(&reply.body)
+        .map_err(|err| Error::Unexpected(format!("the reply (HTTP {st}) is not JSON: {err}")))
 }
 
 /// The refusal in a non-200 reply: `{ "error": { "code", "message", "index", "reason" } }`. A
 /// reply that is not that shape (plain text) keeps its first 300 characters as the message.
 fn refusal(reply: &Response) -> Error {
     let parsed = serde_json::from_slice::<Value>(&reply.body).unwrap_or(Value::Null);
-    let mut api = api_error(
-        reply.status,
-        parsed.get("error").unwrap_or(&Value::Null),
-        reply.retry_after,
-    );
+    let err_obj = parsed.get("error").unwrap_or(&Value::Null);
+    let mut api = api_error(reply.status, err_obj, reply.retry_after);
     let text = String::from_utf8_lossy(&reply.body);
     if parsed.get("error").is_none() && !text.trim().is_empty() {
         api.message = text.chars().take(300).collect();
@@ -368,16 +374,10 @@ fn refusal(reply: &Response) -> Error {
 /// An `Error` object of `contracts/snapshots/lastdb-app-api.openapi.json`. A 503 with no code is `busy`.
 pub(crate) fn api_error(status: u16, error: &Value, retry_after: Option<u64>) -> ApiError {
     let text = |name: &str| error.get(name).and_then(Value::as_str).map(str::to_owned);
-    let code = text("code").unwrap_or_else(|| {
-        if status == 503 {
-            "busy".into()
-        } else {
-            String::new()
-        }
-    });
+    let default_code = || if status == 503 { "busy" } else { "" }.to_owned();
     ApiError {
         status,
-        code,
+        code: text("code").unwrap_or_else(default_code),
         message: text("message")
             .unwrap_or_else(|| format!("app API request returned status {status}")),
         index: error

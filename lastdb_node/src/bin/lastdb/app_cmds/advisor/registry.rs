@@ -72,7 +72,7 @@ impl RegistryClient {
             if !needed.contains(entry.app_id.as_str()) {
                 continue;
             }
-            let fetched = match self.fetch_entry_manifest(entry, &list.tarballs) {
+            let fetched = match self.fetch_entry_manifest(entry, &list) {
                 Ok(Some(manifest)) => extract_verified_app_schemas(entry, &manifest, &rank),
                 Ok(None) => {
                     skipped_apps.insert(entry.app_id.as_str());
@@ -187,11 +187,32 @@ impl RegistryClient {
         }
         let revocations = list.revocations.clone();
         let rotations = list.key_rotations.clone();
+        let revoked_tarballs: BTreeSet<String> = list
+            .tarballs
+            .iter()
+            .filter(|(key, meta)| {
+                key.split_once('@').is_some_and(|(app_id, _)| {
+                    registry::is_tarball_revoked_with_rotations(
+                        app_id,
+                        meta,
+                        &revocations,
+                        &rotations,
+                    )
+                })
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        list.tarballs
+            .retain(|key, _| !revoked_tarballs.contains(key));
         list.apps.retain(|entry| {
             !registry::is_entry_revoked_with_rotations(entry, &revocations, &rotations)
+                && !revoked_tarballs
+                    .contains(&app_identity_crypto::tarball_key(&entry.app_id, &entry.sha))
         });
         list.releases.retain(|entry| {
             !registry::is_entry_revoked_with_rotations(entry, &revocations, &rotations)
+                && !revoked_tarballs
+                    .contains(&app_identity_crypto::tarball_key(&entry.app_id, &entry.sha))
         });
         Ok((list, super::search::extract_descriptions(&raw_bytes)))
     }
@@ -207,10 +228,18 @@ impl RegistryClient {
     fn fetch_entry_manifest(
         &self,
         entry: &app_identity_crypto::ListEntry,
-        tarballs: &BTreeMap<String, app_identity_crypto::RegistryTarballMeta>,
+        list: &InterfaceList,
     ) -> Result<Option<Value>, String> {
         let key = app_identity_crypto::tarball_key(&entry.app_id, &entry.sha);
-        if let Some(meta) = tarballs.get(&key) {
+        if let Some(meta) = list.tarballs.get(&key) {
+            if registry::is_tarball_revoked_with_rotations(
+                &entry.app_id,
+                meta,
+                &list.revocations,
+                &list.key_rotations,
+            ) {
+                return Ok(None);
+            }
             if let Some(manifest) = self.fetch_manifest_from_tarball(entry, meta)? {
                 return Ok(Some(manifest));
             }

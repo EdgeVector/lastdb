@@ -119,6 +119,31 @@ pub const APP_BEHAVIORS: &[AppBehavior] = &[
         promise: "Read and write schema grants are enforced independently, and an app with read grants can call `databases` `schemas` without the `databases` extension, seeing only its granted read schemas.",
     },
     AppBehavior {
+        id: "sorted-field-range",
+        since: 1,
+        promise: "A field marked `sorted` lists non-null records in its declared typed ascending or `largest_first` order across bounds, `keys_only`, and paged cursors without a hash.",
+    },
+    AppBehavior {
+        id: "wildcard-schema-access",
+        since: 1,
+        promise: "A `*` read or write grant authorizes all schemas independently for `/v1/read`, `/v1/write`, restricted `databases` `schemas`, and `changes`.",
+    },
+    AppBehavior {
+        id: "record-author-attribution",
+        since: 1,
+        promise: "A record reports the node's 64-hex public key as `created_by` and `updated_by` on point, range, and alternate-key reads, preserving `created_by` across replaces.",
+    },
+    AppBehavior {
+        id: "dynamic-field-key-evolution",
+        since: 1,
+        promise: "Re-declaring a schema adds, changes, or removes `alternate_key` and `sorted` marks and backfills existing records, while cross-namespace declarations may only add sparse marks and cannot modify or clear existing ones.",
+    },
+    AppBehavior {
+        id: "managed-app-launcher",
+        since: 1,
+        promise: "A managed app launched through `lastdb app run` or its installed command link receives `LASTDB_APP`, `LASTDB_APP_DATA`, and a bound external `LASTDB_SOCKET_PATH` that enforces its schema grant.",
+    },
+    AppBehavior {
         id: "restart",
         since: 1,
         promise: "All of the above hold after a clean stop and start and after a crash.",

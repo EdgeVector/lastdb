@@ -3,13 +3,12 @@ name: SDK release
 # Releases @lastdb/app-sdk to npm and lastdb_app_client to crates.io.
 # Runbook: docs/runbooks/app-sdk-release.md.
 #
-# - pull_request (SDK or this file changed): check and package both SDKs.
-# - push of a tag `sdk-v<version>`: the same checks, then the publish. The tag must name the
-#   version in lastdb_app_sdk/package.json and the commit must be on main.
-# - workflow_dispatch: independently select npm or crates.io publishing from main.
+# - pull_request (SDK or this file changed): check, pack one exact .tgz artifact, and prove both SDKs.
+# - push of a tag `sdk-v<version>`: the same checks, then publish that exact .tgz to npm and the crate
+#   to crates.io after verifying the commit is on main with a passed `ci-required` check, then attach
+#   the same .tgz and SHA256SUMS to the GitHub release.
+# - workflow_dispatch: independently select npm or crates.io publishing from main (gated on `ci-required`).
 # A version that npm already holds is never published again.
-# A tag push also attaches the tarball and its sha256 to a GitHub release of the same name, so an
-# app can depend on the tarball URL until (or without) the npm package.
 #
 # Credentials (owner-created, see the runbook): either npm "trusted publishing" for this
 # repository and workflow (no secret), or the repository secret NPM_TOKEN. The workflow uses
@@ -24,6 +23,9 @@ on:
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
       - 'LICENSE'
+      - 'scripts/lints/app_api_types.py'
+      - 'scripts/lints/app_client_types.py'
+      - 'scripts/lints/sdk_interface.py'
       - 'scripts/release/sdk_package_check.py'
       - 'scripts/release/sdk_floor.py'
       - 'scripts/release/nightly_package.py'
@@ -56,42 +58,12 @@ concurrency:
 
 jobs:
   check:
-    name: SDK build, checks, pack dry run
+    name: SDK build, checks, single tarball pack
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-      - name: Toolchain
-        run: |
-          node --version
-          npm --version
-      - name: npm ci
-        working-directory: lastdb_app_sdk
-        run: npm ci --no-audit --no-fund
-      - name: Typecheck, lint, build
-        working-directory: lastdb_app_sdk
-        run: |
-          npm run typecheck
-          npm run lint
-          npm run build
-      - name: Pack dry run
-        working-directory: lastdb_app_sdk
-        run: npm pack --dry-run --json --ignore-scripts > "$RUNNER_TEMP/pack.json"
-      - name: Check versions and tarball files
-        run: |
-          tag=""
-          if [ "$GITHUB_REF_TYPE" = "tag" ]; then tag="$GITHUB_REF_NAME"; fi
-          python3 scripts/release/sdk_package_check.py --pack "$RUNNER_TEMP/pack.json" --tag "$tag"
-
-  sdk-floor:
-    name: Packaged SDKs on the supported node floor
-    runs-on: macos-15
-    timeout-minutes: 15
+    outputs:
+      tarball_name: ${{ steps.pack.outputs.tarball_name }}
+      tarball_sha256: ${{ steps.pack.outputs.tarball_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -102,83 +74,54 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-      - name: Exercise both package formats over the app socket
-        run: python3 scripts/release/sdk_floor.py --output "$RUNNER_TEMP/sdk-floor"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: failure()
-        with:
-          name: sdk-floor-logs
-          path: ${{ runner.temp }}/sdk-floor/*/node.log
-          retention-days: 3
-
-  publish:
-    name: Publish to npm
-    needs: [check, check-rust, sdk-floor]
-    if: >-
-      github.repository == 'EdgeVector/lastdb' &&
-      (github.ref_type == 'tag' ||
-       (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'))
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      id-token: write # npm provenance and trusted publishing
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Require a commit on main
+      - name: Toolchain
         run: |
-          git fetch origin main
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::$GITHUB_SHA is not on main; the SDK is published from main only"
-            exit 1
-          fi
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24' # npm 11.5.1 or later is required for trusted publishing
-      - name: npm ci and build
+          node --version
+          npm --version
+      - name: Contract types and SDK interface checks
+        run: |
+          set -euo pipefail
+          python3 scripts/lints/app_api_types.py --check
+          python3 scripts/lints/app_client_types.py --check
+          python3 scripts/lints/sdk_interface.py
+      - name: npm ci
+        working-directory: lastdb_app_sdk
+        run: npm ci --no-audit --no-fund
+      - name: npm audit
+        working-directory: lastdb_app_sdk
+        run: npm audit --audit-level=moderate
+      - name: Typecheck, lint, build
         working-directory: lastdb_app_sdk
         run: |
-          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm run lint
           npm run build
-      - name: Refuse a version that already exists
-        working-directory: lastdb_app_sdk
+      - name: Pack tarball once and check manifest
+        id: pack
         run: |
-          name="$(node -p "require('./package.json').name")"
-          version="$(node -p "require('./package.json').version")"
-          out="$RUNNER_TEMP/npm-view.out"
-          err="$RUNNER_TEMP/npm-view.err"
-          if npm view "$name@$version" version > "$out" 2> "$err" && [ -s "$out" ]; then
-            echo "::error::$name@$version is already on npm; raise the version in lastdb_app_sdk/package.json"
-            exit 1
-          fi
-          if ! grep -q "E404" "$err"; then
-            echo "::error::npm view failed for a reason other than 'not found':"
-            cat "$err"
-            exit 1
-          fi
-          echo "$name@$version is not on npm yet"
-      - name: Publish
-        working-directory: lastdb_app_sdk
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [ -n "${NPM_TOKEN:-}" ]; then
-            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$RUNNER_TEMP/npmrc"
-            export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/npmrc"
-            echo "Publishing with the NPM_TOKEN secret"
-          else
-            echo "Publishing with trusted publishing (GitHub OIDC)"
-          fi
-          npm publish --provenance --access public
-      - name: Summary
-        working-directory: lastdb_app_sdk
-        run: |
-          name="$(node -p "require('./package.json').name")"
-          version="$(node -p "require('./package.json').version")"
-          echo "Published $name@$version: https://www.npmjs.com/package/$name/v/$version" >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          artifact_dir="$RUNNER_TEMP/sdk-artifact"
+          mkdir -p "$artifact_dir"
+          (cd lastdb_app_sdk && npm pack --json --ignore-scripts --pack-destination "$artifact_dir" > "$RUNNER_TEMP/pack.json")
+          tag=""
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then tag="$GITHUB_REF_NAME"; fi
+          python3 scripts/release/sdk_package_check.py --pack "$RUNNER_TEMP/pack.json" --tag "$tag"
+          version="$(node -p "require('./lastdb_app_sdk/package.json').version")"
+          tarball_name="lastdb-app-sdk-${version}.tgz"
+          test -f "$artifact_dir/$tarball_name"
+          (cd "$artifact_dir" && shasum -a 256 "$tarball_name" > SHA256SUMS)
+          tarball_sha256="$(awk '{print $1}' "$artifact_dir/SHA256SUMS")"
+          cat "$artifact_dir/SHA256SUMS"
+          echo "tarball_name=$tarball_name" >> "$GITHUB_OUTPUT"
+          echo "tarball_sha256=$tarball_sha256" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sdk-npm-tarball-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/sdk-artifact/*.tgz
+            ${{ runner.temp }}/sdk-artifact/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
 
   check-rust:
     name: Rust SDK package dry run
@@ -190,6 +133,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - uses: ./.github/actions/setup-rust
       - name: Check SDK versions
         id: package-version
         run: |
@@ -214,6 +158,194 @@ jobs:
       - name: Package and build the packaged crate
         run: cargo package --locked --registry crates-io -p lastdb_app_client
 
+  sdk-floor:
+    name: Packaged SDKs on the supported node floor
+    needs: [check, check-rust]
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - uses: ./.github/actions/setup-rust
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: sdk-npm-tarball-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sdk-artifact
+      - name: Exercise exact uploaded tarball and packaged crate over the app socket
+        env:
+          TARBALL_NAME: ${{ needs.check.outputs.tarball_name }}
+          TARBALL_SHA256: ${{ needs.check.outputs.tarball_sha256 }}
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/sdk-artifact" && shasum -a 256 --check SHA256SUMS)
+          python3 - <<'PY'
+          import os
+          import shutil
+          import sys
+          import tarfile
+          import tomllib
+          from pathlib import Path
+
+          sys.path.insert(0, "scripts/release")
+          import sdk_floor
+          from nightly_package import digest
+          from nightly_probe import SDK_REPO, run_sdk_command
+
+          tarball_src = Path(os.environ["RUNNER_TEMP"]) / "sdk-artifact" / os.environ["TARBALL_NAME"]
+          expected_sha = os.environ["TARBALL_SHA256"]
+          actual_sha = digest(tarball_src)
+          if actual_sha != expected_sha:
+              raise SystemExit(f"Uploaded tarball SHA-256 mismatch: {actual_sha} != {expected_sha}")
+
+          def use_uploaded_tarball(work: Path):
+              version = tomllib.loads((SDK_REPO / "lastdb_app_client/Cargo.toml").read_text())["package"]["version"]
+              tarball = work / tarball_src.name
+              shutil.copy2(tarball_src, tarball)
+              cargo_target = work / "cargo-package"
+              run_sdk_command(
+                  ["cargo", "package", "--locked", "--no-verify", "--registry", "crates-io", "-p", "lastdb_app_client"],
+                  SDK_REPO,
+                  os.environ | {"CARGO_TARGET_DIR": str(cargo_target)},
+              )
+              name = f"lastdb_app_client-{version}"
+              package = cargo_target / "package" / f"{name}.crate"
+              with tarfile.open(package) as archive:
+                  archive.extractall(work, filter="data")
+              return version, tarball, work / name, digest(package)
+
+          sdk_floor.package_sdks = use_uploaded_tarball
+          out = (Path(os.environ["RUNNER_TEMP"]) / "sdk-floor").resolve()
+          out.mkdir()
+          sdk_floor.prove(out)
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure()
+        with:
+          name: sdk-floor-logs
+          path: ${{ runner.temp }}/sdk-floor/*/node.log
+          retention-days: 3
+
+  publish:
+    name: Publish to npm
+    needs: [check, check-rust, sdk-floor]
+    if: >-
+      github.repository == 'EdgeVector/lastdb' &&
+      (github.ref_type == 'tag' ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      checks: read
+      id-token: write # npm provenance and trusted publishing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a commit on main with passed ci-required
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_SHA is not on main; the SDK is published from main only"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import time
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          sha = os.environ["GITHUB_SHA"]
+          deadline = time.monotonic() + 300
+          while True:
+              raw = subprocess.check_output(
+                  ["gh", "api", f"repos/{repo}/commits/{sha}/check-runs?check_name=ci-required&per_page=100"],
+                  text=True,
+              )
+              runs = [
+                  r for r in json.loads(raw).get("check_runs", [])
+                  if r.get("name") == "ci-required"
+              ]
+              if any(r.get("status") == "completed" and r.get("conclusion") == "success" for r in runs):
+                  print(f"Verified passed ci-required check on {sha}")
+                  break
+              pending = any(r.get("status") in ("queued", "in_progress") for r in runs)
+              if pending and time.monotonic() < deadline:
+                  print(f"Waiting for running ci-required check on {sha}...")
+                  time.sleep(15)
+                  continue
+              observed = [(r.get("status"), r.get("conclusion")) for r in runs]
+              raise SystemExit(
+                  f"::error::ci-required has not succeeded on {sha} (observed={observed!r}); refusing SDK publish"
+              )
+          PY
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24' # npm 11.5.1 or later is required for trusted publishing
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: sdk-npm-tarball-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sdk-artifact
+      - name: Verify uploaded tarball digest
+        env:
+          TARBALL_NAME: ${{ needs.check.outputs.tarball_name }}
+          TARBALL_SHA256: ${{ needs.check.outputs.tarball_sha256 }}
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/sdk-artifact" && shasum -a 256 --check SHA256SUMS)
+          actual="$(shasum -a 256 "$RUNNER_TEMP/sdk-artifact/$TARBALL_NAME" | awk '{print $1}')"
+          test "$actual" = "$TARBALL_SHA256"
+      - name: Refuse a version that already exists
+        working-directory: lastdb_app_sdk
+        run: |
+          name="$(node -p "require('./package.json').name")"
+          version="$(node -p "require('./package.json').version")"
+          out="$RUNNER_TEMP/npm-view.out"
+          err="$RUNNER_TEMP/npm-view.err"
+          if npm view "$name@$version" version > "$out" 2> "$err" && [ -s "$out" ]; then
+            echo "::error::$name@$version is already on npm; raise the version in lastdb_app_sdk/package.json"
+            exit 1
+          fi
+          if ! grep -q "E404" "$err"; then
+            echo "::error::npm view failed for a reason other than 'not found':"
+            cat "$err"
+            exit 1
+          fi
+          echo "$name@$version is not on npm yet"
+      - name: Publish exact tarball
+        working-directory: lastdb_app_sdk
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TARBALL_NAME: ${{ needs.check.outputs.tarball_name }}
+        run: |
+          set -euo pipefail
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$RUNNER_TEMP/npmrc"
+            export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/npmrc"
+            echo "Publishing with the NPM_TOKEN secret"
+          else
+            echo "Publishing with trusted publishing (GitHub OIDC)"
+          fi
+          npm publish "$RUNNER_TEMP/sdk-artifact/$TARBALL_NAME" --provenance --access public
+      - name: Summary
+        working-directory: lastdb_app_sdk
+        run: |
+          name="$(node -p "require('./package.json').name")"
+          version="$(node -p "require('./package.json').version")"
+          echo "Published $name@$version: https://www.npmjs.com/package/$name/v/$version" >> "$GITHUB_STEP_SUMMARY"
+
   publish-rust:
     name: Publish to crates.io
     needs: [check, check-rust, sdk-floor]
@@ -225,19 +357,55 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      checks: read
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Require a commit on main
+      - name: Require a commit on main with passed ci-required
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           git fetch origin main
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
             echo "::error::$GITHUB_SHA is not on main; the SDK is published from main only"
             exit 1
           fi
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import time
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          sha = os.environ["GITHUB_SHA"]
+          deadline = time.monotonic() + 300
+          while True:
+              raw = subprocess.check_output(
+                  ["gh", "api", f"repos/{repo}/commits/{sha}/check-runs?check_name=ci-required&per_page=100"],
+                  text=True,
+              )
+              runs = [
+                  r for r in json.loads(raw).get("check_runs", [])
+                  if r.get("name") == "ci-required"
+              ]
+              if any(r.get("status") == "completed" and r.get("conclusion") == "success" for r in runs):
+                  print(f"Verified passed ci-required check on {sha}")
+                  break
+              pending = any(r.get("status") in ("queued", "in_progress") for r in runs)
+              if pending and time.monotonic() < deadline:
+                  print(f"Waiting for running ci-required check on {sha}...")
+                  time.sleep(15)
+                  continue
+              observed = [(r.get("status"), r.get("conclusion")) for r in runs]
+              raise SystemExit(
+                  f"::error::ci-required has not succeeded on {sha} (observed={observed!r}); refusing crate publish"
+              )
+          PY
+      - uses: ./.github/actions/setup-rust
       - name: Check bootstrap credential
         id: bootstrap
         env:
@@ -255,13 +423,26 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}
           CRATE_VERSION: ${{ needs.check-rust.outputs.version }}
         run: |
+          set -euo pipefail
           cargo publish --locked --registry crates-io -p lastdb_app_client
-          cargo info --registry crates-io "lastdb_app_client@$CRATE_VERSION"
+          verified=false
+          for attempt in 1 2 3 4 5 6; do
+            if cargo info --registry crates-io "lastdb_app_client@$CRATE_VERSION"; then
+              verified=true
+              break
+            fi
+            echo "Waiting for crates.io sparse index propagation (attempt $attempt/6)..."
+            sleep 5
+          done
+          if [ "$verified" != "true" ]; then
+            echo "::error::lastdb_app_client@$CRATE_VERSION did not appear in crates.io sparse index after 6 attempts"
+            exit 1
+          fi
           echo "Published lastdb_app_client@$CRATE_VERSION: https://crates.io/crates/lastdb_app_client/$CRATE_VERSION" >> "$GITHUB_STEP_SUMMARY"
 
   release-asset:
     name: GitHub release with the tarball
-    needs: [check, check-rust, sdk-floor]
+    needs: [check, publish, publish-rust]
     if: github.repository == 'EdgeVector/lastdb' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -279,28 +460,32 @@ jobs:
             echo "::error::$GITHUB_SHA is not on main; the SDK is released from main only"
             exit 1
           fi
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          node-version: '24'
-      - name: Build the tarball
-        working-directory: lastdb_app_sdk
+          name: sdk-npm-tarball-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sdk-artifact
+      - name: Verify uploaded tarball digest
+        env:
+          TARBALL_NAME: ${{ needs.check.outputs.tarball_name }}
+          TARBALL_SHA256: ${{ needs.check.outputs.tarball_sha256 }}
         run: |
-          npm ci --no-audit --no-fund
-          npm run build
-          mkdir -p "$RUNNER_TEMP/sdk"
-          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/sdk"
-          cd "$RUNNER_TEMP/sdk"
-          shasum -a 256 ./*.tgz > SHA256SUMS
-          cat SHA256SUMS
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/sdk-artifact" && shasum -a 256 --check SHA256SUMS)
+          actual="$(shasum -a 256 "$RUNNER_TEMP/sdk-artifact/$TARBALL_NAME" | awk '{print $1}')"
+          test "$actual" = "$TARBALL_SHA256"
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
+          TARBALL_NAME: ${{ needs.check.outputs.tarball_name }}
         run: |
+          set -euo pipefail
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
             echo "::error::release $GITHUB_REF_NAME already exists; a release is never overwritten"
             exit 1
           fi
-          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/sdk/*.tgz "$RUNNER_TEMP/sdk/SHA256SUMS" \
+          gh release create "$GITHUB_REF_NAME" \
+            "$RUNNER_TEMP/sdk-artifact/$TARBALL_NAME" \
+            "$RUNNER_TEMP/sdk-artifact/SHA256SUMS" \
             --title "@lastdb/app-sdk ${GITHUB_REF_NAME#sdk-v}" \
-            --notes "TypeScript SDK tarball. The npm package of the same version is published by the same workflow run." \
+            --notes "TypeScript SDK tarball. The npm and crates.io packages of the same version were published by the same workflow run." \
             --latest=false --verify-tag

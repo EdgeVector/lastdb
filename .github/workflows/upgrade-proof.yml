@@ -44,6 +44,7 @@ jobs:
           python-version: '3.12'
       # The proof signs the sample app's listing and its registry folder with Ed25519 keys.
       - run: python3 -m pip install --quiet cryptography==46.0.3
+      - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-upgrade-macos
@@ -51,7 +52,6 @@ jobs:
       - name: Build the build under test, the same source under another version, and one that refuses the reads
         run: |
           set -euo pipefail
-          rustup toolchain install
           build() {
             FOLDDB_BUILD_VERSION_OVERRIDE="$1" cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
             mkdir -p "$RUNNER_TEMP/pairs/$2"

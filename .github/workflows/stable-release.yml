@@ -4,12 +4,6 @@ on:
   schedule:
     - cron: '45 7 * * *'
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/stable-release.yml'
-      - 'scripts/release/stable_*.py'
-      - 'scripts/release/git_refs.py'
   pull_request:
     paths:
       - '.github/workflows/stable-release.yml'
@@ -153,8 +147,7 @@ jobs:
         with:
           name: stable-plan-${{ github.run_id }}
           path: ${{ runner.temp }}
-      - name: Install the pinned Rust toolchain
-        run: rustup toolchain install
+      - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: release-${{ matrix.target }}
@@ -215,6 +208,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
+      - uses: ./.github/actions/setup-rust
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: stable-plan-${{ github.run_id }}

@@ -91,7 +91,7 @@ pub(super) fn app_paths() -> Map<String, Value> {
         post_op(OpSpec {
             operation_id: "app_bind",
             summary: "Bind a capability socket for an already-registered app. Requires the app_bind extension. This extension has no version.",
-            parameters: Vec::new(),
+            parameters: vec![consumer_pid_param()],
             req_schema: "AppBindExtensionRequest",
             ok_description: "The bound socket path and scoped app data directory.",
             ok_schema: "AppBindExtensionReply",
@@ -134,6 +134,16 @@ fn idempotency_key_param(description: &str) -> Value {
         "in": "header",
         "required": false,
         "description": description,
+        "schema": { "type": "string" }
+    })
+}
+
+fn consumer_pid_param() -> Value {
+    json!({
+        "name": headers::X_LASTDB_CONSUMER_PID,
+        "in": "header",
+        "required": false,
+        "description": "Optional positive process ID (> 1) of the process consuming the bound socket so the daemon retains the binding while that process or process group remains alive.",
         "schema": { "type": "string" }
     })
 }

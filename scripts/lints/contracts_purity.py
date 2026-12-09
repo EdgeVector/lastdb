@@ -47,6 +47,7 @@ CRATE_ALLOWED_DEPS: dict[str, frozenset[str]] = {
     "mutation_log": frozenset({"app_identity_crypto", "base64", "schemars", "serde", "sha2", "thiserror"}),
     "relay_protocol": frozenset({"app_identity_crypto", "base64", "mutation_log", "schemars", "serde", "serde_json", "sha2", "url"}),
     "app_identity_crypto": frozenset({"base64", "ed25519-dalek", "lastdb_api", "lastdb_cloud_api", "json-canon", "node-semver", "serde_json", "sha2", "thiserror"}),
+    "cloud_backup_protocol": frozenset({"json-canon", "serde", "serde_json", "sha2"}),
 }
 DEFAULT_ALLOWED_DEPS = frozenset({"base64", "schemars", "serde", "serde_json", "sha2", "thiserror"})
 FORBIDDEN_DEFAULT_TOKENS = ("schema", "schemars", "dep:schemars", "presigned", "url", "dep:url")
@@ -90,7 +91,7 @@ def _check_source_file(repo: Path, path: Path) -> list[str]:
             hits.append(f"{rel}:{line_no}: multiline impure std import: {block}")
     for match in PATH_ATTR_RE.finditer(stripped):
         target = match.group(1)
-        if "bin/" in target or target.startswith(".."):
+        if "bin/" in target or target.startswith(("..", "/")) or Path(target).is_absolute():
             line_no = stripped.count("\n", 0, match.start()) + 1
             hits.append(f"{rel}:{line_no}: forbidden #[path = {target!r}] in pure contract lib")
     return hits
@@ -162,9 +163,10 @@ def check_contracts_purity(repo: Path) -> bool:
     if not contracts.is_dir():
         return True
     crates = sorted(p for p in contracts.iterdir() if (p / "Cargo.toml").is_file() and (p / "src").is_dir())
-    crypto_crate = repo / "app_identity_crypto"
-    if (crypto_crate / "Cargo.toml").is_file() and (crypto_crate / "src").is_dir():
-        crates.append(crypto_crate)
+    for extra in ("app_identity_crypto", "cloud_backup_protocol"):
+        crate = repo / extra
+        if (crate / "Cargo.toml").is_file() and (crate / "src").is_dir():
+            crates.append(crate)
 
     hits: list[str] = []
     dep_errors: list[str] = []
@@ -181,7 +183,7 @@ def check_contracts_purity(repo: Path) -> bool:
         print("FAIL: impurity in pure contract crate(s):", file=sys.stderr)
         print("\n".join([*hits, *dep_errors]), file=sys.stderr)
         return False
-    print(f"OK: {len(crates)} pure crate(s) verified (contracts/* + app_identity_crypto: clippy.toml, allowlisted deps, optional schema/url, no I/O/clock/statics)")
+    print(f"OK: {len(crates)} pure crate(s) verified (contracts/* + app_identity_crypto + cloud_backup_protocol: clippy.toml, allowlisted deps, optional schema/url, no I/O/clock/statics)")
     return True
 
 

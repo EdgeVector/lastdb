@@ -119,6 +119,12 @@ jobs:
       - name: Require corpus space before measurements
         run: python3 driver/scripts/benchmarks/plan.py disk --profile "$BENCH_PROFILE" --phase measure --require
 
+      - name: Install pinned Rust toolchain
+        if: matrix.lane == 'capture'
+        uses: ./driver/.github/actions/setup-rust
+        with:
+          working-directory: driver
+
       - name: Cache the relay build
         if: matrix.lane == 'capture'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -523,6 +529,11 @@ jobs:
           ref: ${{ inputs.baseline }}
           path: baseline
           persist-credentials: false
+
+      - name: Install pinned Rust toolchain
+        uses: ./driver/.github/actions/setup-rust
+        with:
+          working-directory: candidate
 
       - name: Cache the Mac builds
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
