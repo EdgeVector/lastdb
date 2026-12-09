@@ -45,6 +45,8 @@ mod revocation_enforce;
 mod revoke;
 #[path = "app_cmds/rotate_key.rs"]
 mod rotate_key;
+#[path = "app_cmds/skills.rs"]
+mod skills;
 #[path = "app_cmds/withdraw.rs"]
 mod withdraw;
 
@@ -200,6 +202,7 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             pin_app_env(&home, args.registry.env.as_deref())?;
             advisor::search(&args)
         }
+        AppCommand::Skills { action } => skills::run(&home, action),
         AppCommand::Withdraw(args) => withdraw::run(&home, &args),
         AppCommand::Revoke(args) => revoke::run(&home, &args),
         AppCommand::RotateKey(args) => rotate_key::run(&home, &args),

@@ -136,7 +136,11 @@ pub(super) fn upload_source_tarball(
     let sha = payload["sha"]
         .as_str()
         .ok_or("publish payload missing sha")?;
+    let version = payload["app_version"]
+        .as_str()
+        .ok_or("publish payload missing app_version")?;
     let (bytes, tarball_sha256) = create_source_tarball(manifest, sha)?;
+    crate::app_registry_index::preflight_tarball(&bytes, app_id, version)?;
     let size = bytes.len() as u64;
     let publisher_sig = sign_tarball(signer.signing_key, app_id, sha, &tarball_sha256, size)?;
     let req = lastdb_cloud_api::registry::UploadTarballRequest {

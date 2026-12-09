@@ -71,17 +71,12 @@ fn find_catalog_for_app(
     Err(missing_app_error(app_id, range, false))
 }
 
-pub(super) fn list_apps(
+pub(super) fn catalog_release(
     home: &Path,
-    app_id: Option<&str>,
-    catalog_entry: bool,
-    json: bool,
+    app_id: &str,
     src: &CatalogSource,
-) -> Result<(), String> {
+) -> Result<(Catalog, registry::ListEntry), String> {
     let env_override = parse_catalog_env(src.env.as_deref())?;
-    let Some(app_id) = app_id else {
-        return list_all_apps(home, json, src, env_override);
-    };
     let explicit = registry::IndexLocation::has_explicit_source(src.index.as_deref());
     let cat = find_catalog_for_app(home, app_id, src, env_override)?;
     let e = cat
@@ -89,6 +84,7 @@ pub(super) fn list_apps(
         .apps
         .iter()
         .find(|e| e.app_id == app_id)
+        .cloned()
         .ok_or_else(|| {
             if cat.has_incompatible_app(app_id) {
                 incompatible_app_error(app_id)
@@ -96,11 +92,26 @@ pub(super) fn list_apps(
                 missing_app_error(app_id, cat.range, explicit)
             }
         })?;
+    Ok((cat, e))
+}
+
+pub(super) fn list_apps(
+    home: &Path,
+    app_id: Option<&str>,
+    catalog_entry: bool,
+    json: bool,
+    src: &CatalogSource,
+) -> Result<(), String> {
+    let Some(app_id) = app_id else {
+        let env_override = parse_catalog_env(src.env.as_deref())?;
+        return list_all_apps(home, json, src, env_override);
+    };
+    let (cat, e) = catalog_release(home, app_id, src)?;
     let (nb, ns) = &cat.node;
     let raw_index = cat.location.describe_interface(&e.channel, e.api_version);
     let index = registry::private_lists::redact_locator(&raw_index);
     if catalog_entry || json {
-        print_pretty_json(e);
+        print_pretty_json(&e);
     } else {
         println!(
             "{} {} @ {} proved with lastdb {nb} ({ns}) at {}\n  source: {}\n  index: {index} (trust: {})",
