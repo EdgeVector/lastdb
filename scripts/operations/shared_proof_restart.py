@@ -57,7 +57,7 @@ def cut_off(pub, cut, c, d, rest, kit, relay, gate):
     after the snapshot and one unsent; C and D freeze over the sweep."""
     c.node.call("/api/system/prepare-stop", {"upload": False, "deadline_ms": 1000, "hold_ms": 900_000})
     gate.refused = ("/log/read",)
-    time.sleep(1.5)
+    time.sleep(2.5)
     floor = {device.name: stream_head(relay, device, pub.db) for device in cut}
     b, pub3 = cut
     for device in (c, d):
@@ -73,10 +73,10 @@ def cut_off(pub, cut, c, d, rest, kit, relay, gate):
     cli(pub, "backup", "reclaim", "--database", pub.db, "--wait")
     sent, before = sent_past_the_snapshot(pub, b, pub3, kit, relay, "7s", floor)
     gate.open = False
-    time.sleep(1.5)
+    time.sleep(2.5)
     unsent = b.propose("create", "k7", {"id": "k7", "note": "b7"}, {"type": "absent"})
     write(pub3, kit.schema, "w7", "pub3-cut-off")
-    time.sleep(1.5)
+    time.sleep(2.5)
     require({device.name: stream_head(relay, device, pub.db) for device in cut} == before,
             f"an unsent entry reached the relay while the gate was shut: {before!r}")
     return before, (sent, unsent), blocked, seq, floor

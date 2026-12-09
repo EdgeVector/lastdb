@@ -59,7 +59,10 @@ def _check_log_sync_proofs_scope(repo: Path) -> list[str]:
         scope_re = re.compile(match.group(1))
     except re.error as error:
         return [f".github/workflows/log-sync-proofs.yml: invalid proofs regex: {error}"]
-    member_dirs = _workspace_member_dirs(repo)
+    # `lastdb_ffi/` is proved unconditionally on every PR by `embedded_node` and `pairing_proof`
+    # in `.github/workflows/ci-required.yml`, so FFI-only edits do not need to trigger the
+    # daemon-only `log-sync-proofs.yml` suite.
+    member_dirs = [d for d in _workspace_member_dirs(repo) if d != "lastdb_ffi/"]
     if not member_dirs:
         return ["Cargo.toml: no workspace members found for log-sync-proofs scope check"]
     proc = subprocess.run(
