@@ -179,6 +179,10 @@ pub(super) fn build_publish_payload(
         path.parent().ok_or("manifest parent is missing")?,
         &["rev-parse", "--show-toplevel"],
     )?);
+    let checkout_root = root.canonicalize().map_err(|e| e.to_string())?;
+    if checkout_root.join("lastdb-app.json") != path {
+        return Err("use lastdb-app.json at the Git root".into());
+    }
     if !git(&root, &["status", "--porcelain"])?.is_empty() {
         return Err("publish requires a clean git checkout".into());
     }

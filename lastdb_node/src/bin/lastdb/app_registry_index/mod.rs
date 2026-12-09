@@ -57,6 +57,7 @@ pub use app_identity_crypto::{
 pub use fetch_cache::{fetch_supported, fetch_supported_fresh};
 pub(crate) use fetch_cache_path::enter_mutating_catalog;
 pub(crate) use managed_manifest::read_manifest as read_checkout_manifest;
+pub(crate) use managed_tarball::preflight_tarball;
 pub(crate) use place_schemas::place as place_manifest_schemas;
 pub(crate) use place_schemas::place_installed as place_installed_schemas;
 pub(crate) use place_schemas::portable_definition_id;
