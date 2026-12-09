@@ -47,6 +47,7 @@ mod releases;
 pub mod remove;
 mod reserved;
 mod retained_revocations;
+pub(crate) mod skills;
 mod transition;
 
 pub(crate) use crate::uds_client::running_node;

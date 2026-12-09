@@ -117,6 +117,40 @@ receipt) on a dev or local node before pushing a release:
 lastdb dev exec owner -- lastdb app install --from-checkout . --accept-install
 ```
 
+## Publish agent skills with your app
+
+Declare each skill in `lastdb-app.json`. Use the [Agent Skills
+format](https://agentskills.io/specification) for the referenced file, with
+`name` matching the manifest key and the same short description in both places.
+
+```json
+{
+  "skills": {
+    "notes-demo-usage": {
+      "path": "skills/notes-demo-usage/SKILL.md",
+      "description": "Read and write notes with the Notes Demo CLI."
+    }
+  }
+}
+```
+
+Commit the files with the app. The signed source archive carries the manifest,
+instructions, and any supporting files. `lastdb app publish --dry-run --json`
+shows the validated skill metadata with the archive details. The `skills` field
+is optional for existing apps.
+
+```sh
+lastdb app skills catalog notes-demo --channel next --json
+lastdb app skills list notes-demo --json
+lastdb app skills show notes-demo notes-demo-usage
+```
+
+`catalog` inspects the listed release before installation. `list` and `show`
+read the exact installed release. Use `show --json` for the installed skill
+directory and the Markdown. Skill instructions are publisher guidance. App
+commands still run with the app's granted access and the agent's usual tool
+permissions.
+
 ## Publish a release
 
 1. Commit the manifest, code, executable launcher and lockfile. Push the

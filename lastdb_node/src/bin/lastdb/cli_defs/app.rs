@@ -225,6 +225,11 @@ pub(crate) enum AppCommand {
     Info(AppInfoArgs),
     /// Search public apps in the signed registry catalog.
     Search(AppSearchArgs),
+    /// Discover and read an app's versioned agent instructions.
+    Skills {
+        #[command(subcommand)]
+        action: AppSkillsCommand,
+    },
     /// Withdraw registry releases of one owned channel/API interface (or one `--version`). Installed apps stay.
     Withdraw(WithdrawAppArgs),
     /// Submit a root-signed revocation for a compromised app version, commit, or signing key.
@@ -332,4 +337,29 @@ pub(crate) enum AppCommand {
     Earnings(AppEarningsArgs),
     /// Scaffold a minimal LastDB app checkout.
     New(AppNewArgs),
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum AppSkillsCommand {
+    /// List skills from the installed release.
+    List {
+        app_id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Read one skill from the installed release.
+    Show {
+        app_id: String,
+        skill: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List skills from a verified registry release without installing it.
+    Catalog {
+        app_id: String,
+        #[command(flatten)]
+        source: CatalogSource,
+        #[arg(long)]
+        json: bool,
+    },
 }

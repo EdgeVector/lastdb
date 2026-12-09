@@ -225,7 +225,7 @@ pub(crate) fn preflight_tarball(
     gz_bytes: &[u8],
     expected_app_id: &str,
     expected_version: &str,
-) -> Result<(), String> {
+) -> Result<Vec<super::skills::Skill>, String> {
     let stage_root = TempPreflightDir(
         std::env::temp_dir().join(format!("lastdb-tarball-preflight-{}", uuid::Uuid::new_v4())),
     );
@@ -242,7 +242,24 @@ pub(crate) fn preflight_tarball(
     if manifest["version"].as_str() != Some(expected_version) {
         return Err("tarball lastdb-app.json version differs from listing".into());
     }
-    Ok(())
+    super::skills::read(&checkout, &manifest)
+}
+
+pub(super) fn read_catalog_skills(
+    resolution: &Resolution,
+) -> Result<Vec<super::skills::Skill>, String> {
+    let Some(meta) = &resolution.tarball else {
+        return Ok(Vec::new());
+    };
+    let entry = &resolution.entry;
+    if meta.publisher_key != entry.publisher_key {
+        return Err("tarball publisher key does not match the release listing".into());
+    }
+    let bytes = download_tarball(resolution, entry, meta)?;
+    if bytes.len() as u64 != meta.size || fold_db::hex::sha256_hex(&bytes) != meta.sha256 {
+        return Err("source archive differs from the signed tarball size or digest".into());
+    }
+    preflight_tarball(&bytes, &entry.app_id, &entry.app_version)
 }
 
 fn gunzip_bounded(checkout: &Path, gz_bytes: &[u8]) -> Result<Vec<u8>, String> {

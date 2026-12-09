@@ -32,12 +32,14 @@ fn validate(home: &Path, args: &PublishArgs) -> Result<Value, (&'static str, Str
         .ok_or(("declaration", "manifest requires sha".into()))?;
     let (gz_bytes, tarball_sha256) =
         create_source_tarball(&manifest, sha).map_err(|error| ("tarball", error))?;
-    registry::preflight_tarball(&gz_bytes, app, version).map_err(|error| ("tarball", error))?;
+    let skills =
+        registry::preflight_tarball(&gz_bytes, app, version).map_err(|error| ("tarball", error))?;
     let plan = registry::local_install_plan(root, app).map_err(|error| ("install_plan", error))?;
     Ok(json!({
         "ok": true,
         "node_checked": node_checked,
         "listing": listing,
+        "skills": skills,
         "tarball": {
             "size": gz_bytes.len(),
             "tarball_sha256": tarball_sha256,
