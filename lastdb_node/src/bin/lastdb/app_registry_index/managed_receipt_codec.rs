@@ -276,7 +276,6 @@ pub(super) struct StageOptions<'a> {
 /// The `receipt.index` value that staging `resolution` will persist, without disk I/O.
 pub(crate) fn expected_receipt_index(resolution: &super::Resolution) -> String {
     let entry = &resolution.entry;
-    let suffix = format!("/{}/api/{}.json", entry.channel, entry.api_version);
     if let Some((env, _)) = resolution
         .raw_base
         .as_deref()
@@ -284,7 +283,9 @@ pub(crate) fn expected_receipt_index(resolution: &super::Resolution) -> String {
     {
         format!("private:{env}:{}", entry.publisher_account)
     } else {
-        resolution.index.trim_end_matches(&suffix).to_string()
+        super::strip_interface_suffix(&resolution.index, &entry.channel, entry.api_version)
+            .unwrap_or(&resolution.index)
+            .to_string()
     }
 }
 

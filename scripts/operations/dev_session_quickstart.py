@@ -146,6 +146,8 @@ def install_and_open(source, directory, rev, index, catalog, publisher, entry1):
         require(reopened == TITLE, "the registry launcher did not read the evolved schema")
         exercise_round9_hardening(source, directory, prefix, exec_node, catalog, entry1["api_version"],
                                   state["nodes"][0], apps_root)
+        from dev_session_hardening_ext import exercise_round10_hardening
+        exercise_round10_hardening(source, directory, prefix, exec_node, catalog, state["nodes"][0], apps_root)
         exercise_security_controls(source, directory, prefix, exec_node, index, catalog, publisher, entry1, owner_home, apps_root)
     finally:
         run(source, *prefix, "down", "--delete")

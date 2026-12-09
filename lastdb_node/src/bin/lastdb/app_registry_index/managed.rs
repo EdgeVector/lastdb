@@ -198,6 +198,9 @@ pub(super) fn stage_version(
     } else {
         super::managed_tarball::fetch_source(&source, resolution)?;
     }
+    if !opts.allow_local_checkout {
+        super::managed_manifest_access::check_manifest(&source, entry)?;
+    }
     let plan = InstallPlan::load(&source, &entry.app_id)?;
     let hash = plan.consent_hash()?;
     if opts
@@ -216,7 +219,12 @@ pub(super) fn stage_version(
             )
     }) && !opts.accept_install
     {
-        print_install_consent(&plan, &entry.app_id, &entry.publisher_key)?;
+        print_install_consent(
+            &plan,
+            &entry.app_id,
+            &entry.publisher_key,
+            entry.access.as_ref(),
+        )?;
         return Err("review install instructions and repeat with --accept-install".into());
     }
     for app in &plan.requires {
@@ -231,6 +239,9 @@ pub(super) fn stage_version(
         &plan.prepare,
         StepPhase::Prepare,
     )?;
+    if !opts.allow_local_checkout {
+        super::managed_manifest_access::check_manifest(&source, entry)?;
+    }
     if InstallPlan::load(&source, &entry.app_id)?.consent_hash()? != hash {
         return Err("install manifest changed during prepare".into());
     }

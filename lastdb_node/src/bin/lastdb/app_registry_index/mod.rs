@@ -10,12 +10,14 @@ mod command_names;
 pub(crate) mod dependency_state;
 pub(crate) mod dependency_transaction;
 mod fetch_cache;
+mod fetch_cache_path;
 mod install_poll;
 pub mod key_reads;
 pub mod launch;
 pub mod local_checkout;
 pub mod managed;
 mod managed_manifest;
+mod managed_manifest_access;
 mod managed_receipt_codec;
 mod managed_recovery;
 mod managed_tarball;
@@ -53,6 +55,7 @@ pub use app_identity_crypto::{
     LoadedInterfaceList, SignedAppKeyRotation, SignedAppRevocation,
 };
 pub use fetch_cache::{fetch_supported, fetch_supported_fresh};
+pub(crate) use fetch_cache_path::enter_mutating_catalog;
 pub(crate) use managed_manifest::read_manifest as read_checkout_manifest;
 pub(crate) use place_schemas::place as place_manifest_schemas;
 pub(crate) use place_schemas::place_installed as place_installed_schemas;
@@ -60,7 +63,7 @@ pub(crate) use place_schemas::portable_definition_id;
 pub(crate) use register_grant::register_access;
 pub(crate) use transition::{
     access_widened, check_publisher, is_entry_revoked_with_rotations,
-    matching_revocation_with_rotations,
+    is_tarball_revoked_with_rotations, matching_revocation_with_rotations,
 };
 
 pub const RECEIPT_FILE: &str = disk_format::layout::MANAGED_RECEIPT_FILE;
@@ -74,6 +77,19 @@ pub(crate) const ABSENT: &str = "registry list is absent";
 
 pub(crate) fn str_err(e: impl std::fmt::Display) -> String {
     e.to_string()
+}
+
+pub(crate) fn strip_interface_suffix<'a>(
+    index: &'a str,
+    channel: &str,
+    api: u32,
+) -> Option<&'a str> {
+    let signed_suffix = format!("/{channel}/api/{api}/releases.signed.json");
+    if let Some(base) = index.strip_suffix(&signed_suffix) {
+        return Some(base);
+    }
+    let legacy_suffix = format!("/{channel}/api/{api}.json");
+    index.strip_suffix(&legacy_suffix)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,7 +126,7 @@ impl IndexLocation {
 
     #[must_use]
     pub fn describe_interface(&self, channel: &str, api: u32) -> String {
-        let path = app_identity_crypto::interface_list_path(channel, api);
+        let path = format!("{channel}/api/{api}/releases.signed.json");
         match self {
             Self::Url {
                 locator: Some(loc), ..

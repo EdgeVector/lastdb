@@ -64,10 +64,58 @@ fn target_channels<'a>(
     }
     match target.target_type {
         AppRevocationTargetType::DelegateKey | AppRevocationTargetType::PublisherKey => {
-            Ok(vec!["next", "stable"])
+            Ok(vec!["stable", "next"])
         }
         AppRevocationTargetType::Version | AppRevocationTargetType::Sha => Ok(vec!["next"]),
     }
+}
+
+fn post_signed_revocations(
+    url: &str,
+    credential: &str,
+    source: &str,
+    app_id: &str,
+    signed_list: &[app_identity_crypto::SignedAppRevocation],
+) -> Result<String, String> {
+    let multi = signed_list.len() > 1;
+    let mut status = String::new();
+    let mut succeeded = Vec::new();
+    let mut failures = Vec::new();
+    for signed in signed_list {
+        let ch = signed.statement.channel.as_str();
+        match crate::block_on("app revoke", post(url, credential, source, app_id, signed)) {
+            Ok(reply) if reply.status == "revoked" => {
+                status = reply.status;
+                succeeded.push(ch);
+            }
+            Ok(_) => {
+                let msg = "registry did not confirm revocation";
+                failures.push(if multi {
+                    format!("{ch}: {msg}")
+                } else {
+                    msg.to_owned()
+                });
+            }
+            Err(err) => {
+                failures.push(if multi { format!("{ch}: {err}") } else { err });
+            }
+        }
+    }
+    if !failures.is_empty() {
+        if succeeded.is_empty() {
+            return Err(if failures.len() == 1 {
+                failures.remove(0)
+            } else {
+                format!("revocation failed ({})", failures.join("; "))
+            });
+        }
+        return Err(format!(
+            "revocation succeeded on [{}] but failed on {}",
+            succeeded.join(", "),
+            failures.join("; ")
+        ));
+    }
+    Ok(status)
 }
 
 pub(super) fn run(home: &Path, args: &RevokeAppArgs) -> Result<(), String> {
@@ -102,18 +150,7 @@ pub(super) fn run(home: &Path, args: &RevokeAppArgs) -> Result<(), String> {
         &auth,
         &target,
         |credential, source| {
-            let mut status = String::new();
-            for signed in &signed_list {
-                let reply = crate::block_on(
-                    "app revoke",
-                    post(&target.url, credential, source, &args.app_id, signed),
-                )?;
-                if reply.status != "revoked" {
-                    return Err("registry did not confirm revocation".into());
-                }
-                status = reply.status;
-            }
-            Ok(status)
+            post_signed_revocations(&target.url, credential, source, &args.app_id, &signed_list)
         },
     )?;
     let first = &signed_list[0];

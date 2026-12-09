@@ -224,6 +224,16 @@ impl AppBindings {
         state.sessions.ensure_or_restore(name, caller).map(|_| ())
     }
 
+    pub(super) fn register_launcher_dir(
+        &self,
+        name: &str,
+        caller: Option<&str>,
+        consumer_pid: Option<i32>,
+    ) -> Result<(), reply::HostError> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.sessions.register_owner(name, caller, consumer_pid)
+    }
+
     pub(super) fn app_bind_route(
         &self,
         req: &UdsRequest,
@@ -259,12 +269,11 @@ impl AppBindings {
             binding.base_data.clone(),
             launcher_dir.map(str::to_owned),
         );
-        let is_owner = caller.is_none();
         if let Some(listener) = state.listeners.get_mut(&key) {
-            if is_owner {
+            if caller.is_none() {
                 listener.caller = None;
             }
-            listener.consumers.record(consumer_pid, is_owner);
+            listener.consumers.record(consumer_pid);
             return paths(&listener.socket, &listener.data);
         }
         if state.listeners.len() >= MAX_BINDINGS {
@@ -301,7 +310,7 @@ impl AppBindings {
                 socket: path,
                 data,
                 caller: caller.map(str::to_owned),
-                consumers: super::app_bindings_ext::ConsumerTracker::new(consumer_pid, is_owner),
+                consumers: super::app_bindings_ext::ConsumerTracker::new(consumer_pid),
                 binding,
                 stop: listener_stop,
                 thread,

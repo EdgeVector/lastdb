@@ -83,10 +83,13 @@ fn parse_catalog_env(raw: Option<&str>) -> Result<Option<Environment>, String> {
 }
 
 pub(crate) fn pin_app_env(home: &Path, env_flag: Option<&str>) -> Result<(), String> {
-    if let Some(env) = parse_catalog_env(env_flag)? {
+    let env = parse_catalog_env(env_flag)?;
+    if let Some(env) = env {
         lastdb_node::profile::endpoints::set_home_environment(env);
     }
-    lastdb_node::cloud::pin_environment_from_home(home);
+    if env.is_none() && !crate::app_sandbox::caller_is_sandboxed() {
+        lastdb_node::cloud::pin_environment_from_home(home);
+    }
     Ok(())
 }
 
@@ -116,12 +119,26 @@ fn load_catalog(
     };
     let mut list = loaded.list;
     let (revs, rots) = (list.revocations.clone(), list.key_rotations.clone());
+    let revoked_tarballs: std::collections::HashSet<String> = list
+        .tarballs
+        .iter()
+        .filter(|(k, meta)| {
+            k.split_once('@').is_some_and(|(app_id, _)| {
+                registry::is_tarball_revoked_with_rotations(app_id, meta, &revs, &rots)
+            })
+        })
+        .map(|(k, _)| k.clone())
+        .collect();
+    list.tarballs.retain(|k, _| !revoked_tarballs.contains(k));
     list.apps.retain(|e| {
         e.outbox_format_version.is_none_or(|v| v == outbox)
             && !registry::is_entry_revoked_with_rotations(e, &revs, &rots)
+            && !revoked_tarballs.contains(&app_identity_crypto::tarball_key(&e.app_id, &e.sha))
     });
-    list.releases
-        .retain(|e| !registry::is_entry_revoked_with_rotations(e, &revs, &rots));
+    list.releases.retain(|e| {
+        !registry::is_entry_revoked_with_rotations(e, &revs, &rots)
+            && !revoked_tarballs.contains(&app_identity_crypto::tarball_key(&e.app_id, &e.sha))
+    });
     Ok(Catalog {
         list,
         incompatible: loaded.incompatible,
@@ -167,7 +184,7 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             Ok(())
         }
         AppCommand::Status { app_id, check, .. } => {
-            lastdb_node::cloud::pin_environment_from_home(&home);
+            pin_app_env(&home, None)?;
             lifecycle::status_apps(&home, app_id.as_deref(), check)
         }
         AppCommand::Publish(args) if args.dry_run => publish_preview::run(&home, &args),
@@ -196,6 +213,7 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             list_command::list_apps(&home, app_id.as_deref(), catalog_entry, json, &source)
         }
         AppCommand::Install { .. } | AppCommand::Upgrade { .. } => {
+            let _mutating = registry::enter_mutating_catalog();
             install_command::run(&home, action)
         }
         AppCommand::Remove {
@@ -247,6 +265,7 @@ pub(crate) fn install_selected(
     src: &CatalogSource,
     excluded: &[String],
 ) -> Result<Vec<host::ManagedReceipt>, String> {
+    let _mutating = registry::enter_mutating_catalog();
     dependency_install::install(
         home,
         dependency_install::Consent {

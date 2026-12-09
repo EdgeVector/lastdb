@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, Once};
 
 use super::{AppPaths, BindError, BoundReply, ENV_BOUND_APP_SOCKETS};
 use crate::app_sandbox;
@@ -12,9 +13,21 @@ use crate::uds_client::{self, PostOutcome};
 pub(super) const ENV_LAUNCHER_SOCKET_PATH: &str = "LASTDB_LAUNCHER_SOCKET_PATH";
 pub(super) const ENV_LAUNCHER_DIR: &str = "LASTDB_LAUNCHER_DIR";
 
+static PENDING_LAUNCHER_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+static ATEXIT_REGISTERED: Once = Once::new();
+
+extern "C" fn cleanup_unexeced_launcher_dir() {
+    if let Ok(mut guard) = PENDING_LAUNCHER_DIR.lock() {
+        if let Some(dir_path) = guard.take() {
+            let _ = std::fs::remove_dir(dir_path);
+        }
+    }
+}
+
 pub(super) fn owner_bind_headers() -> String {
     format!(
-        "X-LastDB-Consumer-Pid: {}\r\nContent-Type: application/json\r\n",
+        "{}: {}\r\nContent-Type: application/json\r\n",
+        lastdb_api::limits::headers::X_LASTDB_CONSUMER_PID,
         std::process::id()
     )
 }
@@ -29,12 +42,62 @@ pub(super) fn create_launcher_dir() -> Result<(String, PathBuf), String> {
     let ok = std::fs::symlink_metadata(&dir_path)
         .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink());
     if !ok {
+        let _ = std::fs::remove_dir(&dir_path);
         return Err(format!(
             "launcher directory must be a directory and not a symlink: {}",
             dir_path.display()
         ));
     }
+    ATEXIT_REGISTERED.call_once(|| {
+        // SAFETY: `cleanup_unexeced_launcher_dir` is a valid C-ABI atexit callback;
+        // a successful `execve` replaces the process image without invoking it.
+        unsafe {
+            libc::atexit(cleanup_unexeced_launcher_dir);
+        }
+    });
+    if let Ok(mut slot) = PENDING_LAUNCHER_DIR.lock() {
+        if let Some(prev) = slot.replace(dir_path.clone()) {
+            let _ = std::fs::remove_dir(prev);
+        }
+    }
     Ok((dir_name, dir_path))
+}
+
+fn child_env_str(child: &Command, key: &str) -> Option<String> {
+    let key = std::ffi::OsStr::new(key);
+    child
+        .get_envs()
+        .find_map(|(k, v)| (k == key).then_some(v)?)
+        .and_then(|v| v.to_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn register_launcher_dir_with_daemon(child: &Command, dir_name: &str) {
+    if app_sandbox::active_or_disabled() && has_launcher_socket() {
+        return;
+    }
+    let (Some(home), Some(app_id)) = (
+        child_env_str(child, "LASTDB_HOME"),
+        child_env_str(child, "LASTDB_APP"),
+    ) else {
+        return;
+    };
+    let owner_socket = lastdb_node::lastdb_uds::socket_path(Path::new(&home));
+    let body = serde_json::json!({ "app": app_id });
+    let headers = format!(
+        "{}: {}\r\nX-LastDB-Launcher-Dir: {dir_name}\r\nX-LastDB-Register-Only: 1\r\nContent-Type: application/json\r\n",
+        lastdb_api::limits::headers::X_LASTDB_CONSUMER_PID,
+        std::process::id()
+    );
+    let _ = uds_client::post_json_outcome_with_headers(
+        &owner_socket,
+        lastdb_node::lastdb_uds::APP_BIND_PATH,
+        &body,
+        &headers,
+        std::time::Duration::from_secs(2),
+        "launcher directory registration",
+    );
 }
 
 pub(super) fn apply_launcher_env(
@@ -44,8 +107,12 @@ pub(super) fn apply_launcher_env(
     socket: &Path,
     bound_or_unsandboxed: bool,
 ) {
+    child
+        .env_remove("XDG_STATE_HOME")
+        .env_remove("XDG_CONFIG_HOME");
     if let Some((dir_name, _)) = launcher_session {
         if bound_or_unsandboxed {
+            register_launcher_dir_with_daemon(child, dir_name);
             child
                 .env(ENV_LAUNCHER_SOCKET_PATH, socket)
                 .env(ENV_LAUNCHER_DIR, dir_name);
@@ -146,10 +213,14 @@ pub(super) fn try_bind_via_launcher(
     let pid = std::process::id();
     let extra_headers = match caller_app {
         Some(caller) => format!(
-            "{}: {caller}\r\nX-LastDB-Consumer-Pid: {pid}\r\nContent-Type: application/json\r\n",
-            lastdb_api::limits::headers::X_LASTDB_APP
+            "{}: {caller}\r\n{}: {pid}\r\nContent-Type: application/json\r\n",
+            lastdb_api::limits::headers::X_LASTDB_APP,
+            lastdb_api::limits::headers::X_LASTDB_CONSUMER_PID
         ),
-        None => format!("X-LastDB-Consumer-Pid: {pid}\r\nContent-Type: application/json\r\n"),
+        None => format!(
+            "{}: {pid}\r\nContent-Type: application/json\r\n",
+            lastdb_api::limits::headers::X_LASTDB_CONSUMER_PID
+        ),
     };
     let timeout =
         std::time::Duration::from_secs(lastdb_node::lastdb_uds::DEFAULT_CLI_UDS_TIMEOUT_SECS);
