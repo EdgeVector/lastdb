@@ -151,9 +151,8 @@ pub(crate) fn save_for_app(
         );
         // Preserve any earlier account-level entry so existing legacy receipts
         // for a sibling app are never clobbered.
-        if !map.contains_key(&(env, account.to_owned(), None)) {
-            map.insert((env, account.to_owned(), None), prefix.to_owned());
-        }
+        map.entry((env, account.to_owned(), None))
+            .or_insert_with(|| prefix.to_owned());
     } else {
         map.insert((env, account.to_owned(), None), prefix.to_owned());
     }
