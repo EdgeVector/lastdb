@@ -257,8 +257,8 @@ def deployed_source_sha() -> str:
             return sha
         attempts.append(_credential_status("deployed source ref", name, "response was not the expected branch commit"))
     raise SystemExit(
-        f"Could not resolve EdgeVector/lastdb-infra {DEPLOYED_SOURCE_REF}. "
-        f"Credential attempts: {'; '.join(attempts)}. {TOKEN_HINT}"
+        f"Could not resolve EdgeVector/lastdb-infra {DEPLOYED_SOURCE_REF}. Credential attempts: {'; '.join(attempts)}. "
+        f"{TOKEN_HINT}"
     )
 
 
