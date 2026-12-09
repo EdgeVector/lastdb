@@ -81,8 +81,10 @@ pub struct Host {
     pub(crate) databases: databases::Table,
     pub keypair: Arc<Ed25519KeyPair>,
     pub user_hash: String,
+    #[cfg(not(any(feature = "embedded", target_os = "ios")))]
     pub uds_workers: OnceLock<crate::lastdb_uds::UdsWorkerPool>,
     /// The app socket's pool. `/api/status` reports it beside [`Self::uds_workers`].
+    #[cfg(not(any(feature = "embedded", target_os = "ios")))]
     pub app_uds_workers: OnceLock<crate::lastdb_uds::UdsWorkerPool>,
     pub(crate) cloud_sync: cloud_sync::CloudSyncTracker,
     pub(crate) owned: owned::Tables,
@@ -176,7 +178,9 @@ impl Host {
             databases,
             keypair,
             user_hash,
+            #[cfg(not(any(feature = "embedded", target_os = "ios")))]
             uds_workers: OnceLock::new(),
+            #[cfg(not(any(feature = "embedded", target_os = "ios")))]
             app_uds_workers: OnceLock::new(),
             cloud_sync,
             owned,

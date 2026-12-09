@@ -67,6 +67,14 @@ pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHan
     )
 }
 
+/// One sync turn for every database, with no pause. The embedded node calls
+/// this. The daemon loop does not.
+pub async fn sync_once(host: &Arc<Host>) {
+    let mut retries = Retries::default();
+    let mut cached = BTreeMap::new();
+    one_turn(host, &mut cached, &mut retries).await;
+}
+
 /// Resolves once the stop flag or a soft-restart request is set.
 async fn stopped(shutdown: &AtomicBool) {
     while !shutdown.load(Ordering::Acquire) && !crate::soft_restart::requested() {

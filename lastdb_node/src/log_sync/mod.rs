@@ -182,7 +182,14 @@ pub async fn catch_up_at_start(host: &Arc<crate::host::Host>) {
     let failures = personal::catch_up_at_start(host).await;
     personal::settle_replacing_at_start(host, &failures).await;
 }
-pub use spawn::spawn;
+pub use spawn::{spawn, sync_once};
+
+/// Ask the embedded catch-up to run for `database_id`. The shipping daemon
+/// does not call this: a device that fell behind re-execs instead.
+#[cfg(feature = "embedded")]
+pub(crate) fn note_database_behind(host: &crate::host::Host, database_id: &str) {
+    personal::note_behind(host, database_id);
+}
 pub(crate) use waiting::{open_waiting, Waited};
 pub use wake::request_wake;
 pub(crate) use wake::{wake_for_read, wake_loop, wake_retry_now};

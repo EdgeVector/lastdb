@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(not(feature = "embedded"))]
 pub use peer_cred::{PeerCredVerdict, PeerCredential};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -19,6 +20,7 @@ impl AccessContext {
     }
 }
 
+#[cfg(not(feature = "embedded"))]
 pub mod peer_cred {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub struct PeerCredential {

@@ -152,7 +152,9 @@ impl CloudSyncTracker {
             guard.refresh_connection_if_disconnected();
             guard.booted_without_relay && has_uncaptured
         };
-        eligible && crate::cloud::relay_base_url(home).is_some() && crate::soft_restart::request()
+        eligible
+            && crate::cloud::relay_base_url(home).is_some()
+            && crate::in_process::restart_after_enrollment()
     }
 
     pub(crate) fn record_error(&self, error: impl Into<String>) {

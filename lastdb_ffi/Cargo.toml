@@ -1,0 +1,37 @@
+[package]
+autotests = false
+name = "lastdb_ffi"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Thin in-process FFI for an app that links the LastDB node. The shipping daemon does not use this crate."
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# Compiles out the Unix socket server in lastdb_node and turns on in-process catch-up.
+embedded = ["lastdb_node/embedded", "dep:reference_relay"]
+
+[dependencies]
+lastdb_node = { path = "../lastdb_node" }
+reference_relay = { path = "../reference_relay", optional = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync"] }
+uniffi = { version = "0.33.0", default-features = false, features = ["macro-scaffolding"] }
+
+[lib]
+test = false
+doctest = false
+bench = false
+crate-type = ["lib", "staticlib"]
+name = "lastdb_ffi"
+path = "src/lib.rs"
+
+[[bin]]
+name = "embedded_proof"
+path = "src/bin/embedded_proof.rs"
+bench = false
+test = false
+required-features = ["embedded"]

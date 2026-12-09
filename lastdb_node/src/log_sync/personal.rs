@@ -150,6 +150,13 @@ pub(super) fn normalize_error(error: &str) -> String {
     }
 }
 
+/// The same mark a running daemon leaves before it re-execs. The embedded
+/// build then catches up in this process.
+#[cfg(feature = "embedded")]
+pub(crate) fn note_behind(host: &Host, database_id: &str) {
+    catch_up::note_behind(host, database_id);
+}
+
 /// Whether the store of the registered database `id` is open to requests and holds its birth.
 pub(crate) async fn holds_birth(host: &Host, id: &str) -> bool {
     match host.databases.find(id) {
