@@ -20,19 +20,32 @@ pub(crate) fn wire_for_pairing(
     })
 }
 
+/// Validate the registry a pairing import opened without writing to disk.
+pub(crate) fn validate_pairing_registry(
+    node_seed: &[u8; 32],
+    wire: &DatabaseRegistryFile,
+) -> Result<(), String> {
+    let file = registry_file_from_wire(wire.clone());
+    registry::check(file, &crate::personal_identity::database_id(node_seed)).map(|_| ())
+}
+
 /// Replace the registry with the list a pairing import opened.
 pub(crate) fn install_pairing_registry(
     home: &Path,
     node_seed: &[u8; 32],
     wire: DatabaseRegistryFile,
 ) -> Result<(), String> {
-    let file = RegistryFile {
+    let file = registry_file_from_wire(wire);
+    let checked = registry::check(file, &crate::personal_identity::database_id(node_seed))?;
+    registry::write(home, &checked).map_err(|error| error.to_string())
+}
+
+fn registry_file_from_wire(wire: DatabaseRegistryFile) -> RegistryFile {
+    RegistryFile {
         format: wire.format,
         default_id: wire.default_id,
         databases: wire.databases.into_iter().map(entry_from_wire).collect(),
-    };
-    let checked = registry::check(file, &crate::personal_identity::database_id(node_seed))?;
-    registry::write(home, &checked).map_err(|error| error.to_string())
+    }
 }
 
 fn entry_wire(row: Entry) -> RegistryEntryFile {

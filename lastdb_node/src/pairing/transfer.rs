@@ -94,9 +94,10 @@ async fn local_put(origin: &Url, address: &ObjectAddress, object: &[u8]) -> Resu
             response.status()
         ));
     }
-    let body: MailboxUploadResponse = response
-        .json()
+    let raw_body = crate::cloud_backup_client::read_bounded_bytes(response, 16 * 1024)
         .await
+        .map_err(|_| "pairing mailbox transport failed".to_string())?;
+    let body: MailboxUploadResponse = serde_json::from_slice(&raw_body)
         .map_err(|_| "pairing mailbox transport failed".to_string())?;
     let put_url = require_loopback(&body.url)?;
     if body.key != address.mailbox_key() {
@@ -140,14 +141,17 @@ async fn local_fetch(origin: &Url, address: &ObjectAddress) -> Result<Vec<u8>, S
             response.status()
         ));
     }
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|_| "pairing mailbox transport failed".to_string())?;
-    if bytes.len() > encrypted_mailbox::MAX_MAILBOX_OBJECT_BYTES {
-        return Err(super::SIZE_ERROR.into());
-    }
-    Ok(bytes.to_vec())
+    crate::cloud_backup_client::read_bounded_bytes(
+        response,
+        encrypted_mailbox::MAX_MAILBOX_OBJECT_BYTES as u64,
+    )
+    .await
+    .map_err(|error| match error {
+        crate::cloud_backup_client::BackupTransportError::InvalidResponse(_) => {
+            super::SIZE_ERROR.to_string()
+        }
+        _ => "pairing mailbox transport failed".to_string(),
+    })
 }
 
 async fn local_delete(origin: &Url, address: &ObjectAddress) -> Result<(), String> {
@@ -155,6 +159,7 @@ async fn local_delete(origin: &Url, address: &ObjectAddress) -> Result<(), Strin
     let url = object_url(origin, address)?;
     let response = http
         .delete(url)
+        .timeout(Duration::from_secs(30))
         .send()
         .await
         .map_err(|_| "pairing mailbox transport failed".to_string())?;
@@ -205,22 +210,32 @@ async fn cloud_fetch(home: &Path, address: &ObjectAddress) -> Result<Vec<u8>, St
 
 async fn cloud_delete(home: &Path, address: &ObjectAddress) -> Result<(), String> {
     let env = mailbox_environment(home)?;
-    let url = crate::mailbox::public_read_url(env, encrypted_mailbox::ObjectKind::Mailbox, address)
-        .map_err(map_mailbox)?;
+    let raw_url =
+        crate::mailbox::public_read_url(env, encrypted_mailbox::ObjectKind::Mailbox, address)
+            .map_err(map_mailbox)?;
+    let url = crate::cloud_backup_client::https(&raw_url)
+        .map_err(|_| "pairing mailbox delete URL must use https".to_string())?;
     let http = crate::cloud_backup_client::build_shared_http_client()
         .map_err(|_| "pairing mailbox transport failed".to_string())?;
     let response = http
         .delete(url)
+        .timeout(Duration::from_secs(30))
         .send()
         .await
         .map_err(|_| "pairing mailbox transport failed".to_string())?;
-    if matches!(response.status().as_u16(), 200 | 204 | 404) {
-        Ok(())
-    } else {
-        Err(format!(
+    match response.status().as_u16() {
+        200 | 204 | 404 => Ok(()),
+        status @ (403 | 405) => {
+            tracing::debug!(
+                status,
+                "pairing mailbox public endpoint refused DELETE; relying on TTL and local key deletion"
+            );
+            Ok(())
+        }
+        _ => Err(format!(
             "pairing mailbox delete was refused: {}",
             response.status()
-        ))
+        )),
     }
 }
 

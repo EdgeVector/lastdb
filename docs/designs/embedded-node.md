@@ -35,7 +35,7 @@ Default features stay `sentry-telemetry`.
 | `pairing_poll` | Fetch the sealed object. Returns the node fingerprint and database names, or nothing when the Mac has not exported. Does not commit. |
 | `pairing_commit` | Confirm the fingerprint, install the registry and a fresh device id, and return the 32-byte seed. Does not write `identity.key`. A cleanup failure is `mailbox_cleanup`; the seed is still returned. |
 | `pairing_cancel` | Delete the one-time key and the mailbox object. The payload cannot be imported after this. |
-| `open_with_seed` | Open the home with the seed the host stored. Does not read or write `identity.key`. |
+| `open_with_seed` | Open the home with the seed the host stored. Does not write `identity.key`; succeeds when absent, and refuses to open if an existing `identity.key` holds a different seed. |
 | `recovery_phrase` / `confirm_recovery_phrase` | Words for a node this process just created, until the person confirms. Derived from the in-memory seed. Not logged, and not read from `identity.key`. |
 | `create_database` / `list_databases` | Create a database from a setup document the caller passes (JSON bytes) and list the registry. LastDB does not vendor that document. |
 | `put_record` / `get_record` / `list_records` / `read_original` | Keyed records in the schemas that setup declared. Each call refuses `lastdb:core:pairing`, any other `lastdb:core:` namespace, and a schema the setup did not declare. The grant is those names, never `"*"`. A file-backed record is keyed by the content hash of its original, and those bytes are sealed into the store before the call returns. |

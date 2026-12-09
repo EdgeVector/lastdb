@@ -403,6 +403,8 @@
       "identity_key": "identity.key",
       "last_boot_error": "last_boot_error.txt",
       "log_sync_dir": "log-sync",
+      "log_sync_pairing_new_stores_file": "pairing-new-stores",
+      "log_sync_pairing_session_file": "pairing-session",
       "log_sync_wake_file": "wake",
       "logs_dir": "logs",
       "mailbox_disabled": "mailbox-disabled",
