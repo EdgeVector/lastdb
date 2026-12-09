@@ -57,12 +57,13 @@ impl Node {
             .as_slice()
             .try_into()
             .map_err(|_| "the node seed is 32 bytes".to_string())?;
-        Self::open_at(data_dir, Some(Zeroizing::new(bytes)))
+        let seed = Zeroizing::new(bytes);
+        Self::open_at(data_dir, Some(&seed))
     }
 
     fn open_at(
         data_dir: impl AsRef<Path>,
-        seed: Option<Zeroizing<[u8; 32]>>,
+        seed: Option<&Zeroizing<[u8; 32]>>,
     ) -> Result<Self, String> {
         let home = data_dir.as_ref();
         if home.as_os_str().is_empty() {
@@ -70,13 +71,13 @@ impl Node {
         }
         let lock = lock_home(home)?;
         let rt = runtime()?;
-        let host = boot_open(&rt, home, &seed)?;
+        let host = boot_open(&rt, home, seed)?;
         Ok(Self {
             rt,
             #[cfg(feature = "embedded")]
             home: home.to_path_buf(),
             #[cfg(feature = "embedded")]
-            external_seed: seed,
+            external_seed: seed.cloned(),
             host: Mutex::new(Some(host)),
             _lock: lock,
         })
@@ -234,7 +235,7 @@ impl Node {
 fn boot_open(
     rt: &tokio::runtime::Runtime,
     home: &Path,
-    seed: &Option<Zeroizing<[u8; 32]>>,
+    seed: Option<&Zeroizing<[u8; 32]>>,
 ) -> Result<Arc<Host>, String> {
     #[cfg(feature = "embedded")]
     if let Some(seed) = seed {

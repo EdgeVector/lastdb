@@ -164,6 +164,7 @@ fn view(bundle: &Bundle) -> Preview {
     }
 }
 
+#[derive(Clone, Copy)]
 enum SeedPlace {
     File,
     Host,
