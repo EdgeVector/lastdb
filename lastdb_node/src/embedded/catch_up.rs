@@ -10,13 +10,10 @@ use crate::host::Host;
 pub(super) fn boot_host(
     rt: &tokio::runtime::Runtime,
     home: &Path,
-    relay_url: Option<String>,
+    relay_url: Option<&str>,
 ) -> Result<Arc<Host>, String> {
     let home_buf = home.to_path_buf();
-    #[cfg(feature = "embedded")]
-    let boot_relay = relay_url.clone();
-    #[cfg(not(feature = "embedded"))]
-    let boot_relay = relay_url;
+    let boot_relay = relay_url.map(str::to_owned);
     let host = run_on_worker(rt, async move {
         Host::boot_with_relay(&home_buf, boot_relay)
             .await
@@ -24,7 +21,7 @@ pub(super) fn boot_host(
     })?;
     #[cfg(feature = "embedded")]
     {
-        replay(rt, home, host, None, relay_url.as_deref())
+        replay(rt, home, host, None, relay_url)
     }
     #[cfg(not(feature = "embedded"))]
     run_on_worker(rt, async move {
@@ -39,17 +36,17 @@ pub(super) fn boot_host_with_seed(
     rt: &tokio::runtime::Runtime,
     home: &Path,
     seed: &zeroize::Zeroizing<[u8; 32]>,
-    relay_url: Option<String>,
+    relay_url: Option<&str>,
 ) -> Result<Arc<Host>, String> {
     let home_buf = home.to_path_buf();
     let seed_owned = seed.clone();
-    let boot_relay = relay_url.clone();
+    let boot_relay = relay_url.map(str::to_owned);
     let host = run_on_worker(rt, async move {
         Host::boot_with_seed(&home_buf, seed_owned, boot_relay)
             .await
             .map(Arc::new)
     })?;
-    replay(rt, home, host, Some(seed), relay_url.as_deref())
+    replay(rt, home, host, Some(seed), relay_url)
 }
 
 /// Close the open store, open it again, and replay from the relay. A snapshot
