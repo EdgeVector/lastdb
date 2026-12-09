@@ -1,14 +1,17 @@
 //! Local preflight for a registry submission.
 
-use super::{interface_publish::publish_payload, registry, PublishArgs};
+use super::{
+    interface_publish::build_publish_payload, publish_tarball::validate_source_tarball, registry,
+    PublishArgs,
+};
 use serde_json::{json, Value};
-use std::path::Path;
 
-fn validate(home: &Path, args: &PublishArgs) -> Result<Value, (&'static str, String)> {
+fn validate(args: &PublishArgs) -> Result<Value, (&'static str, String)> {
     if !matches!(args.env.as_deref(), None | Some("dev" | "prod")) {
         return Err(("declaration", "--env must be dev or prod".into()));
     }
-    let listing = publish_payload(home, args).map_err(|error| ("declaration", error))?;
+    let listing = build_publish_payload(None, args, None)
+        .map_err(|error| ("declaration", error))?;
     let manifest = args
         .manifest
         .canonicalize()
@@ -28,17 +31,21 @@ fn validate(home: &Path, args: &PublishArgs) -> Result<Value, (&'static str, Str
         return Err(("install_plan", "use lastdb-app.json at the Git root".into()));
     }
     let plan = registry::local_install_plan(root, app).map_err(|error| ("install_plan", error))?;
+    let sha = listing["sha"]
+        .as_str()
+        .ok_or(("declaration", "publish payload requires sha".into()))?;
+    validate_source_tarball(&manifest, sha).map_err(|error| ("source_tarball", error))?;
     Ok(json!({"ok": true, "listing": listing, "install": plan["install"]}))
 }
 
-pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
-    match validate(home, args) {
+pub(super) fn run(args: &PublishArgs) -> Result<(), String> {
+    match validate(args) {
         Ok(report) => {
             if args.json {
                 println!("{report}");
             } else {
                 println!(
-                    "Validated registry declaration and install plan for {}.",
+                    "Validated registry declaration, source tarball, and install plan for {}.",
                     report["listing"]["app_id"]
                 );
             }

@@ -187,7 +187,7 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             pin_app_env(&home, None)?;
             lifecycle::status_apps(&home, app_id.as_deref(), check)
         }
-        AppCommand::Publish(args) if args.dry_run => publish_preview::run(&home, &args),
+        AppCommand::Publish(args) if args.dry_run => publish_preview::run(&args),
         AppCommand::Publish(args) => interface_publish::publish_interface(&home, &args),
         AppCommand::PublishKey { action } => publish_key::run(&home, action),
         AppCommand::DevInstall(args) => dev_install::install(&home, &args),

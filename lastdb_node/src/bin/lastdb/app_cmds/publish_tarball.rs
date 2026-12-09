@@ -103,6 +103,10 @@ fn create_source_tarball(manifest: &Path, sha: &str) -> Result<(Vec<u8>, String)
     Ok((out.stdout, digest))
 }
 
+pub(super) fn validate_source_tarball(manifest: &Path, sha: &str) -> Result<(), String> {
+    create_source_tarball(manifest, sha).map(|_| ())
+}
+
 pub(super) fn upload_root(
     manifest: &Path,
     target: &RegistryTarget,
