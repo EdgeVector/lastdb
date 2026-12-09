@@ -64,6 +64,8 @@ pub(crate) use personal::{
     request_snapshot, snapshot_status, write_path, WritePath, SNAPSHOT_NOT_ADMITTED,
 };
 pub use personal::{restore_databases, RestoreReport, SnapshotBase};
+// The owner socket is the only caller. An embedded or iOS build has no socket.
+#[cfg(not(any(feature = "embedded", target_os = "ios")))]
 pub(crate) use proposal::{
     status as write_status, submit as submit_share_write, ContributionError,
 };

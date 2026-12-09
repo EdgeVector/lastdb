@@ -15,6 +15,8 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use zeroize::Zeroizing;
+
 use crate::host::{lock_home, HomeLock, Host};
 
 /// One open home. The lock is held until this value is dropped.
@@ -22,6 +24,10 @@ pub struct Node {
     rt: tokio::runtime::Runtime,
     #[cfg(feature = "embedded")]
     home: PathBuf,
+    /// Set when the host supplied the seed. Reopen uses it and does not create
+    /// `identity.key`.
+    #[cfg(feature = "embedded")]
+    external_seed: Option<Zeroizing<[u8; 32]>>,
     host: Mutex<Option<Arc<Host>>>,
     _lock: HomeLock,
 }
@@ -33,17 +39,44 @@ impl Node {
     ///
     /// The home cannot be locked or a database cannot be opened.
     pub fn open(data_dir: impl AsRef<Path>) -> Result<Self, String> {
+        Self::open_at(data_dir, None)
+    }
+
+    /// Open `data_dir` with a seed the host holds in memory.
+    ///
+    /// Does not write `identity.key`. A later catch-up uses the same
+    /// seed. The shipping daemon does not call this.
+    ///
+    /// # Errors
+    ///
+    /// The seed is not 32 bytes, the home cannot be locked, or a database
+    /// cannot be opened.
+    #[cfg(feature = "embedded")]
+    pub fn open_with_seed(data_dir: impl AsRef<Path>, seed: Vec<u8>) -> Result<Self, String> {
+        let bytes: [u8; 32] = seed
+            .try_into()
+            .map_err(|_| "the node seed is 32 bytes".to_string())?;
+        let seed = Zeroizing::new(bytes);
+        Self::open_at(data_dir, Some(&seed))
+    }
+
+    fn open_at(
+        data_dir: impl AsRef<Path>,
+        seed: Option<&Zeroizing<[u8; 32]>>,
+    ) -> Result<Self, String> {
         let home = data_dir.as_ref();
         if home.as_os_str().is_empty() {
             return Err("data_dir is empty".into());
         }
         let lock = lock_home(home)?;
         let rt = runtime()?;
-        let host = catch_up::boot_host(&rt, home)?;
+        let host = boot_open(&rt, home, seed)?;
         Ok(Self {
             rt,
             #[cfg(feature = "embedded")]
             home: home.to_path_buf(),
+            #[cfg(feature = "embedded")]
+            external_seed: seed.cloned(),
             host: Mutex::new(Some(host)),
             _lock: lock,
         })
@@ -188,9 +221,28 @@ impl Node {
     }
 
     #[cfg(feature = "embedded")]
+    pub(super) fn external_seed(&self) -> Option<Zeroizing<[u8; 32]>> {
+        self.external_seed.clone()
+    }
+
+    #[cfg(feature = "embedded")]
     pub(super) fn runtime(&self) -> &tokio::runtime::Runtime {
         &self.rt
     }
+}
+
+fn boot_open(
+    rt: &tokio::runtime::Runtime,
+    home: &Path,
+    seed: Option<&Zeroizing<[u8; 32]>>,
+) -> Result<Arc<Host>, String> {
+    #[cfg(feature = "embedded")]
+    if let Some(seed) = seed {
+        return catch_up::boot_host_with_seed(rt, home, seed);
+    }
+    #[cfg(not(feature = "embedded"))]
+    let _ = seed;
+    catch_up::boot_host(rt, home)
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime, String> {

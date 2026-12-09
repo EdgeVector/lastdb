@@ -31,7 +31,9 @@ use crate::mailbox::MailboxError;
 pub use canary::seal_canary;
 pub use code::show_code;
 pub use export::{export, ExportReport};
-pub use import::{commit, preview, CommitReport, Preview};
+pub use import::{
+    cancel, commit, commit_for_host, poll, preview, CommitReport, HostCommit, Preview,
+};
 
 /// Core mailbox namespace. It cannot be an app id (`valid_app_id` rejects `:`).
 pub const NAMESPACE: &str = "lastdb:core:pairing";
@@ -47,6 +49,8 @@ pub const LOCAL_MAILBOX: &str = "LASTDB_DEV_LOCAL_MAILBOX";
 pub const OFF: &str = "device pairing is off; set LASTDB_PAIRING=1 to use it";
 
 pub const SIZE_ERROR: &str = "pairing export exceeds the 64 KiB mailbox cap";
+
+pub(crate) const NOT_IN_MAILBOX: &str = "pairing object is not in the mailbox";
 
 const SESSION_FILE: &str = "pairing-session";
 const TTL_MS: u64 = 10 * 60 * 1000;

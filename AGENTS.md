@@ -291,13 +291,21 @@ service.
 This authorizes only:
 
 - `lastdb_ffi/src/bin/embedded_proof.rs`
+- `lastdb_ffi/src/bin/pairing_ffi_proof.rs`
+- `scripts/operations/pairing_ffi_proof.py`
 - the `embedded_node` job in `.github/workflows/ci-required.yml`
+- the embedded pairing leg of the `pairing_proof` job in `.github/workflows/ci-required.yml`
 - `.github/workflows/embedded-ios.yml`
 
 `embedded_node` builds `lastdb_ffi` with `--features embedded` on the existing
 Linux runner and runs the proof. One device writes a record. A second device
 of the same identity is behind the relay's trim. In-process catch-up installs
 the snapshot, and the other device's record is readable. The proof does not sleep.
+
+`pairing_proof` also builds that FFI binary and runs `pairing_ffi_proof.py`.
+A daemon exports. The FFI process imports, reads the personal database, and
+cancels a second session. The seed stays in the FFI process. The proof does
+not sleep.
 
 `embedded-ios.yml` runs on pull requests that touch `lastdb_ffi` or
 `lastdb_node` (and the workspace files those builds use), on main for those

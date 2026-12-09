@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use lastdb_ffi::{pairing_import, Node};
+use lastdb_ffi::Node;
 
 fn main() -> ExitCode {
     // Restore and catch-up boot the store on the calling thread. The daemon
@@ -83,11 +83,6 @@ fn prove() -> Result<(), String> {
         ));
     }
     same_process(&homes)?;
-    let paired = pairing_import(b"not-a-bundle".to_vec())
-        .map_or_else(|error| error.to_string(), |()| String::new());
-    if !paired.contains("pairing_import is not linked") {
-        return Err(format!("pairing hook returned {paired:?}"));
-    }
     drop(peer);
     drop(writer);
     let _ = std::fs::remove_dir_all(&homes.root);

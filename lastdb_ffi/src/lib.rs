@@ -3,11 +3,18 @@
 //! Swift (and other UniFFI targets) call [`Node`]. The shipping macOS and
 //! Linux daemon is a different binary and does not link this crate.
 //!
-//! `pairing_import` is a named stub. A later change adds
-//! `lastdb_node::pairing::pairing_import` and this function will call it.
-//! This change does not implement pairing.
+//! Phone pairing is compiled with the `embedded` feature and still requires
+//! `LASTDB_PAIRING=1`. It calls `lastdb_node::pairing` and returns the node
+//! seed to the host instead of writing `identity.key`.
 
 use std::sync::Arc;
+
+#[cfg(feature = "embedded")]
+mod pairing;
+#[cfg(feature = "embedded")]
+pub use pairing::{
+    pairing_cancel, pairing_commit, pairing_poll, pairing_start, PairingImported, PairingPreview,
+};
 
 uniffi::setup_scaffolding!();
 
@@ -24,7 +31,7 @@ pub enum FfiError {
 }
 
 impl FfiError {
-    fn node(message: impl Into<String>) -> Self {
+    pub(crate) fn node(message: impl Into<String>) -> Self {
         Self::Node {
             message: message.into(),
         }
@@ -99,6 +106,36 @@ impl Node {
     }
 }
 
+/// Open with a seed the host stored. A separate export so the constructor
+/// is absent unless this crate's `embedded` feature is on. A `cfg` on a
+/// method inside the impl above is dropped by the UniFFI export, which then
+/// looks up `Node::open_with_seed` on a build that does not have it.
+#[cfg(feature = "embedded")]
+#[uniffi::export]
+impl Node {
+    /// Open the node with a seed the host stored.
+    ///
+    /// `seed` is the 32 bytes [`pairing_commit`] returned. This does not write
+    /// `identity.key`. `relay_url` is applied the same way as [`open`].
+    ///
+    /// # Errors
+    ///
+    /// The seed is not 32 bytes, or the home could not be opened.
+    #[uniffi::constructor]
+    pub fn open_with_seed(
+        data_dir: String,
+        relay_url: Option<String>,
+        seed: Vec<u8>,
+    ) -> Result<Arc<Self>, FfiError> {
+        if let Some(url) = relay_url.filter(|url| !url.is_empty()) {
+            apply_relay_url(&url);
+        }
+        let inner =
+            lastdb_node::embedded::Node::open_with_seed(data_dir, seed).map_err(FfiError::node)?;
+        Ok(Arc::new(Self { inner }))
+    }
+}
+
 impl Node {
     /// Leave the behind mark without re-exec. The proof calls this. It is not
     /// part of the UniFFI surface.
@@ -139,22 +176,6 @@ impl Node {
             .publish_snapshot_and_sweep()
             .map_err(FfiError::node)
     }
-}
-
-/// Import a pairing bundle from another device.
-///
-/// The core function this will call is `lastdb_node::pairing::pairing_import`.
-/// That function is not in this tree yet, so the hook stays unlinked.
-///
-/// # Errors
-///
-/// Always, until pairing is linked. The message names the core function.
-#[uniffi::export]
-pub fn pairing_import(bundle: Vec<u8>) -> Result<(), FfiError> {
-    let _bundle = bundle;
-    Err(FfiError::node(
-        "pairing_import is not linked; lastdb_node::pairing::pairing_import is added in a later change",
-    ))
 }
 
 fn apply_relay_url(url: &str) {
