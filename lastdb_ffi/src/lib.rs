@@ -60,25 +60,38 @@ impl Node {
 
     /// Open the node with a seed the host stored.
     ///
-    /// `seed` is the 32 bytes [`pairing_commit`] returned. This does not write
-    /// `identity.key`. `relay_url` is applied the same way as [`open`].
+    /// `seed` is the 32 bytes `pairing_commit` returned. This does not write
+    /// `identity.key`. `relay_url` is applied the same way as [`open`]. The
+    /// real open is compiled with the `embedded` feature. A cfg on this
+    /// constructor is dropped by the UniFFI impl export, so the other builds
+    /// return an error from the body.
     ///
     /// # Errors
     ///
-    /// The seed is not 32 bytes, or the home could not be opened.
-    #[cfg(feature = "embedded")]
+    /// This build is not embedded, the seed is not 32 bytes, or the home
+    /// could not be opened.
     #[uniffi::constructor]
     pub fn open_with_seed(
         data_dir: String,
         relay_url: Option<String>,
         seed: Vec<u8>,
     ) -> Result<Arc<Self>, FfiError> {
-        if let Some(url) = relay_url.filter(|url| !url.is_empty()) {
-            apply_relay_url(&url);
+        #[cfg(not(feature = "embedded"))]
+        {
+            let _ = (data_dir, relay_url, seed);
+            return Err(FfiError::node(
+                "open_with_seed is compiled only with the embedded feature",
+            ));
         }
-        let inner =
-            lastdb_node::embedded::Node::open_with_seed(data_dir, seed).map_err(FfiError::node)?;
-        Ok(Arc::new(Self { inner }))
+        #[cfg(feature = "embedded")]
+        {
+            if let Some(url) = relay_url.filter(|url| !url.is_empty()) {
+                apply_relay_url(&url);
+            }
+            let inner = lastdb_node::embedded::Node::open_with_seed(data_dir, seed)
+                .map_err(FfiError::node)?;
+            Ok(Arc::new(Self { inner }))
+        }
     }
 
     /// One sync turn. An embedded build that fell behind catches up in this
