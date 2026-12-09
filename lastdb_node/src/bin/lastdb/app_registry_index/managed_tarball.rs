@@ -62,6 +62,12 @@ pub(super) fn fetch_source(checkout: &Path, resolution: &Resolution) -> Result<(
     if fetch_and_unpack(checkout, resolution)? {
         return Ok(());
     }
+    if resolution.raw_base.is_some() {
+        return Err(format!(
+            "signed registry tarball metadata is missing for {}@{}",
+            resolution.entry.app_id, resolution.entry.sha
+        ));
+    }
     super::managed_manifest::clone_source(checkout, &resolution.entry)
 }
 
@@ -179,8 +185,9 @@ fn download_tarball(
             )
         });
     }
-    let suffix = format!("/{}/api/{}.json", entry.channel, entry.api_version);
-    let Some(dir_base) = resolution.index.strip_suffix(&suffix) else {
+    let Some(dir_base) =
+        super::strip_interface_suffix(&resolution.index, &entry.channel, entry.api_version)
+    else {
         return Err(format!(
             "cannot resolve signed tarball location for index '{}'",
             resolution.index

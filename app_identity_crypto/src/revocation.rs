@@ -355,7 +355,7 @@ pub fn revocation_matches_entry(revocation: &SignedAppRevocation, entry: &ListEn
         AppRevocationTargetType::DelegateKey | AppRevocationTargetType::PublisherKey
     );
     if stmt.app_id != entry.app_id
-        || stmt.channel != entry.channel
+        || (!key_wide && stmt.channel != entry.channel)
         || (!key_wide && stmt.api_version != entry.api_version)
         || revocation.signer_key != entry.publisher_key
     {

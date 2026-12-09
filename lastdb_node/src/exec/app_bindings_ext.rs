@@ -1,6 +1,6 @@
 //! `POST /v1/x/app_bind` validation and launcher socket-directory helpers.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::ErrorKind;
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
@@ -35,6 +35,34 @@ pub(super) fn serve_owner_bind(
             .data_dir
             .as_deref()
             .ok_or_else(|| reply::HostError::new(403, "the app grant has no data directory"))?;
+        let consumer_pid = request_consumer_pid(req);
+        let launcher_dir = req
+            .header("X-LastDB-Launcher-Dir")
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let register_only = req.header("X-LastDB-Register-Only").map(str::trim) == Some("1");
+        if let Some(dir_name) = launcher_dir {
+            if !grant.extensions.contains("app_bind") {
+                return Err(reply::HostError::new(
+                    403,
+                    format!(
+                        "the app {} did not declare the extension app_bind",
+                        grant.app
+                    ),
+                ));
+            }
+            bindings.register_launcher_dir(dir_name, Some(&bind.app), consumer_pid)?;
+        }
+        bindings.reap_stale_before_bind(
+            &host.app_grants,
+            &bind.app,
+            base,
+            launcher_dir.map(|_| bind.app.as_str()),
+            launcher_dir,
+        );
+        if register_only {
+            return Ok((String::new(), String::new()));
+        }
         let (database, data) = match bind.database.as_deref() {
             Some(db) => {
                 let database = app_api::target(Some(db), host)?.id;
@@ -43,14 +71,13 @@ pub(super) fn serve_owner_bind(
             }
             None => (None, base.to_path_buf()),
         };
-        bindings.reap_stale_before_bind(&host.app_grants, &bind.app, base, None, None);
         let binding = Arc::new(AppBinding::new(
             bind.app,
             database,
             base.to_path_buf(),
             data,
         ));
-        bindings.start_in(binding, None, None, request_consumer_pid(req))
+        bindings.start_in(binding, None, None, consumer_pid)
     })();
     match result {
         Ok((socket, data_dir)) => reply::json_ok(&AppBindReply { socket, data_dir }),
@@ -59,6 +86,7 @@ pub(super) fn serve_owner_bind(
 }
 
 const MAX_VERIFIED_SESSIONS: usize = 1024;
+const MAX_TRACKED_PIDS: usize = 32;
 
 pub(super) struct ConsumerTracker {
     pids: BTreeSet<i32>,
@@ -66,54 +94,60 @@ pub(super) struct ConsumerTracker {
 }
 
 impl ConsumerTracker {
-    pub(super) fn new(consumer_pid: Option<i32>, is_owner: bool) -> Self {
+    pub(super) fn new(consumer_pid: Option<i32>) -> Self {
         let mut pids = BTreeSet::new();
         if let Some(pid) = consumer_pid {
             pids.insert(pid);
         }
         Self {
             pids,
-            untracked: is_owner && consumer_pid.is_none(),
+            untracked: consumer_pid.is_none(),
         }
     }
 
-    pub(super) fn record(&mut self, consumer_pid: Option<i32>, is_owner: bool) {
+    pub(super) fn record(&mut self, consumer_pid: Option<i32>) {
         self.pids.retain(|&pid| pid_or_pgrp_alive(pid));
-        if let Some(pid) = consumer_pid {
-            self.pids.insert(pid);
-        } else if is_owner {
+        let Some(pid) = consumer_pid else {
             self.untracked = true;
+            return;
+        };
+        if self.pids.contains(&pid) {
+            return;
         }
+        if self.pids.len() >= MAX_TRACKED_PIDS {
+            self.untracked = true;
+            return;
+        }
+        self.pids.insert(pid);
     }
 
     pub(super) fn known_exited(&self) -> bool {
-        !self.untracked && self.pids.iter().all(|&pid| !pid_or_pgrp_alive(pid))
+        !self.untracked
+            && !self.pids.is_empty()
+            && self.pids.iter().all(|&pid| !pid_or_pgrp_alive(pid))
     }
 }
 
 fn request_consumer_pid(req: &UdsRequest) -> Option<i32> {
-    req.header("X-LastDB-Consumer-Pid")
+    req.header(lastdb_api::limits::headers::X_LASTDB_CONSUMER_PID)
         .and_then(|val| val.trim().parse::<i32>().ok())
         .filter(|&pid| pid > 1)
 }
 
 fn signal_zero_alive(target: libc::pid_t) -> bool {
-    // SAFETY: signal 0 checks process or process-group existence without delivering a signal.
-    let rc = unsafe { libc::kill(target, 0) };
-    rc == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+    // SAFETY: signal 0 checks same-UID process or process-group existence without delivering a signal.
+    unsafe { libc::kill(target, 0) == 0 }
 }
 
 fn pid_or_pgrp_alive(pid: i32) -> bool {
-    if pid <= 1 {
-        return true;
-    }
-    signal_zero_alive(pid) || signal_zero_alive(-pid)
+    pid > 1 && (signal_zero_alive(pid) || signal_zero_alive(-pid))
 }
 
 #[derive(Default)]
 pub(super) struct LauncherSessions {
     active_dirs: BTreeSet<PathBuf>,
     verified: VecDeque<(String, Option<String>)>,
+    owners: BTreeMap<String, ConsumerTracker>,
 }
 
 impl LauncherSessions {
@@ -131,6 +165,23 @@ impl LauncherSessions {
         }
         self.verified
             .push_back((name.to_owned(), caller.map(str::to_owned)));
+    }
+
+    pub(super) fn register_owner(
+        &mut self,
+        name: &str,
+        caller: Option<&str>,
+        consumer_pid: Option<i32>,
+    ) -> Result<(), reply::HostError> {
+        self.ensure_or_restore(name, caller)?;
+        match self.owners.get_mut(name) {
+            Some(tracker) => tracker.record(consumer_pid),
+            None => {
+                self.owners
+                    .insert(name.to_owned(), ConsumerTracker::new(consumer_pid));
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn ensure_or_restore(
@@ -189,19 +240,27 @@ impl LauncherSessions {
                 .as_deref()
                 .is_none_or(|app_id| grants.get(app_id).is_some())
         });
-        for dir_name in touched_dirs {
+        let mut candidates: BTreeSet<String> = touched_dirs.clone();
+        for (dir_name, tracker) in &self.owners {
+            if tracker.known_exited() {
+                candidates.insert(dir_name.clone());
+            }
+        }
+        for dir_name in candidates {
             if Some(dir_name.as_str()) != active_launcher_dir
                 && !still_used.contains(dir_name.as_str())
             {
-                let dir = Path::new("/tmp").join(dir_name);
+                let dir = Path::new("/tmp").join(&dir_name);
                 if !std::fs::remove_dir(&dir).is_err_and(|err| err.kind() != ErrorKind::NotFound) {
                     self.active_dirs.remove(&dir);
+                    self.owners.remove(&dir_name);
                 }
             }
         }
     }
 
     pub(super) fn take_active(&mut self) -> BTreeSet<PathBuf> {
+        self.owners.clear();
         self.verified.clear();
         std::mem::take(&mut self.active_dirs)
     }

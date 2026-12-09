@@ -59,7 +59,7 @@ pub(crate) fn revocation_matches_with_rotations(
         AppRevocationTargetType::DelegateKey | AppRevocationTargetType::PublisherKey
     );
     if stmt.app_id != entry.app_id
-        || stmt.channel != entry.channel
+        || (!key_wide && stmt.channel != entry.channel)
         || (!key_wide && stmt.api_version != entry.api_version)
     {
         return false;
@@ -101,6 +101,51 @@ pub(crate) fn is_entry_revoked_with_rotations(
     rotations: &[super::SignedAppKeyRotation],
 ) -> bool {
     matching_revocation_with_rotations(entry, revocations, rotations).is_some()
+}
+
+fn revocation_matches_tarball_with_rotations(
+    revocation: &super::SignedAppRevocation,
+    app_id: &str,
+    meta: &app_identity_crypto::RegistryTarballMeta,
+    rotations: &[super::SignedAppKeyRotation],
+    all_revocations: &[super::SignedAppRevocation],
+) -> bool {
+    use app_identity_crypto::AppRevocationTargetType;
+    let stmt = &revocation.statement;
+    if stmt.app_id != app_id {
+        return false;
+    }
+    let target_matches = match stmt.target.target_type {
+        AppRevocationTargetType::DelegateKey => meta
+            .publisher_delegation
+            .as_ref()
+            .is_some_and(|d| d.delegate_key == stmt.target.value),
+        AppRevocationTargetType::PublisherKey => meta.publisher_key == stmt.target.value,
+        AppRevocationTargetType::Version | AppRevocationTargetType::Sha => false,
+    };
+    if !target_matches {
+        return false;
+    }
+    revocation.signer_key == meta.publisher_key
+        || (!rotations.is_empty()
+            && app_identity_crypto::has_unrevoked_rotation_path(
+                app_id,
+                &meta.publisher_key,
+                &revocation.signer_key,
+                rotations,
+                all_revocations,
+            ))
+}
+
+pub(crate) fn is_tarball_revoked_with_rotations(
+    app_id: &str,
+    meta: &app_identity_crypto::RegistryTarballMeta,
+    revocations: &[super::SignedAppRevocation],
+    rotations: &[super::SignedAppKeyRotation],
+) -> bool {
+    revocations.iter().any(|rev| {
+        revocation_matches_tarball_with_rotations(rev, app_id, meta, rotations, revocations)
+    })
 }
 
 /// True when `next` widens an installed app's LastDB `access` grant beyond `prior`

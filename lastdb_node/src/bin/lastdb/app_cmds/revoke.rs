@@ -64,7 +64,7 @@ fn target_channels<'a>(
     }
     match target.target_type {
         AppRevocationTargetType::DelegateKey | AppRevocationTargetType::PublisherKey => {
-            Ok(vec!["next", "stable"])
+            Ok(vec!["stable", "next"])
         }
         AppRevocationTargetType::Version | AppRevocationTargetType::Sha => Ok(vec!["next"]),
     }
@@ -102,16 +102,46 @@ pub(super) fn run(home: &Path, args: &RevokeAppArgs) -> Result<(), String> {
         &auth,
         &target,
         |credential, source| {
+            let multi = signed_list.len() > 1;
             let mut status = String::new();
+            let mut succeeded = Vec::new();
+            let mut failures = Vec::new();
             for signed in &signed_list {
-                let reply = crate::block_on(
+                let ch = signed.statement.channel.as_str();
+                match crate::block_on(
                     "app revoke",
                     post(&target.url, credential, source, &args.app_id, signed),
-                )?;
-                if reply.status != "revoked" {
-                    return Err("registry did not confirm revocation".into());
+                ) {
+                    Ok(reply) if reply.status == "revoked" => {
+                        status = reply.status;
+                        succeeded.push(ch);
+                    }
+                    Ok(_) => {
+                        let msg = "registry did not confirm revocation";
+                        failures.push(if multi {
+                            format!("{ch}: {msg}")
+                        } else {
+                            msg.to_owned()
+                        });
+                    }
+                    Err(err) => {
+                        failures.push(if multi { format!("{ch}: {err}") } else { err });
+                    }
                 }
-                status = reply.status;
+            }
+            if !failures.is_empty() {
+                if succeeded.is_empty() {
+                    return Err(if failures.len() == 1 {
+                        failures.remove(0)
+                    } else {
+                        format!("revocation failed ({})", failures.join("; "))
+                    });
+                }
+                return Err(format!(
+                    "revocation succeeded on [{}] but failed on {}",
+                    succeeded.join(", "),
+                    failures.join("; ")
+                ));
             }
             Ok(status)
         },

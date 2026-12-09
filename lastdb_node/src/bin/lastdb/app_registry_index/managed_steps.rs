@@ -41,19 +41,33 @@ pub(super) fn registry_poll() -> bool {
     std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() == Ok("1")
 }
 
+pub(super) fn consent_summary_pretty(
+    plan: &InstallPlan,
+    access: Option<&app_identity_crypto::Access>,
+) -> Result<String, String> {
+    match access {
+        Some(access) => {
+            serde_json::to_string_pretty(&serde_json::json!({ "access": access, "install": plan }))
+                .map_err(str_err)
+        }
+        None => serde_json::to_string_pretty(plan).map_err(str_err),
+    }
+}
+
 /// The background updater never accepts an install, so it names the app once
 /// instead of printing the whole plan on every pass.
 pub(super) fn print_install_consent(
     plan: &InstallPlan,
     app_id: &str,
     publisher_key: &str,
+    access: Option<&app_identity_crypto::Access>,
 ) -> Result<(), String> {
     if registry_poll() {
         eprintln!(
             "Install consent needed for {app_id} (publisher {publisher_key}); review it with 'lastdb app upgrade {app_id}'"
         );
     } else {
-        let pretty = serde_json::to_string_pretty(plan).map_err(str_err)?;
+        let pretty = consent_summary_pretty(plan, access)?;
         eprintln!("Install consent for {app_id} (publisher {publisher_key}): {pretty}");
     }
     Ok(())
@@ -118,13 +132,28 @@ fn run_steps(
 }
 
 fn step_log(app: &str) -> Result<PathBuf, String> {
-    let root = super::managed::app_root(app)?;
-    std::fs::create_dir_all(&root).map_err(str_err)?;
-    let root_meta = std::fs::symlink_metadata(&root).map_err(str_err)?;
-    if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
-        return Err("managed app root must be a real directory".into());
+    let log_dir = if app_sandbox::caller_is_sandboxed() {
+        let same_app = std::env::var("LASTDB_APP").as_deref() == Ok(app)
+            || std::env::var("LASTDB_APP_ID").as_deref() == Ok(app);
+        let base = same_app
+            .then(|| std::env::var_os("LASTDB_APP_DATA"))
+            .flatten()
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute());
+        match base {
+            Some(data_dir) => data_dir.join("tmp"),
+            None => super::managed::app_root(app)?.join("data").join("tmp"),
+        }
+    } else {
+        super::managed::app_root(app)?
+    };
+    std::fs::create_dir_all(&log_dir).map_err(str_err)?;
+    let dir_meta = std::fs::symlink_metadata(&log_dir).map_err(str_err)?;
+    if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() {
+        return Err("managed step log directory must be a real directory".into());
     }
-    let path = root.join(STEP_LOG_FILE);
+    let path = log_dir.join(STEP_LOG_FILE);
     log_file::prepare_append(&path, STEP_LOG_MAX_BYTES)?;
     Ok(path)
 }

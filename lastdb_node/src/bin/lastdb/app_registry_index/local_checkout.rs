@@ -169,7 +169,15 @@ fn resolve_consent(
     }
     let plan = InstallPlan::load(&stage.join("source"), &entry.app_id)?;
     let hash = plan.consent_hash()?;
-    let needs = prior.is_none_or(|r| r.consent_hash != hash || r.inactive != inactive);
+    let needs = prior.is_none_or(|r| {
+        r.consent_hash != hash
+            || r.inactive != inactive
+            || super::access_widened(
+                r.listing.access.as_ref(),
+                entry.access.as_ref(),
+                &entry.app_id,
+            )
+    });
     if !needs {
         return Ok(false);
     }
@@ -177,7 +185,7 @@ fn resolve_consent(
     if json || polling || !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         return Ok(false);
     }
-    let pretty = serde_json::to_string_pretty(&plan).map_err(str_err)?;
+    let pretty = super::managed_steps::consent_summary_pretty(&plan, entry.access.as_ref())?;
     eprintln!(
         "Install consent for {} ({}, local checkout {}): {pretty}",
         entry.app_id, entry.app_version, entry.sha
