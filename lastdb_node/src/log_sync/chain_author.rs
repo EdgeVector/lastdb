@@ -72,9 +72,15 @@ pub(super) fn owned_target(host: &Host, database_id: &str) -> Result<OwnedTarget
     let store = super::open_store(host, database_id).ok_or(ChainError::NotFound(
         "this database is not open on this node",
     ))?;
-    if !store.db_ops().native_runtime().captures_accepted() {
+    let runtime = store.db_ops().native_runtime();
+    if !runtime.captures_accepted() {
         return Err(ChainError::Conflict(
             "this database does not sign its writes on this node",
+        ));
+    }
+    if runtime.accepted_status().snapshot_required {
+        return Err(ChainError::Conflict(
+            "this database must publish its first snapshot before signing authority entries",
         ));
     }
     let author = crate::database_author::of(&host.home, database_id).ok_or(

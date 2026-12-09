@@ -102,15 +102,18 @@ impl PackRuntime {
             return Ok(());
         };
         let status = log.status();
-        if status.gap {
-            return Ok(());
-        }
-        if !status.snapshot_required {
+        if !status.gap && !status.snapshot_required {
             // Nothing is owed. A cut left by a kill between the accepted first snapshot and
             // its removal is removed now.
             return prearm::release(&self.physical);
         }
-        if !awaits_first_snapshot(status) || self.fresh_initialization_pending() {
+        if self.fresh_initialization_pending() {
+            return Ok(());
+        }
+        let interrupted_recut = log.is_unstarted_initial()
+            && !prearm::has_ready(&self.physical)
+            && (status.head > 0 || status.gap);
+        if !awaits_first_snapshot(status) && !interrupted_recut {
             return Ok(());
         }
         self.flush_native().await?;
@@ -120,12 +123,15 @@ impl PackRuntime {
             let Some(log) = &runtime.accepted else {
                 return Ok(());
             };
-            if !awaits_first_snapshot(log.status()) {
-                return Err(StorageError::invalid(
-                    "a write was captured before the first snapshot was preserved",
-                ));
+            if awaits_first_snapshot(log.status()) {
+                return prearm::stage_and_pin(&runtime, log, &key);
             }
-            prearm::stage_and_pin(&runtime, log, &key)
+            if log.is_unstarted_initial() && !prearm::has_ready(&runtime.physical) {
+                return prearm::recut_and_pin(&runtime, log, &key);
+            }
+            Err(StorageError::invalid(
+                "a write was captured before the first snapshot was preserved",
+            ))
         })
         .await
     }
@@ -176,22 +182,60 @@ impl PackRuntime {
         .await
     }
 
-    /// Seal the commit log and finish pending merges, so a snapshot holds the runs this home
-    /// keeps. Without it a later merge shrinks the local files below what the relay holds.
-    fn settle_runs(&self) -> StorageResult<()> {
+    /// Seal the commit log and finish pending merges on both the main and file run homes, so a
+    /// snapshot holds the runs this home keeps. Without it a later merge shrinks the local files
+    /// below what the relay holds.
+    pub(super) fn settle_runs(&self) -> StorageResult<()> {
         const MAX_STEPS: usize = 64;
-        let home = &self.physical.home;
-        home.seal_log().map_err(map)?;
-        for _ in 0..MAX_STEPS {
-            if !home.needs_merge()
-                || !home
-                    .merge_step_with_space(&self.space_policy)
-                    .map_err(map)?
-            {
-                break;
+        let cas_policy = laststore::space::SpacePolicy::default();
+        for (home, policy) in [
+            (&self.physical.home, &self.space_policy),
+            (&self.physical.cas, &cas_policy),
+        ] {
+            home.seal_log().map_err(map)?;
+            for _ in 0..MAX_STEPS {
+                if !home.needs_merge() || !home.merge_step_with_space(policy).map_err(map)? {
+                    break;
+                }
+                self.adopt_merged_root()?;
             }
         }
         Ok(())
+    }
+
+    /// Settle both run homes, replace the preserved first-snapshot cut with the live files, and
+    /// clear the unsent local spool entries now baked into that cut. The caller must first verify
+    /// that the relay holds no device streams or stream-covering snapshot yet.
+    pub async fn recut_initial_snapshot(
+        self: &Arc<Self>,
+        key: zeroize::Zeroizing<[u8; 32]>,
+    ) -> StorageResult<bool> {
+        let runtime = Arc::clone(self);
+        run_blocking(move || runtime.settle_runs()).await?;
+        let _write = self.enter_write().await;
+        if self.requires_recovery() {
+            return Err(StorageError::invalid(
+                "database snapshot requires a healthy writer",
+            ));
+        }
+        let Some(log) = &self.accepted else {
+            return Ok(false);
+        };
+        if !log.is_unstarted_initial() {
+            return Ok(false);
+        }
+        let runtime = Arc::clone(self);
+        run_blocking(move || {
+            let Some(log) = &runtime.accepted else {
+                return Ok(false);
+            };
+            if !log.is_unstarted_initial() {
+                return Ok(false);
+            }
+            prearm::recut_and_pin(&runtime, log, &key)?;
+            Ok(true)
+        })
+        .await
     }
 
     /// Open the files preserved by [`Self::begin_first_snapshot`]. `None` when this home needs

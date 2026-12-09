@@ -55,7 +55,7 @@ pub(super) fn snap_carries_reclaimed_file(
     snap.iter().any(|(s, m)| {
         max_del.is_none_or(|del| s > del)
             && ((s == req_stamp && matches!(m.file_write, Some(FileWrite::Put(_))))
-                || (s > req_stamp && !m.replay_subslots_only && m.file_write.is_some()))
+                || (s > req_stamp && m.file_write.is_some()))
     })
 }
 

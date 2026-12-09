@@ -165,12 +165,7 @@ impl Host {
             }
         }
         let user_hash = user_hash_from_pubkey(&keypair.public_key_base64())?;
-        let captures = databases.get(owned.default_id()).is_some_and(|database| {
-            let runtime = database.store.db_ops().native_runtime();
-            runtime.captures_accepted()
-        });
-        let cloud_sync =
-            cloud_sync::CloudSyncTracker::from_boot(home, owned.default_id(), captures);
+        let cloud_sync = cloud_sync::CloudSyncTracker::from_boot(home, owned.default_id());
         if databases.unavailable().is_empty() {
             let _ = std::fs::remove_file(home.join(recovery::LAST_BOOT_ERROR_FILE));
         }
@@ -187,6 +182,14 @@ impl Host {
             owned,
             app_grants: app_grants::AppGrants::open(home),
             ops: ops::Ops::default(),
+        })
+    }
+
+    /// True when any open owned database (`KeySource::SeedAndId`) is running without write capture.
+    pub(crate) fn has_open_uncaptured_owned(&self) -> bool {
+        self.databases.all().into_iter().any(|db| {
+            matches!(db.keys, databases::KeySource::SeedAndId)
+                && !db.store.db_ops().native_runtime().captures_accepted()
         })
     }
 

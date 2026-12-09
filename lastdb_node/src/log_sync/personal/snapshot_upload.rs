@@ -121,6 +121,7 @@ pub(super) async fn upload_and_name(
         list,
         sha256: &sha256,
         bytes: length,
+        first: opts.first,
     };
     let (again_files, again_bytes) = verify_named(ctx, client, cut, &named).await?;
     Ok((
@@ -151,7 +152,7 @@ async fn stage_cut_blobs(
     if opts.existing_snap_seq > 0 {
         super::reclaim::mark_due(ctx, &client.base, opts.existing_snap_seq);
     }
-    let uploaded = upload_files(ctx, client, cut, &list.files, held).await?;
+    let uploaded = upload_files(ctx, client, cut, &list.files, held, opts.first).await?;
     let manifest = put_manifest(ctx, client, list).await?;
     Ok((uploaded, manifest))
 }
@@ -179,6 +180,7 @@ async fn upload_files(
     cut: &DatabaseSnapshot,
     files: &[FileEntry],
     held: &BTreeMap<String, u64>,
+    first: bool,
 ) -> Result<(usize, u64), String> {
     let mut todo: Vec<&FileEntry> = files
         .iter()
@@ -200,7 +202,7 @@ async fn upload_files(
     };
     progress(0, 0);
     for entry in &todo {
-        put_file(ctx, client, cut, entry).await?;
+        put_file(ctx, client, cut, entry, first).await?;
         uploaded_files += 1;
         uploaded_bytes += entry.bytes;
         progress(uploaded_files, uploaded_bytes);
@@ -214,6 +216,7 @@ async fn put_file(
     client: &RelayClient,
     cut: &DatabaseSnapshot,
     entry: &FileEntry,
+    first: bool,
 ) -> Result<(), String> {
     let mut file = cut
         .open_file(Path::new(&entry.path))
@@ -228,7 +231,7 @@ async fn put_file(
         .await
         .map_err(|error| {
             if error.starts_with(SIZE_REFUSED) {
-                too_large(client, entry)
+                too_large(client, entry, first)
             } else {
                 error
             }
@@ -240,6 +243,7 @@ struct Named<'a> {
     list: &'a Manifest,
     sha256: &'a str,
     bytes: u64,
+    first: bool,
 }
 
 /// Ask the relay again, after the `snapshot` entry is appended: every file of the manifest and
@@ -260,7 +264,7 @@ async fn verify_named(
         if held.get(&entry.sha256) == Some(&entry.bytes) {
             continue;
         }
-        put_file(ctx, client, cut, entry).await?;
+        put_file(ctx, client, cut, entry, named.first).await?;
         files += 1;
         bytes += entry.bytes;
     }
@@ -282,15 +286,22 @@ pub(super) fn elapsed_ms(since: Instant) -> u64 {
 
 /// The error of a snapshot whose file the relay refused for its size. It names the run file by
 /// its name only, never its content or its path, and says what a person can do.
-fn too_large(client: &RelayClient, entry: &FileEntry) -> String {
+fn too_large(client: &RelayClient, entry: &FileEntry, first: bool) -> String {
     let name = Path::new(&entry.path)
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("a data file");
+    let detail = if first {
+        "Cloud sync waits for this first snapshot before uploading entries. \
+         Reduce the stored data and run `lastdb backup snapshot` (or wait for the automatic retry) \
+         to re-cut the initial snapshot, or publish once the relay's limit is raised."
+    } else {
+        "Writes and entries are not affected. \
+         The snapshot can be published when the relay's limit is raised or this node can send large files in parts."
+    };
     format!(
         "{TOO_LARGE}: the file {name} is {} bytes ({} MiB), and the relay at {} refuses a file that large. \
-         The limit of that relay on one file is smaller. Writes and entries are not affected. \
-         The snapshot can be published when the relay's limit is raised or this node can send large files in parts.",
+         The limit of that relay on one file is smaller. {detail}",
         entry.bytes,
         entry.bytes >> 20,
         super::snapshot_known::origin(&client.base),

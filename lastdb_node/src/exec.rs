@@ -150,7 +150,9 @@ fn status_route(ctx: &AccessContext, host: &Host) -> UdsResponse {
     let runtime = default
         .as_ref()
         .map(|store| store.db_ops().native_runtime());
-    let mut cloud_sync = host.cloud_sync.snapshot();
+    let captures_accepted = runtime.as_ref().is_some_and(|rt| rt.captures_accepted())
+        && !host.has_open_uncaptured_owned();
+    let mut cloud_sync = host.cloud_sync.snapshot(captures_accepted);
     crate::log_sync::usage::fill(&host.home, &host.spool_acked(), &mut cloud_sync);
     let (open, unavailable) = host.database_counts();
     host.cloud_sync.attach_maintenance(&mut cloud_sync);

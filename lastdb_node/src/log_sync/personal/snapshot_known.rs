@@ -104,6 +104,17 @@ pub(super) fn origin(base: &str) -> String {
     )
 }
 
+/// True when a saved snapshot record belongs to the same relay origin as `relay_base`.
+pub(super) fn same_relay(ctx: &Ctx<'_>, relay_base: &str, saved_relay: Option<&str>) -> bool {
+    let want = origin(relay_base);
+    match saved_relay {
+        Some(saved) => saved == want,
+        None => known(&ctx.host.home, &ctx.database_id)
+            .and_then(|status| status.relay)
+            .is_some_and(|saved| saved == want),
+    }
+}
+
 /// The relay refused the snapshot: show `message` in the status and hold off new automatic
 /// attempts for [`RETRY`].
 pub(super) fn refused(ctx: &Ctx<'_>, message: &str) {
@@ -115,6 +126,28 @@ pub(super) fn refused(ctx: &Ctx<'_>, message: &str) {
     mark(ctx, SnapshotState::Blocked, Some(message.to_owned()));
 }
 
+/// The durable resting state for `database_id` (never `InProgress` or `Blocked`), derived from
+/// `snapshot-known.json` or `snapshot-last.json` so a failed or unchanged retry never poisons
+/// status with an earlier transient `Blocked` state.
+pub(super) fn resting_state(home: &Path, database_id: &str) -> (SnapshotState, Option<String>) {
+    if let Some(saved) = known(home, database_id) {
+        if matches!(
+            saved.state,
+            SnapshotState::Published | SnapshotState::Installed
+        ) {
+            return (saved.state, None);
+        }
+    }
+    if super::snapshot_state::load_last(home, database_id)
+        .ok()
+        .flatten()
+        .is_some()
+    {
+        return (SnapshotState::Published, None);
+    }
+    (SnapshotState::None, None)
+}
+
 /// The message of a refusal of a snapshot of `database_id` that is still recent for `home`, so no
 /// attempt should start yet.
 pub(super) fn waiting(home: &Path, database_id: &str) -> Option<String> {
@@ -124,7 +157,13 @@ pub(super) fn waiting(home: &Path, database_id: &str) -> Option<String> {
         .map(|(_, message)| message.clone())
 }
 
-fn clear_refusal(home: &Path, database_id: &str) {
+/// True when a previous snapshot attempt for `database_id` in `home` was refused by the relay for
+/// size and no snapshot has been published or verified since.
+pub(super) fn has_refusal(home: &Path, database_id: &str) -> bool {
+    lock().contains_key(&(home.to_path_buf(), database_id.to_owned()))
+}
+
+pub(super) fn clear_refusal(home: &Path, database_id: &str) {
     lock().remove(&(home.to_path_buf(), database_id.to_owned()));
 }
 
