@@ -364,7 +364,10 @@ jobs:
         run: python3 scripts/release/nightly_publish.py publish --plan "$RUNNER_TEMP/nightly-plan.json" --assets "$RUNNER_TEMP/nightly-release"
 
   nightly-complete:
-    if: always() && needs.plan.result != 'skipped'
+    # !cancelled() is the whole condition. A superseded run cancels this job before it starts,
+    # so the required check is cancelled rather than failed. A skipped check would pass.
+    # On a live run the job still starts, and a failed or cancelled required job fails the step.
+    if: ${{ !cancelled() }}
     needs: [plan, source-gates, build, assemble, attest, publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -381,6 +384,10 @@ jobs:
           PUBLISH: ${{ needs.publish.result }}
         run: |
           set -euo pipefail
+          if [ "$PLAN" = skipped ]; then
+            echo "Nightly plan did not apply to this run."
+            exit 0
+          fi
           test "$PLAN" = success
           if [ "$SKIP" = true ]; then exit 0; fi
           test "$GATES" = success

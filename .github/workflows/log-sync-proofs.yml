@@ -940,9 +940,12 @@ jobs:
 
   complete:
     # The merge gate. Ruleset `log-sync-proofs-required` on main requires a check of this name.
+    # !cancelled() is the whole condition. A superseded run cancels this job before it starts,
+    # so the required check is cancelled rather than failed. A skipped check would pass.
+    # On a live run the job still starts, and a failed or cancelled proof fails the step.
     name: log-sync-proofs-complete
     needs: [scope, relay_probe, blob_stream, shared_nodes, alternate_keys, app_client, personal_nodes, existing_home, upgrade, daily_dev_recovery_sharing, log_sync_relay_timeout, macos_service, dev_session]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
