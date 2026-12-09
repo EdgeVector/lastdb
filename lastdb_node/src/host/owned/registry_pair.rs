@@ -5,7 +5,7 @@ use std::path::Path;
 use disk_format::dto_home::{DatabaseRegistryFile, RegistryEntryFile};
 
 use super::registry::{self, RegistryFile};
-use super::Entry;
+use super::{Entry, ReadKey};
 
 /// The registry `pairing` seals into a mailbox object.
 pub(crate) fn wire_for_pairing(
@@ -43,6 +43,45 @@ fn entry_wire(row: Entry) -> RegistryEntryFile {
         spec: None,
         relay: row.relay,
     }
+}
+
+/// A pairing commit may replace only a home whose registry is the untouched
+/// personal database and whose store has no runs.
+pub(crate) fn refuse_populated(home: &Path) -> Result<(), String> {
+    let Some(file) = registry::read(home)? else {
+        return Ok(());
+    };
+    let disposable = file.databases.len() == 1
+        && file.databases[0].id == file.default_id
+        && file.databases[0].name.as_deref() == Some("personal")
+        && matches!(file.databases[0].read_key, ReadKey::Derived)
+        && !store_has_records(home, &file.default_id);
+    if disposable {
+        Ok(())
+    } else {
+        Err("pairing import refuses a home that already holds data; use a fresh home".into())
+    }
+}
+
+fn store_has_records(home: &Path, id: &str) -> bool {
+    let data = home
+        .join(disk_format::layout::DATABASES_DIR)
+        .join(id)
+        .join(disk_format::layout::DATABASE_DATA_DIR);
+    dir_has_file(&data.join("disk-run").join("runs"))
+        || dir_has_file(&data.join("disk-cas").join("runs"))
+        || dir_has_file(&data.join("disk-run").join("accepted-files"))
+        || data.join("local-file-refs.enc").is_file()
+}
+
+fn dir_has_file(dir: &std::path::Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            entry
+                .file_type()
+                .is_ok_and(|kind| kind.is_file() && !kind.is_symlink())
+        })
+    })
 }
 
 fn entry_from_wire(row: RegistryEntryFile) -> Entry {

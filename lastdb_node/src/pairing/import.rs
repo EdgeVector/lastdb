@@ -52,12 +52,12 @@ pub async fn commit(home: &Path, payload: &str, confirm: &str) -> Result<CommitR
     }
     let _stopped = lock_stopped(home)?;
     let report = install(home, opened.bundle)?;
-    if let Err(error) = transfer::delete(home, &opened.address).await {
-        return Err(format!(
-            "pairing committed the identity but the mailbox object was not deleted: {error}"
-        ));
-    }
-    code::delete_session(home)?;
+    let session_deleted = code::delete_session(home);
+    let mailbox_deleted = transfer::delete(home, &opened.address).await;
+    session_deleted?;
+    mailbox_deleted.map_err(|error| {
+        format!("pairing committed the identity but the mailbox object was not deleted: {error}")
+    })?;
     Ok(report)
 }
 
@@ -94,6 +94,7 @@ fn view(bundle: &Bundle) -> Preview {
 }
 
 fn install(home: &Path, bundle: Bundle) -> Result<CommitReport, String> {
+    crate::host::owned::refuse_populated(home)?;
     let seed = bundle.seed_bytes()?;
     let report = view(&bundle);
     let registry = bundle.into_registry();

@@ -196,19 +196,17 @@ async fn cloud_put(home: &Path, address: &ObjectAddress, object: &[u8]) -> Resul
 }
 
 async fn cloud_fetch(home: &Path, address: &ObjectAddress) -> Result<Vec<u8>, String> {
-    let client = cloud_client(home)?;
-    client
-        .fetch(encrypted_mailbox::ObjectKind::Mailbox, address)
+    let env = mailbox_environment(home)?;
+    crate::mailbox::fetch_public(env, encrypted_mailbox::ObjectKind::Mailbox, address)
         .await
         .map_err(map_mailbox)?
         .ok_or_else(|| "pairing object is not in the mailbox".to_string())
 }
 
 async fn cloud_delete(home: &Path, address: &ObjectAddress) -> Result<(), String> {
-    let creds = credentials(home)?;
-    let url =
-        crate::mailbox::public_read_url(creds.env, encrypted_mailbox::ObjectKind::Mailbox, address)
-            .map_err(map_mailbox)?;
+    let env = mailbox_environment(home)?;
+    let url = crate::mailbox::public_read_url(env, encrypted_mailbox::ObjectKind::Mailbox, address)
+        .map_err(map_mailbox)?;
     let http = crate::cloud_backup_client::build_shared_http_client()
         .map_err(|_| "pairing mailbox transport failed".to_string())?;
     let response = http
@@ -229,6 +227,19 @@ async fn cloud_delete(home: &Path, address: &ObjectAddress) -> Result<(), String
 fn cloud_client(home: &Path) -> Result<crate::mailbox::MailboxClient, String> {
     let creds = credentials(home)?;
     crate::mailbox::MailboxClient::connect(creds.env, creds.api_key.as_str()).map_err(map_mailbox)
+}
+
+/// Public mailbox reads do not need the destination to be enrolled.
+/// An explicit `LASTDB_ENV` wins. Saved credentials name the account's cloud.
+/// A fresh home uses production, the same default as app mailbox fetch.
+fn mailbox_environment(home: &Path) -> Result<crate::profile::endpoints::Environment, String> {
+    if let Some(env) = crate::profile::endpoints::Environment::explicit_from_env() {
+        return Ok(env);
+    }
+    match crate::cloud::load_verified_cloud_credentials(home)? {
+        Some(creds) => Ok(creds.env),
+        None => Ok(crate::profile::endpoints::Environment::Prod),
+    }
 }
 
 fn credentials(home: &Path) -> Result<crate::cloud::VerifiedHomeCredentials, String> {

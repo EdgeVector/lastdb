@@ -106,7 +106,7 @@ fn accept_registered(row: &Entry, default: bool) -> Option<RegisteredDatabase> {
     })
 }
 
-pub(super) fn read(home: &Path) -> Result<Option<RegistryFile>, String> {
+pub(crate) fn read(home: &Path) -> Result<Option<RegistryFile>, String> {
     let Some(bytes) =
         crate::profile::private_fs::read_limited(&registry_path(home), REGISTRY_LIMIT)
             .map_err(|error| format!("read database registry: {error}"))?
