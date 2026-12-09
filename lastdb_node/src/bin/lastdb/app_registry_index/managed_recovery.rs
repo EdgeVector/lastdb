@@ -78,6 +78,7 @@ fn deactivate_active_app(
     if cur.inactive {
         return Ok((cur, false));
     }
+    super::skill_exports::remove(&root.join("current"))?;
     match super::register_grant::unregister(home, app) {
         Ok(_) => {}
         Err(error) if error.contains("failed to connect to daemon socket") => {

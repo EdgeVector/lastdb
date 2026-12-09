@@ -46,7 +46,7 @@ mod revoke;
 #[path = "app_cmds/rotate_key.rs"]
 mod rotate_key;
 #[path = "app_cmds/skills.rs"]
-mod skills;
+pub(super) mod skills;
 #[path = "app_cmds/withdraw.rs"]
 mod withdraw;
 
@@ -202,7 +202,7 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             pin_app_env(&home, args.registry.env.as_deref())?;
             advisor::search(&args)
         }
-        AppCommand::Skills { action } => skills::run(&home, action),
+        AppCommand::Skills { .. } => unreachable!("skills dispatch before node app commands"),
         AppCommand::Withdraw(args) => withdraw::run(&home, &args),
         AppCommand::Revoke(args) => revoke::run(&home, &args),
         AppCommand::RotateKey(args) => rotate_key::run(&home, &args),
@@ -217,7 +217,11 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
         }
         AppCommand::Install { .. } | AppCommand::Upgrade { .. } => {
             let _mutating = registry::enter_mutating_catalog();
-            install_command::run(&home, action)
+            let result = install_command::run(&home, action);
+            if result.is_ok() {
+                crate::agent_skill_setup::register(&home);
+            }
+            result
         }
         AppCommand::Remove {
             app_id,

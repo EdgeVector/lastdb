@@ -262,6 +262,7 @@ pub(super) fn stage_version(
     };
     let raw = serde_json::to_vec_pretty(&receipt_codec::to_disk(&new)).map_err(str_err)?;
     fs::write(stage.join(RECEIPT_FILE), raw).map_err(str_err)?;
+    super::skill_exports::stage(stage, &new);
     Ok(new)
 }
 

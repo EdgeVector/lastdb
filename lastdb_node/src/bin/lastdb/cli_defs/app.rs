@@ -341,9 +341,9 @@ pub(crate) enum AppCommand {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum AppSkillsCommand {
-    /// List skills from the installed release.
+    /// List skills from one installed release, or discover skills from all active apps.
     List {
-        app_id: String,
+        app_id: Option<String>,
         #[arg(long)]
         json: bool,
     },

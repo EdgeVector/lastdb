@@ -1,27 +1,57 @@
 //! Read app-provided agent instructions without launching the app.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
 use super::{list_command, pin_app_env, print_pretty_json, AppSkillsCommand, CatalogSource};
-use crate::app_registry_index::{skills, ListEntry, Resolution};
+use crate::app_registry_index::{skill_exports, skills, ListEntry, Resolution};
 
-pub(super) fn run(home: &Path, action: AppSkillsCommand) -> Result<(), String> {
+pub(crate) fn run(data_dir: Option<PathBuf>, action: AppSkillsCommand) -> Result<(), String> {
+    let sandboxed = crate::app_sandbox::caller_is_sandboxed();
     match action {
-        AppSkillsCommand::List { app_id, json } => {
-            let (receipt, _, skills) = skills::installed(&app_id)?;
-            print_list(&receipt.listing, &skills, json);
+        AppSkillsCommand::List {
+            app_id: Some(app_id),
+            json,
+        } => {
+            if sandboxed {
+                print_app(&exported(&app_id)?.summary(), json);
+            } else {
+                let (receipt, _, skills) = skills::installed(&app_id)?;
+                print_list(&receipt.listing, &skills, json);
+            }
+        }
+        AppSkillsCommand::List { app_id: None, json } => {
+            let apps = if sandboxed {
+                skill_exports::discover()?
+            } else {
+                skills::discover()?
+            };
+            if json {
+                print_pretty_json(&apps);
+            } else {
+                for app in apps {
+                    for skill in app.skills {
+                        println!("{}\t{}\t{}", app.app_id, skill.name, skill.description);
+                    }
+                }
+            }
         }
         AppSkillsCommand::Show {
             app_id,
             skill,
             json,
         } => {
+            if sandboxed {
+                return show_exported(&app_id, &skill, json);
+            }
             let (receipt, source, skills) = skills::installed(&app_id)?;
+            if receipt.inactive {
+                return Err(format!("app '{app_id}' is inactive"));
+            }
             let entry = skills
                 .into_iter()
-                .find(|entry| entry.name == skill)
+                .find(|entry| entry.details.name == skill)
                 .ok_or_else(|| format!("app '{app_id}' has no installed skill '{skill}'"))?;
             if json {
                 print_pretty_json(&json!({
@@ -29,7 +59,7 @@ pub(super) fn run(home: &Path, action: AppSkillsCommand) -> Result<(), String> {
                     "app_version": receipt.version,
                     "sha": receipt.sha,
                     "skill": &entry,
-                    "directory": source.join("skills").join(&entry.name),
+                    "directory": source.join("skills").join(&entry.details.name),
                     "markdown": entry.markdown,
                 }));
             } else {
@@ -41,10 +71,38 @@ pub(super) fn run(home: &Path, action: AppSkillsCommand) -> Result<(), String> {
             source,
             json,
         } => {
-            let resolution = catalog_resolution(home, &app_id, &source)?;
+            let home = lastdb_node::host::resolve_home(data_dir)?;
+            let resolution = catalog_resolution(&home, &app_id, &source)?;
             let skills = skills::catalog(&resolution)?;
             print_list(&resolution.entry, &skills, json);
         }
+    }
+    Ok(())
+}
+
+fn exported(app_id: &str) -> Result<skill_exports::Export, String> {
+    skill_exports::installed(app_id)?
+        .ok_or_else(|| format!("app '{app_id}' has no available agent skill export"))
+}
+
+fn show_exported(app_id: &str, name: &str, json: bool) -> Result<(), String> {
+    let export = exported(app_id)?;
+    let skill = export
+        .skills
+        .iter()
+        .find(|entry| entry.details.name == name)
+        .ok_or_else(|| format!("app '{app_id}' has no installed skill '{name}'"))?;
+    if json {
+        print_pretty_json(&json!({
+            "app_id": export.app_id,
+            "app_version": export.app_version,
+            "sha": export.sha,
+            "skill": skill.details,
+            "directory": null,
+            "markdown": skill.markdown,
+        }));
+    } else {
+        print!("{}", skill.markdown);
     }
     Ok(())
 }
@@ -76,20 +134,27 @@ fn catalog_resolution(
 }
 
 fn print_list(entry: &ListEntry, skills: &[skills::Skill], json: bool) {
+    print_app(
+        &skills::AppSkills {
+            app_id: entry.app_id.clone(),
+            app_version: entry.app_version.clone(),
+            sha: entry.sha.clone(),
+            skills: skills.iter().map(|skill| skill.details.clone()).collect(),
+        },
+        json,
+    );
+}
+
+fn print_app(app: &skills::AppSkills, json: bool) {
     if json {
-        print_pretty_json(&json!({
-            "app_id": entry.app_id,
-            "app_version": entry.app_version,
-            "sha": entry.sha,
-            "skills": skills,
-        }));
-    } else if skills.is_empty() {
+        print_pretty_json(app);
+    } else if app.skills.is_empty() {
         println!(
             "{} {} declares no agent skills.",
-            entry.app_id, entry.app_version
+            app.app_id, app.app_version
         );
     } else {
-        for skill in skills {
+        for skill in &app.skills {
             println!("{}\t{}", skill.name, skill.description);
         }
     }
