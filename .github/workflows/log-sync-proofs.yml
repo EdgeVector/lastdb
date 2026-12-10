@@ -960,6 +960,13 @@ jobs:
           "$RUNNER_TEMP/quickstart-venv/bin/python" scripts/operations/app_dependencies_install.py \
             --catalog-key "$RUNNER_TEMP/quickstart-index-key" --default-index "$RUNNER_TEMP/dependency-default-index" \
             --cli "$PWD/target/debug/lastdb" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Rehearse the publisher and recipient in isolated LastDB Dev sessions
+        if: ${{ always() && steps.local_catalog_build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/quickstart-venv/bin/python" scripts/operations/dev_session_quickstart.py \
+            --registry-rehearsal --catalog-key "$RUNNER_TEMP/quickstart-index-key" \
+            --cli "$PWD/target/debug/lastdb" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Restore registry configuration and delete the ephemeral catalog key and directory
         if: ${{ always() }}
         run: |

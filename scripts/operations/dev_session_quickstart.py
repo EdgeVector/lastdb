@@ -22,9 +22,10 @@ ORIGIN = "https://github.com/example/notes-demo.git"
 TITLE = "My first note: Hello LastDB"
 
 
-def run(directory, *argv, expected=0, capture_err=False):
+def run(directory, *argv, expected=0, capture_err=False, input_text=None):
     stderr = subprocess.STDOUT if capture_err else None
-    result = subprocess.run(argv, cwd=directory, text=True, stdout=subprocess.PIPE, stderr=stderr, timeout=360)
+    result = subprocess.run(argv, cwd=directory, text=True, stdout=subprocess.PIPE, stderr=stderr, timeout=360,
+                            input=input_text)
     if (expected is not None and result.returncode != expected) or (expected is None and result.returncode == 0):
         raise RuntimeError(f"{argv} exited {result.returncode}: {result.stdout}")
     return result.stdout.strip()
@@ -94,9 +95,10 @@ def sign_entry(listing, publisher, source_override=None, sha_override=None, vers
     return entry
 
 
-def write_catalog(directory, catalog, api, seq, apps, releases, tarballs=None, revocations=None, key_rotations=None):
+def write_catalog(directory, catalog, api, seq, apps, releases, tarballs=None, revocations=None, key_rotations=None,
+                  *, channel="next"):
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    doc = {"list_version": 2, "channel": "next", "api_version": api, "generated_at": now,
+    doc = {"list_version": 2, "channel": channel, "api_version": api, "generated_at": now,
            "seq": seq, "apps": apps, "releases": releases}
     if tarballs:
         doc["tarballs"] = tarballs
@@ -107,7 +109,7 @@ def write_catalog(directory, catalog, api, seq, apps, releases, tarballs=None, r
     payload = json_bytes(doc)
     digest = hashlib.sha256(payload).hexdigest()
     public = catalog.public_key().public_bytes_raw()
-    target = directory / "next" / "api" / str(api) / "releases.signed.json"
+    target = directory / channel / "api" / str(api) / "releases.signed.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     sig = {"alg": "ed25519", "key_id": hashlib.sha256(public).hexdigest(),
            "payload_sha256": digest, "sig": encode(catalog.sign(digest.encode("ascii")))}
@@ -194,6 +196,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog-key", type=Path, required=True)
     parser.add_argument("--default-index", type=Path)
+    parser.add_argument("--registry-rehearsal", action="store_true", help="run the isolated publisher and recipient journey")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--configure", type=Path, metavar="ENVIRONMENTS")
     mode.add_argument("--cli", type=Path)
@@ -213,7 +216,11 @@ def main():
         (launchers / "lastdb").symlink_to(cli)
         os.environ.update(HOME=str(home), GIT_CONFIG_GLOBAL=str(home / ".gitconfig"), GIT_CONFIG_NOSYSTEM="1",
                           PATH=str(cli.parent) + os.pathsep + os.environ["PATH"])
-        proof(directory, catalog)
+        if args.registry_rehearsal:
+            from dev_session_registry_rehearsal import rehearsal
+            rehearsal(directory, catalog)
+        else:
+            proof(directory, catalog)
 
 
 if __name__ == "__main__":

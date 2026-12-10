@@ -284,3 +284,22 @@ preserves existing skill files at these paths.
 against LastDB Cloud DEV. Public publisher credentials and registry channels are
 managed by `lastdb app publish`. See [the publish reference](../README.md#publish-an-app)
 for DEV publication and private listings.
+
+## Rehearse the registry journey with agents
+
+Use the macOS dev-session job in [Log sync proofs](../.github/workflows/log-sync-proofs.yml).
+Its registry rehearsal starts fresh `publisher` and `recipient` LastDB Dev
+sessions. Give a publisher agent the starter guide and a separate recipient
+agent the signed local catalog and the task to create and verify a note.
+Ask the recipient to discover the installed workflow with
+`lastdb app skills list --json` before reading the selected skill. A reviewer
+agent can compare the preview digest, installed commits, consent, and record
+readback across the handoff. Run CI builds and product operations on the
+hosted Mac.
+
+The rehearsal exercises the real CLI, local publish checks, a signed
+archive, install, widened-access approval, a failed upgrade, rollback,
+and removal with data preserved. It uses disposable signing keys and a
+local catalog. The signed listing stands in for the hosted publication
+step. The CI summary records the simulated roles and their observed
+outcomes. Run separate agent sessions to measure their actual choices.
