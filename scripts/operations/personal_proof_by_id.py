@@ -41,7 +41,7 @@ SYNTHETIC_DEV_ENV_JSON = json.dumps({"cloud_api": SYNTHETIC_DEV_CLOUD_API})
 def credentials(device):
     """Saved credentials make the grant and link routes available. No cloud call is made."""
     body = {"api_url": SYNTHETIC_DEV_CLOUD_API,
-            "api_key": "em_" + secrets.token_hex(24)}
+            "api_key": "ldc_" + secrets.token_hex(24)}
     with os.fdopen(os.open(device.node.home / "cloud-credentials.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle:
         json.dump(body, handle)
     device.node.call("/api/apps/register", {"app": APP, "access": {"read": [SHARED], "write": [SHARED], "extensions": ["databases"]}})

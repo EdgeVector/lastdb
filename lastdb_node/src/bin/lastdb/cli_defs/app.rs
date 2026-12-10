@@ -180,7 +180,7 @@ pub(crate) enum PublishKeyCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Revoke a CI publish key by its `em_...` prefix.
+    /// Revoke a CI publish key by its `ldc_...` prefix (older keys: `em_...`).
     Revoke {
         prefix: String,
         #[arg(long)]

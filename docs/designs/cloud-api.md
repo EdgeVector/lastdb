@@ -424,7 +424,7 @@ Publisher pays. Lapsed: reads work; push/grant/create →
     and blobs; `database_id` stays tombstoned.
 16. Envelope `{database_id?, intent, args|result}`.
 17. Batching; caps above; per-item errors.
-18. Account surface as listed; no login; no `em_` keys.
+18. Account surface as listed; no login; no `ldc_` developer keys.
 19. Node public key + database id in signed material; device id (Hex32) as a companion stream header.
 20. Ed25519 `nodeSignature`.
 21. No per-device keys; new `device_id` starts a new stream (also the fork
