@@ -121,6 +121,9 @@ fn run_plan(
         req.inactive,
         req.consent.publisher,
     )?;
+    if !req.consent.json && std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() != Ok("1") {
+        print_access_preview(&prepared);
+    }
     let approval_roots = poll_approval_roots(&roots, &prepared, &installed)?;
     let (document, hash) = transaction::plan_document(
         &prepared,
@@ -163,6 +166,22 @@ fn run_plan(
         }
     }
     Ok(results)
+}
+
+/// Say in plain words what each app can reach (a new install) or what its
+/// access change is (an upgrade). This prints; it never decides consent.
+fn print_access_preview(prepared: &[transaction::Prepared]) {
+    for p in prepared {
+        let prior = p.prior.as_ref().and_then(|r| r.listing.access.as_ref());
+        let lines = registry::access_preview_lines(prior, p.row.entry.access.as_ref());
+        let mut lines = lines.iter();
+        if let Some(first) = lines.next() {
+            eprintln!("{}: {first}", p.row.entry.app_id);
+            for line in lines {
+                eprintln!("  {line}");
+            }
+        }
+    }
 }
 
 fn poll_approval_roots(

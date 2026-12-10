@@ -119,6 +119,10 @@ pub(crate) fn plan_document(
                 "dependency": !roots.contains(&p.row.entry.app_id),
                 "inactive": p.inactive,
                 "listing": p.row.entry,
+                "access_diff": super::access_diff(
+                    p.prior.as_ref().and_then(|r| r.listing.access.as_ref()),
+                    p.row.entry.access.as_ref(),
+                ),
                 "install": p.instructions,
             })
         })
