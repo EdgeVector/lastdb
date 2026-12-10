@@ -51,6 +51,7 @@ from personal_proof_status import swept  # noqa: E402
 from personal_proof_steps import gamma_view  # noqa: E402
 from record_runs import require  # noqa: E402
 import upgrade_cross_format  # noqa: E402
+from upgrade_stable import fetch_stable  # noqa: E402
 
 SYNTHETIC_DEV_ENDPOINTS = {"cloud_api": "https://dev-proof.invalid"}
 
@@ -332,14 +333,17 @@ def main():
     for name in ("daemon", "cli", "relay-bin", "revision"):
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--previous", choices=("nightly", "stable"), default="nightly",
+                        help="the previous build: the newest published nightly, or the stable release of the Homebrew tap")
     parser.add_argument("--exclude-oid", action="append", default=[],
                         help="a commit that a nightly must not be built from: the commit under test")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    previous = fetch_previous(args.output / "previous-builds", {args.revision, *args.exclude_oid})
+    previous = (fetch_stable(args.output / "previous-builds") if args.previous == "stable"
+                else fetch_previous(args.output / "previous-builds", {args.revision, *args.exclude_oid}))
     print(f"previous build: {previous['tag']}, commit {previous['source_git_oid']}, version {previous['version']}"
           + (f" (skipped {previous['skipped']})" if previous["skipped"] else ""), flush=True)
-    header = (f"## A home from the previous nightly continues on the build under test\n"
+    header = (f"## A home from the previous {args.previous} continues on the build under test\n"
               f"Previous build: `{previous['tag']}`, source commit `{previous['source_git_oid']}`, "
               f"version `{previous['version']}`. Build under test: `{args.revision}`.\n")
     if previous["skipped"]:
