@@ -118,7 +118,9 @@ fn status(home: &Path, json_out: bool) -> Result<(), String> {
     let file_present = fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
     let env_val = std::env::var(USER_TELEMETRY_ENV).ok();
     let env_recognized = env_val.as_deref().is_some_and(recognized_telemetry_env);
-    let source = if env_recognized {
+    let source = if observability::do_not_track_set() {
+        "do_not_track"
+    } else if env_recognized {
         "env"
     } else if file_present {
         "home_file"

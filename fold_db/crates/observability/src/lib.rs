@@ -29,19 +29,37 @@ mod error_imp;
 /// or explicitly out (`0`/`false`/`no`/`off`) of Sentry fault reporting.
 pub const USER_TELEMETRY_ENV: &str = "LASTDB_TELEMETRY";
 
+/// Community opt-out variable. `DO_NOT_TRACK=1` (or `true`/`yes`/`on`) keeps reporting
+/// off, even when `LASTDB_TELEMETRY=1` or the home marker file would turn it on.
+pub const DO_NOT_TRACK_ENV: &str = "DO_NOT_TRACK";
+
+/// Return whether `DO_NOT_TRACK` asks for no tracking.
+#[must_use]
+pub fn do_not_track_set() -> bool {
+    std::env::var(DO_NOT_TRACK_ENV).is_ok_and(|raw| {
+        ["1", "true", "yes", "on"]
+            .iter()
+            .any(|v| raw.trim().eq_ignore_ascii_case(v))
+    })
+}
+
 /// Marker file inside a LastDB home directory that opts that home into
 /// Sentry fault reporting across restarts (never stored in snapshots).
 pub const USER_TELEMETRY_OPT_IN_FILE: &str = disk_format::layout::TELEMETRY_OPT_IN_FILE;
 
 /// Return whether user-device Sentry fault reporting is opted in.
 ///
-/// Default is `false` (off). `LASTDB_TELEMETRY` takes precedence when set:
+/// Default is `false` (off). `DO_NOT_TRACK=1` forces off. Otherwise
+/// `LASTDB_TELEMETRY` takes precedence when set:
 /// `1`/`true`/`yes`/`on` enables reporting and `0`/`false`/`no`/`off`
 /// disables it even when `<home>/telemetry-opt-in` exists. Otherwise reporting
 /// is enabled only when `home` contains a regular non-symlink
 /// `telemetry-opt-in` file.
 #[must_use]
 pub fn user_telemetry_opted_in(home: Option<&std::path::Path>) -> bool {
+    if do_not_track_set() {
+        return false;
+    }
     if let Ok(raw) = std::env::var(USER_TELEMETRY_ENV) {
         let trimmed = raw.trim();
         if trimmed.eq_ignore_ascii_case("1")
