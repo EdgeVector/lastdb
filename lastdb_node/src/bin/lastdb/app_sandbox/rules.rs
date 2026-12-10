@@ -79,6 +79,8 @@ const WRITE_DENY_REL: &[&str] = &[
     ".bun/bin",
     ".cargo/bin",
     ".local/bin",
+    ".agents/skills/lastdb-apps",
+    ".claude/skills/lastdb-apps",
     ".config/lastdb",
     "Library/LaunchAgents",
     "Library/LaunchDaemons",
@@ -301,6 +303,9 @@ fn append_apps_writable_and_sibling_rules(
     app_data: &Path,
 ) -> Result<(), String> {
     let escaped_root = regex_escape_path(apps_root)?;
+    if spec.allow_agent_skill_discovery {
+        super::skill_rules::append(rules, &escaped_root)?;
+    }
     if spec.allow_app_bind_children || spec.allow_sibling_manifests {
         rules.push(format!(
             "(allow file-read-metadata (regex #\"^{escaped_root}/[^/]+$\"))"

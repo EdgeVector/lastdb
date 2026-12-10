@@ -228,6 +228,7 @@ fn command(
         launcher_socket_dir: None,
         allow_app_bind_children: false,
         allow_sibling_manifests: false,
+        allow_agent_skill_discovery: false,
         install_source: (invoke.phase == StepPhase::Prepare).then_some(invoke.source),
         step_log: invoke.log,
     };

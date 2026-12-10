@@ -141,15 +141,24 @@ is optional for existing apps.
 
 ```sh
 lastdb app skills catalog notes-demo --channel next --json
+lastdb app skills list --json
 lastdb app skills list notes-demo --json
 lastdb app skills show notes-demo notes-demo-usage
 ```
 
-`catalog` inspects the listed release before installation. `list` and `show`
-read the exact installed release. Use `show --json` for the installed skill
-directory and the Markdown. Skill instructions are publisher guidance. App
-commands still run with the app's granted access and the agent's usual tool
-permissions.
+`catalog` inspects the listed release before installation. `list` without an
+app ID discovers skill names and descriptions from all active installed apps.
+App-specific `list` and `show` read the exact installed release. Use
+`show --json` for the Markdown and, when available, the installed skill
+directory. Sandbox-restricted first-party apps can read a projection of the
+publisher's declared skills. The projection includes Markdown and metadata.
+App commands still run with the app's granted access and the agent's usual
+tool permissions.
+
+On the main local LastDB home, setup and app installs or upgrades register the
+built-in `lastdb-apps` discovery skill in the personal skill directories for
+Codex and Claude Code. The discovery skill reads the current app releases when
+used, so app installs, upgrades, and removals need no per-app agent setup.
 
 ## Publish a release
 

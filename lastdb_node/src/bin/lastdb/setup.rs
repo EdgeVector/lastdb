@@ -70,6 +70,7 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: &SetupArgs) -> Result<(), Str
         stage = "service";
         let (action, build) = super::upgrade::ensure_service(&home)?;
         result["database"] = json!({"state":"ready","action":action,"build":build});
+        crate::agent_skill_setup::register(&home);
         if let Some(name) = &args.app {
             let id = name.trim().to_ascii_lowercase();
             stage = "app";

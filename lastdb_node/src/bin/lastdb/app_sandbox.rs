@@ -17,6 +17,9 @@ mod paths;
 #[cfg(target_os = "macos")]
 #[path = "app_sandbox/rules.rs"]
 mod rules;
+#[cfg(target_os = "macos")]
+#[path = "app_sandbox/skill_rules.rs"]
+mod skill_rules;
 
 #[cfg(target_os = "macos")]
 use paths::ensure_protected_dirs;
@@ -38,6 +41,7 @@ pub(crate) struct SandboxSpec<'a> {
     pub(crate) launcher_socket_dir: Option<&'a Path>,
     pub(crate) allow_app_bind_children: bool,
     pub(crate) allow_sibling_manifests: bool,
+    pub(crate) allow_agent_skill_discovery: bool,
     pub(crate) install_source: Option<&'a Path>,
     pub(crate) step_log: Option<&'a Path>,
 }
