@@ -56,3 +56,11 @@ impl Heads {
         found
     }
 }
+
+impl Heads {
+    /// Forget every stream of `database_id`: `database.reset` erased its files.
+    pub(crate) fn forget(&self, database_id: &str) {
+        let mut streams = self.streams.lock().expect("heads lock");
+        streams.retain(|(db, _), _| db != database_id);
+    }
+}

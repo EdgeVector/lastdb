@@ -2,6 +2,7 @@
 
 mod http;
 mod http_metrics;
+mod reset;
 mod segments;
 
 pub(super) use http::CallError;

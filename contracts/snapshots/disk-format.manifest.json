@@ -444,6 +444,7 @@
       "restore_own_entry_suffix": ".entry",
       "restore_own_file_suffix": ".bin",
       "restore_pending": "restore-pending",
+      "snapshot_erase": "snapshot-erase",
       "snapshot_error": "snapshot-error",
       "snapshot_known": "snapshot-known.json",
       "snapshot_last": "snapshot-last.json",

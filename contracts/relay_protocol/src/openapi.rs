@@ -5,8 +5,8 @@ use schemars::JsonSchema;
 use serde_json::{json, Map, Value};
 
 use crate::{
-    answer_headers, headers, revision, BlobDrop, BlobGet, BlobList, BlobPut, Endpoint, ErrorAnswer,
-    LogAppend, LogRead, LogStreams, LogTrim, PROTOCOL,
+    answer_headers, headers, revision, BlobDrop, BlobGet, BlobList, BlobPut, DatabaseReset,
+    Endpoint, ErrorAnswer, LogAppend, LogRead, LogStreams, LogTrim, PROTOCOL,
 };
 
 /// Every request and answer type, so one schema run collects them all as named definitions.
@@ -21,6 +21,7 @@ struct Contract {
     blob_get: (crate::BlobGetRequest, crate::BlobGetAnswer),
     blob_list: (crate::BlobListRequest, crate::BlobListAnswer),
     blob_drop: (crate::BlobDropRequest, crate::BlobDropAnswer),
+    database_reset: (crate::DatabaseResetRequest, crate::DatabaseResetAnswer),
     snapshot_manifest: crate::SnapshotManifest,
     error: ErrorAnswer,
 }
@@ -62,6 +63,10 @@ pub fn document() -> Value {
         operation::<BlobGet>("blobGet", "Get a presigned download of one blob."),
         operation::<BlobList>("blobList", "List the committed blobs of a database."),
         operation::<BlobDrop>("blobDrop", "Drop named blobs (publisher only)."),
+        operation::<DatabaseReset>(
+            "databaseReset",
+            "Erase a personal database with no tombstone (publisher only).",
+        ),
     ] {
         paths.insert(path, item);
     }

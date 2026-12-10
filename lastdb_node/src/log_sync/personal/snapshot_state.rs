@@ -243,7 +243,9 @@ fn selected(host: &Host, selector: Option<&str>) -> Result<String, String> {
 
 /// Ask for a snapshot now. Returns the database id and the nonce that names the request.
 pub(crate) fn request(host: &Host, selector: Option<&str>) -> Result<(String, String), String> {
-    SNAPSHOT.ask(host, selector)
+    let (database_id, nonce) = SNAPSHOT.ask(host, selector)?;
+    super::snapshot_erase::clear(&host.home, &database_id);
+    Ok((database_id, nonce))
 }
 
 /// Ask for a sweep now. Returns the database id and the nonce that names the request.

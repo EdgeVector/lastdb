@@ -109,6 +109,7 @@ POST /relay/v1/blob/put
 POST /relay/v1/blob/get
 POST /relay/v1/blob/list
 POST /relay/v1/blob/drop
+POST /relay/v1/database/reset
 ```
 
 Batching/caps match cloud-api. **Every** relay request is signed
@@ -677,6 +678,32 @@ of a digest when no other database owns that digest.
 identical plaintext yields different digests — no cross-entry digest
 dedupe and no refcount. A `blob_delete` for a digest still referenced by
 an accepted `bundle` (or other entry) is invalid; nodes ignore it.
+
+### `database.reset`
+
+Revision 9 (`Feature::DatabaseReset`). `POST /relay/v1/database/reset` with
+`{database_id, heads}` erases everything a relay holds of one personal database and
+keeps no tombstone, so the next `birth` of the same id is a first birth. It exists for a
+home copied across a home format change (`lastdb home`): the copy keeps the node identity
+and the database id, and the old home's streams on the relay would refuse its first
+snapshot. The node calls it only for `lastdb backup snapshot --erase-old-backup`, and
+only as the first step of a first snapshot.
+
+- The form is `DatabaseResetRequest::check`: a 64-hex id, at most `MAX_RESET_HEADS`
+  heads, each a publisher stream (no `writer_key`), a hex device, `writer_seq > 0`, no
+  device twice. Otherwise **400** `invalid_request`.
+- The permission and the fence are `reset_permits`, which both relays call. A database
+  with no publisher record and no named heads answers `done: true` with nothing erased.
+  Only the publisher may reset (**403** `node_key`). A database where another key holds a
+  stream, or where any grant names another key or `any`, is refused (**403**
+  `database_id`): a shared database is never reset. Every stream the relay holds must be
+  named at exactly its contiguous head; another head, or an unnamed stream, is **409**
+  `heads`. A named stream the relay no longer holds is accepted, so a repeat continues.
+- The erase order is fixed: stored files and blob records, then entries, segments,
+  floors and grants, then the stream heads, and the publisher record last. A relay that
+  stops at its work limit answers `done: false` with the counts so far, and the node
+  repeats the same request.
+- The answer is `{done, entries_deleted, blobs_deleted, released_bytes}`.
 
 ## v3 map
 

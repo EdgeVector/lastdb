@@ -152,6 +152,10 @@ pub(crate) enum BackupCommand {
         /// Return after the snapshot entry is on the relay.
         #[arg(long)]
         wait: bool,
+        /// For a home copied with `lastdb home` only: erase the old home's copy on the relay
+        /// first, then publish this home's first snapshot. The old copy cannot come back.
+        #[arg(long)]
+        erase_old_backup: bool,
     },
     /// Sweep the relay storage of a database of this node, where its key may,
     /// now: the relay drops every entry the newest snapshot covers and every stored file

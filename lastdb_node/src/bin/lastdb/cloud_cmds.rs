@@ -34,6 +34,9 @@ const SNAPSHOT_WAIT: Duration = Duration::from_secs(1800);
 struct Queued {
     /// True for a sweep (`"reclaim": true` in the body), false for a snapshot.
     reclaim: bool,
+    /// True for the first snapshot of a copied home that erases the relay copy first
+    /// (`"erase_old_backup": true`).
+    erase: bool,
     /// The query parameter that carries the nonce when the state of the request is asked.
     nonce: &'static str,
     /// The name of the command in an error.
@@ -46,14 +49,25 @@ struct Queued {
 
 const SNAPSHOT: Queued = Queued {
     reclaim: false,
+    erase: false,
     nonce: "nonce",
     label: "backup snapshot",
     queued: "Queued snapshot of the personal database",
     late: "the snapshot did not reach the relay in time",
 };
 
+const ERASE_AND_SNAPSHOT: Queued = Queued {
+    reclaim: false,
+    erase: true,
+    nonce: "nonce",
+    label: "backup snapshot",
+    queued: "Queued: erase the old relay copy of the personal database, then publish this home's first snapshot",
+    late: "the erase and the snapshot did not finish in time",
+};
+
 const RECLAIM: Queued = Queued {
     reclaim: true,
+    erase: false,
     nonce: "reclaim",
     label: "backup reclaim",
     queued: "Queued a sweep of the relay storage of the personal database; `lastdb status` shows what the relay holds after it",
@@ -65,8 +79,17 @@ pub(super) fn backup_command(
     action: BackupCommand,
 ) -> Result<(), String> {
     match action {
-        BackupCommand::Snapshot { database, wait } => {
-            queue(data_dir, database.as_deref(), wait, &SNAPSHOT)
+        BackupCommand::Snapshot {
+            database,
+            wait,
+            erase_old_backup,
+        } => {
+            let kind = if erase_old_backup {
+                &ERASE_AND_SNAPSHOT
+            } else {
+                &SNAPSHOT
+            };
+            queue(data_dir, database.as_deref(), wait, kind)
         }
         BackupCommand::Reclaim { database, wait } => {
             queue(data_dir, database.as_deref(), wait, &RECLAIM)
@@ -92,6 +115,9 @@ fn queue(
     let mut body = serde_json::json!({ "database": database });
     if kind.reclaim {
         body["reclaim"] = Value::Bool(true);
+    }
+    if kind.erase {
+        body["erase_old_backup"] = Value::Bool(true);
     }
     let raw = post_json_admin(&socket, "/api/backup/snapshot", &body)?;
     let reply = parse_json_or_error(&raw, kind.label)?;

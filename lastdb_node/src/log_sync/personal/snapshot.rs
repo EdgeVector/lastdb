@@ -57,6 +57,7 @@ use mutation_log::SnapshotThrough;
 
 use super::reclaim;
 use super::snapshot_entry::{require_covers_latest, require_empty_for_first, through_of};
+use super::snapshot_erase as erase_copy;
 use super::snapshot_known as known;
 use super::snapshot_lane as lane;
 use super::snapshot_manifest::{self as manifest, Manifest};
@@ -101,7 +102,9 @@ pub(super) async fn run(
     if lane::busy_for(&lane_key) {
         return Ok(());
     }
-    let request = SNAPSHOT.waiting(home, &ctx.database_id);
+    let Some(request) = erase_copy::later_request(home, &ctx.database_id) else {
+        return Ok(());
+    };
     // A snapshot this device named and could not verify is taken again, as a due one is.
     if request.is_none()
         && (known::waiting(home, &ctx.database_id).is_some()
@@ -218,7 +221,7 @@ pub(super) async fn run_first(ctx: &Ctx<'_>, client: &RelayClient) -> Result<(),
     let recut = request.is_some() || known::has_refusal(&ctx.host.home, &ctx.database_id);
     let prior = known::resting_state(&ctx.host.home, &ctx.database_id);
     known::mark(ctx, SnapshotState::InProgress, None);
-    let outcome = run_first_inner(ctx, client, recut).await;
+    let outcome = run_first_inner(ctx, client, recut, request.as_deref()).await;
     match outcome {
         Ok(report) => {
             if let Some(nonce) = request.as_deref() {
@@ -246,6 +249,7 @@ async fn run_first_inner(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     recut: bool,
+    request: Option<&str>,
 ) -> Result<Report, String> {
     if recut
         && super::cited::grant_book(&ctx.store)
@@ -253,7 +257,7 @@ async fn run_first_inner(
             .newest()
             .is_empty()
     {
-        let streams = list_streams(ctx, client).await?.unwrap_or_default();
+        let streams = erase_copy::listed_after(ctx, client, request).await?;
         require_empty_for_first(ctx, client, &streams).await?;
         let db = ctx.store.db_ops();
         db.recut_initial_snapshot()
