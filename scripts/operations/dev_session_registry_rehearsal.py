@@ -92,6 +92,9 @@ def app_command(recipient, *args, expected=0):
 def approve(recipient, index, verb, sha, previous=None):
     args = [verb, APP, "--channel", "stable", "--index", str(index), "--json"]
     wait = json.loads(app_command(recipient, *args, expected=None))
+    if verb == "upgrade":
+        require(len(wait) == 1, "the upgrade produced more than one approval result")
+        wait = wait[0]
     changes = wait["plan"]["changes"]
     require(wait["state"] == "needs_install_consent" and len(changes) == 1
             and changes[0]["sha"] == sha, f"{verb} did not pause for consent to the intended release")
@@ -173,8 +176,11 @@ def rehearsal(directory, catalog):
 
         bad_sha, _ = prepare_release(source, "0.1.2", ["changes"], bad_prepare=True)
         publish(source, index, catalog, publisher, bad_sha, "stable", stable)
-        app_command(recipient, "upgrade", APP, "--channel", "stable", "--index", str(index),
-                    "--accept-install", "--json", expected=None)
+        failed = json.loads(app_command(recipient, "upgrade", APP, "--channel", "stable", "--index", str(index),
+                                        "--accept-install", "--json", expected=None))
+        require(len(failed) == 1 and failed[0]["state"] == "red"
+                and "install step /usr/bin/false exited" in failed[0]["error"],
+                "the intentionally broken release did not reach its failing install step")
         require(active_revision(recipient) == next_sha and read_note(recipient, key) == original,
                 "a failed update displaced the working release or changed the note")
         app_command(recipient, "rollback", APP, "--json")
