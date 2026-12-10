@@ -24,6 +24,8 @@ mod cli_defs;
 mod cloud_cmds;
 #[path = "lastdb/dev.rs"]
 mod dev;
+#[path = "lastdb/home.rs"]
+mod home;
 #[path = "lastdb/identity_cmds.rs"]
 mod identity_cmds;
 #[path = "lastdb/mutate_cmds.rs"]
@@ -197,6 +199,7 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Admin(a) => run_admin(cli.data_dir, a),
         Command::App(a) => app_run::dispatch(cli.data_dir, a, cli.db.as_deref()),
         Command::Dev { args } => dev::run(cli.data_dir.as_deref(), args),
+        Command::Home { args } => home::run(cli.data_dir.as_deref(), args),
         Command::DevRelay { store, port } => {
             block_on("local relay", reference_relay::serve_local(store, port))
         }

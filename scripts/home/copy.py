@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
-"""Read one running node and write another, through the normal calls (step 8.6).
+"""Copy a LastDB home into a new home across a home format change: read one running node, write another.
 
-`precheck` (source only) counts records with a file or an inline file. `plan` counts. `copy` declares each schema of the source on the target, then copies every record
-(keys listed, reads of 64, creates in batches), every file, and every inline file whose read returns bytes. `verify` compares both nodes.
+`lastdb home` runs this program from inside the signed CLI (docs/home-format-change.md).
+`precheck` (source only) counts records with a file or an inline file. `plan` counts. `copy` declares
+each schema of the source on the target, then copies every record (keys listed, reads of 64, creates in
+batches), every file, and every inline file whose read returns bytes. `verify` compares both nodes.
 Only the default database is copied. The source is never written. Both nodes are named by their
-owner sockets. Records whose inline file carries no `data` (older source builds) are refused unless `--skip-inline` is set.
+owner sockets and each runs its own build, so no build reads another format. Records whose inline file
+carries no `data` (older source builds) are refused unless `--skip-inline` is set.
+Standard library only: the CLI embeds this file.
 """
 import argparse
 import base64
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
+import socket
 import sys
 import tempfile
 import time
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from harness import send_unix_request  # noqa: E402
 
 READ_BATCH = 64
 WRITE_BATCH = 100
@@ -25,10 +28,27 @@ WRITE_BYTES = 2_000_000
 SCHEMAS = "/api/schemas?include_full=true&include_definitions=true&include_definition_ids=true"
 
 
+class UnixConnection(http.client.HTTPConnection):
+    def __init__(self, path, timeout):
+        super().__init__("localhost", timeout=timeout)
+        self.socket_path = path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(str(self.socket_path))
+
+
 def call(sock, path, body=None):
-    status, raw, _, _, _ = send_unix_request(sock, "GET" if body is None else "POST", path, body,
-                                             {"Content-Type": "application/json", "X-LastDB-Client": "home-copy"},
-                                             timeout=300)
+    payload = None if body is None else json.dumps(body, separators=(",", ":")).encode()
+    connection = UnixConnection(sock, timeout=300)
+    try:
+        connection.request("GET" if body is None else "POST", path, payload,
+                           {"Content-Type": "application/json", "X-LastDB-Client": "home-copy"})
+        response = connection.getresponse()
+        status, raw = response.status, response.read()
+    finally:
+        connection.close()
     if status != 200:
         raise RuntimeError(f"{path}: HTTP {status}: {raw[:400]!r}")
     reply = json.loads(raw)
@@ -213,16 +233,18 @@ def run(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(prog="lastdb home", description=__doc__.splitlines()[0])
     parser.add_argument("mode", choices=["precheck", "plan", "copy", "verify"])
     parser.add_argument("--source-socket", required=True)
     parser.add_argument("--target-socket", default="")
-    parser.add_argument("--files-dir", help="where file bytes are placed; it must stay while records name them")
+    parser.add_argument("--files-dir", help="where file bytes are placed (copy needs it); keep it while records name them")
     parser.add_argument("--skip-inline", action="store_true")
     parser.add_argument("--report")
     args = parser.parse_args()
     if args.mode != "precheck" and (not args.target_socket or os.path.realpath(args.source_socket) == os.path.realpath(args.target_socket)):
         sys.exit("name a target socket other than the source")
+    if args.mode == "copy" and not args.files_dir:
+        sys.exit("copy needs --files-dir: a lasting folder for the bytes of records' files")
     sys.exit(run(args))
 
 

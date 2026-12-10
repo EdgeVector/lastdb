@@ -2,8 +2,9 @@
 """The home copy of step 8.6, rehearsed on two real nodes with synthetic data.
 
 The source is the owner's build, the published nightly `nightly-20261201-b2d0bf971` (home format 15,
-API 50). The target is the build under test. Both run at once on separate homes. `home_copy.py` reads
-the source and writes the target through the normal calls. The data has the size of the owner's home:
+API 50). The target is the build under test. Both run at once on separate homes. `lastdb home` of the build under test (the
+user command, `scripts/home/copy.py` inside the signed CLI) reads the source and writes the target
+through the normal calls. The data has the size of the owner's home:
 108 schemas, about 20,000 records, the largest schema 6,200 records with long text, some files.
 Then `verify` compares the nodes, a second `copy` writes nothing, and the target restarts and reads equal.
 """
@@ -86,8 +87,8 @@ def seed(node, files, small=SMALL, per_small=PER_SMALL, big=BIG, nfiles=20):
     return total + big + nfiles
 
 
-def copy(source, target, mode, files, report):
-    command = [sys.executable, str(_OPS / "home_copy.py"), mode, "--source-socket", str(source.socket),
+def copy(cli, source, target, mode, files, report):
+    command = [cli, "home", mode, "--source-socket", str(source.socket),
                "--target-socket", str(target.socket), "--files-dir", str(files), "--report", str(report)]
     done = subprocess.run(command, capture_output=True, text=True, timeout=3000)
     print(done.stdout, done.stderr, flush=True)
@@ -120,14 +121,14 @@ def main():
         records = seed(source, media)
         print(f"1. the source ({previous['version']}, API {source.api_version}) holds {records} records", flush=True)
         target.start()
-        first = copy(source, target, "copy", files, work / "copy.json")
+        first = copy(args.cli, source, target, "copy", files, work / "copy.json")
         require(first["records_copied"] == records, f"copied {first['records_copied']} of {records}")
-        check = copy(source, target, "verify", files, work / "verify.json")
-        again = copy(source, target, "copy", files, work / "again.json")
+        check = copy(args.cli, source, target, "verify", files, work / "verify.json")
+        again = copy(args.cli, source, target, "copy", files, work / "again.json")
         require(again["records_copied"] == 0, "a second copy wrote records")
         target.stop()
         target.start()
-        copy(source, target, "verify", files, work / "verify2.json")
+        copy(args.cli, source, target, "verify", files, work / "verify2.json")
     finally:
         try:
             target.close()
@@ -236,8 +237,8 @@ def cloud_first_start(args, previous, work):
         new.start()
         require(new.database == old.database, "the new home has another default database id")
         files = work / "cloud-files"
-        copied = copy(old.node, new.node, "copy", files, work / "cloud-copy.json")
-        copy(old.node, new.node, "verify", files, work / "cloud-verify.json")
+        copied = copy(args.cli, old.node, new.node, "copy", files, work / "cloud-copy.json")
+        copy(args.cli, old.node, new.node, "verify", files, work / "cloud-verify.json")
         new.stop()
         print(f"C2. copied {copied['records_copied']} records to a new home with the same identity, "
               f"database {new.database[:12]}, no relay", flush=True)
@@ -276,7 +277,7 @@ def cloud_first_start(args, previous, work):
         # its snapshot covers. That keeps the snapshot and does not touch the other streams.
         kept = relay_unchanged_or_trimmed(before, after, snaps, old.device_id())
         require(published or kept, f"the old streams on the relay changed: {before} -> {after}, snapshots {snaps}")
-        copy(old.node, new.node, "verify", work / "cloud-files", work / "cloud-verify2.json")
+        copy(args.cli, old.node, new.node, "verify", work / "cloud-files", work / "cloud-verify2.json")
         try:
             third.restore(phrase)
             restored = "restored"
@@ -287,7 +288,7 @@ def cloud_first_start(args, previous, work):
               flush=True)
         if published:
             third.start()
-            copy(new.node, third.node, "verify", work / "third-files", work / "third-verify.json")
+            copy(args.cli, new.node, third.node, "verify", work / "third-files", work / "third-verify.json")
         return (f"Cloud first start: old streams {before}; after {seen['seconds']} s on the new home {after}; "
                 f"published: {published}; refused with existing streams: {refused}; "
                 f"old device log trim settled before the copy: {settled}; restore from the phrase: {restored}.")
