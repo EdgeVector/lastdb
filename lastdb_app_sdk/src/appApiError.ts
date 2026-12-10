@@ -81,10 +81,11 @@ export function isSchemaAbsent(failure: unknown): boolean {
 
 /**
  * The codes of a refusal the node makes before it changes anything, for a node that is loaded
- * (`busy`), holding writes during an upgrade (`upgrading`), or still waiting for a
- * database's birth (`birth_pending`). The same call can succeed a little later.
+ * (`busy`), holding writes during an upgrade (`upgrading`), still waiting for a
+ * database's birth (`birth_pending`), or still waiting to publish its first snapshot
+ * (`first_snapshot_pending`). The same call can succeed a little later.
  */
-export const BUSY_CODES = ['busy', 'upgrading', 'birth_pending'] as const;
+export const BUSY_CODES = ['busy', 'upgrading', 'birth_pending', 'first_snapshot_pending'] as const;
 
 /**
  * True for a refusal with one of {@link BUSY_CODES} (HTTP 503 has `busy` when the node sent no

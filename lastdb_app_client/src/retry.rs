@@ -74,7 +74,7 @@ impl Default for Retry {
 }
 
 /// Run `op`; when the node refuses it as busy ([`crate::Error::is_busy`]: HTTP 503, or the code
-/// `busy`, `upgrading` or `birth_pending`), wait and run it again, up to `retry.attempts` runs in
+/// `busy`, `upgrading`, `birth_pending`, or `first_snapshot_pending`), wait and run it again, up to `retry.attempts` runs in
 /// all. Every other result returns at once: a [`crate::Error::Conflict`], a refusal of another code,
 /// and a transport failure (a timeout leaves the outcome of a write unknown, so it is never sent
 /// again here). A `key_filling` refusal has its own budget: [`retry_key_filling`].

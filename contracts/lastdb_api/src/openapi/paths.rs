@@ -33,7 +33,7 @@ pub(super) fn responses() -> Value {
             "description": "Whole-request refusal. Status 422 is returned as 400, 401 as 403, and 423 and 429 as 503. Status 500 replaces message with \"internal error\". Status 507 stays 507 and its code is internal.",
             "headers": {
                 (headers::RETRY_AFTER): {
-                    "description": "Seconds to wait before retrying a retryable refusal (503 busy/upgrading/birth_pending, or 400 key_filling on a whole-request refusal).",
+                    "description": "Seconds to wait before retrying a retryable refusal (503 busy/upgrading/birth_pending/first_snapshot_pending, or 400 key_filling on a whole-request refusal).",
                     "required": false,
                     "schema": { "type": "integer", "minimum": 0 }
                 }

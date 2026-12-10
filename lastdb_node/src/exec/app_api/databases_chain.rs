@@ -211,14 +211,15 @@ fn grantee(body: &Map<String, Value>) -> Result<Grantee, HostError> {
 
 fn refuse(error: &ChainError) -> HostError {
     let reply = error.reply();
-    let refusal = HostError::new(reply.status, reply.message);
-    let refusal = match reply.code {
-        Some(code) => refusal.with_code(code),
-        None => refusal,
-    };
-    if reply.retry {
-        refusal.with_retry_after(crate::exec::database_share::RETRY_AFTER_SECS)
-    } else {
-        refusal
+    let mut refusal = HostError::new(reply.status, reply.message);
+    if let Some(code) = reply.code {
+        refusal = refusal.with_code(code);
     }
+    if reply.retry {
+        let seconds = reply
+            .retry_after
+            .unwrap_or(crate::exec::database_share::RETRY_AFTER_SECS);
+        refusal = refusal.with_retry_after(seconds);
+    }
+    refusal
 }

@@ -68,7 +68,7 @@ fn error_status_codes() -> Value {
         "409": "conflict. A share call with no cloud account is no_cloud_account. A proposal whose expected record state this node's replica does not have, refused before it is sent, is expected_state_mismatch.",
         "413": "too_large",
         "500": "internal. message is replaced with \"internal error\".",
-        "503": "busy. Status 423 and 429 are returned as 503. A write refused while a prepare-stop upgrade hold is set is upgrading with Retry-After. A write or schema declaration on a database this device joined by databaseId, before its birth arrived from the relay, is birth_pending with Retry-After.",
+        "503": "busy. Status 423 and 429 are returned as 503. A write refused while a prepare-stop upgrade hold is set is upgrading with Retry-After. A write or schema declaration on a database this device joined by databaseId, before its birth arrived from the relay, is birth_pending with Retry-After. A grant, remove_member, or publication_status call before the first snapshot is published is first_snapshot_pending with Retry-After.",
         "507": "internal. The status stays 507 and the storage message is kept."
     })
 }

@@ -78,10 +78,10 @@ pub(super) fn owned_target(host: &Host, database_id: &str) -> Result<OwnedTarget
             "this database does not sign its writes on this node",
         ));
     }
+    // Authority entries stay unsigned until the first snapshot is published.
+    // The refusal is retryable; signing happens on a later call.
     if runtime.accepted_status().snapshot_required {
-        return Err(ChainError::Conflict(
-            "this database must publish its first snapshot before signing authority entries",
-        ));
+        return Err(ChainError::FirstSnapshotPending);
     }
     let author = crate::database_author::of(&host.home, database_id).ok_or(
         ChainError::Conflict("this database does not sign its writes on this node"),
