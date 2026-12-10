@@ -1,6 +1,7 @@
 //! Wire DTOs and path constants for the LastDB Cloud App Registry API and signed static
 //! app interface lists (`v1/lists/*`) and rank documents (`v1/rank/*`).
 
+pub use crate::registry_ci_run::RegistryCiRun;
 pub use crate::registry_rank::{
     RankDocumentDto, RankLinksDto, RankedAppDto, RankedSchemaDto, RANK_DOCUMENT_VERSION,
     REGISTRY_RANK_PATH_TEMPLATE,
@@ -251,20 +252,6 @@ pub struct OwnerAppResponse {
     pub metadata: OwnerAppMetadata,
     #[serde(default)]
     pub interfaces: Vec<OwnerAppInterface>,
-}
-
-/// Reference to the GitHub Actions run that requested a publish. The registry verified the
-/// run's repository and commit against the listing; the publisher does not sign it, and the
-/// registry's catalogue signature authenticates it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct RegistryCiRun {
-    pub provider: String,
-    pub repository: String,
-    pub run_id: String,
-    pub run_attempt: String,
-    pub workflow: String,
-    pub url: String,
 }
 
 /// One publisher-signed release, parameterized by the dependency wire grammar.

@@ -32,6 +32,7 @@ mod owner_app;
 #[path = "app_cmds/publish_check.rs"]
 mod publish_check;
 #[path = "app_cmds/publish_credentials.rs"]
+mod ci_token;
 mod publish_credentials;
 #[path = "app_cmds/publish_key.rs"]
 mod publish_key;

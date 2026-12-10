@@ -26,6 +26,7 @@ mod openapi_registry;
 #[cfg(feature = "schema")]
 mod openapi_tarball;
 pub mod registry;
+mod registry_ci_run;
 mod registry_rank;
 mod registry_revocation;
 mod registry_rotation;
