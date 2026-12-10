@@ -1176,7 +1176,7 @@
             "type": "string"
           },
           "ci_token": {
-            "description": "Optional GitHub Actions OIDC token; the registry verifies it against the listing's `source` and `sha`,\nstores only the resulting `ci_run`, and never stores the token.",
+            "description": "Optional GitHub Actions OIDC token; the registry verifies it against the listing's\n`source` and `sha`, stores only the resulting `ci_run`, and never stores the token.",
             "type": [
               "string",
               "null"
@@ -1454,10 +1454,10 @@
         "required": [
           "provider",
           "repository",
-          "run_attempt",
           "run_id",
-          "url",
-          "workflow"
+          "run_attempt",
+          "workflow",
+          "url"
         ],
         "type": "object"
       },
