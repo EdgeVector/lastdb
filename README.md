@@ -154,7 +154,7 @@ source lines), and for panics only compile-time string literals.
 
 **Never sent:** record data, keys, schema names, file contents or paths, usernames,
 hostnames, credentials, breadcrumbs, environment variables, or free-form error text.
-See [`SECURITY.md`](SECURITY.md#telemetry-and-crash-reporting) for details.
+See [`SECURITY.md`](SECURITY.md#telemetry-and-crash-reporting) for details, and [`docs/privacy.md`](docs/privacy.md) for everything that leaves your machine. `DO_NOT_TRACK=1` also keeps reporting off.
 
 ## Layout
 
