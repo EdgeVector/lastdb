@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Mutex;
 
-use lastdb_ffi::{pairing_cancel, pairing_commit, pairing_poll, pairing_start, Node};
+use lastdb_ffi::{pairing_cancel, pairing_commit, pairing_poll, pairing_scan, pairing_start, Node};
 
 fn main() -> ExitCode {
     let started = std::thread::Builder::new()
@@ -64,6 +64,8 @@ fn dispatch(line: &str, seeds: &Mutex<HashMap<String, Vec<u8>>>) -> Result<Strin
     let command = parts.next().unwrap_or("");
     match command {
         "start" => start(parts.next().ok_or("start needs a home")?),
+        "scan" => scan(parts),
+        "paired" => paired(parts, seeds),
         "poll" => poll(parts),
         "commit" => commit(parts, seeds),
         "read" => read(parts, seeds),
@@ -75,6 +77,40 @@ fn dispatch(line: &str, seeds: &Mutex<HashMap<String, Vec<u8>>>) -> Result<Strin
 fn start(home: &str) -> Result<String, String> {
     let payload = pairing_start(home).map_err(|error| error.to_string())?;
     Ok(format!("ok\t{payload}"))
+}
+
+fn scan(mut parts: std::str::Split<'_, char>) -> Result<String, String> {
+    let home = parts.next().ok_or("scan needs a home")?;
+    let qr = parts.next().ok_or("scan needs a code")?;
+    let scanned = pairing_scan(home, qr).map_err(|error| error.to_string())?;
+    Ok(format!("ok\t{}\t{}", scanned.payload, scanned.fingerprint))
+}
+
+/// Open with `Node::open_paired` at the given end time, then read one record.
+fn paired(
+    mut parts: std::str::Split<'_, char>,
+    seeds: &Mutex<HashMap<String, Vec<u8>>>,
+) -> Result<String, String> {
+    let home = parts.next().ok_or("paired needs a home")?;
+    let relay = parts.next().ok_or("paired needs a relay")?;
+    let expires: u64 = parts
+        .next()
+        .ok_or("paired needs an end time")?
+        .parse()
+        .map_err(|_| "the end time is not a number")?;
+    let namespace = parts.next().ok_or("paired needs a namespace")?;
+    let key = parts.next().ok_or("paired needs a key")?;
+    let seed = seeds
+        .lock()
+        .map_err(|_| "the seed store was poisoned".to_owned())?
+        .get(home)
+        .cloned()
+        .ok_or("this home has no seed from commit")?;
+    let node = Node::open_paired(home.to_owned(), Some(relay.to_owned()), seed, expires)
+        .map_err(|error| error.to_string())?;
+    let body = synced_body(&node, namespace, key)?;
+    node.close().map_err(|error| error.to_string())?;
+    Ok(format!("ok\t{body}"))
 }
 
 fn poll(mut parts: std::str::Split<'_, char>) -> Result<String, String> {
@@ -110,11 +146,15 @@ fn commit(
         .lock()
         .map_err(|_| "the seed store was poisoned".to_owned())?
         .insert(home, imported.seed);
+    let expires = imported
+        .expires_ms
+        .map_or_else(|| "-".to_owned(), |ms| ms.to_string());
     Ok(format!(
-        "ok\t{}\t{}\t{}",
+        "ok\t{}\t{}\t{}\t{}",
         imported.device_id,
         imported.fingerprint,
-        json_names(&imported.database_names)?
+        json_names(&imported.database_names)?,
+        expires
     ))
 }
 

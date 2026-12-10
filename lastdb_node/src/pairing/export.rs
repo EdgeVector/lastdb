@@ -22,7 +22,7 @@ pub async fn export(home: &Path, payload: &str) -> Result<ExportReport, String> 
     }
     let seed = crate::offline_home::read_home_identity_seed(home)?
         .ok_or_else(|| "home has no identity.key".to_string())?;
-    let object = seal_export(home, &seed, address, recipient, exp_ms)?;
+    let object = seal_export(home, &seed, address, recipient, exp_ms, None)?;
     transfer::put(home, &address, &object).await?;
     Ok(ExportReport {
         address: address.hex(),
