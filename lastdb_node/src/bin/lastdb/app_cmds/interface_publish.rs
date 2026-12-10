@@ -171,6 +171,57 @@ pub(super) fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value,
     build_publish_payload(Some(home), input, None)
 }
 
+type Manifest = (Value, String, String, Vec<ListedSchema>);
+
+fn read_checkout(input: &PublishArgs) -> Result<(PathBuf, PathBuf), String> {
+    let path = input.manifest.canonicalize().map_err(|e| e.to_string())?;
+    let root = PathBuf::from(git(
+        path.parent().ok_or("manifest parent is missing")?,
+        &["rev-parse", "--show-toplevel"],
+    )?);
+    let checkout_root = root.canonicalize().map_err(|e| e.to_string())?;
+    if checkout_root.join("lastdb-app.json") != path {
+        return Err("use lastdb-app.json at the Git root".to_owned());
+    }
+    if !git(&root, &["status", "--porcelain"])?.is_empty() {
+        return Err("publish requires a clean git checkout".to_owned());
+    }
+    Ok((path, root))
+}
+
+fn read_manifest(path: &Path) -> Result<Manifest, String> {
+    let m: Value = serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    let app_id = m["app_id"]
+        .as_str()
+        .ok_or("manifest requires app_id")?
+        .to_owned();
+    if !registry::valid_app_id(&app_id) {
+        return Err("invalid app_id".to_owned());
+    }
+    let listed = listed_schemas(&m, &app_id)?;
+    let ver = m["version"]
+        .as_str()
+        .ok_or("manifest requires version")?
+        .to_owned();
+    if ver.trim() != ver || ver.is_empty() {
+        return Err(
+            "version must be a non-empty SemVer string without surrounding whitespace".to_owned(),
+        );
+    }
+    semver::Version::parse(&ver).map_err(|e| format!("version must be valid SemVer: {e}"))?;
+    Ok((m, app_id, ver, listed))
+}
+
+fn read_origin(root: &Path) -> Result<(String, String), String> {
+    let source = git(root, &["remote", "get-url", "origin"])?;
+    if !registry::valid_source(&source) {
+        return Err("origin must be a public https://github.com/owner/repo.git URL".to_owned());
+    }
+    let sha = git(root, &["rev-parse", "HEAD"])?;
+    Ok((source, sha))
+}
+
 pub(super) fn build_publish_payload(
     home: Option<&Path>,
     input: &PublishArgs,
@@ -187,69 +238,15 @@ pub(super) fn build_publish_payload_steps(
     env_hint: Option<&str>,
     steps: &mut Steps,
 ) -> Result<Value, String> {
-    let (path, root) = steps.step(
-        "git_worktree",
-        (|| {
-            let path = input.manifest.canonicalize().map_err(|e| e.to_string())?;
-            let root = PathBuf::from(git(
-                path.parent().ok_or("manifest parent is missing")?,
-                &["rev-parse", "--show-toplevel"],
-            )?);
-            let checkout_root = root.canonicalize().map_err(|e| e.to_string())?;
-            if checkout_root.join("lastdb-app.json") != path {
-                return Err("use lastdb-app.json at the Git root".to_owned());
-            }
-            if !git(&root, &["status", "--porcelain"])?.is_empty() {
-                return Err("publish requires a clean git checkout".to_owned());
-            }
-            Ok((path, root))
-        })(),
-        |(_, root)| format!("clean checkout at {}", root.display()),
-    )?;
-    let (m, app_id, ver, listed) = steps.step(
-        "manifest",
-        (|| {
-            let m: Value =
-                serde_json::from_slice(&std::fs::read(&path).map_err(|e| e.to_string())?)
-                    .map_err(|e| e.to_string())?;
-            let app_id = m["app_id"]
-                .as_str()
-                .ok_or("manifest requires app_id")?
-                .to_owned();
-            if !registry::valid_app_id(&app_id) {
-                return Err("invalid app_id".to_owned());
-            }
-            let listed = listed_schemas(&m, &app_id)?;
-            let ver = m["version"]
-                .as_str()
-                .ok_or("manifest requires version")?
-                .to_owned();
-            if ver.trim() != ver || ver.is_empty() {
-                return Err(
-                    "version must be a non-empty SemVer string without surrounding whitespace"
-                        .to_owned(),
-                );
-            }
-            semver::Version::parse(&ver)
-                .map_err(|e| format!("version must be valid SemVer: {e}"))?;
-            Ok((m, app_id, ver, listed))
-        })(),
-        |(_, app_id, ver, listed)| format!("{app_id} {ver}, {} schema(s) declared", listed.len()),
-    )?;
-    let (source, sha) = steps.step(
-        "source_and_sha",
-        (|| {
-            let source = git(&root, &["remote", "get-url", "origin"])?;
-            if !registry::valid_source(&source) {
-                return Err(
-                    "origin must be a public https://github.com/owner/repo.git URL".to_owned(),
-                );
-            }
-            let sha = git(&root, &["rev-parse", "HEAD"])?;
-            Ok((source, sha))
-        })(),
-        |(source, sha)| format!("source {source}, sha {sha}"),
-    )?;
+    let (path, root) = steps.step("git_worktree", read_checkout(input), |(_, root)| {
+        format!("clean checkout at {}", root.display())
+    })?;
+    let (m, app_id, ver, listed) = steps.step("manifest", read_manifest(&path), |m| {
+        format!("{} {}, {} schema(s) declared", m.1, m.2, m.3.len())
+    })?;
+    let (source, sha) = steps.step("source_and_sha", read_origin(&root), |(source, sha)| {
+        format!("source {source}, sha {sha}")
+    })?;
     let (build, api_version, outbox) = steps.step(
         "node_versions",
         resolve_publish_versions(home, &app_id, &listed),
@@ -342,8 +339,8 @@ impl PlanKey {
     /// The publisher key the registry records for the app.
     pub(super) fn publisher_key(&self) -> String {
         match self {
-            PlanKey::Root(key) => BASE64.encode(key.verifying_key().as_bytes()),
-            PlanKey::Ci(ci, _) => ci.publisher_key.clone(),
+            Self::Root(key) => BASE64.encode(key.verifying_key().as_bytes()),
+            Self::Ci(ci, _) => ci.publisher_key.clone(),
         }
     }
 }

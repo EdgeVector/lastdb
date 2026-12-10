@@ -17,9 +17,9 @@ enum Status {
 impl Status {
     fn as_str(self) -> &'static str {
         match self {
-            Status::Pass => "pass",
-            Status::Fail => "fail",
-            Status::Skip => "skip",
+            Self::Pass => "pass",
+            Self::Fail => "fail",
+            Self::Skip => "skip",
         }
     }
 }
@@ -106,7 +106,39 @@ fn check_ownership(
         )),
         Err(error) => Err(error),
     };
-    let _ = steps.step("ownership", result, |detail| detail.clone());
+    let _ = steps.step("ownership", result, Clone::clone);
+}
+
+/// The account and ownership checks. Neither writes to the registry.
+fn check_account(steps: &mut Steps, home: &Path, plan: &super::interface_publish::PublishPlan<'_>) {
+    let credential: Result<Option<(String, String)>, String> = match &plan.key {
+        PlanKey::Ci(ci, source) => steps
+            .step("account", Ok(()), |_| {
+                format!("delegated CI publish key from {source} for {}", ci.env)
+            })
+            .map(|()| Some((ci.api_key.as_str().to_owned(), (*source).to_owned()))),
+        PlanKey::Root(_) => steps
+            .step(
+                "account",
+                publish_credentials::check_registry_credential(home, &plan.auth(), &plan.target),
+                |c| match &c.account {
+                    Some(account) => format!("{} ({account})", c.source),
+                    None => format!("API key from {}", c.source),
+                },
+            )
+            .map(|c| {
+                let source = c.source;
+                c.api_key.map(|k| (k.as_str().to_owned(), source))
+            }),
+    };
+    match credential {
+                Ok(Some((api_key, source))) => check_ownership(steps, plan, &api_key, &source),
+                Ok(None) => steps.skip(
+                    "ownership",
+                    "a publish uses a temporary key issued from the connected account; --check issues no key, so the registry owner read is skipped (pass --api-key to run it)",
+                ),
+                Err(_) => {}
+    }
 }
 
 pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
@@ -139,38 +171,7 @@ pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
                     tarball_sig = sig;
                 }
             }
-            let credential: Result<Option<(String, String)>, String> = match &plan.key {
-                PlanKey::Ci(ci, source) => steps
-                    .step("account", Ok(()), |_| {
-                        format!("delegated CI publish key from {source} for {}", ci.env)
-                    })
-                    .map(|()| Some((ci.api_key.as_str().to_owned(), (*source).to_owned()))),
-                PlanKey::Root(_) => steps
-                    .step(
-                        "account",
-                        publish_credentials::check_registry_credential(
-                            home,
-                            &plan.auth(),
-                            &plan.target,
-                        ),
-                        |c| match &c.account {
-                            Some(account) => format!("{} ({account})", c.source),
-                            None => format!("API key from {}", c.source),
-                        },
-                    )
-                    .map(|c| {
-                        let source = c.source;
-                        c.api_key.map(|k| (k.as_str().to_owned(), source))
-                    }),
-            };
-            match credential {
-                Ok(Some((api_key, source))) => check_ownership(&mut steps, plan, &api_key, &source),
-                Ok(None) => steps.skip(
-                    "ownership",
-                    "a publish uses a temporary key issued from the connected account; --check issues no key, so the registry owner read is skipped (pass --api-key to run it)",
-                ),
-                Err(_) => {}
-            }
+            check_account(&mut steps, home, plan);
         }
         Err(error) => {
             if steps.count(Status::Fail) == 0 {
