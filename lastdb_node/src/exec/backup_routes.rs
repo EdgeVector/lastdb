@@ -68,8 +68,16 @@ fn backup_snapshot_post(
 ) -> Result<BackupSnapshotPostReply, HostError> {
     let body: BackupSnapshotRequest = serde_json::from_slice(&req.body)
         .map_err(|e| HostError::new(400, format!("invalid /api/backup/snapshot body: {e}")))?;
+    if body.reclaim && body.erase_old_backup {
+        return Err(HostError::new(
+            400,
+            "erase_old_backup applies to a snapshot request, not to a sweep",
+        ));
+    }
     let asked = if body.reclaim {
         crate::log_sync::request_reclaim(host, body.database.as_deref())
+    } else if body.erase_old_backup {
+        crate::log_sync::request_snapshot_erasing(host, body.database.as_deref())
     } else {
         crate::log_sync::request_snapshot(host, body.database.as_deref())
     };

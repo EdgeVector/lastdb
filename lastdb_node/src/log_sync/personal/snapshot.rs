@@ -57,6 +57,10 @@ use mutation_log::SnapshotThrough;
 
 use super::reclaim;
 use super::snapshot_entry::{require_covers_latest, require_empty_for_first, through_of};
+use super::snapshot_state::{clear_erase, erase_asked};
+
+/// An erase of the relay copy is for the first snapshot of a copied home only.
+const ERASE_NOT_FIRST: &str = "--erase-old-backup applies only to the first snapshot of a copied home; this home already published one, so nothing was erased";
 use super::snapshot_known as known;
 use super::snapshot_lane as lane;
 use super::snapshot_manifest::{self as manifest, Manifest};
@@ -102,6 +106,13 @@ pub(super) async fn run(
         return Ok(());
     }
     let request = SNAPSHOT.waiting(home, &ctx.database_id);
+    if let Some(nonce) = request.as_deref() {
+        if erase_asked(home, &ctx.database_id, nonce) {
+            clear_erase(home, &ctx.database_id);
+            SNAPSHOT.fail(home, &ctx.database_id, nonce, ERASE_NOT_FIRST);
+            return Ok(());
+        }
+    }
     // A snapshot this device named and could not verify is taken again, as a due one is.
     if request.is_none()
         && (known::waiting(home, &ctx.database_id).is_some()
@@ -216,9 +227,15 @@ pub(super) async fn run_first(ctx: &Ctx<'_>, client: &RelayClient) -> Result<(),
         }
     }
     let recut = request.is_some() || known::has_refusal(&ctx.host.home, &ctx.database_id);
+    let erase = request
+        .as_deref()
+        .is_some_and(|nonce| erase_asked(&ctx.host.home, &ctx.database_id, nonce));
     let prior = known::resting_state(&ctx.host.home, &ctx.database_id);
     known::mark(ctx, SnapshotState::InProgress, None);
-    let outcome = run_first_inner(ctx, client, recut).await;
+    let outcome = run_first_inner(ctx, client, recut, erase).await;
+    if erase {
+        clear_erase(&ctx.host.home, &ctx.database_id);
+    }
     match outcome {
         Ok(report) => {
             if let Some(nonce) = request.as_deref() {
@@ -246,6 +263,7 @@ async fn run_first_inner(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     recut: bool,
+    erase: bool,
 ) -> Result<Report, String> {
     if recut
         && super::cited::grant_book(&ctx.store)
@@ -253,7 +271,15 @@ async fn run_first_inner(
             .newest()
             .is_empty()
     {
-        let streams = list_streams(ctx, client).await?.unwrap_or_default();
+        let mut streams = list_streams(ctx, client).await?.unwrap_or_default();
+        if erase {
+            // A copied home takes over the relay copy of its old home: the publisher erases
+            // it (`database.reset`), and this snapshot is the first again.
+            client
+                .reset(&ctx.database_id, &ctx.publisher_hex, &streams)
+                .await?;
+            streams = list_streams(ctx, client).await?.unwrap_or_default();
+        }
         require_empty_for_first(ctx, client, &streams).await?;
         let db = ctx.store.db_ops();
         db.recut_initial_snapshot()

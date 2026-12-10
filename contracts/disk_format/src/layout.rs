@@ -81,6 +81,8 @@ pub const LOG_SYNC_SNAPSHOT_REQUEST_FILE: &str = "snapshot-request";
 pub const LOG_SYNC_SNAPSHOT_RESULT_FILE: &str = "snapshot-result";
 pub const LOG_SYNC_SNAPSHOT_ERROR_FILE: &str = "snapshot-error";
 pub const LOG_SYNC_SNAPSHOT_UNVERIFIED_FILE: &str = "snapshot-unverified";
+/// The nonce of a snapshot request that may first erase the relay copy (`database.reset`).
+pub const LOG_SYNC_SNAPSHOT_ERASE_FILE: &str = "snapshot-erase";
 /// Per-database reclaim due/last/named/request/result/error sidecars.
 pub const LOG_SYNC_RECLAIM_DUE_FILE: &str = "reclaim-due.json";
 pub const LOG_SYNC_RECLAIM_LAST_FILE: &str = "reclaim-last.json";

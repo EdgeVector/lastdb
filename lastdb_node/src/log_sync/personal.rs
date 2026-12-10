@@ -81,7 +81,8 @@ pub(crate) use snapshot_lane::stop as stop_snapshot_lane;
 pub(crate) use snapshot_lane::stop_for_home as stop_snapshot_lanes_for_home;
 pub use snapshot_restore::SnapshotBase;
 pub(crate) use snapshot_state::{
-    reclaim_status, request as request_snapshot, request_reclaim, status as snapshot_status,
+    reclaim_status, request as request_snapshot, request_erasing as request_snapshot_erasing,
+    request_reclaim, status as snapshot_status,
     NOT_ADMITTED as SNAPSHOT_NOT_ADMITTED,
 };
 pub(super) use startup::{

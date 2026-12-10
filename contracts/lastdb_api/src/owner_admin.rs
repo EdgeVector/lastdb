@@ -240,6 +240,10 @@ pub struct BackupSnapshotRequest {
     pub database: Option<String>,
     #[serde(default)]
     pub reclaim: bool,
+    /// For the first snapshot of a copied home only: erase what the relay holds of the
+    /// database first (`database.reset`), then publish. The old relay copy is gone after it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub erase_old_backup: bool,
 }
 
 /// `POST /api/backup/snapshot` reply body.

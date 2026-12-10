@@ -128,6 +128,7 @@ fn log_sync_files_section() -> Value {
         "snapshot_result": layout::LOG_SYNC_SNAPSHOT_RESULT_FILE,
         "snapshot_error": layout::LOG_SYNC_SNAPSHOT_ERROR_FILE,
         "snapshot_unverified": layout::LOG_SYNC_SNAPSHOT_UNVERIFIED_FILE,
+        "snapshot_erase": layout::LOG_SYNC_SNAPSHOT_ERASE_FILE,
         "reclaim_due": layout::LOG_SYNC_RECLAIM_DUE_FILE,
         "reclaim_last": layout::LOG_SYNC_RECLAIM_LAST_FILE,
         "reclaim_named": layout::LOG_SYNC_RECLAIM_NAMED_FILE,

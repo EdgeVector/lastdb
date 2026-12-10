@@ -278,6 +278,23 @@ def cloud_first_start(args, previous, work):
         kept = relay_unchanged_or_trimmed(before, after, snaps, old.device_id())
         require(published or kept, f"the old streams on the relay changed: {before} -> {after}, snapshots {snaps}")
         copy(args.cli, old.node, new.node, "verify", work / "cloud-files", work / "cloud-verify2.json")
+        erased = "not needed"
+        if refused:
+            # The supported path: the old home is stopped, and the new home erases the old relay
+            # copy (`database.reset`, relay protocol 9) and publishes its own first snapshot.
+            old.stop()
+            report = new.run(["backup", "snapshot", "--wait", "--erase-old-backup"],
+                             env={"LASTDB_SOCKET_PATH": str(new.node.socket), "LASTDB_HOME": str(new.node.home)})
+            wait("the new home to upload every write after the erase", new.synced_up, seconds=600)
+            replaced = relay_streams(relay, new.database)
+            old_prefix = f"{old.device_id()[:8]}"
+            require(not any(key.endswith("/" + old_prefix) for key in replaced),
+                    f"the old device stream is still on the relay after the erase: {replaced}")
+            require(snapshots_on(relay, new.database) == 1, "the new home's first snapshot is not on the relay")
+            published = (new.log_dir() / "snapshot-last.json").exists()
+            erased = f"erased; relay now holds {replaced}; snapshot seq {report.get('snapshot_seq')}"
+            print(f"C5b. lastdb backup snapshot --erase-old-backup: {erased}", flush=True)
+        require(published, "the new home did not publish its first snapshot")
         try:
             third.restore(phrase)
             restored = "restored"
@@ -286,11 +303,12 @@ def cloud_first_start(args, previous, work):
         print(f"C6. new home publishes: {published}; refused as an initial snapshot over existing device streams: "
               f"{refused}; its local records still equal the old node's; a restore from the phrase alone: {restored}",
               flush=True)
+        require(restored == "restored", f"a restore from the phrase alone failed: {restored}")
         if published:
             third.start()
             copy(args.cli, new.node, third.node, "verify", work / "third-files", work / "third-verify.json")
         return (f"Cloud first start: old streams {before}; after {seen['seconds']} s on the new home {after}; "
-                f"published: {published}; refused with existing streams: {refused}; "
+                f"published: {published}; refused with existing streams: {refused}; old copy: {erased}; "
                 f"old device log trim settled before the copy: {settled}; restore from the phrase: {restored}.")
     finally:
         cleanup_owned((third, new, old), (relay,))

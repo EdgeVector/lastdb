@@ -142,14 +142,28 @@ sockets swapped to list them first.
 
 ## LastDB Cloud
 
-If the old home backs up to LastDB Cloud, do not connect the new home yet.
-A copied home keeps the same identity and database, but it cannot publish its
-first snapshot while the relay still holds the old home's backup streams. The
-node reports `cannot publish an initial snapshot: the relay already holds
-device streams for this personal database`. LastDB does not yet offer a
-supported way to clear those streams for a copied home. Until it does, keep the
-old home folder, leave the old backup as it is, and
-[open an issue](https://github.com/EdgeVector/lastdb/issues/new/choose) so we
-can move your backup with you.
+If the old home backs up to LastDB Cloud, the new home takes over that backup
+once, after the copy and before it writes anything new:
+
+1. Stop the old home for good (step 8). It must not write to the relay again.
+2. Start the new home with its cloud connection (step 9), then run:
+
+   ```bash
+   lastdb backup snapshot --erase-old-backup --wait
+   ```
+
+   The new home erases the old home's copy on the relay and publishes its own
+   first snapshot. Until you run it, the node reports `cannot publish an initial
+   snapshot: the relay already holds device streams for this personal database`.
+3. Check `lastdb status`: the `Cloud sync` line shows the new snapshot.
+
+CAUTION: the erase cannot be undone. After it, the old backup is gone; the
+recovery phrase restores the new home's backup. Keep the old home folder (see
+"Going back") until a restore of the new backup works for you.
+
+The erase needs a relay that serves relay protocol revision 9. An older relay
+refuses it and leaves the old backup unchanged. It applies to the personal
+database only: a shared database is never erased this way. If anything stops
+you, [open an issue](https://github.com/EdgeVector/lastdb/issues/new/choose).
 
 Homes with no cloud connection can follow every step above.
