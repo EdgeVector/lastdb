@@ -7,6 +7,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const SDK_VERSION: &str = "0.29.1";
+const SKILL_DIR: &str = "skills/notes-usage";
+const SKILL: &str = include_str!("../../../../../../scripts/dev/starter-skill.md");
 
 pub(crate) fn create(args: AppNewArgs) -> Result<(), String> {
     if !is_valid_scaffold_app_id(&args.app_id) {
@@ -24,6 +26,7 @@ pub(crate) fn create(args: AppNewArgs) -> Result<(), String> {
     }
     fs::create_dir_all(root.join(".github/workflows")).map_err(|e| e.to_string())?;
     fs::create_dir_all(root.join("bin")).map_err(|e| e.to_string())?;
+    fs::create_dir_all(root.join(SKILL_DIR)).map_err(|e| e.to_string())?;
     write_file(
         &root.join("lastdb-app.json"),
         &serde_json::to_vec_pretty(&manifest(&args.app_id)).map_err(|e| e.to_string())?,
@@ -33,6 +36,10 @@ pub(crate) fn create(args: AppNewArgs) -> Result<(), String> {
         &serde_json::to_vec_pretty(&package_json(&args.app_id)).map_err(|e| e.to_string())?,
     )?;
     write_file(&root.join("app.ts"), starter_app().as_bytes())?;
+    write_file(
+        &root.join(SKILL_DIR).join("SKILL.md"),
+        SKILL.replace("@APP_ID@", &args.app_id).as_bytes(),
+    )?;
     write_file(&root.join(".gitignore"), b"node_modules/\n")?;
     let launcher = root.join("bin").join(&args.app_id);
     write_executable(&launcher, starter_launcher().as_bytes())?;
@@ -47,7 +54,7 @@ pub(crate) fn create(args: AppNewArgs) -> Result<(), String> {
     println!("  lastdb app review lastdb-app.json");
     println!("  lastdb dev check");
     println!("  # Initialize git, commit, and add an HTTPS origin remote (.git), then:");
-    println!("  lastdb app publish --manifest lastdb-app.json");
+    println!("  lastdb app publish --manifest lastdb-app.json --channel next --dry-run --json");
     Ok(())
 }
 
@@ -67,6 +74,12 @@ fn manifest(app_id: &str) -> serde_json::Value {
             "description": format!("LastDB app {app_id}.")
         },
         "dependencies": {},
+        "skills": {
+            "notes-usage": {
+                "path": format!("{SKILL_DIR}/SKILL.md"),
+                "description": "Create a note and verify its readback in the LastDB starter app."
+            },
+        },
         "access": {
             "read": [schema],
             "write": [schema],

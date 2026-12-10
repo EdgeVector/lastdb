@@ -58,7 +58,7 @@ fn issue_developer_key(
             == Some(lastdb_cloud_api::auth::PAID_ACCOUNT_REQUIRED_CODE)
     {
         return Err(
-            "active paid cloud subscription required for developer API keys — run 'lastdb cloud payment checkout' first".into(),
+            "this Cloud account cannot issue a developer API key. For the App Registry alpha, confirm the enrollment for this account. For paid publishing, run 'lastdb cloud payment checkout'".into(),
         );
     }
     ensure_ok(status, &body, "developer key create")?;

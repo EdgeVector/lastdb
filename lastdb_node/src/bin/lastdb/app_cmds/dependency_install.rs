@@ -171,12 +171,20 @@ fn run_plan(
 /// Say in plain words what each app can reach (a new install) or what its
 /// access change is (an upgrade). This prints; it never decides consent.
 fn print_access_preview(prepared: &[transaction::Prepared]) {
+    if cfg!(target_os = "macos") && !prepared.is_empty() {
+        eprintln!(
+            "Host access: the default macOS app sandbox protects LastDB's files and owner socket. App code can use the network and ordinary workspace files."
+        );
+    }
     for p in prepared {
         let prior = p.prior.as_ref().and_then(|r| r.listing.access.as_ref());
         let lines = registry::access_preview_lines(prior, p.row.entry.access.as_ref());
         let mut lines = lines.iter();
         if let Some(first) = lines.next() {
-            eprintln!("{}: {first}", p.row.entry.app_id);
+            eprintln!(
+                "{} {}: {first}",
+                p.row.entry.app_id, p.row.entry.app_version
+            );
             for line in lines {
                 eprintln!("  {line}");
             }

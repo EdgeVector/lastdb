@@ -119,6 +119,9 @@ lastdb dev exec owner -- lastdb app install --from-checkout . --accept-install
 
 ## Publish agent skills with your app
 
+The TypeScript starter includes `skills/notes-usage/SKILL.md`. Edit it when
+you change the starter's commands or workflow.
+
 Declare each skill in `lastdb-app.json`. Use the [Agent Skills
 format](https://agentskills.io/specification) for the referenced file, with
 `name` matching the manifest key and the same short description in both places.
@@ -183,6 +186,16 @@ preserves existing skill files at these paths.
    status. Run `lastdb dev check --json` to exercise the plan's commands and
    launcher. The dry run uses local validation and requires no registry
    credential. The registry verifies publisher ownership when you publish.
+
+   If `lastdb app publish --help` lists `--check`, you can also check signing
+   and publication prerequisites without submitting a release.
+
+   ```sh
+   lastdb app publish --manifest lastdb-app.json --channel next --check --json
+   ```
+
+   Read the failed and skipped stages. A saved Cloud session alone leaves
+   live publishing eligibility and name availability to the publish request.
 
 3. Publish from a running LastDB home connected to your paid LastDB Cloud account
    (`lastdb cloud connect` and `lastdb cloud payment checkout`). The node signs
