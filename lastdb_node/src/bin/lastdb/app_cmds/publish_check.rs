@@ -1,11 +1,12 @@
 //! `lastdb app publish --check`: every local step of a publish, with no registry write.
 
-use super::interface_publish::{plan_publish, PlanKey};
-use super::publish_credentials;
+use super::publish_credentials::{self, RegistryAuth, RegistryTarget};
+use super::publish_plan::{plan_publish, PlanKey, PublishPlan};
 use super::publish_tarball::prepare_tarball;
 use super::{print_pretty_json, PublishArgs};
 use serde_json::{json, Value};
 use std::path::Path;
+use zeroize::Zeroizing;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Status {
@@ -73,13 +74,42 @@ fn is_not_found(error: &str) -> bool {
     error.contains("HTTP status 404") || error.contains("(HTTP 404")
 }
 
+/// The credential a publish would use, resolved by the same rules as
+/// `with_registry_credential` but without issuing a key.
+pub(super) struct CheckedCredential {
+    /// Where the key comes from, for the report.
+    pub(super) source: String,
+    /// The key itself when one exists locally. `None` means a publish issues a
+    /// temporary key from the connected account, which `--check` does not do.
+    pub(super) api_key: Option<Zeroizing<String>>,
+    /// The connected account, when the credential is the connected account.
+    pub(super) account: Option<String>,
+}
+
+pub(super) fn check_registry_credential(
+    home: &Path,
+    auth: &RegistryAuth<'_>,
+    target: &RegistryTarget,
+) -> Result<CheckedCredential, String> {
+    match publish_credentials::resolve_publish_api_key(home, auth, target)? {
+        Some((api_key, source)) => Ok(CheckedCredential {
+            source,
+            api_key: Some(api_key),
+            account: None,
+        }),
+        None => Ok(CheckedCredential {
+            source: "connected LastDB Cloud account".to_owned(),
+            api_key: None,
+            account: Some(crate::cloud_cmds::check_publishing_account(
+                home,
+                target.target_env,
+            )?),
+        }),
+    }
+}
+
 /// The ownership check: a read of the owner endpoint, never the publish endpoint.
-fn check_ownership(
-    steps: &mut Steps,
-    plan: &super::interface_publish::PublishPlan<'_>,
-    api_key: &str,
-    key_source: &str,
-) {
+fn check_ownership(steps: &mut Steps, plan: &PublishPlan<'_>, api_key: &str, key_source: &str) {
     let app_id = plan.payload["app_id"].as_str().unwrap_or_default();
     let ours = plan.key.publisher_key();
     let owned = crate::block_on(
@@ -110,7 +140,7 @@ fn check_ownership(
 }
 
 /// The account and ownership checks. Neither writes to the registry.
-fn check_account(steps: &mut Steps, home: &Path, plan: &super::interface_publish::PublishPlan<'_>) {
+fn check_account(steps: &mut Steps, home: &Path, plan: &PublishPlan<'_>) {
     let credential: Result<Option<(String, String)>, String> = match &plan.key {
         PlanKey::Ci(ci, source) => steps
             .step("account", Ok(()), |_| {
@@ -120,7 +150,7 @@ fn check_account(steps: &mut Steps, home: &Path, plan: &super::interface_publish
         PlanKey::Root(_) => steps
             .step(
                 "account",
-                publish_credentials::check_registry_credential(home, &plan.auth(), &plan.target),
+                check_registry_credential(home, &plan.auth(), &plan.target),
                 |c| match &c.account {
                     Some(account) => format!("{} ({account})", c.source),
                     None => format!("API key from {}", c.source),

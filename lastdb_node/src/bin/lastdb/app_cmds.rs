@@ -37,6 +37,8 @@ mod publish_credentials;
 mod publish_key;
 #[path = "app_cmds/publish_links.rs"]
 mod publish_links;
+#[path = "app_cmds/publish_plan.rs"]
+mod publish_plan;
 #[path = "app_cmds/publish_preview.rs"]
 mod publish_preview;
 #[path = "app_cmds/publish_tarball.rs"]
