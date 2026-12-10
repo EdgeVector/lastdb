@@ -24,6 +24,7 @@ WORKFLOWS = {
     "codeql.yml": "CodeQL",
     "nightly-release.yml": "Nightly LastDB release",
     "node-rollout.yml": "Node release rollout",
+    "stable-first-hour.yml": "Stable first hour",
     "stable-release.yml": "Stable Homebrew release",
 }
 RESULTS = {"success", "failure", "cancelled", "skipped"}
