@@ -1,0 +1,50 @@
+name: Bug report
+description: Something in LastDB (lastdb, lastdbd, the app SDK or LastDB Cloud) does not work as documented.
+labels: ["bug", "alpha"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying the LastDB alpha. Please leave out record data, keys, recovery phrases, tokens and file contents.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command or call you ran, what you expected, and what you got. Paste the exact error or the JSON `error` object.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. lastdb dev init my-app
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: LastDB version
+      description: Output of `lastdb --version`.
+    validations:
+      required: true
+  - type: input
+    id: channel
+    attributes:
+      label: Upgrade channel
+      description: The `Channel:` line of `lastdb upgrade --status` (stable or nightly).
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      description: Alpha supports Apple Silicon Macs only.
+  - type: dropdown
+    id: data
+    attributes:
+      label: Is data missing or wrong?
+      options:
+        - "No"
+        - "Yes, data is missing or wrong"
+    validations:
+      required: true

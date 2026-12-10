@@ -1,0 +1,23 @@
+name: App developer question or friction
+description: Something in building, testing or publishing a LastDB app was unclear, slow or awkward.
+labels: ["app-developer", "alpha"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What you were trying to do
+      description: For example, add a schema field, read by an alternate key, or publish to the App Registry.
+    validations:
+      required: true
+  - type: textarea
+    id: friction
+    attributes:
+      label: Where it got hard
+      description: The step in docs/develop-app.md or the command where you got stuck, and what you tried.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: LastDB and SDK versions
+      description: "`lastdb --version` and the `@lastdb/app-sdk` or `lastdb_app_client` version."

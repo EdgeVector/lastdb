@@ -89,7 +89,7 @@ fn manifest(app_id: &str) -> serde_json::Value {
             "name": "Note",
             "purpose_statement": "A short note owned by this app.",
             "schema_type": "Hash",
-            "record_keys": { "primary": { "kind": "hash" }, "alternates": {} },
+            "record_keys": { "primary": { "kind": "hash" } },
             "fields": {
                 "note_id": {
                     "type": "String",

@@ -801,7 +801,7 @@ body to the database path. The reply is the same object.
 POST /api/databases/{id}/apps/declare-schema
 
 { "app_id": "social", "schema": { "name": "social/Comment", "schema_type": "Hash",
-  "record_keys": { "primary": { "kind": "hash" }, "alternates": {} },
+  "record_keys": { "primary": { "kind": "hash" } },
   "fields": ["id", "text"], "field_types": { "id": "String", "text": "String" },
   "field_descriptions": { "id": "comment id", "text": "comment text" },
   "field_versions": { "id": 1, "text": 1 } } }
