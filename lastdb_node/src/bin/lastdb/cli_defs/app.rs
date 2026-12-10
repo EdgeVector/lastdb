@@ -185,12 +185,20 @@ pub(crate) enum PublishKeyCommand {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum AppCommand {
+    /// Show installed apps. A terminal gets a table; a pipe gets JSON.
     Status {
         app_id: Option<String>,
         #[arg(long)]
         check: bool,
-        #[arg(long)]
+        /// Print the full JSON array, whatever the output is.
+        #[arg(long, conflicts_with = "table")]
         json: bool,
+        /// Print the table, even when the output is not a terminal.
+        #[arg(long)]
+        table: bool,
+        /// Table only: do not look up the signed registry listing.
+        #[arg(long)]
+        offline: bool,
     },
     Rollback {
         app_id: String,

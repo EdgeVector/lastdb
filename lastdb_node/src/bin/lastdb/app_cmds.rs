@@ -185,9 +185,17 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             print_pretty_json(&host::rollback(&app_id, &home)?);
             Ok(())
         }
-        AppCommand::Status { app_id, check, .. } => {
+        AppCommand::Status {
+            app_id,
+            check,
+            json,
+            table,
+            offline,
+        } => {
             pin_app_env(&home, None)?;
-            lifecycle::status_apps(&home, app_id.as_deref(), check)
+            // A parser reads a pipe, so a pipe keeps the JSON it always got.
+            let table = table || (!json && std::io::IsTerminal::is_terminal(&std::io::stdout()));
+            lifecycle::status_apps(&home, app_id.as_deref(), check, table.then_some(!offline))
         }
         AppCommand::Publish(args) if args.dry_run => publish_preview::run(&home, &args),
         AppCommand::Publish(args) => interface_publish::publish_interface(&home, &args),
