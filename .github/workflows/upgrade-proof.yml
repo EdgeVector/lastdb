@@ -93,3 +93,7 @@ jobs:
           python3 scripts/operations/upgrade_apps_proof.py run --base "$RUNNER_TEMP/pairs/base" \
             --good "$RUNNER_TEMP/pairs/good" --bad "$RUNNER_TEMP/pairs/bad" \
             --next-format "$RUNNER_TEMP/pairs/next-format"
+      # Interactive setup runs in a pseudo-terminal: a wrong word asks again, the right words
+      # finish it, and Ctrl-C at the prompt leaves a ready home. The phrase is never printed.
+      - name: Interactive setup asks for two words of the recovery phrase
+        run: python3 scripts/operations/setup_phrase_proof.py --base "$RUNNER_TEMP/pairs/base"
