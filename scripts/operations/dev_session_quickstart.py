@@ -115,7 +115,7 @@ def write_catalog(directory, catalog, api, seq, apps, releases, tarballs=None, r
 
 
 def preview(source, rev):
-    commands = guide_block("## Publish a release", "sh", 4)[0]
+    commands = guide_block("## Publish a release", "sh", 5)[0]
     dirty = source / ".uncommitted"
     dirty.touch()
     try:
