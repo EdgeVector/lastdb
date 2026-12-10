@@ -1,14 +1,63 @@
 # LastDB
 
+**Build collaborative apps. Don't run infrastructure.**
+
 LastDB is a local, multi-user NoSQL database for Mac apps. Each person's data
 lives in a database on their own Mac. LastDB Cloud backs it up and relays
 changes between devices and people, encrypted before it leaves the device.
 Apps declare schemas and read and write records by key through the app API.
 
+[Website](https://lastdb.com/) · [Install](https://lastdb.com/docs/install) ·
+[Build an app](https://lastdb.com/developer) · [Apps](https://lastdb.com/apps) ·
+[LastDB Cloud](https://lastdb.com/cloud) · [Docs](https://lastdb.com/docs)
+
 - **Install:** [Install on an Apple Silicon Mac](#install-on-an-apple-silicon-mac)
 - **Build an app:** [the app developer guide](docs/develop-app.md) takes a new app from `lastdb dev init` to a published release.
 - **App API:** [docs/app-api.md](docs/app-api.md), with the OpenAPI contract in `contracts/snapshots/lastdb-app-api.openapi.json`.
 - **SDKs:** TypeScript [`@lastdb/app-sdk`](lastdb_app_sdk/README.md) and Rust [`lastdb_app_client`](lastdb_app_client/src/lib.rs).
+
+## What you can do with LastDB
+
+1. **Start on your Mac with an app.** Install an app from the
+   [LastDB App Registry](https://lastdb.com/apps). It runs locally on your Mac,
+   with your data stored in a database you control.
+2. **Back up your databases.** LastDB Cloud backs up your data, encrypted
+   before it leaves your device. Restore on a new Mac with your recovery phrase.
+   ([Backup and recovery](https://lastdb.com/docs/backup-recovery))
+3. **Pick up on another Mac.** Use the same database across your Macs. Work
+   locally while LastDB Cloud keeps your changes in sync.
+4. **Build your own app.** Build on LastDB's local database, with storage,
+   encryption, and sync available for your app. Build on existing apps, too: use
+   [People](https://lastdb.com/apps/people)'s contacts and invitations, or run
+   [Brain](https://lastdb.com/apps/brain) in a team database with
+   [Org](https://lastdb.com/apps/org). ([Start building](https://lastdb.com/developer))
+5. **Share what you build.** Publish your app to the registry so others can use
+   it with their own data. Publishing a new app or an update requires a paid
+   LastDB Cloud account; published releases keep working without one.
+   ([Publish your app](https://lastdb.com/docs/publishing))
+6. **Bring your team together.** Share a database with your organization.
+   Choose who can read and who can write, so everyone works with the same data.
+   ([Share a database](https://lastdb.com/docs/sharing))
+7. **Different roles. Same database.** Create a shared whiteboard, a team
+   workspace, or a community feed. Decide who can read, contribute, edit, and
+   approve changes.
+
+## How it works
+
+- **Local.** Apps read and write through LastDB on your Mac. Cloud adds backup
+  and sharing; local use stays free.
+- **Encrypted.** Your Mac encrypts before upload. LastDB Cloud stores and
+  delivers the data without reading its contents. It is a central relay, not a
+  peer-to-peer network.
+- **Permissioned.** Signed grants set each member's role: Read grants permit
+  reading, Submit grants permit publisher-reviewed proposals, and Write grants
+  permit direct changes. Each device checks signatures and hash links before
+  applying shared history.
+- **Keyed.** Read records by primary or alternate key, read a range under one
+  hash, or list a schema's primary keys one page at a time. There is no filter
+  on a field value.
+
+Explore each layer in the [interactive system guide](https://lastdb.com/explore/#diagram).
 
 ## Alpha notes for developers
 
@@ -43,6 +92,8 @@ Migrated from four separate repos on **2026-05-13**. Mini-only cutover
 deleted the desktop node on **2026-07-12**.
 
 ## Install on an Apple Silicon Mac
+
+Install LastDB, write your first record and read it back in under one minute.
 
 > **Alpha platform support:** LastDB alpha is supported on **Apple Silicon macOS (`aarch64-apple-darwin`) only**. Intel Macs, Linux, and Windows are not supported in alpha.
 
