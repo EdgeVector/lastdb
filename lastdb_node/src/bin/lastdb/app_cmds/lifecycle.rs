@@ -1,6 +1,8 @@
 //! Installed app status inspection and fleet/per-app upgrade operations.
 
 use super::{dependency_install, parse_catalog_env, CatalogSource};
+#[path = "status_table.rs"]
+mod status_table;
 #[path = "upgrade_output.rs"]
 mod upgrade_output;
 use crate::app_registry_index::{self as registry, managed as host};
