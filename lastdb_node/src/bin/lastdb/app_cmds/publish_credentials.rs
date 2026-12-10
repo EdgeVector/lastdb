@@ -231,9 +231,10 @@ pub(super) async fn post_publish(
     key_source: &str,
     payload: &Value,
 ) -> Result<Value, String> {
-    let req: lastdb_cloud_api::registry::PublishAppRequest =
+    let mut req: lastdb_cloud_api::registry::PublishAppRequest =
         serde_json::from_value(payload.clone())
             .map_err(|e| format!("publish payload does not match contract: {e}"))?;
+    req.ci_token = super::ci_token::github_actions_ci_token(url, &req.sha).await;
     let endpoint = reqwest::Url::parse(&format!(
         "{}{}",
         url.trim_end_matches('/'),

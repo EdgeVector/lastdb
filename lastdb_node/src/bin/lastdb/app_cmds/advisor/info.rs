@@ -118,6 +118,7 @@ fn info_json(
         "publisher_account": entry.publisher_account,
         "publisher_key": entry.publisher_key,
         "publisher_delegation": entry.publisher_delegation,
+        "ci_run": entry.ci_run,
         "source": entry.source,
         "sha": entry.sha,
         "tarball": supply_chain.current_tarball,
@@ -153,6 +154,10 @@ fn print_human_info(
     println!("Publisher key: {}", entry.publisher_key);
     if let Some(delegation) = &entry.publisher_delegation {
         println!("Delegate key:  {}", delegation.delegate_key);
+    }
+    match &entry.ci_run {
+        Some(run) => println!("Published from CI run {} ({})", run.url, run.workflow),
+        None => println!("Published from a developer machine (no CI run evidence)"),
     }
     println!("Source:        {}", entry.source);
     println!("Commit SHA:    {}", entry.sha);

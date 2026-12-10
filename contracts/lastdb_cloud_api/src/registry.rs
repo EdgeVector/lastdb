@@ -1,6 +1,7 @@
 //! Wire DTOs and path constants for the LastDB Cloud App Registry API and signed static
 //! app interface lists (`v1/lists/*`) and rank documents (`v1/rank/*`).
 
+pub use crate::registry_ci_run::RegistryCiRun;
 pub use crate::registry_rank::{
     RankDocumentDto, RankLinksDto, RankedAppDto, RankedSchemaDto, RANK_DOCUMENT_VERSION,
     REGISTRY_RANK_PATH_TEMPLATE,
@@ -169,6 +170,10 @@ pub struct PublishAppRequest {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publisher_delegation: Option<PublisherDelegation>,
+    /// Optional GitHub Actions OIDC token; the registry verifies it against the listing's
+    /// `source` and `sha`, stores only the resulting `ci_run`, and never stores the token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci_token: Option<String>,
     pub publisher_key: String,
     pub publisher_sig: String,
 }
@@ -269,6 +274,8 @@ pub struct RegistryReleaseEntry<D> {
     pub publisher_sig: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publisher_delegation: Option<PublisherDelegation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci_run: Option<RegistryCiRun>,
     pub status: String,
     pub published_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
