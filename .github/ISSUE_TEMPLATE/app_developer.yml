@@ -2,6 +2,10 @@ name: App developer question or friction
 description: Something in building, testing or publishing a LastDB app was unclear, slow or awkward.
 labels: ["app-developer", "alpha"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check [known issues](https://github.com/EdgeVector/lastdb/blob/main/docs/known-issues.md) and [troubleshooting](https://github.com/EdgeVector/lastdb/blob/main/docs/troubleshooting.md) first.
   - type: textarea
     id: goal
     attributes:

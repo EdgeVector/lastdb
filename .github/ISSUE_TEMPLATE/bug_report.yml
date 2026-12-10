@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for trying the LastDB alpha. Please leave out record data, keys, recovery phrases, tokens and file contents.
+        Thanks for trying the LastDB alpha. Please check [known issues](https://github.com/EdgeVector/lastdb/blob/main/docs/known-issues.md) and [troubleshooting](https://github.com/EdgeVector/lastdb/blob/main/docs/troubleshooting.md) first. Please leave out record data, keys, recovery phrases, tokens and file contents.
   - type: textarea
     id: what
     attributes:
