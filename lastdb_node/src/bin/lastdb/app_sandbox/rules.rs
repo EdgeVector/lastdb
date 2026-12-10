@@ -79,8 +79,6 @@ const WRITE_DENY_REL: &[&str] = &[
     ".bun/bin",
     ".cargo/bin",
     ".local/bin",
-    ".agents/skills/lastdb-apps",
-    ".claude/skills/lastdb-apps",
     ".config/lastdb",
     "Library/LaunchAgents",
     "Library/LaunchDaemons",
@@ -122,6 +120,9 @@ fn append_persistence_rules(rules: &mut Vec<String>) -> Result<(), String> {
         }
         for rel in WRITE_DENY_REL {
             push_path_views(&mut write_denied, user_home.join(rel));
+        }
+        for (directory, _) in crate::agent_skill_setup::skill_directories(&user_home) {
+            push_path_views(&mut write_denied, directory);
         }
         push_path_views(&mut write_denied, user_home.join(&reg_rel));
         for rel in READ_DENY_REL {

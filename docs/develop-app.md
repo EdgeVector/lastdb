@@ -155,10 +155,12 @@ publisher's declared skills. The projection includes Markdown and metadata.
 App commands still run with the app's granted access and the agent's usual
 tool permissions.
 
-On the main local LastDB home, setup and app installs or upgrades register the
-built-in `lastdb-apps` discovery skill in the personal skill directories for
-Codex and Claude Code. The discovery skill reads the current app releases when
-used, so app installs, upgrades, and removals need no per-app agent setup.
+On the main local LastDB home, setup and app installs or upgrades register
+three built-in skills in the personal skill directories for Codex and Claude
+Code. `lastdb-apps` discovers workflow skills from the current app releases.
+`lastdb-data` covers selecting databases and reading records by key.
+`lastdb-dev` covers isolated development and release preflight. Setup
+preserves existing skill files at these paths.
 
 ## Publish a release
 
