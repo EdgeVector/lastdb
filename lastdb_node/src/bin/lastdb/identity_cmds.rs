@@ -46,15 +46,7 @@ fn confirm_display() -> Result<(), String> {
     Ok(())
 }
 
-fn show_recovery_phrase(data_dir: Option<PathBuf>, yes: bool) -> Result<(), String> {
-    if !io::stdout().is_terminal() {
-        return Err(
-            "refusing to print recovery phrase to non-terminal output; run 'lastdb identity recovery-phrase' directly in a terminal".into(),
-        );
-    }
-    if !yes {
-        confirm_display()?;
-    }
+fn load_phrase(data_dir: Option<PathBuf>) -> Result<Zeroizing<String>, String> {
     let home = lastdb_node::host::resolve_home(data_dir)?;
     let opened = match (home.parent(), home.file_name()) {
         (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => {
@@ -76,6 +68,68 @@ fn show_recovery_phrase(data_dir: Option<PathBuf>, yes: bool) -> Result<(), Stri
             .map_err(|_| "cannot encode recovery phrase from identity key")?
             .to_string(),
     );
+    Ok(phrase)
+}
+
+/// Interactive setup step: show the phrase, then ask for two words by position until both
+/// match. The home is already complete here, so leaving early (Ctrl-C, closed input) loses
+/// nothing; the phrase can be shown again with `lastdb identity recovery-phrase`.
+pub(crate) fn confirm_phrase_saved(data_dir: Option<PathBuf>) {
+    let phrase = match load_phrase(data_dir) {
+        Ok(p) => p,
+        Err(e) => return eprintln!("Cannot show the recovery phrase: {e}"),
+    };
+    let words: Vec<&str> = phrase.split_whitespace().collect();
+    println!("\nYour 24-word recovery phrase is the only way to restore your LastDB Cloud backup");
+    println!("on a new machine. If you lose it, the backup cannot be recovered.");
+    println!("Write it down and keep it offline. If you stop now, run 'lastdb identity recovery-phrase' to see it again.\n");
+    for (i, w) in words.iter().enumerate() {
+        println!("{:>2}. {w}", i + 1);
+    }
+    let n = words.len().max(2);
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos() as usize);
+    let (first, second) = (seed % n, (seed / n + 1 + seed % n) % n);
+    let second = if second == first {
+        (first + 1) % n
+    } else {
+        second
+    };
+    let (first, second) = (first.min(second), first.max(second));
+    println!("\nTo confirm you saved it, type the requested words.");
+    loop {
+        let mut ok = true;
+        for pos in [first, second] {
+            eprint!("Word {}: ", pos + 1);
+            let _ = io::stderr().flush();
+            let mut line = String::new();
+            if !matches!(io::stdin().lock().read_line(&mut line), Ok(n) if n > 0) {
+                return eprintln!(
+                    "\nNot confirmed. Run 'lastdb identity recovery-phrase' to save it later."
+                );
+            }
+            ok &= words
+                .get(pos)
+                .is_some_and(|w| line.trim().eq_ignore_ascii_case(w));
+        }
+        if ok {
+            return println!("Confirmed. Keep the phrase safe and offline.");
+        }
+        eprintln!("Those words do not match. Check your copy and try again.");
+    }
+}
+
+fn show_recovery_phrase(data_dir: Option<PathBuf>, yes: bool) -> Result<(), String> {
+    if !io::stdout().is_terminal() {
+        return Err(
+            "refusing to print recovery phrase to non-terminal output; run 'lastdb identity recovery-phrase' directly in a terminal".into(),
+        );
+    }
+    if !yes {
+        confirm_display()?;
+    }
+    let phrase = load_phrase(data_dir)?;
     println!("\n=== LastDB recovery phrase (store offline; never share) ===");
     println!("{}", phrase.as_str());
     println!("===========================================================");
