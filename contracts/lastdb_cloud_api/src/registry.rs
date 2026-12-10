@@ -169,6 +169,10 @@ pub struct PublishAppRequest {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publisher_delegation: Option<PublisherDelegation>,
+    /// Optional GitHub Actions OIDC token; the registry verifies it against the listing's
+    /// `source` and `sha`, stores only the resulting `ci_run`, and never stores the token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci_token: Option<String>,
     pub publisher_key: String,
     pub publisher_sig: String,
 }
@@ -249,6 +253,20 @@ pub struct OwnerAppResponse {
     pub interfaces: Vec<OwnerAppInterface>,
 }
 
+/// Reference to the GitHub Actions run that requested a publish. The registry verified the
+/// run's repository and commit against the listing; the publisher does not sign it, and the
+/// registry's catalogue signature authenticates it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct RegistryCiRun {
+    pub provider: String,
+    pub repository: String,
+    pub run_id: String,
+    pub run_attempt: String,
+    pub workflow: String,
+    pub url: String,
+}
+
 /// One publisher-signed release, parameterized by the dependency wire grammar.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -269,6 +287,8 @@ pub struct RegistryReleaseEntry<D> {
     pub publisher_sig: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publisher_delegation: Option<PublisherDelegation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci_run: Option<RegistryCiRun>,
     pub status: String,
     pub published_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
