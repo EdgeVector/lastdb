@@ -9,6 +9,8 @@ mod advisor;
 mod catalog_candidates;
 #[path = "app_cmds/checkout_install.rs"]
 mod checkout_install;
+#[path = "app_cmds/ci_token.rs"]
+mod ci_token;
 #[path = "app_cmds/dependency_consent.rs"]
 mod dependency_consent;
 #[path = "app_cmds/dependency_install.rs"]
@@ -32,7 +34,6 @@ mod owner_app;
 #[path = "app_cmds/publish_check.rs"]
 mod publish_check;
 #[path = "app_cmds/publish_credentials.rs"]
-mod ci_token;
 mod publish_credentials;
 #[path = "app_cmds/publish_key.rs"]
 mod publish_key;
