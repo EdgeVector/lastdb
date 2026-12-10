@@ -239,7 +239,7 @@ def prove_qr(args, owner, phone, root, origin, relay_url):
         require(kind == "ready", f"poll after scan returned {kind}")
         preview_fp, name, names = rest.split("\t", 2)
         require(preview_fp == fingerprint, "the scanned bundle is from another node")
-        check_preview(args, owner, preview_fp, name, names)
+        require(name == "personal" and "personal" in json.loads(names), f"scan preview {name} {names}")
         kind, rest = phone.call("commit", str(home), payload, fingerprint)
         require(kind == "ok", "commit after scan failed")
         device_id, committed_fp, _names, expires = rest.split("\t", 3)

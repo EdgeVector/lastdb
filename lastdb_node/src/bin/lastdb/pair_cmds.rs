@@ -177,9 +177,9 @@ fn human_span(ms: u64) -> String {
     const MINUTE: u64 = 60 * 1000;
     const HOUR: u64 = 60 * MINUTE;
     const DAY: u64 = 24 * HOUR;
-    if ms % DAY == 0 {
+    if ms.is_multiple_of(DAY) {
         format!("{} days", ms / DAY)
-    } else if ms % HOUR == 0 {
+    } else if ms.is_multiple_of(HOUR) {
         format!("{} hours", ms / HOUR)
     } else {
         format!("{} minutes", ms / MINUTE)
