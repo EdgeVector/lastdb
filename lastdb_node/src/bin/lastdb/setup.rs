@@ -111,8 +111,15 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: &SetupArgs) -> Result<(), Str
         }
     }
     let installed_db = result["database"]["action"].as_str() == Some("installed");
+    let interactive = !args.non_interactive
+        && !args.json
+        && std::io::IsTerminal::is_terminal(&std::io::stdin())
+        && std::io::IsTerminal::is_terminal(&std::io::stdout());
     if args.json {
         println!("{result}");
+        if installed_db && outcome.is_ok() {
+            eprintln!("{PHRASE_WARNING}");
+        }
     } else if outcome.is_ok() {
         println!(
             "LastDB is ready at {}",
@@ -121,10 +128,12 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: &SetupArgs) -> Result<(), Str
         if let Some(id) = &args.app {
             println!("App {id} is ready.");
         }
-        if installed_db {
-            println!("Save your 24-word recovery phrase offline: lastdb identity recovery-phrase");
-        }
         print_path_hint();
+        if installed_db && interactive {
+            super::identity_cmds::confirm_phrase_saved(explicit_data_dir.clone());
+        } else if installed_db {
+            eprintln!("{PHRASE_WARNING}");
+        }
     } else if is_pending_plan {
         if installed_db {
             eprintln!("Save your 24-word recovery phrase offline: lastdb identity recovery-phrase");
@@ -135,6 +144,8 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: &SetupArgs) -> Result<(), Str
     }
     outcome
 }
+
+const PHRASE_WARNING: &str = "WARNING: Your 24-word recovery phrase was not shown or confirmed. It is the only way to restore your LastDB Cloud backup on a new machine. Save it now: lastdb identity recovery-phrase";
 
 fn plan_has_dependency_changes(plan: &Value) -> bool {
     plan.get("changes")

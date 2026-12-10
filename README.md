@@ -122,6 +122,8 @@ changing any transitive dependency, setup exits nonzero with
 `--exclude-app <app>` to refuse an app anywhere in the closure). A running
 database can be reused.
 
+Interactive `lastdb setup` shows your 24-word recovery phrase and asks you to confirm it. The phrase is the only way to restore your LastDB Cloud backup on a new machine. `lastdb identity recovery-phrase` shows it again.
+
 ## Data model notes
 
 Use one schema with fields marked as alternate keys when several keys must find the same records.
