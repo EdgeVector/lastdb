@@ -225,6 +225,40 @@ pub(super) fn with_registry_credential<T>(
     }
 }
 
+/// The credential a publish would use, resolved by the same rules as
+/// `with_registry_credential` but without issuing a key.
+pub(super) struct CheckedCredential {
+    /// Where the key comes from, for the report.
+    pub(super) source: String,
+    /// The key itself when one exists locally. `None` means a publish issues a
+    /// temporary key from the connected account, which `--check` does not do.
+    pub(super) api_key: Option<Zeroizing<String>>,
+    /// The connected account, when the credential is the connected account.
+    pub(super) account: Option<String>,
+}
+
+pub(super) fn check_registry_credential(
+    home: &Path,
+    auth: &RegistryAuth<'_>,
+    target: &RegistryTarget,
+) -> Result<CheckedCredential, String> {
+    match resolve_publish_api_key(home, auth, target)? {
+        Some((api_key, source)) => Ok(CheckedCredential {
+            source,
+            api_key: Some(api_key),
+            account: None,
+        }),
+        None => Ok(CheckedCredential {
+            source: "connected LastDB Cloud account".to_owned(),
+            api_key: None,
+            account: Some(crate::cloud_cmds::check_publishing_account(
+                home,
+                target.target_env,
+            )?),
+        }),
+    }
+}
+
 pub(super) async fn post_publish(
     url: &str,
     api_key: &str,

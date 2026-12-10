@@ -57,6 +57,11 @@ pub(crate) struct PublishArgs {
     /// Validate the checkout declaration and registry install plan locally.
     #[arg(long, conflicts_with_all = ["prepare", "key_file", "api_key", "publish_key", "registry_url"])]
     pub dry_run: bool,
+    /// Run every local step of a publish (checkout, manifest, node versions, publisher key,
+    /// account, ownership read, tarball, signature), print the listing it would sign, and
+    /// send nothing. Exits non-zero when a check fails.
+    #[arg(long, conflicts_with_all = ["prepare", "dry_run"])]
+    pub check: bool,
     /// Machine-readable output.
     #[arg(long)]
     pub json: bool,

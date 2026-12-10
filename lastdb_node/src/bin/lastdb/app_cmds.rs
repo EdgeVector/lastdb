@@ -29,6 +29,8 @@ mod lifecycle;
 mod list_command;
 #[path = "app_cmds/owner_app.rs"]
 mod owner_app;
+#[path = "app_cmds/publish_check.rs"]
+mod publish_check;
 #[path = "app_cmds/publish_credentials.rs"]
 mod publish_credentials;
 #[path = "app_cmds/publish_key.rs"]
@@ -189,6 +191,7 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             pin_app_env(&home, None)?;
             lifecycle::status_apps(&home, app_id.as_deref(), check)
         }
+        AppCommand::Publish(args) if args.check => publish_check::run(&home, &args),
         AppCommand::Publish(args) if args.dry_run => publish_preview::run(&home, &args),
         AppCommand::Publish(args) => interface_publish::publish_interface(&home, &args),
         AppCommand::PublishKey { action } => publish_key::run(&home, action),

@@ -10,23 +10,31 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-pub(super) fn sign_publish_payload(
-    payload: &mut Value,
-    publisher_key: &str,
-    signing_key: &SigningKey,
-) -> Result<(), String> {
+/// The canonical bytes of the listing statement the publisher signs: the payload
+/// without `description` and without the publisher key and signature.
+pub(super) fn publish_statement(payload: &Value) -> Result<Vec<u8>, String> {
     let mut stmt = payload
         .as_object()
         .ok_or("invalid publish payload")?
         .clone();
     stmt.remove("description");
-    let sig = sign(
-        signing_key,
-        &canonicalize(&Value::Object(stmt)).map_err(|e| e.to_string())?,
-    );
+    stmt.remove("publisher_key");
+    stmt.remove("publisher_sig");
+    canonicalize(&Value::Object(stmt)).map_err(|e| e.to_string())
+}
+
+/// Sign the listing and add the publisher key and signature to the payload.
+/// Returns the exact bytes that were signed.
+pub(super) fn sign_publish_payload(
+    payload: &mut Value,
+    publisher_key: &str,
+    signing_key: &SigningKey,
+) -> Result<Vec<u8>, String> {
+    let statement = publish_statement(payload)?;
+    let sig = sign(signing_key, &statement);
     payload["publisher_key"] = json!(publisher_key);
     payload["publisher_sig"] = json!(BASE64.encode(sig));
-    Ok(())
+    Ok(statement)
 }
 
 pub(super) struct TarballSigner<'a> {
@@ -106,20 +114,47 @@ pub(super) fn create_source_tarball(
     Ok((out.stdout, digest))
 }
 
-pub(super) fn upload_root(
-    manifest: &Path,
-    target: &RegistryTarget,
-    cred: (&str, &str),
-    payload: &Value,
-    signing_key: &SigningKey,
-) -> Result<(), String> {
-    let publisher_key = BASE64.encode(signing_key.verifying_key().as_bytes());
-    let signer = TarballSigner {
-        publisher_key: &publisher_key,
-        signing_key,
-        delegation: None,
-    };
-    upload_source_tarball(manifest, target, cred.0, cred.1, payload, &signer)
+/// The source archive of the listed commit, checked the way the registry checks it.
+pub(super) struct PreparedTarball {
+    pub(super) bytes: Vec<u8>,
+    pub(super) sha256: String,
+    pub(super) size: u64,
+    app_id: String,
+    sha: String,
+}
+
+impl PreparedTarball {
+    pub(super) fn sign(&self, signing_key: &SigningKey) -> Result<String, String> {
+        sign_tarball(
+            signing_key,
+            &self.app_id,
+            &self.sha,
+            &self.sha256,
+            self.size,
+        )
+    }
+}
+
+pub(super) fn prepare_tarball(manifest: &Path, payload: &Value) -> Result<PreparedTarball, String> {
+    let app_id = payload["app_id"]
+        .as_str()
+        .ok_or("publish payload missing app_id")?;
+    let sha = payload["sha"]
+        .as_str()
+        .ok_or("publish payload missing sha")?;
+    let version = payload["app_version"]
+        .as_str()
+        .ok_or("publish payload missing app_version")?;
+    let (bytes, sha256) = create_source_tarball(manifest, sha)?;
+    crate::app_registry_index::preflight_tarball(&bytes, app_id, version)?;
+    let size = bytes.len() as u64;
+    Ok(PreparedTarball {
+        bytes,
+        sha256,
+        size,
+        app_id: app_id.to_owned(),
+        sha: sha.to_owned(),
+    })
 }
 
 pub(super) fn upload_source_tarball(
@@ -136,18 +171,13 @@ pub(super) fn upload_source_tarball(
     let sha = payload["sha"]
         .as_str()
         .ok_or("publish payload missing sha")?;
-    let version = payload["app_version"]
-        .as_str()
-        .ok_or("publish payload missing app_version")?;
-    let (bytes, tarball_sha256) = create_source_tarball(manifest, sha)?;
-    crate::app_registry_index::preflight_tarball(&bytes, app_id, version)?;
-    let size = bytes.len() as u64;
-    let publisher_sig = sign_tarball(signer.signing_key, app_id, sha, &tarball_sha256, size)?;
+    let tarball = prepare_tarball(manifest, payload)?;
+    let publisher_sig = tarball.sign(signer.signing_key)?;
     let req = lastdb_cloud_api::registry::UploadTarballRequest {
         sha: sha.to_owned(),
-        tarball_b64: BASE64.encode(&bytes),
-        tarball_sha256,
-        size,
+        tarball_b64: BASE64.encode(&tarball.bytes),
+        tarball_sha256: tarball.sha256.clone(),
+        size: tarball.size,
         audience: payload
             .get("audience")
             .and_then(Value::as_str)
