@@ -67,6 +67,7 @@ Explore each layer in the [interactive system guide](https://lastdb.com/explore/
   (`lastdb upgrade --status` shows `Channel: stable`). The nightly channel changes every day.
 - `lastdb upgrade` never changes a home in place across a home format change.
   It refuses that release and keeps your current build and data.
+  What stable promises, and what it does not: [docs/stability.md](docs/stability.md).
 - Report bugs and developer friction in [GitHub issues](https://github.com/EdgeVector/lastdb/issues/new/choose).
   Report security problems as [SECURITY.md](SECURITY.md) describes.
 
