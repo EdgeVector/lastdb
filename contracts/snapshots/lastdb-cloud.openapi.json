@@ -398,14 +398,14 @@
             ]
           },
           "key": {
-            "description": "Full newly minted developer API key (`em_<48 hex>`).",
+            "description": "Full newly minted developer API key (`ldc_<48 hex>`; older keys `em_<48 hex>`).",
             "type": "string"
           },
           "ok": {
             "type": "boolean"
           },
           "prefix": {
-            "description": "Non-secret key prefix (`em_<10 hex>...`).",
+            "description": "Non-secret key prefix (`ldc_<10 hex>...`; older keys `em_<10 hex>...`).",
             "type": "string"
           }
         },
@@ -1988,7 +1988,7 @@
     },
     "securitySchemes": {
       "bearerAuth": {
-        "description": "Account API key (from /api/auth/cli/register) or developer API key (em_<48 hex>)",
+        "description": "Account API key (from /api/auth/cli/register) or developer API key (ldc_<48 hex>; older keys em_<48 hex>)",
         "scheme": "bearer",
         "type": "http"
       }

@@ -265,27 +265,38 @@ pub fn load_saved_credentials(home: &Path) -> Result<Option<SavedCredentials>, S
         .ok_or_else(|| "native backup credential is empty".into())
 }
 
+/// Tags a LastDB Cloud API key can start with. LastDB Cloud mints `ldc_`;
+/// keys minted before the switch keep the older `em_` tag and stay valid.
+pub const API_KEY_TAGS: [&str; 2] = ["ldc_", "em_"];
+
+/// Split a key or key prefix into its tag and the rest.
+#[must_use]
+pub fn split_api_key_tag(value: &str) -> Option<(&'static str, &str)> {
+    API_KEY_TAGS
+        .iter()
+        .find_map(|tag| value.strip_prefix(tag).map(|rest| (*tag, rest)))
+}
+
 #[must_use]
 pub fn is_valid_developer_key(key: &str) -> bool {
-    key.strip_prefix("em_")
-        .is_some_and(|h| h.len() == 48 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+    split_api_key_tag(key)
+        .is_some_and(|(_, h)| h.len() == 48 && h.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 #[must_use]
 pub fn developer_key_prefix(key: &str) -> Option<String> {
-    let hex_part = key.strip_prefix("em_")?;
+    let (tag, hex_part) = split_api_key_tag(key)?;
     if hex_part.len() < 10 || !hex_part.bytes().take(10).all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let short: String = hex_part.chars().take(10).collect();
-    Some(format!("em_{short}..."))
+    Some(format!("{tag}{short}..."))
 }
 
 #[must_use]
 pub fn is_valid_key_prefix(prefix: &str) -> bool {
-    prefix
-        .strip_prefix("em_")
-        .and_then(|s| s.strip_suffix("..."))
+    split_api_key_tag(prefix)
+        .and_then(|(_, s)| s.strip_suffix("..."))
         .is_some_and(|h| h.len() == 10 && h.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 

@@ -3,7 +3,7 @@ use super::account::{clean_str, ensure_ok, exchange_json, load_cloud_session, Cl
 use super::{print_pretty_json, CloudDeveloperKeyCommand};
 use lastdb_node::cloud::{
     developer_key_prefix, is_valid_developer_key, is_valid_key_prefix,
-    remove_saved_developer_key_if_prefix, save_developer_key,
+    remove_saved_developer_key_if_prefix, save_developer_key, split_api_key_tag,
 };
 use lastdb_node::profile::endpoints::Environment;
 use reqwest::Method;
@@ -129,16 +129,15 @@ pub(crate) fn normalize_developer_key_prefix(
     list_cmd: &str,
 ) -> Result<String, String> {
     let trimmed = raw_prefix.trim();
-    let hex = trimmed
-        .strip_prefix("em_")
-        .map(|rest| rest.strip_suffix("...").unwrap_or(rest))
-        .filter(|hex| hex.len() == 10 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+    let (tag, hex) = split_api_key_tag(trimmed)
+        .map(|(tag, rest)| (tag, rest.strip_suffix("...").unwrap_or(rest)))
+        .filter(|(_, hex)| hex.len() == 10 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
         .ok_or_else(|| {
             format!(
-                "invalid developer key prefix — expected 'em_<10 hex>' or 'em_<10 hex>...' from '{list_cmd}'"
+                "invalid developer key prefix — expected 'ldc_<10 hex>' or 'ldc_<10 hex>...' (older keys: 'em_<10 hex>') from '{list_cmd}'"
             )
         })?;
-    Ok(format!("em_{hex}..."))
+    Ok(format!("{tag}{hex}..."))
 }
 
 pub(crate) fn revoke_developer_key_for_home(

@@ -59,7 +59,7 @@ pub(crate) enum CloudDeveloperKeyCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Revoke an active developer API key by its `em_<10 hex>...` prefix.
+    /// Revoke an active developer API key by its `ldc_<10 hex>...` prefix (older keys: `em_<10 hex>...`).
     Revoke {
         prefix: String,
         #[arg(long)]

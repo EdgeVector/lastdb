@@ -108,9 +108,9 @@ pub struct DeveloperKeyCreateRequest {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct DeveloperKeyCreateResponse {
     pub ok: bool,
-    /// Full newly minted developer API key (`em_<48 hex>`).
+    /// Full newly minted developer API key (`ldc_<48 hex>`; older keys `em_<48 hex>`).
     pub key: String,
-    /// Non-secret key prefix (`em_<10 hex>...`).
+    /// Non-secret key prefix (`ldc_<10 hex>...`; older keys `em_<10 hex>...`).
     pub prefix: String,
     /// UTC Unix timestamp in seconds when the key was created.
     pub created_at: i64,
