@@ -366,8 +366,9 @@ item that names the blob. The entries are the same signed entries, one per write
 when the write commits; only where their bytes are stored changes. A segment keeps entry
 bytes out of the relay's log index and keeps large writes in the blob store. Tom approved it on
 2026-11-25 (`design-lastdb-relay-log-segments-20261125`). The publisher may send
-segments on any stream of its own; the node sends them for a personal database only.
-Shared databases keep inline entries.
+segments on any stream of its own. The node sends the sealed data entries of its own direct
+stream as segments, in a personal database and in a shared one. Grants, proposals and decisions
+have their own entry kinds and need per-entry admission, so they stay inline.
 
 **The blob.** The signed entries `first_seq` through `last_seq` of one device stream, in
 order, each as its JSON (the form `log.append` takes) followed by one `\n`. Nothing else.

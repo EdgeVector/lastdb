@@ -131,8 +131,11 @@ pub fn open_directory(path: &Path) -> Result<File, String> {
     );
     for part in path.components() {
         if let Component::Normal(name) = part {
-            dir = openat(&dir, name, DIR_FLAGS, 0)
-                .map_err(|_| "directory path must exist without symlink components")?;
+            dir = openat(&dir, name, DIR_FLAGS, 0).map_err(|_| {
+                "directory path must exist and contain no symlink components (on macOS, \
+                     $TMPDIR, /tmp and /var are symlinks: use the resolved path, for example \
+                     from `cd <dir> && pwd -P`)"
+            })?;
         }
     }
     Ok(dir)

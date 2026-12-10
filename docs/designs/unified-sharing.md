@@ -131,13 +131,14 @@ a member's access ends only when its grant's `until_ms` passes.
 
 ## 5. Moderation
 
-Members never write directly. Moderation is a role, not a second path:
+A member with `submit` never writes directly: its changes are proposals. A member with `write` writes
+directly on its own stream. Moderation is a role, not a second path:
 
 | Role | Its stream holds | Counts on every node |
 |---|---|---|
 | `read` | Nothing | — |
 | `submit` | Proposals | Only the owner's accepting entry |
-| `write` | Proposals | Only the owner's accepting entry. The owner accepts a change to any record |
+| `write` | Direct writes, citing its grant | Every node that holds the grant applies them |
 
 Every reader receives every stream, because the owner's decision on a proposal cites the
 proposal, and a node holds an entry until it has every entry it cites. A proposal is sealed to
@@ -148,7 +149,7 @@ Hiding a proposal stream from other members entirely was tried in #1955 and drop
 entry that cites a proposal they cannot hold, on the owner's signature alone. That is a change to
 `AcceptEntry`, and is not planned.
 
-A member's change counts only once the owner's node accepts its proposal, so a grant that ends
+A `submit` member's change counts only once the owner's node accepts its proposal, so a grant that ends
 takes effect at the owner's next decision.
 
 ## 6. What org needs beyond share
