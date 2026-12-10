@@ -1172,7 +1172,7 @@
         "type": "object"
       },
       "Error": {
-        "description": "code and message are always present. index is present when a write refusal concerns one mutation. reason is present when a write condition failed. Both are omitted on status 500. Other properties are allowed. A structured node error is placed in message as text; the reply does not keep the original JSON. A share call with no cloud account is 409 no_cloud_account and the message is \"this node has no cloud account\"; do not retry. The message \"share configuration is not confirmed\" is 503 busy when the node is connected, or when the saved cloud credentials could not be read or verified, and the service answer could not be confirmed. A 409 conflict on a share call is only the share revision conflict. A grant, remove_member, or publication_status call before this database has published its first snapshot is 503 first_snapshot_pending with Retry-After. Authority entries stay unsigned until that snapshot, and the same call succeeds after it.",
+        "description": "code and message are always present. index is present when a write refusal concerns one mutation. reason is present when a write condition failed. Both are omitted on status 500. Other properties are allowed. A structured node error is placed in message as text; the reply does not keep the original JSON. A share call with no cloud account is 409 no_cloud_account and the message is \"this node has no cloud account\"; do not retry. The message \"share configuration is not confirmed\" is 503 busy when the node is connected, or when the saved cloud credentials could not be read or verified, and the service answer could not be confirmed. A 409 conflict on a share call is only the share revision conflict. A grant, remove_member, or publication_status call before this database has published its first snapshot is 503 busy with Retry-After. Authority entries stay unsigned until that snapshot, and the same call succeeds after it.",
         "properties": {
           "code": {
             "enum": [
@@ -1185,7 +1185,6 @@
               "busy",
               "upgrading",
               "birth_pending",
-              "first_snapshot_pending",
               "key_filling",
               "schema_absent",
               "not_record_creator",
@@ -1224,7 +1223,7 @@
           "409": "conflict. A share call with no cloud account is no_cloud_account. A proposal whose expected record state this node's replica does not have, refused before it is sent, is expected_state_mismatch.",
           "413": "too_large",
           "500": "internal. message is replaced with \"internal error\".",
-          "503": "busy. Status 423 and 429 are returned as 503. A write refused while a prepare-stop upgrade hold is set is upgrading with Retry-After. A write or schema declaration on a database this device joined by databaseId, before its birth arrived from the relay, is birth_pending with Retry-After. A grant, remove_member, or publication_status call before the first snapshot is published is first_snapshot_pending with Retry-After.",
+          "503": "busy. Status 423 and 429 are returned as 503. A write refused while a prepare-stop upgrade hold is set is upgrading with Retry-After. A write or schema declaration on a database this device joined by databaseId, before its birth arrived from the relay, is birth_pending with Retry-After.",
           "507": "internal. The status stays 507 and the storage message is kept."
         }
       },

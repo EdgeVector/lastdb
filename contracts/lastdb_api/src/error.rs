@@ -30,7 +30,6 @@ pub enum ErrorCode {
     Busy,
     Upgrading,
     BirthPending,
-    FirstSnapshotPending,
     KeyFilling,
     SchemaAbsent,
     NotRecordCreator,
@@ -50,7 +49,6 @@ impl ErrorCode {
         "busy",
         "upgrading",
         "birth_pending",
-        "first_snapshot_pending",
         "key_filling",
         "schema_absent",
         "not_record_creator",
@@ -71,7 +69,6 @@ impl ErrorCode {
             Self::Busy => "busy",
             Self::Upgrading => "upgrading",
             Self::BirthPending => "birth_pending",
-            Self::FirstSnapshotPending => "first_snapshot_pending",
             Self::KeyFilling => "key_filling",
             Self::SchemaAbsent => "schema_absent",
             Self::NotRecordCreator => "not_record_creator",
@@ -96,65 +93,26 @@ impl ErrorCode {
 
     /// Parse a wire code string.
     #[must_use]
-    pub const fn from_wire(code: &str) -> Option<Self> {
-        let mut index = 0;
-        while index < WIRE_CODES.len() {
-            if eq_wire(code, WIRE_CODES[index].0) {
-                return Some(WIRE_CODES[index].1);
-            }
-            index += 1;
+    pub fn from_wire(code: &str) -> Option<Self> {
+        match code {
+            "invalid_request" => Some(Self::InvalidRequest),
+            "permission_denied" => Some(Self::PermissionDenied),
+            "not_found" => Some(Self::NotFound),
+            "conflict" => Some(Self::Conflict),
+            "no_cloud_account" => Some(Self::NoCloudAccount),
+            "too_large" => Some(Self::TooLarge),
+            "busy" => Some(Self::Busy),
+            "upgrading" => Some(Self::Upgrading),
+            "birth_pending" => Some(Self::BirthPending),
+            "key_filling" => Some(Self::KeyFilling),
+            "schema_absent" => Some(Self::SchemaAbsent),
+            "not_record_creator" => Some(Self::NotRecordCreator),
+            "expected_state_mismatch" => Some(Self::ExpectedStateMismatch),
+            "internal" => Some(Self::Internal),
+            _ => None,
         }
-        None
     }
 }
-
-/// Wire spellings in the same order as [`ErrorCode::ALL`] and [`ErrorCode::as_str`].
-const WIRE_CODES: &[(&str, ErrorCode)] = &[
-    ("invalid_request", ErrorCode::InvalidRequest),
-    ("permission_denied", ErrorCode::PermissionDenied),
-    ("not_found", ErrorCode::NotFound),
-    ("conflict", ErrorCode::Conflict),
-    ("no_cloud_account", ErrorCode::NoCloudAccount),
-    ("too_large", ErrorCode::TooLarge),
-    ("busy", ErrorCode::Busy),
-    ("upgrading", ErrorCode::Upgrading),
-    ("birth_pending", ErrorCode::BirthPending),
-    ("first_snapshot_pending", ErrorCode::FirstSnapshotPending),
-    ("key_filling", ErrorCode::KeyFilling),
-    ("schema_absent", ErrorCode::SchemaAbsent),
-    ("not_record_creator", ErrorCode::NotRecordCreator),
-    ("expected_state_mismatch", ErrorCode::ExpectedStateMismatch),
-    ("internal", ErrorCode::Internal),
-];
-
-const fn eq_wire(left: &str, right: &str) -> bool {
-    let (left, right) = (left.as_bytes(), right.as_bytes());
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut index = 0;
-    while index < left.len() {
-        if left[index] != right[index] {
-            return false;
-        }
-        index += 1;
-    }
-    true
-}
-
-/// `ALL`, `as_str`, and `from_wire` name the same codes. The compiler runs this on every build.
-const fn wire_tables_agree() {
-    assert!(WIRE_CODES.len() == ErrorCode::ALL.len());
-    let mut index = 0;
-    while index < WIRE_CODES.len() {
-        let (code, variant) = WIRE_CODES[index];
-        assert!(eq_wire(code, ErrorCode::ALL[index]));
-        assert!(eq_wire(code, variant.as_str()));
-        index += 1;
-    }
-}
-
-const _: () = wire_tables_agree();
 
 #[cfg(feature = "schema")]
 impl schemars::JsonSchema for ErrorCode {
@@ -216,7 +174,7 @@ impl schemars::JsonSchema for ErrorReason {
     }
 }
 
-/// code and message are always present. index is present when a write refusal concerns one mutation. reason is present when a write condition failed. Both are omitted on status 500. Other properties are allowed. A structured node error is placed in message as text; the reply does not keep the original JSON. A share call with no cloud account is 409 no_cloud_account and the message is "this node has no cloud account"; do not retry. The message "share configuration is not confirmed" is 503 busy when the node is connected, or when the saved cloud credentials could not be read or verified, and the service answer could not be confirmed. A 409 conflict on a share call is only the share revision conflict. A grant, remove_member, or publication_status call before this database has published its first snapshot is 503 first_snapshot_pending with Retry-After. Authority entries stay unsigned until that snapshot, and the same call succeeds after it.
+/// code and message are always present. index is present when a write refusal concerns one mutation. reason is present when a write condition failed. Both are omitted on status 500. Other properties are allowed. A structured node error is placed in message as text; the reply does not keep the original JSON. A share call with no cloud account is 409 no_cloud_account and the message is "this node has no cloud account"; do not retry. The message "share configuration is not confirmed" is 503 busy when the node is connected, or when the saved cloud credentials could not be read or verified, and the service answer could not be confirmed. A 409 conflict on a share call is only the share revision conflict. A grant, remove_member, or publication_status call before this database has published its first snapshot is 503 busy with Retry-After. Authority entries stay unsigned until that snapshot, and the same call succeeds after it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Error {

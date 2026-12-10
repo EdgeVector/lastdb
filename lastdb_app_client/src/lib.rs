@@ -18,8 +18,10 @@
 //! # Retries
 //!
 //! [`retry_busy`] runs a call again when the node refuses it as busy (`busy`, `upgrading`,
-//! `birth_pending`, `first_snapshot_pending`, or HTTP 503), a few times with a short wait. It never runs a call again after a
-//! conflict, another refusal, or a transport error such as a timeout: a timeout leaves the outcome
+//! `birth_pending`, or HTTP 503), a few times with a short wait. A grant, remove_member, or
+//! publication_status call before the first snapshot is published is that 503 `busy`.
+//! It never runs a call again after a conflict, another refusal, or a transport error such as a
+//! timeout: a timeout leaves the outcome
 //! of a write unknown. A read through a key that is still filling has its own, longer budget:
 //! [`retry_key_filling`]. What is safe to send twice is written on [`retry_busy`].
 //!

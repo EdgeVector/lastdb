@@ -27,7 +27,7 @@ pub const APP_API_READS_PER_REQUEST: usize = 64;
 pub const APP_API_MAX_BODY_BYTES: usize = 8_388_608;
 
 /// All stable `Error.code` values defined by the App API contract.
-pub const APP_API_ERROR_CODES: [&str; 15] = [
+pub const APP_API_ERROR_CODES: [&str; 14] = [
     "invalid_request",
     "permission_denied",
     "not_found",
@@ -37,7 +37,6 @@ pub const APP_API_ERROR_CODES: [&str; 15] = [
     "busy",
     "upgrading",
     "birth_pending",
-    "first_snapshot_pending",
     "key_filling",
     "schema_absent",
     "not_record_creator",
@@ -62,8 +61,6 @@ pub const ERR_BUSY: &str = "busy";
 pub const ERR_UPGRADING: &str = "upgrading";
 /// App API error code `"birth_pending"`.
 pub const ERR_BIRTH_PENDING: &str = "birth_pending";
-/// App API error code `"first_snapshot_pending"`.
-pub const ERR_FIRST_SNAPSHOT_PENDING: &str = "first_snapshot_pending";
 /// App API error code `"key_filling"`.
 pub const ERR_KEY_FILLING: &str = "key_filling";
 /// App API error code `"schema_absent"`.

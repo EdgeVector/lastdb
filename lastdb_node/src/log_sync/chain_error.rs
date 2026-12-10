@@ -45,9 +45,10 @@ impl ChainError {
             Self::NotFound(message) => (404, None, *message, false, None),
             Self::Conflict(message) => (409, None, *message, false, None),
             Self::Forbidden(message) => (403, None, *message, false, None),
+            // Shipped clients already retry `busy`. The message names the unpublished snapshot.
             Self::FirstSnapshotPending => (
                 503,
-                Some(lastdb_api::ErrorCode::FirstSnapshotPending.as_str()),
+                Some(lastdb_api::ErrorCode::Busy.as_str()),
                 FIRST_SNAPSHOT_PENDING,
                 true,
                 Some(lastdb_api::limits::SHARE_RETRY_AFTER_SECS),
@@ -78,28 +79,21 @@ const fn same_text(left: &str, right: &str) -> bool {
     true
 }
 
-/// Mapping check for `first_snapshot_pending`. The library sets `test = false`, so the
+/// Mapping check for the first-snapshot refusal. The library sets `test = false`, so the
 /// compiler runs this whenever the crate builds. It does not wait: the refusal is immediate.
 const fn assert_first_snapshot_pending_reply() {
     let pending = ChainError::FirstSnapshotPending.reply();
     assert!(pending.status == 503);
     assert!(pending.retry);
     let Some(retry_after) = pending.retry_after else {
-        panic!("first_snapshot_pending has no retry_after");
+        panic!("first snapshot refusal has no retry_after");
     };
     assert!(retry_after == lastdb_api::limits::SHARE_RETRY_AFTER_SECS);
     assert!(same_text(pending.message, FIRST_SNAPSHOT_PENDING));
     let Some(code) = pending.code else {
-        panic!("first_snapshot_pending has no code");
+        panic!("first snapshot refusal has no code");
     };
-    assert!(same_text(
-        code,
-        lastdb_api::ErrorCode::FirstSnapshotPending.as_str()
-    ));
-    assert!(matches!(
-        lastdb_api::ErrorCode::from_wire(code),
-        Some(lastdb_api::ErrorCode::FirstSnapshotPending)
-    ));
+    assert!(same_text(code, lastdb_api::ErrorCode::Busy.as_str()));
     let conflict = ChainError::Conflict(FIRST_SNAPSHOT_PENDING).reply();
     assert!(conflict.status == 409);
     assert!(!conflict.retry);

@@ -3,8 +3,7 @@
 use std::fmt;
 
 use crate::contract::{
-    ERR_BIRTH_PENDING, ERR_BUSY, ERR_FIRST_SNAPSHOT_PENDING, ERR_KEY_FILLING, ERR_SCHEMA_ABSENT,
-    ERR_UPGRADING,
+    ERR_BIRTH_PENDING, ERR_BUSY, ERR_KEY_FILLING, ERR_SCHEMA_ABSENT, ERR_UPGRADING,
 };
 
 /// The result of a call of this crate.
@@ -19,16 +18,10 @@ pub const KEY_FILLING_CODE: &str = ERR_KEY_FILLING;
 pub const SCHEMA_ABSENT_CODE: &str = ERR_SCHEMA_ABSENT;
 
 /// The codes of a refusal made before the node changed anything, for a node that is loaded
-/// (`busy`), holding writes during an upgrade (`upgrading`), still waiting for a
-/// database's birth (`birth_pending`), or still waiting to publish its first snapshot
-/// (`first_snapshot_pending`). HTTP 503 with no code is `busy`. The same call, sent again
+/// (`busy`), holding writes during an upgrade (`upgrading`), or still waiting for a
+/// database's birth (`birth_pending`). HTTP 503 with no code is `busy`. The same call, sent again
 /// after `Retry-After`, can succeed. See [`crate::retry_busy`].
-pub const BUSY_CODES: [&str; 4] = [
-    ERR_BUSY,
-    ERR_UPGRADING,
-    ERR_BIRTH_PENDING,
-    ERR_FIRST_SNAPSHOT_PENDING,
-];
+pub const BUSY_CODES: [&str; 3] = [ERR_BUSY, ERR_UPGRADING, ERR_BIRTH_PENDING];
 
 /// A refusal of the node, from `{ "error": { "code", "message", "index", "reason" } }`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,8 +120,7 @@ impl Error {
     }
 
     /// The node is busy or not ready: HTTP 503, or a code of [`BUSY_CODES`] (`busy`, `upgrading`,
-    /// `birth_pending`, `first_snapshot_pending`). The node refused before it changed anything.
-    /// See [`crate::retry_busy`].
+    /// `birth_pending`). The node refused before it changed anything. See [`crate::retry_busy`].
     #[must_use]
     pub fn is_busy(&self) -> bool {
         self.api().is_some_and(ApiError::is_busy)

@@ -12,7 +12,7 @@
         "description": "Whole-request refusal. Status 422 is returned as 400, 401 as 403, and 423 and 429 as 503. Status 500 replaces message with \"internal error\". Status 507 stays 507 and its code is internal.",
         "headers": {
           "Retry-After": {
-            "description": "Seconds to wait before retrying a retryable refusal (503 busy/upgrading/birth_pending/first_snapshot_pending, or 400 key_filling on a whole-request refusal).",
+            "description": "Seconds to wait before retrying a retryable refusal (503 busy/upgrading/birth_pending, or 400 key_filling on a whole-request refusal).",
             "required": false,
             "schema": {
               "minimum": 0,
@@ -438,7 +438,7 @@
       },
       "DatabasesGrantRequest": {
         "additionalProperties": false,
-        "description": "Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Every grant has a grant end (until_ms), at most one grant period (period_ms, default 24 hours) ahead; without until_ms it is one period after the entry is signed. With renew_until_ms, owner devices renew the grant one period at a time while renew-until is ahead; a renewal copies the newest grant's role, so a weaker role applies from the next period. Grants only add: the grantee holds the strongest role among its grants in force. Removing a member is remove_member. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. Before the first snapshot is published, the call is 503 first_snapshot_pending with Retry-After and signs nothing.",
+        "description": "Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Every grant has a grant end (until_ms), at most one grant period (period_ms, default 24 hours) ahead; without until_ms it is one period after the entry is signed. With renew_until_ms, owner devices renew the grant one period at a time while renew-until is ahead; a renewal copies the newest grant's role, so a weaker role applies from the next period. Grants only add: the grantee holds the strongest role among its grants in force. Removing a member is remove_member. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. Before the first snapshot is published, the call is 503 busy with Retry-After and signs nothing.",
         "properties": {
           "action": {
             "const": "grant"
@@ -747,7 +747,7 @@
       },
       "DatabasesPublicationStatusRequest": {
         "additionalProperties": false,
-        "description": "Exact publication state of a grant this device authored, from its durable upload acknowledgement. Unknown hashes, another device's grant, or a different sequence are refused. Before the first snapshot is published, the call is 503 first_snapshot_pending with Retry-After.",
+        "description": "Exact publication state of a grant this device authored, from its durable upload acknowledgement. Unknown hashes, another device's grant, or a different sequence are refused. Before the first snapshot is published, the call is 503 busy with Retry-After.",
         "properties": {
           "action": {
             "const": "publication_status"
@@ -879,7 +879,7 @@
       },
       "DatabasesRemoveMemberRequest": {
         "additionalProperties": false,
-        "description": "Removing a member: a grant that copies the grantee's newest grant with renew-until now. Renewal stops, and access ends at the current grant end, at most one period away. 404 when the grantee holds no grant. The reply is DatabasesGrantReply. Before the first snapshot is published, the call is 503 first_snapshot_pending with Retry-After and signs nothing.",
+        "description": "Removing a member: a grant that copies the grantee's newest grant with renew-until now. Renewal stops, and access ends at the current grant end, at most one period away. 404 when the grantee holds no grant. The reply is DatabasesGrantReply. Before the first snapshot is published, the call is 503 busy with Retry-After and signs nothing.",
         "properties": {
           "action": {
             "const": "remove_member"
@@ -1177,7 +1177,7 @@
         "type": "object"
       },
       "Error": {
-        "description": "code and message are always present. index is present when a write refusal concerns one mutation. reason is present when a write condition failed. Both are omitted on status 500. Other properties are allowed. A structured node error is placed in message as text; the reply does not keep the original JSON. A share call with no cloud account is 409 no_cloud_account and the message is \"this node has no cloud account\"; do not retry. The message \"share configuration is not confirmed\" is 503 busy when the node is connected, or when the saved cloud credentials could not be read or verified, and the service answer could not be confirmed. A 409 conflict on a share call is only the share revision conflict. A grant, remove_member, or publication_status call before this database has published its first snapshot is 503 first_snapshot_pending with Retry-After. Authority entries stay unsigned until that snapshot, and the same call succeeds after it.",
+        "description": "code and message are always present. index is present when a write refusal concerns one mutation. reason is present when a write condition failed. Both are omitted on status 500. Other properties are allowed. A structured node error is placed in message as text; the reply does not keep the original JSON. A share call with no cloud account is 409 no_cloud_account and the message is \"this node has no cloud account\"; do not retry. The message \"share configuration is not confirmed\" is 503 busy when the node is connected, or when the saved cloud credentials could not be read or verified, and the service answer could not be confirmed. A 409 conflict on a share call is only the share revision conflict. A grant, remove_member, or publication_status call before this database has published its first snapshot is 503 busy with Retry-After. Authority entries stay unsigned until that snapshot, and the same call succeeds after it.",
         "properties": {
           "code": {
             "enum": [
@@ -1190,7 +1190,6 @@
               "busy",
               "upgrading",
               "birth_pending",
-              "first_snapshot_pending",
               "key_filling",
               "schema_absent",
               "not_record_creator",
@@ -1229,7 +1228,7 @@
           "409": "conflict. A share call with no cloud account is no_cloud_account. A proposal whose expected record state this node's replica does not have, refused before it is sent, is expected_state_mismatch.",
           "413": "too_large",
           "500": "internal. message is replaced with \"internal error\".",
-          "503": "busy. Status 423 and 429 are returned as 503. A write refused while a prepare-stop upgrade hold is set is upgrading with Retry-After. A write or schema declaration on a database this device joined by databaseId, before its birth arrived from the relay, is birth_pending with Retry-After. A grant, remove_member, or publication_status call before the first snapshot is published is first_snapshot_pending with Retry-After.",
+          "503": "busy. Status 423 and 429 are returned as 503. A write refused while a prepare-stop upgrade hold is set is upgrading with Retry-After. A write or schema declaration on a database this device joined by databaseId, before its birth arrived from the relay, is birth_pending with Retry-After.",
           "507": "internal. The status stays 507 and the storage message is kept."
         }
       },

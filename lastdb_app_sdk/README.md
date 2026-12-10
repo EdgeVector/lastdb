@@ -401,11 +401,10 @@ not loaded here) is refused with HTTP 404 and the code `schema_absent`
 (`SCHEMA_ABSENT_CODE`). `isSchemaAbsent(failure)` takes the same shapes as `isKeyFilling`.
 Install or declare the schema; a retry does not help.
 
-The node refuses with `busy`, `upgrading`, `birth_pending`, or `first_snapshot_pending`
-(`BUSY_CODES`; HTTP 503) before it changes anything when it is loaded or not ready.
-`isBusy(failure)` is true for those codes. A
+The node refuses with `busy`, `upgrading` or `birth_pending` (`BUSY_CODES`; HTTP 503) before it
+changes anything when it is loaded or not ready. `isBusy(failure)` is true for those codes. A
 `grant`, `remove_member`, or `publication_status` call before the first snapshot is published is
-`first_snapshot_pending` with `Retry-After`; send the same call again after the wait. The same
+`busy` with `Retry-After`; send the same call again after the wait. The same
 call can succeed a little later; wait for `AppApiError.retryAfter` when it is sent. Never send a write
 again after a timeout (the outcome is unknown) or a `conflict`. A `create`, `replace` or `delete` carries
 a condition, so a write sent again after a busy refusal cannot apply twice.
