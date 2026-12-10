@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use app_identity_crypto::{key_id, verifying_key_from_base64, VerifyingKey};
 
+mod access_diff;
 mod command_names;
 pub(crate) mod dependency_state;
 pub(crate) mod dependency_transaction;
@@ -64,6 +65,7 @@ pub(crate) use place_schemas::place as place_manifest_schemas;
 pub(crate) use place_schemas::place_installed as place_installed_schemas;
 pub(crate) use place_schemas::portable_definition_id;
 pub(crate) use register_grant::register_access;
+pub(crate) use access_diff::{diff as access_diff, preview_lines as access_preview_lines};
 pub(crate) use transition::{
     access_widened, check_publisher, is_entry_revoked_with_rotations,
     is_tarball_revoked_with_rotations, matching_revocation_with_rotations,

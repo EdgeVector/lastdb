@@ -5,7 +5,7 @@ mod links;
 mod new_app;
 mod plan;
 mod recommend;
-mod registry;
+pub(super) mod registry;
 mod registry_schemas;
 mod review;
 mod search;

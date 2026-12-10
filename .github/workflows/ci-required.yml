@@ -74,6 +74,17 @@ jobs:
             args+=(--base "$BASE_SHA")
           fi
           python3 scripts/lints/api_surface.py "${args[@]}"
+      - name: Registry listings across an app API version change (advisory)
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ -n "${BASE_SHA:-}" ] && ! [[ "$BASE_SHA" =~ ^0+$ ]] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            args+=(--base "$BASE_SHA")
+          fi
+          python3 scripts/ci/app_listing_gap.py "${args[@]}"
       - name: App API SDK types
         run: python3 scripts/lints/app_api_types.py --check
       - name: Rust App Client contract types

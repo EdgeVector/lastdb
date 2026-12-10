@@ -167,7 +167,7 @@ pub(super) fn resolve_registry_url(
     Ok(url)
 }
 
-fn resolve_publish_api_key(
+pub(super) fn resolve_publish_api_key(
     home: &Path,
     auth: &RegistryAuth<'_>,
     target: &RegistryTarget,

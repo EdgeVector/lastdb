@@ -2,6 +2,7 @@
 
 use serde_json::{json, Value};
 
+use super::status_table::{print_status_table, StatusLine, StatusListings};
 use crate::app_registry_index::{self as registry, managed as host};
 
 pub(crate) enum UpgradeOutcome {
@@ -230,13 +231,18 @@ pub(super) fn emit(outcomes: &[UpgradeOutcome], json_mode: bool, polling: bool) 
     }
 }
 
+/// `table`: `None` prints the JSON array; `Some(lookup)` prints the table, and
+/// `lookup` also asks the signed registry whether the publisher key changed.
 pub(crate) fn status_apps(
     home: &std::path::Path,
     app_id: Option<&str>,
     check: bool,
+    table: Option<bool>,
 ) -> Result<(), String> {
     let names = app_id.map_or_else(super::installed_app_ids, |app| Ok(vec![app.to_owned()]))?;
     let (mut rows, mut failed) = (Vec::new(), false);
+    let mut lines = Vec::new();
+    let mut listings = StatusListings::default();
     for app in names {
         let root = host::app_root(&app)?;
         match host::receipt(&root.join("current")) {
@@ -258,6 +264,10 @@ pub(crate) fn status_apps(
                     (false, true) => "inactive",
                     (false, false) => "current",
                 };
+                if let Some(lookup) = table {
+                    let key = lookup.then(|| listings.current_key(&r));
+                    lines.push(StatusLine::installed(&app, &r, state, probe.as_deref(), key));
+                }
                 let act = std::fs::read_link(root.join("current")).ok();
                 let pri = std::fs::read_link(root.join("previous")).ok();
                 let redacted = redact_receipt(&r);
@@ -274,11 +284,16 @@ pub(crate) fn status_apps(
             Err(error) => {
                 failed = true;
                 let redacted_err = registry::private_lists::redact_locator(&error);
+                lines.push(StatusLine::missing(&app, &redacted_err));
                 rows.push(json!({"app": app, "state": "not_installed", "error": redacted_err}));
             }
         }
     }
-    super::super::print_pretty_json(&rows);
+    if table.is_some() {
+        print_status_table(&lines);
+    } else {
+        super::super::print_pretty_json(&rows);
+    }
     (!failed)
         .then_some(())
         .ok_or_else(|| "one or more apps are unhealthy".into())

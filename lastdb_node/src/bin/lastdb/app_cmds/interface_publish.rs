@@ -1,12 +1,11 @@
 //! Publish the clean checkout and the running node's exact app interface.
 
-use super::owner_app::record_published_location;
-use super::publish_credentials::{self, RegistryAuth};
-use super::publish_key;
+use super::publish_check::Steps;
+use super::publish_credentials;
+use super::publish_plan::{plan_publish, send_plan, PlanKey};
 use super::publish_tarball;
 use super::*;
 use crate::app_registry_index as registry;
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use fold_db::schema::types::DeclarativeSchemaDefinition;
 use lastdb_node::exec::normalize_app_manifest_schema;
 use schema_types::expand_manifest_schema;
@@ -169,11 +168,9 @@ pub(super) fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value,
     build_publish_payload(Some(home), input, None)
 }
 
-pub(super) fn build_publish_payload(
-    home: Option<&Path>,
-    input: &PublishArgs,
-    env_hint: Option<&str>,
-) -> Result<Value, String> {
+type Manifest = (Value, String, String, Vec<ListedSchema>);
+
+fn read_checkout(input: &PublishArgs) -> Result<(PathBuf, PathBuf), String> {
     let path = input.manifest.canonicalize().map_err(|e| e.to_string())?;
     let root = PathBuf::from(git(
         path.parent().ok_or("manifest parent is missing")?,
@@ -181,65 +178,128 @@ pub(super) fn build_publish_payload(
     )?);
     let checkout_root = root.canonicalize().map_err(|e| e.to_string())?;
     if checkout_root.join("lastdb-app.json") != path {
-        return Err("use lastdb-app.json at the Git root".into());
+        return Err("use lastdb-app.json at the Git root".to_owned());
     }
     if !git(&root, &["status", "--porcelain"])?.is_empty() {
-        return Err("publish requires a clean git checkout".into());
+        return Err("publish requires a clean git checkout".to_owned());
     }
-    let m: Value = serde_json::from_slice(&std::fs::read(&path).map_err(|e| e.to_string())?)
+    Ok((path, root))
+}
+
+fn read_manifest(path: &Path) -> Result<Manifest, String> {
+    let m: Value = serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
-    let app_id = m["app_id"].as_str().ok_or("manifest requires app_id")?;
-    if !registry::valid_app_id(app_id) {
-        return Err("invalid app_id".into());
+    let app_id = m["app_id"]
+        .as_str()
+        .ok_or("manifest requires app_id")?
+        .to_owned();
+    if !registry::valid_app_id(&app_id) {
+        return Err("invalid app_id".to_owned());
     }
-    let listed = listed_schemas(&m, app_id)?;
-    let ver = m["version"].as_str().ok_or("manifest requires version")?;
+    let listed = listed_schemas(&m, &app_id)?;
+    let ver = m["version"]
+        .as_str()
+        .ok_or("manifest requires version")?
+        .to_owned();
     if ver.trim() != ver || ver.is_empty() {
         return Err(
-            "version must be a non-empty SemVer string without surrounding whitespace".into(),
+            "version must be a non-empty SemVer string without surrounding whitespace".to_owned(),
         );
     }
-    semver::Version::parse(ver).map_err(|e| format!("version must be valid SemVer: {e}"))?;
-    let source = git(&root, &["remote", "get-url", "origin"])?;
+    semver::Version::parse(&ver).map_err(|e| format!("version must be valid SemVer: {e}"))?;
+    Ok((m, app_id, ver, listed))
+}
+
+fn read_origin(root: &Path) -> Result<(String, String), String> {
+    let source = git(root, &["remote", "get-url", "origin"])?;
     if !registry::valid_source(&source) {
-        return Err("origin must be a public https://github.com/owner/repo.git URL".into());
+        return Err("origin must be a public https://github.com/owner/repo.git URL".to_owned());
     }
-    let sha = git(&root, &["rev-parse", "HEAD"])?;
-    let (build, api_version, outbox) = resolve_publish_versions(home, app_id, &listed)?;
+    let sha = git(root, &["rev-parse", "HEAD"])?;
+    Ok((source, sha))
+}
+
+pub(super) fn build_publish_payload(
+    home: Option<&Path>,
+    input: &PublishArgs,
+    env_hint: Option<&str>,
+) -> Result<Value, String> {
+    build_publish_payload_steps(home, input, env_hint, &mut Steps::default())
+}
+
+/// Build the unsigned listing. Each stage is recorded in `steps`, so
+/// `lastdb app publish --check` can report it. A real publish ignores the record.
+pub(super) fn build_publish_payload_steps(
+    home: Option<&Path>,
+    input: &PublishArgs,
+    env_hint: Option<&str>,
+    steps: &mut Steps,
+) -> Result<Value, String> {
+    let (path, root) = steps.step("git_worktree", read_checkout(input), |(_, root)| {
+        format!("clean checkout at {}", root.display())
+    })?;
+    let (m, app_id, ver, listed) = steps.step("manifest", read_manifest(&path), |m| {
+        format!("{} {}, {} schema(s) declared", m.1, m.2, m.3.len())
+    })?;
+    let (source, sha) = steps.step("source_and_sha", read_origin(&root), |(source, sha)| {
+        format!("source {source}, sha {sha}")
+    })?;
+    let (build, api_version, outbox) = steps.step(
+        "node_versions",
+        resolve_publish_versions(home, &app_id, &listed),
+        |(build, api_version, outbox)| {
+            let from = if home.is_some() {
+                "running node"
+            } else {
+                "this lastdb build"
+            };
+            format!(
+                "{from}: build {build}, api_version {api_version}, outbox_format_version {outbox}"
+            )
+        },
+    )?;
     let channel = input
         .channel
         .as_deref()
         .unwrap_or(registry::DEFAULT_CHANNEL);
-    registry::validate_channel(channel)?;
-    let decl = m.get("access").ok_or("manifest requires access")?;
-    let mut payload = json!({
-        "app_id": app_id, "app_version": ver, "source": source, "sha": sha,
-        "channel": channel, "api_version": api_version, "lastdb_build": build,
-        "access": declared_access(&listed, decl)?
-    });
-    if m.get("outbox_format_version").is_some() {
-        payload["outbox_format_version"] = json!(outbox);
-    }
-    if let Some(aud) = m.get("audience") {
-        if !aud
-            .as_str()
-            .is_some_and(|v| v == "public" || v == "private")
-        {
-            return Err("manifest audience must be public or private".into());
-        }
-        payload["audience"] = aud.clone();
-    }
-    payload["dependencies"] = json!(super::publish_links::manifest_dependencies(&m, app_id)?);
-    super::publish_links::copy_relationships(&m, app_id, &mut payload)?;
-    if let Some(d) = m
-        .get("description")
-        .or_else(|| m.pointer("/metadata/description"))
-        .filter(|v| !v.is_null())
-    {
-        let text = d.as_str().ok_or("manifest description must be a string")?;
-        payload["description"] = json!(text);
-    }
-    if !input.dry_run {
+    let payload = steps.step(
+        "listing",
+        (|| {
+            registry::validate_channel(channel)?;
+            let decl = m.get("access").ok_or("manifest requires access")?;
+            let mut payload = json!({
+                "app_id": app_id, "app_version": ver, "source": source, "sha": sha,
+                "channel": channel, "api_version": api_version, "lastdb_build": build,
+                "access": declared_access(&listed, decl)?
+            });
+            if m.get("outbox_format_version").is_some() {
+                payload["outbox_format_version"] = json!(outbox);
+            }
+            if let Some(aud) = m.get("audience") {
+                if !aud
+                    .as_str()
+                    .is_some_and(|v| v == "public" || v == "private")
+                {
+                    return Err("manifest audience must be public or private".to_owned());
+                }
+                payload["audience"] = aud.clone();
+            }
+            payload["dependencies"] =
+                json!(super::publish_links::manifest_dependencies(&m, &app_id)?);
+            super::publish_links::copy_relationships(&m, &app_id, &mut payload)?;
+            if let Some(d) = m
+                .get("description")
+                .or_else(|| m.pointer("/metadata/description"))
+                .filter(|v| !v.is_null())
+            {
+                let text = d.as_str().ok_or("manifest description must be a string")?;
+                payload["description"] = json!(text);
+            }
+            Ok(payload)
+        })(),
+        |_| format!("channel {channel}, access, audience, dependencies"),
+    )?;
+    if !input.dry_run && !input.check {
         let env = input.env.as_deref().or(env_hint).unwrap_or("prod");
         super::advisor::print_publish_notes(&input.manifest, env, channel)?;
     }
@@ -274,40 +334,30 @@ pub(super) fn publish_interface(home: &Path, input: &PublishArgs) -> Result<(), 
         println!("Validated unsigned app declaration; nothing published");
         return Ok(());
     }
-    let (response, private_note) = if let Some((ci_key, source)) =
-        publish_key::load_publish_key(input.publish_key.as_deref())?
-    {
-        publish_key::send_ci_publish(input, &ci_key, source)?
-    } else {
-        let mut payload = publish_payload(home, input)?;
-        let auth = RegistryAuth {
-            env: input.env.as_deref(),
-            api_key: input.api_key.as_deref(),
-            registry_url: input.registry_url.as_deref(),
-        };
-        let target = publish_credentials::resolve_target(home, &auth)?;
-        let key = publish_credentials::publisher_signing_key(home, input.key_file.as_deref())?;
-        let pub_b64 = BASE64.encode(key.verifying_key().as_bytes());
-        publish_tarball::sign_publish_payload(&mut payload, &pub_b64, &key)?;
-        publish_credentials::with_registry_credential(home, &auth, &target, |api_key, source| {
-            publish_tarball::upload_root(
-                &input.manifest,
-                &target,
-                (api_key, source),
-                &payload,
-                &key,
-            )?;
-            let mut resp = crate::block_on(
-                "app publish",
-                publish_credentials::post_publish(&target.url, api_key, source, &payload),
-            )?;
-            let note = if resp["status"].as_str() == Some("listed") {
-                record_published_location(&target, api_key, source, &payload, &mut resp)?
-            } else {
-                None
+    let plan = plan_publish(home, input, &mut Steps::default())?;
+    let (response, private_note) = match &plan.key {
+        PlanKey::Ci(ci, source) => {
+            let signer = publish_tarball::TarballSigner {
+                publisher_key: &ci.publisher_key,
+                signing_key: &ci.delegate_signing_key,
+                delegation: Some(&ci.delegation),
             };
-            Ok((resp, note))
-        })?
+            send_plan(&plan, ci.api_key.as_str(), source, &signer)?
+        }
+        PlanKey::Root(key) => {
+            let publisher_key = plan.key.publisher_key();
+            let signer = publish_tarball::TarballSigner {
+                publisher_key: &publisher_key,
+                signing_key: key,
+                delegation: None,
+            };
+            publish_credentials::with_registry_credential(
+                home,
+                &plan.auth(),
+                &plan.target,
+                |api_key, source| send_plan(&plan, api_key, source, &signer),
+            )?
+        }
     };
     print_pretty_json(&response);
     if !input.json {
