@@ -261,8 +261,9 @@ class Session:
 
     def status(self):
         rows = [self.node_report(name, role) for name, role in self.state["nodes"].items()]
+        database = self.state["database"] or (rows[0]["database"] if len(rows) == 1 else None)
         return {"session": self.name, "directory": str(self.root), "preset": self.state["preset"],
-                "database": self.state["database"], "relay": self.relay_report(rows), "nodes": rows}
+                "database": database, "relay": self.relay_report(rows), "nodes": rows}
 
     def stop_all(self):
         for name in reversed(list(self.state.get("nodes", {}))):
