@@ -92,7 +92,7 @@ pub(crate) fn now_ms() -> Result<u64, String> {
     u64::try_from(ms).map_err(|_| "system clock is out of range".to_string())
 }
 
-fn payload_for(session: &Session) -> Result<String, String> {
+pub(crate) fn payload_for(session: &Session) -> Result<String, String> {
     let code = PairCode {
         v: VERSION,
         k: app_identity_crypto::hex_lower(&session.public_key),
@@ -102,7 +102,7 @@ fn payload_for(session: &Session) -> Result<String, String> {
     serde_json::to_string(&code).map_err(|error| format!("pairing code: {error}"))
 }
 
-fn store_session(home: &Path, session: &Session) -> Result<(), String> {
+pub(crate) fn store_session(home: &Path, session: &Session) -> Result<(), String> {
     let file = SessionFile {
         v: VERSION,
         secret: app_identity_crypto::hex_lower(session.secret.as_slice()),
@@ -148,7 +148,7 @@ fn session_path(home: &Path) -> std::path::PathBuf {
         .join(SESSION_FILE)
 }
 
-fn draw_secret() -> Result<(Zeroizing<[u8; 32]>, [u8; 32]), String> {
+pub(crate) fn draw_secret() -> Result<(Zeroizing<[u8; 32]>, [u8; 32]), String> {
     for _ in 0..8 {
         let secret = StaticSecret::random_from_rng(OsRng);
         let public_key = PublicKey::from(&secret).to_bytes();
@@ -170,7 +170,7 @@ pub(crate) fn random_address() -> Result<ObjectAddress, String> {
     Err("pairing could not draw a mailbox address".into())
 }
 
-fn lowercase_hex32(text: &str) -> Result<[u8; 32], String> {
+pub(crate) fn lowercase_hex32(text: &str) -> Result<[u8; 32], String> {
     if text.len() != 64
         || !text
             .bytes()

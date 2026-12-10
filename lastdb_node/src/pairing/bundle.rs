@@ -36,6 +36,11 @@ pub(crate) struct Bundle {
     node_key: String,
     seed: String,
     databases: DatabaseRegistryFile,
+    /// When the paired device must stop using this identity, in Unix ms.
+    /// Set by `lastdb pair qr`. A bundle from `lastdb pair export` has none.
+    /// Old readers ignore the field; old bundles read as `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    device_expires_ms: Option<u64>,
 }
 
 impl Drop for Bundle {
@@ -65,6 +70,10 @@ impl Bundle {
 
     pub(crate) fn node_key(&self) -> &str {
         &self.node_key
+    }
+
+    pub(crate) fn device_expires_ms(&self) -> Option<u64> {
+        self.device_expires_ms
     }
 
     pub(crate) fn database_count(&self) -> usize {
@@ -101,6 +110,7 @@ pub(crate) fn seal_export(
     address: ObjectAddress,
     recipient: [u8; 32],
     exp_ms: u64,
+    device_expires_ms: Option<u64>,
 ) -> Result<Vec<u8>, String> {
     let pair = Ed25519KeyPair::from_secret_key(seed)
         .map_err(|_| "home identity.key is not a node seed".to_string())?;
@@ -119,6 +129,7 @@ pub(crate) fn seal_export(
         node_key,
         seed: app_identity_crypto::hex_lower(seed),
         databases: registry,
+        device_expires_ms,
     };
     let header = ObjectHeader {
         version: OBJECT_VERSION,
@@ -222,6 +233,12 @@ fn check_bound(
         .map_err(|_| "pairing bundle does not match its node key".to_string())?;
     if short_fingerprint(&pair.public_key_bytes()) != bundle.fingerprint {
         return Err("pairing code is not valid".into());
+    }
+    if bundle
+        .device_expires_ms
+        .is_some_and(|expires| expires <= bundle.exp_ms)
+    {
+        return Err("pairing bundle expires before its code".into());
     }
     if default_name(&bundle.databases)? != bundle.name {
         return Err("pairing bundle name does not match its registry".into());

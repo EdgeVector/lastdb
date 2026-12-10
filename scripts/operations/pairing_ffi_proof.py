@@ -5,7 +5,13 @@ Node A is the shipping daemon. Node B is the pairing_ffi_proof process: it
 calls pairing_start, pairing_poll, pairing_commit, and Node.open_with_seed.
 The seed stays in that process. B's preview fingerprint matches A's, B reads
 A's personal database, B's device id is new, and a cancelled session cannot
-be imported. This program does not sleep.
+be imported.
+
+The QR step runs `lastdb pair qr` on A without LASTDB_PAIRING: A shows the
+code, a fresh phone home scans it, commits, and reads A's personal database
+through Node.open_paired. The CLI reports the code taken, a second scan of the
+same code finds nothing, and an ended pairing is refused and its home deleted.
+This program does not sleep.
 """
 
 import argparse
@@ -16,6 +22,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
@@ -46,6 +53,7 @@ def main():
         phone = Phone(args.ffi, relay_url, mailbox.origin)
         prove_import(args, owner, phone, root, mailbox.origin, relay_url)
         prove_cancel(args, owner, phone, root, mailbox.origin)
+        prove_qr(args, owner, phone, root, mailbox.origin, relay_url)
         print("pairing ffi proof passed", flush=True)
     finally:
         if phone is not None:
@@ -173,7 +181,8 @@ def prove_import(args, owner, phone, root, origin, relay_url):
     check_preview(args, owner, fingerprint, name, names)
     kind, rest = phone.call("commit", str(home), payload, fingerprint)
     require(kind == "ok", "commit failed")
-    device_id, committed_fp, _names = rest.split("\t", 2)
+    device_id, committed_fp, _names, expires = rest.split("\t", 3)
+    require(expires == "-", "a phone-shown code gave the pairing an end time")
     check_commit(owner, home, device_id, committed_fp, fingerprint)
     require(mailbox_get(origin, payload)[0] == 404, "commit left the mailbox object")
     require(not (home / "log-sync" / "pairing-session").exists(), "commit left the one-time key")
@@ -199,6 +208,71 @@ def prove_cancel(args, owner, phone, root, origin):
         require("pairing code is not valid" in str(error), f"cancel poll: {error}")
         return
     raise RuntimeError("a cancelled session was still importable")
+
+
+def prove_qr(args, owner, phone, root, origin, relay_url):
+    env = os.environ.copy()
+    env.pop("LASTDB_PAIRING", None)
+    env["LASTDB_HOME"] = str(owner.home)
+    env["LASTDB_DEV_LOCAL_MAILBOX"] = origin
+    started = int(time.time() * 1000)
+    cli = subprocess.Popen(
+        [args.cli, "--data-dir", str(owner.home), "pair", "qr", "--for", "2h", "--json"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+    try:
+        shown = json.loads(cli.stdout.readline() or "null")
+        require(isinstance(shown, dict), f"pair qr printed no code: {cli.stderr.read() if cli.poll() is not None else ''}")
+        code = json.loads(shown["qr"])
+        require(set(code) == {"v", "s", "a", "exp", "f"} and code["v"] == 2, "QR code shape")
+        require(code["a"] == shown["address"] and code["f"] == shown["fingerprint"], "QR code fields")
+        require(0 < code["exp"] - started <= 5 * 60 * 1000 + 5000, "QR code lifetime")
+        lifetime = shown["device_expires_ms"] - started
+        require(2 * 3600 * 1000 - 5000 <= lifetime <= 2 * 3600 * 1000 + 5000, f"pairing lifetime {lifetime}")
+        require(mailbox_get(origin, json.dumps({"a": code["a"]}))[0] == 200, "pair qr stored nothing")
+
+        home = fresh_home(root, "scanned")
+        kind, rest = phone.call("scan", str(home), shown["qr"])
+        require(kind == "ok", "scan failed")
+        payload, fingerprint = rest.split("\t", 1)
+        require(fingerprint == shown["fingerprint"], "scan named another node")
+        kind, rest = phone.call("poll", str(home), payload)
+        require(kind == "ready", f"poll after scan returned {kind}")
+        preview_fp, name, names = rest.split("\t", 2)
+        require(preview_fp == fingerprint, "the scanned bundle is from another node")
+        check_preview(args, owner, preview_fp, name, names)
+        kind, rest = phone.call("commit", str(home), payload, fingerprint)
+        require(kind == "ok", "commit after scan failed")
+        device_id, committed_fp, _names, expires = rest.split("\t", 3)
+        check_commit(owner, home, device_id, committed_fp, fingerprint)
+        require(expires == str(shown["device_expires_ms"]), "commit lost the pairing end time")
+
+        done = json.loads(cli.stdout.readline() or "null")
+        require(done == {"paired": True}, f"pair qr did not see the phone: {done!r}")
+        require(cli.wait(timeout=30) == 0, "pair qr exited with an error")
+    finally:
+        if cli.poll() is None:
+            cli.kill()
+    require(mailbox_get(origin, json.dumps({"a": code["a"]}))[0] == 404, "the QR object is still stored")
+
+    kind, body = phone.call("paired", str(home), relay_url, expires, NAMESPACE, KEY)
+    require(kind == "ok" and body == BODY, f"paired read returned {body!r}")
+    require(not (home / "identity.key").exists(), "open_paired wrote identity.key")
+
+    again = fresh_home(root, "rescanned")
+    kind, rest = phone.call("scan", str(again), shown["qr"])
+    require(kind == "ok", "a second scan of an unexpired code failed to parse")
+    kind, _rest = phone.call("poll", str(again), rest.split("\t", 1)[0])
+    require(kind == "waiting", "a used QR code opened a second time")
+    phone.call("cancel", str(again))
+
+    ended = str(int(time.time() * 1000) - 1)
+    try:
+        phone.call("paired", str(home), relay_url, ended, NAMESPACE, KEY)
+    except RuntimeError as error:
+        require("pairing has ended" in str(error), f"ended open: {error}")
+    else:
+        raise RuntimeError("an ended pairing still opened")
+    require(not home.exists(), "an ended pairing left its home")
 
 
 def fresh_home(root, name):

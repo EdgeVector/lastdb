@@ -31,7 +31,40 @@ pub struct PairingImported {
     pub device_id: String,
     pub database_names: Vec<String>,
     pub seed: Vec<u8>,
+    /// When this phone must stop using the identity, in Unix ms. Set for a
+    /// code the node showed (`lastdb pair qr`). Store it with the seed and
+    /// open with [`super::Node::open_paired`].
+    pub expires_ms: Option<u64>,
     pub mailbox_cleanup: Option<String>,
+}
+
+/// What a scan of the node's QR code gives the phone.
+///
+/// `payload` is this phone's session code for [`pairing_poll`] and
+/// [`pairing_commit`]. `fingerprint` is the node the QR code names: pass it
+/// to commit, which refuses a bundle from any other node.
+#[derive(uniffi::Record)]
+pub struct PairingScan {
+    pub payload: String,
+    pub fingerprint: String,
+}
+
+/// Keep the secret from a QR code that `lastdb pair qr` showed.
+///
+/// The secret goes only into this home's private pairing session, which
+/// commit and cancel delete. Requires `LASTDB_PAIRING=1`.
+///
+/// # Errors
+///
+/// Pairing is off, or the QR code is not valid or has expired.
+#[uniffi::export]
+pub fn pairing_scan(data_dir: &str, qr: &str) -> Result<PairingScan, FfiError> {
+    let home = home(data_dir)?;
+    let scanned = lastdb_node::pairing::qr::scan(home, qr).map_err(FfiError::node)?;
+    Ok(PairingScan {
+        payload: scanned.payload,
+        fingerprint: scanned.fingerprint,
+    })
 }
 
 /// Start a pairing session and return the QR payload.
@@ -89,6 +122,7 @@ pub fn pairing_commit(
         device_id: committed.device_id,
         database_names: committed.database_names,
         seed: committed.seed.to_vec(),
+        expires_ms: committed.device_expires_ms,
         mailbox_cleanup: committed.mailbox_cleanup,
     })
 }
@@ -110,6 +144,18 @@ fn preview_from(preview: lastdb_node::pairing::Preview) -> PairingPreview {
         name: preview.name,
         database_names: preview.database_names,
     }
+}
+
+pub(crate) fn now_ms() -> Result<u64, FfiError> {
+    let elapsed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| FfiError::node("system clock is before the unix epoch"))?;
+    u64::try_from(elapsed.as_millis()).map_err(|_| FfiError::node("system clock is out of range"))
+}
+
+/// Delete a paired home whose time is over. See [`lastdb_node::pairing::qr::wipe_ended`].
+pub(crate) fn wipe_paired_home(data_dir: &str) -> Result<(), FfiError> {
+    lastdb_node::pairing::qr::wipe_ended(home(data_dir)?).map_err(FfiError::node)
 }
 
 fn home(data_dir: &str) -> Result<&Path, FfiError> {

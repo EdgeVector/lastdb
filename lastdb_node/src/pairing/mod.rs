@@ -7,9 +7,16 @@
 //! confirms the node fingerprint, writes a fresh stream device id, and deletes
 //! the one-time key and the mailbox object.
 //!
-//! This is off unless `LASTDB_PAIRING=1`. The shipping daemon does not call it.
-//! No app-facing API returns the seed: [`crate::exec`] mailbox open refuses
-//! [`NAMESPACE`] after decrypt.
+//! The phone-shown code path is off unless `LASTDB_PAIRING=1`. The shipping
+//! daemon does not call it. No app-facing API returns the seed:
+//! [`crate::exec`] mailbox open refuses [`NAMESPACE`] after decrypt.
+//!
+//! `lastdb pair qr` is the one owner command that exports without that flag:
+//! the owner's node shows a QR code, and a phone scans it (see [`qr`]). The
+//! QR code is a secret for its 5 minutes, like the recovery phrase, and the
+//! pairing it makes ends at a fixed time (30 days unless the owner sets
+//! `--for`). The phone's embedded node refuses and wipes the paired home after
+//! that time. There is no revoke: the time limit is the end.
 //!
 //! A paired device holds the node seed, so it is the owner, not a grantee.
 //! There is no per-device node-key revoke and no node-key rotation. Publisher,
@@ -24,6 +31,7 @@ mod canary;
 mod code;
 mod export;
 mod import;
+pub mod qr;
 mod transfer;
 
 use crate::mailbox::MailboxError;
@@ -47,6 +55,9 @@ pub const FLAG: &str = "LASTDB_PAIRING";
 pub const LOCAL_MAILBOX: &str = "LASTDB_DEV_LOCAL_MAILBOX";
 
 pub const OFF: &str = "device pairing is off; set LASTDB_PAIRING=1 to use it";
+
+/// The paired device's time is over. The host wipes the home and the seed.
+pub const EXPIRED: &str = "this phone's pairing has ended; scan a new code from your node";
 
 pub const SIZE_ERROR: &str = "pairing export exceeds the 64 KiB mailbox cap";
 

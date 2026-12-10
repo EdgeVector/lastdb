@@ -35,6 +35,10 @@ pub struct HostCommit {
     pub device_id: String,
     pub database_names: Vec<String>,
     pub seed: Zeroizing<[u8; 32]>,
+    /// When this device must stop using the identity, in Unix ms. The host
+    /// stores it with the seed and opens with `Node::open_paired`, which
+    /// refuses and wipes the home once this time has passed.
+    pub device_expires_ms: Option<u64>,
     /// Set when the identity is installed but the one-time key or the mailbox
     /// object could not be deleted. The host still has to store `seed`.
     pub mailbox_cleanup: Option<String>,
@@ -97,6 +101,7 @@ pub async fn commit_for_host(
         device_id: installed.report.device_id,
         database_names: installed.database_names,
         seed: installed.seed,
+        device_expires_ms: installed.device_expires_ms,
         mailbox_cleanup: installed.mailbox_cleanup,
     })
 }
@@ -220,6 +225,7 @@ struct Installed {
     report: CommitReport,
     database_names: Vec<String>,
     seed: Zeroizing<[u8; 32]>,
+    device_expires_ms: Option<u64>,
     mailbox_cleanup: Option<String>,
 }
 
@@ -229,6 +235,18 @@ fn install(home: &Path, bundle: Bundle, place: SeedPlace) -> Result<Installed, S
         && crate::offline_home::read_home_identity_seed(home)?.is_some()
     {
         return Err("the host stores the pairing seed; this home already has identity.key".into());
+    }
+    let device_expires_ms = bundle.device_expires_ms();
+    if let Some(expires) = device_expires_ms {
+        // A time-limited pairing is only for a host that enforces the end:
+        // the embedded node opens it with `open_paired`. `identity.key` has
+        // no end time, so the file path refuses it.
+        if matches!(place, SeedPlace::File) {
+            return Err("this pairing code is time-limited; pair it from the phone app".into());
+        }
+        if super::code::now_ms()? >= expires {
+            return Err(super::EXPIRED.into());
+        }
     }
     let seed = bundle.seed_bytes()?;
     let shown = view(&bundle);
@@ -260,6 +278,7 @@ fn install(home: &Path, bundle: Bundle, place: SeedPlace) -> Result<Installed, S
         },
         database_names: shown.database_names,
         seed,
+        device_expires_ms,
         mailbox_cleanup: None,
     })
 }

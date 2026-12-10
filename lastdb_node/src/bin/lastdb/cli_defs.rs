@@ -107,9 +107,10 @@ pub(super) enum Command {
     /// Inspect this home's cryptographic identity and recovery phrase.
     #[command(subcommand)]
     Identity(crate::identity_cmds::IdentityCommand),
-    /// Pair a new device by sealing this node's identity to its one-time key.
+    /// Pair a phone with this node (`lastdb pair qr`), or a device that shows a code.
     ///
-    /// Off unless `LASTDB_PAIRING=1`. These commands never open the app socket.
+    /// `pair qr` is the owner's command and needs no flag. The other pairing
+    /// commands are off unless `LASTDB_PAIRING=1`. None opens the app socket.
     #[command(subcommand)]
     Pair(crate::pair_cmds::PairCommand),
     /// Enable, disable, or inspect opt-in crash and error reporting.
