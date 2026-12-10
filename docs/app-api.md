@@ -535,6 +535,10 @@ stay the socket version, for the CLI and the SDK.
 Listings already filed under a socket number stay unread by this build until
 the app is republished under app API version 1.
 
+A change that raises `APP_API_VERSION` or `MIN_SUPPORTED_APP_API_VERSION` leaves apps without a listing at the new
+number until each owner republishes. `ci-required` runs `scripts/ci/app_listing_gap.py` (advisory, never blocks) and
+prints the apps and the republish command in the job summary. A change of only the socket `API_VERSION` moves no listing.
+
 When an app manifest declares `"audience": "private"`, the registry writes its
 signed list under `/v1/lists/private/<32-hex>` instead of the public list.
 `lastdb app publish` reads the owner metadata, saves the private prefix in a
