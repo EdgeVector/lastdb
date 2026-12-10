@@ -116,7 +116,6 @@ pub(crate) async fn grant(
     let signing = chain_grant::lock_signing().await;
     let id = chain_read::database_id(host, selector)?;
     chain_author::may_sign(host, &id)?;
-    require_enrolled(host, &id)?;
     let target = chain_author::owned_target(host, &id)?;
     let params = serde_json::json!({"grantee":request.grantee,"role":request.role,
         "until_ms":request.until_ms,"period_ms":request.period_ms,"renew_until_ms":request.renew_until_ms});
@@ -136,6 +135,7 @@ pub(crate) async fn grant(
         super::wake::wake_retry_database(&id);
         return Ok(stored.reply);
     }
+    require_enrolled(host, &id)?;
     let now = chain_grant::now_ms();
     if request
         .until_ms
