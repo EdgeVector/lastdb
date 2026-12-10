@@ -95,7 +95,7 @@ deleted the desktop node on **2026-07-12**.
 
 Install LastDB, write your first record and read it back in under one minute.
 
-> **Alpha platform support:** LastDB alpha is supported on **Apple Silicon macOS (`aarch64-apple-darwin`) only**. Intel Macs, Linux, and Windows are not supported in alpha.
+> **Alpha platform support:** LastDB alpha is supported on **Apple Silicon macOS (`aarch64-apple-darwin`) only**. Intel Macs, Linux, and Windows are not supported in alpha. Linux developers can [build from source](docs/install-linux.md) and use the app developer tools.
 
 With Homebrew on your PATH, run this as your login user:
 

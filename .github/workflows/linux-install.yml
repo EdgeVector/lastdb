@@ -1,0 +1,76 @@
+name: Linux install proof
+
+# Proves the documented Linux path (docs/install-linux.md): install `lastdb` and
+# `lastdbd` from source with cargo, then run the developer quickstart of
+# docs/develop-app.md against them. Linux has no published release yet.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/linux-install.yml'
+      - 'docs/install-linux.md'
+      - 'docs/develop-app.md'
+      - 'scripts/dev/**'
+      - 'lastdb_node/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/linux-install.yml'
+      - 'docs/install-linux.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-install-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    name: install and quickstart (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x86_64
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    env:
+      CARGO_INSTALL_ROOT: ${{ github.workspace }}/../lastdb-install
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: linux-install-${{ matrix.arch }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Install lastdb and lastdbd (the command in docs/install-linux.md)
+        run: cargo install --locked --path lastdb_node --bin lastdb --bin lastdbd
+      - name: Check the installed binaries
+        run: |
+          export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
+          uname -m
+          lastdb --version
+          lastdbd --version
+      - name: Developer quickstart round trip (docs/develop-app.md)
+        run: |
+          export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
+          cd "$RUNNER_TEMP"
+          lastdb dev init notes-demo
+          cd notes-demo
+          bun install
+          lastdb dev up
+          lastdb dev install owner .
+          lastdb dev exec --as-app notes-demo owner -- ./bin/notes-demo roundtrip 'Hello LastDB' | tee "$RUNNER_TEMP/roundtrip.out"
+          test "$(cat "$RUNNER_TEMP/roundtrip.out")" = 'Hello LastDB'
+      - name: Stop the dev session
+        if: always()
+        run: |
+          export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
+          cd "$RUNNER_TEMP/notes-demo" && lastdb dev down || true
