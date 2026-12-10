@@ -185,7 +185,7 @@ pub struct DatabasesDeclareRequest {
     pub app_id: Option<String>,
 }
 
-/// Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Every grant has a grant end (until_ms), at most one grant period (period_ms, default 24 hours) ahead; without until_ms it is one period after the entry is signed. With renew_until_ms, owner devices renew the grant one period at a time while renew-until is ahead; a renewal copies the newest grant's role, so a weaker role applies from the next period. Grants only add: the grantee holds the strongest role among its grants in force. Removing a member is remove_member. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.
+/// Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Every grant has a grant end (until_ms), at most one grant period (period_ms, default 24 hours) ahead; without until_ms it is one period after the entry is signed. With renew_until_ms, owner devices renew the grant one period at a time while renew-until is ahead; a renewal copies the newest grant's role, so a weaker role applies from the next period. Grants only add: the grantee holds the strongest role among its grants in force. Removing a member is remove_member. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. Before the first snapshot is published, the call is 503 busy with Retry-After and signs nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -211,7 +211,7 @@ pub struct DatabasesGrantRequest {
     pub renew_until_ms: Option<u64>,
 }
 
-/// Removing a member: a grant that copies the grantee's newest grant with renew-until now. Renewal stops, and access ends at the current grant end, at most one period away. 404 when the grantee holds no grant. The reply is DatabasesGrantReply.
+/// Removing a member: a grant that copies the grantee's newest grant with renew-until now. Renewal stops, and access ends at the current grant end, at most one period away. 404 when the grantee holds no grant. The reply is DatabasesGrantReply. Before the first snapshot is published, the call is 503 busy with Retry-After and signs nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -292,7 +292,7 @@ pub struct DatabasesWriteStatusRequest {
     pub mutation_id: String,
 }
 
-/// Exact publication state of a grant this device authored, from its durable upload acknowledgement. Unknown hashes, another device's grant, or a different sequence are refused.
+/// Exact publication state of a grant this device authored, from its durable upload acknowledgement. Unknown hashes, another device's grant, or a different sequence are refused. Before the first snapshot is published, the call is 503 busy with Retry-After.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]

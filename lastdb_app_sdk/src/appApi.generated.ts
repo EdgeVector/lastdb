@@ -276,7 +276,7 @@ export interface DatabasesGrantReply {
   [key: string]: unknown;
 }
 
-/** Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Every grant has a grant end (until_ms), at most one grant period (period_ms, default 24 hours) ahead; without until_ms it is one period after the entry is signed. With renew_until_ms, owner devices renew the grant one period at a time while renew-until is ahead; a renewal copies the newest grant's role, so a weaker role applies from the next period. Grants only add: the grantee holds the strongest role among its grants in force. Removing a member is remove_member. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. */
+/** Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Every grant has a grant end (until_ms), at most one grant period (period_ms, default 24 hours) ahead; without until_ms it is one period after the entry is signed. With renew_until_ms, owner devices renew the grant one period at a time while renew-until is ahead; a renewal copies the newest grant's role, so a weaker role applies from the next period. Grants only add: the grantee holds the strongest role among its grants in force. Removing a member is remove_member. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. Before the first snapshot is published, the call is 503 busy with Retry-After and signs nothing. */
 export interface DatabasesGrantRequest {
   action: 'grant';
   database?: DatabaseSelector;
@@ -445,7 +445,7 @@ export interface DatabasesMay {
   write: boolean;
 }
 
-/** Exact publication state of a grant this device authored, from its durable upload acknowledgement. Unknown hashes, another device's grant, or a different sequence are refused. */
+/** Exact publication state of a grant this device authored, from its durable upload acknowledgement. Unknown hashes, another device's grant, or a different sequence are refused. Before the first snapshot is published, the call is 503 busy with Retry-After. */
 export interface DatabasesPublicationStatusRequest {
   action: 'publication_status';
   database?: DatabaseSelector;
@@ -515,7 +515,7 @@ export interface DatabasesRelaysRequest {
   writer_seq?: never;
 }
 
-/** Removing a member: a grant that copies the grantee's newest grant with renew-until now. Renewal stops, and access ends at the current grant end, at most one period away. 404 when the grantee holds no grant. The reply is DatabasesGrantReply. */
+/** Removing a member: a grant that copies the grantee's newest grant with renew-until now. Renewal stops, and access ends at the current grant end, at most one period away. 404 when the grantee holds no grant. The reply is DatabasesGrantReply. Before the first snapshot is published, the call is 503 busy with Retry-After and signs nothing. */
 export interface DatabasesRemoveMemberRequest {
   action: 'remove_member';
   database?: DatabaseSelector;
@@ -667,7 +667,7 @@ export interface DefinitionMap {
   [key: string]: string;
 }
 
-/** code and message are always present. index is present when a write refusal concerns one mutation. reason is present when a write condition failed. Both are omitted on status 500. Other properties are allowed. A structured node error is placed in message as text; the reply does not keep the original JSON. A share call with no cloud account is 409 no_cloud_account and the message is "this node has no cloud account"; do not retry. The message "share configuration is not confirmed" is 503 busy when the node is connected, or when the saved cloud credentials could not be read or verified, and the service answer could not be confirmed. A 409 conflict on a share call is only the share revision conflict. */
+/** code and message are always present. index is present when a write refusal concerns one mutation. reason is present when a write condition failed. Both are omitted on status 500. Other properties are allowed. A structured node error is placed in message as text; the reply does not keep the original JSON. A share call with no cloud account is 409 no_cloud_account and the message is "this node has no cloud account"; do not retry. The message "share configuration is not confirmed" is 503 busy when the node is connected, or when the saved cloud credentials could not be read or verified, and the service answer could not be confirmed. A 409 conflict on a share call is only the share revision conflict. A grant, remove_member, or publication_status call before this database has published its first snapshot is 503 busy with Retry-After. Authority entries stay unsigned until that snapshot, and the same call succeeds after it. */
 export interface Error {
   code: ErrorCode;
   /** Zero-based position of the mutation this write refusal concerns. Omitted when the refusal is not about one mutation. Integer. Minimum 0. */
