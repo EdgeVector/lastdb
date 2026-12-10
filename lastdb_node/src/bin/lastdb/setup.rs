@@ -130,7 +130,7 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: &SetupArgs) -> Result<(), Str
         }
         print_path_hint();
         if installed_db && interactive {
-            super::identity_cmds::confirm_phrase_saved(explicit_data_dir.clone());
+            super::identity_cmds::confirm_phrase_saved(explicit_data_dir);
         } else if installed_db {
             eprintln!("{PHRASE_WARNING}");
         }
