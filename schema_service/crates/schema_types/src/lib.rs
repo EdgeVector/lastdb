@@ -334,7 +334,7 @@ pub mod record_keys {
         pub primary: RecordKeyDefinition,
         /// In memory, the key of each marked field under the field's name.
         /// Nothing is written out: a schema names no key.
-        #[serde(serialize_with = "named_only")]
+        #[serde(default, serialize_with = "named_only")]
         pub alternates: BTreeMap<String, RecordKeyDefinition>,
     }
 
