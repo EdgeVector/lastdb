@@ -198,8 +198,13 @@ preserves existing skill files at these paths.
    Read the failed and skipped stages. A saved Cloud session alone leaves
    live publishing eligibility and name availability to the publish request.
 
-3. Publish from a running LastDB home connected to your paid LastDB Cloud account
-   (`lastdb cloud connect` and `lastdb cloud payment checkout`). The node signs
+3. Publish from a running LastDB home connected to your paid LastDB Cloud account.
+   Publishing to the registry is the one step that needs an account; local
+   `lastdb dev` work and `--dry-run` need none. Connect the home once
+   (`lastdb cloud connect --env prod`), then start the subscription
+   (`lastdb cloud payment checkout`). Without them, publish stops with
+   `connect the LastDB home to LastDB Cloud, pass --api-key, or set LASTDB_CLOUD_API_KEY`
+   or `active paid cloud subscription required`. The node signs
    the listing, and LastDB Cloud supplies a short-lived publishing credential—external
    developers need no AWS or S3 credentials.
 
@@ -226,6 +231,8 @@ preserves existing skill files at these paths.
    rotate with `lastdb app publish-key revoke <prefix>` without changing the
    app's pinned root publisher key.
 
+   If publish fails, see [Troubleshooting](troubleshooting.md#publishing-an-app).
+
 4. Install from `next` in a fresh dev session. Inspect the plan, then consent.
    The registry installer downloads and verifies the signed S3 source tarball
    directly instead of running `git clone` (so private `"audience": "private"`
@@ -243,6 +250,14 @@ preserves existing skill files at these paths.
 
    The starter's probe checks the launcher and SDK load without writing a
    record. It leaves read/write verification to the explicit `roundtrip` command.
+   `--accept-install` approves the install plan. `--accept-publisher <key>` is a
+   different consent. It applies only when an app that is already installed
+   gets a release signed by a different publisher key than the one it was
+   installed from, and no signed key rotation links the two. `install` and
+   `upgrade` then stop with `publisher key of '<app>' changed`. Pass the new key
+   for that one app only after you confirm the change with its publisher. A
+   first install never asks for it. See
+   [Troubleshooting](troubleshooting.md#what---accept-publisher-means).
    Verify the installed revision matches `git rev-parse HEAD`. Publishers can
    also use the [app-promote-stable](https://github.com/EdgeVector/.github/tree/main/app-promote-stable)
    GitHub Action to qualify a `next`-listed release against released Homebrew
