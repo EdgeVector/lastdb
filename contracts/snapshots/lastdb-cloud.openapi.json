@@ -668,16 +668,6 @@
           "channel": {
             "type": "string"
           },
-          "ci_run": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/RegistryCiRun"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "dependencies": {
             "items": {
               "type": "string"
@@ -1175,13 +1165,6 @@
           "channel": {
             "type": "string"
           },
-          "ci_token": {
-            "description": "Optional GitHub Actions OIDC token; the registry verifies it against the listing's\n`source` and `sha`, stores only the resulting `ci_run`, and never stores the token.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "dependencies": {
             "$ref": "#/components/schemas/Dependencies",
             "default": []
@@ -1426,38 +1409,6 @@
           "score",
           "links",
           "apps"
-        ],
-        "type": "object"
-      },
-      "RegistryCiRun": {
-        "description": "Reference to the GitHub Actions run that requested a publish. The registry verified the\nrun's repository and commit against the listing; the publisher does not sign it, and the\nregistry's catalogue signature authenticates it.",
-        "properties": {
-          "provider": {
-            "type": "string"
-          },
-          "repository": {
-            "type": "string"
-          },
-          "run_attempt": {
-            "type": "string"
-          },
-          "run_id": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string"
-          },
-          "workflow": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "provider",
-          "repository",
-          "run_id",
-          "run_attempt",
-          "workflow",
-          "url"
         ],
         "type": "object"
       },
@@ -1913,16 +1864,6 @@
           },
           "channel": {
             "type": "string"
-          },
-          "ci_run": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/RegistryCiRun"
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "dependencies": {
             "anyOf": [
