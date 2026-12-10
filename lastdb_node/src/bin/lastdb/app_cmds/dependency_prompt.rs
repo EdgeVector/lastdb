@@ -30,7 +30,7 @@ pub(super) fn confirm(
             p.row.entry.app_id, p.row.entry.app_version, p.row.entry.channel, p.row.entry.sha
         );
         eprintln!("    publisher: {}", p.row.entry.publisher_key);
-        print_access(p.row.entry.access.as_ref())?;
+        print_access(p.row.entry.access.as_ref());
         print_install_steps(&p.instructions);
     }
     if needs_install || needs_dependency_plan {
@@ -58,10 +58,10 @@ pub(super) fn confirm(
     Err("installation declined; nothing was changed".into())
 }
 
-fn print_access(access: Option<&app_identity_crypto::Access>) -> Result<(), String> {
+/// The readable list of what the app can reach is printed once before this
+/// prompt (`print_access_preview`); only the high-privilege warnings repeat here.
+fn print_access(access: Option<&app_identity_crypto::Access>) {
     if let Some(access) = access {
-        let encoded = serde_json::to_string(access).map_err(|e| e.to_string())?;
-        eprintln!("    access: {encoded}");
         if matches!(access.read, app_identity_crypto::SchemaSet::All(_))
             || matches!(access.write, app_identity_crypto::SchemaSet::All(_))
         {
@@ -77,7 +77,6 @@ fn print_access(access: Option<&app_identity_crypto::Access>) -> Result<(), Stri
     } else {
         eprintln!("    access: missing (invalid)");
     }
-    Ok(())
 }
 
 fn high_privilege_extension_note(ext: &str) -> Option<&'static str> {
