@@ -1,0 +1,48 @@
+name: Stable release notes
+
+# Prints the release notes of a stable release to the job summary. It edits no release.
+# Stable publication builds the same notes (scripts/release/stable_notes.py) into the release body.
+on:
+  workflow_dispatch:
+    inputs:
+      to_tag:
+        description: Stable tag to describe, for example v0.23.101
+        required: true
+      from_tag:
+        description: Previous stable tag. Leave empty for the newest finalized stable below it.
+        required: false
+        default: ''
+  pull_request:
+    paths:
+      - '.github/workflows/stable-release-notes.yml'
+      - 'scripts/release/stable_notes.py'
+
+permissions:
+  contents: read
+
+jobs:
+  notes:
+    if: github.repository == 'EdgeVector/lastdb'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Build the notes and print them to the job summary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TO_TAG: ${{ inputs.to_tag }}
+          FROM_TAG: ${{ inputs.from_tag }}
+        run: |
+          python3 -m py_compile scripts/release/stable_notes.py
+          args=()
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # A pull request previews the newest stable against the one before it.
+            TO_TAG=$(python3 scripts/release/stable_notes.py --latest-tag)
+          fi
+          [ -n "$FROM_TAG" ] && args+=(--from-tag "$FROM_TAG")
+          python3 scripts/release/stable_notes.py --to-tag "$TO_TAG" "${args[@]}"
