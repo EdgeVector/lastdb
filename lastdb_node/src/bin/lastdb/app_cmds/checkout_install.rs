@@ -95,7 +95,6 @@ fn build_resolution(
         publisher_key: "local-checkout".to_owned(),
         publisher_sig: String::new(),
         publisher_delegation: None,
-        ci_run: None,
         status: "unlisted".to_owned(),
         published_at: chrono::Utc::now().to_rfc3339(),
         audience,
