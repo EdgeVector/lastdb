@@ -75,5 +75,7 @@ pub(super) async fn listed_after(
     client
         .reset(&ctx.database_id, &ctx.publisher_hex, &streams)
         .await?;
+    // The copied home's start may have found the old streams behind and left a mark.
+    super::catch_up::forget_behind_after_reset(ctx.host, &ctx.database_id)?;
     Ok(list_streams(ctx, client).await?.unwrap_or_default())
 }
