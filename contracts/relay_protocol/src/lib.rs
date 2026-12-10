@@ -37,6 +37,7 @@ mod manifest;
 pub mod openapi;
 #[cfg(feature = "presigned")]
 pub mod presigned;
+mod reset;
 mod segment;
 mod validate;
 
@@ -48,6 +49,7 @@ pub use error::*;
 pub use fields::*;
 pub use log::*;
 pub use manifest::*;
+pub use reset::*;
 pub use segment::*;
 
 /// The protocol version every request names in [`headers::PROTOCOL`].
@@ -68,7 +70,8 @@ pub const PROTOCOL: &str = "1";
 /// only (`write` = direct on the member's stream, `submit` = proposal).
 /// Revision 8 raises `blob.drop` `heads` from 32 to 1024, enforces `MAX_MEMBER_FUTURE_SKEW_MS`
 /// on member `data` entries, and exposes `x-relay-limits` in the generated OpenAPI document.
-pub const REVISION: u32 = 8;
+/// Revision 9 adds `database.reset`: the publisher erases a personal database with no tombstone.
+pub const REVISION: u32 = 9;
 
 /// The revision as a relay announces it and the OpenAPI document names it:
 /// `<PROTOCOL>.<REVISION>`, for example `1.1`.
@@ -108,11 +111,17 @@ pub enum Feature {
     /// `blob.drop` accepts up to [`MAX_DROP_HEADS`] (1024) fenced stream heads instead of
     /// [`LEGACY_MAX_DROP_HEADS`] (32).
     ExpandedDropHeads,
+    /// `database.reset`: the publisher erases a personal database with no tombstone.
+    DatabaseReset,
 }
 
 impl Feature {
     /// Every feature, oldest first. A node reports each one for its relay.
-    pub const ALL: [Self; 2] = [Self::WriterQualifiedStreams, Self::ExpandedDropHeads];
+    pub const ALL: [Self; 3] = [
+        Self::WriterQualifiedStreams,
+        Self::ExpandedDropHeads,
+        Self::DatabaseReset,
+    ];
 
     /// The revision that first serves the feature.
     #[must_use]
@@ -120,6 +129,7 @@ impl Feature {
         match self {
             Self::WriterQualifiedStreams => 3,
             Self::ExpandedDropHeads => 8,
+            Self::DatabaseReset => 9,
         }
     }
 
@@ -129,6 +139,7 @@ impl Feature {
         match self {
             Self::WriterQualifiedStreams => "writer_qualified_streams",
             Self::ExpandedDropHeads => "expanded_drop_heads",
+            Self::DatabaseReset => "database_reset",
         }
     }
 }
@@ -203,11 +214,13 @@ pub enum Route {
     BlobList,
     /// Drop named blobs (publisher only).
     BlobDrop,
+    /// Erase a personal database with no tombstone (publisher only).
+    DatabaseReset,
 }
 
 impl Route {
     /// Every route, in the order the OpenAPI document lists them.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::LogAppend,
         Self::LogRead,
         Self::LogStreams,
@@ -216,6 +229,7 @@ impl Route {
         Self::BlobGet,
         Self::BlobList,
         Self::BlobDrop,
+        Self::DatabaseReset,
     ];
 
     /// The path, which is also the path the signature covers.
@@ -230,6 +244,7 @@ impl Route {
             Self::BlobGet => "/relay/v1/blob/get",
             Self::BlobList => "/relay/v1/blob/list",
             Self::BlobDrop => "/relay/v1/blob/drop",
+            Self::DatabaseReset => "/relay/v1/database/reset",
         }
     }
 
@@ -249,6 +264,7 @@ impl Route {
             Self::LogRead => &[400, 401, 403, 404, 410, 426, 429, 500],
             Self::LogStreams | Self::BlobList => &[400, 401, 403, 426, 429, 500],
             Self::LogTrim | Self::BlobGet => &[400, 401, 403, 404, 426, 429, 500],
+            Self::DatabaseReset => &[400, 401, 403, 409, 426, 429, 500],
         }
     }
 }
@@ -314,6 +330,10 @@ endpoint!(
 endpoint!(
     /// `blob.drop`.
     BlobDrop, BlobDrop, BlobDropRequest, BlobDropAnswer
+);
+endpoint!(
+    /// `database.reset`.
+    DatabaseReset, DatabaseReset, DatabaseResetRequest, DatabaseResetAnswer
 );
 
 /// `skip_serializing_if` helper for answer flags that are only written when set.

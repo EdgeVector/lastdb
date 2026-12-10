@@ -44,4 +44,9 @@ impl GrantIndex {
         };
         dbg.state.apply_grant(body);
     }
+
+    /// Forget `db`: `database.reset` erased it, so its next birth is a first birth again.
+    pub(crate) fn forget(&mut self, db: &DatabaseId) {
+        self.dbs.remove(db);
+    }
 }

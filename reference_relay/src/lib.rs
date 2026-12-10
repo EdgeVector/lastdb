@@ -20,6 +20,7 @@ mod heads;
 mod presign;
 mod refusal;
 mod request_log;
+mod reset;
 mod segment;
 mod segment_api;
 mod store;
@@ -47,6 +48,7 @@ use blob_http::{blob_bytes, blob_upload};
 use blob_reclaim::{blob_drop, blob_list};
 use handlers::{log_append, log_read, log_streams, AppState};
 use presign::{BLOB_BYTES_PATH, BLOB_UPLOAD_PATH};
+use reset::database_reset;
 use store::Store;
 use trim::log_trim;
 
@@ -229,6 +231,10 @@ async fn serve(
         .route(
             Route::BlobDrop.path(),
             post(blob_drop).layer(middleware::from_fn(run_detached)),
+        )
+        .route(
+            Route::DatabaseReset.path(),
+            post(database_reset).layer(middleware::from_fn(run_detached)),
         )
         // The object-store stand-in behind the presigned URLs; not protocol routes.
         .route(
