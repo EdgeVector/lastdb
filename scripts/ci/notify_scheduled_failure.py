@@ -2,10 +2,12 @@
 """Open or update one issue per scheduled workflow, and close it after success."""
 
 import json
+import math
 import os
 from pathlib import Path
 import re
 import sys
+import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
 
@@ -26,6 +28,12 @@ WORKFLOWS = {
 }
 RESULTS = {"success", "failure", "cancelled", "skipped"}
 MAX_BODY = 1024 * 1024
+# Four tries. The three waits are 0.5s, 1s, and 2s, under about 4s altogether.
+# A numeric Retry-After replaces one wait only when it is at most 2s, and the
+# sum of the waits stays inside that same budget.
+CALL_BACKOFF = (0.5, 1.0, 2.0)
+CALL_ATTEMPTS = len(CALL_BACKOFF) + 1
+CALL_WAIT_BUDGET = sum(CALL_BACKOFF)
 
 
 def conclusion(results):
@@ -63,6 +71,37 @@ def run_context():
     return {"url": f"{server}/{repository}/actions/runs/{run_id}", "sha": sha, "event": event}
 
 
+def retryable_status(code):
+    return code == 429 or 500 <= code <= 599
+
+
+def retry_after_seconds(error):
+    headers = error.headers
+    raw = headers.get("Retry-After") if headers is not None else None
+    text = str(raw).strip() if raw is not None else ""
+    if not text:
+        return None
+    try:
+        seconds = float(text)
+    except ValueError:
+        return None
+    if not math.isfinite(seconds) or seconds < 0 or seconds > CALL_BACKOFF[-1]:
+        return None
+    return seconds
+
+
+def pause_retry(waited, attempt, error):
+    delay = CALL_BACKOFF[attempt]
+    if error is not None:
+        hinted = retry_after_seconds(error)
+        if hinted is not None:
+            delay = hinted
+    delay = min(delay, max(0.0, CALL_WAIT_BUDGET - waited))
+    if delay > 0:
+        time.sleep(delay)
+    return waited + delay
+
+
 class GitHub:
     def __init__(self, value):
         if not 0 < len(value) <= 4096 or any(ord(char) < 33 or ord(char) > 126 for char in value):
@@ -85,29 +124,37 @@ class GitHub:
         data = None if payload is None else json.dumps(payload).encode()
         if data is not None and len(data) > 65536:
             raise SystemExit("notify_github_payload")
-        request = Request("https://api.github.com/repos/" + REPOSITORY + path,
-                          data=data, headers=self.headers, method=method)
-        try:
-            with self.opener.open(request, timeout=20) as response:
-                raw = response.read(MAX_BODY + 1)
-                if response.status not in (200, 201) or len(raw) > MAX_BODY:
-                    raise SystemExit("notify_github_response")
-        except HTTPError as error:
-            error.read(4096)
-            error.close()
-            if error.code == 404 and missing:
-                return None
-            if error.code == 422 and exists:
-                return None
-            raise SystemExit("notify_github_http_" + str(error.code)) from None
-        except (URLError, TimeoutError, OSError):
-            raise SystemExit("notify_github_transport") from None
-        if not raw.strip():
-            return None
-        try:
-            return json.loads(raw)
-        except ValueError:
-            raise SystemExit("notify_github_json") from None
+        url = "https://api.github.com/repos/" + REPOSITORY + path
+        waited = 0.0
+        for attempt in range(CALL_ATTEMPTS):
+            request = Request(url, data=data, headers=self.headers, method=method)
+            try:
+                with self.opener.open(request, timeout=20) as response:
+                    raw = response.read(MAX_BODY + 1)
+                    if response.status not in (200, 201) or len(raw) > MAX_BODY:
+                        raise SystemExit("notify_github_response")
+            except HTTPError as error:
+                error.read(4096)
+                error.close()
+                if error.code == 404 and missing:
+                    return None
+                if error.code == 422 and exists:
+                    return None
+                if attempt + 1 == CALL_ATTEMPTS or not retryable_status(error.code):
+                    raise SystemExit("notify_github_http_" + str(error.code)) from None
+                waited = pause_retry(waited, attempt, error)
+            except (URLError, TimeoutError, OSError):
+                if attempt + 1 == CALL_ATTEMPTS:
+                    raise SystemExit("notify_github_transport") from None
+                waited = pause_retry(waited, attempt, None)
+            else:
+                if not raw.strip():
+                    return None
+                try:
+                    return json.loads(raw)
+                except ValueError:
+                    raise SystemExit("notify_github_json") from None
+        raise SystemExit("notify_github_transport") from None
 
 
 def ensure_label(api):
