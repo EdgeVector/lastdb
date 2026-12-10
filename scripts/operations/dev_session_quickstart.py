@@ -142,6 +142,7 @@ def install_and_open(source, directory, rev, index, catalog, publisher, entry1):
             "--index", str(index), "--accept-install", "--json")
         status = json.loads(run(source, *exec_node, "status", APP, "--check", "--json"))
         require(status[0]["installed_release"] == rev, "the installed commit differs from the dry run")
+        read_starter_skill(source, exec_node, rev)
         reopened = run(source, *exec_node, "run", APP, APP, "roundtrip", "Hello LastDB")
         require(reopened == TITLE, "the registry launcher did not read the evolved schema")
         exercise_round9_hardening(source, directory, prefix, exec_node, catalog, entry1["api_version"],
@@ -151,6 +152,19 @@ def install_and_open(source, directory, rev, index, catalog, publisher, entry1):
         exercise_security_controls(source, directory, prefix, exec_node, index, catalog, publisher, entry1, owner_home, apps_root)
     finally:
         run(source, *prefix, "down", "--delete")
+
+
+def read_starter_skill(source, exec_node, rev):
+    name = "notes-usage"
+    manifest = json.loads((source / "lastdb-app.json").read_text())
+    declared = manifest["skills"][name]
+    apps = json.loads(run(source, *exec_node, "skills", "list", "--json"))
+    matches = [app for app in apps if app["app_id"] == APP]
+    require(len(matches) == 1 and matches[0]["sha"] == rev,
+            "automatic skill discovery selected a different app revision")
+    skill = json.loads(run(source, *exec_node, "skills", "show", APP, name, "--json"))
+    require(skill["sha"] == rev and skill["markdown"] == (source / declared["path"]).read_text(),
+            "the installed skill differs from the published checkout")
 
 
 def proof(directory, catalog):
