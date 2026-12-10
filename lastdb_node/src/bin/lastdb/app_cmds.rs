@@ -29,12 +29,16 @@ mod lifecycle;
 mod list_command;
 #[path = "app_cmds/owner_app.rs"]
 mod owner_app;
+#[path = "app_cmds/publish_check.rs"]
+mod publish_check;
 #[path = "app_cmds/publish_credentials.rs"]
 mod publish_credentials;
 #[path = "app_cmds/publish_key.rs"]
 mod publish_key;
 #[path = "app_cmds/publish_links.rs"]
 mod publish_links;
+#[path = "app_cmds/publish_plan.rs"]
+mod publish_plan;
 #[path = "app_cmds/publish_preview.rs"]
 mod publish_preview;
 #[path = "app_cmds/publish_tarball.rs"]
@@ -197,6 +201,7 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
             let table = table || (!json && std::io::IsTerminal::is_terminal(&std::io::stdout()));
             lifecycle::status_apps(&home, app_id.as_deref(), check, table.then_some(!offline))
         }
+        AppCommand::Publish(args) if args.check => publish_check::run(&home, &args),
         AppCommand::Publish(args) if args.dry_run => publish_preview::run(&home, &args),
         AppCommand::Publish(args) => interface_publish::publish_interface(&home, &args),
         AppCommand::PublishKey { action } => publish_key::run(&home, action),

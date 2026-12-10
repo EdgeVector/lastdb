@@ -1,10 +1,7 @@
 //! Delegated CI app publish keys (`lastdb app publish-key {create,list,revoke}`)
 //! and single-token codec (`lastdb_pub_v1_...`).
 
-use super::interface_publish::build_publish_payload;
-use super::owner_app::record_published_location;
 use super::publish_credentials::{self, RegistryAuth, RegistryTarget};
-use super::publish_tarball::{sign_publish_payload, upload_source_tarball, TarballSigner};
 use super::{print_pretty_json, PublishArgs, PublishKeyCommand};
 use app_identity_crypto::{
     sign_delegation, valid_app_id, verify_delegation, PublisherDelegation, SigningKey,
@@ -199,13 +196,21 @@ fn resolve_ci_publish_url(
     Ok(url)
 }
 
-pub(super) fn send_ci_publish(
+/// The registry a delegated CI key publishes to.
+pub(super) fn ci_registry_target(
     input: &PublishArgs,
     ci_key: &ParsedPublishKey,
-    key_source: &str,
-) -> Result<(Value, Option<String>), String> {
-    let url = resolve_ci_publish_url(input, ci_key)?;
-    let mut payload = build_publish_payload(None, input, Some(ci_key.env.as_str()))?;
+) -> Result<RegistryTarget, String> {
+    Ok(RegistryTarget {
+        home_env: None,
+        target_env: ci_key.env,
+        url: resolve_ci_publish_url(input, ci_key)?,
+        native_registry: false,
+    })
+}
+
+/// A key scoped to one app cannot publish another.
+pub(super) fn check_ci_key_scope(payload: &Value, ci_key: &ParsedPublishKey) -> Result<(), String> {
     if let Some(scoped) = ci_key.delegation.app_id.as_deref() {
         let app_id = payload["app_id"].as_str().unwrap_or_default();
         if app_id != scoped {
@@ -214,52 +219,7 @@ pub(super) fn send_ci_publish(
             ));
         }
     }
-    payload["publisher_delegation"] = json!(&ci_key.delegation);
-    sign_publish_payload(
-        &mut payload,
-        &ci_key.publisher_key,
-        &ci_key.delegate_signing_key,
-    )?;
-    let target = RegistryTarget {
-        home_env: None,
-        target_env: ci_key.env,
-        url,
-        native_registry: false,
-    };
-    let signer = TarballSigner {
-        publisher_key: &ci_key.publisher_key,
-        signing_key: &ci_key.delegate_signing_key,
-        delegation: Some(&ci_key.delegation),
-    };
-    upload_source_tarball(
-        &input.manifest,
-        &target,
-        ci_key.api_key.as_str(),
-        key_source,
-        &payload,
-        &signer,
-    )?;
-    let mut response = crate::block_on(
-        "app publish",
-        publish_credentials::post_publish(
-            &target.url,
-            ci_key.api_key.as_str(),
-            key_source,
-            &payload,
-        ),
-    )?;
-    let private_note = if response["status"].as_str() == Some("listed") {
-        record_published_location(
-            &target,
-            ci_key.api_key.as_str(),
-            key_source,
-            &payload,
-            &mut response,
-        )?
-    } else {
-        None
-    };
-    Ok((response, private_note))
+    Ok(())
 }
 
 pub(super) fn run(home: &Path, action: PublishKeyCommand) -> Result<(), String> {

@@ -151,17 +151,35 @@ pub(crate) fn revoke_developer_key_for_home(
     Ok((session.env, prefix, removed_saved))
 }
 
-pub(crate) fn with_publishing_credential<T>(
-    home: &Path,
-    target_env: Environment,
-    publish: impl FnOnce(&str) -> Result<T, String>,
-) -> Result<T, String> {
+/// The saved LastDB Cloud session for `target_env`. Reads local state only.
+fn publishing_session(home: &Path, target_env: Environment) -> Result<CloudSession, String> {
     let session = load_cloud_session(home)?;
     if session.env != target_env {
         return Err(
             "the connected LastDB Cloud account does not match the publish environment".into(),
         );
     }
+    Ok(session)
+}
+
+/// What `lastdb app publish --check` reports for the connected account. It reads
+/// local state only and issues no key.
+pub(crate) fn check_publishing_account(
+    home: &Path,
+    target_env: Environment,
+) -> Result<String, String> {
+    let session = publishing_session(home, target_env)?;
+    Ok(session
+        .expected_account_id
+        .unwrap_or_else(|| "account id not recorded".to_owned()))
+}
+
+pub(crate) fn with_publishing_credential<T>(
+    home: &Path,
+    target_env: Environment,
+    publish: impl FnOnce(&str) -> Result<T, String>,
+) -> Result<T, String> {
+    let session = publishing_session(home, target_env)?;
     let credential = issue_developer_key(&session, None, None)?;
     let result = publish(credential.raw.as_str());
     if let Err(error) = revoke_developer_key(&session, &credential.prefix) {
