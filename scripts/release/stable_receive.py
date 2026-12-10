@@ -14,6 +14,7 @@ from nightly_plan import REPOSITORY, _capture
 from stable_candidate import EXTRA_FILES, WAIT_SECONDS, asset_names, candidate_tag
 from stable_plan import TAP, TARGET, load
 from stable_publish import formula_text, merged_promotion, release, smoke, tap_pr
+from stable_notes import notes_for, put_in_body
 from stable_qualification import qualify
 from stable_tap import api, retry_rate_limits_for
 
@@ -156,6 +157,15 @@ def main():
         native_run(plan)
         body = re.sub(r"\n*Tap qualification: https://github\.com/EdgeVector/homebrew-lastdb/actions/runs/[1-9][0-9]*\n*", "", result["body"])
         body += "\n\nTap qualification: " + qualification
+        try:
+            # Release notes from the merged PRs since the previous stable. A GitHub read
+            # failure must not block a qualified release: the notes are then a compare link.
+            notes, _ = notes_for(plan["version"], plan["source"])
+        except Exception as error:
+            print(f"Release notes unavailable: {error}", flush=True)
+            notes = ("## What changed in " + plan["version"] + "\n\nThe list of changes could not be built. "
+                     f"See https://github.com/{REPOSITORY}/commits/{plan['source']}.\n")
+        body = put_in_body(body, notes)
         api(f'repos/{TAP}/releases/{result["id"]}', "PATCH",
             {"prerelease": False, "make_latest": "true", "body": body})
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
