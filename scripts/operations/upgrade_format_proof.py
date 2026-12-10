@@ -96,7 +96,8 @@ def prove_format_guard(host, base: Path, next_format: Path, note: str, results: 
     require(
         last["result"] == "refused"
         and last["step"] == "download"
-        and "different home format" in last["detail"],
+        and "different home format" in last["detail"]
+        and "lastdb home" in last["detail"],
         f"history says {last!r}",
     )
     require(host.link("current") == before_link, f"current changed to {host.link('current')}")

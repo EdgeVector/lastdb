@@ -337,7 +337,7 @@ pub(super) fn check_home_format(dir: &Path, home: &Path) -> Result<(), StageErro
     for have in markers {
         if out.stdout != have {
             return Err(refused(
-                "this build opens a different home format than this home holds. A release with a new home format is never an upgrade. Make the one-time copy: start the new build on a new home and copy the data across, as the upgrade documentation describes",
+                "this build opens a different home format than this home holds. A release with a new home format is never an upgrade, and this home is unchanged. To move to it, copy this home once into a new home with `lastdb home` of the new build: https://github.com/EdgeVector/lastdb/blob/main/docs/home-format-change.md",
             ));
         }
     }

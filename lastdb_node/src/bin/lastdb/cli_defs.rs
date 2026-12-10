@@ -190,6 +190,12 @@ pub(super) enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<std::ffi::OsString>,
     },
+    /// Copy this home into a new home across a home format change: precheck, plan, copy, verify.
+    #[command(disable_help_flag = true)]
+    Home {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<std::ffi::OsString>,
+    },
     #[command(hide = true)]
     DevRelay {
         #[arg(long)]

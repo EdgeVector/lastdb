@@ -1,0 +1,155 @@
+# Move your home to a new home format
+
+LastDB never converts a home in place, and no build reads two home formats.
+When a release changes the home format, `lastdb upgrade` refuses it and your
+current build keeps serving your data, unchanged. To move to the new release,
+you copy your data once into a new home: the old build keeps running on the old
+home, the new build runs on a new home, and `lastdb home` reads one and writes
+the other through their normal sockets.
+
+`lastdb upgrade` says this when it refuses a release:
+
+```
+this build opens a different home format than this home holds. A release with a new home format is never an upgrade.
+```
+
+The old home is never written. Until the last step you can stop and delete the
+new home, and nothing has changed.
+
+## What moves and what does not
+
+| Item | How it moves |
+|---|---|
+| Schemas, with their marked fields | `lastdb home copy` declares each one on the new home |
+| Records of the default database | `lastdb home copy` |
+| Files of records | `lastdb home copy` places their bytes in `--files-dir`. Records name those paths, so keep that folder |
+| Node identity (`identity.key`) | You copy it before the new home first starts (step 3) |
+| Installed apps | They stay installed. `lastdb app install <app>` registers each again on the new home (step 9) |
+| Other databases (shared or received) | **Not copied.** `lastdb home plan` warns when the old home holds one |
+| Schema expiry settings, write times | Not copied. Copied records get a new write time |
+| LastDB Cloud backup | See [LastDB Cloud](#lastdb-cloud) before step 8 |
+
+## Steps
+
+The examples use these names. `~/.lastdb` is the default home.
+
+```sh
+OLD="$HOME/.lastdb"
+NEW="$HOME/.lastdb-next"
+FILES="$HOME/.local/share/lastdb-copied-files"
+BIN="$HOME/lastdb-next-build"
+```
+
+1. **Get the new build.** Download `lastdb-aarch64-apple-darwin.tar.gz` and
+   `SHA256SUMS.txt` from the release on
+   [EdgeVector/homebrew-lastdb releases](https://github.com/EdgeVector/homebrew-lastdb/releases),
+   check the sum, and unpack it into `$BIN`. Do not run `brew upgrade lastdb`
+   yet: until step 8 the `lastdb` on your PATH must stay the build of the old home.
+
+   ```sh
+   mkdir -p "$BIN" && cd "$BIN"
+   shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+   tar -xzf lastdb-aarch64-apple-darwin.tar.gz
+   ```
+
+   The archive holds `lastdb` and `lastdbd`.
+
+2. **Check the old home, read-only.**
+
+   ```sh
+   SRC="$(lastdb status --json | jq -r .socket)"
+   "$BIN/lastdb" home precheck --source-socket "$SRC"
+   ```
+
+   It counts the records that hold a file or an inline file. Exit status 1
+   means a record holds an inline file that the old build cannot return; open
+   an issue before you go on.
+
+3. **Start the new build on a new home**, with the same identity and no cloud
+   connection.
+
+   ```sh
+   mkdir -m 700 "$NEW" "$FILES"
+   cp -p "$OLD/identity.key" "$NEW/"
+   "$BIN/lastdbd" --data-dir "$NEW" > "$NEW.log" 2>&1 &
+   DST="$("$BIN/lastdb" --data-dir "$NEW" status --json | jq -r .socket)"
+   ```
+
+4. **See what will move.**
+
+   ```sh
+   "$BIN/lastdb" home plan --source-socket "$SRC" --target-socket "$DST"
+   ```
+
+5. **Stop your apps and agents** so nothing writes to the old home during the copy.
+
+6. **Copy, then verify.**
+
+   ```sh
+   "$BIN/lastdb" home copy --source-socket "$SRC" --target-socket "$DST" --files-dir "$FILES"
+   "$BIN/lastdb" home verify --source-socket "$SRC" --target-socket "$DST"
+   ```
+
+   Both must exit 0. `verify` compares every key and every record. A second
+   `copy` writes only what is missing. On a difference, stop the new node,
+   delete `$NEW`, and start again at step 3.
+
+7. **Stop both nodes.** Stop the new node with `kill %1` (or the process id
+   `jobs -l` prints) and wait for it to exit. Find the old service label with
+   `lastdb upgrade --status` (the `Service:` line), stop it, and move its job
+   file aside:
+
+   ```sh
+   LABEL=<the Service: label>
+   launchctl bootout "gui/$(id -u)/$LABEL"
+   mv "$HOME/Library/LaunchAgents/$LABEL.plist" "$HOME/Library/LaunchAgents/$LABEL.plist.old-format"
+   ```
+
+8. **Swap the homes and install the service from the new build.**
+
+   ```sh
+   mv "$OLD" "$OLD-old-format" && mv "$NEW" "$OLD"
+   "$BIN/lastdb" service install
+   brew upgrade lastdb
+   lastdb status
+   ```
+
+   `lastdb service install` stages the build in the home, starts the service
+   and installs the update check. `brew upgrade` brings the `lastdb` on your
+   PATH to the same build. Later releases arrive through `lastdb upgrade` as before.
+
+9. **Register your apps again** and restart them. `lastdb app status` lists the
+   installed apps.
+
+   ```sh
+   lastdb app install <app>
+   ```
+
+10. **Keep `$OLD-old-format` and `$FILES`.** `$FILES` must stay for good,
+    because copied records name the paths inside it. Delete the old home only
+    when you no longer need to go back.
+
+## Going back
+
+Before step 8: stop the new node and delete `$NEW`. Nothing else changed.
+
+After step 8: stop the new service (`launchctl bootout "gui/$(id -u)/$LABEL"`),
+run `mv "$OLD" "$OLD-new-format" && mv "$OLD-old-format" "$OLD"`, put the old
+job file back, run `launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/$LABEL.plist"`,
+and reinstall the old build with Homebrew. Records written on the new home
+after the swap are not in the old one; run `lastdb home verify` with the two
+sockets swapped to list them first.
+
+## LastDB Cloud
+
+If the old home backs up to LastDB Cloud, do not connect the new home yet.
+A copied home keeps the same identity and database, but it cannot publish its
+first snapshot while the relay still holds the old home's backup streams. The
+node reports `cannot publish an initial snapshot: the relay already holds
+device streams for this personal database`. LastDB does not yet offer a
+supported way to clear those streams for a copied home. Until it does, keep the
+old home folder, leave the old backup as it is, and
+[open an issue](https://github.com/EdgeVector/lastdb/issues/new/choose) so we
+can move your backup with you.
+
+Homes with no cloud connection can follow every step above.
