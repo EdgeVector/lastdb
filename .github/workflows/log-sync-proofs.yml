@@ -708,6 +708,17 @@ jobs:
             --relay-bin "$PWD/target/debug/reference_relay" --revision "$GITHUB_SHA" \
             --exclude-oid "${PULL_REQUEST_HEAD:-$GITHUB_SHA}" \
             --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
+      # The same proof from the stable release that a Homebrew user runs now (the newest non-pre-release
+      # of the tap). The binaries come from the tap's release, checked against its sums and manifest.
+      - name: The stable release makes a home, the build under test continues it, and a restore equals it
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/upgrade-stable"
+          mkdir -p "$OUT"
+          python3 scripts/operations/upgrade_proof.py --previous stable \
+            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
+            --relay-bin "$PWD/target/debug/reference_relay" --revision "$GITHUB_SHA" \
+            --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
       - name: The owner's build is copied to a fresh home of the build under test through the normal calls
         run: |
           set -euo pipefail
@@ -725,6 +736,9 @@ jobs:
             ${{ runner.temp }}/upgrade/proof.log
             ${{ runner.temp }}/upgrade/nodes/relay.stderr
             ${{ runner.temp }}/upgrade/nodes/*/node.log
+            ${{ runner.temp }}/upgrade-stable/proof.log
+            ${{ runner.temp }}/upgrade-stable/nodes/relay.stderr
+            ${{ runner.temp }}/upgrade-stable/nodes/*/node.log
           retention-days: 7
           if-no-files-found: warn
 

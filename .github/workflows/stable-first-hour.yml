@@ -1,0 +1,67 @@
+name: Stable first hour
+
+# An outside developer's first hour on a clean Apple silicon Mac, against the STABLE release:
+# `brew install` from the public tap, `lastdb setup`, then the quickstart of docs/develop-app.md
+# (init, bun install, dev up, install, the round trip, dev check) and the publish dry run.
+# It builds nothing and reads no repository secret: the product is the one Homebrew serves.
+# A failure here is something an outside developer would hit today.
+on:
+  schedule:
+    - cron: '30 9 * * *'
+  workflow_dispatch:
+  # A stable release run waits for the Homebrew tap to serve the new version before it ends.
+  workflow_run:
+    workflows: ['Stable Homebrew release']
+    types: [completed]
+    branches: [main]
+  pull_request:
+    paths:
+      - '.github/workflows/stable-first-hour.yml'
+      - 'scripts/operations/stable_first_hour.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stable-first-hour-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  first-hour:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    name: first hour on stable, clean macOS arm64
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      HOMEBREW_NO_ANALYTICS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.3.10'
+      - name: The runner holds no LastDB
+        run: |
+          set -euo pipefail
+          if command -v lastdb || brew list --versions lastdb | grep -q .; then
+            echo "::error::The runner image already has LastDB."
+            exit 1
+          fi
+          test ! -e "$HOME/.lastdb"
+      - name: Install, set up, follow the guide, check, and preview the publish
+        run: python3 scripts/operations/stable_first_hour.py
+
+  notify:
+    name: Notify on failure
+    needs: first-hour
+    if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/notify-scheduled-failure.yml
+    with:
+      workflow_file: stable-first-hour.yml
+      job_results: ${{ needs.first-hour.result }}
