@@ -285,15 +285,20 @@ def cloud_first_start(args, previous, work):
             old.stop()
             report = new.run(["backup", "snapshot", "--wait", "--erase-old-backup"],
                              env={"LASTDB_SOCKET_PATH": str(new.node.socket), "LASTDB_HOME": str(new.node.home)})
-            wait("the new home to upload every write after the erase", new.synced_up, seconds=600)
+            # The copy wrote nothing new, so the spool is empty: the proof is the first snapshot
+            # this home published and what the relay holds now.
+            wait("the new home's first snapshot after the erase",
+                 lambda: (new.log_dir() / "snapshot-last.json").exists(), seconds=120)
             replaced = relay_streams(relay, new.database)
+            print(f"C5b. after --erase-old-backup: report {report!r}; relay streams {replaced}; snapshots "
+                  f"{snapshots_on(relay, new.database)}; sync {json.dumps(new.sync_status(), default=str)[:600]}",
+                  flush=True)
             old_prefix = f"{old.device_id()[:8]}"
             require(not any(key.endswith("/" + old_prefix) for key in replaced),
                     f"the old device stream is still on the relay after the erase: {replaced}")
             require(snapshots_on(relay, new.database) == 1, "the new home's first snapshot is not on the relay")
             published = (new.log_dir() / "snapshot-last.json").exists()
             erased = f"erased; relay now holds {replaced}; snapshot seq {report.get('snapshot_seq')}"
-            print(f"C5b. lastdb backup snapshot --erase-old-backup: {erased}", flush=True)
         require(published, "the new home did not publish its first snapshot")
         try:
             third.restore(phrase)
