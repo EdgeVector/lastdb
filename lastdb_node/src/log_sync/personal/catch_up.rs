@@ -133,6 +133,20 @@ fn retry_ms() -> u64 {
     u64::try_from(RETRY.as_millis()).unwrap_or(u64::MAX)
 }
 
+/// The publisher erased what the relay held of the database (`database.reset`, for a copied
+/// home): nothing on the relay is ahead of this store any more, so a `behind` mark has nothing
+/// to catch up to and goes. A mark in `replacing` or `applying` stays: those steps already
+/// changed the store, and only their own end clears them.
+pub(super) fn forget_behind_after_reset(host: &Host, database_id: &str) -> Result<(), String> {
+    if matches!(
+        read_mark(&host.home, database_id)?,
+        Some(Mark::Behind { .. })
+    ) {
+        mark::clear(host, database_id)?;
+    }
+    Ok(())
+}
+
 /// A start ended for this database. A mark that still says `behind` with no cause gets one, so
 /// a running node does not restart for it again at once.
 pub(super) fn settle(host: &Host, database_id: &str) {

@@ -298,6 +298,10 @@ def cloud_first_start(args, previous, work):
                     f"the old device stream is still on the relay after the erase: {replaced}")
             require(snapshots_on(relay, new.database) == 1, "the new home's first snapshot is not on the relay")
             published = (new.log_dir() / "snapshot-last.json").exists()
+            sync = new.sync_status() or {}
+            catch_up = (sync.get("databases") or {}).get(new.database, {}).get("catch_up")
+            require(catch_up is None and not (new.log_dir() / "restore-pending").exists(),
+                    f"the erase left a catch-up mark on the copied home: {catch_up!r}")
             erased = f"erased; relay now holds {replaced}; snapshot seq {report.get('snapshot_seq')}"
         require(published, "the new home did not publish its first snapshot")
         try:
