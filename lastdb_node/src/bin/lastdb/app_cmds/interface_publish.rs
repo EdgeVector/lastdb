@@ -172,10 +172,17 @@ type Manifest = (Value, String, String, Vec<ListedSchema>);
 
 fn read_checkout(input: &PublishArgs) -> Result<(PathBuf, PathBuf), String> {
     let path = input.manifest.canonicalize().map_err(|e| e.to_string())?;
-    let root = PathBuf::from(git(
-        path.parent().ok_or("manifest parent is missing")?,
-        &["rev-parse", "--show-toplevel"],
-    )?);
+    let root = PathBuf::from(
+        git(
+            path.parent().ok_or("manifest parent is missing")?,
+            &["rev-parse", "--show-toplevel"],
+        )
+        .map_err(|_| {
+            "this app checkout is not a Git repository: run `git init`, commit the app, \
+             and add an HTTPS GitHub `origin` ending in .git before publishing"
+                .to_owned()
+        })?,
+    );
     let checkout_root = root.canonicalize().map_err(|e| e.to_string())?;
     if checkout_root.join("lastdb-app.json") != path {
         return Err("use lastdb-app.json at the Git root".to_owned());

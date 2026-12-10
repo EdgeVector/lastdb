@@ -1,15 +1,27 @@
 # LastDB
 
-Use one schema with fields marked as alternate keys when several keys must find the same records.
-Keep canonical field definition reuse separate from mutable record values.
-Existing homes move by a copy into a fresh home, not by an in-place conversion.
+LastDB is a local, multi-user NoSQL database for Mac apps. Each person's data
+lives in a database on their own Mac. LastDB Cloud backs it up and relays
+changes between devices and people, encrypted before it leaves the device.
+Apps declare schemas and read and write records by key through the app API.
 
-Every record write also appends one entry to a numbered list of changed keys, in the same transaction.
-An entry holds a number, the schema, the record key, and a delete flag. It holds no values.
-An app reads `POST /v1/x/changes` with `after`, `limit`, and `schemas`, keeps the returned `id` and `through`, and reads the records by key.
-LastDB keeps the newest 250,000 entries and no state for a reader. When `gap` is true or `id` differs, the app rebuilds from key pages.
+- **Install:** [Install on an Apple Silicon Mac](#install-on-an-apple-silicon-mac)
+- **Build an app:** [the app developer guide](docs/develop-app.md) takes a new app from `lastdb dev init` to a published release.
+- **App API:** [docs/app-api.md](docs/app-api.md), with the OpenAPI contract in `contracts/snapshots/lastdb-app-api.openapi.json`.
+- **SDKs:** TypeScript [`@lastdb/app-sdk`](lastdb_app_sdk/README.md) and Rust [`lastdb_app_client`](lastdb_app_client/src/lib.rs).
 
-The app API is defined in `contracts/lastdb_api` (`contracts/snapshots/lastdb-app-api.openapi.json`).
+## Alpha notes for developers
+
+- LastDB is in alpha and under heavy development. Keep your own copy of data you cannot lose.
+- Apple Silicon Macs only. Intel Macs, Linux and Windows are not supported yet.
+- Stay on the **stable** channel, the default for a Homebrew install
+  (`lastdb upgrade --status` shows `Channel: stable`). The nightly channel changes every day.
+- `lastdb upgrade` never changes a home in place across a home format change.
+  It refuses that release and keeps your current build and data.
+- Report bugs and developer friction in [GitHub issues](https://github.com/EdgeVector/lastdb/issues/new/choose).
+  Report security problems as [SECURITY.md](SECURITY.md) describes.
+
+## Repository
 
 The LastDB monorepo — one cargo workspace for the platform: `fold_db`
 (core library), `lastdb_node` (Mini product: `lastdb` + `lastdbd`),
@@ -58,6 +70,19 @@ changing any transitive dependency, setup exits nonzero with
 `lastdb setup --app <id> --accept-dependency-plan <hash>` (pass
 `--exclude-app <app>` to refuse an app anywhere in the closure). A running
 database can be reused.
+
+## Data model notes
+
+Use one schema with fields marked as alternate keys when several keys must find the same records.
+Keep canonical field definition reuse separate from mutable record values.
+Existing homes move by a copy into a fresh home, not by an in-place conversion.
+
+Every record write also appends one entry to a numbered list of changed keys, in the same transaction.
+An entry holds a number, the schema, the record key, and a delete flag. It holds no values.
+An app reads `POST /v1/x/changes` with `after`, `limit`, and `schemas`, keeps the returned `id` and `through`, and reads the records by key.
+LastDB keeps the newest 250,000 entries and no state for a reader. When `gap` is true or `id` differs, the app rebuilds from key pages.
+
+The app API is defined in `contracts/lastdb_api` (`contracts/snapshots/lastdb-app-api.openapi.json`).
 
 ## Telemetry and crash reporting (opt-in)
 
