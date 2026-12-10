@@ -244,38 +244,8 @@ fn selected(host: &Host, selector: Option<&str>) -> Result<String, String> {
 /// Ask for a snapshot now. Returns the database id and the nonce that names the request.
 pub(crate) fn request(host: &Host, selector: Option<&str>) -> Result<(String, String), String> {
     let (database_id, nonce) = SNAPSHOT.ask(host, selector)?;
-    clear_erase(&host.home, &database_id);
+    super::snapshot_erase::clear(&host.home, &database_id);
     Ok((database_id, nonce))
-}
-
-/// Ask for the first snapshot of a copied home, which erases what the relay holds of the
-/// database first (`database.reset`). Returns the database id and the nonce of the request.
-pub(crate) fn request_erasing(
-    host: &Host,
-    selector: Option<&str>,
-) -> Result<(String, String), String> {
-    let (database_id, nonce) = SNAPSHOT.ask(host, selector)?;
-    disk::write_private(
-        &file_of(&host.home, &database_id, ERASE_FILE),
-        nonce.as_bytes(),
-    )
-    .map_err(|_| "cannot save the erase request".to_owned())?;
-    Ok((database_id, nonce))
-}
-
-const ERASE_FILE: &str = disk_format::layout::LOG_SYNC_SNAPSHOT_ERASE_FILE;
-
-/// True when the snapshot request `nonce` asked to erase the relay copy first.
-pub(super) fn erase_asked(home: &Path, database_id: &str, nonce: &str) -> bool {
-    disk::read_limited(&file_of(home, database_id, ERASE_FILE), 64)
-        .ok()
-        .flatten()
-        .is_some_and(|held| held == nonce.as_bytes())
-}
-
-/// Forget an erase request: it ran, failed, or a request without it replaced it.
-pub(super) fn clear_erase(home: &Path, database_id: &str) {
-    let _ = disk::remove_private(&file_of(home, database_id, ERASE_FILE));
 }
 
 /// Ask for a sweep now. Returns the database id and the nonce that names the request.

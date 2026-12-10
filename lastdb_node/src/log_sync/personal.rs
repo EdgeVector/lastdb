@@ -61,6 +61,7 @@ mod shared_send;
 mod snapshot;
 mod snapshot_disk_codec;
 mod snapshot_entry;
+mod snapshot_erase;
 mod snapshot_known;
 mod snapshot_lane;
 mod snapshot_manifest;
@@ -75,14 +76,14 @@ pub(super) use catch_up::{abandon_join, prepare_join, Asked};
 pub(crate) use permission::{held, write_path, WritePath};
 pub(crate) use reclaim_state::last as last_reclaim;
 pub use restore::{restore_databases, RestoreReport};
+pub(crate) use snapshot_erase::request as request_snapshot_erasing;
 pub(crate) use snapshot_known::known as known_snapshot;
 pub(crate) use snapshot_lane::stop as stop_snapshot_lane;
 #[cfg(feature = "embedded")]
 pub(crate) use snapshot_lane::stop_for_home as stop_snapshot_lanes_for_home;
 pub use snapshot_restore::SnapshotBase;
 pub(crate) use snapshot_state::{
-    reclaim_status, request as request_snapshot, request_erasing as request_snapshot_erasing,
-    request_reclaim, status as snapshot_status,
+    reclaim_status, request as request_snapshot, request_reclaim, status as snapshot_status,
     NOT_ADMITTED as SNAPSHOT_NOT_ADMITTED,
 };
 pub(super) use startup::{

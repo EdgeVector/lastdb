@@ -60,7 +60,8 @@ pub use crate::cloud::{explicit_relay_url, relay_base_url};
 pub(crate) use personal::stop_snapshot_lanes_for_home;
 pub(crate) use personal::{
     held, holds_birth, known_snapshot, last_reclaim, reclaim_status, request_reclaim,
-    request_snapshot, request_snapshot_erasing, snapshot_status, write_path, WritePath, SNAPSHOT_NOT_ADMITTED,
+    request_snapshot, request_snapshot_erasing, snapshot_status, write_path, WritePath,
+    SNAPSHOT_NOT_ADMITTED,
 };
 pub use personal::{restore_databases, RestoreReport, SnapshotBase};
 // The owner socket is the only caller. An embedded or iOS build has no socket.

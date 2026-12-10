@@ -419,6 +419,10 @@
               "null"
             ]
           },
+          "erase_old_backup": {
+            "description": "For the first snapshot of a copied home only: erase what the relay holds of the\ndatabase first (`database.reset`), then publish. The old relay copy is gone after it.",
+            "type": "boolean"
+          },
           "reclaim": {
             "type": "boolean"
           }

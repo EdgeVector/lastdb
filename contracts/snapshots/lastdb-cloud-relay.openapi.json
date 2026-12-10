@@ -263,6 +263,62 @@
           }
         ]
       },
+      "DatabaseResetAnswer": {
+        "description": "The answer to a `database.reset`.",
+        "properties": {
+          "blobs_deleted": {
+            "description": "Blobs this call erased.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "done": {
+            "description": "The relay holds nothing of the database any more. Until then the caller sends the same\nrequest again.",
+            "type": "boolean"
+          },
+          "entries_deleted": {
+            "description": "Entries this call erased, those of erased segments included.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "released_bytes": {
+            "description": "The stored bytes this call released from the publisher's account.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "done",
+          "entries_deleted",
+          "blobs_deleted",
+          "released_bytes"
+        ],
+        "type": "object"
+      },
+      "DatabaseResetRequest": {
+        "additionalProperties": false,
+        "description": "`database.reset`: erase the database while every stream the relay holds of it is exactly as\nnamed. Only the publisher of a personal database may.",
+        "properties": {
+          "database_id": {
+            "description": "The database, 64 lowercase hex.",
+            "type": "string"
+          },
+          "heads": {
+            "description": "The head of every stream of the database, as `log.streams` listed them (the birth and the\nsnapshot stream included). All are the publisher's: no `writer_key`. At most 1024.",
+            "items": {
+              "$ref": "#/components/schemas/StreamPosition"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "database_id",
+          "heads"
+        ],
+        "type": "object"
+      },
       "DeviceHead": {
         "description": "Per-device tip cited in a `heads` entry.",
         "properties": {
@@ -1962,7 +2018,7 @@
   "info": {
     "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types under `contracts/relay_protocol` or `contracts/mutation_log`. Behavior: docs/designs/relay-protocol.md.",
     "title": "LastDB relay protocol",
-    "version": "1.8"
+    "version": "1.9"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -2956,6 +3012,249 @@
           }
         },
         "summary": "Begin or commit the upload of one blob."
+      }
+    },
+    "/relay/v1/database/reset": {
+      "post": {
+        "operationId": "databaseReset",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-LastDB-Relay-Protocol",
+            "required": true,
+            "schema": {
+              "const": "1",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-LastDB-Node-Key",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-LastDB-Database-Id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-LastDB-Device-Id",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-LastDB-Issued-At",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-LastDB-Nonce",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-LastDB-Signature",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{86}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatabaseResetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatabaseResetAnswer"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "X-LastDB-Relay-Revision": {
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "required": true,
+                "schema": {
+                  "pattern": "^1\\.[0-9]+$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Refused",
+            "headers": {
+              "X-LastDB-Relay-Revision": {
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "required": true,
+                "schema": {
+                  "pattern": "^1\\.[0-9]+$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Refused",
+            "headers": {
+              "X-LastDB-Relay-Revision": {
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "required": true,
+                "schema": {
+                  "pattern": "^1\\.[0-9]+$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Refused",
+            "headers": {
+              "X-LastDB-Relay-Revision": {
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "required": true,
+                "schema": {
+                  "pattern": "^1\\.[0-9]+$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Refused",
+            "headers": {
+              "X-LastDB-Relay-Revision": {
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "required": true,
+                "schema": {
+                  "pattern": "^1\\.[0-9]+$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Refused",
+            "headers": {
+              "X-LastDB-Relay-Revision": {
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "required": true,
+                "schema": {
+                  "pattern": "^1\\.[0-9]+$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Refused",
+            "headers": {
+              "X-LastDB-Relay-Revision": {
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "required": true,
+                "schema": {
+                  "pattern": "^1\\.[0-9]+$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Refused",
+            "headers": {
+              "X-LastDB-Relay-Revision": {
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "required": true,
+                "schema": {
+                  "pattern": "^1\\.[0-9]+$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Erase a personal database with no tombstone (publisher only)."
       }
     },
     "/relay/v1/log/append": {
