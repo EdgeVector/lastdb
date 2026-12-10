@@ -111,6 +111,8 @@ pub(super) fn check_registry_credential(
 /// The ownership check: a read of the owner endpoint, never the publish endpoint.
 fn check_ownership(steps: &mut Steps, plan: &PublishPlan<'_>, api_key: &str, key_source: &str) {
     let app_id = plan.payload["app_id"].as_str().unwrap_or_default();
+    let version = plan.payload["app_version"].as_str().unwrap_or_default();
+    let sha = plan.payload["sha"].as_str().unwrap_or_default();
     let ours = plan.key.publisher_key();
     let owned = crate::block_on(
         "app owner read",
@@ -119,21 +121,33 @@ fn check_ownership(steps: &mut Steps, plan: &PublishPlan<'_>, api_key: &str, key
     let result = match owned {
         Ok((owned, _)) => {
             let meta = &owned.metadata;
-            if meta.publisher_key == ours {
-                Ok(format!(
-                    "{app_id} is registered to this publisher key (account {}, status {})",
-                    meta.account, meta.status
-                ))
-            } else {
+            if meta.publisher_key != ours {
                 Err(format!(
                     "{app_id} is registered to a different publisher key {}; this publish would be signed by {ours}",
                     meta.publisher_key
                 ))
+            } else if owned
+                .interfaces
+                .iter()
+                .any(|row| row.app_version == version && row.sha != sha)
+            {
+                Err(format!(
+                    "{app_id} {version} already identifies another commit; choose a new version in lastdb-app.json"
+                ))
+            } else {
+                Ok(format!(
+                    "{app_id} is registered to this publisher key (account {}, status {})",
+                    meta.account, meta.status
+                ))
             }
         }
-        Err(error) if is_not_found(&error) => Ok(format!(
-            "{app_id} is not registered yet; a publish would create it"
-        )),
+        Err(error) if is_not_found(&error) => {
+            steps.skip(
+                "ownership",
+                format!("no listing for {app_id} is owned by this account; the registry decides name availability when publishing"),
+            );
+            return;
+        }
         Err(error) => Err(error),
     };
     let _ = steps.step("ownership", result, Clone::clone);
@@ -141,12 +155,17 @@ fn check_ownership(steps: &mut Steps, plan: &PublishPlan<'_>, api_key: &str, key
 
 /// The account and ownership checks. Neither writes to the registry.
 fn check_account(steps: &mut Steps, home: &Path, plan: &PublishPlan<'_>) {
-    let credential: Result<Option<(String, String)>, String> = match &plan.key {
+    let credential: Result<Option<(Zeroizing<String>, String)>, String> = match &plan.key {
         PlanKey::Ci(ci, source) => steps
             .step("account", Ok(()), |_| {
                 format!("delegated CI publish key from {source} for {}", ci.env)
             })
-            .map(|()| Some((ci.api_key.as_str().to_owned(), (*source).to_owned()))),
+            .map(|()| {
+                Some((
+                    Zeroizing::new(ci.api_key.as_str().to_owned()),
+                    (*source).to_owned(),
+                ))
+            }),
         PlanKey::Root(_) => steps
             .step(
                 "account",
@@ -158,16 +177,16 @@ fn check_account(steps: &mut Steps, home: &Path, plan: &PublishPlan<'_>) {
             )
             .map(|c| {
                 let source = c.source;
-                c.api_key.map(|k| (k.as_str().to_owned(), source))
+                c.api_key.map(|key| (key, source))
             }),
     };
     match credential {
-                Ok(Some((api_key, source))) => check_ownership(steps, plan, &api_key, &source),
-                Ok(None) => steps.skip(
-                    "ownership",
-                    "a publish uses a temporary key issued from the connected account; --check issues no key, so the registry owner read is skipped (pass --api-key to run it)",
-                ),
-                Err(_) => {}
+        Ok(Some((api_key, source))) => check_ownership(steps, plan, &api_key, &source),
+        Ok(None) => {
+            steps.skip("eligibility", "the saved Cloud session was found; live publishing eligibility is checked when publishing");
+            steps.skip("ownership", "ownership and name availability are checked when publishing; the preflight does not mint a developer credential");
+        }
+        Err(_) => {}
     }
 }
 
@@ -223,7 +242,17 @@ pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
             "tarball_sig": tarball_sig,
         }));
     } else {
-        println!("Publish check (nothing is sent to the registry)");
+        println!("Publish check (no release uploaded or submitted)");
+        if let Ok(plan) = &plan {
+            println!(
+                "  {} {} @ {} ({}/{})",
+                plan.payload["app_id"].as_str().unwrap_or_default(),
+                plan.payload["app_version"].as_str().unwrap_or_default(),
+                plan.payload["sha"].as_str().unwrap_or_default(),
+                plan.target.target_env,
+                plan.payload["channel"].as_str().unwrap_or_default()
+            );
+        }
         for s in &steps.0 {
             println!("  [{}] {}: {}", s.status.as_str(), s.name, s.detail);
         }

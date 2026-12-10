@@ -107,15 +107,16 @@ pub(super) fn list_apps(
         return list_all_apps(home, json, src, env_override);
     };
     let (cat, e) = catalog_release(home, app_id, src)?;
-    let (nb, ns) = &cat.node;
+    let (node_build, _) = &cat.node;
     let raw_index = cat.location.describe_interface(&e.channel, e.api_version);
     let index = registry::private_lists::redact_locator(&raw_index);
     if catalog_entry || json {
         print_pretty_json(&e);
     } else {
         println!(
-            "{} {} @ {} proved with lastdb {nb} ({ns}) at {}\n  source: {}\n  index: {index} (trust: {})",
-            e.app_id, e.app_version, e.sha, e.published_at, e.source, cat.trust
+            "{} {} @ {} ({})\n  publisher key: {}\n  source: {}\n  published at: {}\n  compatible listing for local LastDB {node_build} (app API {})\n  index: {index} (trust: {})",
+            e.app_id, e.app_version, e.sha, e.channel, e.publisher_key,
+            e.source, e.published_at, e.api_version, cat.trust
         );
     }
     Ok(())

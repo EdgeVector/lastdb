@@ -2,6 +2,7 @@
 
 
 STARTER_SDK_VERSION = "0.29.1"
+STARTER_SKILL_DIR = "skills/notes-usage"
 
 STARTER_APP = """\
 import { randomUUID } from 'node:crypto';
@@ -65,6 +66,12 @@ def starter_manifest(app_id):
             "description": f"LastDB app {app_id}.",
         },
         "dependencies": {},
+        "skills": {
+            "notes-usage": {
+                "path": f"{STARTER_SKILL_DIR}/SKILL.md",
+                "description": "Create a note and verify its readback in the LastDB starter app.",
+            },
+        },
         "access": {"read": [schema], "write": [schema], "extensions": []},
         "schemas": [{
             "name": "Note",
@@ -144,6 +151,7 @@ def init_app(app_id):
         source = Path(temporary) / "app"
         (source / ".github" / "workflows").mkdir(parents=True)
         (source / "bin").mkdir(parents=True)
+        (source / STARTER_SKILL_DIR).mkdir(parents=True)
         package = {
             "name": app_id,
             "version": "0.1.0",
@@ -154,6 +162,9 @@ def init_app(app_id):
         for name, value in (("lastdb-app.json", starter_manifest(app_id)), ("package.json", package)):
             (source / name).write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
         (source / "app.ts").write_text(STARTER_APP, encoding="utf-8")
+        (source / STARTER_SKILL_DIR / "SKILL.md").write_text(
+            STARTER_SKILL.replace("@APP_ID@", app_id), encoding="utf-8"
+        )
         (source / ".gitignore").write_text("node_modules/\n", encoding="utf-8")
         (source / ".github" / "workflows" / "ci-required.yml").write_text(
             starter_workflow(app_id), encoding="utf-8"
