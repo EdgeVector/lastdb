@@ -4,7 +4,8 @@
 //! Not a protocol route. Objects are opaque: the relay never opens them. A different
 //! object at an address that holds one is HTTP 409, as the cloud's write-once key is;
 //! the same bytes again succeed, so a lost reply can be retried. There is no account,
-//! voucher, or lifecycle here: this relay is a single-process local harness.
+//! voucher, or lifecycle here: this relay is a single-process local harness, and the
+//! objects live in its memory for the life of the process. No request value names a file.
 
 use std::sync::Arc;
 
@@ -39,25 +40,14 @@ pub(crate) async fn mailbox_put(
     if body.len() > MAX_OBJECT_BYTES {
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     }
-    let _guard = state.mailbox_lock.lock().await;
-    let folder = state.store.root().join("mailbox");
-    let path = folder.join(&address);
-    match tokio::fs::read(&path).await {
-        Ok(existing) if existing == body.as_ref() => return StatusCode::OK.into_response(),
-        Ok(_) => return StatusCode::CONFLICT.into_response(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    }
-    let temporary = folder.join(format!("{address}.new"));
-    let stored = async {
-        tokio::fs::create_dir_all(&folder).await?;
-        tokio::fs::write(&temporary, &body).await?;
-        tokio::fs::rename(&temporary, &path).await
-    }
-    .await;
-    match stored {
-        Ok(()) => StatusCode::CREATED.into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    let mut objects = state.mailbox.lock().await;
+    match objects.get(&address) {
+        Some(existing) if existing == &body => StatusCode::OK.into_response(),
+        Some(_) => StatusCode::CONFLICT.into_response(),
+        None => {
+            objects.insert(address, body);
+            StatusCode::CREATED.into_response()
+        }
     }
 }
 
@@ -68,12 +58,8 @@ pub(crate) async fn mailbox_get(
     if !valid(&address) {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    let path = state.store.root().join("mailbox").join(&address);
-    match tokio::fs::read(&path).await {
-        Ok(bytes) => (StatusCode::OK, bytes).into_response(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            StatusCode::NOT_FOUND.into_response()
-        }
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    match state.mailbox.lock().await.get(&address) {
+        Some(bytes) => (StatusCode::OK, bytes.clone()).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
     }
 }

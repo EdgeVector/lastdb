@@ -200,7 +200,7 @@ async fn serve(
         grants: Mutex::new(grants),
         trim_lock: Mutex::new(()),
         blob_lock: Mutex::new(()),
-        mailbox_lock: Mutex::new(()),
+        mailbox: Mutex::new(std::collections::HashMap::new()),
         max_blob_bytes: cli.max_blob_bytes,
         upload_bytes_per_second: cli.upload_bytes_per_second,
         upload_slow_connections: cli.upload_slow_connections,
