@@ -46,6 +46,7 @@ encrypted_mailbox = { path = "../contracts/encrypted_mailbox" }
 # Terminal QR code for `lastdb pair qr`. No image or SVG renderers.
 qrcode = { version = "0.14", default-features = false }
 lastdb_api = { path = "../contracts/lastdb_api" }
+usage_events = { path = "../contracts/usage_events" }
 mutation_log = { path = "../contracts/mutation_log" }
 reference_relay = { path = "../reference_relay" }
 relay_protocol = { path = "../contracts/relay_protocol" }

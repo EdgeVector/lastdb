@@ -240,7 +240,7 @@ pub fn is_uuid_v4(s: &str) -> bool {
 fn is_version(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 64
-        && s.starts_with(|c: char| c.is_ascii_digit())
+        && s.starts_with(|c: char| c.is_ascii_alphanumeric())
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
 }

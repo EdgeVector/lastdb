@@ -41,4 +41,7 @@ pub(crate) mod share_link;
 pub mod shutdown;
 pub mod snapshot_move;
 pub mod soft_restart;
+// Anonymous usage counts: the daemon and the CLI share it. Not in an embedded node.
+#[cfg(not(any(feature = "embedded", target_os = "ios")))]
+pub mod usage;
 pub mod version;

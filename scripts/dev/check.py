@@ -377,6 +377,12 @@ def dev_check(cli, as_json):
             except OSError:
                 pass
     report = result.report()
+    failed = next((row["stage"] for row in result.checks if row["status"] == "failed"), None)
+    areas = {"prepare": "manifest", "install": "schemas", "post_install": "schemas", "probe": "probe"}
+    if report["ok"]:
+        emit_usage(cli, "dev_check_ok")
+    else:
+        emit_usage(cli, "dev_check_failed", area=areas.get(failed, "other"))
     if as_json:
         print(json.dumps(report))
     else:

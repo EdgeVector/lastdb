@@ -97,3 +97,7 @@ jobs:
       # finish it, and Ctrl-C at the prompt leaves a ready home. The phrase is never printed.
       - name: Interactive setup asks for two words of the recovery phrase
         run: python3 scripts/operations/setup_phrase_proof.py --base "$RUNNER_TEMP/pairs/base"
+      # Anonymous usage counts go to a fake local endpoint with CI unset: setup sends exactly
+      # setup_started and setup_done, every body passes the allowlist, and DO_NOT_TRACK=1 and CI send nothing.
+      - name: Anonymous usage counts reach a local endpoint only when on
+        run: python3 scripts/operations/usage_ping_proof.py --base "$RUNNER_TEMP/pairs/base"

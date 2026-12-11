@@ -87,6 +87,7 @@ fn guard_fresh(paths: &Paths, label: &str) -> Result<(), String> {
         let name = entry.map_err(|e| e.to_string())?.file_name();
         if name != disk_format::layout::UPGRADE_DIR
             && name != observability::USER_TELEMETRY_OPT_IN_FILE
+            && name != lastdb_node::usage::DIR
         {
             return Err(format!(
                 "existing unmanaged directory at {}; start its existing daemon or choose an empty --data-dir",

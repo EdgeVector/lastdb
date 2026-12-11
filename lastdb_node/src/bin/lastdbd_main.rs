@@ -353,6 +353,7 @@ fn run() -> Result<(), String> {
         .build()
         .map_err(|e| format!("tokio runtime construction failed: {e}"))?;
     cloud::pin_environment_from_home(&home);
+    lastdb_node::usage::spawn_daily_loop(home.clone());
     serve_node(rt, &home, cli.socket_path)
 }
 

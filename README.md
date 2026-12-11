@@ -286,7 +286,7 @@ Use `lastdb --help` to see the commands in the installed release.
 | `upgrade` | Safely upgrade the installed LastDB release with verification and automatic rollback. |
 | `service` | Install, restart, or take over the macOS LaunchAgent service for `lastdbd`. |
 | `identity` | Display the home's 24-word BIP39 recovery phrase (`identity recovery-phrase`, terminal-only). |
-| `telemetry` | Opt in or out of scrubbed Sentry crash reporting (`telemetry on\|off\|status`). |
+| `telemetry` | Opt in or out of scrubbed Sentry crash reporting (`telemetry on\|off\|status`), and turn anonymous usage counts off (`telemetry usage off`; see [docs/privacy.md](docs/privacy.md)). |
 | `dev` | Run isolated local developer nodes, loopback relay, and manifest checks (`dev up\|check\|down`). |
 | `admin` | Diagnose or maintain a home. |
 

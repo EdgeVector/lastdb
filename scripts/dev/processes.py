@@ -203,3 +203,16 @@ def stop_process(directory):
         if time.monotonic() >= deadline:
             raise RuntimeError(f"{directory.name} is still stopping (PID {pid})")
         time.sleep(0.15)
+
+
+def emit_usage(cli, event, **props):
+    """Report one anonymous usage event through the CLI, which owns the on/off rules and the install id.
+    The CLI sends nothing when usage counts are off. This never waits and never fails the command."""
+    command = [str(cli), "telemetry", "emit", event]
+    for key, value in props.items():
+        command += ["--prop", f"{key}={str(value).lower() if isinstance(value, bool) else value}"]
+    try:
+        subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
