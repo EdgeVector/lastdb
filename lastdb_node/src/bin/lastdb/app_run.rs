@@ -140,11 +140,8 @@ fn prepare(
         apps_root: &apps_root,
         app_data: &ctx.paths.data_dir,
         dependency_apps: &ctx.dependency_apps,
-        dependency_data: if declares_dependency_data {
-            ctx.dependency_data.as_slice()
-        } else {
-            &[]
-        },
+        dependency_data: (declares_dependency_data.then_some(&ctx.dependency_data[..]))
+            .unwrap_or_default(),
         extra_sockets: &ctx.extra_sockets,
         launcher_socket_dir: launcher_session.as_ref().map(|(_, dir)| dir.as_path()),
         allow_app_bind_children: declares_app_bind,
@@ -215,7 +212,6 @@ pub(crate) struct AppPaths {
 pub(crate) struct AppSandboxContext {
     pub(crate) paths: AppPaths,
     pub(crate) dependency_apps: Vec<String>,
-    /// The bound data folder of each dependency in `dependency_apps`.
     pub(crate) dependency_data: Vec<PathBuf>,
     pub(crate) extra_sockets: Vec<PathBuf>,
     pub(crate) bound_sockets_env: Option<String>,
