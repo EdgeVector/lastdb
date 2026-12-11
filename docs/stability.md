@@ -37,9 +37,9 @@ On the stable channel:
 What these promises do not cover:
 
 - A home format change needs you to run the copy. LastDB does not run it for you.
-- Other databases (shared or received) are not copied by `lastdb home`.
-  `lastdb home plan` warns when your old home holds one. See
-  [what moves and what does not](home-format-change.md#what-moves-and-what-does-not).
+- Databases you joined from someone else are not copied by `lastdb home`: their data stays with the
+  publisher, so you join them again with a new link. Databases you own are copied. See
+  [databases you joined](home-format-change.md#databases-you-joined).
 - Alpha means bugs exist. Keep your own copy of data you cannot lose.
 
 ## The nightly channel gives none of this

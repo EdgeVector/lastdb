@@ -20,12 +20,13 @@ new home, and nothing has changed.
 
 | Item | How it moves |
 |---|---|
-| Schemas, with their marked fields | `lastdb home copy` declares each one on the new home |
+| Schemas, with their marked fields | `lastdb home copy` declares each one on the new home, in the database it belongs to |
 | Records of the default database | `lastdb home copy` |
+| Every other database this home owns | `lastdb home copy` creates it on the new home under the same name, with the same schemas and records |
 | Files of records | `lastdb home copy` places their bytes in `--files-dir`. Records name those paths, so keep that folder |
 | Node identity (`identity.key`) | You copy it before the new home first starts (step 3) |
 | Installed apps | They stay installed. `lastdb app install <app>` registers each again on the new home (step 9) |
-| Other databases (shared or received) | **Not copied.** `lastdb home plan` warns when the old home holds one |
+| Databases you joined from someone else | **Not copied.** Their data stays with the publisher. `lastdb home` lists each one and the command to join it again (see [Databases you joined](#databases-you-joined)) |
 | Schema expiry settings, write times | Not copied. Copied records get a new write time |
 | LastDB Cloud backup | See [LastDB Cloud](#lastdb-cloud) before step 8 |
 
@@ -128,6 +129,27 @@ BIN="$HOME/lastdb-next-build"
 10. **Keep `$OLD-old-format` and `$FILES`.** `$FILES` must stay for good,
     because copied records name the paths inside it. Delete the old home only
     when you no longer need to go back.
+
+## Databases you joined
+
+A database you created is copied: `lastdb home copy` creates it on the new home with the same name, declares
+its schemas, and copies its records and files. Its id on the new home may differ from the old one, so
+use the name. Apps that name a database by id must be pointed at the new id (`lastdb status` and
+the app's database list show it).
+
+A database you joined from someone else (an invitation or share link) keeps its data with the publisher, so
+`lastdb home` does not copy it. `plan`, `copy` and `verify` print one line for each, for example:
+
+```
+NOT COPIED: database team-notes is joined from <publisher key>; its data stays with the publisher. Ask them for a new link, then run: lastdb share accept --link <link from the publisher> --name team-notes
+```
+
+After the swap, ask each publisher for a new link and run that command on the new home. The old
+home cannot make the link for you.
+
+If any database you own fails to copy, `lastdb home copy` names it, says `INCOMPLETE`, and exits 1.
+Fix the cause and run it again: it writes only what is missing. Do not swap the homes until both `copy`
+and `verify` exit 0.
 
 ## Going back
 
