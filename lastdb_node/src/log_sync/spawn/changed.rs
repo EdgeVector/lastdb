@@ -17,8 +17,9 @@ const UNCHANGED_SKIP: Duration = Duration::from_secs(5 * 60);
 pub struct Versions {
     /// The relay revision each relay URL announced on the last turn.
     revisions: BTreeMap<String, u32>,
-    /// The relay version of each database before its last clean turn, and when that turn ran.
-    seen: BTreeMap<String, (String, Instant)>,
+    /// The relay version of each database before its last clean turn, when that turn ran, and
+    /// the spool head it ended at.
+    seen: BTreeMap<String, (String, Instant, u64)>,
 }
 
 /// One sync turn like [`sync_once`], for an embedded node that keeps `versions` between turns.
@@ -41,9 +42,19 @@ pub async fn sync_changed(host: &Arc<Host>, versions: &mut Versions) -> Vec<Stri
             let Some(Some(version)) = observed.get(&database.id) else {
                 return false;
             };
-            versions.seen.get(&database.id).is_some_and(|(seen, at)| {
-                seen == version && now.duration_since(*at) < UNCHANGED_SKIP
-            }) && !crate::log_sync::personal::pending(host, database)
+            // A local write since the last clean turn moves the spool head, so the turn runs
+            // whatever else the pending check reports.
+            let (head, acked) = super::spool(database);
+            versions
+                .seen
+                .get(&database.id)
+                .is_some_and(|(seen, at, ended)| {
+                    seen == version
+                        && now.duration_since(*at) < UNCHANGED_SKIP
+                        && head == *ended
+                        && acked == head
+                })
+                && !crate::log_sync::personal::pending(host, database)
         })
         .map(|database| database.id.clone())
         .collect();
@@ -53,13 +64,19 @@ pub async fn sync_changed(host: &Arc<Host>, versions: &mut Versions) -> Vec<Stri
             versions.revisions.insert(base.clone(), revision);
         }
     }
-    for id in &ran {
-        match observed.get(id) {
+    for database in host.databases.all() {
+        if !ran.contains(&database.id) {
+            continue;
+        }
+        match observed.get(&database.id) {
             Some(Some(version)) => {
-                versions.seen.insert(id.clone(), (version.clone(), now));
+                let (head, _) = super::spool(&database);
+                versions
+                    .seen
+                    .insert(database.id.clone(), (version.clone(), now, head));
             }
             _ => {
-                versions.seen.remove(id);
+                versions.seen.remove(&database.id);
             }
         }
     }
