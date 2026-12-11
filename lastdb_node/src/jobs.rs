@@ -1,5 +1,6 @@
-//! Host jobs: periodic TTL sweeps and the ops history.
+//! Host jobs: periodic TTL sweeps, the ops history and the app follower supervisor.
 
+pub mod app_followers;
 mod erase;
 pub mod ops_history;
 

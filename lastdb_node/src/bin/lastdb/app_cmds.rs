@@ -215,6 +215,7 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
         AppCommand::Run { .. } | AppCommand::Prepare { .. } => {
             unreachable!("app launch commands are dispatched before registry commands")
         }
+        AppCommand::Supervise => crate::app_registry_index::background::supervise(&home),
         AppCommand::Rollback { app_id, .. } => {
             print_pretty_json(&host::rollback(&app_id, &home)?);
             Ok(())

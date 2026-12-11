@@ -59,13 +59,13 @@ fn spawn_background(
             "ops history",
             jobs::ops_history::spawn_periodic(Arc::clone(host), Arc::clone(stop)),
         ),
+        ("app followers", jobs::app_followers::spawn(host, stop)),
     ]
 }
 
 /// Close the node inside ONE budget (`shutdown::BUDGET`, 45 s from the stop signal, under the 60 s
-/// that launchd grants). The stages run in the same order as before, and the receipt is
-/// written only when every stage succeeded and every database closed. A stage that is still
-/// running when the budget ends is named in the error, and the node exits by itself.
+/// that launchd grants). The receipt is written only when every stage succeeded and every
+/// database closed. A stage still running when the budget ends is named in the error.
 fn finish_shutdown(
     rt: tokio::runtime::Runtime,
     home: &Path,

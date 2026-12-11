@@ -217,6 +217,9 @@ pub(crate) enum AppCommand {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<std::ffi::OsString>,
     },
+    /// Keep installed apps' background followers running (started by lastdbd).
+    #[command(hide = true)]
+    Supervise,
     /// Place an installed app's schemas in the database selected by --db.
     Prepare {
         app_id: String,
