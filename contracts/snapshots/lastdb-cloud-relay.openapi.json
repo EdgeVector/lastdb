@@ -1910,14 +1910,16 @@
             "type": "string"
           },
           "version": {
-            "description": "Format version; always [`MANIFEST_VERSION`].",
+            "description": "Format version. Writers always name [`MANIFEST_VERSION`]; manifests stored by earlier\nnodes omit it and read as that version. Their bytes are kept as stored, since a snapshot\nentry names the manifest by digest.",
             "format": "uint32",
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
-          "version",
           "upload_id",
           "files"
         ],

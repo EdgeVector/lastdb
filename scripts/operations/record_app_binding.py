@@ -139,7 +139,7 @@ def install_local_app(apps_root, app_id, extensions, script_text, access=None, s
     script.write_text(script_text)
     script.chmod(0o755)
     manifest = {
-        "app_id": app_id, "version": "1.0.0",
+        "app_id": app_id, "version": "1.0.0", "app_api_version": contract.APP_API_VERSION,
         "source": f"https://github.com/example/{app_id}.git",
         "install": {
             "links": [{"source": f"bin/{app_id}", "command": app_id}],
@@ -155,7 +155,7 @@ def install_local_app(apps_root, app_id, extensions, script_text, access=None, s
         "consent_hash": "", "inactive": False, "installed_at": "1970-01-01T00:00:00Z",
         "listing": {
             "app_id": app_id, "channel": "next", "app_version": "1.0.0", "sha": "a" * 40,
-            "source": manifest["source"], "api_version": 1, "lastdb_build": "local",
+            "source": manifest["source"], "api_version": contract.APP_API_VERSION, "lastdb_build": "local",
             "publisher_account": "local", "publisher_key": "", "publisher_sig": "",
             "status": "listed", "published_at": "1970-01-01T00:00:00Z",
             "access": access if access is not None else {"read": {}, "write": {}, "extensions": extensions},

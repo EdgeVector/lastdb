@@ -603,7 +603,7 @@ the change. Record the supported copy procedure here.
 The format-16 exception is [Homebrew 0.23.62](https://github.com/EdgeVector/homebrew-lastdb/pull/217).
 It used the earlier default-store path and encryption keys with the same marker.
 It reached Homebrew and the DEV update list. The PROD update list excluded it.
-The fixed compatibility baseline is [Homebrew 0.23.63](https://github.com/EdgeVector/homebrew-lastdb/pull/218).
+The fixed compatibility baseline is Homebrew 0.23.104, the stable release current when the strict API contract landed.
 
 Required CI uses `scripts/operations/upgrade_apps_proof.py` to write a known
 record with that pinned release on a fresh synthetic home, and

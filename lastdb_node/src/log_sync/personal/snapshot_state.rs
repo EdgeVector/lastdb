@@ -142,12 +142,11 @@ impl RequestFiles {
                 .ok()
                 .flatten()
         };
-        // The result file is the report the reply carries: its request nonce and the report
-        // of the snapshot or the sweep. A file this build cannot read (written by an earlier
-        // release for an earlier request) is not the answer to `nonce`.
-        if let Some(report) = read(self.result)
-            .and_then(|result| serde_json::from_slice::<lastdb_api::BackupReport>(&result).ok())
-        {
+        if let Some(result) = read(self.result) {
+            // The result file is the report the reply carries: its request nonce and the
+            // report of the snapshot or the sweep.
+            let report: lastdb_api::BackupReport =
+                serde_json::from_slice(&result).map_err(|_| format!("bad {} result", self.what))?;
             let request = match &report {
                 lastdb_api::BackupReport::Snapshot(report) => &report.request,
                 lastdb_api::BackupReport::Reclaim(report) => &report.request,

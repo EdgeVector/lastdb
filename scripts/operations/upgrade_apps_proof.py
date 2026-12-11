@@ -45,10 +45,11 @@ from upgrade_cross_format import accepted_format  # noqa: E402
 from node_updater_proof import prove_refusal, sha256, step_install  # noqa: E402
 from upgrade_proof_sample_app import install_command, publish_sample_app  # noqa: E402
 
-# First stable release with the final format-16 layout and sealing (homebrew-lastdb#218).
-# Keep the writer fixed even after it ages out of the signed release lists.
-HOME_WRITER = "0.23.63"
-HOME_WRITER_SHA256 = "3d716cd02ae23785ae318427b7ae44721cfdfd92ff31e4b47a0a40bcc8232132"
+# The stable release current when the strict contract landed (the alpha install's channel).
+# Its upgrader checks owner.sock, the one socket a strict-contract daemon serves; releases
+# before 2026-12-09 check folddb.sock and roll back. Keep the writer fixed after it ages out.
+HOME_WRITER = "0.23.104"
+HOME_WRITER_SHA256 = "2a627f4a569b64f123de45681277455a9fdf989e0618ab5787ef5457d7de744b"
 APP = "upgrade-proof-app"
 APP_VERSION = "0.1.0"
 # The listing must name a public GitHub source. Nothing reads this address: a git rule of the
