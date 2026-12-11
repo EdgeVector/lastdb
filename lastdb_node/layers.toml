@@ -35,6 +35,7 @@ modules = [
   "cloud_backup_client",
   "lastdb_uds",
   "mailbox",
+  "usage",
   "version",
 ]
 
