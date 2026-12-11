@@ -8,7 +8,9 @@ batches), every file, and every inline file whose read returns bytes. `verify` c
 Every database this home owns is copied: the default one, and each other owned database, which is created
 on the target under the same name and gets the same schemas and records. A database joined from a
 publisher (its row names a publisher) keeps its data with that publisher: it is listed with the command
-that joins it again, never copied. If any owned database fails, the program names it and exits 1.
+that joins it again, never copied. A new database gets a new id (an id cannot be chosen), so an owned
+database that has members (a grant in force, or public read) is refused unless `--accept-new-id` is
+set: its members follow it by id and would lose it. If any owned database fails, the program names it and exits 1.
 The source is never written. Both nodes are named by their
 owner sockets and each runs its own build, so no build reads another format. Records whose inline file
 carries no `data` (older source builds) are refused unless `--skip-inline` is set.
@@ -194,6 +196,13 @@ def precheck(src):
     return 1 if total["inline_files_without_data"] else 0
 
 
+def members_of(sock, row):
+    """Who follows an owned database by its id: the keys with a grant in force, and 'any' for public read."""
+    reply = call(sock, "/v1/x/databases", {"action": "grants", "database": row["id"]})
+    found = [m["nodeKey"] for m in reply.get("members") or []]
+    return found + (["any"] if reply.get("any") else [])
+
+
 def target_database(dst, row, mode):
     """The id of the owned database on the target that matches the source row by name; `copy` creates it."""
     for there in database_rows(dst):
@@ -268,10 +277,21 @@ def run(args):
         files.mkdir(mode=0o700, parents=True, exist_ok=True)
     problems, moved, failed = [], 0, []
     units = [("", None, None, "(default)")]
+    report["database_ids"] = {}
     for row in owned:
         name = row.get("name") or row["id"]
         try:
-            units.append((f"[{name}] ", row["id"], target_database(dst, row, args.mode), name))
+            followers = members_of(src, row) if args.mode != "verify" else []
+            if followers and not args.accept_new_id:
+                raise RuntimeError(f"it has members ({len(followers)}: {', '.join(k[:12] for k in followers)}) and the copy gets a new "
+                                   "database id, so they would lose it. Nothing was copied for it. To copy it anyway and give them "
+                                   "the new database, run again with --accept-new-id and follow docs/home-format-change.md#databases-you-shared")
+            ddb = target_database(dst, row, args.mode)
+            units.append((f"[{name}] ", row["id"], ddb, name))
+            report["database_ids"][name] = {"source": row["id"], "target": ddb, "members": followers}
+            if followers and ddb:
+                print(f"NEW ID: database {name} has {len(followers)} member(s). Old id {row['id']}, new id {ddb}. After the swap, "
+                      f"grant each member again on the new database and send a new link: lastdb share link --database {name}", flush=True)
         except Exception as error:  # a failed create is reported with the database's name
             failed.append(f"{name}: {error}")
             print(f"FAILED database {name}: {error}", flush=True)
@@ -307,6 +327,8 @@ def main():
     parser.add_argument("--target-socket", default="")
     parser.add_argument("--files-dir", help="where file bytes are placed (copy needs it); keep it while records name them")
     parser.add_argument("--skip-inline", action="store_true")
+    parser.add_argument("--accept-new-id", action="store_true",
+                        help="copy owned databases that have members, which get a new id (members must be given the new database)")
     parser.add_argument("--report")
     args = parser.parse_args()
     if args.mode != "precheck" and (not args.target_socket or os.path.realpath(args.source_socket) == os.path.realpath(args.target_socket)):

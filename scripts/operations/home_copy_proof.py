@@ -210,7 +210,8 @@ def main():
             f"nothing, equal after a restart ({check['seconds']} s to verify).\n")
     print(line, flush=True)
     cloud = cloud_first_start(args, previous, work)
-    append_step_summary("## Home copy of step 8.6 on two real nodes\n" + line + cloud + "\n")
+    members = home_copy_members_proof.prove(args)
+    append_step_summary("## Home copy of step 8.6 on two real nodes\n" + line + cloud + "\n" + members + "\n")
 
 
 PLACEHOLDER_KEY = "em_" + "ab" * 24

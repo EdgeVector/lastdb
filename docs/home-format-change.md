@@ -133,9 +133,28 @@ BIN="$HOME/lastdb-next-build"
 ## Databases you joined
 
 A database you created is copied: `lastdb home copy` creates it on the new home with the same name, declares
-its schemas, and copies its records and files. Its id on the new home may differ from the old one, so
-use the name. Apps that name a database by id must be pointed at the new id (`lastdb status` and
-the app's database list show it).
+its schemas, and copies its records and files. **Its id on the new home is different.** LastDB makes a
+database id at creation, and a copy cannot choose one. Use the name, and point any app that names a
+database by id at the new id (`copy` prints `old id -> new id` for a database with members, and
+`database_ids` in the `--report` file lists every one).
+
+## Databases you shared
+
+People follow a database you own by its id. After the copy they would lose it, so `lastdb home copy`
+**refuses** an owned database that has a member (a grant in force) or public read, names it, and exits 1:
+
+```
+FAILED database team-notes: it has members (1: 3fa9c01d2b4e) and the copy gets a new database id, so they would lose it. ...
+```
+
+Every other database is still copied. To copy a shared database anyway, run the copy again with
+`--accept-new-id`. Then, after the swap (step 8), for each such database:
+
+1. Make a new link: `lastdb share link --database <name>`.
+2. Grant each member again on the new database, and send them the new link. They join it with
+   `lastdb share accept --link <link>`. Their old copy of the database stops receiving changes.
+
+If `lastdb home` cannot read the members of a database, it refuses that database too, for the same reason.
 
 A database you joined from someone else (an invitation or share link) keeps its data with the publisher, so
 `lastdb home` does not copy it. `plan`, `copy` and `verify` print one line for each, for example:
@@ -187,5 +206,20 @@ The erase needs a relay that serves relay protocol revision 9. An older relay
 refuses it and leaves the old backup unchanged. It applies to the personal
 database only: a shared database is never erased this way. If anything stops
 you, [open an issue](https://github.com/EdgeVector/lastdb/issues/new/choose).
+
+### Other owned databases and the cloud
+
+The steps above handle the default database. Every other owned database has a new id on the new home, so:
+
+- **New backup.** Each copied database publishes its own first snapshot on the new home. After step 9, run
+  `lastdb backup snapshot --database <name> --wait` for each one and check `lastdb status`. That makes
+  sure the database is backed up before you rely on a restore.
+- **Record the new ids.** A restore needs the id of each non-default database (`lastdb backup restore ... --database <id>`).
+  Use the new ids from the `copy` report, not the old ones.
+- **The old backup is not erased.** `--erase-old-backup` only replaces a copy under the same database id, which is
+  the default database. An old non-default database keeps its copy on the relay under its old id. LastDB has no
+  command that erases it, and the new home cannot (it does not hold that database's key). That copy is unused and
+  stays until a command for it exists. We have not measured whether it counts against your storage; if it matters
+  to you, [open an issue](https://github.com/EdgeVector/lastdb/issues/new/choose) and name the database.
 
 Homes with no cloud connection can follow every step above.
