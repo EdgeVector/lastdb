@@ -12,13 +12,15 @@ What runs, on one real node with synthetic records:
 
 1. Declarations that must be refused are refused with their reason: a Float field as a key or as an
    order part, text ordered largest first, both marks on one field, an order part the schema does
-   not have, a named key in `record_keys.alternates`.
+   not have, a named key in `record_keys.alternates` (sent past the client's contract check, since the
+   contract types `alternates` as the empty object).
 2. Writes send no key value. Every read through a marked field equals the order this script
    computes on its own from the records: the whole list, whole-part prefixes, typed bounds, pages
    with a cursor, and key-only pages. Numbers order as numbers (-5, 2, 10, 100), times by the instant
    whatever offset they are written with, ties by the primary key.
 3. A replace moves the entry. A record with no value for the field or for a part has no entry. A
-   delete removes the entry. A write that sends `alternates` is refused.
+   delete removes the entry. A write that sends `alternates` (sent past the client's contract check) is
+   refused.
 4. The same schema declared without the marks on a second node has the same `identity_hash` and the
    same `definition_id`: a mark is not part of the schema's identity.
 5. After a restart the reads are the same, and `lastdb admin alternate-keys check` is clean with one
@@ -56,18 +58,22 @@ TITLES = ["a#b", "a", "a#", "b#a#c", "#"]
 
 
 def schema(marks=None, types=None, alternates=None):
+    """A declared schema. `alternates` breaks the contract on purpose: it is added after the check."""
     marks = MARKS if marks is None else marks
     field_types = dict(types or TYPES)
     for name in marks:
         field_types.setdefault(name, "String")
     descriptions = {name: "Marked field proof " + name for name in (types or TYPES)}
-    keys = {"primary": {"kind": "hash"}, "alternates": alternates or {}}
-    return v1.contract.declared_schema("Item", "Hash", keys, field_types, descriptions, marks)
+    keys = {"primary": {"kind": "hash"}, "alternates": {}}
+    body = v1.contract.declared_schema("Item", "Hash", keys, field_types, descriptions, marks)
+    if alternates:
+        body["record_keys"]["alternates"] = dict(alternates)
+    return body
 
 
-def declare(node, body):
-    """Declare by the app route, as the installer does."""
-    return v1.reply_body(node.call("/api/apps/declare-schema", {"app_id": APP, "schema": body}))
+def declare(node, body, check=True):
+    """Declare by the app route, as the installer does. check=False sends a body the contract refuses."""
+    return v1.reply_body(node.call("/api/apps/declare-schema", {"app_id": APP, "schema": body}, check=check))
 
 
 def records():
@@ -113,10 +119,10 @@ def refusals(node):
         "both marks on one field": ({"state": {"alternate_key": True, "sorted": "ascending"}}, None, "not both"),
         "an order part the schema does not have": ({"state": {"alternate_key": {"order_by": ["nope"]}}}, None,
                                                    "no field nope"),
-        "a named key in record_keys.alternates": ({}, {"by_state": {"kind": "hash"}}, "are removed"),
+        "a named key in record_keys.alternates": ({}, {"by_state": {"kind": "hash"}}, "empty object"),
     }
     for label, (marks, alternates, words) in cases.items():
-        refused(lambda m=marks, a=alternates: declare(node, schema(marks=m, alternates=a)), words)
+        refused(lambda m=marks, a=alternates: declare(node, schema(marks=m, alternates=a), check=a is None), words)
     print(f"1. refused at declaration, each with its reason: {', '.join(cases)}", flush=True)
     return len(cases)
 
@@ -176,7 +182,7 @@ def changes(node, rows):
             "a record with no severity must have no entry under state and keep its entry under title")
     sent = v1.create_item(SCHEMA, {"hash": "sent"}, {"id": "sent", "state": "open"})
     sent["alternates"] = {"state": {"hash": "open", "range": "x"}}
-    refused(lambda: v1.write_items(node, [sent]), "alternates")
+    refused(lambda: node.call("/v1/write", {"mutations": [sent]}, check=False), "alternates")
     require(v1.read_items(node, [v1.point(SCHEMA, {"hash": "sent"})])[0]["records"] == [],
             "a refused write left a record")
     print("3. a replace moved its entry; a record with no value for a part has no entry under that key; a delete "
