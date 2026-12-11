@@ -171,10 +171,10 @@ preserves existing skill files at these paths.
 1. Commit the manifest, code, executable launcher and lockfile. Push the
    commit to a GitHub repository with an HTTPS `origin` URL ending in
    `.git`. Set the manifest's `version`, declare `dependencies` as a JSON object
-   (`{}` when there are none), and review `audience` and `access`. (Apps with
-   `"audience": "private"` can live in a private GitHub repository; teammate
-   installs do not need GitHub credentials because `install` fetches the
-   signed S3 source tarball directly.) The listing names the exact source commit.
+   (`{}` when there are none), and review `audience` and `access`. (The repository
+   can be public or private. Publishing uploads a signed source archive of the
+   listed commit to the registry, and `install` fetches that archive, so
+   installs never need access to the GitHub repository.) The listing names the exact source commit.
 2. Validate the registry submission using the running dev session.
 
    ```sh

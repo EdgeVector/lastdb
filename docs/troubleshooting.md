@@ -90,7 +90,7 @@ see the signing and publication prerequisites without uploading anything
 | `this app checkout is not a Git repository: run git init, commit the app, and add an HTTPS GitHub origin ending in .git before publishing` | Run `git init`, commit, and `git remote add origin https://github.com/<owner>/<repo>.git`. |
 | `use lastdb-app.json at the Git root` | Keep `lastdb-app.json` at the top of the repository. |
 | `publish requires a clean git checkout` | Commit or stash every change (`git status --porcelain` must print nothing). The listing names the exact commit. |
-| `origin must be a public https://github.com/owner/repo.git URL` | `origin` must be an HTTPS `github.com` URL that ends in `.git`. SSH URLs (`git@github.com:...`) are refused. Fix it with `git remote set-url origin https://github.com/<owner>/<repo>.git`. |
+| `origin must be an https://github.com/owner/repo.git URL (a public or private repository)` | `origin` must be an HTTPS `github.com` URL that ends in `.git`. The repository can be private. SSH URLs (`git@github.com:...`) are refused. Fix it with `git remote set-url origin https://github.com/<owner>/<repo>.git`. |
 | `version must be valid SemVer: ...` or `version must be a non-empty SemVer string without surrounding whitespace` | Set `version` in `lastdb-app.json` to something like `0.1.0`. |
 | `connect the LastDB home to LastDB Cloud, pass --api-key, or set LASTDB_CLOUD_API_KEY` | You need a LastDB Cloud account. See [the account step](#the-lastdb-cloud-account-step). |
 | `active paid cloud subscription required — run 'lastdb cloud payment checkout' first` | Publishing needs an active paid subscription. Run `lastdb cloud payment checkout`. |

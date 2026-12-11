@@ -220,7 +220,7 @@ fn read_manifest(path: &Path) -> Result<Manifest, String> {
 fn read_origin(root: &Path) -> Result<(String, String), String> {
     let source = git(root, &["remote", "get-url", "origin"])?;
     if !registry::valid_source(&source) {
-        return Err("origin must be a public https://github.com/owner/repo.git URL".to_owned());
+        return Err("origin must be an https://github.com/owner/repo.git URL (a public or private repository)".to_owned());
     }
     let sha = git(root, &["rev-parse", "HEAD"])?;
     Ok((source, sha))
