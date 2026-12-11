@@ -43,6 +43,8 @@ mod publish_plan;
 mod publish_preview;
 #[path = "app_cmds/publish_tarball.rs"]
 mod publish_tarball;
+#[path = "app_cmds/registry_not_found.rs"]
+mod registry_not_found;
 #[path = "app_cmds/revocation_enforce.rs"]
 mod revocation_enforce;
 #[path = "app_cmds/revoke.rs"]

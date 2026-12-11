@@ -1,5 +1,6 @@
 //! Developer signing-key guard, publish API-key resolution, and registry HTTP transport.
 
+use super::registry_not_found::app_not_found;
 use app_identity_crypto::SigningKey;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use lastdb_node::cloud_backup_client::build_shared_http_client;
@@ -331,19 +332,6 @@ pub(super) async fn read_registry_json(
         return Err(error);
     }
     serde_json::from_slice(&bytes).map_err(|e| format!("registry response was not valid JSON: {e}"))
-}
-
-/// The registry's typed answer for an app that is not this account's: HTTP 404 with the
-/// code `app_not_found`. Returns the app id, the last segment of the request path.
-fn app_not_found<'a>(code: u16, bytes: &[u8], endpoint: &'a reqwest::Url) -> Option<&'a str> {
-    let typed = code == 404
-        && serde_json::from_slice::<lastdb_cloud_api::auth::CloudApiError>(bytes)
-            .ok()
-            .is_some_and(|body| body.code.as_deref() == Some("app_not_found"));
-    if !typed {
-        return None;
-    }
-    endpoint.path_segments()?.next_back()
 }
 
 fn stale_publisher_key_response(code: u16, bytes: &[u8]) -> bool {
