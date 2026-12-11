@@ -70,7 +70,7 @@ Explore each layer in the [interactive system guide](https://lastdb.com/explore/
   It refuses that release and keeps your current build and data.
   What stable promises, and what it does not: [docs/stability.md](docs/stability.md).
 - Check [known issues](docs/known-issues.md) and [troubleshooting](docs/troubleshooting.md) when something goes wrong.
-- Ask questions and share what you build in [GitHub Discussions](https://github.com/EdgeVector/lastdb/discussions); report bugs and developer friction in [GitHub issues](https://github.com/EdgeVector/lastdb/issues/new/choose).
+- Ask questions in [GitHub Discussions Q&A](https://github.com/EdgeVector/lastdb/discussions/categories/q-a) (we reply within 2 working days) and share what you build in [Show and tell](https://github.com/EdgeVector/lastdb/discussions/categories/show-and-tell); report bugs and developer friction in [GitHub issues](https://github.com/EdgeVector/lastdb/issues/new/choose).
   Report security problems as [SECURITY.md](SECURITY.md) describes.
 
 ## Repository
