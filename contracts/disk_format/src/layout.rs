@@ -130,21 +130,9 @@ pub const UPGRADE_LIST_CACHE_DIR: &str = "list-cache";
 pub const UPGRADE_BEFORE_ADOPT_FILE: &str = "job-definition.before-adopt";
 /// The handoff of the old build's drain to the new build's checks (`<home>/upgrade/handoff.json`).
 pub const UPGRADE_HANDOFF_FILE: &str = "handoff.json";
-/// Retired legacy preview mailbox invites directory (`<home>/mailbox-invites`); kept for disk-format manifest compatibility.
-pub const MAILBOX_INVITES_DIR: &str = "mailbox-invites";
-/// Retired legacy preview mailbox requests directory (`<home>/mailbox-requests`); kept for disk-format manifest compatibility.
-pub const MAILBOX_REQUESTS_DIR: &str = "mailbox-requests";
-/// Retired legacy preview mailbox joins directory (`<home>/mailbox-joins`); kept for disk-format manifest compatibility.
-pub const MAILBOX_JOINS_DIR: &str = "mailbox-joins";
 /// Opt-out marker (`<home>/mailbox-disabled`). A regular file turns mailbox off.
 /// Missing means on. Not part of a snapshot.
 pub const MAILBOX_DISABLED_FILE: &str = "mailbox-disabled";
-/// Retired legacy preview grant sidecar suffix (`<address>.grant`); kept for disk-format manifest compatibility.
-pub const MAILBOX_GRANT_SUFFIX: &str = ".grant";
-/// Retired legacy preview join sidecar suffix (`<address>.join`); kept for disk-format manifest compatibility.
-pub const MAILBOX_JOIN_SUFFIX: &str = ".join";
-/// Retired legacy preview upload-URL sidecar suffix (`<address>.upload`); kept for disk-format manifest compatibility.
-pub const MAILBOX_UPLOAD_SUFFIX: &str = ".upload";
 
 // --- Managed apps root & registry cache entries (`<apps_root>/...`, `<state>/...`) ---
 
@@ -196,8 +184,6 @@ pub const CAS_DIR: &str = "disk-cas";
 pub const LOCAL_DIR: &str = "local";
 /// Encrypted local-file-reference catalog (`0o600`, excluded from snapshots).
 pub const LOCAL_FILE_REFS_FILE: &str = "local-file-refs.enc";
-/// Legacy plaintext local-file-reference catalog migrated/deleted on open.
-pub const LEGACY_LOCAL_FILE_REFS_FILE: &str = "local-file-refs.json";
 /// Per-run-home exclusive flock file (`disk-run/LOCK`, `disk-cas/LOCK`).
 pub const LOCK_FILE: &str = "LOCK";
 /// Spooled accepted-file sidecar directory (`disk-run/accepted-files`).

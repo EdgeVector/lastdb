@@ -23,10 +23,6 @@ pub const ACCEPTED_ENTRIES_COLLECTION: &str = "accepted_entries";
 pub const ACCEPTED_STATE_COLLECTION: &str = "accepted_state";
 /// Fixed key inside [`ACCEPTED_STATE_COLLECTION`].
 pub const ACCEPTED_STATE_KEY: &str = "state";
-/// Legacy spool collection cleared on reset/restore.
-pub const LEGACY_ACCEPTED_IDS_COLLECTION: &str = "accepted_ids";
-/// Legacy spool collection cleared on reset/restore.
-pub const LEGACY_ACCEPTED_ID_ORDER_COLLECTION: &str = "accepted_id_order";
 
 /// Map a logical namespace name to its physical `disk-run` collection name.
 #[must_use]

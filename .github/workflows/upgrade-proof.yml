@@ -87,7 +87,7 @@ jobs:
           tail -n 3 "$RUNNER_TEMP/app-contract-bad.log"
           grep -F 'app contract behavior `alternate-key` does not hold' "$RUNNER_TEMP/app-contract-bad.log"
           echo 'App contract check: passed on the build under test; on the build that refuses reads through an alternate key it failed and named `alternate-key`.' >> "$GITHUB_STEP_SUMMARY"
-      - name: Pinned home reads candidate writes after rollback
+      - name: The pinned nightly passes its home both ways on the same format, and refuses a new home format with the home unchanged
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/operations/pinned_home_proof.py "$RUNNER_TEMP/pairs/base"

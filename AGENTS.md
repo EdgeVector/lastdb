@@ -19,7 +19,7 @@ at the top of `CLAUDE.md` and the app API contract in `docs/app-api.md`. If a
 code comment disagrees with them, they win; fix the comment.
 
 `docs/app-api.md` is the app
-API contract. `docs/home-format.md` describes the format 16 home on disk as
+API contract. `docs/home-format.md` describes the format 17 home on disk as
 built: the files, the rows, and what travels in a snapshot. Update it in the
 same PR as a change to the home. `docs/designs/` keeps designs for work in progress. Read a
 removed page with `git show 13a2cf188:<path>`.
@@ -93,13 +93,16 @@ This authorizes only:
 
 The same limits apply: CI only, generated data, no copy of a real home. Keep every other test target retired.
 
-### Scoped extension: format-16 upgrade and rollback
+### Scoped extension: pinned-nightly upgrade, rollback and format refusal
 
 PR #2103 added the pinned-nightly compatibility operation.
 The existing macOS upgrade job in `.github/workflows/upgrade-proof.yml` runs
 `scripts/operations/pinned_home_proof.py` against a fresh synthetic encrypted
-home on a hosted Apple Silicon runner. It verifies the pinned archive, upgrades
-to the candidate, writes a record, rolls back, and reads back both records.
+home on a hosted Apple Silicon runner. It verifies the pinned archive. When the
+candidate opens the pinned home format, it upgrades to the candidate, writes a
+record, rolls back, and reads back both records. When the candidate opens a
+newer home format (format 17 against the format-16 pin), it proves that the
+upgrade is refused and the home is unchanged.
 
 This scope covers this CI operation and its step in the existing job. It
 does not authorize more test targets, local runs, access to a real home, or a release.

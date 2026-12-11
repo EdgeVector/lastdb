@@ -20,7 +20,7 @@ the same checks run against the reference relay and against a deployed one:
 2. Not above the local store. Stored files plus stored entries are at most the local store's data files
    plus an allowance: the manifest, the stored entries, 29 bytes for each sealed file (its envelope) and
    SLACK_BYTES. The data files are the native files of the writer's store on disk and the files that its
-   records hold by path (`local-file-refs.json` inside the store folder; a snapshot seals those into its own copy of the
+   records hold by path (`local-file-refs.enc` inside the store folder; a snapshot seals those into its own copy of the
    file store, so the relay holds them and the store's directory does not). The native files are measured before the snapshot, when
    two listings a second apart are equal, and again after the sweep. The larger of the two is used,
    because the store may rewrite a file between a measurement and the cut.
@@ -148,15 +148,9 @@ def by_path_bytes(device):
     """The length of the files that records of this home hold by path."""
     try:
         native = device.node.call("/api/db/native-status")[0].get("native_disk", {})
-        if "local_file_ref_bytes" in native:
-            return int(native["local_file_ref_bytes"])
-    except Exception:  # noqa: BLE001 fall back to legacy plaintext sidecar if daemon is down
-        pass
-    try:
-        catalog = json.loads((device.store_dir() / "local-file-refs.json").read_text())
-    except (OSError, ValueError):
+    except Exception:  # noqa: BLE001 the catalog is sealed: only a running daemon can say
         return 0
-    return sum(entry["size_bytes"] for entry in catalog["files"].values())
+    return int(native.get("local_file_ref_bytes", 0))
 
 
 def settled_local(device):

@@ -1,4 +1,4 @@
-//! Encrypted on-disk persistence and legacy migration for the local file reference catalog.
+//! Encrypted on-disk persistence for the local file reference catalog.
 
 use super::{invalid, SidecarOp, SidecarPlan};
 use crate::crypto::envelope::{decrypt_envelope_with_aad, encrypt_envelope_with_aad};
@@ -16,19 +16,12 @@ pub(super) use disk_format::dto_ops::{
 };
 
 const CATALOG_FILE: &str = disk_format::layout::LOCAL_FILE_REFS_FILE;
-const LEGACY_CATALOG_FILE: &str = disk_format::layout::LEGACY_LOCAL_FILE_REFS_FILE;
 const CATALOG_AAD: &[u8] = disk_format::crypto::LOCAL_FILE_REFS_AAD;
-
-#[derive(Clone)]
-pub(super) struct CachedCatalog {
-    pub(super) catalog: Arc<Catalog>,
-    pub(super) had_legacy: bool,
-}
 
 pub(in crate::storage) struct LocalFileRefsState {
     lock: Mutex<()>,
     key: Zeroizing<[u8; 32]>,
-    cache: RwLock<Option<CachedCatalog>>,
+    cache: RwLock<Option<Arc<Catalog>>>,
 }
 
 impl LocalFileRefsState {
@@ -50,27 +43,20 @@ impl LocalFileRefsState {
         &self.key
     }
 
-    pub(super) fn cached_entry(&self) -> Option<CachedCatalog> {
+    pub(super) fn cached(&self) -> Option<Arc<Catalog>> {
         self.cache
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 
-    pub(super) fn cached(&self) -> Option<Arc<Catalog>> {
-        self.cached_entry().map(|entry| entry.catalog)
-    }
-
-    pub(super) fn store_cache(&self, catalog: Catalog, had_legacy: bool) -> Arc<Catalog> {
+    pub(super) fn store_cache(&self, catalog: Catalog) -> Arc<Catalog> {
         let shared = Arc::new(catalog);
         let mut guard = self
             .cache
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *guard = Some(CachedCatalog {
-            catalog: Arc::clone(&shared),
-            had_legacy,
-        });
+        *guard = Some(Arc::clone(&shared));
         shared
     }
 
@@ -94,30 +80,25 @@ impl LocalFileRefsState {
             return Ok(catalog);
         }
         let dir = node()?;
-        let (catalog, had_legacy) = load_catalog(&dir, self.key())?;
-        Ok(self.store_cache(catalog, had_legacy))
+        let catalog = load_catalog(&dir, self.key())?;
+        Ok(self.store_cache(catalog))
     }
 
-    pub(super) fn load_for_write(&self, node: &Path) -> StorageResult<(Catalog, bool)> {
-        if let Some(cached) = self.cached_entry() {
-            return Ok(((*cached.catalog).clone(), cached.had_legacy));
+    pub(super) fn load_for_write(&self, node: &Path) -> StorageResult<Catalog> {
+        if let Some(cached) = self.cached() {
+            return Ok((*cached).clone());
         }
-        let (catalog, had_legacy) = load_catalog(node, self.key())?;
-        self.store_cache(catalog.clone(), had_legacy);
-        Ok((catalog, had_legacy))
+        let catalog = load_catalog(node, self.key())?;
+        self.store_cache(catalog.clone());
+        Ok(catalog)
     }
 
-    pub(super) fn write_and_cache(
-        &self,
-        node: &Path,
-        catalog: Catalog,
-        remove_legacy: bool,
-    ) -> StorageResult<()> {
-        if let Err(err) = write_catalog(node, self.key(), &catalog, remove_legacy) {
+    pub(super) fn write_and_cache(&self, node: &Path, catalog: Catalog) -> StorageResult<()> {
+        if let Err(err) = write_catalog(node, self.key(), &catalog) {
             self.clear_cache();
             return Err(err);
         }
-        self.store_cache(catalog, false);
+        self.store_cache(catalog);
         Ok(())
     }
 }
@@ -148,19 +129,15 @@ fn read_file_nofollow(path: &Path) -> StorageResult<Option<Vec<u8>>> {
     Ok(Some(raw))
 }
 
-pub(super) fn load_catalog(node: &Path, key: &[u8; 32]) -> StorageResult<(Catalog, bool)> {
-    let legacy_path = node.join(LEGACY_CATALOG_FILE);
-    if let Some(raw) = read_file_nofollow(&node.join(CATALOG_FILE))? {
-        let plain = Zeroizing::new(
-            decrypt_envelope_with_aad(key, CATALOG_AAD, &raw)
-                .map_err(|e| invalid(format!("local file reference catalog decrypt: {e}")))?,
-        );
-        return Ok((parse_catalog(&plain)?, legacy_path.try_exists()?));
-    }
-    if let Some(raw) = read_file_nofollow(&legacy_path)? {
-        return Ok((parse_catalog(&raw)?, true));
-    }
-    Ok((empty_catalog(), false))
+pub(super) fn load_catalog(node: &Path, key: &[u8; 32]) -> StorageResult<Catalog> {
+    let Some(raw) = read_file_nofollow(&node.join(CATALOG_FILE))? else {
+        return Ok(empty_catalog());
+    };
+    let plain = Zeroizing::new(
+        decrypt_envelope_with_aad(key, CATALOG_AAD, &raw)
+            .map_err(|e| invalid(format!("local file reference catalog decrypt: {e}")))?,
+    );
+    parse_catalog(&plain)
 }
 
 fn remove_if_exists(path: &Path) -> StorageResult<()> {
@@ -175,19 +152,10 @@ fn sync_dir(dir: &Path) -> StorageResult<()> {
     Ok(())
 }
 
-pub(super) fn write_catalog(
-    node: &Path,
-    key: &[u8; 32],
-    catalog: &Catalog,
-    remove_legacy: bool,
-) -> StorageResult<()> {
+pub(super) fn write_catalog(node: &Path, key: &[u8; 32], catalog: &Catalog) -> StorageResult<()> {
     let dest = node.join(CATALOG_FILE);
-    let legacy = node.join(LEGACY_CATALOG_FILE);
     if catalog.files.is_empty() {
         remove_if_exists(&dest)?;
-        if remove_legacy {
-            remove_if_exists(&legacy)?;
-        }
         return sync_dir(node);
     }
     let plain = Zeroizing::new(
@@ -208,9 +176,6 @@ pub(super) fn write_catalog(
     if let Err(err) = write_res {
         let _ = fs::remove_file(&tmp);
         return Err(err);
-    }
-    if remove_legacy {
-        remove_if_exists(&legacy)?;
     }
     sync_dir(node)
 }

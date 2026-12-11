@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""The home copy of step 8.6, rehearsed on two real nodes with synthetic data.
+"""The one-time home copy across a home format change, rehearsed on two real nodes with synthetic data.
 
-The source is the owner's build, the published nightly `nightly-20261201-b2d0bf971` (home format 15,
-API 50). The target is the build under test. Both run at once on separate homes. `lastdb home` of the build under test (the
-user command) reads the source and writes the target through the `lastdb_api` contract
-types. The data has the size of the owner's home:
+The source is the owner's build, the pinned nightly of `pinned_home_proof.py` (`nightly-20261211-f42f42d8d`,
+home format 16, API 55). The target is the build under test. Both run at once on separate homes. `lastdb home` of the build under test (the
+user command, `scripts/home/copy.py` inside the signed CLI) reads the source and writes the target
+through the normal calls. The data has the size of the owner's home:
 108 schemas, about 20,000 records, the largest schema 6,200 records with long text, some files.
 Then `verify` compares the nodes, a second `copy` writes nothing, and the target restarts and reads equal.
 When that nightly speaks an API below this contract, those old-client writes are skipped: the strict
@@ -37,11 +37,13 @@ import lastdb_contract  # noqa: E402
 from previous_build import PreviousBuildNode  # noqa: E402
 import v1_records as v1  # noqa: E402
 
-# The pinned source build (TAG below) reads the cloud API URL only under its older key name.
-# The build under test reads `cloud_api` and ignores the older key.
-SYNTHETIC_DEV_ENDPOINTS = {"cloud_api": "https://dev-proof.invalid", "exemem_api": "https://dev-proof.invalid"}
+from pinned_home_proof import PIN  # noqa: E402
 
-TAG = "nightly-20261201-b2d0bf971"
+SYNTHETIC_DEV_ENDPOINTS = {"cloud_api": "https://dev-proof.invalid"}
+
+# The source build: the pinned format-16 nightly, the build the owner's home runs.
+TAG = PIN["tag"]
+SOURCE_API = 55
 SMALL, PER_SMALL, BIG = 106, 130, 6200
 WORDS = "alpha record note design decision papercut sync relay snapshot key schema owner device cloud".split()
 
@@ -174,6 +176,8 @@ def main():
     args = parser.parse_args()
     work = Path(tempfile.mkdtemp(prefix="home-copy-"))
     previous = upgrade_proof.fetch_release(work, TAG)
+    require(previous["version"] == PIN["version"] and previous["source_git_oid"] == PIN["source"],
+            f"{TAG} is {previous['version']} at {previous['source_git_oid']}, not the pin")
     print(f"source build {previous['version']} at {previous['source_git_oid']}", flush=True)
     for name in ("source", "target"):
         (args.output / name).mkdir(parents=True)
@@ -186,7 +190,7 @@ def main():
     media.mkdir(mode=0o700)
     try:
         source.start()
-        require(source.api_version == 50, f"the source is API {source.api_version}, not the owner's 50")
+        require(source.api_version == SOURCE_API, f"the source is API {source.api_version}, not the owner's {SOURCE_API}")
         line, run_cloud = home_copy_strict.seed_and_copy(source, target, args, previous, media, files, work)
     finally:
         try:
@@ -194,8 +198,8 @@ def main():
         finally:
             source.close()
     cloud = cloud_first_start(args, previous, work) if run_cloud else ""
-    members = home_copy_members_proof.prove(args)
-    append_step_summary("## Home copy of step 8.6 on two real nodes\n" + line + cloud + "\n" + members + "\n")
+    members = home_copy_members_proof.prove(args, previous)
+    append_step_summary("## One-time home copy from the pinned format-16 build on two real nodes\n" + line + cloud + "\n" + members + "\n")
 
 
 PLACEHOLDER_KEY = "em_" + "ab" * 24

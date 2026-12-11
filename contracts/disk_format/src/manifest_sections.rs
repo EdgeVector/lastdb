@@ -58,7 +58,6 @@ pub(super) fn layout_section() -> Value {
             "cas_dir": layout::CAS_DIR,
             "local_dir": layout::LOCAL_DIR,
             "local_file_refs_file": layout::LOCAL_FILE_REFS_FILE,
-            "legacy_local_file_refs_file": layout::LEGACY_LOCAL_FILE_REFS_FILE,
             "lock_file": layout::LOCK_FILE,
             "accepted_files_dir": layout::ACCEPTED_FILES_DIR
         },
@@ -107,13 +106,7 @@ fn home_entries_section() -> Value {
         "logs_dir": layout::LOGS_DIR,
         "programs_dir": layout::PROGRAMS_DIR,
         "upgrade_dir": layout::UPGRADE_DIR,
-        "mailbox_disabled": layout::MAILBOX_DISABLED_FILE,
-        "mailbox_invites_dir": layout::MAILBOX_INVITES_DIR,
-        "mailbox_requests_dir": layout::MAILBOX_REQUESTS_DIR,
-        "mailbox_joins_dir": layout::MAILBOX_JOINS_DIR,
-        "mailbox_grant_suffix": layout::MAILBOX_GRANT_SUFFIX,
-        "mailbox_join_suffix": layout::MAILBOX_JOIN_SUFFIX,
-        "mailbox_upload_suffix": layout::MAILBOX_UPLOAD_SUFFIX
+        "mailbox_disabled": layout::MAILBOX_DISABLED_FILE
     })
 }
 
@@ -152,10 +145,6 @@ pub(super) fn kv_section() -> Value {
                 kv::SCHEMA_STATES_NAMESPACE,
                 kv::ACCEPTED_ENTRIES_COLLECTION,
                 kv::ACCEPTED_STATE_COLLECTION
-            ],
-            "disk_run_legacy_cleared": [
-                kv::LEGACY_ACCEPTED_IDS_COLLECTION,
-                kv::LEGACY_ACCEPTED_ID_ORDER_COLLECTION
             ],
             "disk_cas": [kv::CAS_COLLECTION],
             "reserved_rejected": kv::REGISTRY_COLLECTION,

@@ -163,7 +163,6 @@ pub(crate) fn write(home: &Path, registry: &RegistryFile) -> Result<(), WriteErr
                 id: row.id.clone(),
                 name: row.name.clone(),
                 read_key: row.read_key.clone(),
-                spec: None,
                 relay: row.relay.clone(),
             })
             .collect(),

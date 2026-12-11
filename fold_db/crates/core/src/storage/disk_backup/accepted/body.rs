@@ -4,7 +4,7 @@ pub(super) use super::payload::{AcceptedBody as Body, FileSection, InlineSection
 use crate::schema::types::{Mutation, MutationType};
 use crate::storage::error::{StorageError, StorageResult};
 use lastdb_model::hex::hex_lower;
-use lastdb_model::record_value::{DroppedOnRead, FileMarker, InlineFile};
+use lastdb_model::record_value::{FileMarker, InlineFile};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
@@ -170,7 +170,6 @@ pub(super) fn record_body<'a>(mutation: &'a Mutation, parts: &'a RecordParts<'a>
         action: Cow::Borrowed(parts.action),
         key: Some(Cow::Borrowed(&mutation.key_value)),
         fields: Some(Cow::Borrowed(&parts.fields)),
-        old_alternates: DroppedOnRead,
         file: parts.file.clone(),
         inline_file: parts.inline_file.clone(),
         definition_id: parts.definition_id.map(Cow::Borrowed),
@@ -193,7 +192,6 @@ pub(super) fn schema_body<'a>(
         action: Cow::Borrowed(action),
         key: None,
         fields: None,
-        old_alternates: DroppedOnRead,
         file: None,
         inline_file: None,
         definition_id: None,
