@@ -182,7 +182,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 | Command::Home { .. }
         )
     );
-    usage_ping::hint_environment(cli.command.as_ref());
+    usage_ping::hint_environment(usage_home.as_deref(), cli.command.as_ref());
     let word = usage_ping::command_word(cli.command.as_ref());
     if let Some(home) = usage_home.as_deref().filter(|_| counted) {
         lastdb_node::usage::daily_active(home);

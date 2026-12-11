@@ -63,7 +63,6 @@ fn setup_app(
 pub(crate) fn run(data_dir: Option<PathBuf>, args: &SetupArgs) -> Result<(), String> {
     let explicit_data_dir = data_dir.clone();
     let usage_home = lastdb_node::host::resolve_home(data_dir.clone()).ok();
-    super::usage_ping::hint_environment_flag(args.source.env.as_deref());
     if let Some(home) = &usage_home {
         super::usage_ping::setup_started(home);
     }

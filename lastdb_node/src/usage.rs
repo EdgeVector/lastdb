@@ -150,15 +150,16 @@ pub fn reset_install_id(home: &Path) -> Result<String, String> {
 
 static ENV_HINT: OnceLock<Environment> = OnceLock::new();
 
-/// Name the LastDB Cloud environment a command was asked to use (`--env`, `--dev`) before
-/// the home holds credentials for it, so the first events of a sign-up go to that environment.
+/// Name the LastDB Cloud environment this process's events belong to. The first call wins.
+/// The CLI passes `--env`/`--dev` first, then the home's saved Cloud credentials.
 pub fn hint_environment(env: Environment) {
     let _ = ENV_HINT.set(env);
 }
 
 /// The environment an event belongs to, the one the rest of the CLI uses for Cloud calls:
-/// `LASTDB_ENV`, then `--env`, then the home's saved Cloud credentials, then prod.
-fn environment(home: &Path) -> Environment {
+/// `LASTDB_ENV`, then a hint from `--env` or the home's saved Cloud credentials
+/// (see [`hint_environment`]), then prod.
+fn environment() -> Environment {
     if let Some(env) = Environment::explicit_from_env() {
         return env;
     }
@@ -166,12 +167,6 @@ fn environment(home: &Path) -> Environment {
         .get()
         .copied()
         .or_else(Environment::from_env_or_pinned)
-        .or_else(
-            || match crate::cloud::load_verified_cloud_credentials(home) {
-                Ok(Some(creds)) => Some(creds.env),
-                _ => None,
-            },
-        )
         .unwrap_or(Environment::Prod)
 }
 
@@ -184,7 +179,7 @@ pub fn emit(home: &Path, event: &str, props: &[(&str, Value)]) {
     let Ok(id) = install_id(home) else {
         return;
     };
-    send::spawn(environment(home), id, event.to_owned(), props_owned(props));
+    send::spawn(environment(), id, event.to_owned(), props_owned(props));
 }
 
 /// The anonymous link LastDB Cloud needs to send `cloud_subscription_active` with this home's
