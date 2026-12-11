@@ -106,7 +106,7 @@ export const RETRY_POLICY: RetryPolicy = { attempts: 4, firstDelayMs: 50, maxWai
 export const NO_RETRY: RetryPolicy = { ...RETRY_POLICY, attempts: 1 };
 
 /** `x-lastdb-retryable`: the codes of a refusal made before the node changed anything, which the same request can pass later. */
-export const RETRYABLE_CODES: readonly C.ErrorCode[] = ["busy", "upgrading", "birth_pending", "key_filling", "uds_worker_queue_full"];
+export const RETRYABLE_CODES: readonly C.ErrorCode[] = ["busy", "upgrading", "birth_pending", "key_filling", "schema_blocked", "write_resource_limit", "compaction_behind", "uds_worker_queue_full"];
 
 /** The node refused the call with one `ErrorEnvelope`. Each code has its own subclass, such as {@link BusyError}. */
 export class AppApiError extends LastDbError {
@@ -176,6 +176,39 @@ export class InternalError extends AppApiError {}
 /** The refusal code `version_mismatch`. */
 export class VersionMismatchError extends AppApiError {}
 
+/** The refusal code `share_configuration_unconfirmed`. */
+export class ShareConfigurationUnconfirmedError extends AppApiError {}
+
+/** The refusal code `payment_required`. */
+export class PaymentRequiredError extends AppApiError {}
+
+/** The refusal code `invalid_share_configuration`. */
+export class InvalidShareConfigurationError extends AppApiError {}
+
+/** The refusal code `schema_blocked`. */
+export class SchemaBlockedError extends AppApiError {}
+
+/** The refusal code `read_resource_limit`. */
+export class ReadResourceLimitError extends AppApiError {}
+
+/** The refusal code `write_resource_limit`. */
+export class WriteResourceLimitError extends AppApiError {}
+
+/** The refusal code `compaction_behind`. */
+export class CompactionBehindError extends AppApiError {}
+
+/** The refusal code `storage_full`. */
+export class StorageFullError extends AppApiError {}
+
+/** The refusal code `cas_conflict`. */
+export class CasConflictError extends AppApiError {}
+
+/** The refusal code `field_value_too_large`. */
+export class FieldValueTooLargeError extends AppApiError {}
+
+/** The refusal code `unknown_fields`. */
+export class UnknownFieldsError extends AppApiError {}
+
 /** The refusal code `uds_worker_queue_full`. */
 export class UdsWorkerQueueFullError extends AppApiError {}
 
@@ -195,6 +228,17 @@ const ERROR_CLASSES: { readonly [code in C.ErrorCode]: typeof AppApiError } = {
   expected_state_mismatch: ExpectedStateMismatchError,
   internal: InternalError,
   version_mismatch: VersionMismatchError,
+  share_configuration_unconfirmed: ShareConfigurationUnconfirmedError,
+  payment_required: PaymentRequiredError,
+  invalid_share_configuration: InvalidShareConfigurationError,
+  schema_blocked: SchemaBlockedError,
+  read_resource_limit: ReadResourceLimitError,
+  write_resource_limit: WriteResourceLimitError,
+  compaction_behind: CompactionBehindError,
+  storage_full: StorageFullError,
+  cas_conflict: CasConflictError,
+  field_value_too_large: FieldValueTooLargeError,
+  unknown_fields: UnknownFieldsError,
   uds_worker_queue_full: UdsWorkerQueueFullError,
 };
 
@@ -440,7 +484,7 @@ const ROUTE_WRITE: RouteFact = {
 
 /** `POST /v1/x/app_bind`. */
 const ROUTE_APP_BIND: RouteFact = {
-  id: "app_bind",
+  id: "appBind",
   method: "POST",
   path: "/v1/x/app_bind",
   body: "json",
@@ -512,7 +556,7 @@ const ROUTE_APPS_BIND: RouteFact = {
   request: "AppBindRequest",
   query: null,
   responses: { "200": "AppBindReply" },
-  headers: [{ name: "X-LastDB-Client", required: false, source: "client_name" }, { name: "X-LastDB-Consumer-Pid", required: false, source: "process_id" }],
+  headers: [{ name: "X-LastDB-Client", required: false, source: "client_name" }, { name: "X-LastDB-Consumer-Pid", required: false, source: "process_id" }, { name: "X-LastDB-Launcher-Dir", required: false, source: "caller", option: "launcherDir" }, { name: "X-LastDB-Register-Only", required: false, source: "caller", option: "registerOnly" }],
   batch: null,
 };
 
@@ -705,7 +749,7 @@ const ROUTE_DATABASE_DB_DELETE_LEDGER: RouteFact = {
   path: "/api/databases/{database}/db/delete-ledger",
   body: "query",
   request: null,
-  query: {"additionalProperties": false, "properties": {"limit": {"type": "integer"}}, "required": [], "type": "object"},
+  query: {"additionalProperties": false, "properties": {"limit": {"minimum": 0, "type": "integer"}}, "required": [], "type": "object"},
   responses: { "200": "DbDeleteLedgerReply" },
   headers: [{ name: "X-LastDB-Client", required: false, source: "client_name" }],
   batch: null,
@@ -900,7 +944,7 @@ const ROUTE_DB_DELETE_LEDGER: RouteFact = {
   path: "/api/db/delete-ledger",
   body: "query",
   request: null,
-  query: {"additionalProperties": false, "properties": {"limit": {"type": "integer"}}, "required": [], "type": "object"},
+  query: {"additionalProperties": false, "properties": {"limit": {"minimum": 0, "type": "integer"}}, "required": [], "type": "object"},
   responses: { "200": "DbDeleteLedgerReply" },
   headers: [{ name: "X-LastDB-Client", required: false, source: "client_name" }],
   batch: null,
@@ -1147,6 +1191,10 @@ export interface ClientOptions {
 export interface CallerHeaders {
   /** `Idempotency-Key`. */
   idempotencyKey?: string;
+  /** `X-LastDB-Launcher-Dir`. */
+  launcherDir?: string;
+  /** `X-LastDB-Register-Only`. */
+  registerOnly?: string;
 }
 
 /** Options of one call. */
@@ -1187,7 +1235,7 @@ interface RouteFact {
   readonly batch: BatchFact | null;
 }
 
-const CALLER_OPTIONS: readonly (keyof CallerHeaders)[] = ["idempotencyKey"];
+const CALLER_OPTIONS: readonly (keyof CallerHeaders)[] = ["idempotencyKey", "launcherDir", "registerOnly"];
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
@@ -1280,94 +1328,134 @@ export class LastDbClient {
     return this.call<C.WriteReply>(ROUTE_WRITE, {}, request, options);
   }
 
-  /** `POST /v1/x/app_bind`. Bind a capability socket for an already-registered app. Requires the app_bind extension. This extension has no version. */
-  app_bind(request: C.AppBindExtensionRequest, options: CallOptions = {}): Promise<C.AppBindExtensionReply> {
+  /** `POST /v1/x/app_bind`. Bind a capability socket for an already-registered app. Requires the app_bind extension. */
+  appBind(request: C.AppBindExtensionRequest, options: CallOptions = {}): Promise<C.AppBindExtensionReply> {
     return this.call<C.AppBindExtensionReply>(ROUTE_APP_BIND, {}, request, options);
   }
 
-  /** `POST /v1/x/changes`. Read the numbered list of changed record keys. This extension has no version. */
+  /** `POST /v1/x/changes`. Read the numbered list of changed record keys. */
   changes(request: C.ChangesRequest, options: CallOptions = {}): Promise<C.ChangesReply> {
     return this.call<C.ChangesReply>(ROUTE_CHANGES, {}, request, options);
   }
 
-  /** `POST /v1/x/databases`. Read schema metadata under schema read grants; database administration requires the databases extension. This extension has no version. */
+  /** `POST /v1/x/databases`. Read schema metadata under schema read grants; database administration requires the databases extension. One closed request object per action; x-lastdb-action-replies names the reply type of each action. */
   databases(request: C.DatabasesRequest, options: CallOptions = {}): Promise<C.DatabasesReply> {
     return this.call<C.DatabasesReply>(ROUTE_DATABASES, {}, request, options);
   }
 
-  /** `POST /v1/x/databases` action `list`. Read schema metadata under schema read grants; database administration requires the databases extension. This extension has no version. */
-  databasesListAction(request: C.DatabasesListRequest, options: CallOptions = {}): Promise<C.DatabasesListReply> {
-    return this.call<C.DatabasesListReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesListRequest", reply: "DatabasesListReply" });
-  }
-
-  /** `POST /v1/x/databases` action `create`. Read schema metadata under schema read grants; database administration requires the databases extension. This extension has no version. */
-  databasesCreateAction(request: C.DatabasesCreateRequest, options: CallOptions = {}): Promise<C.DatabasesDatabaseReply> {
-    return this.call<C.DatabasesDatabaseReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesCreateRequest", reply: "DatabasesDatabaseReply" });
-  }
-
-  /** `POST /v1/x/databases` action `accept`. Read schema metadata under schema read grants; database administration requires the databases extension. This extension has no version. */
+  /** `POST /v1/x/databases` action `accept`. Read schema metadata under schema read grants; database administration requires the databases extension. One closed request object per action; x-lastdb-action-replies names the reply type of each action. */
   databasesAcceptAction(request: C.DatabasesAcceptLinkRequest, options: CallOptions = {}): Promise<C.DatabasesDatabaseReply> {
     return this.call<C.DatabasesDatabaseReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesAcceptLinkRequest", reply: "DatabasesDatabaseReply" });
   }
 
-  /** `POST /v1/x/databases` action `schemas`. Read schema metadata under schema read grants; database administration requires the databases extension. This extension has no version. */
-  databasesSchemasAction(request: C.DatabasesSchemasRequest, options: CallOptions = {}): Promise<C.DatabasesListReply> {
-    return this.call<C.DatabasesListReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesSchemasRequest", reply: "DatabasesListReply" });
-  }
-
-  /** `POST /v1/x/databases` action `declare_schema`. Read schema metadata under schema read grants; database administration requires the databases extension. This extension has no version. */
-  databasesDeclareSchemaAction(request: C.DatabasesDeclareRequest, options: CallOptions = {}): Promise<C.DatabasesListReply> {
-    return this.call<C.DatabasesListReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesDeclareRequest", reply: "DatabasesListReply" });
-  }
-
-  /** `POST /v1/x/databases` action `grant`. Read schema metadata under schema read grants; database administration requires the databases extension. This extension has no version. */
-  databasesGrantAction(request: C.DatabasesGrantRequest, options: CallOptions = {}): Promise<C.DatabasesGrantReply> {
-    return this.call<C.DatabasesGrantReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesGrantRequest", reply: "DatabasesGrantReply" });
-  }
-
-  /** `POST /v1/x/databases` action `remove_member`. Read schema metadata under schema read grants; database administration requires the databases extension. This extension has no version. */
-  databasesRemoveMemberAction(request: C.DatabasesRemoveMemberRequest, options: CallOptions = {}): Promise<C.DatabasesGrantReply> {
-    return this.call<C.DatabasesGrantReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesRemoveMemberRequest", reply: "DatabasesGrantReply" });
-  }
-
-  /** `POST /v1/x/databases` action `grants`. Read schema metadata under schema read grants; database administration requires the databases extension. This extension has no version. */
-  databasesGrantsAction(request: C.DatabasesGrantsRequest, options: CallOptions = {}): Promise<C.DatabasesGrantsReply> {
-    return this.call<C.DatabasesGrantsReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesGrantsRequest", reply: "DatabasesGrantsReply" });
-  }
-
-  /** `POST /v1/x/databases` action `heads`. Read schema metadata under schema read grants; database administration requires the databases extension. This extension has no version. */
-  databasesHeadsAction(request: C.DatabasesHeadsRequest, options: CallOptions = {}): Promise<C.DatabasesHeadsReply> {
-    return this.call<C.DatabasesHeadsReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesHeadsRequest", reply: "DatabasesHeadsReply" });
-  }
-
-  /** `POST /v1/x/databases` action `relays`. Read schema metadata under schema read grants; database administration requires the databases extension. This extension has no version. */
-  databasesRelaysAction(request: C.DatabasesRelaysRequest, options: CallOptions = {}): Promise<C.DatabasesRelaysReply> {
-    return this.call<C.DatabasesRelaysReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesRelaysRequest", reply: "DatabasesRelaysReply" });
-  }
-
-  /** `POST /v1/x/databases` action `bootstrap_relay`. Read schema metadata under schema read grants; database administration requires the databases extension. This extension has no version. */
+  /** `POST /v1/x/databases` action `bootstrap_relay`. Read schema metadata under schema read grants; database administration requires the databases extension. One closed request object per action; x-lastdb-action-replies names the reply type of each action. */
   databasesBootstrapRelayAction(request: C.DatabasesBootstrapRelayRequest, options: CallOptions = {}): Promise<C.DatabasesBootstrapRelayReply> {
     return this.call<C.DatabasesBootstrapRelayReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesBootstrapRelayRequest", reply: "DatabasesBootstrapRelayReply" });
   }
 
-  /** `POST /v1/x/databases` action `share_link`. Read schema metadata under schema read grants; database administration requires the databases extension. This extension has no version. */
-  databasesShareLinkAction(request: C.DatabasesShareLinkRequest, options: CallOptions = {}): Promise<C.DatabasesShareLinkReply> {
-    return this.call<C.DatabasesShareLinkReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesShareLinkRequest", reply: "DatabasesShareLinkReply" });
+  /** `POST /v1/x/databases` action `create`. Read schema metadata under schema read grants; database administration requires the databases extension. One closed request object per action; x-lastdb-action-replies names the reply type of each action. */
+  databasesCreateAction(request: C.DatabasesCreateRequest, options: CallOptions = {}): Promise<C.DatabasesDatabaseReply> {
+    return this.call<C.DatabasesDatabaseReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesCreateRequest", reply: "DatabasesDatabaseReply" });
   }
 
-  /** `POST /v1/x/databases` action `write_status`. Read schema metadata under schema read grants; database administration requires the databases extension. This extension has no version. */
-  databasesWriteStatusAction(request: C.DatabasesWriteStatusRequest, options: CallOptions = {}): Promise<C.DatabasesStatusReply> {
-    return this.call<C.DatabasesStatusReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesWriteStatusRequest", reply: "DatabasesStatusReply" });
+  /** `POST /v1/x/databases` action `declare_schema`. Read schema metadata under schema read grants; database administration requires the databases extension. One closed request object per action; x-lastdb-action-replies names the reply type of each action. */
+  databasesDeclareSchemaAction(request: C.DatabasesDeclareRequest, options: CallOptions = {}): Promise<C.AppDeclareSchemaReply> {
+    return this.call<C.AppDeclareSchemaReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesDeclareRequest", reply: "AppDeclareSchemaReply" });
   }
 
-  /** `POST /v1/x/databases` action `publication_status`. Read schema metadata under schema read grants; database administration requires the databases extension. This extension has no version. */
+  /** `POST /v1/x/databases` action `grant`. Read schema metadata under schema read grants; database administration requires the databases extension. One closed request object per action; x-lastdb-action-replies names the reply type of each action. */
+  databasesGrantAction(request: C.DatabasesGrantRequest, options: CallOptions = {}): Promise<C.DatabasesGrantReply> {
+    return this.call<C.DatabasesGrantReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesGrantRequest", reply: "DatabasesGrantReply" });
+  }
+
+  /** `POST /v1/x/databases` action `grants`. Read schema metadata under schema read grants; database administration requires the databases extension. One closed request object per action; x-lastdb-action-replies names the reply type of each action. */
+  databasesGrantsAction(request: C.DatabasesGrantsRequest, options: CallOptions = {}): Promise<C.DatabasesGrantsReply> {
+    return this.call<C.DatabasesGrantsReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesGrantsRequest", reply: "DatabasesGrantsReply" });
+  }
+
+  /** `POST /v1/x/databases` action `heads`. Read schema metadata under schema read grants; database administration requires the databases extension. One closed request object per action; x-lastdb-action-replies names the reply type of each action. */
+  databasesHeadsAction(request: C.DatabasesHeadsRequest, options: CallOptions = {}): Promise<C.DatabasesHeadsReply> {
+    return this.call<C.DatabasesHeadsReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesHeadsRequest", reply: "DatabasesHeadsReply" });
+  }
+
+  /** `POST /v1/x/databases` action `list`. Read schema metadata under schema read grants; database administration requires the databases extension. One closed request object per action; x-lastdb-action-replies names the reply type of each action. */
+  databasesListAction(request: C.DatabasesListRequest, options: CallOptions = {}): Promise<C.DatabasesListReply> {
+    return this.call<C.DatabasesListReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesListRequest", reply: "DatabasesListReply" });
+  }
+
+  /** `POST /v1/x/databases` action `publication_status`. Read schema metadata under schema read grants; database administration requires the databases extension. One closed request object per action; x-lastdb-action-replies names the reply type of each action. */
   databasesPublicationStatusAction(request: C.DatabasesPublicationStatusRequest, options: CallOptions = {}): Promise<C.DatabasesGrantReply> {
     return this.call<C.DatabasesGrantReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesPublicationStatusRequest", reply: "DatabasesGrantReply" });
   }
 
-  /** `POST /v1/x/mailbox`. App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension. No invitation or database semantics. */
+  /** `POST /v1/x/databases` action `relays`. Read schema metadata under schema read grants; database administration requires the databases extension. One closed request object per action; x-lastdb-action-replies names the reply type of each action. */
+  databasesRelaysAction(request: C.DatabasesRelaysRequest, options: CallOptions = {}): Promise<C.DatabasesRelaysReply> {
+    return this.call<C.DatabasesRelaysReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesRelaysRequest", reply: "DatabasesRelaysReply" });
+  }
+
+  /** `POST /v1/x/databases` action `remove_member`. Read schema metadata under schema read grants; database administration requires the databases extension. One closed request object per action; x-lastdb-action-replies names the reply type of each action. */
+  databasesRemoveMemberAction(request: C.DatabasesRemoveMemberRequest, options: CallOptions = {}): Promise<C.DatabasesGrantReply> {
+    return this.call<C.DatabasesGrantReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesRemoveMemberRequest", reply: "DatabasesGrantReply" });
+  }
+
+  /** `POST /v1/x/databases` action `schemas`. Read schema metadata under schema read grants; database administration requires the databases extension. One closed request object per action; x-lastdb-action-replies names the reply type of each action. */
+  databasesSchemasAction(request: C.DatabasesSchemasRequest, options: CallOptions = {}): Promise<C.SchemasListReply> {
+    return this.call<C.SchemasListReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesSchemasRequest", reply: "SchemasListReply" });
+  }
+
+  /** `POST /v1/x/databases` action `share_link`. Read schema metadata under schema read grants; database administration requires the databases extension. One closed request object per action; x-lastdb-action-replies names the reply type of each action. */
+  databasesShareLinkAction(request: C.DatabasesShareLinkRequest, options: CallOptions = {}): Promise<C.DatabasesShareLinkReply> {
+    return this.call<C.DatabasesShareLinkReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesShareLinkRequest", reply: "DatabasesShareLinkReply" });
+  }
+
+  /** `POST /v1/x/databases` action `write_status`. Read schema metadata under schema read grants; database administration requires the databases extension. One closed request object per action; x-lastdb-action-replies names the reply type of each action. */
+  databasesWriteStatusAction(request: C.DatabasesWriteStatusRequest, options: CallOptions = {}): Promise<C.DatabasesStatusReply> {
+    return this.call<C.DatabasesStatusReply>(ROUTE_DATABASES, {}, request, options, { request: "DatabasesWriteStatusRequest", reply: "DatabasesStatusReply" });
+  }
+
+  /** `POST /v1/x/mailbox`. App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension. No invitation or database semantics. x-lastdb-action-replies names the reply type of each action. */
   mailbox(request: C.MailboxRequest, options: CallOptions = {}): Promise<C.MailboxReply> {
     return this.call<C.MailboxReply>(ROUTE_MAILBOX, {}, request, options);
+  }
+
+  /** `POST /v1/x/mailbox` action `fetch`. App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension. No invitation or database semantics. x-lastdb-action-replies names the reply type of each action. */
+  mailboxFetchAction(request: C.MailboxFetchRequest, options: CallOptions = {}): Promise<C.MailboxFetchReply> {
+    return this.call<C.MailboxFetchReply>(ROUTE_MAILBOX, {}, request, options, { request: "MailboxFetchRequest", reply: "MailboxFetchReply" });
+  }
+
+  /** `POST /v1/x/mailbox` action `identity`. App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension. No invitation or database semantics. x-lastdb-action-replies names the reply type of each action. */
+  mailboxIdentityAction(request: C.MailboxIdentityRequest, options: CallOptions = {}): Promise<C.MailboxIdentityReply> {
+    return this.call<C.MailboxIdentityReply>(ROUTE_MAILBOX, {}, request, options, { request: "MailboxIdentityRequest", reply: "MailboxIdentityReply" });
+  }
+
+  /** `POST /v1/x/mailbox` action `open`. App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension. No invitation or database semantics. x-lastdb-action-replies names the reply type of each action. */
+  mailboxOpenAction(request: C.MailboxOpenRequest, options: CallOptions = {}): Promise<C.MailboxOpenReply> {
+    return this.call<C.MailboxOpenReply>(ROUTE_MAILBOX, {}, request, options, { request: "MailboxOpenRequest", reply: "MailboxOpenReply" });
+  }
+
+  /** `POST /v1/x/mailbox` action `register_voucher`. App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension. No invitation or database semantics. x-lastdb-action-replies names the reply type of each action. */
+  mailboxRegisterVoucherAction(request: C.MailboxRegisterVoucherRequest, options: CallOptions = {}): Promise<C.MailboxRegisterVoucherReply> {
+    return this.call<C.MailboxRegisterVoucherReply>(ROUTE_MAILBOX, {}, request, options, { request: "MailboxRegisterVoucherRequest", reply: "MailboxRegisterVoucherReply" });
+  }
+
+  /** `POST /v1/x/mailbox` action `seal`. App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension. No invitation or database semantics. x-lastdb-action-replies names the reply type of each action. */
+  mailboxSealAction(request: C.MailboxSealRequest, options: CallOptions = {}): Promise<C.MailboxSealReply> {
+    return this.call<C.MailboxSealReply>(ROUTE_MAILBOX, {}, request, options, { request: "MailboxSealRequest", reply: "MailboxSealReply" });
+  }
+
+  /** `POST /v1/x/mailbox` action `sign`. App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension. No invitation or database semantics. x-lastdb-action-replies names the reply type of each action. */
+  mailboxSignAction(request: C.MailboxSignRequest, options: CallOptions = {}): Promise<C.MailboxSignReply> {
+    return this.call<C.MailboxSignReply>(ROUTE_MAILBOX, {}, request, options, { request: "MailboxSignRequest", reply: "MailboxSignReply" });
+  }
+
+  /** `POST /v1/x/mailbox` action `upload`. App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension. No invitation or database semantics. x-lastdb-action-replies names the reply type of each action. */
+  mailboxUploadAction(request: C.MailboxUploadRequest, options: CallOptions = {}): Promise<C.MailboxUploadReply> {
+    return this.call<C.MailboxUploadReply>(ROUTE_MAILBOX, {}, request, options, { request: "MailboxUploadRequest", reply: "MailboxUploadReply" });
+  }
+
+  /** `POST /v1/x/mailbox` action `verify`. App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension. No invitation or database semantics. x-lastdb-action-replies names the reply type of each action. */
+  mailboxVerifyAction(request: C.MailboxVerifyRequest, options: CallOptions = {}): Promise<C.MailboxVerifyReply> {
+    return this.call<C.MailboxVerifyReply>(ROUTE_MAILBOX, {}, request, options, { request: "MailboxVerifyRequest", reply: "MailboxVerifyReply" });
   }
 
   /** `POST /api/admin/shed`. Run immediate retention shedding. */
@@ -1435,7 +1523,7 @@ export class LastDbClient {
     return this.call<C.AppDeclareSchemaReply>(ROUTE_DATABASE_APPS_DECLARE_SCHEMA, { database }, request, options);
   }
 
-  /** `POST /api/databases/{database}/db/alternate-index`. Check or rebuild alternate-key index rows. */
+  /** `POST /api/databases/{database}/db/alternate-index`. Check or rebuild alternate-key rows. */
   databaseDbAlternateIndex(database: string, request: C.DbAlternateIndexRequest, options: CallOptions = {}): Promise<C.DbAlternateIndexReply> {
     return this.call<C.DbAlternateIndexReply>(ROUTE_DATABASE_DB_ALTERNATE_INDEX, { database }, request, options);
   }
@@ -1486,7 +1574,7 @@ export class LastDbClient {
   }
 
   /** `GET /api/databases/{database}/schemas`. List loaded schemas. */
-  databaseListSchemas(database: string, request: { include_full?: boolean; include_definition_ids?: boolean; include_definitions?: boolean } = {}, options: CallOptions = {}): Promise<C.SchemasListReply> {
+  databaseListSchemas(database: string, request: { include_definition_ids?: boolean; include_definitions?: boolean; include_full?: boolean } = {}, options: CallOptions = {}): Promise<C.SchemasListReply> {
     return this.call<C.SchemasListReply>(ROUTE_DATABASE_LIST_SCHEMAS, { database }, request, options);
   }
 
@@ -1510,7 +1598,7 @@ export class LastDbClient {
     return this.call<C.DatabasesStatusReply>(ROUTE_DATABASE_WRITE_STATUS, { database }, request, options);
   }
 
-  /** `POST /api/db/alternate-index`. Check or rebuild alternate-key index rows. */
+  /** `POST /api/db/alternate-index`. Check or rebuild alternate-key rows. */
   dbAlternateIndex(request: C.DbAlternateIndexRequest, options: CallOptions = {}): Promise<C.DbAlternateIndexReply> {
     return this.call<C.DbAlternateIndexReply>(ROUTE_DB_ALTERNATE_INDEX, {}, request, options);
   }
@@ -1566,7 +1654,7 @@ export class LastDbClient {
   }
 
   /** `GET /api/schemas`. List loaded schemas. */
-  listSchemas(request: { include_full?: boolean; include_definition_ids?: boolean; include_definitions?: boolean } = {}, options: CallOptions = {}): Promise<C.SchemasListReply> {
+  listSchemas(request: { include_definition_ids?: boolean; include_definitions?: boolean; include_full?: boolean } = {}, options: CallOptions = {}): Promise<C.SchemasListReply> {
     return this.call<C.SchemasListReply>(ROUTE_LIST_SCHEMAS, {}, request, options);
   }
 
@@ -1590,12 +1678,12 @@ export class LastDbClient {
     return this.call<C.AutoIdentityReply>(ROUTE_SYSTEM_AUTO_IDENTITY, {}, undefined, options);
   }
 
-  /** `GET /api/system/boot-identity`. Daemon process PID, boot timestamp, and build. */
+  /** `GET /api/system/boot-identity`. Daemon process id, boot timestamp, and build. */
   systemBootIdentity(options: CallOptions = {}): Promise<C.BootIdentityReply> {
     return this.call<C.BootIdentityReply>(ROUTE_SYSTEM_BOOT_IDENTITY, {}, undefined, options);
   }
 
-  /** `POST /api/system/prepare-stop`. Hold new writes and flush spool to relay before daemon stop. */
+  /** `POST /api/system/prepare-stop`. Hold new writes and flush the spool to the relay before a daemon stop. */
   systemPrepareStop(request?: C.PrepareStopRequest, options: CallOptions = {}): Promise<C.PrepareStopReply> {
     return this.call<C.PrepareStopReply>(ROUTE_SYSTEM_PREPARE_STOP, {}, request, options);
   }
@@ -1605,7 +1693,7 @@ export class LastDbClient {
     return this.call<C.PrepareStopCancelReply>(ROUTE_SYSTEM_PREPARE_STOP_CANCEL, {}, undefined, options);
   }
 
-  /** `GET /api/version`. Protocol versions, build, capabilities, and extensions. */
+  /** `GET /api/version`. Protocol version, build, capabilities, and extensions. */
   version(options: CallOptions = {}): Promise<C.VersionReply> {
     return this.call<C.VersionReply>(ROUTE_VERSION, {}, undefined, options);
   }

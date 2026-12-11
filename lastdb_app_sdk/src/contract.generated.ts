@@ -42,8 +42,20 @@ export const LAUNCH_ENVIRONMENT = ['LASTDB_APP', 'LASTDB_APP_DATA', 'LASTDB_HOME
 /** Every value of `AllSchemas`, in schema order. */
 export const AllSchemasValues = ['*'] as const;
 
-/** Every schema on the node. It names none of them. A listing may carry it at every app API version. */
+/** Every schema on the node. It names none of them. */
 export type AllSchemas = (typeof AllSchemasValues)[number];
+
+/** Every value of `AlternateKeyFill`, in schema order. */
+export const AlternateKeyFillValues = ['ready', 'filling'] as const;
+
+/** The fill state of one alternate key. */
+export type AlternateKeyFill = (typeof AlternateKeyFillValues)[number];
+
+/** Every value of `AppAudience`, in schema order. */
+export const AppAudienceValues = ['public', 'private'] as const;
+
+/** Who may install an app from the registry. */
+export type AppAudience = (typeof AppAudienceValues)[number];
 
 /** `POST /v1/x/app_bind` reply body. */
 export interface AppBindExtensionReply {
@@ -61,6 +73,173 @@ export interface AppBindExtensionRequest {
   database?: string;
   /** Optional launcher session directory name (`lastdb-launched-<32hex>`) under `/tmp`. */
   launcher_dir?: string;
+}
+
+/** The retention result of a declaration. */
+export type AppDeclareRetention = AppDeclareRetentionApplied | AppDeclareRetentionStillRunning;
+
+/** The manifest retention the declaration applied. */
+export interface AppDeclareRetentionApplied {
+  age_rule: string;
+  anchor: string;
+  change: RetentionChange;
+  confirmed_expire_existing: boolean;
+  effective: DbRetentionPolicy;
+  existing_records_may_expire: boolean;
+  notes: string[];
+  previous_ttl_seconds: null | number;
+  shortened: boolean;
+  source: 'manifest';
+  status: RetentionStatus;
+  /** Integer. Minimum 0. */
+  ttl_seconds: number;
+  warnings: string[];
+  blocked?: never;
+  declared?: never;
+}
+
+/** The manifest no longer declares a retention, but an earlier manifest TTL is still in force. */
+export interface AppDeclareRetentionStillRunning {
+  anchor: string;
+  blocked: null;
+  declared: false;
+  /** Always empty. Maximum items 0. */
+  notes: string[];
+  status: 'manifest_policy_still_running';
+  /** Integer. Minimum 0. */
+  ttl_seconds: number;
+  warnings: string[];
+  age_rule?: never;
+  change?: never;
+  confirmed_expire_existing?: never;
+  effective?: never;
+  existing_records_may_expire?: never;
+  previous_ttl_seconds?: never;
+  shortened?: never;
+  source?: never;
+}
+
+/** `POST /api/apps/declare-schema` reply body. */
+export interface AppDeclareSchemaReply {
+  app_id: string;
+  bind_eligible: boolean;
+  canonical: string;
+  definition_id: string;
+  descriptive_name: string | null;
+  identity_hash: string | null;
+  namespace: string;
+  ok: boolean;
+  resolution: 'register' | 'reuse';
+  retention?: AppDeclareRetention;
+  schema: string;
+  schema_name: string;
+  user_hash: string;
+  contact?: never;
+  databases?: never;
+  recipient_public_key?: never;
+  database?: never;
+  count?: never;
+  counts_included?: never;
+  full_included?: never;
+  identity_algo_version?: never;
+  newer_identity_algo_count?: never;
+  newer_identity_algo_schemas?: never;
+  ready?: never;
+  schemas?: never;
+  databaseId?: never;
+  entryHash?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
+  role?: never;
+  status?: never;
+  until_ms?: never;
+  writerSeq?: never;
+  any?: never;
+  any_period_ms?: never;
+  any_renew_until_ms?: never;
+  any_until_ms?: never;
+  members?: never;
+  heads?: never;
+  urls?: never;
+  url?: never;
+  link?: never;
+  mutation_id?: never;
+}
+
+/** The install plan of an app. */
+export interface AppInstall {
+  /** At most 4 follower processes. */
+  background?: BackgroundCommand[];
+  /** At least one command link. */
+  links: InstallLink[];
+  /** Steps that run after the links are made. */
+  post_install?: InstallStep[];
+  /** Steps that run before the links are made. */
+  prepare?: InstallStep[];
+  /** At least one step that proves the install works. */
+  probe: InstallStep[];
+  /** Programs that must be on the PATH. */
+  requires?: string[];
+  /** Steps that stop what post_install started. They run before a removal deletes anything. */
+  uninstall?: InstallStep[];
+}
+
+/** The app manifest, `lastdb-app.json`. Unknown keys are refused. */
+export interface AppManifest {
+  access: ManifestAccess;
+  /** The app API version the app is built against. It must be [`crate::APP_API_VERSION`]. Integer. Minimum 0. */
+  app_api_version: number;
+  app_id: string;
+  audience?: AppAudience;
+  /** The surfaces the app serves to other apps, for example `http`. */
+  contract_surfaces?: string[];
+  /** App id to the npm-style version range of a sibling app this app depends on. */
+  dependencies?: { [key: string]: string };
+  /** Present (and true) when this app is an indexer. */
+  indexer?: true;
+  /** App ids of the apps that index this app's records. */
+  indexers?: string[];
+  install: AppInstall;
+  metadata: AppMetadata;
+  run?: AppRun;
+  /** The schemas the app declares, in the stored list form. */
+  schemas?: DatabasesSchema[];
+  /** Skill name to skill. */
+  skills?: { [key: string]: AppSkill };
+  /** The git URL of the app source. */
+  source?: string;
+  /** App ids whose commands this app runs. */
+  uses?: string[];
+  /** The app's semantic version. */
+  version: string;
+}
+
+/** What a person sees about an app. */
+export interface AppMetadata {
+  description: string;
+  display_name: string;
+  homepage_url?: string;
+}
+
+/** How the launcher starts the app's long-running process. */
+export interface AppRun {
+  /** Path of the entrypoint inside the app source tree. */
+  entrypoint: string;
+  /** The program that runs the entrypoint, for example `bun` or `command`. */
+  runtime: string;
+}
+
+/** One skill an app ships for agents. */
+export interface AppSkill {
+  description: string;
+  /** Path of the skill file inside the app source tree. */
+  path: string;
+}
+
+/** A follower process the launcher keeps running after install. It names one of the app's own link commands. */
+export interface BackgroundCommand {
+  args?: string[];
+  command: string;
 }
 
 /** One changed record key in commit order. */
@@ -100,6 +279,9 @@ export interface ChangesRequest {
 /** 1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the default database. An unknown identifier is not_found and its message is "database is not registered on this node". Every database can be read where this node's key may read. /v1/write does what the grants of the database let this node's key do: applied (200) for a key that may write directly, pending (202) for one that may propose, permission_denied for one that may do neither. /v1/x/changes serves every database of the node. */
 export type DatabaseName = string;
 
+/** Lifecycle state of a database row. */
+export type DatabaseRowState = 'ready' | 'restoring';
+
 /** 1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field, or send JSON null, to use the personal database. A bad value is invalid_request and its message is invalid database identifier. An unknown identifier is not_found and its message is database is not registered on this node. list, create, and accept do not take this field. */
 export type DatabaseSelector = string;
 
@@ -127,12 +309,51 @@ export interface DatabasesAcceptLinkRequest {
   writer_seq?: never;
 }
 
+/** bootstrap_relay. */
 export interface DatabasesBootstrapRelayReply {
   databaseId: string;
   ok: boolean;
   url: string;
   user_hash: string;
-  [key: string]: unknown;
+  contact?: never;
+  databases?: never;
+  recipient_public_key?: never;
+  database?: never;
+  count?: never;
+  counts_included?: never;
+  full_included?: never;
+  identity_algo_version?: never;
+  newer_identity_algo_count?: never;
+  newer_identity_algo_schemas?: never;
+  ready?: never;
+  schemas?: never;
+  app_id?: never;
+  bind_eligible?: never;
+  canonical?: never;
+  definition_id?: never;
+  descriptive_name?: never;
+  identity_hash?: never;
+  namespace?: never;
+  resolution?: never;
+  retention?: never;
+  schema?: never;
+  schema_name?: never;
+  entryHash?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
+  role?: never;
+  status?: never;
+  until_ms?: never;
+  writerSeq?: never;
+  any?: never;
+  any_period_ms?: never;
+  any_renew_until_ms?: never;
+  any_until_ms?: never;
+  members?: never;
+  heads?: never;
+  urls?: never;
+  link?: never;
+  mutation_id?: never;
 }
 
 /** Return the first signed relay URL. 404 when no relays entry is held. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. */
@@ -187,17 +408,46 @@ export interface DatabasesDatabaseReply {
   database: DatabasesListItem;
   ok: boolean;
   user_hash: string;
-  [key: string]: unknown;
-}
-
-/** The owner declare-schema envelope. */
-export interface DatabasesDeclareReply {
-  definition_id: string;
-  ok: boolean;
-  resolution: 'register' | 'reuse';
-  schema_name: string;
-  user_hash: string;
-  [key: string]: unknown;
+  contact?: never;
+  databases?: never;
+  recipient_public_key?: never;
+  count?: never;
+  counts_included?: never;
+  full_included?: never;
+  identity_algo_version?: never;
+  newer_identity_algo_count?: never;
+  newer_identity_algo_schemas?: never;
+  ready?: never;
+  schemas?: never;
+  app_id?: never;
+  bind_eligible?: never;
+  canonical?: never;
+  definition_id?: never;
+  descriptive_name?: never;
+  identity_hash?: never;
+  namespace?: never;
+  resolution?: never;
+  retention?: never;
+  schema?: never;
+  schema_name?: never;
+  databaseId?: never;
+  entryHash?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
+  role?: never;
+  status?: never;
+  until_ms?: never;
+  writerSeq?: never;
+  any?: never;
+  any_period_ms?: never;
+  any_renew_until_ms?: never;
+  any_until_ms?: never;
+  members?: never;
+  heads?: never;
+  urls?: never;
+  url?: never;
+  link?: never;
+  mutation_id?: never;
 }
 
 /** On the app socket app_id is optional. A present string is passed to the owner handler as the schema namespace. Omit it and app_id is the calling app. On the owner socket app_id is required. The databases extension is the permission for declare_schema. The read list and the write list are not consulted. */
@@ -224,6 +474,7 @@ export interface DatabasesDeclareRequest {
   writer_seq?: never;
 }
 
+/** One member of the folded grants. */
 export interface DatabasesGrantMember {
   /** 64 lowercase hex characters. */
   nodeKey: string;
@@ -248,13 +499,45 @@ export interface DatabasesGrantReply {
   renew_until_ms?: number;
   role: 'read' | 'submit' | 'write';
   /** Present only on publication_status: pending or published, from the durable relay acknowledgement of this exact grant. */
-  status?: string;
+  status?: GrantPublicationState;
   /** Integer. Minimum 1. */
   until_ms: number;
   user_hash: string;
   /** Integer. Minimum 1. */
   writerSeq: number;
-  [key: string]: unknown;
+  contact?: never;
+  databases?: never;
+  recipient_public_key?: never;
+  database?: never;
+  count?: never;
+  counts_included?: never;
+  full_included?: never;
+  identity_algo_version?: never;
+  newer_identity_algo_count?: never;
+  newer_identity_algo_schemas?: never;
+  ready?: never;
+  schemas?: never;
+  app_id?: never;
+  bind_eligible?: never;
+  canonical?: never;
+  definition_id?: never;
+  descriptive_name?: never;
+  identity_hash?: never;
+  namespace?: never;
+  resolution?: never;
+  retention?: never;
+  schema?: never;
+  schema_name?: never;
+  any?: never;
+  any_period_ms?: never;
+  any_renew_until_ms?: never;
+  any_until_ms?: never;
+  members?: never;
+  heads?: never;
+  urls?: never;
+  url?: never;
+  link?: never;
+  mutation_id?: never;
 }
 
 /** Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Every grant has a grant end (until_ms), at most one grant period (period_ms, default 24 hours) ahead; without until_ms it is one period after the entry is signed. With renew_until_ms, owner devices renew the grant one period at a time while renew-until is ahead; a renewal copies the newest grant's role, so a weaker role applies from the next period. Grants only add: the grantee holds the strongest role among its grants in force. Removing a member is remove_member. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. Before the first snapshot is published, the call is 503 busy with Retry-After and signs nothing. */
@@ -300,7 +583,39 @@ export interface DatabasesGrantsReply {
   user_hash: string;
   /** Integer. Minimum 1. */
   writerSeq?: number;
-  [key: string]: unknown;
+  contact?: never;
+  databases?: never;
+  recipient_public_key?: never;
+  database?: never;
+  count?: never;
+  counts_included?: never;
+  full_included?: never;
+  identity_algo_version?: never;
+  newer_identity_algo_count?: never;
+  newer_identity_algo_schemas?: never;
+  ready?: never;
+  schemas?: never;
+  app_id?: never;
+  bind_eligible?: never;
+  canonical?: never;
+  definition_id?: never;
+  descriptive_name?: never;
+  identity_hash?: never;
+  namespace?: never;
+  resolution?: never;
+  retention?: never;
+  schema?: never;
+  schema_name?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
+  role?: never;
+  status?: never;
+  until_ms?: never;
+  heads?: never;
+  urls?: never;
+  url?: never;
+  link?: never;
+  mutation_id?: never;
 }
 
 /** Read the folded grants. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. */
@@ -326,6 +641,7 @@ export interface DatabasesGrantsRequest {
   writer_seq?: never;
 }
 
+/** One publisher-signed stream tip. */
 export interface DatabasesHead {
   deviceId: string;
   entryHash: string;
@@ -333,12 +649,51 @@ export interface DatabasesHead {
   writerSeq: number;
 }
 
+/** heads. */
 export interface DatabasesHeadsReply {
   databaseId: string;
   heads: DatabasesHead[];
   ok: boolean;
   user_hash: string;
-  [key: string]: unknown;
+  contact?: never;
+  databases?: never;
+  recipient_public_key?: never;
+  database?: never;
+  count?: never;
+  counts_included?: never;
+  full_included?: never;
+  identity_algo_version?: never;
+  newer_identity_algo_count?: never;
+  newer_identity_algo_schemas?: never;
+  ready?: never;
+  schemas?: never;
+  app_id?: never;
+  bind_eligible?: never;
+  canonical?: never;
+  definition_id?: never;
+  descriptive_name?: never;
+  identity_hash?: never;
+  namespace?: never;
+  resolution?: never;
+  retention?: never;
+  schema?: never;
+  schema_name?: never;
+  entryHash?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
+  role?: never;
+  status?: never;
+  until_ms?: never;
+  writerSeq?: never;
+  any?: never;
+  any_period_ms?: never;
+  any_renew_until_ms?: never;
+  any_until_ms?: never;
+  members?: never;
+  urls?: never;
+  url?: never;
+  link?: never;
+  mutation_id?: never;
 }
 
 /** Read the publisher-signed stream tips this node holds. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. */
@@ -377,11 +732,10 @@ export interface DatabasesListItem {
   /** 64 lowercase hex publisher node key on received databases; omitted on owned databases. */
   publisher?: string;
   role?: 'read' | 'submit' | 'write';
-  /** Lifecycle state (`"ready"` or `"restoring"`). */
-  state: string;
-  [key: string]: unknown;
+  state: DatabaseRowState;
 }
 
+/** list. */
 export interface DatabasesListReply {
   /** This node's public share contact (populated on `POST /v1/x/databases` `action = "list"`). */
   contact?: string;
@@ -390,9 +744,47 @@ export interface DatabasesListReply {
   /** 64 lowercase hex public Ed25519 node identity key matching `contact`. */
   recipient_public_key?: string;
   user_hash: string;
-  [key: string]: unknown;
+  database?: never;
+  count?: never;
+  counts_included?: never;
+  full_included?: never;
+  identity_algo_version?: never;
+  newer_identity_algo_count?: never;
+  newer_identity_algo_schemas?: never;
+  ready?: never;
+  schemas?: never;
+  app_id?: never;
+  bind_eligible?: never;
+  canonical?: never;
+  definition_id?: never;
+  descriptive_name?: never;
+  identity_hash?: never;
+  namespace?: never;
+  resolution?: never;
+  retention?: never;
+  schema?: never;
+  schema_name?: never;
+  databaseId?: never;
+  entryHash?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
+  role?: never;
+  status?: never;
+  until_ms?: never;
+  writerSeq?: never;
+  any?: never;
+  any_period_ms?: never;
+  any_renew_until_ms?: never;
+  any_until_ms?: never;
+  members?: never;
+  heads?: never;
+  urls?: never;
+  url?: never;
+  link?: never;
+  mutation_id?: never;
 }
 
+/** List the databases of this node: the default database, owned databases and received databases. */
 export interface DatabasesListRequest {
   action: 'list';
   databaseId?: never;
@@ -465,12 +857,51 @@ export interface DatabasesPublishAttempt {
   status: number | string | null;
 }
 
+/** relays. */
 export interface DatabasesRelaysReply {
   databaseId: string;
   ok: boolean;
   urls: string[];
   user_hash: string;
-  [key: string]: unknown;
+  contact?: never;
+  databases?: never;
+  recipient_public_key?: never;
+  database?: never;
+  count?: never;
+  counts_included?: never;
+  full_included?: never;
+  identity_algo_version?: never;
+  newer_identity_algo_count?: never;
+  newer_identity_algo_schemas?: never;
+  ready?: never;
+  schemas?: never;
+  app_id?: never;
+  bind_eligible?: never;
+  canonical?: never;
+  definition_id?: never;
+  descriptive_name?: never;
+  identity_hash?: never;
+  namespace?: never;
+  resolution?: never;
+  retention?: never;
+  schema?: never;
+  schema_name?: never;
+  entryHash?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
+  role?: never;
+  status?: never;
+  until_ms?: never;
+  writerSeq?: never;
+  any?: never;
+  any_period_ms?: never;
+  any_renew_until_ms?: never;
+  any_until_ms?: never;
+  members?: never;
+  heads?: never;
+  url?: never;
+  link?: never;
+  mutation_id?: never;
 }
 
 /** Read the relay URLs of the latest publisher-signed relays entry. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. */
@@ -520,10 +951,10 @@ export interface DatabasesRemoveMemberRequest {
   writer_seq?: never;
 }
 
-/** Success JSON for an action. */
-export type DatabasesReply = DatabasesListReply | DatabasesDatabaseReply | DatabasesSchemasReply | DatabasesDeclareReply | DatabasesGrantReply | DatabasesGrantsReply | DatabasesHeadsReply | DatabasesRelaysReply | DatabasesBootstrapRelayReply | DatabasesShareLinkReply | DatabasesStatusReply;
+/** Success JSON of any action. A client parses the reply type of the action it sent ([`crate::DATABASES_ACTION_REPLIES`]) rather than this union. */
+export type DatabasesReply = DatabasesListReply | DatabasesDatabaseReply | SchemasListReply | AppDeclareSchemaReply | DatabasesGrantReply | DatabasesGrantsReply | DatabasesHeadsReply | DatabasesRelaysReply | DatabasesBootstrapRelayReply | DatabasesShareLinkReply | DatabasesStatusReply;
 
-/** One action. A field from another action is invalid_request. */
+/** One action, selected by action. A field from another action is invalid_request. */
 export type DatabasesRequest = DatabasesListRequest | DatabasesCreateRequest | DatabasesAcceptLinkRequest | DatabasesSchemasRequest | DatabasesDeclareRequest | DatabasesGrantRequest | DatabasesRemoveMemberRequest | DatabasesGrantsRequest | DatabasesHeadsRequest | DatabasesRelaysRequest | DatabasesBootstrapRelayRequest | DatabasesShareLinkRequest | DatabasesWriteStatusRequest | DatabasesPublicationStatusRequest;
 
 /** ttl_days or ttl_seconds, not both. It sits beside schema, not inside it. */
@@ -535,29 +966,36 @@ export interface DatabasesRetention {
   ttl_seconds?: number;
 }
 
-/** The schema object the owner declare-schema route parses. name is required. Other fields are that object's fields. */
+/** The declared schema in the stored list form: fields is a list of names and each field's type is in field_types. record_keys is required. The node recomputes identity_hash and identity_hash_algo_version and sets owner_app_id to the namespace; seed-system refuses owner_app_id. */
 export interface DatabasesSchema {
+  descriptive_name?: string;
+  field_classifications?: { [key: string]: string[] };
+  field_declarations?: { [key: string]: string };
+  field_descriptions?: { [key: string]: string };
+  field_hashes?: { [key: string]: string };
+  field_interest_categories?: { [key: string]: string };
+  field_keys?: { [key: string]: SchemaFieldKey };
+  field_types?: { [key: string]: SchemaFieldValueType };
+  field_versions?: { [key: string]: number };
+  /** The field names, each with an entry in field_types. Field names are nonempty and contain no whitespace, control characters, commas or colons; "__record" is reserved. */
+  fields?: string[];
+  /** Records carry a file. Omitted when false. */
+  file_required?: boolean;
+  /** Ignored on declare: the node recomputes it. */
+  identity_hash?: string;
+  /** Ignored on declare: the node recomputes it. Integer. Minimum 0. */
+  identity_hash_algo_version?: number;
+  /** Schema name: <namespace>/<local> or a bare local name. Minimum length 1. */
   name: string;
-  [key: string]: unknown;
+  /** Ignored on declare: the node sets it to the namespace. Must be absent on seed-system. */
+  owner_app_id?: string;
+  purpose_statement?: string;
+  record_keys: SchemaRecordKeys;
+  /** Optional; when omitted it is inferred from record_keys.primary.kind. Must match it. */
+  schema_type?: DeclaredSchemaType;
 }
 
-export interface DatabasesSchemasReply {
-  /** Integer. Minimum 0. */
-  count: number;
-  counts_included?: boolean;
-  full_included?: boolean;
-  /** Integer. Minimum 0. */
-  identity_algo_version?: number;
-  /** Integer. Minimum 0. */
-  newer_identity_algo_count?: number;
-  newer_identity_algo_schemas?: string[];
-  ok: boolean;
-  ready?: boolean;
-  schemas: { [key: string]: unknown }[];
-  user_hash: string;
-  [key: string]: unknown;
-}
-
+/** List the schemas of a database. The reply is the GET /api/schemas reply. */
 export interface DatabasesSchemasRequest {
   action: 'schemas';
   database?: DatabaseSelector;
@@ -586,7 +1024,45 @@ export interface DatabasesShareLinkReply {
   link: string;
   ok: boolean;
   user_hash: string;
-  [key: string]: unknown;
+  contact?: never;
+  databases?: never;
+  recipient_public_key?: never;
+  database?: never;
+  count?: never;
+  counts_included?: never;
+  full_included?: never;
+  identity_algo_version?: never;
+  newer_identity_algo_count?: never;
+  newer_identity_algo_schemas?: never;
+  ready?: never;
+  schemas?: never;
+  app_id?: never;
+  bind_eligible?: never;
+  canonical?: never;
+  definition_id?: never;
+  descriptive_name?: never;
+  identity_hash?: never;
+  namespace?: never;
+  resolution?: never;
+  retention?: never;
+  schema?: never;
+  schema_name?: never;
+  entryHash?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
+  role?: never;
+  status?: never;
+  until_ms?: never;
+  writerSeq?: never;
+  any?: never;
+  any_period_ms?: never;
+  any_renew_until_ms?: never;
+  any_until_ms?: never;
+  members?: never;
+  heads?: never;
+  urls?: never;
+  url?: never;
+  mutation_id?: never;
 }
 
 /** POST /api/databases/{id}/share/link. Mint local open material from saved credentials and the home identity. Empty owner body. Does not call LastDB Cloud blob/bytes or share members. No cloud account is 409 no_cloud_account. Saved credentials that cannot be verified is 503 busy. */
@@ -612,11 +1088,51 @@ export interface DatabasesShareLinkRequest {
   writer_seq?: never;
 }
 
+/** write_status. */
 export interface DatabasesStatusReply {
   mutation_id: string;
   ok: true;
-  status: string;
-  [key: string]: unknown;
+  status: PendingWriteState;
+  contact?: never;
+  databases?: never;
+  recipient_public_key?: never;
+  user_hash?: never;
+  database?: never;
+  count?: never;
+  counts_included?: never;
+  full_included?: never;
+  identity_algo_version?: never;
+  newer_identity_algo_count?: never;
+  newer_identity_algo_schemas?: never;
+  ready?: never;
+  schemas?: never;
+  app_id?: never;
+  bind_eligible?: never;
+  canonical?: never;
+  definition_id?: never;
+  descriptive_name?: never;
+  identity_hash?: never;
+  namespace?: never;
+  resolution?: never;
+  retention?: never;
+  schema?: never;
+  schema_name?: never;
+  databaseId?: never;
+  entryHash?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
+  role?: never;
+  until_ms?: never;
+  writerSeq?: never;
+  any?: never;
+  any_period_ms?: never;
+  any_renew_until_ms?: never;
+  any_until_ms?: never;
+  members?: never;
+  heads?: never;
+  urls?: never;
+  url?: never;
+  link?: never;
 }
 
 /** POST /api/databases/{id}/write/status. What became of a write that waits for a node that may decide it, on any database of the node: pending, published, not_accepted, or unknown when this node signed no pending write under that id. A write the node applied itself does not wait and is unknown here. Omit database to ask the default database. */
@@ -643,33 +1159,352 @@ export interface DatabasesWriteStatusRequest {
   writer_seq?: never;
 }
 
+/** Schema retention policy. */
+export interface DbRetentionPolicy {
+  hash_partitions?: string[];
+  /** Integer. Minimum 0. */
+  overridden_manifest_ttl_seconds?: number;
+  source: DbRetentionSource;
+  /** Integer. Minimum 0. */
+  ttl_seconds: number;
+}
+
+/** Every value of `DbRetentionSource`, in schema order. */
+export const DbRetentionSourceValues = ['operator', 'manifest'] as const;
+
+/** Origin of a retention policy. */
+export type DbRetentionSource = (typeof DbRetentionSourceValues)[number];
+
+/** Every value of `DeclaredSchemaType`, in schema order. */
+export const DeclaredSchemaTypeValues = ['Hash', 'HashRange'] as const;
+
+/** The layout a declaration may name. */
+export type DeclaredSchemaType = (typeof DeclaredSchemaTypeValues)[number];
+
 /** Schema name to the definition id of the one version the app was built against. At most 256 entries. A name is 1 to 128 characters of ASCII letters, digits, underscore, dot, slash, or hyphen. A definition id is 64 lowercase hex characters. */
 export interface DefinitionMap {
   [key: string]: string;
 }
 
-/** code and message are always present. index is present when a write refusal concerns one mutation. reason is present when a write condition failed. Both are omitted on status 500. Other properties are allowed. A structured node error is placed in message as text; the reply does not keep the original JSON. A share call with no cloud account is 409 no_cloud_account and the message is "this node has no cloud account"; do not retry. The message "share configuration is not confirmed" is 503 busy when the node is connected, or when the saved cloud credentials could not be read or verified, and the service answer could not be confirmed. A 409 conflict on a share call is only the share revision conflict. A grant, remove_member, or publication_status call before this database has published its first snapshot is 503 busy with Retry-After. Authority entries stay unsigned until that snapshot, and the same call succeeds after it. */
+/** A refusal. code and message are always present. index is present when a write refusal concerns one mutation. reason is present when a write condition failed. detail is the structured body of a refusal that has one. index, reason and detail are omitted on status 500. A share call with no cloud account is 409 no_cloud_account and the message is "this node has no cloud account"; do not retry. The message "share configuration is not confirmed" is 503 share_configuration_unconfirmed. A 409 conflict on a share call is only the share revision conflict. A grant, remove_member, or publication_status call before this database has published its first snapshot is 503 busy with Retry-After. */
 export interface Error {
   code: ErrorCode;
+  /** The structured body of this refusal, when the node builds one. */
+  detail?: ErrorDetail;
   /** Zero-based position of the mutation this write refusal concerns. Omitted when the refusal is not about one mutation. Integer. Minimum 0. */
   index?: number;
   message: string;
   /** Why a write condition failed. exists: a create found a record. absent: a replace or a delete found none. revision: the record is at another revision. The message is mutation <index>: followed by one sentence for that reason, or the sentence alone when index is omitted. */
-  reason?: 'exists' | 'absent' | 'revision';
-  [key: string]: unknown;
+  reason?: ErrorReason;
 }
 
-/** Whole-request refusal envelope or per-item `/v1/read` error entry. */
+/** Every value of `ErrorCode`, in schema order. */
+export const ErrorCodeValues = ['invalid_request', 'permission_denied', 'not_found', 'conflict', 'no_cloud_account', 'too_large', 'busy', 'upgrading', 'birth_pending', 'key_filling', 'schema_absent', 'not_record_creator', 'expected_state_mismatch', 'internal', 'version_mismatch', 'share_configuration_unconfirmed', 'payment_required', 'invalid_share_configuration', 'schema_blocked', 'read_resource_limit', 'write_resource_limit', 'compaction_behind', 'storage_full', 'cas_conflict', 'field_value_too_large', 'unknown_fields', 'uds_worker_queue_full'] as const;
+
+/** Machine-readable refusal code. version_mismatch: the app declares another app API version than this node serves. */
+export type ErrorCode = (typeof ErrorCodeValues)[number];
+
+/** The structured detail the node builds for a refusal. Each variant is a closed object; its literal `error` field tells them apart. */
+export type ErrorDetail = ErrorDetailUpgrading | ErrorDetailBirthPending | ErrorDetailSchemaBlocked | ErrorDetailReadResourceLimit | ErrorDetailWriteResourceLimit | ErrorDetailCasConflict | ErrorDetailFieldValueTooLarge | ErrorDetailStorageFull | ErrorDetailUnknownFields | ErrorDetailShareConfiguration | ErrorDetailRuleRefusal | ErrorDetailQueueFull;
+
+/** A write or schema declaration on a joined database before its birth arrived (status 503). */
+export interface ErrorDetailBirthPending {
+  error: 'birth_pending';
+  message: string;
+  /** Integer. Minimum 0. */
+  retry_after_ms: number;
+  retry_after_secs?: never;
+  retryable?: never;
+  hint?: never;
+  actual?: never;
+  expected?: never;
+  key?: never;
+  ok?: never;
+  schema?: never;
+  limit?: never;
+  scope?: never;
+  size?: never;
+  detail?: never;
+  available_fields?: never;
+  schema_name?: never;
+  unknown_fields?: never;
+  status?: never;
+}
+
+/** A compare-and-set conflict (status 409). */
+export interface ErrorDetailCasConflict {
+  actual: string | null;
+  error: 'cas_conflict';
+  expected: string;
+  key: string;
+  message: string;
+  ok: false;
+  schema: string;
+  retry_after_ms?: never;
+  retry_after_secs?: never;
+  retryable?: never;
+  hint?: never;
+  limit?: never;
+  scope?: never;
+  size?: never;
+  detail?: never;
+  available_fields?: never;
+  schema_name?: never;
+  unknown_fields?: never;
+  status?: never;
+}
+
+/** A record over the record cap (status 413). */
+export interface ErrorDetailFieldValueTooLarge {
+  error: 'field_value_too_large';
+  hint: string;
+  /** Integer. Minimum 0. */
+  limit: number;
+  message: string;
+  ok: false;
+  scope: 'record';
+  /** Integer. Minimum 0. */
+  size: number;
+  retry_after_ms?: never;
+  retry_after_secs?: never;
+  retryable?: never;
+  actual?: never;
+  expected?: never;
+  key?: never;
+  schema?: never;
+  detail?: never;
+  available_fields?: never;
+  schema_name?: never;
+  unknown_fields?: never;
+  status?: never;
+}
+
+/** The owner socket worker queue is full (status 503, Retry-After 1). */
+export interface ErrorDetailQueueFull {
+  error: 'uds_worker_queue_full';
+  status: 'busy';
+  retry_after_ms?: never;
+  message?: never;
+  retry_after_secs?: never;
+  retryable?: never;
+  hint?: never;
+  actual?: never;
+  expected?: never;
+  key?: never;
+  ok?: never;
+  schema?: never;
+  limit?: never;
+  scope?: never;
+  size?: never;
+  detail?: never;
+  available_fields?: never;
+  schema_name?: never;
+  unknown_fields?: never;
+}
+
+/** A read over its resource limit (status 400). */
+export interface ErrorDetailReadResourceLimit {
+  error: 'read_resource_limit';
+  hint: 'request fewer records or fields';
+  message: string;
+  retryable: false;
+  retry_after_ms?: never;
+  retry_after_secs?: never;
+  actual?: never;
+  expected?: never;
+  key?: never;
+  ok?: never;
+  schema?: never;
+  limit?: never;
+  scope?: never;
+  size?: never;
+  detail?: never;
+  available_fields?: never;
+  schema_name?: never;
+  unknown_fields?: never;
+  status?: never;
+}
+
+/** A proposal the member's own record rule refused (403 or 409). */
+export interface ErrorDetailRuleRefusal {
+  error: RuleRefusalCode;
+  message: string;
+  retry_after_ms?: never;
+  retry_after_secs?: never;
+  retryable?: never;
+  hint?: never;
+  actual?: never;
+  expected?: never;
+  key?: never;
+  ok?: never;
+  schema?: never;
+  limit?: never;
+  scope?: never;
+  size?: never;
+  detail?: never;
+  available_fields?: never;
+  schema_name?: never;
+  unknown_fields?: never;
+  status?: never;
+}
+
+/** A blocked schema (status 503). */
+export interface ErrorDetailSchemaBlocked {
+  error: 'schema_blocked';
+  message: string;
+  /** Integer. */
+  retry_after_secs: 1;
+  retryable: true;
+  retry_after_ms?: never;
+  hint?: never;
+  actual?: never;
+  expected?: never;
+  key?: never;
+  ok?: never;
+  schema?: never;
+  limit?: never;
+  scope?: never;
+  size?: never;
+  detail?: never;
+  available_fields?: never;
+  schema_name?: never;
+  unknown_fields?: never;
+  status?: never;
+}
+
+/** A share link call: no cloud account (409) or unconfirmed configuration (503). */
+export interface ErrorDetailShareConfiguration {
+  error: ShareConfigurationCode;
+  message: string;
+  ok: false;
+  retry_after_ms?: never;
+  retry_after_secs?: never;
+  retryable?: never;
+  hint?: never;
+  actual?: never;
+  expected?: never;
+  key?: never;
+  schema?: never;
+  limit?: never;
+  scope?: never;
+  size?: never;
+  detail?: never;
+  available_fields?: never;
+  schema_name?: never;
+  unknown_fields?: never;
+  status?: never;
+}
+
+/** The host filesystem is full (status 507). */
+export interface ErrorDetailStorageFull {
+  detail: string;
+  error: 'storage_full';
+  hint: string;
+  message: string;
+  ok: false;
+  retryable: true;
+  retry_after_ms?: never;
+  retry_after_secs?: never;
+  actual?: never;
+  expected?: never;
+  key?: never;
+  schema?: never;
+  limit?: never;
+  scope?: never;
+  size?: never;
+  available_fields?: never;
+  schema_name?: never;
+  unknown_fields?: never;
+  status?: never;
+}
+
+/** A mutation names fields the schema does not have (status 400). */
+export interface ErrorDetailUnknownFields {
+  available_fields: string[];
+  error: 'unknown_fields';
+  message: string;
+  ok: false;
+  schema_name: string;
+  unknown_fields: string[];
+  retry_after_ms?: never;
+  retry_after_secs?: never;
+  retryable?: never;
+  hint?: never;
+  actual?: never;
+  expected?: never;
+  key?: never;
+  schema?: never;
+  limit?: never;
+  scope?: never;
+  size?: never;
+  detail?: never;
+  status?: never;
+}
+
+/** A write refused while a prepare-stop hold is set (status 503). */
+export interface ErrorDetailUpgrading {
+  error: 'upgrading';
+  /** Integer. Minimum 0. */
+  retry_after_ms: number;
+  message?: never;
+  retry_after_secs?: never;
+  retryable?: never;
+  hint?: never;
+  actual?: never;
+  expected?: never;
+  key?: never;
+  ok?: never;
+  schema?: never;
+  limit?: never;
+  scope?: never;
+  size?: never;
+  detail?: never;
+  available_fields?: never;
+  schema_name?: never;
+  unknown_fields?: never;
+  status?: never;
+}
+
+/** A write over its resource limit, or compaction behind (status 503). */
+export interface ErrorDetailWriteResourceLimit {
+  error: WriteLimitCode;
+  message: string;
+  /** Integer. */
+  retry_after_secs: 2;
+  retryable: true;
+  retry_after_ms?: never;
+  hint?: never;
+  actual?: never;
+  expected?: never;
+  key?: never;
+  ok?: never;
+  schema?: never;
+  limit?: never;
+  scope?: never;
+  size?: never;
+  detail?: never;
+  available_fields?: never;
+  schema_name?: never;
+  unknown_fields?: never;
+  status?: never;
+}
+
+/** The error body of every route at every error status, and the per-item `/v1/read` error entry. */
 export interface ErrorEnvelope {
   error: Error;
 }
+
+/** Every value of `ErrorReason`, in schema order. */
+export const ErrorReasonValues = ['exists', 'absent', 'revision'] as const;
+
+export type ErrorReason = (typeof ErrorReasonValues)[number];
 
 /** Field names and JSON values defined by the schema. This file cannot list them. */
 export interface FieldValues {
   [key: string]: unknown;
 }
 
-/** Present when the record has a file. name and media_type are null when the marker has none. size is the byte length. local is the path on this device, or null when this device does not have the bytes. path is present only when the read set file to true: a string when this device has the file, null when LastDB holds the bytes and there is no folder to place them. On the app socket that folder is the grant's data folder. On the owner socket it is file_dir. Other properties are allowed. */
+/** Present when the record has a file. name and media_type are null when the marker has none. size is the byte length. local is the path on this device, or null when this device does not have the bytes. path is present only when the read set file to true: a string when this device has the file, null when LastDB holds the bytes and there is no folder to place them. On the app socket that folder is the grant's data folder. On the owner socket it is file_dir. */
 export interface FileInfo {
   local: string | null;
   media_type: string | null;
@@ -677,7 +1512,6 @@ export interface FileInfo {
   path?: string | null;
   /** Integer. Minimum 0. */
   size: number;
-  [key: string]: unknown;
 }
 
 /** A regular file outside the LastDB home. The request carries no bytes. A path the node cannot link is invalid_request, and the message does not say whether the path exists. */
@@ -686,6 +1520,12 @@ export interface FileLink {
   name?: string;
   path: string;
 }
+
+/** Every value of `GrantPublicationState`, in schema order. */
+export const GrantPublicationStateValues = ['pending', 'published'] as const;
+
+/** Publication state of a grant this device authored. */
+export type GrantPublicationState = (typeof GrantPublicationStateValues)[number];
 
 /** Present when the record has an inline file. name and media_type are null when the marker has none. size is the byte length. sha256 is the lowercase hex content hash of the inline bytes. data is standard base64 of the inline bytes, fetched along with the record. Inline bytes are not placed as a path. */
 export interface InlineFileInfo {
@@ -699,19 +1539,52 @@ export interface InlineFileInfo {
   size: number;
 }
 
+/** One command an install links onto the PATH. */
+export interface InstallLink {
+  /** The command name. A reserved system or LastDB command name is refused. */
+  command: string;
+  /** Path of the executable inside the app source tree. */
+  source: string;
+}
+
+/** One command an install runs. */
+export interface InstallStep {
+  /** Exit codes that count as success. Default `[0]`. */
+  accept_exit?: number[];
+  /** The program and its arguments. No shell runs it. */
+  argv: string[];
+  /** Seconds before the step is stopped. Default 30. Integer. Minimum 0. */
+  timeout_s?: number;
+}
+
 /** Key on a reply. Both fields are present. Each is a string or null. A key-list hash is a string, possibly empty. A key-list range is null when the record has no range. */
 export interface Key {
   hash: string | null;
   range: string | null;
 }
 
-/** Primary or alternate key on a request. hash and range may be omitted. A null field is accepted. A keyed read requires a non-empty hash. */
+/** Primary or alternate key on a request. hash is required and must not be empty. range is present exactly when the schema's key has a range; the node checks that against the schema. */
 export interface KeyInput {
-  hash?: string | null;
-  range?: string | null;
+  /** Minimum length 1. */
+  hash: string;
+  range?: string;
 }
 
-/** The access block on the signed listing. Publish replaces each schema name with that name and its definition id. The string * stays * and means every schema. * is allowed at every app API version. Unknown keys are rejected. */
+/** The environment variables the launcher sets for an app process. The serialized names are the variable names. */
+export interface LaunchEnvironment {
+  /** The app id from the installed receipt, set on launches and registered lifecycle steps (probe, post_install). The app sends it as the X-LastDB-App header. POST /api/apps/register echoes the app id it was sent, and install sends this id. */
+  LASTDB_APP: string;
+  /** The app data directory, <apps root>/<app>/data. It stays in place across an upgrade and a launch. The grant records this path at install. */
+  LASTDB_APP_DATA: string;
+  /** Selected node home directory. Location only; app permissions still use the capability socket. */
+  LASTDB_HOME: string;
+  /** Absolute path of the per-app capability socket (/tmp/lastdb-app-<uuid>/<N>) bound via POST /api/apps/bind, or <LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock when the daemon is unavailable or the app is unbound. */
+  LASTDB_SOCKET_PATH: string;
+  /** Temporary directory the launcher creates at LASTDB_APP_DATA/tmp. */
+  TMPDIR: string;
+}
+
+/** The access block on the signed listing. Publish replaces each schema name with that name and its definition id. The string * stays * and means every schema. Unknown keys are rejected. */
 export interface ListingAccess {
   /** Extension names. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. Install grants only names this node advertises in GET /api/version. Maximum items 256. */
   extensions: string[];
@@ -724,18 +1597,259 @@ export interface ListingAccess {
 /** Schema name to definition id, or * for every schema. */
 export type ListingSchemaSide = AllSchemas | DefinitionMap;
 
-export interface MailboxReply {
-  ok: boolean;
-  [key: string]: unknown;
+/** Every value of `MailboxEnvironment`, in schema order. */
+export const MailboxEnvironmentValues = ['dev', 'prod'] as const;
+
+/** LastDB Cloud environment for a hosted mailbox action. Omitted: the explicit process environment, else the connected account's environment, else prod. */
+export type MailboxEnvironment = (typeof MailboxEnvironmentValues)[number];
+
+/** fetch reply. */
+export interface MailboxFetchReply {
+  /** The stored object, standard base64; null when no object is stored at the address. Pattern ^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$. */
+  object: string | null;
+  ok: true;
 }
 
-export interface MailboxRequest {
-  action: 'identity' | 'sign' | 'verify' | 'seal' | 'open' | 'register_voucher' | 'upload' | 'fetch';
-  environment?: 'dev' | 'prod';
-  [key: string]: unknown;
+/** Fetch a stored object from LastDB Cloud. */
+export interface MailboxFetchRequest {
+  action: 'fetch';
+  /** The object address: 64 lowercase hex characters, not all zeros. Pattern ^[0-9a-f]{64}$. */
+  address: string;
+  environment?: MailboxEnvironment;
+  kind: MailboxKind;
+  payload?: never;
+  purpose?: never;
+  statement?: never;
+  header?: never;
+  plaintext?: never;
+  recipient_key?: never;
+  object?: never;
+  ends_at_ms?: never;
+  voucher_hash?: never;
+  voucher?: never;
 }
 
-/** The access block a developer writes in the app manifest. Publish reads read, write, and extensions and ignores any other key. read and write are each a list of schema names or the string *. A schema name is 1 to 128 characters of ASCII letters, digits, underscore, dot, slash, or hyphen. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. A name that breaks those rules fails publish with one generic message. The schema entry itself is not defined here. */
+/** Clear object header. seal authenticates it as associated data; open returns it. */
+export interface MailboxHeader {
+  /** The object address: 64 lowercase hex characters, not all zeros. Pattern ^[0-9a-f]{64}$. */
+  address: string;
+  /** Milliseconds since the Unix epoch as a canonical decimal string (no leading zeros). A header with 0 is refused. Pattern ^(0|[1-9][0-9]*)$. */
+  issued_at_ms: string;
+  kind: MailboxKind;
+  /** Object header version. Always 1. Integer. */
+  version: 1;
+}
+
+/** identity reply. */
+export interface MailboxIdentityReply {
+  /** This device's id, 64 lowercase hex characters. Pattern ^[0-9a-f]{64}$. */
+  device_id: string;
+  /** This node's encryption key (X25519 form of node_key), 64 lowercase hex characters. Pattern ^[0-9a-f]{64}$. */
+  encryption_key: string;
+  environment: MailboxEnvironment;
+  /** This node's signing key (Ed25519), 64 lowercase hex characters. Pattern ^[0-9a-f]{64}$. */
+  node_key: string;
+  ok: true;
+}
+
+/** This node's app-scoped mailbox identity. */
+export interface MailboxIdentityRequest {
+  action: 'identity';
+  payload?: never;
+  purpose?: never;
+  statement?: never;
+  header?: never;
+  plaintext?: never;
+  recipient_key?: never;
+  object?: never;
+  address?: never;
+  ends_at_ms?: never;
+  environment?: never;
+  voucher_hash?: never;
+  voucher?: never;
+  kind?: never;
+}
+
+/** Every value of `MailboxKind`, in schema order. */
+export const MailboxKindValues = ['mailbox', 'deliver'] as const;
+
+/** Encrypted mailbox object kind. */
+export type MailboxKind = (typeof MailboxKindValues)[number];
+
+/** open reply. */
+export interface MailboxOpenReply {
+  header: MailboxHeader;
+  ok: true;
+  /** The opened bytes, standard base64 as the sender sealed them (may be empty). Pattern ^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$. */
+  plaintext: string;
+}
+
+/** Open a mailbox object sealed to this node for the calling app. */
+export interface MailboxOpenRequest {
+  action: 'open';
+  /** A sealed mailbox object (at most 65536 bytes). Canonical standard padded base64; a noncanonical encoding is refused. Minimum length 1. Maximum length 87384. Pattern ^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$. */
+  object: string;
+  payload?: never;
+  purpose?: never;
+  statement?: never;
+  header?: never;
+  plaintext?: never;
+  recipient_key?: never;
+  address?: never;
+  ends_at_ms?: never;
+  environment?: never;
+  voucher_hash?: never;
+  voucher?: never;
+  kind?: never;
+}
+
+/** register_voucher reply. */
+export interface MailboxRegisterVoucherReply {
+  ok: true;
+}
+
+/** Register a voucher with LastDB Cloud. Needs a connected paid account; environment must match it. */
+export interface MailboxRegisterVoucherRequest {
+  action: 'register_voucher';
+  /** Minimum length 1. */
+  address: string;
+  /** Voucher end, milliseconds since the Unix epoch. Integer. Minimum 0. */
+  ends_at_ms: number;
+  environment?: MailboxEnvironment;
+  /** Minimum length 1. */
+  voucher_hash: string;
+  payload?: never;
+  purpose?: never;
+  statement?: never;
+  header?: never;
+  plaintext?: never;
+  recipient_key?: never;
+  object?: never;
+  voucher?: never;
+  kind?: never;
+}
+
+/** Successful POST /v1/x/mailbox reply. The shape follows the request action; the reply carries no action field. */
+export type MailboxReply = MailboxIdentityReply | MailboxSignReply | MailboxVerifyReply | MailboxSealReply | MailboxOpenReply | MailboxRegisterVoucherReply | MailboxUploadReply | MailboxFetchReply;
+
+/** POST /v1/x/mailbox. Requires the mailbox extension. One closed object per action. */
+export type MailboxRequest = MailboxIdentityRequest | MailboxSignRequest | MailboxVerifyRequest | MailboxSealRequest | MailboxOpenRequest | MailboxRegisterVoucherRequest | MailboxUploadRequest | MailboxFetchRequest;
+
+/** seal reply. */
+export interface MailboxSealReply {
+  /** The sealed mailbox object. Canonical standard padded base64. Minimum length 1. Maximum length 87384. Pattern ^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$. */
+  object: string;
+  ok: true;
+}
+
+/** Seal bytes for a recipient into a mailbox object. */
+export interface MailboxSealRequest {
+  action: 'seal';
+  header: MailboxHeader;
+  /** The bytes to seal. The sealed object must fit 65536 bytes. Canonical standard padded base64; a noncanonical encoding is refused. Minimum length 1. Maximum length 2097152. Pattern ^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$. */
+  plaintext: string;
+  /** Recipient encryption key (X25519), 64 lowercase hex characters, not all zeros. Pattern ^[0-9a-f]{64}$. */
+  recipient_key: string;
+  payload?: never;
+  purpose?: never;
+  statement?: never;
+  object?: never;
+  address?: never;
+  ends_at_ms?: never;
+  environment?: never;
+  voucher_hash?: never;
+  voucher?: never;
+  kind?: never;
+}
+
+/** sign reply. */
+export interface MailboxSignReply {
+  ok: true;
+  /** The canonical signed statement. Canonical standard padded base64. Minimum length 1. Maximum length 2097152. Pattern ^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$. */
+  statement: string;
+}
+
+/** Sign payload for the calling app and purpose. */
+export interface MailboxSignRequest {
+  action: 'sign';
+  /** Any JSON value chosen by the app. Its JSON encoding must fit the signed statement cap. */
+  payload: unknown;
+  /** Statement purpose: 1 to 80 ASCII letters, digits, '-', '_' or '.'. Minimum length 1. Maximum length 80. Pattern ^[A-Za-z0-9._-]+$. */
+  purpose: string;
+  statement?: never;
+  header?: never;
+  plaintext?: never;
+  recipient_key?: never;
+  object?: never;
+  address?: never;
+  ends_at_ms?: never;
+  environment?: never;
+  voucher_hash?: never;
+  voucher?: never;
+  kind?: never;
+}
+
+/** upload reply. */
+export interface MailboxUploadReply {
+  /** Stored object key: m/<address> or d/<address>. Pattern ^[md]/. */
+  key: string;
+  ok: true;
+  /** Lowercase hex SHA-256 of the stored bytes. Pattern ^[0-9a-f]{64}$. */
+  sha256: string;
+  /** Stored byte count. Integer. Minimum 0. */
+  size: number;
+}
+
+/** Store a sealed object in LastDB Cloud. */
+export interface MailboxUploadRequest {
+  action: 'upload';
+  environment?: MailboxEnvironment;
+  /** The sealed object to store. Canonical standard padded base64; a noncanonical encoding is refused. Minimum length 1. Maximum length 2097152. Pattern ^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$. */
+  object: string;
+  /** Upload with this voucher instead of the connected paid account. */
+  voucher?: string;
+  payload?: never;
+  purpose?: never;
+  statement?: never;
+  header?: never;
+  plaintext?: never;
+  recipient_key?: never;
+  address?: never;
+  ends_at_ms?: never;
+  voucher_hash?: never;
+  kind?: never;
+}
+
+/** verify reply. */
+export interface MailboxVerifyReply {
+  ok: true;
+  /** The signed JSON value. */
+  payload: unknown;
+  /** The signer's node key, 64 lowercase hex characters. Pattern ^[0-9a-f]{64}$. */
+  signer: string;
+}
+
+/** Verify a statement signed for the calling app and purpose. */
+export interface MailboxVerifyRequest {
+  action: 'verify';
+  /** Statement purpose: 1 to 80 ASCII letters, digits, '-', '_' or '.'. Minimum length 1. Maximum length 80. Pattern ^[A-Za-z0-9._-]+$. */
+  purpose: string;
+  /** A signed statement returned by sign. Canonical standard padded base64; a noncanonical encoding is refused. Minimum length 1. Maximum length 2097152. Pattern ^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$. */
+  statement: string;
+  payload?: never;
+  header?: never;
+  plaintext?: never;
+  recipient_key?: never;
+  object?: never;
+  address?: never;
+  ends_at_ms?: never;
+  environment?: never;
+  voucher_hash?: never;
+  voucher?: never;
+  kind?: never;
+}
+
+/** The access block a developer writes in the app manifest: read, write, and extensions. Any other key is refused. read and write are each a list of schema names or the string *. A schema name is 1 to 128 characters of ASCII letters, digits, underscore, dot, slash, or hyphen. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. A name that breaks those rules fails publish with one generic message. The schema entry itself is not defined here. */
 export interface ManifestAccess {
   /** Extension names the app calls. Install grants only names this node advertises in GET /api/version. * is not a value here. */
   extensions: ManifestNameList;
@@ -743,7 +1857,6 @@ export interface ManifestAccess {
   read: ManifestSchemaSide;
   /** Schemas the app writes. * means every schema and names none. It does not grant read. */
   write: ManifestSchemaSide;
-  [key: string]: unknown;
 }
 
 /** Maximum items 256. */
@@ -755,7 +1868,10 @@ export type ManifestSchemaSide = AllSchemas | ManifestNameList;
 /** One typed value of an order_by part of a marked field: text, an integer, or a boolean. A Date or a DateTime is text in its usual form. */
 export type OrderValue = string | number | boolean;
 
-/** One of the range forms. The first three take text and serve the primary key; the first also reads every record under one value of a field marked as an alternate key. The others serve a field marked as an alternate key or as sorted, and take lists of typed values. Any other combination is invalid_request on that read item. JSON null for prefix, start, or end is treated as absent by the parser and is not one of these forms. */
+/** What became of a write that waits for a node that may decide it. */
+export type PendingWriteState = ('pending' | 'published' | 'not_accepted') | 'unknown';
+
+/** One of the range forms. The first three take text and serve the primary key; the first also reads every record under one value of a field marked as an alternate key. The others serve a field marked as an alternate key or as sorted, and take lists of typed values. Any other combination is refused: the request is HTTP 400 invalid_request. JSON null for prefix, start, or end is not one of these forms and is refused. */
 export type Range = RangeAll | RangePrefix | RangeBounds | RangeSorted | RangeFieldPrefix | RangeFieldFrom | RangeFieldUntil;
 
 /** Every record under one hash. */
@@ -838,10 +1954,10 @@ export interface ReadByRange {
   key?: never;
 }
 
-/** One read. A key and a range together match none of these forms. The node still parses that combination and returns invalid_request on that item inside HTTP 200. A key list that also sets via, file, or file_dir does the same and also matches none of these forms. A keyed cursor is URL-safe base64 with no padding. A key-list cursor is a storage key. Both are opaque strings. */
-export type ReadItem = ReadByKey | ReadByRange | ReadKeyList | ReadWithoutKey;
+/** One read: by one key, by a range, or a list of the schema's primary keys. A body that matches none of these forms (no key and no range without keys_only, a key and a range together, or a key list that sets via, file, or file_dir) is refused: the request is HTTP 400 invalid_request with index set to the read's position. A keyed cursor is URL-safe base64 with no padding. A key-list cursor is a storage key. Both are opaque strings. */
+export type ReadItem = ReadByKey | ReadByRange | ReadKeyList;
 
-/** Lists the primary keys of the schema. The node returns invalid_request on that item inside HTTP 200 when limit is 0. The page default is 100. A limit above 1000 is capped at 1000 and is not rejected. The cursor is a storage key. via, file, and file_dir are not properties of this form. The node also returns that item error when a key list sets them. */
+/** Lists the primary keys of the schema. The node returns invalid_request on that item inside HTTP 200 when limit is 0. The page default is 100. A limit above 1000 is capped at 1000 and is not rejected. The cursor is a storage key. via, file, and file_dir are not properties of this form. */
 export interface ReadKeyList {
   /** Opaque storage key from next_cursor of the previous page. */
   cursor?: string;
@@ -880,32 +1996,12 @@ export interface ReadReply {
 
 /** `POST /v1/read` request body. */
 export interface ReadRequest {
-  /** At least one read and at most 64. An empty list or a longer list is HTTP 400. Minimum items 1. Maximum items 64. */
+  /** At least one read and at most 64. An empty list, a longer list, or a read that matches no form is HTTP 400. Minimum items 1. Maximum items 64. */
   reads: ReadItem[];
 }
 
 /** A records page, a keys page, or one item error. */
 export type ReadResult = ReadRecordsPage | ReadKeysPage | ErrorEnvelope;
-
-/** No key and no range, and keys_only is absent or false. The node accepts this shape and returns invalid_request on that item inside HTTP 200. A read of records still names a key or a range. */
-export interface ReadWithoutKey {
-  /** Opaque token. This form does not run a read. */
-  cursor?: string;
-  database?: DatabaseName;
-  /** When set with no key and no range, the node returns invalid_request on this item. */
-  file?: boolean;
-  /** When set with no key and no range, the node returns invalid_request on this item. On a keyed read it is owner-socket only and requires file. */
-  file_dir?: string;
-  /** Must be false when present. Omit it for the same item error. */
-  keys_only?: false;
-  /** Page size. This form does not run a read. Integer. Minimum 0. */
-  limit?: number;
-  schema: SchemaName;
-  /** Name of a field marked as an alternate key or as sorted. With no key and no range the node returns invalid_request on this item. */
-  via?: string;
-  key?: never;
-  range?: never;
-}
 
 /** One record. created_by and updated_by are lowercase hex node keys set by the database. The node omits each key when the record has no value for it. It does not send null. file is null when the record has no file. inline_file is null when the record has no inline file. */
 export interface Record {
@@ -920,8 +2016,220 @@ export interface Record {
   updated_by?: string;
 }
 
+/** Every value of `RetentionChange`, in schema order. */
+export const RetentionChangeValues = ['unchanged', 'shortened', 'lengthened', 'new'] as const;
+
+/** How a declaration changed the manifest TTL. */
+export type RetentionChange = (typeof RetentionChangeValues)[number];
+
+/** Every value of `RetentionStatus`, in schema order. */
+export const RetentionStatusValues = ['applied', 'updated', 'unchanged', 'operator_override'] as const;
+
+/** What a declaration did to the schema's retention policy. */
+export type RetentionStatus = (typeof RetentionStatusValues)[number];
+
+/** Every value of `RuleRefusalCode`, in schema order. */
+export const RuleRefusalCodeValues = ['not_record_creator', 'expected_state_mismatch'] as const;
+
+/** The code of a proposal refused by the member's own record rule. */
+export type RuleRefusalCode = (typeof RuleRefusalCodeValues)[number];
+
+/** true finds records by the field's value; an order_by object also orders them. */
+export type SchemaAlternateKeyMark = boolean | SchemaOrderBy;
+
+/** The state of one alternate key, by the marked field name a read gives in via. */
+export interface SchemaAlternateKeyState {
+  /** Records the fill walked. Only while filling. Integer. Minimum 0. */
+  records_done?: number;
+  /** Live records when the fill began. Only while filling, once counted. Integer. Minimum 0. */
+  records_total?: number;
+  state: AlternateKeyFill;
+}
+
+/** A stored schema definition as the node serializes it. Empty maps, false file_required and absent options are omitted. */
+export interface SchemaDefinition {
+  descriptive_name?: string;
+  field_classifications?: { [key: string]: string[] };
+  field_declarations?: { [key: string]: string };
+  field_descriptions?: { [key: string]: string };
+  field_hashes?: { [key: string]: string };
+  field_interest_categories?: { [key: string]: string };
+  field_keys?: { [key: string]: SchemaFieldKey };
+  field_types?: { [key: string]: SchemaFieldValueType };
+  field_versions?: { [key: string]: number };
+  /** The field names; null when the definition has none. */
+  fields: string[] | null;
+  /** Records carry a file. Omitted when false. */
+  file_required?: boolean;
+  identity_hash?: string;
+  /** Integer. Minimum 0. */
+  identity_hash_algo_version?: number;
+  /** Schema name: <namespace>/<local> or a bare local name. Minimum length 1. */
+  name: string;
+  owner_app_id?: string;
+  purpose_statement?: string;
+  record_keys?: SchemaRecordKeys;
+  schema_type: SchemaType;
+}
+
+/** The mark of one field. A field is an alternate key or sorted, not both. At most 16 marked fields. */
+export interface SchemaFieldKey {
+  alternate_key?: SchemaAlternateKeyMark;
+  sorted?: SchemaFieldOrder;
+}
+
+/** The order of a sorted field, or of one order_by part. */
+export type SchemaFieldOrder = 'ascending' | 'largest_first';
+
+/** A field type. A bare name, or a one-key object for Array, Map, Object and OneOf. */
+export type SchemaFieldValueType = ('String' | 'Integer' | 'Float' | 'Number' | 'Boolean' | 'Null' | 'Any' | 'Date' | 'DateTime') | { Array: SchemaFieldValueType } | { Map: SchemaFieldValueType } | { Object: { [key: string]: SchemaFieldValueType } } | { OneOf: SchemaFieldValueType[] };
+
+/** One schema of GET /api/schemas and of the databases schemas action. Without include_full only name, descriptive_name, purpose_statement, schema_type, record_keys, fields, identity_hash, owner_app_id and state come from the definition; include_full adds the other definition fields. */
+export interface SchemaListRow {
+  /** With include_definitions. The wire form the definition id hashes; null when the schema is not loaded. */
+  definition?: null | SchemaDefinition;
+  /** With include_definition_ids. The portable definition id, 64 lowercase hex characters; null when it cannot be computed. Pattern ^[0-9a-f]{64}$. */
+  definition_id?: string | null;
+  descriptive_name?: string;
+  field_classifications?: { [key: string]: string[] };
+  field_declarations?: { [key: string]: string };
+  field_descriptions?: { [key: string]: string };
+  field_hashes?: { [key: string]: string };
+  field_interest_categories?: { [key: string]: string };
+  /** The field marks. With include_full it is the definition's map (omitted when empty); with include_definition_ids it is always present (null when the schema is not loaded). */
+  field_keys?: { [key: string]: SchemaFieldKey } | null;
+  field_types?: { [key: string]: SchemaFieldValueType };
+  field_versions?: { [key: string]: number };
+  /** The field names; null when the definition has none. */
+  fields: string[] | null;
+  /** Records carry a file. Omitted when false. */
+  file_required?: boolean;
+  /** Always null. */
+  has_data: null;
+  identity_hash?: string;
+  /** Integer. Minimum 0. */
+  identity_hash_algo_version?: number;
+  /** Present when the schema has alternate keys. */
+  key_states?: { [key: string]: SchemaAlternateKeyState };
+  /** Schema name: <namespace>/<local> or a bare local name. Minimum length 1. */
+  name: string;
+  owner_app_id?: string;
+  purpose_statement?: string;
+  /** Always null: the listing does not count records. */
+  record_count: null;
+  record_keys?: SchemaRecordKeys;
+  schema_type: SchemaType;
+  state: SchemaState;
+}
+
 /** Schema name. On the app socket the name must be exact. On the owner socket a loose form can resolve. An empty name is refused on changes. */
 export type SchemaName = string;
+
+/** The fields that order the records under one value. */
+export interface SchemaOrderBy {
+  /** Maximum items 8. */
+  order_by: SchemaOrderPart[];
+}
+
+/** One order_by part: a field name (ascending), or a field with its order. */
+export type SchemaOrderPart = string | SchemaOrderedField;
+
+/** One order_by part with its order. */
+export interface SchemaOrderedField {
+  field: string;
+  /** Default ascending. */
+  order?: SchemaFieldOrder;
+}
+
+/** The primary key of a schema. */
+export interface SchemaRecordKeyDefinition {
+  /** Omitted when false. A primary key cannot allow an absent address. */
+  allow_absent?: false;
+  kind: SchemaRecordKeyKind;
+  /** Required for hash_range, refused for hash. */
+  range_type?: SchemaFieldValueType;
+}
+
+/** Every value of `SchemaRecordKeyKind`, in schema order. */
+export const SchemaRecordKeyKindValues = ['hash', 'hash_range'] as const;
+
+/** The kind of a primary key. */
+export type SchemaRecordKeyKind = (typeof SchemaRecordKeyKindValues)[number];
+
+/** Explicit record keys. */
+export interface SchemaRecordKeys {
+  /** Named alternate keys are removed. Input: omit it or send {}. Output: always {}. */
+  alternates?: { [key: string]: never };
+  primary: SchemaRecordKeyDefinition;
+}
+
+/** Every value of `SchemaState`, in schema order. */
+export const SchemaStateValues = ['Available', 'Blocked'] as const;
+
+/** Whether a schema may be used. */
+export type SchemaState = (typeof SchemaStateValues)[number];
+
+/** Every value of `SchemaType`, in schema order. */
+export const SchemaTypeValues = ['Single', 'Hash', 'Range', 'HashRange'] as const;
+
+/** Stored schema layout. A declaration accepts only Hash and HashRange. */
+export type SchemaType = (typeof SchemaTypeValues)[number];
+
+/** `GET /api/schemas` reply body. */
+export interface SchemasListReply {
+  /** Integer. Minimum 0. */
+  count: number;
+  counts_included: boolean;
+  full_included: boolean;
+  /** Integer. Minimum 0. */
+  identity_algo_version: number;
+  /** Integer. Minimum 0. */
+  newer_identity_algo_count: number;
+  newer_identity_algo_schemas: string[];
+  ok: boolean;
+  ready: boolean;
+  schemas: SchemaListRow[];
+  user_hash: string;
+  contact?: never;
+  databases?: never;
+  recipient_public_key?: never;
+  database?: never;
+  app_id?: never;
+  bind_eligible?: never;
+  canonical?: never;
+  definition_id?: never;
+  descriptive_name?: never;
+  identity_hash?: never;
+  namespace?: never;
+  resolution?: never;
+  retention?: never;
+  schema?: never;
+  schema_name?: never;
+  databaseId?: never;
+  entryHash?: never;
+  period_ms?: never;
+  renew_until_ms?: never;
+  role?: never;
+  status?: never;
+  until_ms?: never;
+  writerSeq?: never;
+  any?: never;
+  any_period_ms?: never;
+  any_renew_until_ms?: never;
+  any_until_ms?: never;
+  members?: never;
+  heads?: never;
+  urls?: never;
+  url?: never;
+  link?: never;
+  mutation_id?: never;
+}
+
+/** Every value of `ShareConfigurationCode`, in schema order. */
+export const ShareConfigurationCodeValues = ['no_cloud_account', 'share_configuration_unconfirmed'] as const;
+
+/** The code of a share configuration refusal. */
+export type ShareConfigurationCode = (typeof ShareConfigurationCodeValues)[number];
 
 /** A create. It carries a record and no revision. A revision on a create is HTTP 400. A create may also link a file and an inline file by path. */
 export interface WriteCreate {
@@ -947,8 +2255,14 @@ export interface WriteDelete {
   record?: never;
 }
 
-/** One mutation: a create, a replace, or a delete. The node refuses a list that breaks those shapes with HTTP 400 and sets error.index. A condition that does not hold is HTTP 409. reason is exists, absent, or revision. */
+/** One mutation, selected by op: a create, a replace, or a delete. The node refuses a list that breaks those shapes with HTTP 400 and sets error.index. A condition that does not hold is HTTP 409. reason is exists, absent, or revision. */
 export type WriteItem = WriteCreate | WriteReplace | WriteDelete;
+
+/** Every value of `WriteLimitCode`, in schema order. */
+export const WriteLimitCodeValues = ['write_resource_limit', 'compaction_behind'] as const;
+
+/** The code of a write-side resource refusal. */
+export type WriteLimitCode = (typeof WriteLimitCodeValues)[number];
 
 /** A write that became a proposal. The record changes when a node that may decide the proposal publishes it. */
 export interface WritePending {
@@ -975,6 +2289,9 @@ export interface WriteReplace {
   schema: SchemaName;
 }
 
+/** `POST /v1/write` success reply: 200 applied or 202 pending. */
+export type WriteReply = WriteResult | WritePending;
+
 /** Every mutation names the same database. The list commits all or nothing. An empty list is HTTP 400. */
 export interface WriteRequest {
   /** Minimum items 1. Maximum items 1024. */
@@ -992,17 +2309,10 @@ export interface WriteResult {
   submission_sequence?: never;
 }
 
-/** Every value of `ErrorCode`, in schema order. */
-export const ErrorCodeValues = ['invalid_request', 'permission_denied', 'not_found', 'conflict', 'no_cloud_account', 'too_large', 'busy', 'upgrading', 'birth_pending', 'key_filling', 'schema_absent', 'not_record_creator', 'expected_state_mismatch', 'internal', 'version_mismatch', 'uds_worker_queue_full'] as const;
-
-export type ErrorCode = (typeof ErrorCodeValues)[number];
-
-export type WriteReply = WriteResult | WritePending;
-
 /** `POST /api/databases/accept` request body. */
 export interface AcceptDatabaseLinkRequest {
   link: string;
-  name?: string | null;
+  name?: string;
 }
 
 /** `POST /api/admin/shed` reply body. */
@@ -1010,54 +2320,33 @@ export interface AdminShedReply {
   ok: boolean;
   shed: ShedOutcome;
   user_hash: string;
-  [key: string]: unknown;
 }
 
 /** `alternate_index` object inside [`DbAlternateIndexReply`]. */
 export interface AlternateIndexBody {
-  action: string;
-  schemas: unknown[];
-  work: unknown;
-  [key: string]: unknown;
+  action: DbAlternateIndexAction;
+  schemas: DbAlternateIndexSchema[];
+  work: DbAlternateIndexWork[];
 }
 
 /** `POST /api/apps/bind` 200 OK reply body (raw JSON, no `ok` envelope). */
 export interface AppBindReply {
   data_dir: string;
   socket: string;
-  [key: string]: unknown;
 }
 
 /** `POST /api/apps/bind` request body. */
 export interface AppBindRequest {
   app: string;
-  database?: string | null;
-}
-
-/** `POST /api/apps/declare-schema` reply body. */
-export interface AppDeclareSchemaReply {
-  app_id: string;
-  bind_eligible: boolean;
-  canonical: string;
-  definition_id: string;
-  descriptive_name?: string | null;
-  identity_hash?: string | null;
-  namespace: string;
-  ok: boolean;
-  resolution: 'register' | 'reuse';
-  retention?: unknown;
-  schema: string;
-  schema_name: string;
-  user_hash: string;
-  [key: string]: unknown;
+  database?: string;
 }
 
 /** `POST /api/apps/declare-schema` (and `/api/databases/{database}/apps/declare-schema`) request body. */
 export interface AppDeclareSchemaRequest {
   app_id: string;
-  intent?: string | null;
-  retention?: unknown;
-  schema: unknown;
+  intent?: 'catalog_sync';
+  retention?: DatabasesRetention;
+  schema: DatabasesSchema;
 }
 
 /** Access block inside [`AppRegisterRequest`]. */
@@ -1068,22 +2357,23 @@ export interface AppRegisterAccess {
 }
 
 /** A list of schema names, or `"*"`, used inside [`AppRegisterAccess`]. */
-export type AppRegisterNameList = string[] | string;
+export type AppRegisterNameList = string[] | AllSchemas;
 
 /** `POST /api/apps/register` reply body. */
 export interface AppRegisterReply {
   app: string;
   ok: boolean;
   user_hash: string;
-  [key: string]: unknown;
 }
 
 /** `POST /api/apps/register` request body. */
 export interface AppRegisterRequest {
   access?: AppRegisterAccess;
   app: string;
+  /** The app API version the app's manifest declares. The node keeps it with the registration and binds only an app whose version is [`crate::APP_API_VERSION`]; any other version is refused with version_mismatch. Integer. Minimum 0. */
+  app_api_version: number;
   /** Absolute path of `<apps root>/<app>/data`. */
-  data?: string | null;
+  data?: string;
 }
 
 /** `POST /api/apps/unregister` reply body. */
@@ -1092,7 +2382,6 @@ export interface AppUnregisterReply {
   ok: boolean;
   removed: boolean;
   user_hash: string;
-  [key: string]: unknown;
 }
 
 /** `POST /api/apps/unregister` request body. */
@@ -1105,18 +2394,47 @@ export interface AutoIdentityReply {
   public_key: string;
   user_hash: string;
   user_id: string;
-  [key: string]: unknown;
 }
+
+/** Result of a sweep request (`reclaim=<nonce>`): `request` and what the sweep found. */
+export interface BackupReclaimReport {
+  cloud_bytes: null | number;
+  cloud_files: null | number;
+  dropped_files: null | number;
+  entries: null | number;
+  entry_bytes: null | number;
+  manifest_bytes: null | number;
+  message: string | null;
+  missing_files: null | number;
+  named_bytes: null | number;
+  named_files: null | number;
+  released_bytes: null | number;
+  request: string;
+  snapshot_blob_bytes: null | number;
+  snapshot_blobs: null | number;
+  snapshot_bytes: null | number;
+  snapshot_files: null | number;
+  snapshot_seq: null | number;
+  swept_at_ms: null | number;
+  capture_ms?: never;
+  files?: never;
+  streams?: never;
+  upload_ms?: never;
+  uploaded_bytes?: never;
+  uploaded_files?: never;
+}
+
+/** The result file of a snapshot or sweep request. */
+export type BackupReport = BackupSnapshotReport | BackupReclaimReport;
 
 /** `GET /api/backup/snapshot` reply body. */
 export interface BackupSnapshotGetReply {
-  database_id?: string | null;
-  error?: string | null;
+  database_id?: string;
+  error?: string;
   ok: boolean;
   ready: boolean;
-  report?: unknown;
+  report?: BackupReport;
   user_hash: string;
-  [key: string]: unknown;
 }
 
 /** `POST /api/backup/snapshot` reply body. */
@@ -1125,12 +2443,47 @@ export interface BackupSnapshotPostReply {
   nonce: string;
   ok: boolean;
   user_hash: string;
-  [key: string]: unknown;
+}
+
+/** Result of a snapshot request (`nonce=<nonce>`): `request` and the snapshot report. */
+export interface BackupSnapshotReport {
+  /** Integer. Minimum 0. */
+  capture_ms: number;
+  /** Integer. Minimum 0. */
+  files: number;
+  request: string;
+  /** Integer. Minimum 0. */
+  snapshot_bytes: number;
+  /** Integer. Minimum 0. */
+  snapshot_seq: number;
+  /** Integer. Minimum 0. */
+  streams: number;
+  /** Integer. Minimum 0. */
+  upload_ms: number;
+  /** Integer. Minimum 0. */
+  uploaded_bytes: number;
+  /** Integer. Minimum 0. */
+  uploaded_files: number;
+  cloud_bytes?: never;
+  cloud_files?: never;
+  dropped_files?: never;
+  entries?: never;
+  entry_bytes?: never;
+  manifest_bytes?: never;
+  message?: never;
+  missing_files?: never;
+  named_bytes?: never;
+  named_files?: never;
+  released_bytes?: never;
+  snapshot_blob_bytes?: never;
+  snapshot_blobs?: never;
+  snapshot_files?: never;
+  swept_at_ms?: never;
 }
 
 /** `POST /api/backup/snapshot` request body. */
 export interface BackupSnapshotRequest {
-  database?: string | null;
+  database?: string;
   /** For the first snapshot of a copied home only: erase what the relay holds of the database first (`database.reset`), then publish. The old relay copy is gone after it. */
   erase_old_backup?: boolean;
   /** Erase what the relay holds of the named owned database, which is not the default one, and stop syncing it on this node (`lastdb home copy --erase-old-backup`). No snapshot is taken: the reply has an empty nonce. A database with members is refused. */
@@ -1146,13 +2499,11 @@ export interface BootIdentityReply {
   /** Integer. Minimum 0. */
   process_start_ts: number;
   restart_cause: string;
-  [key: string]: unknown;
 }
 
 /** Build metadata block inside [`NodeStatusBody`]. */
 export interface BuildInfo {
   version: string;
-  [key: string]: unknown;
 }
 
 /** Live `GET /api/ops` and `lastdb ops --json` output shape. */
@@ -1163,8 +2514,190 @@ export interface CliOpsJson {
   /** Integer. Minimum 0. */
   uptime_secs: number;
   user_hash: string;
-  write_phases?: OpsWritePhases | null;
-  [key: string]: unknown;
+  write_phases?: OpsWritePhases;
+}
+
+/** `lastdb status --json` output shape. */
+export interface CliStatusJson {
+  app_socket: string;
+  build_agreement: string | null;
+  cli_build: string;
+  /** `status.cloud_sync` of the daemon; null when it is not running. */
+  cloud_sync: null | StatusCloudSync;
+  daemon_build: string | null;
+  daemon_pid_alive: boolean;
+  daemon_status: string;
+  /** `status.databases` of the daemon; null when it is not running. */
+  databases: null | StatusDatabasesSummary;
+  health_error: string | null;
+  home: string;
+  notes: string[];
+  relay_url: string | null;
+  running: boolean;
+  socket: string;
+  telemetry_enabled: boolean;
+  upgrade: string;
+  warm_set: null | CliWarmSet;
+}
+
+/** The warm set counters of `lastdb status --json`, from `native_disk` of `/api/db/native-status`. */
+export interface CliWarmSet {
+  /** Integer. Minimum 0. */
+  hits: number;
+  /** Integer. Minimum 0. */
+  limit_bytes: number;
+  /** Integer. Minimum 0. */
+  misses: number;
+  /** Integer. Minimum 0. */
+  purged: number;
+  /** Integer. Minimum 0. */
+  records: number;
+  /** Integer. Minimum 0. */
+  used_bytes: number;
+}
+
+/** Every value of `ClosedDatabaseState`, in schema order. */
+export const ClosedDatabaseStateValues = ['waiting', 'unavailable'] as const;
+
+/** The state of a database whose store is not open. */
+export type ClosedDatabaseState = (typeof ClosedDatabaseStateValues)[number];
+
+/** `lastdb admin backup init --json`: a fresh home with a new identity and its recovery phrase file. Nothing secret is printed. */
+export interface CloudBackupInitJson {
+  account_id: string;
+  cloud_sync_off: boolean;
+  environment: string;
+  home: string;
+  identity_seed_output: boolean;
+  local_store_opened: boolean;
+  network_request: boolean;
+  ok: boolean;
+  recovery_phrase_file: string;
+  recovery_phrase_output: boolean;
+  /** Always [`BACKUP_INIT_SCHEMA`]. */
+  schema: string;
+}
+
+/** `lastdb cloud connect --existing --json`: an existing account's API key is saved on this home. */
+export interface CloudConnectExistingJson {
+  account_id: string;
+  automatic_backup_enabled: boolean;
+  credentials_saved: boolean;
+  environment: string;
+  /** Prod only: the command to run next, when a payment is required. */
+  next_step?: string;
+  ok: boolean;
+  /** Prod only: whether prod cloud writes wait for a payment. */
+  payment_required?: boolean;
+  registration_attempted: boolean;
+  /** Present (and true) only when the running daemon must restart to capture writes. */
+  restart_required?: boolean;
+  /** Prod only: the subscription status, when LastDB Cloud answered the status request. */
+  subscription_status?: string;
+}
+
+/** `lastdb cloud connect --json`: this home is enrolled and its credentials are saved. */
+export interface CloudConnectJson {
+  account_id: string;
+  api_key_output: boolean;
+  automatic_backup_enabled: boolean;
+  cloud_sync_off: boolean;
+  credential_file: string;
+  credentials_saved: boolean;
+  database_writer_opened: boolean;
+  environment: string;
+  home: string;
+  local_store_opened: boolean;
+  local_store_read_only: boolean;
+  /** Prod only: the command to run next, when a payment is required. */
+  next_step?: string;
+  ok: boolean;
+  /** Prod only: whether prod cloud writes wait for a payment. */
+  payment_required?: boolean;
+  registration_attempted: boolean;
+  /** Present (and true) only when the running daemon must restart to capture writes. */
+  restart_required?: boolean;
+  restored_home: boolean;
+  /** Always [`CLOUD_CONNECT_SCHEMA`]. */
+  schema: string;
+  /** Prod only: the subscription status, when LastDB Cloud answered the status request. */
+  subscription_status?: string;
+}
+
+/** `lastdb admin backup recover-credentials-home --json`: a credentials-only home. Nothing secret is printed. */
+export interface CloudCredentialsRecoveryJson {
+  account_id: string;
+  api_key_output: boolean;
+  cloud_sync_off: boolean;
+  credentials_only: boolean;
+  data_directory_created: boolean;
+  device_id: string;
+  environment: string;
+  identity_seed_output: boolean;
+  local_store_opened: boolean;
+  ok: boolean;
+  /** Always [`CREDENTIALS_RECOVERY_SCHEMA`]. */
+  schema: string;
+}
+
+/** `lastdb cloud payment status --json`. */
+export interface CloudPaymentStatusJson {
+  account_id: string;
+  can_checkout: boolean;
+  can_manage: boolean;
+  configured: boolean;
+  environment: string;
+  ok: boolean;
+  review_required: boolean;
+  /** The subscription status LastDB Cloud reports. */
+  status: string;
+}
+
+/** `lastdb cloud payment checkout --json` and `lastdb cloud payment portal --json`: the hosted Stripe URL to open. */
+export interface CloudPaymentUrlJson {
+  /** The account of the saved credentials; null when they name none. */
+  account_id: string | null;
+  environment: string;
+  ok: boolean;
+  /** The Origin App credited by a checkout. Absent on the portal and on a checkout without one. */
+  origin_app?: string;
+  url: string;
+}
+
+/** `lastdb cloud restore --json`: the databases restored into a new home. */
+export interface CloudRestoreJson {
+  databases: CloudRestoredDatabase[];
+  destination: string;
+  ok: boolean;
+  /** The peak resident memory of the restore, where the system reports it; null elsewhere. */
+  peak_memory_bytes: null | number;
+}
+
+/** One database of [`CloudRestoreJson`]. */
+export interface CloudRestoredDatabase {
+  database_id: string;
+  /** Device streams read, not counting the stream of the birth. Integer. Minimum 0. */
+  devices: number;
+  /** Entries applied. Integer. Minimum 0. */
+  replayed: number;
+  /** The snapshot installed first; null when the relay held none. */
+  snapshot: null | CloudRestoredSnapshot;
+  /** The highest sequence number applied. Integer. Minimum 0. */
+  through: number;
+}
+
+/** The snapshot of a [`CloudRestoredDatabase`]. */
+export interface CloudRestoredSnapshot {
+  /** Integer. Minimum 0. */
+  bytes: number;
+  /** Integer. Minimum 0. */
+  download_ms: number;
+  /** Integer. Minimum 0. */
+  files: number;
+  /** Integer. Minimum 0. */
+  snapshot_seq: number;
+  /** Integer. Minimum 0. */
+  streams: number;
 }
 
 /** `POST /api/cloud/wake` reply body. */
@@ -1172,12 +2705,11 @@ export interface CloudWakeReply {
   ok: boolean;
   restarting: boolean;
   user_hash: string;
-  [key: string]: unknown;
 }
 
 /** `POST /api/databases` request body. */
 export interface CreateDatabaseRequest {
-  databaseId?: string | null;
+  databaseId?: string;
   name: string;
 }
 
@@ -1186,31 +2718,179 @@ export interface DatabaseWriteStatusRequest {
   mutation_id: string;
 }
 
+/** Every value of `DbAlternateIndexAction`, in schema order. */
+export const DbAlternateIndexActionValues = ['check', 'rebuild'] as const;
+
+/** The `action` of `POST /api/db/alternate-index`. */
+export type DbAlternateIndexAction = (typeof DbAlternateIndexActionValues)[number];
+
 /** `POST /api/db/alternate-index` reply body. */
 export interface DbAlternateIndexReply {
   alternate_index: AlternateIndexBody;
   ok: boolean;
   user_hash: string;
-  [key: string]: unknown;
 }
 
 /** `POST /api/db/alternate-index` request body. */
 export interface DbAlternateIndexRequest {
-  action: string;
-  schema?: string | null;
+  action: DbAlternateIndexAction;
+  schema?: string;
 }
+
+/** Check or rebuild result of one schema. */
+export interface DbAlternateIndexSchema {
+  /** Integer. Minimum 0. */
+  alternate_keys: number;
+  /** Integer. Minimum 0. */
+  millis: number;
+  /** Integer. Minimum 0. */
+  missing_rows: number;
+  /** Integer. Minimum 0. */
+  records: number;
+  /** Integer. Minimum 0. */
+  rows: number;
+  /** Integer. Minimum 0. */
+  rows_deleted: number;
+  /** Integer. Minimum 0. */
+  rows_not_matching: number;
+  /** Integer. Minimum 0. */
+  rows_without_record: number;
+  /** Integer. Minimum 0. */
+  rows_written: number;
+  schema: string;
+}
+
+/** One alternate-key fill or removal work row. */
+export interface DbAlternateIndexWork {
+  after?: string;
+  /** Integer. Minimum 0. */
+  done: number;
+  id: string;
+  name: string;
+  phase: DbAlternateIndexWorkPhase;
+  schema: string;
+  /** Integer. Minimum 0. */
+  total?: number;
+}
+
+/** Every value of `DbAlternateIndexWorkPhase`, in schema order. */
+export const DbAlternateIndexWorkPhaseValues = ['count', 'rows', 'records', 'remove'] as const;
+
+/** Phase of an alternate-key work row. */
+export type DbAlternateIndexWorkPhase = (typeof DbAlternateIndexWorkPhaseValues)[number];
+
+/** CAS delete recovery done at open. */
+export interface DbCasDeleteRecovery {
+  /** Integer. Minimum 0. */
+  cas_frontier_after: number;
+  /** Integer. Minimum 0. */
+  cas_frontier_before: number;
+  /** Integer. Minimum 0. */
+  intent_keys: number;
+  intent_released: boolean;
+  /** Integer. Minimum 0. */
+  main_frontier: number;
+  outcome: DbCasDeleteRecoveryOutcome;
+}
+
+/** Every value of `DbCasDeleteRecoveryOutcome`, in schema order. */
+export const DbCasDeleteRecoveryOutcomeValues = ['main_not_published', 'completed', 'already_complete'] as const;
+
+/** Outcome of CAS delete recovery at open. */
+export type DbCasDeleteRecoveryOutcome = (typeof DbCasDeleteRecoveryOutcomeValues)[number];
+
+/** Store frontiers and generations a cleanup targets or completed. */
+export interface DbCleanupBoundary {
+  /** Integer. Minimum 0. */
+  cas_frontier: number;
+  /** Integer. Minimum 0. */
+  cas_generation: number;
+  /** Integer. Minimum 0. */
+  main_frontier: number;
+  /** Integer. Minimum 0. */
+  main_generation: number;
+}
+
+/** Cleanup counters of one run home. */
+export interface DbCleanupHome {
+  /** Integer. Minimum 0. */
+  held_retired_bytes: number;
+  /** Integer. Minimum 0. */
+  merging_runs: number;
+  /** Integer. Minimum 0. */
+  removed_files: number;
+  /** Integer. Minimum 0. */
+  tiered_runs: number;
+}
+
+/** Every value of `DbCleanupPhase`, in schema order. */
+export const DbCleanupPhaseValues = ['idle', 'pending', 'running', 'waiting_for_reads', 'retrying', 'recovery_required', 'complete'] as const;
+
+/** Phase of the native cleanup. */
+export type DbCleanupPhase = (typeof DbCleanupPhaseValues)[number];
 
 /** `GET | POST /api/db/cleanup` reply body. */
 export interface DbCleanupReply {
-  cleanup: unknown;
+  cleanup: DbCleanupStatus;
   ok: boolean;
   user_hash: string;
-  [key: string]: unknown;
 }
 
 /** `POST /api/db/cleanup` request body. */
 export interface DbCleanupRequest {
-  request_id?: string | null;
+  request_id?: string;
+}
+
+/** Native cleanup status. */
+export interface DbCleanupStatus {
+  backup_copies_excluded: boolean;
+  cas: DbCleanupHome;
+  cas_home: string;
+  complete: boolean;
+  completed_at: null | number;
+  completed_through: null | DbCleanupBoundary;
+  last_error: string | null;
+  live_cas_orphan_repair_included: boolean;
+  main: DbCleanupHome;
+  main_home: string;
+  /** Integer. Minimum 0. */
+  merge_steps_since_resume: number;
+  phase: DbCleanupPhase;
+  request_id: string | null;
+  requested_at: null | number;
+  scope: string;
+  target: null | DbCleanupBoundary;
+  /** Integer. Minimum 0. */
+  version: number;
+}
+
+/** Warm set byte counters. */
+export interface DbCoreWarmBytes {
+  /** Integer. Minimum 0. */
+  limit_bytes: number;
+  /** Integer. Minimum 0. */
+  over_limit_admissions: number;
+  /** Integer. Minimum 0. */
+  peak_bytes: number;
+  /** Integer. Minimum 0. */
+  purged_bytes: number;
+  /** Integer. Minimum 0. */
+  record_bytes: number;
+  /** Integer. Minimum 0. */
+  used_bytes: number;
+}
+
+/** One delete audit ledger row. */
+export interface DbDeleteLedgerEntry {
+  at: string;
+  caller: string;
+  /** Integer. Minimum 0. */
+  file_records_erased: number;
+  key_fingerprint: string;
+  /** Integer. Minimum 0. */
+  records_erased: number;
+  schema: string;
+  verb: string;
 }
 
 /** `GET /api/db/delete-ledger` reply body. */
@@ -1218,41 +2898,104 @@ export interface DbDeleteLedgerReply {
   delete_ledger: DeleteLedgerBody;
   ok: boolean;
   user_hash: string;
-  [key: string]: unknown;
 }
 
 /** `POST /api/db/flush` reply body. */
 export interface DbFlushReply {
   durable: boolean;
-  native_flush: unknown;
+  native_flush: DbNativeFlush;
   ok: boolean;
   user_hash: string;
-  [key: string]: unknown;
+}
+
+/** Newest-key inventory of one run home. */
+export interface DbLogicalInventory {
+  complete: boolean;
+  /** Integer. Minimum 0. */
+  merged_keys: number;
+}
+
+/** `native_disk` of `/api/db/native-status`. */
+export interface DbNativeDisk {
+  accepted_batch: boolean;
+  /** Integer. Minimum 0. */
+  accepted_batches: number;
+  /** Integer. Minimum 0. */
+  accepted_sequence: number;
+  cas_delete_recovery: null | DbCasDeleteRecovery;
+  cleanup: DbCleanupStatus;
+  /** Integer. Minimum 0. */
+  completed_sequence: number;
+  core_warm_bytes: DbCoreWarmBytes;
+  /** Integer. Minimum 0. */
+  core_warm_held: number;
+  /** Integer. Minimum 0. */
+  core_warm_hits: number;
+  /** Integer. Minimum 0. */
+  core_warm_misses: number;
+  /** Integer. Minimum 0. */
+  core_warm_purged: number;
+  /** Integer. Minimum 0. */
+  frontier: number;
+  /** Integer. Minimum 0. */
+  generation: number;
+  /** Integer. Minimum 0. */
+  local_file_ref_bytes: number;
+  /** Integer. Minimum 0. */
+  warm_records: number;
+  writer_failed: boolean;
+}
+
+/** `native_flush` of `POST /api/db/flush`. */
+export interface DbNativeFlush {
+  /** Integer. Minimum 0. */
+  completed_sequence: number;
+  /** Integer. Minimum 0. */
+  frontier: number;
+  /** Integer. Minimum 0. */
+  generation: number;
+  /** Integer. Minimum 0. */
+  target_sequence: number;
 }
 
 /** `GET | POST /api/db/native-status` reply body. */
 export interface DbNativeStatusReply {
-  native_disk: unknown;
+  native_disk: DbNativeDisk;
   ok: boolean;
-  storage_diagnostics?: unknown;
+  storage_diagnostics?: DbStorageDiagnostics;
   user_hash: string;
-  [key: string]: unknown;
 }
 
 /** Optional `POST /api/db/native-status` request body when `LASTDB_SNAPSHOT_TIMING` is enabled. */
 export interface DbNativeStatusRequest {
   inventory?: boolean;
-  [key: string]: unknown;
 }
+
+/** Published root of one run home. */
+export interface DbRunHomeDiagnostics {
+  /** Integer. Minimum 0. */
+  frontier: number;
+  /** Integer. Minimum 0. */
+  generation: number;
+  inventory: null | DbLogicalInventory;
+}
+
+/** Every value of `DbSchemaRetentionAction`, in schema order. */
+export const DbSchemaRetentionActionValues = ['get', 'set', 'clear', 'partitions'] as const;
+
+/** The `action` of `POST /api/db/schema-retention`. */
+export type DbSchemaRetentionAction = (typeof DbSchemaRetentionActionValues)[number];
 
 /** `POST /api/db/schema-retention` reply for `action = "partitions"`. */
 export interface DbSchemaRetentionPartitionsReply {
-  next_cursor?: string | null;
+  next_cursor: string | null;
   observed_hash_partitions: string[];
   ok: boolean;
   schema: string;
   user_hash: string;
-  [key: string]: unknown;
+  anchor?: never;
+  existing_records_may_expire?: never;
+  retention_policy?: never;
 }
 
 /** `POST /api/db/schema-retention` reply for `action = "get" | "set" | "clear"`. */
@@ -1260,10 +3003,11 @@ export interface DbSchemaRetentionPolicyReply {
   anchor: string;
   existing_records_may_expire: boolean;
   ok: boolean;
-  retention_policy?: unknown;
+  retention_policy: null | DbRetentionPolicy;
   schema: string;
   user_hash: string;
-  [key: string]: unknown;
+  next_cursor?: never;
+  observed_hash_partitions?: never;
 }
 
 /** `POST /api/db/schema-retention` reply union. */
@@ -1271,32 +3015,63 @@ export type DbSchemaRetentionReply = DbSchemaRetentionPartitionsReply | DbSchema
 
 /** `POST /api/db/schema-retention` request body. */
 export interface DbSchemaRetentionRequest {
-  action: string;
+  action: DbSchemaRetentionAction;
   confirm_expire_existing?: boolean;
-  cursor?: string | null;
+  cursor?: string;
   hash_partitions?: string[];
-  /** Minimum 0. */
-  limit?: number | null;
+  /** Integer. Minimum 0. */
+  limit?: number;
   schema: string;
-  /** Minimum 0. */
-  ttl_seconds?: number | null;
-  [key: string]: unknown;
+  /** Integer. Minimum 0. */
+  ttl_seconds?: number;
+}
+
+/** Storage of one schema. */
+export interface DbSchemaStorage {
+  /** Integer. Minimum 0. */
+  bytes: number;
+  display_name?: string;
+  /** Integer. Minimum 0. */
+  record_bytes: number;
+  /** Integer. Minimum 0. */
+  record_count: number;
+  schema_name: string;
+}
+
+/** `schema_storage` of `GET /api/db/schemas`. */
+export interface DbSchemaStorageReport {
+  heavy: boolean;
+  /** RFC 3339 UTC timestamp. */
+  measured_at: string;
+  per_schema: DbSchemaStorage[];
+  /** Integer. Minimum 0. */
+  schema_count: number;
+  /** Integer. Minimum 0. */
+  total_logical_bytes: number;
+  /** Integer. Minimum 0. */
+  total_record_bytes: number;
+  /** Integer. Minimum 0. */
+  total_records: number;
 }
 
 /** `GET /api/db/schemas` reply body. */
 export interface DbSchemasReply {
   ok: boolean;
-  schema_storage: unknown;
+  schema_storage: DbSchemaStorageReport;
   user_hash: string;
-  [key: string]: unknown;
+}
+
+/** `storage_diagnostics` of `/api/db/native-status`. */
+export interface DbStorageDiagnostics {
+  cas: DbRunHomeDiagnostics;
+  main: DbRunHomeDiagnostics;
 }
 
 /** `delete_ledger` object inside [`DbDeleteLedgerReply`]. */
 export interface DeleteLedgerBody {
   /** Integer. Minimum 0. */
   count: number;
-  entries: unknown[];
-  [key: string]: unknown;
+  entries: DbDeleteLedgerEntry[];
 }
 
 /** `POST /api/schemas/drop` reply body. */
@@ -1304,91 +3079,76 @@ export interface DropSchemaReply {
   dropped: string[];
   existed: boolean;
   ok: boolean;
-  owner_app?: string | null;
-  schema?: string | null;
+  owner_app?: string;
+  schema?: string;
   user_hash: string;
-  [key: string]: unknown;
 }
 
 /** `POST /api/schemas/drop` request body. */
 export interface DropSchemaRequest {
   must_exist?: boolean;
+  /** Drop every schema this app owns. */
   owner_app?: string;
+  /** The schema to drop. Name schema or owner_app, not both. */
   schema?: string;
-  [key: string]: unknown;
 }
 
-/** Minimal owner-socket envelope reply. */
-export interface EnvelopeOkReply {
-  ok: boolean;
-  user_hash: string;
-  [key: string]: unknown;
-}
-
-/** `GET /health` 503 Service Unavailable reply body. */
-export interface HealthErrorReply {
-  error: string;
-  status: string;
-  [key: string]: unknown;
-}
-
-/** `GET /health` 200 OK reply body (raw JSON, no `ok` envelope). */
+/** `GET /health` 200 OK reply body (raw JSON, no `ok` envelope). A node whose storage requires recovery answers 503 with the error envelope (code busy, message storage_requires_recovery). */
 export interface HealthOkReply {
   /** Integer. Minimum 0. */
   api_version: number;
   capabilities: { [key: string]: boolean };
   extensions: string[];
   instance_id: string;
-  status: string;
-  [key: string]: unknown;
+  status: 'ok';
 }
 
 /** `status` object inside [`StatusReply`]. */
 export interface NodeStatusBody {
-  app_socket?: unknown;
+  app_socket: null | StatusUdsPool;
   build: BuildInfo;
-  cloud_sync: unknown;
-  commit_log?: unknown;
+  cloud_sync: StatusCloudSync;
+  commit_log: null | StatusCommitLog;
   databases: StatusDatabasesSummary;
   /** Integer. Minimum 0. */
   process_start_ts: number;
-  spool?: unknown;
-  uds?: unknown;
+  spool: null | StatusSpool;
+  uds: null | StatusUdsPool;
   /** Integer. Minimum 0. */
   uptime_secs: number;
-  [key: string]: unknown;
 }
 
 /** One row of `calls` in `GET /api/ops` and `lastdb ops --json`. */
 export interface OpsCallRow {
   call: string;
   caller: string;
-  client?: string | null;
+  /** The X-LastDB-Client name; null when the caller sent none. */
+  client: string | null;
   /** Integer. Minimum 0. */
   count: number;
   /** Integer. Minimum 0. */
   items: number;
-  /** Minimum 0. */
-  mean_ns?: number | null;
-  refused?: { [key: string]: number };
+  /** Integer. Minimum 0. */
+  mean_ns?: number;
+  /** Refused calls by error code. */
+  refused: { [key: string]: number };
   /** Integer. Minimum 0. */
   slowest_ns: number;
   /** Integer. Minimum 0. */
   total_ns: number;
-  [key: string]: unknown;
 }
 
 /** One row of `schemas` in `GET /api/ops` and `lastdb ops --json`. */
 export interface OpsSchemaRow {
   caller: string;
-  client?: string | null;
+  /** The X-LastDB-Client name; null when the caller sent none. */
+  client: string | null;
   /** Integer. Minimum 0. */
   items: number;
   op: string;
   schema: string;
   /** Integer. Minimum 0. */
   total_ns: number;
-  [key: string]: unknown;
 }
 
 /** One phase row inside [`OpsWritePhases`]. */
@@ -1398,7 +3158,6 @@ export interface OpsWritePhaseRow {
   slowest_ns: number;
   /** Integer. Minimum 0. */
   total_ns: number;
-  [key: string]: unknown;
 }
 
 /** Write phase timing summary in `GET /api/ops` and `lastdb ops --json`. */
@@ -1406,14 +3165,12 @@ export interface OpsWritePhases {
   phases: OpsWritePhaseRow[];
   /** Integer. Minimum 0. */
   writes: number;
-  [key: string]: unknown;
 }
 
 /** `POST /api/system/prepare-stop/cancel` reply body (raw JSON, no `ok` envelope). */
 export interface PrepareStopCancelReply {
   holding: boolean;
   was_holding: boolean;
-  [key: string]: unknown;
 }
 
 /** `POST /api/system/prepare-stop` reply body (raw JSON, no `ok` envelope). */
@@ -1421,12 +3178,12 @@ export interface PrepareStopReply {
   /** Integer. Minimum 0. */
   acked: number;
   cloud: string;
-  databases: unknown[];
+  /** The same rows as `status.databases.all`, default first. */
+  databases: StatusDatabaseRow[];
   detail: string;
   /** Integer. Minimum 0. */
   head: number;
-  unavailable?: string | null;
-  [key: string]: unknown;
+  unavailable: string | null;
 }
 
 /** `POST /api/system/prepare-stop` request body. */
@@ -1440,29 +3197,38 @@ export interface PrepareStopRequest {
 
 /** `GET /api/schema/{name}` reply body. */
 export interface SchemaDetailReply {
-  key_states?: { [key: string]: unknown };
+  /** The state of each alternate key, by marked field name. Empty when the schema has none. */
+  key_states: { [key: string]: SchemaAlternateKeyState };
   ok: boolean;
-  schema: unknown;
+  schema: SchemaWithState;
   user_hash: string;
-  [key: string]: unknown;
 }
 
-/** `GET /api/schemas` reply body. */
-export interface SchemasListReply {
+/** GET /api/schema/{name}: the stored definition with its state. */
+export interface SchemaWithState {
+  descriptive_name?: string;
+  field_classifications?: { [key: string]: string[] };
+  field_declarations?: { [key: string]: string };
+  field_descriptions?: { [key: string]: string };
+  field_hashes?: { [key: string]: string };
+  field_interest_categories?: { [key: string]: string };
+  field_keys?: { [key: string]: SchemaFieldKey };
+  field_types?: { [key: string]: SchemaFieldValueType };
+  field_versions?: { [key: string]: number };
+  /** The field names; null when the definition has none. */
+  fields: string[] | null;
+  /** Records carry a file. Omitted when false. */
+  file_required?: boolean;
+  identity_hash?: string;
   /** Integer. Minimum 0. */
-  count: number;
-  counts_included?: boolean;
-  full_included?: boolean;
-  /** Integer. Minimum 0. */
-  identity_algo_version?: number;
-  /** Integer. Minimum 0. */
-  newer_identity_algo_count?: number;
-  newer_identity_algo_schemas?: string[];
-  ok: boolean;
-  ready?: boolean;
-  schemas: unknown[];
-  user_hash: string;
-  [key: string]: unknown;
+  identity_hash_algo_version?: number;
+  /** Schema name: <namespace>/<local> or a bare local name. Minimum length 1. */
+  name: string;
+  owner_app_id?: string;
+  purpose_statement?: string;
+  record_keys?: SchemaRecordKeys;
+  schema_type: SchemaType;
+  state: SchemaState;
 }
 
 /** `POST /api/schemas/seed-system` reply body. */
@@ -1471,33 +3237,182 @@ export interface SeedSystemSchemaReply {
   source: string;
   system_seed_schema: string;
   user_hash: string;
-  [key: string]: unknown;
 }
 
 /** `POST /api/schemas/seed-system` request body. */
 export interface SeedSystemSchemaRequest {
   isolated_copy?: boolean;
-  schema: unknown;
+  /** The schema to seed. owner_app_id must be absent. */
+  schema: DatabasesSchema;
 }
 
 /** `shed` object inside [`AdminShedReply`]. */
 export interface ShedOutcome {
-  error?: string | null;
+  error: string | null;
   /** Integer. Minimum 0. */
   records_purged: number;
   target_met: boolean;
-  [key: string]: unknown;
 }
+
+/** Oldest queued upload waiting behind a send failure or relay refusal. */
+export interface StatusBlockedUpload {
+  authored_at_ms: null | number;
+  reason: string;
+  /** Integer. Minimum 0. */
+  writer_seq: number;
+}
+
+/** The catch-up of one database while it is behind what the relay kept. */
+export interface StatusCatchUp {
+  cause: string | null;
+  own_through: null | number;
+  phase: StatusCatchUpPhase;
+  relay_reached: boolean | null;
+}
+
+/** Every value of `StatusCatchUpPhase`, in schema order. */
+export const StatusCatchUpPhaseValues = ['behind', 'replacing', 'applying'] as const;
+
+/** Phase of the catch-up of a database that is behind what the relay kept. */
+export type StatusCatchUpPhase = (typeof StatusCatchUpPhaseValues)[number];
+
+/** A row of `databases.all` (and `databases` of prepare-stop) for a database whose store is not open. */
+export interface StatusClosedDatabaseRow {
+  default: boolean;
+  id: string;
+  state: ClosedDatabaseState;
+  commit_log?: never;
+  requires_recovery?: never;
+  spool?: never;
+  spool_acked?: never;
+  spool_head?: never;
+}
+
+/** `status.cloud_sync` of `GET /api/status`. `snapshot` and `reclaim` are the default (personal) database's. */
+export interface StatusCloudSync {
+  captures_accepted: boolean;
+  connected: boolean;
+  /** Sync progress by database id. */
+  databases: { [key: string]: StatusCloudSyncDatabase };
+  environment: string | null;
+  last_error: string | null;
+  payment_hold: boolean;
+  reclaim: StatusReclaim;
+  relay: StatusRelay;
+  snapshot: StatusSnapshot;
+}
+
+/** Upload, download, snapshot and cleanup progress of one database, under `cloud_sync.databases.<id>`. `last_turn_error` is present only after a failed turn. */
+export interface StatusCloudSyncDatabase {
+  catch_up: null | StatusCatchUp;
+  cleanup: null | StatusReclaim;
+  download: StatusDownloadSync;
+  last_turn_error?: string;
+  snapshot: null | StatusSnapshot;
+  upload: StatusUploadSync;
+  usage: null | StatusCloudUsage;
+}
+
+/** What this device put on the relay and the relay accepted, for one database. */
+export interface StatusCloudUsage {
+  /** Integer. Minimum 0. */
+  blob_bytes: number;
+  /** Integer. Minimum 0. */
+  blobs: number;
+  complete: boolean;
+  /** Integer. Minimum 0. */
+  entries: number;
+  /** Integer. Minimum 0. */
+  entry_bytes: number;
+  /** Integer. Minimum 0. */
+  released_blob_bytes: number;
+  /** Integer. Minimum 0. */
+  released_blobs: number;
+  /** Integer. Minimum 0. */
+  released_bytes: number;
+  /** Integer. Minimum 0. */
+  released_entries: number;
+  /** Integer. Minimum 0. */
+  since_ms: number;
+  /** Integer. Minimum 0. */
+  unconfirmed_blob_bytes: number;
+  /** Integer. Minimum 0. */
+  unconfirmed_blobs: number;
+}
+
+/** Ordered flushes of one store's commit log since it opened, and its memory layer. */
+export interface StatusCommitLog {
+  /** Integer. Minimum 0. */
+  flushes: number;
+  /** Integer. Minimum 0. */
+  mean_flush_micros: number;
+  /** Integer. Minimum 0. */
+  memory_bytes: number;
+  /** Integer. Minimum 0. */
+  memory_commits: number;
+  /** Integer. Minimum 0. */
+  slowest_flush_micros: number;
+  /** Integer. Minimum 0. */
+  total_flush_micros: number;
+}
+
+/** One database of the node, default first: an open row or a waiting/unavailable row, told apart by `state`. */
+export type StatusDatabaseRow = StatusOpenDatabaseRow | StatusClosedDatabaseRow;
 
 /** Databases summary block inside [`NodeStatusBody`]. */
 export interface StatusDatabasesSummary {
-  all: unknown[];
+  all: StatusDatabaseRow[];
   /** Integer. Minimum 0. */
   open: number;
-  registry_error?: string | null;
-  unavailable: unknown[];
-  waiting: unknown[];
-  [key: string]: unknown;
+  registry_error: string | null;
+  unavailable: StatusUnavailableDatabase[];
+  waiting: StatusUnavailableDatabase[];
+}
+
+/** Local applied tip of the signed-log pull for one database. */
+export interface StatusDownloadSync {
+  applied_through: null | number;
+  last_error: string | null;
+}
+
+/** A row of `databases.all` (and `databases` of prepare-stop) for an open database. */
+export interface StatusOpenDatabaseRow {
+  commit_log: null | StatusCommitLog;
+  default: boolean;
+  id: string;
+  requires_recovery: boolean;
+  spool: null | StatusSpool;
+  /** Integer. Minimum 0. */
+  spool_acked: number;
+  /** Integer. Minimum 0. */
+  spool_head: number;
+  state: 'open';
+}
+
+/** What the last finished sweep of this node found on the relay. Every count is null until a sweep finished. */
+export interface StatusReclaim {
+  cloud_bytes: null | number;
+  cloud_files: null | number;
+  dropped_files: null | number;
+  entries: null | number;
+  entry_bytes: null | number;
+  manifest_bytes: null | number;
+  message: string | null;
+  missing_files: null | number;
+  named_bytes: null | number;
+  named_files: null | number;
+  released_bytes: null | number;
+  snapshot_blob_bytes: null | number;
+  snapshot_blobs: null | number;
+  snapshot_bytes: null | number;
+  snapshot_files: null | number;
+  snapshot_seq: null | number;
+  swept_at_ms: null | number;
+}
+
+/** The contract revision of the relay this node syncs with. Empty until the relay answered. */
+export interface StatusRelay {
+  revision: null | number;
 }
 
 /** `GET /api/status` reply body. */
@@ -1505,27 +3420,78 @@ export interface StatusReply {
   ok: boolean;
   status: NodeStatusBody;
   user_hash: string;
-  [key: string]: unknown;
+}
+
+/** What this node knows about the newest snapshot of a database. */
+export interface StatusSnapshot {
+  bytes: null | number;
+  files: null | number;
+  manifest_sha256: string | null;
+  message: string | null;
+  relay: string | null;
+  snapshot_seq: null | number;
+  state: StatusSnapshotState;
+  streams: null | number;
+  taken_at_ms: null | number;
+  through_seq: null | number;
+}
+
+/** Every value of `StatusSnapshotState`, in schema order. */
+export const StatusSnapshotStateValues = ['none', 'in_progress', 'published', 'installed', 'blocked'] as const;
+
+/** The state of the newest snapshot of a database. */
+export type StatusSnapshotState = (typeof StatusSnapshotStateValues)[number];
+
+/** What the spool of a database holds (`status.spool` for the default database; `spool` of an open row of `databases.all`). */
+export interface StatusSpool {
+  /** Integer. Minimum 0. */
+  acked: number;
+  gap: boolean;
+  /** Integer. Minimum 0. */
+  head: number;
+  /** Integer. Minimum 0. */
+  retained_bytes: number;
+  snapshot_required: boolean;
+  uploaded_writer_seq: null | number;
+}
+
+/** Worker pool snapshot of one Unix socket listener (`status.uds` for the owner socket, `status.app_socket` for the app socket). */
+export interface StatusUdsPool {
+  /** Integer. Minimum 0. */
+  in_flight: number;
+  /** Integer. Minimum 0. */
+  queue_capacity: number;
+  /** Integer. Minimum 0. */
+  queue_full_rejects: number;
+  /** Integer. Minimum 0. */
+  submitted: number;
+  /** Integer. Minimum 0. */
+  workers: number;
+}
+
+/** A database whose store is not open on this node (`databases.unavailable[]` and `databases.waiting[]`). */
+export interface StatusUnavailableDatabase {
+  error: string;
+  id: string;
+}
+
+/** Positions in this device's durable upload queue for one database. */
+export interface StatusUploadSync {
+  last_error: string | null;
+  oldest_blocked: null | StatusBlockedUpload;
+  spool_confirmed_through: null | number;
+  spool_head: null | number;
 }
 
 /** `GET /api/version` reply body. */
 export interface VersionReply {
   /** Integer. Minimum 0. */
   api_version: number;
-  /** Integer. Minimum 0. */
+  /** The one app API version this node binds. Integer. Minimum 0. */
   app_api_version: number;
   build: string;
   capabilities: { [key: string]: boolean };
-  /** Integer. Minimum 0. */
-  current_outbox_format_version: number;
   extensions: string[];
   instance_id: string;
-  /** Integer. Minimum 0. */
-  min_supported_api_version: number;
-  /** Integer. Minimum 0. */
-  min_supported_app_api_version: number;
-  /** Integer. Minimum 0. */
-  min_supported_outbox_format_version: number;
   ok: boolean;
-  [key: string]: unknown;
 }

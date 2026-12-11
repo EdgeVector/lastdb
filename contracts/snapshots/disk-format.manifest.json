@@ -248,10 +248,6 @@
         "accepted_entries",
         "accepted_state"
       ],
-      "disk_run_legacy_cleared": [
-        "accepted_ids",
-        "accepted_id_order"
-      ],
       "namespace_routing": {
         "main": "records"
       },
@@ -290,18 +286,6 @@
         "replay_receipt": "signed-replay-receipt:",
         "replay_winner": "signed-replay-winner:",
         "replay_winner_schema_fields": "signed-replay-winner:schema-fields:",
-        "retired_prefixes": [
-          "portable-entry:",
-          "portable-inbox:",
-          "portable-inbox-index:",
-          "portable-progress:",
-          "portable-schema:",
-          "portable-schema-versions:",
-          "portable-replay-state",
-          "portable-restore-owner",
-          "portable-last-applied-peer",
-          "native-shared-schema-scope"
-        ],
         "signed_log": "signed-log:",
         "signed_log_max_key_bytes": 512,
         "signed_log_share": {
@@ -328,10 +312,7 @@
         ],
         "inline_file_family": "fi",
         "key_format_key": "layout:keys",
-        "record": "rk:",
-        "retired_prefixes": [
-          "ade:"
-        ]
+        "record": "rk:"
       },
       "schema_states": {
         "catalog_scan_start_hex": "01",
@@ -376,7 +357,6 @@
       "accepted_files_dir": "accepted-files",
       "cas_dir": "disk-cas",
       "creation_intent": "laststore-run-initializing",
-      "legacy_local_file_refs_file": "local-file-refs.json",
       "local_dir": "local",
       "local_file_refs_file": "local-file-refs.enc",
       "lock_file": "LOCK",
@@ -408,12 +388,6 @@
       "log_sync_wake_file": "wake",
       "logs_dir": "logs",
       "mailbox_disabled": "mailbox-disabled",
-      "mailbox_grant_suffix": ".grant",
-      "mailbox_invites_dir": "mailbox-invites",
-      "mailbox_join_suffix": ".join",
-      "mailbox_joins_dir": "mailbox-joins",
-      "mailbox_requests_dir": "mailbox-requests",
-      "mailbox_upload_suffix": ".upload",
       "metadata_never_index": ".metadata_never_index",
       "native_backup_device_id": ".native_backup_device_id",
       "native_backup_lock": ".native_backup_enrollment.lock",
@@ -456,11 +430,6 @@
       "dir_octal": "0o700",
       "private_file_octal": "0o600"
     },
-    "retired_paths": [
-      "disk-private",
-      "accepted-v1",
-      "received-databases"
-    ],
     "snapshot_whitelist": {
       "excluded_paths": [
         "disk-run/LOCK",
@@ -510,10 +479,6 @@
       "properties": {
         "action": {
           "type": "string"
-        },
-        "alternates": {
-          "description": "Legacy pre-marked-field alternate map accepted on read and omitted on write.",
-          "writeOnly": true
         },
         "contribution": true,
         "definition": true,
@@ -1811,7 +1776,8 @@
       "type": "object"
     },
     "ManagedAppReceiptFile": {
-      "description": "Installed managed app receipt at\n`<apps_root>/<app_id>/versions/<sha>-<ts>/lastdb-app-install.json`.",
+      "additionalProperties": false,
+      "description": "Installed managed app receipt at\n`<apps_root>/<app_id>/versions/<sha>-<ts>/lastdb-app-install.json`. This is the one\nreceipt type: every reader and writer of the file uses it.",
       "properties": {
         "app_id": {
           "type": "string"
@@ -1865,13 +1831,6 @@
     "ManagedDependenciesFile": {
       "anyOf": [
         {
-          "description": "Historical app ids without version requirements.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        {
           "additionalProperties": {
             "type": "string"
           },
@@ -1879,9 +1838,10 @@
           "type": "object"
         }
       ],
-      "description": "Dependency declaration stored inside [`ManagedListingFile`], matching both\nlegacy app-id lists and `#2171` npm semver range maps."
+      "description": "Dependency declaration stored inside [`ManagedListingFile`]: app ids mapped to\nnpm-compatible version ranges."
     },
     "ManagedListingFile": {
+      "additionalProperties": false,
       "description": "Publisher-signed listing record embedded inside [`ManagedAppReceiptFile`].",
       "properties": {
         "access": {
@@ -2821,22 +2781,6 @@
       ],
       "type": "object"
     },
-    "ReclaimNamedStoredFile": {
-      "anyOf": [
-        {
-          "$ref": "#/schemas/ReclaimNamedFile"
-        },
-        {
-          "additionalProperties": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "object"
-        }
-      ],
-      "description": "Accepted on-disk grammar for `<home>/log-sync/<id>/reclaim-named.json`,\ncovering both the current struct form and legacy bare digest-to-length maps."
-    },
     "RecordDeleteLedgerRow": {
       "description": "Delete audit ledger entry stored under `records/dellog\\0<ts:020>:<uuid>`.",
       "properties": {
@@ -2922,9 +2866,6 @@
             "string",
             "null"
           ]
-        },
-        "spec": {
-          "description": "Legacy pre-format-16 field accepted on read and omitted on write."
         }
       },
       "required": [
@@ -3117,9 +3058,6 @@
       "additionalProperties": false,
       "description": "Winning record payload held under `metadata/signed-replay-fields:record:<hash>`\nwhile a `file_required` record awaits its file.",
       "properties": {
-        "alternates": {
-          "writeOnly": true
-        },
         "created_by": {
           "type": [
             "string",
@@ -3581,7 +3519,7 @@
     },
     "SnapshotManifestFile": {
       "additionalProperties": false,
-      "description": "Snapshot manifest object embedded in `<home>/log-sync/<id>/snapshot-last.json`.\nMirrors `relay_protocol::SnapshotManifest` (`version` omitted on v1 manifests, `upload_id` required).",
+      "description": "Snapshot manifest object embedded in `<home>/log-sync/<id>/snapshot-last.json`.\nMirrors `relay_protocol::SnapshotManifest`.",
       "properties": {
         "files": {
           "items": {
@@ -3595,13 +3533,11 @@
         "version": {
           "format": "uint32",
           "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
+          "type": "integer"
         }
       },
       "required": [
+        "version",
         "upload_id",
         "files"
       ],
@@ -3830,6 +3766,12 @@
       "additionalProperties": false,
       "description": "One installed-app grant row in `<home>/app-grants.json`.",
       "properties": {
+        "app_api_version": {
+          "description": "The app API version the app registered with.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "data": {
           "type": [
             "string",
@@ -3851,6 +3793,7 @@
         }
       },
       "required": [
+        "app_api_version",
         "read",
         "write",
         "extensions"
@@ -3861,10 +3804,6 @@
       "additionalProperties": false,
       "description": "Record value row stored under `records/rk:<schema>:<key>` (version `v = 3`).",
       "properties": {
-        "alternates": {
-          "description": "Legacy pre-marked-field alternate map accepted on read and omitted on write.",
-          "writeOnly": true
-        },
         "fields": {
           "additionalProperties": true,
           "type": "object"
@@ -4114,7 +4053,7 @@
   },
   "versions": {
     "accepted_body_version": 1,
-    "app_grants_version": 1,
+    "app_grants_version": 2,
     "caps": {
       "changes_keep": 250000,
       "max_alternate_entries": 4096,
@@ -4152,10 +4091,6 @@
     "record_profile": 14,
     "record_value_version": 3,
     "registry_format": 2,
-    "retired_shared_node_bytes": {
-      "hex": "666f726d61743d31350a686f6d653d6469736b2d72756e0a6361733d6469736b2d6361730a73636f70653d7368617265640a",
-      "utf8": "format=15\nhome=disk-run\ncas=disk-cas\nscope=shared\n"
-    },
     "shutdown_flush_ready_version": 1,
     "spool_state_version": 2
   }

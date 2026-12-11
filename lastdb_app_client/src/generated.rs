@@ -23,20 +23,24 @@ pub use lastdb_api::{
     AcceptDatabaseLinkRequest, AdminShedReply, AppBindExtensionReply, AppBindExtensionRequest,
     AppBindReply, AppBindRequest, AppDeclareSchemaReply, AppDeclareSchemaRequest, AppRegisterReply,
     AppRegisterRequest, AppUnregisterReply, AppUnregisterRequest, AutoIdentityReply,
-    BackupSnapshotGetReply, BackupSnapshotPostReply, BackupSnapshotRequest, BootIdentityReply,
-    ChangesReply, ChangesRequest, CliOpsJson, CloudWakeReply, CreateDatabaseRequest,
-    DatabaseWriteStatusRequest, DatabasesAcceptLinkRequest, DatabasesBootstrapRelayReply,
-    DatabasesBootstrapRelayRequest, DatabasesCreateRequest, DatabasesDatabaseReply,
-    DatabasesDeclareRequest, DatabasesGrantReply, DatabasesGrantRequest, DatabasesGrantsReply,
-    DatabasesGrantsRequest, DatabasesHeadsReply, DatabasesHeadsRequest, DatabasesListReply,
-    DatabasesListRequest, DatabasesPublicationStatusRequest, DatabasesRelaysReply,
-    DatabasesRelaysRequest, DatabasesRemoveMemberRequest, DatabasesReply, DatabasesRequest,
-    DatabasesSchemasRequest, DatabasesShareLinkReply, DatabasesShareLinkRequest,
+    BackupSnapshotGetReply, BackupSnapshotPostReply, BackupSnapshotQuery, BackupSnapshotRequest,
+    BootIdentityReply, ChangesReply, ChangesRequest, CliOpsJson, CloudWakeReply,
+    CreateDatabaseRequest, DatabaseWriteStatusRequest, DatabasesAcceptLinkRequest,
+    DatabasesBootstrapRelayReply, DatabasesBootstrapRelayRequest, DatabasesCreateRequest,
+    DatabasesDatabaseReply, DatabasesDeclareRequest, DatabasesGrantReply, DatabasesGrantRequest,
+    DatabasesGrantsReply, DatabasesGrantsRequest, DatabasesHeadsReply, DatabasesHeadsRequest,
+    DatabasesListReply, DatabasesListRequest, DatabasesPublicationStatusRequest,
+    DatabasesRelaysReply, DatabasesRelaysRequest, DatabasesRemoveMemberRequest, DatabasesReply,
+    DatabasesRequest, DatabasesSchemasRequest, DatabasesShareLinkReply, DatabasesShareLinkRequest,
     DatabasesStatusReply, DatabasesWriteStatusRequest, DbAlternateIndexReply,
     DbAlternateIndexRequest, DbCleanupReply, DbCleanupRequest, DbDeleteLedgerReply, DbFlushReply,
     DbNativeStatusReply, DbNativeStatusRequest, DbSchemaRetentionReply, DbSchemaRetentionRequest,
-    DbSchemasReply, DropSchemaReply, DropSchemaRequest, ErrorCode, ErrorDetail, ErrorEnvelope,
-    ErrorReason, HealthOkReply, ListSchemasQuery, MailboxReply, MailboxRequest,
+    DbSchemasReply, DeleteLedgerQuery, DropSchemaReply, DropSchemaRequest, ErrorCode, ErrorDetail,
+    ErrorEnvelope, ErrorReason, HealthOkReply, ListSchemasQuery, MailboxFetchReply,
+    MailboxFetchRequest, MailboxIdentityReply, MailboxIdentityRequest, MailboxOpenReply,
+    MailboxOpenRequest, MailboxRegisterVoucherReply, MailboxRegisterVoucherRequest, MailboxReply,
+    MailboxRequest, MailboxSealReply, MailboxSealRequest, MailboxSignReply, MailboxSignRequest,
+    MailboxUploadReply, MailboxUploadRequest, MailboxVerifyReply, MailboxVerifyRequest,
     PrepareStopCancelReply, PrepareStopReply, PrepareStopRequest, ReadItem, ReadReply, ReadRequest,
     ReadResult, SchemaDetailReply, SchemasListReply, SeedSystemSchemaReply,
     SeedSystemSchemaRequest, StatusReply, VersionReply, WriteItem, WriteReply, WriteRequest,
@@ -75,6 +79,9 @@ pub const RETRYABLE_CODES: &[ErrorCode] = &[
     ErrorCode::Upgrading,
     ErrorCode::BirthPending,
     ErrorCode::KeyFilling,
+    ErrorCode::SchemaBlocked,
+    ErrorCode::WriteResourceLimit,
+    ErrorCode::CompactionBehind,
     ErrorCode::UdsWorkerQueueFull,
 ];
 
@@ -252,6 +259,72 @@ impl ApiError {
         self.error.code == ErrorCode::VersionMismatch
     }
 
+    /// The refusal code `share_configuration_unconfirmed`.
+    #[must_use]
+    pub fn is_share_configuration_unconfirmed(&self) -> bool {
+        self.error.code == ErrorCode::ShareConfigurationUnconfirmed
+    }
+
+    /// The refusal code `payment_required`.
+    #[must_use]
+    pub fn is_payment_required(&self) -> bool {
+        self.error.code == ErrorCode::PaymentRequired
+    }
+
+    /// The refusal code `invalid_share_configuration`.
+    #[must_use]
+    pub fn is_invalid_share_configuration(&self) -> bool {
+        self.error.code == ErrorCode::InvalidShareConfiguration
+    }
+
+    /// The refusal code `schema_blocked`.
+    #[must_use]
+    pub fn is_schema_blocked(&self) -> bool {
+        self.error.code == ErrorCode::SchemaBlocked
+    }
+
+    /// The refusal code `read_resource_limit`.
+    #[must_use]
+    pub fn is_read_resource_limit(&self) -> bool {
+        self.error.code == ErrorCode::ReadResourceLimit
+    }
+
+    /// The refusal code `write_resource_limit`.
+    #[must_use]
+    pub fn is_write_resource_limit(&self) -> bool {
+        self.error.code == ErrorCode::WriteResourceLimit
+    }
+
+    /// The refusal code `compaction_behind`.
+    #[must_use]
+    pub fn is_compaction_behind(&self) -> bool {
+        self.error.code == ErrorCode::CompactionBehind
+    }
+
+    /// The refusal code `storage_full`.
+    #[must_use]
+    pub fn is_storage_full(&self) -> bool {
+        self.error.code == ErrorCode::StorageFull
+    }
+
+    /// The refusal code `cas_conflict`.
+    #[must_use]
+    pub fn is_cas_conflict(&self) -> bool {
+        self.error.code == ErrorCode::CasConflict
+    }
+
+    /// The refusal code `field_value_too_large`.
+    #[must_use]
+    pub fn is_field_value_too_large(&self) -> bool {
+        self.error.code == ErrorCode::FieldValueTooLarge
+    }
+
+    /// The refusal code `unknown_fields`.
+    #[must_use]
+    pub fn is_unknown_fields(&self) -> bool {
+        self.error.code == ErrorCode::UnknownFields
+    }
+
     /// The refusal code `uds_worker_queue_full`.
     #[must_use]
     pub fn is_uds_worker_queue_full(&self) -> bool {
@@ -389,6 +462,10 @@ impl Default for Retry {
 pub struct CallOptions {
     /// `Idempotency-Key`.
     pub idempotency_key: Option<String>,
+    /// `X-LastDB-Launcher-Dir`.
+    pub launcher_dir: Option<String>,
+    /// `X-LastDB-Register-Only`.
+    pub register_only: Option<String>,
     /// How long one socket read or write of this call may wait.
     pub timeout: Option<Duration>,
     /// The retry policy of this call.
@@ -399,6 +476,8 @@ impl CallOptions {
     /// No option.
     pub const NONE: Self = Self {
         idempotency_key: None,
+        launcher_dir: None,
+        register_only: None,
         timeout: None,
         retry: None,
     };
@@ -406,6 +485,8 @@ impl CallOptions {
     fn caller(&self, header: CallerHeader) -> Option<&str> {
         match header {
             CallerHeader::IdempotencyKey => self.idempotency_key.as_deref(),
+            CallerHeader::LauncherDir => self.launcher_dir.as_deref(),
+            CallerHeader::RegisterOnly => self.register_only.as_deref(),
         }
     }
 }
@@ -413,9 +494,15 @@ impl CallOptions {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CallerHeader {
     IdempotencyKey,
+    LauncherDir,
+    RegisterOnly,
 }
 
-const CALLER_HEADERS: &[CallerHeader] = &[CallerHeader::IdempotencyKey];
+const CALLER_HEADERS: &[CallerHeader] = &[
+    CallerHeader::IdempotencyKey,
+    CallerHeader::LauncherDir,
+    CallerHeader::RegisterOnly,
+];
 
 #[derive(Debug, Clone, Copy)]
 enum Source {
@@ -735,7 +822,7 @@ impl Client {
     }
 
     /// `POST /v1/x/app_bind`. Bind a capability socket for an already-registered app. Requires the
-    /// app_bind extension. This extension has no version.
+    /// app_bind extension.
     ///
     /// # Errors
     /// A transport failure, the node's refusal, or a reply that is not the contract type.
@@ -750,8 +837,7 @@ impl Client {
         parse(&routes::APP_BIND, &reply)
     }
 
-    /// `POST /v1/x/changes`. Read the numbered list of changed record keys. This extension has no
-    /// version.
+    /// `POST /v1/x/changes`. Read the numbered list of changed record keys.
     ///
     /// # Errors
     /// A transport failure, the node's refusal, or a reply that is not the contract type.
@@ -763,7 +849,8 @@ impl Client {
     }
 
     /// `POST /v1/x/databases`. Read schema metadata under schema read grants; database
-    /// administration requires the databases extension. This extension has no version.
+    /// administration requires the databases extension. One closed request object per action;
+    /// x-lastdb-action-replies names the reply type of each action.
     ///
     /// # Errors
     /// A transport failure, the node's refusal, or a reply that is not the contract type.
@@ -778,40 +865,9 @@ impl Client {
         parse(&routes::DATABASES, &reply)
     }
 
-    /// `POST /v1/x/databases` action `list`. Read schema metadata under schema read grants;
-    /// database administration requires the databases extension. This extension has no version.
-    ///
-    /// # Errors
-    /// A transport failure, the node's refusal, or a reply that is not the contract type.
-    pub fn databases_list_action(
-        &self,
-        request: &DatabasesListRequest,
-        options: &CallOptions,
-    ) -> Result<DatabasesListReply> {
-        let path = "/v1/x/databases";
-        let body = body(request)?;
-        let reply = self.exchange(&routes::DATABASES, path, Some(body.as_slice()), options)?;
-        parse(&routes::DATABASES, &reply)
-    }
-
-    /// `POST /v1/x/databases` action `create`. Read schema metadata under schema read grants;
-    /// database administration requires the databases extension. This extension has no version.
-    ///
-    /// # Errors
-    /// A transport failure, the node's refusal, or a reply that is not the contract type.
-    pub fn databases_create_action(
-        &self,
-        request: &DatabasesCreateRequest,
-        options: &CallOptions,
-    ) -> Result<DatabasesDatabaseReply> {
-        let path = "/v1/x/databases";
-        let body = body(request)?;
-        let reply = self.exchange(&routes::DATABASES, path, Some(body.as_slice()), options)?;
-        parse(&routes::DATABASES, &reply)
-    }
-
     /// `POST /v1/x/databases` action `accept`. Read schema metadata under schema read grants;
-    /// database administration requires the databases extension. This extension has no version.
+    /// database administration requires the databases extension. One closed request object per
+    /// action; x-lastdb-action-replies names the reply type of each action.
     ///
     /// # Errors
     /// A transport failure, the node's refusal, or a reply that is not the contract type.
@@ -826,16 +882,34 @@ impl Client {
         parse(&routes::DATABASES, &reply)
     }
 
-    /// `POST /v1/x/databases` action `schemas`. Read schema metadata under schema read grants;
-    /// database administration requires the databases extension. This extension has no version.
+    /// `POST /v1/x/databases` action `bootstrap_relay`. Read schema metadata under schema read
+    /// grants; database administration requires the databases extension. One closed request object
+    /// per action; x-lastdb-action-replies names the reply type of each action.
     ///
     /// # Errors
     /// A transport failure, the node's refusal, or a reply that is not the contract type.
-    pub fn databases_schemas_action(
+    pub fn databases_bootstrap_relay_action(
         &self,
-        request: &DatabasesSchemasRequest,
+        request: &DatabasesBootstrapRelayRequest,
         options: &CallOptions,
-    ) -> Result<DatabasesListReply> {
+    ) -> Result<DatabasesBootstrapRelayReply> {
+        let path = "/v1/x/databases";
+        let body = body(request)?;
+        let reply = self.exchange(&routes::DATABASES, path, Some(body.as_slice()), options)?;
+        parse(&routes::DATABASES, &reply)
+    }
+
+    /// `POST /v1/x/databases` action `create`. Read schema metadata under schema read grants;
+    /// database administration requires the databases extension. One closed request object per
+    /// action; x-lastdb-action-replies names the reply type of each action.
+    ///
+    /// # Errors
+    /// A transport failure, the node's refusal, or a reply that is not the contract type.
+    pub fn databases_create_action(
+        &self,
+        request: &DatabasesCreateRequest,
+        options: &CallOptions,
+    ) -> Result<DatabasesDatabaseReply> {
         let path = "/v1/x/databases";
         let body = body(request)?;
         let reply = self.exchange(&routes::DATABASES, path, Some(body.as_slice()), options)?;
@@ -843,8 +917,8 @@ impl Client {
     }
 
     /// `POST /v1/x/databases` action `declare_schema`. Read schema metadata under schema read
-    /// grants; database administration requires the databases extension. This extension has no
-    /// version.
+    /// grants; database administration requires the databases extension. One closed request object
+    /// per action; x-lastdb-action-replies names the reply type of each action.
     ///
     /// # Errors
     /// A transport failure, the node's refusal, or a reply that is not the contract type.
@@ -852,7 +926,7 @@ impl Client {
         &self,
         request: &DatabasesDeclareRequest,
         options: &CallOptions,
-    ) -> Result<DatabasesListReply> {
+    ) -> Result<AppDeclareSchemaReply> {
         let path = "/v1/x/databases";
         let body = body(request)?;
         let reply = self.exchange(&routes::DATABASES, path, Some(body.as_slice()), options)?;
@@ -860,7 +934,8 @@ impl Client {
     }
 
     /// `POST /v1/x/databases` action `grant`. Read schema metadata under schema read grants;
-    /// database administration requires the databases extension. This extension has no version.
+    /// database administration requires the databases extension. One closed request object per
+    /// action; x-lastdb-action-replies names the reply type of each action.
     ///
     /// # Errors
     /// A transport failure, the node's refusal, or a reply that is not the contract type.
@@ -875,25 +950,9 @@ impl Client {
         parse(&routes::DATABASES, &reply)
     }
 
-    /// `POST /v1/x/databases` action `remove_member`. Read schema metadata under schema read
-    /// grants; database administration requires the databases extension. This extension has no
-    /// version.
-    ///
-    /// # Errors
-    /// A transport failure, the node's refusal, or a reply that is not the contract type.
-    pub fn databases_remove_member_action(
-        &self,
-        request: &DatabasesRemoveMemberRequest,
-        options: &CallOptions,
-    ) -> Result<DatabasesGrantReply> {
-        let path = "/v1/x/databases";
-        let body = body(request)?;
-        let reply = self.exchange(&routes::DATABASES, path, Some(body.as_slice()), options)?;
-        parse(&routes::DATABASES, &reply)
-    }
-
     /// `POST /v1/x/databases` action `grants`. Read schema metadata under schema read grants;
-    /// database administration requires the databases extension. This extension has no version.
+    /// database administration requires the databases extension. One closed request object per
+    /// action; x-lastdb-action-replies names the reply type of each action.
     ///
     /// # Errors
     /// A transport failure, the node's refusal, or a reply that is not the contract type.
@@ -909,7 +968,8 @@ impl Client {
     }
 
     /// `POST /v1/x/databases` action `heads`. Read schema metadata under schema read grants;
-    /// database administration requires the databases extension. This extension has no version.
+    /// database administration requires the databases extension. One closed request object per
+    /// action; x-lastdb-action-replies names the reply type of each action.
     ///
     /// # Errors
     /// A transport failure, the node's refusal, or a reply that is not the contract type.
@@ -924,8 +984,43 @@ impl Client {
         parse(&routes::DATABASES, &reply)
     }
 
+    /// `POST /v1/x/databases` action `list`. Read schema metadata under schema read grants;
+    /// database administration requires the databases extension. One closed request object per
+    /// action; x-lastdb-action-replies names the reply type of each action.
+    ///
+    /// # Errors
+    /// A transport failure, the node's refusal, or a reply that is not the contract type.
+    pub fn databases_list_action(
+        &self,
+        request: &DatabasesListRequest,
+        options: &CallOptions,
+    ) -> Result<DatabasesListReply> {
+        let path = "/v1/x/databases";
+        let body = body(request)?;
+        let reply = self.exchange(&routes::DATABASES, path, Some(body.as_slice()), options)?;
+        parse(&routes::DATABASES, &reply)
+    }
+
+    /// `POST /v1/x/databases` action `publication_status`. Read schema metadata under schema read
+    /// grants; database administration requires the databases extension. One closed request object
+    /// per action; x-lastdb-action-replies names the reply type of each action.
+    ///
+    /// # Errors
+    /// A transport failure, the node's refusal, or a reply that is not the contract type.
+    pub fn databases_publication_status_action(
+        &self,
+        request: &DatabasesPublicationStatusRequest,
+        options: &CallOptions,
+    ) -> Result<DatabasesGrantReply> {
+        let path = "/v1/x/databases";
+        let body = body(request)?;
+        let reply = self.exchange(&routes::DATABASES, path, Some(body.as_slice()), options)?;
+        parse(&routes::DATABASES, &reply)
+    }
+
     /// `POST /v1/x/databases` action `relays`. Read schema metadata under schema read grants;
-    /// database administration requires the databases extension. This extension has no version.
+    /// database administration requires the databases extension. One closed request object per
+    /// action; x-lastdb-action-replies names the reply type of each action.
     ///
     /// # Errors
     /// A transport failure, the node's refusal, or a reply that is not the contract type.
@@ -940,17 +1035,34 @@ impl Client {
         parse(&routes::DATABASES, &reply)
     }
 
-    /// `POST /v1/x/databases` action `bootstrap_relay`. Read schema metadata under schema read
-    /// grants; database administration requires the databases extension. This extension has no
-    /// version.
+    /// `POST /v1/x/databases` action `remove_member`. Read schema metadata under schema read
+    /// grants; database administration requires the databases extension. One closed request object
+    /// per action; x-lastdb-action-replies names the reply type of each action.
     ///
     /// # Errors
     /// A transport failure, the node's refusal, or a reply that is not the contract type.
-    pub fn databases_bootstrap_relay_action(
+    pub fn databases_remove_member_action(
         &self,
-        request: &DatabasesBootstrapRelayRequest,
+        request: &DatabasesRemoveMemberRequest,
         options: &CallOptions,
-    ) -> Result<DatabasesBootstrapRelayReply> {
+    ) -> Result<DatabasesGrantReply> {
+        let path = "/v1/x/databases";
+        let body = body(request)?;
+        let reply = self.exchange(&routes::DATABASES, path, Some(body.as_slice()), options)?;
+        parse(&routes::DATABASES, &reply)
+    }
+
+    /// `POST /v1/x/databases` action `schemas`. Read schema metadata under schema read grants;
+    /// database administration requires the databases extension. One closed request object per
+    /// action; x-lastdb-action-replies names the reply type of each action.
+    ///
+    /// # Errors
+    /// A transport failure, the node's refusal, or a reply that is not the contract type.
+    pub fn databases_schemas_action(
+        &self,
+        request: &DatabasesSchemasRequest,
+        options: &CallOptions,
+    ) -> Result<SchemasListReply> {
         let path = "/v1/x/databases";
         let body = body(request)?;
         let reply = self.exchange(&routes::DATABASES, path, Some(body.as_slice()), options)?;
@@ -958,7 +1070,8 @@ impl Client {
     }
 
     /// `POST /v1/x/databases` action `share_link`. Read schema metadata under schema read grants;
-    /// database administration requires the databases extension. This extension has no version.
+    /// database administration requires the databases extension. One closed request object per
+    /// action; x-lastdb-action-replies names the reply type of each action.
     ///
     /// # Errors
     /// A transport failure, the node's refusal, or a reply that is not the contract type.
@@ -974,7 +1087,8 @@ impl Client {
     }
 
     /// `POST /v1/x/databases` action `write_status`. Read schema metadata under schema read grants;
-    /// database administration requires the databases extension. This extension has no version.
+    /// database administration requires the databases extension. One closed request object per
+    /// action; x-lastdb-action-replies names the reply type of each action.
     ///
     /// # Errors
     /// A transport failure, the node's refusal, or a reply that is not the contract type.
@@ -989,29 +1103,149 @@ impl Client {
         parse(&routes::DATABASES, &reply)
     }
 
-    /// `POST /v1/x/databases` action `publication_status`. Read schema metadata under schema read
-    /// grants; database administration requires the databases extension. This extension has no
-    /// version.
-    ///
-    /// # Errors
-    /// A transport failure, the node's refusal, or a reply that is not the contract type.
-    pub fn databases_publication_status_action(
-        &self,
-        request: &DatabasesPublicationStatusRequest,
-        options: &CallOptions,
-    ) -> Result<DatabasesGrantReply> {
-        let path = "/v1/x/databases";
-        let body = body(request)?;
-        let reply = self.exchange(&routes::DATABASES, path, Some(body.as_slice()), options)?;
-        parse(&routes::DATABASES, &reply)
-    }
-
     /// `POST /v1/x/mailbox`. App-scoped signatures, sealed opaque objects and mailbox transport.
-    /// Requires the mailbox extension. No invitation or database semantics.
+    /// Requires the mailbox extension. No invitation or database semantics. x-lastdb-action-replies
+    /// names the reply type of each action.
     ///
     /// # Errors
     /// A transport failure, the node's refusal, or a reply that is not the contract type.
     pub fn mailbox(&self, request: &MailboxRequest, options: &CallOptions) -> Result<MailboxReply> {
+        let path = "/v1/x/mailbox";
+        let body = body(request)?;
+        let reply = self.exchange(&routes::MAILBOX, path, Some(body.as_slice()), options)?;
+        parse(&routes::MAILBOX, &reply)
+    }
+
+    /// `POST /v1/x/mailbox` action `fetch`. App-scoped signatures, sealed opaque objects and
+    /// mailbox transport. Requires the mailbox extension. No invitation or database semantics.
+    /// x-lastdb-action-replies names the reply type of each action.
+    ///
+    /// # Errors
+    /// A transport failure, the node's refusal, or a reply that is not the contract type.
+    pub fn mailbox_fetch_action(
+        &self,
+        request: &MailboxFetchRequest,
+        options: &CallOptions,
+    ) -> Result<MailboxFetchReply> {
+        let path = "/v1/x/mailbox";
+        let body = body(request)?;
+        let reply = self.exchange(&routes::MAILBOX, path, Some(body.as_slice()), options)?;
+        parse(&routes::MAILBOX, &reply)
+    }
+
+    /// `POST /v1/x/mailbox` action `identity`. App-scoped signatures, sealed opaque objects and
+    /// mailbox transport. Requires the mailbox extension. No invitation or database semantics.
+    /// x-lastdb-action-replies names the reply type of each action.
+    ///
+    /// # Errors
+    /// A transport failure, the node's refusal, or a reply that is not the contract type.
+    pub fn mailbox_identity_action(
+        &self,
+        request: &MailboxIdentityRequest,
+        options: &CallOptions,
+    ) -> Result<MailboxIdentityReply> {
+        let path = "/v1/x/mailbox";
+        let body = body(request)?;
+        let reply = self.exchange(&routes::MAILBOX, path, Some(body.as_slice()), options)?;
+        parse(&routes::MAILBOX, &reply)
+    }
+
+    /// `POST /v1/x/mailbox` action `open`. App-scoped signatures, sealed opaque objects and mailbox
+    /// transport. Requires the mailbox extension. No invitation or database semantics.
+    /// x-lastdb-action-replies names the reply type of each action.
+    ///
+    /// # Errors
+    /// A transport failure, the node's refusal, or a reply that is not the contract type.
+    pub fn mailbox_open_action(
+        &self,
+        request: &MailboxOpenRequest,
+        options: &CallOptions,
+    ) -> Result<MailboxOpenReply> {
+        let path = "/v1/x/mailbox";
+        let body = body(request)?;
+        let reply = self.exchange(&routes::MAILBOX, path, Some(body.as_slice()), options)?;
+        parse(&routes::MAILBOX, &reply)
+    }
+
+    /// `POST /v1/x/mailbox` action `register_voucher`. App-scoped signatures, sealed opaque objects
+    /// and mailbox transport. Requires the mailbox extension. No invitation or database semantics.
+    /// x-lastdb-action-replies names the reply type of each action.
+    ///
+    /// # Errors
+    /// A transport failure, the node's refusal, or a reply that is not the contract type.
+    pub fn mailbox_register_voucher_action(
+        &self,
+        request: &MailboxRegisterVoucherRequest,
+        options: &CallOptions,
+    ) -> Result<MailboxRegisterVoucherReply> {
+        let path = "/v1/x/mailbox";
+        let body = body(request)?;
+        let reply = self.exchange(&routes::MAILBOX, path, Some(body.as_slice()), options)?;
+        parse(&routes::MAILBOX, &reply)
+    }
+
+    /// `POST /v1/x/mailbox` action `seal`. App-scoped signatures, sealed opaque objects and mailbox
+    /// transport. Requires the mailbox extension. No invitation or database semantics.
+    /// x-lastdb-action-replies names the reply type of each action.
+    ///
+    /// # Errors
+    /// A transport failure, the node's refusal, or a reply that is not the contract type.
+    pub fn mailbox_seal_action(
+        &self,
+        request: &MailboxSealRequest,
+        options: &CallOptions,
+    ) -> Result<MailboxSealReply> {
+        let path = "/v1/x/mailbox";
+        let body = body(request)?;
+        let reply = self.exchange(&routes::MAILBOX, path, Some(body.as_slice()), options)?;
+        parse(&routes::MAILBOX, &reply)
+    }
+
+    /// `POST /v1/x/mailbox` action `sign`. App-scoped signatures, sealed opaque objects and mailbox
+    /// transport. Requires the mailbox extension. No invitation or database semantics.
+    /// x-lastdb-action-replies names the reply type of each action.
+    ///
+    /// # Errors
+    /// A transport failure, the node's refusal, or a reply that is not the contract type.
+    pub fn mailbox_sign_action(
+        &self,
+        request: &MailboxSignRequest,
+        options: &CallOptions,
+    ) -> Result<MailboxSignReply> {
+        let path = "/v1/x/mailbox";
+        let body = body(request)?;
+        let reply = self.exchange(&routes::MAILBOX, path, Some(body.as_slice()), options)?;
+        parse(&routes::MAILBOX, &reply)
+    }
+
+    /// `POST /v1/x/mailbox` action `upload`. App-scoped signatures, sealed opaque objects and
+    /// mailbox transport. Requires the mailbox extension. No invitation or database semantics.
+    /// x-lastdb-action-replies names the reply type of each action.
+    ///
+    /// # Errors
+    /// A transport failure, the node's refusal, or a reply that is not the contract type.
+    pub fn mailbox_upload_action(
+        &self,
+        request: &MailboxUploadRequest,
+        options: &CallOptions,
+    ) -> Result<MailboxUploadReply> {
+        let path = "/v1/x/mailbox";
+        let body = body(request)?;
+        let reply = self.exchange(&routes::MAILBOX, path, Some(body.as_slice()), options)?;
+        parse(&routes::MAILBOX, &reply)
+    }
+
+    /// `POST /v1/x/mailbox` action `verify`. App-scoped signatures, sealed opaque objects and
+    /// mailbox transport. Requires the mailbox extension. No invitation or database semantics.
+    /// x-lastdb-action-replies names the reply type of each action.
+    ///
+    /// # Errors
+    /// A transport failure, the node's refusal, or a reply that is not the contract type.
+    pub fn mailbox_verify_action(
+        &self,
+        request: &MailboxVerifyRequest,
+        options: &CallOptions,
+    ) -> Result<MailboxVerifyReply> {
         let path = "/v1/x/mailbox";
         let body = body(request)?;
         let reply = self.exchange(&routes::MAILBOX, path, Some(body.as_slice()), options)?;
@@ -1104,7 +1338,7 @@ impl Client {
     /// A transport failure, the node's refusal, or a reply that is not the contract type.
     pub fn backup_snapshot_status(
         &self,
-        request: &ListSchemasQuery,
+        request: &BackupSnapshotQuery,
         options: &CallOptions,
     ) -> Result<BackupSnapshotGetReply> {
         let mut query: Vec<(&str, String)> = Vec::new();
@@ -1240,8 +1474,7 @@ impl Client {
         parse(&routes::DATABASE_APPS_DECLARE_SCHEMA, &reply)
     }
 
-    /// `POST /api/databases/{database}/db/alternate-index`. Check or rebuild alternate-key index
-    /// rows.
+    /// `POST /api/databases/{database}/db/alternate-index`. Check or rebuild alternate-key rows.
     ///
     /// # Errors
     /// A transport failure, the node's refusal, or a reply that is not the contract type.
@@ -1307,7 +1540,7 @@ impl Client {
     pub fn database_db_delete_ledger(
         &self,
         database: &str,
-        request: &ListSchemasQuery,
+        request: &DeleteLedgerQuery,
         options: &CallOptions,
     ) -> Result<DbDeleteLedgerReply> {
         let mut query: Vec<(&str, String)> = Vec::new();
@@ -1438,14 +1671,14 @@ impl Client {
         options: &CallOptions,
     ) -> Result<SchemasListReply> {
         let mut query: Vec<(&str, String)> = Vec::new();
-        if let Some(value) = &request.include_full {
-            query.push(("include_full", value.to_string()));
-        }
         if let Some(value) = &request.include_definition_ids {
             query.push(("include_definition_ids", value.to_string()));
         }
         if let Some(value) = &request.include_definitions {
             query.push(("include_definitions", value.to_string()));
+        }
+        if let Some(value) = &request.include_full {
+            query.push(("include_full", value.to_string()));
         }
         let path = with_query(
             &format!("/api/databases/{}/schemas", encode_path(database)),
@@ -1536,7 +1769,7 @@ impl Client {
         parse(&routes::DATABASE_WRITE_STATUS, &reply)
     }
 
-    /// `POST /api/db/alternate-index`. Check or rebuild alternate-key index rows.
+    /// `POST /api/db/alternate-index`. Check or rebuild alternate-key rows.
     ///
     /// # Errors
     /// A transport failure, the node's refusal, or a reply that is not the contract type.
@@ -1587,7 +1820,7 @@ impl Client {
     /// A transport failure, the node's refusal, or a reply that is not the contract type.
     pub fn db_delete_ledger(
         &self,
-        request: &ListSchemasQuery,
+        request: &DeleteLedgerQuery,
         options: &CallOptions,
     ) -> Result<DbDeleteLedgerReply> {
         let mut query: Vec<(&str, String)> = Vec::new();
@@ -1699,14 +1932,14 @@ impl Client {
         options: &CallOptions,
     ) -> Result<SchemasListReply> {
         let mut query: Vec<(&str, String)> = Vec::new();
-        if let Some(value) = &request.include_full {
-            query.push(("include_full", value.to_string()));
-        }
         if let Some(value) = &request.include_definition_ids {
             query.push(("include_definition_ids", value.to_string()));
         }
         if let Some(value) = &request.include_definitions {
             query.push(("include_definitions", value.to_string()));
+        }
+        if let Some(value) = &request.include_full {
+            query.push(("include_full", value.to_string()));
         }
         let path = with_query("/api/schemas", &query);
         let reply = self.exchange(&routes::LIST_SCHEMAS, &path, None, options)?;
@@ -1768,7 +2001,7 @@ impl Client {
         parse(&routes::SYSTEM_AUTO_IDENTITY, &reply)
     }
 
-    /// `GET /api/system/boot-identity`. Daemon process PID, boot timestamp, and build.
+    /// `GET /api/system/boot-identity`. Daemon process id, boot timestamp, and build.
     ///
     /// # Errors
     /// A transport failure, the node's refusal, or a reply that is not the contract type.
@@ -1778,8 +2011,8 @@ impl Client {
         parse(&routes::SYSTEM_BOOT_IDENTITY, &reply)
     }
 
-    /// `POST /api/system/prepare-stop`. Hold new writes and flush spool to relay before daemon
-    /// stop.
+    /// `POST /api/system/prepare-stop`. Hold new writes and flush the spool to the relay before a
+    /// daemon stop.
     ///
     /// # Errors
     /// A transport failure, the node's refusal, or a reply that is not the contract type.
@@ -1807,7 +2040,7 @@ impl Client {
         parse(&routes::SYSTEM_PREPARE_STOP_CANCEL, &reply)
     }
 
-    /// `GET /api/version`. Protocol versions, build, capabilities, and extensions.
+    /// `GET /api/version`. Protocol version, build, capabilities, and extensions.
     ///
     /// # Errors
     /// A transport failure, the node's refusal, or a reply that is not the contract type.
@@ -1950,7 +2183,7 @@ mod routes {
 
     /// `POST /v1/x/app_bind`.
     pub(super) const APP_BIND: RouteFacts = RouteFacts {
-        id: "app_bind",
+        id: "appBind",
         method: "POST",
         statuses: &[200],
         headers: &[
@@ -2061,6 +2294,16 @@ mod routes {
                 name: "X-LastDB-Consumer-Pid",
                 required: false,
                 source: Source::ProcessId,
+            },
+            Header {
+                name: "X-LastDB-Launcher-Dir",
+                required: false,
+                source: Source::Caller(CallerHeader::LauncherDir),
+            },
+            Header {
+                name: "X-LastDB-Register-Only",
+                required: false,
+                source: Source::Caller(CallerHeader::RegisterOnly),
             },
         ],
     };
