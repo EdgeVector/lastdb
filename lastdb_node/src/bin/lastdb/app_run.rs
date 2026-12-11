@@ -100,12 +100,11 @@ fn prepare(
         }
         return Err(format!("app '{app}' is inactive and cannot be started"));
     }
-    let (declares_app_bind, declares_databases, declares_dependency_data, has_access) =
+    let (declares_app_bind, declares_databases, has_access) =
         if let Some(access) = launch.receipt.listing.access.as_ref() {
             (
                 access.extensions.iter().any(|ext| ext == "app_bind"),
                 access.extensions.iter().any(|ext| ext == "databases"),
-                access.extensions.iter().any(|ext| ext == "dependency_data"),
                 true,
             )
         } else {
@@ -114,7 +113,7 @@ fn prepare(
                     "app '{app}' declares no LastDB access and cannot bind a database"
                 ));
             }
-            (false, false, false, false)
+            (false, false, false)
         };
     let app_id = launch.receipt.app_id.clone();
     let ctx = if has_access {
@@ -141,7 +140,6 @@ fn prepare(
         app_data: &ctx.paths.data_dir,
         dependency_apps: &ctx.dependency_apps,
         dependency_data: &ctx.dependency_data,
-        allow_dependency_data: declares_dependency_data,
         extra_sockets: &ctx.extra_sockets,
         launcher_socket_dir: launcher_session.as_ref().map(|(_, dir)| dir.as_path()),
         allow_app_bind_children: declares_app_bind,

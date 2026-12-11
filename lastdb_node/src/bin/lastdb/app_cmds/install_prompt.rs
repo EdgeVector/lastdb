@@ -76,9 +76,6 @@ fn high_privilege_extension_note(ext: &str) -> Option<&'static str> {
             Some("grants database creation, schema placement, and whole-database sharing")
         }
         "mailbox" => Some("grants node-signed statements and encrypted cloud mailbox transport"),
-        "dependency_data" => Some(
-            "lets the app read and write each declared dependency's data folder inside its sandbox",
-        ),
         _ => None,
     }
 }

@@ -225,7 +225,6 @@ fn command(
         app_data: &step_paths.ctx.paths.data_dir,
         dependency_apps: &step_paths.ctx.dependency_apps,
         dependency_data: &step_paths.ctx.dependency_data,
-        allow_dependency_data: false,
         extra_sockets: &step_paths.ctx.extra_sockets,
         launcher_socket_dir: None,
         allow_app_bind_children: false,
