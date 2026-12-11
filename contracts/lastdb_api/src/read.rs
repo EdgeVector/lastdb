@@ -36,33 +36,61 @@ impl schemars::JsonSchema for InlineFileSize {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ReadByKey {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
     pub database: Option<DatabaseName>,
     pub schema: SchemaName,
     pub key: KeyInput,
     /// The name of a field marked as an alternate key or as sorted. Omit it to use the primary key.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub via: Option<String>,
     /// Page size. Omit it for 100. Values above 1000 are capped at 1000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "usize"))]
     pub limit: Option<usize>,
     /// Opaque token from next_cursor of the previous page.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub cursor: Option<String>,
     /// Return keys instead of records. Omit it for false.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "bool"))]
     pub keys_only: Option<bool>,
     /// When true, each record file includes path. Omit it for false. On the owner socket, file_dir names the folder that path is written into.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "bool"))]
     pub file: Option<bool>,
     /// Owner socket only. Absolute path of a directory that exists, is owned by the calling user, and is not group or world writable. Requires file. The node writes a held file there as the content hash, mode 0600, and returns that path. Refused on the app socket.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub file_dir: Option<String>,
 }
@@ -72,33 +100,61 @@ pub struct ReadByKey {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ReadByRange {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
     pub database: Option<DatabaseName>,
     pub schema: SchemaName,
     pub range: Range,
     /// The name of a field marked as an alternate key or as sorted. Omit it to use the primary key.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub via: Option<String>,
     /// Page size. Omit it for 100. Values above 1000 are capped at 1000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "usize"))]
     pub limit: Option<usize>,
     /// Opaque token from next_cursor of the previous page.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub cursor: Option<String>,
     /// Return keys instead of records. Omit it for false.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "bool"))]
     pub keys_only: Option<bool>,
     /// When true, each record file includes path. Omit it for false. On the owner socket, file_dir names the folder that path is written into.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "bool"))]
     pub file: Option<bool>,
     /// Owner socket only. Absolute path of a directory that exists, is owned by the calling user, and is not group or world writable. Requires file. The node writes a held file there as the content hash, mode 0600, and returns that path. Refused on the app socket.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub file_dir: Option<String>,
 }
@@ -108,18 +164,30 @@ pub struct ReadByRange {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ReadKeyList {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
     pub database: Option<DatabaseName>,
     pub schema: SchemaName,
     /// Must be true. This form lists primary keys.
     pub keys_only: OnlyTrue,
     /// Page size. Omit it for 100. Values above 1000 are capped at 1000. Zero is invalid_request on this item.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "usize"))]
     pub limit: Option<usize>,
     /// Opaque storage key from next_cursor of the previous page.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub cursor: Option<String>,
 }
@@ -212,11 +280,19 @@ pub struct Record {
     pub key: Key,
     pub revision: String,
     /// Lowercase hex node key of the creator. Omitted when the record has none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub created_by: Option<String>,
     /// Lowercase hex node key of the writer of this revision. Omitted when the record has none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub updated_by: Option<String>,
     pub record: FieldValues,

@@ -21,25 +21,45 @@ pub struct ChangeEntry {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ChangesRequest {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
     pub database: Option<DatabaseName>,
     /// Return entries numbered above this value. Omit it for 0.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub after: Option<u64>,
     /// Most entries to examine. Omit it for 500. Values above 500 are capped at 500.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "usize"))]
     pub limit: Option<usize>,
     /// Schema names to keep. Omit it or send an empty array for the default filter described above.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "Vec<String>"))]
     pub schemas: Option<Vec<String>>,
     /// Record foreground demand for a relay refresh in the background. The reply
     /// still uses the local feed immediately; later polls may reflect new data.
     /// Omit it or send false for a passive read.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "bool"))]
     pub refresh: Option<bool>,
 }

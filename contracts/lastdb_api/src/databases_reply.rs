@@ -115,20 +115,40 @@ pub struct DatabasesListItem {
     pub name: Option<String>,
     pub state: DatabaseRowState,
     /// 64 lowercase hex publisher node key on received databases; omitted on owned databases.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub publisher: Option<String>,
     /// True for the one database a call reaches when it names none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "bool"))]
     pub default: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "DatabasesMay"))]
     pub may: Option<DatabasesMay>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "Role"))]
     pub role: Option<Role>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "DatabasesPublish"))]
     pub publish: Option<DatabasesPublish>,
 }
@@ -142,11 +162,19 @@ pub struct DatabasesListReply {
     pub user_hash: String,
     pub databases: Vec<DatabasesListItem>,
     /// This node's public share contact (populated on `POST /v1/x/databases` `action = "list"`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub contact: Option<String>,
     /// 64 lowercase hex public Ed25519 node identity key matching `contact`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub recipient_public_key: Option<String>,
 }
@@ -180,11 +208,19 @@ pub struct DatabasesGrantReply {
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
     pub until_ms: u64,
     pub period_ms: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
     pub renew_until_ms: Option<u64>,
     /// Present only on publication_status: pending or published, from the durable relay acknowledgement of this exact grant.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "GrantPublicationState"))]
     pub status: Option<GrantPublicationState>,
 }
@@ -202,11 +238,19 @@ pub struct DatabasesGrantMember {
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
     pub until_ms: u64,
     /// The grant period of this member's newest grant.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub period_ms: Option<u64>,
     /// Renew-until of this member's newest grant. At or before now: the member is being removed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
     pub renew_until_ms: Option<u64>,
 }
@@ -221,17 +265,33 @@ pub struct DatabasesGrantsReply {
     #[serde(rename = "databaseId")]
     pub database_id: String,
     pub members: Vec<DatabasesGrantMember>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "AnyRole"))]
     pub any: Option<AnyRole>,
     /// The latest end of the public read grants; present with any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
     pub any_until_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub any_period_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
     pub any_renew_until_ms: Option<u64>,
     #[serde(rename = "entryHash", default, skip_serializing_if = "Option::is_none")]

@@ -20,6 +20,7 @@
 //! `contracts/snapshots/lastdb-app-api.openapi.json` and (`--owner`)
 //! `contracts/snapshots/lastdb-owner-api.openapi.json`.
 
+mod absent;
 pub mod access;
 pub mod app_bind;
 pub mod behaviors;

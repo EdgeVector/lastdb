@@ -125,7 +125,11 @@ impl schemars::JsonSchema for DatabaseSelector {
 pub struct KeyInput {
     #[cfg_attr(feature = "schema", schemars(extend("minLength" = 1)))]
     pub hash: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub range: Option<String>,
 }

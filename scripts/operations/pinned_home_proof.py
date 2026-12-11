@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prove two-way encrypted-home compatibility with the pinned 2026-12-02 nightly.
+"""Prove two-way encrypted-home compatibility with the pinned 2026-12-11 nightly.
 
 Run only in CI with a fresh synthetic home: `pinned_home_proof.py CANDIDATE_PAIR`.
 """
@@ -17,12 +17,14 @@ from node_updater_host import (Fail, Host, KEY, SCHEMA, call, read_record, requi
                                say, seed_and_write)
 
 FORMAT_MANIFEST = Path(__file__).resolve().parents[2] / "contracts/snapshots/disk-format.manifest.json"
+# The pin is the nightly the primary ran when the strict contract landed: its upgrader checks
+# owner.sock, the only socket a strict-contract daemon serves.
 PIN = {
-    "source": "507535325149042811bc95f76f87f83068523745",
-    "tag": "nightly-20261202-507535325",
-    "version": "0.1.0-nightly.20261202.g507535325",
+    "source": "f42f42d8da9cb43b9ddfb25d4a7b84fd3811f90c",
+    "tag": "nightly-20261211-f42f42d8d",
+    "version": "0.1.0-nightly.20261211.gf42f42d8d",
     "archive": "lastdb-aarch64-apple-darwin.tar.gz",
-    "sha256": "5c28cedd64496ed8276112e249c671ee22ad305536d0ae84115983261e47d660",
+    "sha256": "53922f7620acee1cde610bdba4bca98e923cef7c2e17e39fd88da1e767390618",
 }
 PINNED_VERSION = PIN["version"]
 SECOND_KEY = "candidate-record"

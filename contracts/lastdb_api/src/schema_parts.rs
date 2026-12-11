@@ -65,11 +65,19 @@ pub enum SchemaRecordKeyKind {
 pub struct SchemaRecordKeyDefinition {
     pub kind: SchemaRecordKeyKind,
     /// Omitted when false. A primary key cannot allow an absent address.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "ConstFalse"))]
     pub allow_absent: Option<ConstFalse>,
     /// Required for hash_range, refused for hash.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "SchemaFieldValueType"))]
     pub range_type: Option<SchemaFieldValueType>,
 }
@@ -139,10 +147,18 @@ pub enum SchemaAlternateKeyMark {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SchemaFieldKey {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "SchemaAlternateKeyMark"))]
     pub alternate_key: Option<SchemaAlternateKeyMark>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "SchemaFieldOrder"))]
     pub sorted: Option<SchemaFieldOrder>,
 }

@@ -42,7 +42,11 @@ pub struct CloudPaymentUrlJson {
     pub environment: String,
     pub url: String,
     /// The Origin App credited by a checkout. Absent on the portal and on a checkout without one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub origin_app: Option<String>,
 }
@@ -89,19 +93,35 @@ pub struct CloudConnectJson {
     pub restored_home: bool,
     pub automatic_backup_enabled: bool,
     /// Present (and true) only when the running daemon must restart to capture writes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "bool"))]
     pub restart_required: Option<bool>,
     /// Prod only: the subscription status, when LastDB Cloud answered the status request.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub subscription_status: Option<String>,
     /// Prod only: whether prod cloud writes wait for a payment.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "bool"))]
     pub payment_required: Option<bool>,
     /// Prod only: the command to run next, when a payment is required.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub next_step: Option<String>,
 }
@@ -118,19 +138,35 @@ pub struct CloudConnectExistingJson {
     pub registration_attempted: bool,
     pub automatic_backup_enabled: bool,
     /// Present (and true) only when the running daemon must restart to capture writes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "bool"))]
     pub restart_required: Option<bool>,
     /// Prod only: the subscription status, when LastDB Cloud answered the status request.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub subscription_status: Option<String>,
     /// Prod only: whether prod cloud writes wait for a payment.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "bool"))]
     pub payment_required: Option<bool>,
     /// Prod only: the command to run next, when a payment is required.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub next_step: Option<String>,
 }

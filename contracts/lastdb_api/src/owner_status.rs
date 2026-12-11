@@ -287,7 +287,11 @@ pub struct StatusCloudSyncDatabase {
     pub usage: Option<StatusCloudUsage>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<StatusCatchUp>"))]
     pub catch_up: Option<StatusCatchUp>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::absent::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub last_turn_error: Option<String>,
 }
