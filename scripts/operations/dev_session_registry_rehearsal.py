@@ -5,11 +5,15 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from dev_session_quickstart import APP, commit, encode, require, run, sign_entry, write_catalog
 from dev_session_security import sign_tarball_meta
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from local_sdk import use_local_sdk  # noqa: E402
 
 SKILL = "release-note"
 DESCRIPTION = "Create a synthetic note and check its readback."
@@ -146,6 +150,7 @@ def rehearsal(directory, catalog):
     run(directory, "lastdb", "dev", "init", APP)
     source, recipient, index = (directory / name for name in (APP, "recipient", "catalog"))
     recipient.mkdir()
+    use_local_sdk(source)
     run(source, "bun", "install")
     try:
         publisher_state = json.loads(run(source, *dev("publisher", "up", "--json")))

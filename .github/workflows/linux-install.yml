@@ -72,20 +72,8 @@ jobs:
           cd "$RUNNER_TEMP"
           lastdb dev init notes-demo
           cd notes-demo
-          pin=$(jq -r '.dependencies["@lastdb/app-sdk"]' package.json)
-          if [ "$(npm view "@lastdb/app-sdk@$pin" version 2>/dev/null)" = "$pin" ]; then
-            bun install
-          else
-            local_version=$(jq -r .version "$GITHUB_WORKSPACE/lastdb_app_sdk/package.json")
-            if [ "$local_version" != "$pin" ]; then
-              echo "::error::the scaffold pins @lastdb/app-sdk $pin, npm does not serve it, and this checkout's SDK is $local_version"
-              exit 1
-            fi
-            echo "::notice::@lastdb/app-sdk $pin is not on npm yet; the quickstart installs the SDK of this checkout"
-            (cd "$GITHUB_WORKSPACE/lastdb_app_sdk" && npm ci --no-audit --no-fund \
-              && npm pack --pack-destination "$RUNNER_TEMP" >"$RUNNER_TEMP/sdk-pack.out")
-            bun add "file:$RUNNER_TEMP/$(tail -n 1 "$RUNNER_TEMP/sdk-pack.out")"
-          fi
+          python3 "$GITHUB_WORKSPACE/scripts/lib/local_sdk.py" .
+          bun install
           lastdb dev up
           lastdb dev install owner .
           lastdb dev exec --as-app notes-demo owner -- ./bin/notes-demo roundtrip 'Hello LastDB' | tee "$RUNNER_TEMP/roundtrip.out"
