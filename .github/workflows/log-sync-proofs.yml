@@ -300,7 +300,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: EdgeVector/people
-          ref: bb3a01458775ad4dffea9e2a5ff0cfd564fc8dbe
+          ref: e132d96cfd2ec32da150b1189e83756755ed69b5
           path: people-preset
           persist-credentials: false
       - name: Run the developer Org, offline publication and resume
@@ -847,7 +847,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: EdgeVector/people
-          ref: ${{ inputs.people_ref || 'bb3a01458775ad4dffea9e2a5ff0cfd564fc8dbe' }}
+          ref: ${{ inputs.people_ref || 'e132d96cfd2ec32da150b1189e83756755ed69b5' }}
           path: people-preset
           persist-credentials: false
       - name: Run the org preset on LastDB Cloud DEV
