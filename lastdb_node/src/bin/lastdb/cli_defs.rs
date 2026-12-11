@@ -121,6 +121,7 @@ pub(super) enum Command {
     /// Enable, disable, or inspect opt-in crash reports and the anonymous usage counts.
     #[command(subcommand)]
     Telemetry(crate::telemetry_cmds::TelemetryCommand),
+    /// Export or verify contacts, and make or accept database links.
     #[command(subcommand)]
     Share(ShareCommand),
     /// Create and list the databases of this node.
