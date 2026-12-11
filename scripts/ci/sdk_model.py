@@ -9,8 +9,9 @@ fact comes from the snapshots, which `contracts/lastdb_api` generates:
   operations     `paths`: method, path, operationId, request and reply schema
                  (`x-lastdb-request`, `x-lastdb-reply`), success statuses, path and query
                  parameters, request headers with `required` and `x-lastdb-header-source`,
-                 the list limit (`x-lastdb-batch-limit`) and the actions of an action route
-                 (`x-lastdb-action-requests`, `x-lastdb-action-replies`)
+                 the list limit (`x-lastdb-batch-limit`), whether a failed item of that list
+                 is sent again on its own (`x-lastdb-item-retry`) and the actions of an action
+                 route (`x-lastdb-action-requests`, `x-lastdb-action-replies`)
   errors         `ErrorCode`: the codes, `x-lastdb-retryable` and `x-lastdb-retry`
   socket         `x-lastdb-socket`: the socket and app id rule
   constants      `info.version`, `x-lastdb-app-api-version`, `x-lastdb-limits`
@@ -210,6 +211,7 @@ def operation(doc, surface, method, path, op, schemas):
     batch = op.get("x-lastdb-batch-limit")
     if batch is not None:
         batch = batch_model(batch, request, responses, schemas, where)
+    item_retry = item_retry_model(op.get("x-lastdb-item-retry"), kind, batch, reply, schemas, where)
     actions = action_model(op, where, schemas, op_id)
     return {
         "id": op_id,
@@ -229,6 +231,7 @@ def operation(doc, surface, method, path, op, schemas):
         "headers": headers,
         "path_params": path_params,
         "batch": batch,
+        "item_retry": item_retry,
         "actions": actions,
     }
 
@@ -261,6 +264,25 @@ def batch_model(batch, request, responses, schemas, where):
         "status": status,
         "schema": name,
     }
+
+
+def item_retry_model(flag, kind, batch, reply, schemas, where):
+    """`x-lastdb-item-retry`: after a reply, the client sends again only the list items whose
+    result is an `ErrorEnvelope` with a retryable code. Absent is false."""
+    if flag is None or flag is False:
+        return False
+    if flag is not True:
+        fail(where, "x-lastdb-item-retry must be true or absent")
+    if kind != "json" or batch is None:
+        fail(where, "x-lastdb-item-retry needs a JSON body and x-lastdb-batch-limit")
+    if batch["schema"] != reply:
+        fail(where, "x-lastdb-item-retry needs the list reply to be the reply type")
+    items = ((schemas.get(reply) or {}).get("properties") or {}).get(batch["reply_field"], {}).get("items") or {}
+    item = ref_name(items.get("$ref"), f"{where} {batch['reply_field']} items")
+    branches = (schemas.get(item) or {}).get("oneOf") or []
+    if REF_PREFIX + "ErrorEnvelope" not in [branch.get("$ref") for branch in branches]:
+        fail(where, f"x-lastdb-item-retry needs {item} to be a oneOf with an ErrorEnvelope branch")
+    return True
 
 
 def action_model(op, where, schemas, op_id):

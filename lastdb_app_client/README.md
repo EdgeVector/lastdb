@@ -26,7 +26,10 @@ Every request and reply is a type of `lastdb_api`, re-exported at the crate root
 refusal as `Error::Api` with its `ErrorCode`, sends a retryable refusal (`RETRYABLE_CODES`) again
 after `Retry-After` (`Retry`), and splits a read list over 64 items or a write list over 1024
 into several calls. A split list is not atomic: `Error::Split` counts the items committed before
-the part that failed.
+the part that failed. After a read reply, `read` sends again only the items whose result is an
+`ErrorEnvelope` with a retryable code (`key_filling`, `busy`, ...), in order, with the same
+`Retry` policy, and puts each new result in the item's place; after the last run the refusal
+stays in the reply.
 
 The node and the client speak one `API_VERSION`: `Client::check_version` refuses
 any other. An app declares `"app_api_version": 2` (`APP_API_VERSION`) in

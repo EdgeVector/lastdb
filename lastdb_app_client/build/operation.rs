@@ -1,5 +1,6 @@
 //! One operation of an OpenAPI document as the SDK model reads it: the request and reply
-//! schemas, the success statuses, the parameters and headers, the list limit and the actions.
+//! schemas, the success statuses, the parameters and headers, the list limit, the item retry
+//! and the actions.
 
 use std::collections::BTreeMap;
 
@@ -7,7 +8,7 @@ use serde_json::{Map, Value};
 
 use crate::model::{
     fail, header_option, is_ident, ref_name, snake, template_params, text, Action, Batch, Body,
-    Fallible, Header, Operation, Query, HEADER_SOURCES,
+    Fallible, Header, Operation, Query, HEADER_SOURCES, REF_PREFIX,
 };
 
 fn success_responses(op: &Value, location: &str) -> Fallible<BTreeMap<String, String>> {
@@ -91,6 +92,56 @@ fn batch_model(
         status: (*status).clone(),
         schema: (*schema).clone(),
     })
+}
+
+/// `x-lastdb-item-retry`: after a reply, the client sends again only the list items whose result
+/// is an `ErrorEnvelope` with a retryable code. Absent is false.
+fn item_retry_model(
+    op: &Value,
+    body: &Body,
+    batch: Option<&Batch>,
+    reply: &str,
+    schemas: &Map<String, Value>,
+    location: &str,
+) -> Fallible<bool> {
+    match op.get("x-lastdb-item-retry") {
+        None | Some(Value::Bool(false)) => return Ok(false),
+        Some(Value::Bool(true)) => {}
+        Some(_) => return fail(location, "x-lastdb-item-retry must be true or absent"),
+    }
+    let Some(batch) = batch.filter(|_| *body == Body::Json) else {
+        return fail(
+            location,
+            "x-lastdb-item-retry needs a JSON body and x-lastdb-batch-limit",
+        );
+    };
+    if batch.schema != reply {
+        return fail(
+            location,
+            "x-lastdb-item-retry needs the list reply to be the reply type",
+        );
+    }
+    let items = schemas.get(reply).and_then(|schema| {
+        schema.pointer(&format!("/properties/{}/items/$ref", batch.reply_field))
+    });
+    let item = ref_name(items, &format!("{location} {} items", batch.reply_field))?;
+    let error = format!("{REF_PREFIX}ErrorEnvelope");
+    let has_error = schemas
+        .get(&item)
+        .and_then(|schema| schema.get("oneOf"))
+        .and_then(Value::as_array)
+        .is_some_and(|branches| {
+            branches
+                .iter()
+                .any(|branch| text(branch, "$ref") == Some(error.as_str()))
+        });
+    if !has_error {
+        return fail(
+            location,
+            &format!("x-lastdb-item-retry needs {item} to be a oneOf with an ErrorEnvelope branch"),
+        );
+    }
+    Ok(true)
 }
 
 fn action_model(
@@ -280,6 +331,7 @@ pub fn operation(
         .get("x-lastdb-batch-limit")
         .map(|batch| batch_model(batch, request.as_deref(), &responses, schemas, location))
         .transpose()?;
+    let item_retry = item_retry_model(op, &body, batch.as_ref(), &reply, schemas, location)?;
     let actions = action_model(op, location, schemas, op_id)?;
     let rust_name = snake(op_id);
     Ok(Operation {
@@ -302,6 +354,7 @@ pub fn operation(
         headers: params.headers,
         path_params: params.path_params,
         batch,
+        item_retry,
         actions,
     })
 }

@@ -32,6 +32,15 @@ macro_rules! route_batch {
     };
 }
 
+macro_rules! route_item_retry {
+    () => {
+        false
+    };
+    (items) => {
+        true
+    };
+}
+
 macro_rules! route_request_name {
     (None, $req:ident) => {
         ""
@@ -68,6 +77,7 @@ macro_rules! routes {
         $body:ident($req:ident) => $reply:ident $([$($status:literal $ok:ident),+])?,
         headers [$($header:expr),*],
         $(batch $bfield:literal => $breply:literal max $blimit:ident $(sum $bsum:literal)?,)?
+        $(retry $item_retry:ident,)?
         $summary:literal;
     )+) => {
         $(
@@ -92,6 +102,7 @@ macro_rules! routes {
                     responses: route_responses!($reply; $($($status $ok),+)?),
                     headers: &[CLIENT_HEADER, $($header),*],
                     batch: route_batch!($($bfield => $breply max $blimit $(sum $bsum)?)?),
+                    item_retry: route_item_retry!($($item_retry)?),
                 };
                 type Request = $req;
                 type Reply = $reply;

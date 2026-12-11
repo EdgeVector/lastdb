@@ -47,6 +47,45 @@ const BATCH: &str = "        if request.@@FIELD@@.len() > @@LIMIT@@ {
             return @@FINISH@@;
         }";
 
+/// `x-lastdb-item-retry`: the items whose result is a retryable refusal are sent again on their
+/// own, in order, with the call's retry policy, and each new result takes the item's place.
+/// After the last run a failed item keeps its refusal.
+const ITEM_RETRY: &str = "        let mut merged = send(request)?;
+        let retry = options.retry.unwrap_or(self.retry);
+        for run in 1..retry.attempts {
+            let failed: Vec<usize> = merged
+                .@@REPLY_FIELD@@
+                .iter()
+                .enumerate()
+                .filter_map(|(index, item)| {
+                    lastdb_api::route::ItemResult::item_error(item)
+                        .is_some_and(|envelope| RETRYABLE_CODES.contains(&envelope.error.code))
+                        .then_some(index)
+                })
+                .collect();
+            if failed.is_empty() {
+                break;
+            }
+            sleep(retry.wait(run, None));
+            let mut again = request.clone();
+            again.@@FIELD@@ = failed
+                .iter()
+                .map(|&index| request.@@FIELD@@[index].clone())
+                .collect();
+            let answer = send(&again)?;
+            if answer.@@REPLY_FIELD@@.len() != failed.len() {
+                return Err(Error::Unexpected(format!(
+                    \"@@ID@@: the retry of {} failed items answered {} results\",
+                    failed.len(),
+                    answer.@@REPLY_FIELD@@.len()
+                )));
+            }
+            for (index, item) in failed.into_iter().zip(answer.@@REPLY_FIELD@@) {
+                merged.@@REPLY_FIELD@@[index] = item;
+            }
+        }
+        Ok(merged)";
+
 pub fn rs_str(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
@@ -268,11 +307,38 @@ pub fn method(op: &Operation, call: &Method<'_>) -> Fallible<String> {
             .to_owned(),
         format!("    pub fn {}({}) -> Result<{}> {{", call.name, args.join(", "), call.reply),
     ];
-    lines.extend(body);
-    lines.push(format!(
+    body.push(format!(
         "        let reply = self.exchange(&{route}, {path}, {send_body}, options)?;"
     ));
-    lines.push(format!("        parse(&{route}, &reply)"));
+    body.push(format!("        parse(&{route}, &reply)"));
+    let item_retry = op
+        .batch
+        .as_ref()
+        .filter(|_| op.item_retry && call.action.is_none());
+    if let Some(batch) = item_retry {
+        // The one call becomes the closure `send`, which the item retry calls again with the
+        // failed items only.
+        lines.push(format!(
+            "        let send = |request: &{request}| -> Result<{}> {{",
+            call.reply
+        ));
+        for line in body.join("\n").lines() {
+            lines.push(if line.is_empty() {
+                String::new()
+            } else {
+                format!("    {line}")
+            });
+        }
+        lines.push("        };".to_owned());
+        lines.push(
+            ITEM_RETRY
+                .replace("@@FIELD@@", &batch.field)
+                .replace("@@REPLY_FIELD@@", &batch.reply_field)
+                .replace("@@ID@@", &op.id),
+        );
+    } else {
+        lines.extend(body);
+    }
     lines.push("    }".to_owned());
     Ok(lines.join("\n"))
 }

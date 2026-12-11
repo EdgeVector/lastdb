@@ -1,5 +1,5 @@
-//! The SDK model of the two OpenAPI documents: the operations, their headers, list limits and
-//! actions, the error codes, the retry policy and the socket rule.
+//! The SDK model of the two OpenAPI documents: the operations, their headers, list limits, item
+//! retry and actions, the error codes, the retry policy and the socket rule.
 //!
 //! This is the Rust twin of `scripts/ci/sdk_model.py`, which the TypeScript generator reads.
 //! Both derive every method name from the same `operationId`s with the same word split, so the
@@ -83,6 +83,8 @@ pub struct Operation {
     pub headers: Vec<Header>,
     pub path_params: Vec<String>,
     pub batch: Option<Batch>,
+    /// `x-lastdb-item-retry`: a failed item of the batch list is sent again on its own.
+    pub item_retry: bool,
     pub actions: Vec<Action>,
 }
 

@@ -251,7 +251,10 @@ An app started by the LastDB launcher runs on the app socket. The launcher sets
 
 A read names `schema` and one of `key` (`KeyInput`, `hash` required), `range`, or neither for a
 key list (`keys_only`). A result is a records page, a keys page, or an `ErrorEnvelope`: a
-per-item error is returned, not thrown; `apiError(200, result.error)` gives its typed error. A
+per-item error is returned, not thrown; `apiError(200, result.error)` gives its typed error.
+`read` first sends again only the items whose result is a retryable refusal (`key_filling`,
+`busy`, ...), in order, with the call's retry policy, and puts each new result in the item's
+place; a result that is still a refusal after the last run is returned. A
 write item is `WriteCreate`, `WriteReplace` or `WriteDelete`, chosen by `op`.
 
 A read list over `APP_API_READS_PER_REQUEST` or a write list over

@@ -685,7 +685,10 @@ Sending a call again:
 - Both SDKs do this in every generated method: a refusal whose code the contract marks
   retryable (`x-lastdb-retryable` on `ErrorCode`) is sent again after `Retry-After`, up to the
   `x-lastdb-retry` policy, and a read list over 64 items or a write list over 1024 is split
-  into several calls (`x-lastdb-batch-limit`). A split list is not atomic.
+  into several calls (`x-lastdb-batch-limit`). A split list is not atomic. On `/v1/read`
+  (`x-lastdb-item-retry`) the SDK also sends again, with the same policy, only the items whose
+  result is a retryable `ErrorEnvelope`, and puts the new results in their places; an app does
+  not write its own item retry loop.
 
 A local sharing call has two connection-related refusals. An app does not guess
 which one it saw.
@@ -723,6 +726,8 @@ The documents carry everything a client needs, as OpenAPI extensions:
   `/v1/x/mailbox`, the request and reply schema of each action;
 - `x-lastdb-batch-limit` on `/v1/read` and `/v1/write`: the list field, the reply field, the
   limit, and the count the joined reply adds up (`written`);
+- `x-lastdb-item-retry` on `/v1/read`: a list item whose result is an `ErrorEnvelope` with a
+  retryable code is sent again on its own;
 - `x-lastdb-retryable` and `x-lastdb-retry` on the `ErrorCode` schema: the codes to send again
   and the policy (attempts, first delay, longest `Retry-After` obeyed);
 - `x-lastdb-socket` on each document: the socket rule (`LASTDB_SOCKET_PATH`, else

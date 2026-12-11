@@ -597,8 +597,9 @@ CLIENT_HEAD = r'''/**
  * The LastDB client: one method for each route of the app socket and the owner socket, and one
  * for each action of an action route (`<route><Action>Action`). Every method sends the headers
  * its route declares, checks the request and the reply against the contract schemas, raises a
- * typed error for each refusal, sends a retryable refusal again after `Retry-After`, and splits
- * a list over its declared limit into several calls.
+ * typed error for each refusal, sends a retryable refusal again after `Retry-After`, splits a
+ * list over its declared limit into several calls, and on a route with `x-lastdb-item-retry`
+ * sends again only the list items whose result is a retryable refusal.
  */
 
 import { existsSync } from 'node:fs';
@@ -804,6 +805,8 @@ interface RouteFact {
   readonly responses: { readonly [status: string]: string };
   readonly headers: readonly HeaderFact[];
   readonly batch: BatchFact | null;
+  /** `x-lastdb-item-retry`: a failed item of the batch list is sent again on its own. */
+  readonly itemRetry: boolean;
 }
 
 const CALLER_OPTIONS: readonly (keyof CallerHeaders)[] = @@CALLER_OPTIONS@@;
@@ -844,6 +847,12 @@ function queryString(request: unknown): string {
   }
   const text = search.toString();
   return text.length > 0 ? `?${text}` : '';
+}
+
+/** A list item that is one item's refusal (an `ErrorEnvelope`) with a retryable code. */
+function retryableItem(result: unknown): boolean {
+  if (!isPlainObject(result) || !('error' in result) || contractMismatch('ErrorEnvelope', result) !== null) return false;
+  return RETRYABLE_CODES.includes((result as unknown as C.ErrorEnvelope).error.code);
 }
 
 function describe(error: unknown): string {
@@ -939,11 +948,28 @@ export class LastDbClient {
     action?: { readonly request: string; readonly reply: string },
   ): Promise<T> {
     const headers = this.headers(route, options);
+    const reply = await this.send(route, params, request, headers, options, action);
+    const batch = route.batch;
+    if (route.itemRetry && action === undefined && batch !== null && isPlainObject(request)) {
+      return (await this.retryItems(route, params, request, reply, batch, headers, options)) as T;
+    }
+    return reply as T;
+  }
+
+  /** One call: a list over its limit is split, and the reply is checked against the contract. */
+  private async send(
+    route: RouteFact,
+    params: { readonly [name: string]: string },
+    request: unknown,
+    headers: Record<string, string>,
+    options: CallOptions,
+    action?: { readonly request: string; readonly reply: string },
+  ): Promise<unknown> {
     const batch = route.batch;
     if (batch !== null && isPlainObject(request)) {
       const items = request[batch.field];
       if (Array.isArray(items) && items.length > batch.limit) {
-        return (await this.split(route, params, request, items, batch, headers, options)) as T;
+        return this.split(route, params, request, items, batch, headers, options);
       }
     }
     this.checkRequest(route, action?.request ?? route.request, request);
@@ -954,7 +980,42 @@ export class LastDbClient {
     }
     const problem = contractMismatch(action?.reply ?? schema, body);
     if (problem !== null) throw new ContractMismatchError(`${route.id} reply: ${problem}`, status, body);
-    return body as T;
+    return body;
+  }
+
+  /**
+   * `x-lastdb-item-retry`: send again only the items whose result is a refusal with a retryable
+   * code, in order, with the call's retry policy, and put each new result in the item's place.
+   * After the last run a failed item keeps its refusal.
+   */
+  private async retryItems(
+    route: RouteFact,
+    params: { readonly [name: string]: string },
+    request: { readonly [key: string]: unknown },
+    reply: unknown,
+    batch: BatchFact,
+    headers: Record<string, string>,
+    options: CallOptions,
+  ): Promise<unknown> {
+    const items = request[batch.field];
+    const first = isPlainObject(reply) ? reply[batch.replyField] : undefined;
+    if (!Array.isArray(items) || !isPlainObject(reply) || !Array.isArray(first)) return reply;
+    const results: unknown[] = [...first];
+    const policy = options.retry ?? this.retry;
+    for (let run = 1; run < policy.attempts; run += 1) {
+      const failed = results.flatMap((result, index) => (retryableItem(result) ? [index] : []));
+      if (failed.length === 0) break;
+      await sleep(retryWaitMs(policy, run, undefined));
+      const again = await this.send(route, params, { ...request, [batch.field]: failed.map((index) => items[index]) }, headers, options);
+      const answers = isPlainObject(again) ? again[batch.replyField] : undefined;
+      if (!Array.isArray(answers) || answers.length !== failed.length) {
+        throw new ContractMismatchError(`${route.id}: the retry of ${failed.length} failed items did not answer each one`, 200, again);
+      }
+      failed.forEach((index, at) => {
+        results[index] = answers[at];
+      });
+    }
+    return { ...reply, [batch.replyField]: results };
   }
 
   /** Send a list over its limit as several calls of at most `limit` items, in order, and join the replies. */
@@ -1098,6 +1159,7 @@ def route_fact(op):
         f"  responses: {{ {responses} }},",
         "  headers: [" + ", ".join(headers) + "],",
         f"  batch: {batch},",
+        f"  itemRetry: {str(op['item_retry']).lower()},",
         "};",
     ]
     return "\n".join(lines)

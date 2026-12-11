@@ -4400,6 +4400,7 @@
           "reply_field": "results",
           "sum_field": null
         },
+        "x-lastdb-item-retry": true,
         "x-lastdb-reply": "ReadReply",
         "x-lastdb-request": "ReadRequest"
       }

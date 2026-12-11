@@ -239,6 +239,9 @@ fn operation(route: &RouteInfo) -> Value {
             }),
         );
     }
+    if route.item_retry {
+        op.insert("x-lastdb-item-retry".to_owned(), json!(true));
+    }
     if let Some((requests, replies)) = action_tables(route.operation_id) {
         op.insert("x-lastdb-action-requests".to_owned(), requests);
         op.insert("x-lastdb-action-replies".to_owned(), replies);

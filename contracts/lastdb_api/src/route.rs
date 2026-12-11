@@ -124,6 +124,27 @@ pub struct RouteInfo {
     pub headers: &'static [RouteHeader],
     /// The list limit of the request, when it carries one list of items.
     pub batch: Option<BatchLimit>,
+    /// A client sends again only the items of the [`Self::batch`] list whose result is a
+    /// refusal with a retryable code, with the request retry policy, and puts the new results in
+    /// their places (`x-lastdb-item-retry`). Set only on idempotent routes whose reply items
+    /// implement [`ItemResult`].
+    pub item_retry: bool,
+}
+
+/// A reply list item that is either one item's answer or one item's refusal. A client of a
+/// route with [`RouteInfo::item_retry`] reads the refusal to send that item again.
+pub trait ItemResult {
+    /// The refusal of this item, when the item failed.
+    fn item_error(&self) -> Option<&ErrorEnvelope>;
+}
+
+impl ItemResult for ReadResult {
+    fn item_error(&self) -> Option<&ErrorEnvelope> {
+        match self {
+            Self::Error(envelope) => Some(envelope),
+            Self::Records(_) | Self::Keys(_) => None,
+        }
+    }
 }
 
 use crate::app_bind::{AppBindExtensionReply, AppBindExtensionRequest};
@@ -133,6 +154,7 @@ use crate::databases_reply::{
     DatabasesStatusReply,
 };
 use crate::databases_req::DatabasesRequest;
+use crate::error::ErrorEnvelope;
 use crate::mailbox::{MailboxReply, MailboxRequest};
 use crate::owner::{
     AppBindReply, AppBindRequest, AppDeclareSchemaReply, AppDeclareSchemaRequest, AppRegisterReply,
@@ -147,7 +169,7 @@ use crate::owner_admin::{
     DbNativeStatusRequest, DbSchemaRetentionReply, DbSchemaRetentionRequest, DbSchemasReply,
     StatusReply,
 };
-use crate::read::{ReadReply, ReadRequest};
+use crate::read::{ReadReply, ReadRequest, ReadResult};
 use crate::sdk_routes::{
     AcceptDatabaseLinkRequest, AutoIdentityReply, CliOpsJson, CreateDatabaseRequest,
     SchemaDetailReply, SchemasListReply, VersionReply,
@@ -162,6 +184,7 @@ routes! {
         Json(ReadRequest) => ReadReply,
         headers [APP_HEADER],
         batch "reads" => "results" max READS_PER_REQUEST,
+        retry items,
         "Read records or keys. Each item returns its own result or its own error.";
     WriteRoute: App Post "/v1/write", "write",
         Json(WriteRequest) => WriteReply ["200" WriteResult, "202" WritePending],
