@@ -1,18 +1,3 @@
-<!-- last-stack:generated-evidence:start (managed by last-stack setup; edits inside are overwritten) -->
-## Keep raw output outside Git (Tom, 2026-10-23)
-
-- Do not commit raw logs, samples, request/reply dumps, generated receipts, or compressed copies.
-- Use the CI summary and artifacts as the validation record. Link the run in the PR.
-- Do not create a separate report or `artifact.json` for routine CI. This rule replaces older proof-file requirements.
-- Keep useful source scripts and durable design conclusions in Git. Optional evidence files have a cap of 10 files and 100,000 bytes per PR.
-- CI keeps raw output in the runner's temporary directory. Other output uses a unique directory outside Git. Use `LAST_STACK_EVIDENCE_ROOT`, or `${XDG_STATE_HOME:-$HOME/.local/state}/last-stack/artifacts/<repo>/`.
-- CI records the source revision, download URL, checksum, and expiration. Archive selected results when long retention is necessary.
-- Keep secrets out of all output. Verify retained output before cleanup.
-- Keep the required `generated-evidence` check and output ignores. Do not evade the check. Product-data exceptions require an exact path and reason in the accepted base policy.
-
-Policy: https://github.com/EdgeVector/.github/tree/main/generated-evidence.
-<!-- last-stack:generated-evidence:end -->
-
 # AGENTS.md — EdgeVector/lastdb monorepo
 
 **Read `CLAUDE.md` in this directory first.** It is the single instruction file
@@ -29,22 +14,19 @@ whole design before a line is written:
 > catalog, not a table. Each primary key holds one record: all fields of the
 > schema in one stored value. A field marked as an alternate key finds that same record.
 
-Before designing or planning anything against LastDB, read the brain records:
+Before designing or planning anything against LastDB, read the data model box
+at the top of `CLAUDE.md` and the app API contract in `docs/app-api.md`. If a
+code comment disagrees with them, they win; fix the comment.
 
-- `concepts-lastdb-canonical-model` — CANONICAL (schema → record → file blob,
-  named keys, keyed reads and the key listing). If a code comment disagrees with
-  it, it wins; fix the comment.
-- `concepts-lastdb-agent-access-model` — day-to-day do / don't rules.
-
-The docs folders were removed on 2026-11-02. `docs/app-api.md` is the app
+`docs/app-api.md` is the app
 API contract. `docs/home-format.md` describes the format 16 home on disk as
 built: the files, the rows, and what travels in a snapshot. Update it in the
 same PR as a change to the home. `docs/designs/` keeps designs for work in progress. Read a
 removed page with `git show 13a2cf188:<path>`.
 
-Unshipped protocol drafts, spikes, and pre-activation cloud designs stay in Brain or private
-`EdgeVector/lastdb-infra`. Wire contracts and design docs enter public `EdgeVector/lastdb`
-only when approved for `lastdb_node` implementation.
+Unshipped protocol drafts, spikes, and pre-activation cloud designs stay out of this
+public repository. Wire contracts and design docs enter it only when approved for
+`lastdb_node` implementation.
 
 ## Signed log and sharing (cloud API v3)
 
@@ -59,8 +41,8 @@ entries; relays gate access from publisher-signed grant entries (and list a writ
 `reference_relay` (see `reference_relay/README.md`) is strictly a single-process,
 local-filesystem harness for `lastdb dev` and isolated CI proofs. Never add
 multi-tenant auth, billing/eligibility, durable cloud object-store backends
-(S3/R2), horizontal scaling, or fleet GC to `reference_relay`—those belong
-exclusively in private `EdgeVector/lastdb-infra`. `scripts/lints/source_lints.py`
+(S3/R2), horizontal scaling, or fleet GC to `reference_relay`. Those belong to
+the hosted LastDB Cloud service, which is not in this repository. `scripts/lints/source_lints.py`
 (`_check_reference_relay_ceiling`) enforces its `Cargo.toml` dependency
 allowlist and scans `reference_relay/src/` for cloud/AWS markers.
 
@@ -71,7 +53,7 @@ request changes no file of the proofs. The files in scope are one list, in job `
 of the workflow: add a path there when a proof starts to depend on it. Do not merge
 around a red proof; fix the cause or the proof.
 
-The cloud matches the local store (Tom, 2026-11-24). For a personal database the relay
+The cloud matches the local store. For a personal database the relay
 holds the newest snapshot, the entries after its positions, and the files they name.
 After each snapshot the node asks the relay to drop what it covers (`log/trim`) and then
 sweeps every stored file that nothing names (`blob/list`, `blob/drop`; `lastdb backup
@@ -91,19 +73,17 @@ lines per PR, so put new code in a new module or helper. Aim lower than the
 limit. Full rule and the local check commands: `CLAUDE.md`, section
 "Code size limits".
 
-## No tests (Tom, 2026-10-09)
+## No tests
 
-Do not write, restore, or run tests. Remove test and test coverage requirements
-when you find them in CI, linters, agent instructions, or review rules.
-Use format, syntax, type, lint, and product build checks.
-This rule replaces all earlier test and test coverage requirements.
-Situation: `no-tests-all-repos-20261009`.
+This repository has no unit or integration test suite. Do not write, restore, or
+add tests or test coverage requirements. Use format, syntax, type, lint, and
+product build checks. The only test-like checks are the CI product operations
+below; each one is limited to the files it names.
 
-### Scoped extension: record home product proofs (Tom, 2026-10-30/31)
+### Scoped extension: record home product proofs
 
-Tom approved the record model plan (#911, item 9): a proof in CI on a fresh home with a
+The record model plan (#911, item 9) added a proof in CI on a fresh home with a
 synthetic seed, with product operations, latency comparisons and `benchmark-complete`.
-The workspace rule of 2026-10-29/30 also asks for CI product operations before merge.
 The proofs run the public CLI and daemon on fresh generated homes.
 This authorizes only:
 
@@ -111,24 +91,22 @@ This authorizes only:
 - `.github/workflows/record-home.yml`
 - the `record_home` job in `.github/workflows/ci-required.yml`
 
-The same limits apply: CI only, generated data, no primary copy. Keep every other test target retired.
+The same limits apply: CI only, generated data, no copy of a real home. Keep every other test target retired.
 
-### Scoped extension: format-16 upgrade and rollback (Tom, 2026-12-02)
+### Scoped extension: format-16 upgrade and rollback
 
-Tom approved the pinned-nightly compatibility operation in LastDB PR #2103.
+PR #2103 added the pinned-nightly compatibility operation.
 The existing macOS upgrade job in `.github/workflows/upgrade-proof.yml` runs
 `scripts/operations/pinned_home_proof.py` against a fresh synthetic encrypted
 home on a hosted Apple Silicon runner. It verifies the pinned archive, upgrades
 to the candidate, writes a record, rolls back, and reads back both records.
 
 This scope covers this CI operation and its step in the existing job. It
-does not authorize more test targets, local runs, primary access, or a release.
+does not authorize more test targets, local runs, access to a real home, or a release.
 
-### Scoped extension: sharing CI and daily integration (Tom, 2026-11-10)
+### Scoped extension: sharing CI and daily integration
 
-Tom requested: "update CI so that it's always testing for the sharing feature.
-It should always test to make sure that share works." He then specified:
-"Yeah let's add a daily test instead" rather than live cloud work per push.
+CI always checks that sharing works. Live cloud work runs daily, not on every push.
 
 The fresh-home record/Share/Files product operation runs on every required CI
 invocation, without a path-based skip. Live signed invitations and recipient
@@ -138,33 +116,28 @@ Hourly owned-scope cleanup remains separate from the daily product result.
 Cloud work stays serialized, isolated from pull-request code, and within the
 existing source-gate, owned-scope, credential, retirement and cleanup limits.
 These checks do not substitute native multiwriter sync for app invitation proof.
-No local builds, runtime proofs, primary changes or unrelated test restoration.
+No runtime proofs against a real home and no unrelated test restoration.
 
-### Scoped extension: developer quickstart and SDK compatibility (Tom, 2026-12-02)
+### Scoped extension: developer quickstart and SDK compatibility
 
-Tom requested the executable developer guide, the reference-app CI operations,
-the SDK publication compatibility check, and registry preflight in this PR.
+This covers the executable developer guide, the reference-app CI operations,
+the SDK publication compatibility check, and registry preflight.
 The existing macOS `dev_session` job in `.github/workflows/log-sync-proofs.yml`
 runs `scripts/operations/dev_session_quickstart.py` from a clean, generated
 checkout. The operation installs the public SDK, follows the documented schema
 edit, runs preflight, and installs through a local signed catalog before reading
 back a synthetic note. Its CI-only binary pins an ephemeral catalog key.
-It uses disposable local homes and does not publish or touch a primary.
+It uses disposable local homes and does not publish or touch a real home.
 
 The SDK release and stable qualification workflows may exercise packaged SDK
 consumers on isolated nodes with synthetic records through the existing
 release scripts. The no-tests policy applies outside these scoped operations.
 
-### Scoped extension: stable release qualification (Tom, 2026-11-03)
+### Scoped extension: stable release qualification
 
-Tom explicitly requested: "Move the release flow into CI, fix the missing app
-compatibility proofs, keep the one-hour qualification gate, and leave my
-primary unchanged."
-
-Tom replaced the one-hour gate on 2026-11-29: "Make the gate based on a smoke
-test. Should be less than 10 minutes. But don't make a wait for 10 min to pass
-kind of thing, just run it and make sure it works." The same day he limited
-releases to Apple silicon: the stable and nightly workflows build, smoke test
+The release flow runs in CI. Its gate is a smoke test that runs the release and
+finishes in under 10 minutes; it does not wait out a fixed period. Releases are
+limited to Apple silicon: the stable and nightly workflows build, smoke test
 and publish only `aarch64-apple-darwin`, and the smoke test runs that signed,
 notarized bundle on a macOS arm64 runner.
 
@@ -176,10 +149,10 @@ This authorizes the release smoke test in
 `scripts/release/nightly_probe.py`. They use only fresh generated CI homes and public packaged
 programs.
 
-Keep all other test targets retired. No local LastDB builds, benchmarks, or
-runtime proofs. No primary upgrade, restart, reset, copy, or backup change.
+Keep all other test targets retired. No local benchmarks or runtime proofs
+against a real home.
 
-Tom decided on 2026-11-16 to stop CI publication of app listings. The client
+CI does not publish app listings (since 2026-11-16). The client
 installs an app from any signed list in its supported API range, so a new
 LastDB API number does not need a new listing. A CI republication also carries
 no `access` declaration, which the installer refuses for an app that ran
@@ -187,8 +160,8 @@ restricted. The stable release does not call `POST /v1/ci/apps` or
 `POST /v1/ci/authorize`. `scripts/release/stable_app_publish.py` and
 `.github/workflows/app-compatibility-publish.yml` are removed.
 
-Tom decided on 2026-12-07: "LastDB should not be installing any apps as part
-of its CI. The apps should be running LastDB as part of their CI." LastDB CI
+LastDB does not install apps as part of its CI; each app runs LastDB in its
+own CI (since 2026-12-07). LastDB CI
 and the release gates do not read the app lists, and they do not install apps
 from the registry. Each app proves itself on a LastDB build in its own
 repository. The `people_reference_sharing` job, which ran People's sharing
@@ -218,13 +191,10 @@ publisher keys stay in `lastdb_node/environments.json` (prod) and runtime DEV
 config (`LASTDB_DEV_ENVIRONMENTS_JSON` or
 `~/.config/lastdb/dev-environments.json`).
 
-### Scoped extension: app contract conformance (Tom, 2026-12-07)
+### Scoped extension: app contract conformance
 
-Tom decided on 2026-12-07: "I don't want to have these kind of like circular
-build dependencies. Essentially, LastDB should have certain contract that it
-abides by, and then it shouldn't care about the apps, and the apps should make
-sure that they're compatible with LastDB." He approved the design the same day
-(brain record `design-lastdb-app-contract-conformance`).
+LastDB and its apps have no circular build dependencies. LastDB keeps a contract
+and checks it; each app checks that it is compatible with LastDB.
 
 The app contract is the only thing LastDB and an app share. It has two parts:
 
@@ -254,7 +224,7 @@ Rules:
   repository remains: job `shared_nodes` of
   `.github/workflows/log-sync-proofs.yml` reads the People developer preset
   for `lastdb dev up --preset org`. It proves the `lastdb dev` command, it
-  runs no People code, and Tom has not decided about it. Do not add another.
+  runs no People code, and it is still under review. Do not add another.
 - Every behavior has exactly one case of the same id, and the check fails on
   a behavior without a case and on a case without a behavior.
 - Within one app API version a behavior is only added or made sharper. A case
@@ -268,9 +238,9 @@ Rules:
 - `lastdb upgrade` keeps its check of the installed apps and its rollback.
   That is product behavior on the user's machine, not a build dependency.
 
-### Scoped extension: Schema Advisor in the lastdb CLI (Tom, 2026-12-02)
+### Scoped extension: Schema Advisor in the lastdb CLI
 
-Tom decided Schema Advisor is built into the lastdb CLI rather than shipped as
+Schema Advisor is built into the lastdb CLI rather than shipped as
 a separate registry app. This authorizes `lastdb app review|plan|recommend|rank|info|search|new`,
 publish-time advice/links printing, the README/SDK pointers, and the CI proof:
 
@@ -280,12 +250,12 @@ publish-time advice/links printing, the README/SDK pointers, and the CI proof:
 - `examples/schema-advisor/`
 
 The proof runs the CI-built CLI against the signed PROD rank file and the
-bundled examples. No unit tests. No primary data.
+bundled examples. No unit tests. No real user data.
 
 ### Scoped extension: embedded node proof (2026-12-09)
 
 The embedded node leaves the shipping daemon unchanged. Two CI checks cover
-the in-process build. Neither uses a primary home, a secret, or a paid Apple
+the in-process build. Neither uses a real home, a secret, or a paid Apple
 service.
 
 This authorizes only:
