@@ -81,7 +81,6 @@ pub fn daily_active(home: &Path) {
 /// detached and capped at 2 s. The first wait keeps a daemon that `lastdb setup`
 /// just started from sending before setup has recorded the home's settings.
 pub fn spawn_daily_loop(home: PathBuf) {
-    super::record_env_opt_out(&home, false);
     let _ = std::thread::Builder::new()
         .name("usage-daily".into())
         .spawn(move || {

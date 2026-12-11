@@ -118,7 +118,8 @@ pub fn set_enabled(home: &Path, on: bool) -> Result<(), String> {
 
 /// Make an opt-out in the environment (`CI`, `DO_NOT_TRACK`, `LASTDB_TELEMETRY=off`) last
 /// for the home. The daemon and the update job run from a service manager and never see
-/// that environment, so the home carries the choice. It is recorded once, when the home has
+/// that environment, so the home carries the choice. The daemon never writes it (a daemon
+/// start must not change a stopped home); it honors what a command recorded. It is recorded once, when the home has
 /// no telemetry directory yet; after that the home's own setting (`lastdb telemetry usage
 /// on|off`) decides. A home that does not exist is made only when `create` is set.
 pub fn record_env_opt_out(home: &Path, create: bool) {
