@@ -1568,6 +1568,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "usage_events",
  "uuid",
  "x25519-dalek",
  "zeroize",

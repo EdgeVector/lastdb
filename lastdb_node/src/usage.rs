@@ -1,0 +1,179 @@
+//! Anonymous usage counts (docs/privacy.md, "Anonymous usage counts").
+//!
+//! One place for `lastdb` and `lastdbd`: whether the ping is on, the install id,
+//! and a fire-and-forget send. Every event is built through the `usage_events`
+//! allowlist crate. A send never blocks a command beyond [`SEND_TIMEOUT`], never
+//! fails it, never retries and never logs at warn or above.
+
+mod daily;
+mod send;
+
+use serde_json::Value;
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::Write as _;
+use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+pub use daily::{daily_active, spawn_daily_loop};
+pub use send::finish;
+
+/// Total time one event may take, connect to answer.
+pub const SEND_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Directory of the usage state inside a home.
+pub const DIR: &str = "telemetry";
+const ID_FILE: &str = "install-id";
+const OFF_FILE: &str = "usage-off";
+
+/// Whether usage events are on, and the setting that decided it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct State {
+    pub enabled: bool,
+    pub source: &'static str,
+}
+
+fn dir(home: &Path) -> PathBuf {
+    home.join(DIR)
+}
+
+fn is_off_word(raw: &str) -> bool {
+    ["0", "false", "no", "off"]
+        .iter()
+        .any(|w| raw.trim().eq_ignore_ascii_case(w))
+}
+
+/// Resolve the state: `CI`, `DO_NOT_TRACK`, `LASTDB_TELEMETRY=off`, the home
+/// marker written by `lastdb telemetry usage off`, then the default (on).
+#[must_use]
+pub fn resolve(home: &Path) -> State {
+    let off = |source| State {
+        enabled: false,
+        source,
+    };
+    if std::env::var("CI").is_ok_and(|v| !v.is_empty()) {
+        return off("ci");
+    }
+    if observability::do_not_track_set() {
+        return off("do_not_track");
+    }
+    if std::env::var(observability::USER_TELEMETRY_ENV).is_ok_and(|v| is_off_word(&v)) {
+        return off("env");
+    }
+    if fs::symlink_metadata(dir(home).join(OFF_FILE)).is_ok_and(|m| m.is_file()) {
+        return off("home_file");
+    }
+    State {
+        enabled: true,
+        source: "default",
+    }
+}
+
+fn private_dir(home: &Path) -> Result<PathBuf, String> {
+    let d = dir(home);
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&d)
+        .map_err(|e| format!("cannot create {}: {e}", d.display()))?;
+    Ok(d)
+}
+
+fn write_private(path: &Path, text: &str) -> Result<(), String> {
+    let _ = fs::remove_file(path);
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    f.write_all(text.as_bytes())
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+/// Turn usage events on or off for this home (`lastdb telemetry usage on|off`).
+///
+/// # Errors
+/// Returns the file error when the marker cannot be written or removed.
+pub fn set_enabled(home: &Path, on: bool) -> Result<(), String> {
+    if on {
+        match fs::remove_file(dir(home).join(OFF_FILE)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        }
+    } else {
+        write_private(&private_dir(home)?.join(OFF_FILE), "1\n")
+    }
+}
+
+fn valid_id(text: &str) -> Option<String> {
+    let id = text.trim();
+    usage_events::is_uuid_v4(id).then(|| id.to_owned())
+}
+
+/// The install id, if one exists. Read-only.
+#[must_use]
+pub fn read_install_id(home: &Path) -> Option<String> {
+    valid_id(&fs::read_to_string(dir(home).join(ID_FILE)).ok()?)
+}
+
+/// The install id. A random UUID v4 is created on first use. Never derived from
+/// a key, name, host or path.
+///
+/// # Errors
+/// Returns the file error when the id cannot be stored.
+pub fn install_id(home: &Path) -> Result<String, String> {
+    if let Some(id) = read_install_id(home) {
+        return Ok(id);
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    write_private(&private_dir(home)?.join(ID_FILE), &format!("{id}\n"))?;
+    Ok(id)
+}
+
+/// Make a new install id (`lastdb telemetry reset-id`) and return it.
+///
+/// # Errors
+/// Returns the file error when the id cannot be stored.
+pub fn reset_install_id(home: &Path) -> Result<String, String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    write_private(&private_dir(home)?.join(ID_FILE), &format!("{id}\n"))?;
+    Ok(id)
+}
+
+/// Send one event, only when usage is on and the home exists. Returns at once.
+/// Call [`finish`] before the process exits.
+pub fn emit(home: &Path, event: &str, props: &[(&str, Value)]) {
+    if !home.is_dir() || !resolve(home).enabled {
+        return;
+    }
+    let Ok(id) = install_id(home) else {
+        return;
+    };
+    send::spawn(id, event.to_owned(), props_owned(props));
+}
+
+/// Like [`emit`], but makes the home directory when it is missing. The developer
+/// tools use it, since `lastdb dev` runs before `lastdb setup`.
+pub fn emit_creating_home(home: &Path, event: &str, props: &[(&str, Value)]) {
+    if resolve(home).enabled && private_home(home) {
+        emit(home, event, props);
+    }
+}
+
+fn private_home(home: &Path) -> bool {
+    home.is_dir()
+        || DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(home)
+            .is_ok()
+}
+
+fn props_owned(props: &[(&str, Value)]) -> Vec<(String, Value)> {
+    props
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), v.clone()))
+        .collect()
+}

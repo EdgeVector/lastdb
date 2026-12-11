@@ -5,7 +5,8 @@ create, apart from the LastDB Cloud sync you turn on for your own data. It was
 written from the source in this repository. Where the source does not settle a
 fact, the page says so.
 
-LastDB has no usage analytics and no product tracking. The SDKs
+LastDB sends anonymous usage counts to LastDB Cloud unless you turn them off
+(see "Anonymous usage counts"). It has no other analytics or tracking. The SDKs
 (`lastdb_app_sdk`, `lastdb_app_client`) only talk to your local node.
 
 ## Summary
@@ -13,6 +14,7 @@ LastDB has no usage analytics and no product tracking. The SDKs
 | What | Sent by | Default | Why | How to turn it off |
 |---|---|---|---|---|
 | Crash and error reports (Sentry) | `lastdb`, `lastdbd` | **Off** | Find bugs | Leave it off, or `lastdb telemetry off`, `LASTDB_TELEMETRY=0`, `DO_NOT_TRACK=1` |
+| Anonymous usage counts | `lastdb`, `lastdbd` | **On** | Learn which steps of setup and development work | `lastdb telemetry usage off`, `LASTDB_TELEMETRY=off`, `DO_NOT_TRACK=1`. Off automatically when `CI` is set. |
 | Release check and node upgrade | `lastdb upgrade` | On once the service is set up | Fetch the signed release list; install new node versions | Set `auto = "off"` (see below). A manual `lastdb upgrade` always fetches. |
 | App registry reads and app updates | `lastdb app ...` | On when you run it | Find, install and update apps | Do not run `lastdb app`. On macOS, unload the updater job (see below). |
 | Source and download hosts of an app | `lastdb app` commands | When you use them | Fetch app manifests and release archives from GitHub | Do not install apps from those sources |
@@ -22,7 +24,8 @@ LastDB has no usage analytics and no product tracking. The SDKs
 
 On a fresh install where you ran `lastdb setup` and never signed in to LastDB
 Cloud, the node sends nothing to any LastDB Cloud service (account API, sync
-relay or mailbox). The sync loop has no relay address, so it only waits. The one
+relay or mailbox) except the anonymous usage counts below, unless you turned
+them off. The sync loop has no relay address, so it only waits. The one
 EdgeVector-run server it does reach is the release bucket: setup and the hourly
 update check fetch the signed release list (see "Release check and node
 upgrade"). That request is a plain `GET` with no account and no node key, so
@@ -65,6 +68,56 @@ Cases where traffic to LastDB Cloud can happen without your own account:
   without an account (`lastdb_node/src/pairing/transfer.rs:250-258`,
   `lastdb_node/src/exec/app_api/mailbox.rs:110,132`). Only those commands send
   it, and the node does not poll it. Uploading needs a signed-in paid account.
+
+## Anonymous usage counts
+
+On by default. Each event is one small JSON request to the LastDB Cloud API
+(`POST /v1/usage`). It tells us that a step happened, so we can see where new
+developers get stuck. It never holds your data.
+
+- **What one event holds:** a random install id, the event name, the time, the
+  LastDB version and channel (stable, nightly or dev), the OS name (`macos` or
+  `linux`) and its major version, the CPU architecture, and for some events a few
+  values from a fixed list (for example `nodes: "2"` or `audience: "private"`).
+- **The install id:** a random UUID made on first use and stored in
+  `<home>/telemetry/install-id`. It is not made from your keys, recovery phrase,
+  user name, host name or paths, and it is not linked to a LastDB Cloud account.
+  `lastdb telemetry reset-id` makes a new one.
+- **What it never holds:** your IP address (LastDB Cloud drops it and does not
+  forward it), host or user names, paths, emails, account ids, node or identity
+  keys, database ids, app ids, schema names, record contents or counts, exact
+  sizes, error messages, URLs or git remotes. The client builds every event from
+  one allowlist (`contracts/usage_events`), and LastDB Cloud rejects any request
+  outside that allowlist.
+- **Where it goes:** LastDB Cloud, which forwards the event to PostHog without
+  the IP address and without a person profile.
+- **How it is sent:** in the background with a 2 second limit. It never delays or
+  fails a command, and it is never retried.
+- **Events:**
+  - Setup: `setup_started`, `setup_done`, `setup_failed`.
+  - Developer tools: `dev_init`, `dev_up`, `dev_install`, `dev_check_ok`,
+    `dev_check_failed`.
+  - LastDB Cloud: `cloud_signup_started`, `cloud_account_created`,
+    `cloud_checkout_started`, `backup_snapshot_done`, `restore_done`.
+  - Apps: `app_publish_dry_run`, `app_publish`, `app_install`, `app_upgrade`,
+    `app_uninstall`.
+  - Sharing: `share_link_created`, `share_joined`, `device_paired`.
+  - Upgrades: `upgrade_rolled_back` (only when you run `lastdb upgrade --rollback`).
+  - Health: `command_failed` (the command name and a coarse class such as
+    `network` or `auth`, never the error text).
+  - Once a day: `daily_active` (buckets such as the number of apps "2-5", and
+    whether LastDB Cloud is set up).
+- **Turn off:**
+  - `lastdb telemetry usage off` (and `lastdb telemetry usage on` to undo it).
+  - `LASTDB_TELEMETRY=off` (also turns off crash reports).
+  - `DO_NOT_TRACK=1` (also turns off crash reports).
+  - It is always off when the `CI` variable is set. A `lastdb setup` that runs
+    with any of these set also records the off switch in the home, so the
+    service it starts stays off.
+- **Check:** `lastdb telemetry status` shows the state, what decided it, and the
+  install id. The first `lastdb setup` on a machine prints one line about this.
+
+The code is in `lastdb_node/src/usage.rs` and `contracts/usage_events`.
 
 ## Crash and error reports (opt-in)
 

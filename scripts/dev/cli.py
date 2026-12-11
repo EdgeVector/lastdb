@@ -32,6 +32,7 @@ def main():
     if args.action == "init":
         os.umask(original_umask)
         init_app(args.app_id)
+        emit_usage(cli, "dev_init", template="starter")
         return
     if args.action == "check":
         sys.exit(dev_check(cli, args.json))
@@ -59,6 +60,9 @@ def main():
                 session.start_node(name)
             if session.state["preset"] == "org":
                 session.org()
+            nodes = len(session.state["nodes"])
+            emit_usage(cli, "dev_up", nodes="1" if nodes < 2 else "2" if nodes == 2 else "3+",
+                       preset="org" if session.state["preset"] == "org" else "none")
         elif not session.state:
             raise ValueError("no session here; use lastdb dev up")
         elif args.action == "down":
@@ -84,6 +88,7 @@ def main():
             if not owned_process(session.home(args.node)) or not ready_node(session.home(args.node)):
                 raise ValueError(f"{args.node} is offline")
             session.install_app(args.node, args.directory)
+            emit_usage(cli, "dev_install")
             return
         elif args.action == "exec":
             home = session.home(args.node)

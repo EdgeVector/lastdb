@@ -113,7 +113,7 @@ pub(super) enum Command {
     /// commands are off unless `LASTDB_PAIRING=1`. None opens the app socket.
     #[command(subcommand)]
     Pair(crate::pair_cmds::PairCommand),
-    /// Enable, disable, or inspect opt-in crash and error reporting.
+    /// Enable, disable, or inspect opt-in crash reports and the anonymous usage counts.
     #[command(subcommand)]
     Telemetry(crate::telemetry_cmds::TelemetryCommand),
     #[command(subcommand)]

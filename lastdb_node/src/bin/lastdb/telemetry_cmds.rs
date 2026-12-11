@@ -1,4 +1,5 @@
-//! Opt-in Sentry crash and error telemetry toggle (`lastdb telemetry on|off|status`).
+//! `lastdb telemetry`: the opt-in Sentry crash report toggle (`on|off|status`) and the
+//! anonymous usage count switch (`usage on|off`, `reset-id`).
 
 use clap::Subcommand;
 use observability::{user_telemetry_opted_in, USER_TELEMETRY_ENV, USER_TELEMETRY_OPT_IN_FILE};
@@ -14,19 +15,59 @@ pub(crate) enum TelemetryCommand {
     On,
     /// Opt this LastDB home out of crash and error reporting.
     Off,
-    /// Show whether crash and error reporting is currently enabled for this home.
+    /// Show whether crash and error reporting and anonymous usage counts are enabled.
     Status {
         #[arg(long)]
         json: bool,
     },
+    /// Turn anonymous usage counts on or off for this home. They are on by default.
+    #[command(subcommand)]
+    Usage(UsageSwitch),
+    /// Make a new random install id for anonymous usage counts.
+    ResetId,
+    /// Check a usage event body on stdin against the allowlist. Hidden: the CI proof uses it.
+    #[command(hide = true)]
+    CheckBody,
+    /// Send one usage event for the developer tools. Hidden: `lastdb dev` calls it.
+    #[command(hide = true)]
+    Emit {
+        event: String,
+        /// `key=value`; `true` and `false` are booleans.
+        #[arg(long = "prop", value_name = "KEY=VALUE")]
+        props: Vec<String>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum UsageSwitch {
+    On,
+    Off,
 }
 
 pub(crate) fn run(data_dir: Option<PathBuf>, cmd: &TelemetryCommand) -> Result<(), String> {
     let home = lastdb_node::host::resolve_home(data_dir)?;
-    match *cmd {
+    match cmd {
         TelemetryCommand::On => enable(&home),
         TelemetryCommand::Off => disable(&home),
-        TelemetryCommand::Status { json } => status(&home, json),
+        TelemetryCommand::Status { json } => status(&home, *json),
+        TelemetryCommand::Usage(UsageSwitch::On) => usage_switch(&home, true),
+        TelemetryCommand::Usage(UsageSwitch::Off) => usage_switch(&home, false),
+        TelemetryCommand::ResetId => {
+            println!(
+                "New install id: {}",
+                lastdb_node::usage::reset_install_id(&home)?
+            );
+            Ok(())
+        }
+        TelemetryCommand::CheckBody => {
+            let body: serde_json::Value =
+                serde_json::from_reader(std::io::stdin()).map_err(|e| format!("not JSON: {e}"))?;
+            usage_events::validate(&body).map_err(|e| format!("rejected: {e}"))
+        }
+        TelemetryCommand::Emit { event, props } => {
+            emit(&home, event, props);
+            Ok(())
+        }
     }
 }
 
@@ -114,6 +155,8 @@ fn recognized_telemetry_env(raw: &str) -> bool {
 
 fn status(home: &Path, json_out: bool) -> Result<(), String> {
     let enabled = user_telemetry_opted_in(Some(home));
+    let usage = lastdb_node::usage::resolve(home);
+    let install_id = lastdb_node::usage::read_install_id(home);
     let path = opt_in_path(home);
     let file_present = fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
     let env_val = std::env::var(USER_TELEMETRY_ENV).ok();
@@ -137,6 +180,11 @@ fn status(home: &Path, json_out: bool) -> Result<(), String> {
                 "opt_in_file_present": file_present,
                 "env_var": USER_TELEMETRY_ENV,
                 "env_set": env_val.is_some(),
+                "usage": {
+                    "enabled": usage.enabled,
+                    "source": usage.source,
+                    "install_id": install_id,
+                },
             })
         );
     } else {
@@ -144,6 +192,50 @@ fn status(home: &Path, json_out: bool) -> Result<(), String> {
         println!("Telemetry: {state} (source: {source}, opt-in only)");
         println!("Home file: {}", path.display());
         println!("Reports contain scrubbed crash/error metadata only (no records, keys, queries, or tokens).");
+        println!(
+            "Usage counts: {} (source: {})",
+            if usage.enabled { "on" } else { "off" },
+            usage.source
+        );
+        println!(
+            "Install id: {}",
+            install_id
+                .as_deref()
+                .unwrap_or("none yet (made on first use)")
+        );
+        println!("Turn usage counts off: lastdb telemetry usage off, LASTDB_TELEMETRY=off or DO_NOT_TRACK=1.");
     }
     Ok(())
+}
+
+fn usage_switch(home: &Path, on: bool) -> Result<(), String> {
+    lastdb_node::usage::set_enabled(home, on)?;
+    println!(
+        "Anonymous usage counts are {} for {}.",
+        if on { "on" } else { "off" },
+        home.display()
+    );
+    let state = lastdb_node::usage::resolve(home);
+    if on != state.enabled {
+        println!(
+            "Note: {} still turns them {}.",
+            state.source,
+            if state.enabled { "on" } else { "off" }
+        );
+    }
+    Ok(())
+}
+
+/// Hidden. Never fails and prints nothing: the caller is a developer tool.
+fn emit(home: &Path, event: &str, raw: &[String]) {
+    let props: Vec<(&str, serde_json::Value)> = raw
+        .iter()
+        .filter_map(|p| p.split_once('='))
+        .map(|(k, v)| match v {
+            "true" => (k, json!(true)),
+            "false" => (k, json!(false)),
+            _ => (k, json!(v)),
+        })
+        .collect();
+    lastdb_node::usage::emit_creating_home(home, event, &props);
 }

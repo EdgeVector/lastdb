@@ -54,6 +54,8 @@ mod uds_client;
 mod upgrade;
 #[path = "lastdb/usage_line.rs"]
 mod usage_line;
+#[path = "lastdb/usage_ping.rs"]
+mod usage_ping;
 #[path = "lastdb/v1_records.rs"]
 mod v1_records;
 
@@ -155,13 +157,50 @@ fn main() {
         eprintln!("error: {error}");
         std::process::exit(1);
     }
-    if let Err(error) = run(Cli::parse()) {
+    let result = run(Cli::parse());
+    lastdb_node::usage::finish();
+    if let Err(error) = result {
         eprintln!("error: {error}");
         std::process::exit(1);
     }
 }
 
+/// Run the command with its anonymous usage counts: `daily_active` starts first and
+/// goes out while the command works; `command_failed` follows a failure.
 fn run(cli: Cli) -> Result<(), String> {
+    let usage_home = lastdb_node::host::resolve_home(cli.data_dir.clone()).ok();
+    // The update job and the service run in the background: they are not a person using LastDB.
+    let counted = !matches!(
+        cli.command,
+        Some(Command::Telemetry(_) | Command::Upgrade(_) | Command::Service(_))
+    );
+    let word = usage_ping::command_word(cli.command.as_ref());
+    if let Some(home) = usage_home.as_deref().filter(|_| counted) {
+        lastdb_node::usage::daily_active(home);
+    }
+    let (start, planned) = (
+        usage_ping::start_event(cli.command.as_ref()),
+        usage_ping::outcome_event(cli.command.as_ref(), true),
+    );
+    let failed_plan = usage_ping::outcome_event(cli.command.as_ref(), false);
+    let home = usage_home.as_deref().filter(|_| counted);
+    if let Some(home) = home {
+        usage_ping::report(home, start);
+    }
+    let result = run_command(cli);
+    if let Some(home) = home {
+        match &result {
+            Ok(()) => usage_ping::report(home, planned),
+            Err(error) => {
+                usage_ping::report(home, failed_plan);
+                usage_ping::command_failed(home, word, error);
+            }
+        }
+    }
+    result
+}
+
+fn run_command(cli: Cli) -> Result<(), String> {
     let cmd = cli.command.unwrap_or(Command::Status {
         json: false,
         timeout: None,

@@ -62,6 +62,10 @@ fn setup_app(
 
 pub(crate) fn run(data_dir: Option<PathBuf>, args: &SetupArgs) -> Result<(), String> {
     let explicit_data_dir = data_dir.clone();
+    let usage_home = lastdb_node::host::resolve_home(data_dir.clone()).ok();
+    if let Some(home) = &usage_home {
+        super::usage_ping::setup_started(home);
+    }
     let mut result = json!({"schema_version":1, "ready":false, "database":null, "app":null});
     let mut stage = "home";
     let mut outcome = (|| {
@@ -111,6 +115,9 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: &SetupArgs) -> Result<(), Str
         }
     }
     let installed_db = result["database"]["action"].as_str() == Some("installed");
+    if let Some(home) = &usage_home {
+        super::usage_ping::setup_finished(home, outcome.is_ok(), stage, installed_db);
+    }
     let interactive = !args.non_interactive
         && !args.json
         && std::io::IsTerminal::is_terminal(&std::io::stdin())
