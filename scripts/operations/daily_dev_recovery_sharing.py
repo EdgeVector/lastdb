@@ -80,6 +80,7 @@ def main():
     parser.add_argument("--revision", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--metrics-prefix", type=Path, required=True)
+    parser.add_argument("--version-marker", help="expected /api/version marker of a published binary")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     os.environ["LASTDB_RELAY_HTTP_METRICS_FILE"] = str(args.metrics_prefix)
