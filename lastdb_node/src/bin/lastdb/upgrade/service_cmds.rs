@@ -33,7 +33,7 @@ pub(crate) fn run_service(
             };
             let json = matches!(
                 command,
-                ServiceCommand::Install { json: true }
+                ServiceCommand::Install { json: true, .. }
                     | ServiceCommand::Adopt { json: true, .. }
                     | ServiceCommand::Restart { json: true }
             );
@@ -42,7 +42,10 @@ pub(crate) fn run_service(
         Err(LockError::Other(e)) => return Err(e),
     };
     let (json, outcome) = match command {
-        ServiceCommand::Install { json } => (*json, install(&paths)),
+        ServiceCommand::Install { json, replace } => {
+            replace.apply();
+            (*json, install(&paths))
+        }
         ServiceCommand::Adopt {
             label,
             accept_backup_behind,
@@ -108,6 +111,16 @@ pub(super) fn link_cli(home: &Path) -> Result<(), String> {
             ));
             return Ok(());
         }
+        // Only the default home owns the shared command. Another home leaves a working link alone.
+        let own = fs::canonicalize(&link)
+            .is_ok_and(|t| t.starts_with(crate::launchd_labels::canon(home)));
+        if !own && link.exists() && !crate::launchd_labels::is_default_home(home) {
+            note(&format!(
+                "{} serves another home; it was not replaced",
+                link.display()
+            ));
+            return Ok(());
+        }
     }
     atomic_symlink(&link, &home.join("current/lastdb"))
 }
@@ -153,7 +166,7 @@ pub(super) fn install(paths: &Paths) -> Result<Outcome, String> {
     let label = cfg
         .service_label
         .clone()
-        .unwrap_or_else(|| DEFAULT_LABEL.to_owned());
+        .unwrap_or_else(|| crate::launchd_labels::label_for(DEFAULT_LABEL, home));
     let definition = service::definition_path(&label)?;
     if definition.exists() {
         return Ok(Outcome::refused(format!(
@@ -171,6 +184,11 @@ pub(super) fn install(paths: &Paths) -> Result<Outcome, String> {
             "{} already exists; this home is not fresh.",
             paths.current().display()
         )));
+    }
+    if service::is_mac() {
+        if let Err(refusal) = crate::launchd_labels::enforce(&label, &definition, home) {
+            return Ok(Outcome::refused(refusal));
+        }
     }
     let env = Environment::for_upgrade()?;
     let staged = match stage::stage_pair(paths, &installer_dir()?, home) {

@@ -8,6 +8,8 @@ import stat
 import subprocess
 import time
 
+from launchd_labels import label_for
+
 LABELS = ("com.edgevector.lastdb-app-registry", "com.edgevector.lastdbd")
 DAEMON_ENV = {"LASTDB_ISOLATED_COPY": "1", "LASTDB_SUPPRESS_RECOVERY_PHRASE": "1",
               "LASTDB_ENV": "dev", "RUST_MIN_STACK": "16777216"}
@@ -97,6 +99,9 @@ class OwnedCleanup:
 
     def bind(self, root, home):
         self.root, self.home = root, home
+        # A home other than ~/.lastdb gets suffixed job names (launchd_labels.py).
+        self.labels = {base: label_for(base, home) for base in LABELS}
+        self.plists = {label: self.os_home / "Library/LaunchAgents" / (label + ".plist") for label in self.labels.values()}
         self.root_identity = identity(root)
         self.links[self.launcher] = str(home / "current/lastdb")
 
@@ -130,7 +135,7 @@ class OwnedCleanup:
         doc = plistlib.loads(data)
         need(doc.get("Label") == label, f"{label} plist changed label")
         argv, env = doc.get("ProgramArguments"), doc.get("EnvironmentVariables", {})
-        if label == "com.edgevector.lastdbd":
+        if label.startswith("com.edgevector.lastdbd"):
             need(argv == [str(self.home / "current/lastdbd")] and env.get("LASTDB_HOME") == str(self.home),
                  "daemon plist does not belong to this generated home")
         else:
@@ -141,7 +146,7 @@ class OwnedCleanup:
 
     def observe_poll_state(self, updating=True):
         if os.path.lexists(self.poll_state):
-            need("com.edgevector.lastdb-app-registry" in self.created_jobs,
+            need(self.labels["com.edgevector.lastdb-app-registry"] in self.created_jobs,
                  "poll state has no observed owned producer; preserving it")
             need(self.poll_state.is_dir() and not self.poll_state.is_symlink(), "poll state is not an owned directory")
             token = identity(self.poll_state)

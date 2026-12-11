@@ -25,8 +25,13 @@ pub fn install_poll(data_home: &std::path::Path) -> Result<(), String> {
     for d in [&agents, &home.join(".local/state/lastdb-app-registry")] {
         fs::create_dir_all(d).map_err(str_err)?;
     }
-    let label = "com.edgevector.lastdb-app-registry";
+    use crate::launchd_labels::{enforce, label_for, suffix_after, REGISTRY_BASE};
+    let label = label_for(REGISTRY_BASE, data_home);
+    let label = label.as_str();
     let plist = agents.join(format!("{label}.plist"));
+    // The stamp is per home, so one home's hourly check never skips another's.
+    let stamp = suffix_after(REGISTRY_BASE, label);
+    enforce(label, &plist, data_home)?;
     let h = xml_escape(&home.display().to_string());
     let lastdb_home = xml_escape(&data_home.display().to_string());
     let off = std::env::var("LAST_STACK_APPS_OFF").unwrap_or_else(|_| "0".into());
@@ -36,7 +41,7 @@ pub fn install_poll(data_home: &std::path::Path) -> Result<(), String> {
     // One job keeps apps and the node itself up to date. The node check runs about every
     // hour: the stamp file is touched before each run, and a run that finds it newer
     // than 55 minutes skips the check. `$0` is the `lastdb` that follows the script.
-    let script = xml_escape("\"$0\" app upgrade --all; s=\"$HOME/.local/state/lastdb-app-registry/upgrade-auto.stamp\"; if [ -z \"$(/usr/bin/find \"$s\" -mmin -55 2>/dev/null)\" ]; then /usr/bin/touch \"$s\" && \"$0\" upgrade --auto; fi");
+    let script = xml_escape(&format!("\"$0\" app upgrade --all; s=\"$HOME/.local/state/lastdb-app-registry/upgrade-auto{stamp}.stamp\"; if [ -z \"$(/usr/bin/find \"$s\" -mmin -55 2>/dev/null)\" ]; then /usr/bin/touch \"$s\" && \"$0\" upgrade --auto; fi"));
     let data = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>{label}</string>\n<key>ProgramArguments</key><array><string>/bin/sh</string><string>-c</string><string>{script}</string><string>{h}/.local/bin/lastdb</string></array>\n<key>StartInterval</key><integer>900</integer>\n<key>EnvironmentVariables</key><dict><key>HOME</key><string>{h}</string><key>LASTDB_HOME</key><string>{lastdb_home}</string><key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin:{h}/.local/bin:/opt/homebrew/bin:/usr/local/bin:{h}/.bun/bin:{h}/.cargo/bin</string><key>LASTDB_APP_REGISTRY_POLL</key><string>1</string><key>LAST_STACK_APPS_OFF</key><string>{off}</string></dict>\n<key>StandardOutPath</key><string>{h}/.local/state/lastdb-app-registry/upgrade.log</string>\n<key>StandardErrorPath</key><string>{h}/.local/state/lastdb-app-registry/upgrade.err</string></dict></plist>\n"
     );

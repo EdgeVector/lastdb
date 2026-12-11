@@ -24,6 +24,8 @@ pub(crate) struct SetupArgs {
     #[arg(long)]
     json: bool,
     #[command(flatten)]
+    replace: super::launchd_labels::ReplaceArgs,
+    #[command(flatten)]
     pub(crate) source: CatalogSource,
 }
 
@@ -61,6 +63,7 @@ fn setup_app(
 }
 
 pub(crate) fn run(data_dir: Option<PathBuf>, args: &SetupArgs) -> Result<(), String> {
+    args.replace.apply();
     let explicit_data_dir = data_dir.clone();
     let usage_home = lastdb_node::host::resolve_home(data_dir.clone()).ok();
     if let Some(home) = &usage_home {
