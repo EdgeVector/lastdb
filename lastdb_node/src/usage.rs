@@ -158,6 +158,16 @@ pub fn emit(home: &Path, event: &str, props: &[(&str, Value)]) {
     send::spawn(id, event.to_owned(), props_owned(props));
 }
 
+/// The anonymous link LastDB Cloud needs to send `cloud_subscription_active` with this home's
+/// install id. `None` when usage counts are off or the home has no id and cannot make one.
+#[must_use]
+pub fn checkout_link(home: &Path) -> Option<lastdb_cloud_api::auth::UsageLink> {
+    if !home.is_dir() || !resolve(home).enabled {
+        return None;
+    }
+    Some(send::link(install_id(home).ok()?))
+}
+
 /// Like [`emit`], but makes the home directory when it is missing. The developer
 /// tools use it, since `lastdb dev` runs before `lastdb setup`.
 pub fn emit_creating_home(home: &Path, event: &str, props: &[(&str, Value)]) {

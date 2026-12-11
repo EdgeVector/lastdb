@@ -40,6 +40,30 @@ pub struct PaymentCheckoutRequest {
     /// Optional publicly listed registry app id (`[a-z0-9-]{1,40}`) credited as Origin App.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_app: Option<String>,
+    /// Anonymous usage link, sent only when this home has usage counts on (docs/privacy.md).
+    /// LastDB Cloud passes it to Stripe as metadata, never stores it in the account, and uses
+    /// it for the one event `cloud_subscription_active`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<UsageLink>,
+}
+
+/// The fields of a usage event envelope that LastDB Cloud cannot know itself.
+/// Every value is checked against the `usage_events` allowlist; none is free text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct UsageLink {
+    /// The random install id (UUID v4) of this home's usage counts.
+    pub install_id: String,
+    /// LastDB version of the node.
+    pub version: String,
+    /// `stable`, `nightly` or `dev`.
+    pub channel: String,
+    /// `macos` or `linux`.
+    pub os: String,
+    /// Major OS version.
+    pub os_major: u64,
+    /// `arm64` or `x86_64`.
+    pub arch: String,
 }
 
 /// Request body for `POST /api/auth/cli/register`.

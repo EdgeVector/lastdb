@@ -148,6 +148,7 @@ fn payment_checkout(
     }
     let payload = serde_json::to_value(lastdb_cloud_api::auth::PaymentCheckoutRequest {
         origin_app: origin_app.clone(),
+        usage: lastdb_node::usage::checkout_link(home),
     })
     .map_err(|_| "cannot encode payment checkout request")?;
     payment_hosted_url(
