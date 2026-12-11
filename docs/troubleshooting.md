@@ -125,7 +125,9 @@ lastdb app install <app> --accept-install   # approves it
 
 | You see | What to do |
 |---|---|
-| `review install instructions and repeat with --accept-install` | Normal. Without a terminal, an install prints its plan and waits. Read it, then repeat with `--accept-install`. |
+| `review install instructions and repeat with --accept-install` | Normal for a first install. Without a terminal, the first install of an app prints its plan and waits. Read it, then repeat with `--accept-install`. Upgrades of installed apps never wait. |
+| `release <version> of '<app>' is held after a rollback` | That release failed a check and was rolled back. Wait for a newer release, or retry it with `lastdb app install <app> --accept-install`. |
+| `unexpected argument '--accept-install'` on `lastdb app upgrade` | Removed. Upgrades of installed apps apply automatically; drop the flag. |
 | `No app named '<app>' in the registry (channel <channel>)` | The registry lists no release of that app for your channel and environment. The command exits with status 3, so a script can tell this from a network or registry failure (status 1). Check the name with `lastdb app list`, and add `--channel next` or `--env dev` if that is where it was published. |
 | `publisher key of '<app>' changed from <old> to <new>; to accept the new key, run: lastdb app upgrade <app> --accept-publisher <new>` | See below. |
 | `--accept-publisher takes exactly one app` | Name one app. `--accept-publisher` does not work with several apps or with `--all`. |

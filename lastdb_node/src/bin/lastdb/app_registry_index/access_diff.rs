@@ -1,8 +1,8 @@
 //! Plain-words view of the LastDB access an app listing declares, and the
 //! difference between an installed receipt's access and a newer listing's.
 //!
-//! This module only describes access. Which changes need consent is decided
-//! elsewhere (`access_widened`, the install consent hash).
+//! This module only describes access. Only a first install asks for consent;
+//! an installed app's access changes apply with its upgrade.
 
 use std::collections::BTreeMap;
 

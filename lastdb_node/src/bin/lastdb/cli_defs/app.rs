@@ -288,8 +288,9 @@ pub(crate) enum AppCommand {
         /// Refuse this app anywhere in the selected dependency closure. Repeat for multiple apps.
         #[arg(long, value_name = "APP")]
         exclude_app: Vec<String>,
-        /// Accept the install steps of the named apps. Their dependencies install
-        /// and change automatically, without approval.
+        /// Accept the install steps of the named apps on their first install, or
+        /// retry a release held after a rollback. Upgrades of installed apps and
+        /// all dependencies apply automatically, without approval.
         #[arg(long)]
         accept_install: bool,
         /// Accept a changed publisher key for one installed app. The value must equal
@@ -310,10 +311,6 @@ pub(crate) enum AppCommand {
         /// Refuse this app anywhere in the selected dependency closure. Repeat for multiple apps.
         #[arg(long, value_name = "APP")]
         exclude_app: Vec<String>,
-        /// Accept changed install steps of the named apps. Their dependencies
-        /// upgrade and change automatically, without approval.
-        #[arg(long)]
-        accept_install: bool,
         /// Accept a changed publisher key for one installed app. The value must equal
         /// the publisher key of the listing. Not with `--all`; never read from the environment.
         #[arg(long, value_name = "PUBLISHER_KEY", conflicts_with = "all")]

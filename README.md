@@ -383,7 +383,12 @@ before Org. A compatible installed People stays in place. Any transitive
 dependency that must be newly installed or changed is installed or changed
 automatically in the same transaction, with no approval step; the installer
 prints the versions it selects. `--accept-install` (or the interactive yes)
-covers the install steps of the apps you name. Pass `--exclude-app <app>`
+covers the install steps of an app you name on its first install. An upgrade
+of an installed app (`lastdb app upgrade`, `--all`, and the background
+updater) applies automatically, even when its install steps, access or
+background followers change; `lastdb app upgrade` has no `--accept-install`.
+A release that was rolled back after a failed check stays held until a newer
+release or `lastdb app install <app> --accept-install`. Pass `--exclude-app <app>`
 (repeatable) to refuse an app anywhere in the selected dependency closure. A
 conflict, a cycle or an excluded app fails before activation and leaves the
 app set unchanged. Other installed apps' requirements are checked before an

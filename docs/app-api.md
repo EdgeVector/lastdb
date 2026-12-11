@@ -403,13 +403,12 @@ goes into the listing, under the publisher signature:
   it into the listing as `"*"`.
 - Install displays `access` alongside the install steps and highlights
   high-privilege grants (`"*"` schema wildcards and the `app_bind`,
-  `databases`, `mailbox`, and `dependency_data` extensions). Changes limited to the app's own
-  `<app_id>/*` schemas do not re-prompt when install steps are unchanged,
-  whereas widening `access` — adding an extension, expanding `read` or `write`
-  to `"*"`, or adding a cross-namespace schema outside `<app_id>/*` — requires
-  fresh owner consent (interactive confirmation or `--accept-install`) for an
-  app the owner names. A dependency installed or changed by the resolver needs
-  no consent.
+  `databases`, `mailbox`, and `dependency_data` extensions). The first install
+  of an app the owner names needs consent (interactive confirmation or
+  `--accept-install`). An upgrade of an installed app applies automatically,
+  even when it changes install steps or widens `access` (adding an extension,
+  expanding `read` or `write` to `"*"`, or adding a cross-namespace schema).
+  A dependency installed or changed by the resolver needs no consent.
 - Install refuses a listing that names an extension this build does not have.
 - Every managed app (whether installed from the registry, `lastdb app install --from-checkout`, or `lastdb dev install`) must declare `"access"`.
 
@@ -531,10 +530,14 @@ closure). A satisfying installed release stays in place. Any transitive
 dependency that must be newly installed or changed is installed or changed
 automatically, with no approval step, in interactive and unattended commands,
 `lastdb setup --app <id>`, and the background registry poll. Instruction
-consent (`--accept-install`) applies to the apps a person names; a dependency's
-install steps, access and background followers need no consent. A dependency
-release that was rolled back after a failed check is still held until a newer
-release or `--accept-install`. Conflicts, cycles and excluded apps still fail
+consent (`--accept-install` on `lastdb app install` or `lastdb setup`) applies
+only to the first install of an app a person names. A dependency, and every
+upgrade of an installed app (`lastdb app upgrade`, `--all`, the background
+poll, a setup re-run, and the revocation rollback of `lastdb upgrade`), applies
+its install steps, access and background followers with no consent;
+`lastdb app upgrade` has no `--accept-install`. A release that was rolled back
+after a failed check is still held until a newer release or
+`lastdb app install <app> --accept-install`. Conflicts, cycles and excluded apps still fail
 before activation. Upgrades, removals and rollbacks preserve dependent apps'
 version requirements.
 Failed activation restores executable state and reports any schema/data effects
@@ -1153,8 +1156,9 @@ directly.
   started, and it must succeed when there is nothing left to stop. A failed
   step stops the removal, and the app stays installed. The result carries
   `uninstall_ran`, the sha and the step argv that ran. An empty list is not
-  part of the install consent, so adding the field changes no existing
-  consent; a non-empty list is, so the owner consents to it at install.
+  part of the install hash, so adding the field changes no existing hash; a
+  non-empty list is, so the owner sees it at first install. An upgrade that
+  adds or changes it applies without a question.
 - Without an `uninstall` list, remove refuses such an app. The error names
   each version and the step's argv, and the app stays installed. The owner can
   state that those steps' services are stopped with `lastdb app remove <app>
@@ -1168,8 +1172,9 @@ directly.
 - An app can declare background followers in `install.background`:
   `[{"command": "<one of the app's link commands>", "args": [...]}]`,
   at most 4, each with at most 32 arguments. A non-empty list is part of the
-  install consent; an empty list is not serialized, so existing consent hashes
-  stay the same. `lastdbd` keeps one `lastdb app supervise` process (from the
+  install hash; an empty list is not serialized, so existing install hashes
+  stay the same. An upgrade that adds or changes followers applies without a
+  question. `lastdbd` keeps one `lastdb app supervise` process (from the
   same program folder) running in its own process group. Every 5 seconds the
   supervisor reads the installed receipts and runs each follower of every
   active app as `lastdb app run <app> <command> <args>`, so a follower gets the

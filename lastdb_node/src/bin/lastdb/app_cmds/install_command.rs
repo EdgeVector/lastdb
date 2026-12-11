@@ -43,7 +43,6 @@ pub(super) fn run(home: &Path, action: AppCommand) -> Result<(), String> {
             app_ids,
             all,
             exclude_app,
-            accept_install,
             accept_publisher,
             source,
             json,
@@ -51,7 +50,9 @@ pub(super) fn run(home: &Path, action: AppCommand) -> Result<(), String> {
         } => {
             pin_app_env(home, source.env.as_deref())?;
             let consent = dependency_install::Consent {
-                install: accept_install,
+                // An installed app upgrades on its own; only a first install
+                // or a held release takes --accept-install (`app install`).
+                install: false,
                 publisher: accept_publisher.as_deref(),
                 json,
                 report: true,
