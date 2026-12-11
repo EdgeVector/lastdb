@@ -68,7 +68,12 @@ async fn post_tarball(
         .json(req)
         .send()
         .await
-        .map_err(|e| format!("registry tarball upload failed: {}", e.without_url()))?;
+        .map_err(|e| {
+            format!(
+                "registry tarball upload failed: {}",
+                lastdb_node::net_error::describe(&e, endpoint.as_str())
+            )
+        })?;
     if resp.status().is_redirection() || resp.url() != &endpoint {
         return Err("registry tarball upload request redirected unexpectedly".into());
     }

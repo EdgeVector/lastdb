@@ -16,10 +16,13 @@ pub(super) use cloud::*;
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum AdminCommand {
+    /// Clean up the storage of a database on this node.
     #[command(subcommand)]
     Storage(AdminStorageCommand),
+    /// Set up or recover the cloud backup credentials of this home.
     #[command(subcommand)]
     Backup(AdminBackupCommand),
+    /// Check or rebuild the alternate-key index of the schemas on this node.
     #[command(subcommand)]
     AlternateKeys(AdminAlternateKeysCommand),
 }
@@ -66,7 +69,9 @@ pub(crate) enum AdminAlternateKeysCommand {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum AdminBackupCommand {
+    /// Create the cloud backup credentials of this home.
     Init(BackupInitArgs),
+    /// Recover the cloud backup credentials of a home from its recovery phrase.
     RecoverCredentialsHome(RecoverCredentialsArgs),
 }
 
@@ -124,10 +129,13 @@ pub(super) enum Command {
     /// `share members`, and ends access with `share remove`.
     #[command(subcommand)]
     Share(ShareCommand),
+    /// Create and list the databases of this node.
     #[command(subcommand)]
     Db(DatabaseCommand),
+    /// Operator tasks: storage cleanup, cloud backup credentials, alternate-key index checks.
     #[command(subcommand)]
     Admin(AdminCommand),
+    /// Show whether the node is running, its version, and its cloud sync state.
     Status {
         #[arg(long)]
         json: bool,
@@ -169,7 +177,9 @@ pub(super) enum Command {
         #[arg(long)]
         durable: bool,
     },
+    /// List the keys of one schema, one page at a time.
     GetKeys(RecordListArgs),
+    /// Read one record by key.
     Get {
         schema: String,
         #[arg(long)]
@@ -184,6 +194,7 @@ pub(super) enum Command {
         #[arg(long, value_name = "DIR")]
         hydrate: Option<PathBuf>,
     },
+    /// Search, install, list, run, upgrade and publish apps from the signed registry.
     #[command(subcommand)]
     App(AppCommand),
     /// Switch this host to a newer LastDB release, safely. The newest release this
@@ -216,11 +227,13 @@ pub(super) enum Command {
 
 #[derive(Subcommand, Debug)]
 pub(super) enum DatabaseCommand {
+    /// Create a database with this name on this node.
     Create {
         name: String,
         #[arg(long)]
         json: bool,
     },
+    /// List the databases of this node.
     List {
         #[arg(long)]
         json: bool,

@@ -88,7 +88,12 @@ async fn post(
         .json(request)
         .send()
         .await
-        .map_err(|e| format!("registry key rotation request failed: {}", e.without_url()))?;
+        .map_err(|e| {
+            format!(
+                "registry key rotation request failed: {}",
+                lastdb_node::net_error::describe(&e, endpoint.as_str())
+            )
+        })?;
     let value = publish_credentials::read_registry_json(
         "registry key rotation",
         response,

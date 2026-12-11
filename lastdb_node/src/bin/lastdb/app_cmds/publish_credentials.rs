@@ -252,7 +252,12 @@ pub(super) async fn post_publish(
         .json(&req)
         .send()
         .await
-        .map_err(|e| format!("registry publish request failed: {}", e.without_url()))?;
+        .map_err(|e| {
+            format!(
+                "registry publish request failed: {}",
+                lastdb_node::net_error::describe(&e, endpoint.as_str())
+            )
+        })?;
     let body = read_registry_json(
         "registry publish",
         resp,
@@ -291,7 +296,12 @@ pub(super) async fn get_owned_app(
         .bearer_auth(api_key)
         .send()
         .await
-        .map_err(|e| format!("registry owner read failed: {}", e.without_url()))?;
+        .map_err(|e| {
+            format!(
+                "registry owner read failed: {}",
+                lastdb_node::net_error::describe(&e, endpoint.as_str())
+            )
+        })?;
     let value =
         read_registry_json("registry owner read", resp, &endpoint, key_source, None).await?;
     let owned = serde_json::from_value(value.clone())

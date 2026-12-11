@@ -40,7 +40,9 @@ pub(crate) enum TelemetryCommand {
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum UsageSwitch {
+    /// Turn the anonymous usage counts on.
     On,
+    /// Turn the anonymous usage counts off.
     Off,
 }
 

@@ -54,6 +54,7 @@ pub(crate) mod skills;
 mod transition;
 
 pub(crate) use crate::uds_client::running_node;
+pub(crate) use access_diff::{diff as access_diff, preview_lines as access_preview_lines};
 pub use app_identity_crypto::{
     valid_app_id, valid_source, validate_channel, IncompatibleEntry, InterfaceList, ListEntry,
     LoadedInterfaceList, SignedAppKeyRotation, SignedAppRevocation,
@@ -66,7 +67,6 @@ pub(crate) use place_schemas::place as place_manifest_schemas;
 pub(crate) use place_schemas::place_installed as place_installed_schemas;
 pub(crate) use place_schemas::portable_definition_id;
 pub(crate) use register_grant::register_access;
-pub(crate) use access_diff::{diff as access_diff, preview_lines as access_preview_lines};
 pub(crate) use transition::{
     access_widened, check_publisher, is_entry_revoked_with_rotations,
     is_tarball_revoked_with_rotations, matching_revocation_with_rotations,
@@ -223,11 +223,12 @@ pub(crate) async fn fetch_url_capped(
     shown: &str,
     cap: u64,
 ) -> Result<Vec<u8>, String> {
+    // A transport failure names the host and the cause, not the long object URL.
     let resp = client
         .get(url)
         .send()
         .await
-        .map_err(|e| format!("GET {shown} failed: {}", e.without_url()))?;
+        .map_err(|e| lastdb_node::net_error::describe(&e, url))?;
     let code = resp.status().as_u16();
     if code == 403 || code == 404 {
         return Err(format!("{ABSENT}: GET {shown} returned {code}"));

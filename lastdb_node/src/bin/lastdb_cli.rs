@@ -20,6 +20,8 @@ mod app_run;
 mod app_sandbox;
 #[path = "lastdb/cli_defs.rs"]
 mod cli_defs;
+#[path = "lastdb/cli_errors.rs"]
+mod cli_errors;
 #[path = "lastdb/cloud_cmds.rs"]
 mod cloud_cmds;
 #[path = "lastdb/dev.rs"]
@@ -64,7 +66,6 @@ mod v1_records;
 pub(crate) use admin_cmds::DatabaseTarget;
 use admin_cmds::*;
 use alternate_index_cmd::alternate_index;
-use clap::Parser;
 use cli_defs::*;
 use cloud_cmds::*;
 use mutate_cmds::*;
@@ -161,7 +162,7 @@ fn main() {
         eprintln!("error: {error}");
         std::process::exit(1);
     }
-    let result = run(Cli::parse());
+    let result = run(cli_errors::parse_cli());
     lastdb_node::usage::finish();
     if let Err(error) = result {
         eprintln!("error: {error}");
@@ -234,6 +235,7 @@ fn run_command(cli: Cli) -> Result<(), String> {
         json: false,
         timeout: None,
     });
+    cli_errors::check_data_dir(cli.data_dir.as_deref(), &cmd)?;
     let db_scoped = matches!(
         &cmd,
         Command::Get { .. }
