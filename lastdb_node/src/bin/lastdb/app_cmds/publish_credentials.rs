@@ -316,6 +316,12 @@ pub(super) async fn read_registry_json(
     .await
     .map_err(|e| format!("failed to read registry response: {e}"))?;
     if !status.is_success() {
+        if let Some(app) = app_not_found(status.as_u16(), &bytes, endpoint) {
+            return Err(format!(
+                "{}{app}' is registered to this account ({action}, HTTP 404)",
+                super::APP_NOT_FOUND_PREFIX
+            ));
+        }
         let error = format_registry_error(action, status.as_u16(), &bytes, key_source);
         if let Some((url, api_key, payload)) =
             publish.filter(|_| stale_publisher_key_response(status.as_u16(), &bytes))
@@ -325,6 +331,19 @@ pub(super) async fn read_registry_json(
         return Err(error);
     }
     serde_json::from_slice(&bytes).map_err(|e| format!("registry response was not valid JSON: {e}"))
+}
+
+/// The registry's typed answer for an app that is not this account's: HTTP 404 with the
+/// code `app_not_found`. Returns the app id, the last segment of the request path.
+fn app_not_found<'a>(code: u16, bytes: &[u8], endpoint: &'a reqwest::Url) -> Option<&'a str> {
+    let typed = code == 404
+        && serde_json::from_slice::<lastdb_cloud_api::auth::CloudApiError>(bytes)
+            .ok()
+            .is_some_and(|body| body.code.as_deref() == Some("app_not_found"));
+    if !typed {
+        return None;
+    }
+    endpoint.path_segments()?.next_back()
 }
 
 fn stale_publisher_key_response(code: u16, bytes: &[u8]) -> bool {

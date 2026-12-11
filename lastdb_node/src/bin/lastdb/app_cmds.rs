@@ -170,13 +170,41 @@ fn saved_private_locators(
     registry::private_lists::saved_locators_for_env(env, preferred.as_deref())
 }
 
-fn missing_app_error(app: &str, (min_api, api): (u32, u32), explicit_index: bool) -> String {
-    if explicit_index {
-        return format!("no app '{app}' was proved with lastdb app API {min_api} to {api}");
+/// An error that names an app the registry does not list starts with this. The command
+/// then exits with `APP_NOT_FOUND_EXIT`, so a script can tell a wrong app name from a
+/// network or registry failure (exit 1).
+pub(super) const APP_NOT_FOUND_PREFIX: &str = "No app named '";
+
+/// Exit status for a missing app. Exit 2 stays with command-line usage errors.
+pub(super) const APP_NOT_FOUND_EXIT: i32 = 3;
+
+pub(super) fn app_not_found_error(app: &str, channel: &str) -> String {
+    format!("{APP_NOT_FOUND_PREFIX}{app}' in the registry (channel {channel})")
+}
+
+/// The exit status for a failed `lastdb` command.
+pub(super) fn exit_status_for(error: &str) -> i32 {
+    if error.starts_with(APP_NOT_FOUND_PREFIX) {
+        APP_NOT_FOUND_EXIT
+    } else {
+        1
     }
-    format!(
-        "no app '{app}' was proved with lastdb app API {min_api} to {api}; if '{app}' is a private app you own, run 'lastdb app show {app} --save' first or pass --index"
-    )
+}
+
+fn missing_app_error(
+    app: &str,
+    channel: &str,
+    (min_api, api): (u32, u32),
+    explicit_index: bool,
+) -> String {
+    let base = format!(
+        "{}; this LastDB supports app API {min_api} to {api}. Check the name with 'lastdb app list'",
+        app_not_found_error(app, channel)
+    );
+    if explicit_index {
+        return base;
+    }
+    format!("{base}. If '{app}' is a private app you own, run 'lastdb app show {app} --save' first or pass --index")
 }
 
 pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Result<(), String> {

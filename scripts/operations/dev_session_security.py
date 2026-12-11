@@ -379,7 +379,7 @@ def exercise_security_controls(source, directory, prefix, exec_node, index, cata
     require("deactivated" in run_err, f"deactivated app was allowed to run: {run_err}")
     write_catalog(index, catalog, api, seq, [entry3_k2], [entry3_k2], tarballs=tar_meta23)
     retained_err = run(source, *exec_node, "list", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--json", expected=None, capture_err=True)
-    require(f"no app '{APP}'" in retained_err, f"omitted revocation resurrected revoked app: {retained_err}")
+    require(f"No app named '{APP}'" in retained_err, f"omitted revocation resurrected revoked app: {retained_err}")
     require((apps_root / APP / "last-steps.log").exists(), "expected last-steps.log before remove")
     run(source, *exec_node, "remove", APP, "--delete-data", "--json")
     require(not (apps_root / APP).exists(), f"app directory remained after remove --delete-data: {list((apps_root / APP).iterdir()) if (apps_root / APP).exists() else []}")
