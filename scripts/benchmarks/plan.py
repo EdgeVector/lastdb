@@ -12,6 +12,8 @@ import sys
 
 
 DOCUMENT_FILES = {".gitignore", ".gitattributes", ".github/CODEOWNERS", ".last-stack/pr-venue"}
+DOCUMENT_SUFFIXES = {".md", ".rst"}
+DOCUMENT_SVG_DIRECTORY = "docs/"
 GIB = 1024 ** 3
 # The 100,000-record nightly reached 29.8 GiB in run 40082466885.
 # Homes run one at a time and are removed before the next version starts.
@@ -32,6 +34,12 @@ def revision(value):
     if exists.returncode:
         subprocess.run(["git", "fetch", "--no-tags", "origin", value], check=True)
     return git("rev-parse", value + "^{commit}").decode().strip()
+
+
+def documentation_path(path):
+    suffix = Path(path).suffix.lower()
+    return (path in DOCUMENT_FILES or suffix in DOCUMENT_SUFFIXES or
+            (path.startswith(DOCUMENT_SVG_DIRECTORY) and suffix == ".svg"))
 
 
 def disk_budget(argv):
@@ -88,8 +96,7 @@ def main():
     merge_base = git("merge-base", baseline, candidate).decode().strip()
     paths = git("diff", "--no-renames", "--name-only", "-z", merge_base, candidate)
     paths = [os.fsdecode(path) for path in paths.split(b"\0") if path]
-    product = [path for path in paths
-               if path not in DOCUMENT_FILES and Path(path).suffix.lower() not in {".md", ".rst"}]
+    product = [path for path in paths if not documentation_path(path)]
     required = args.always or bool(product) or not paths
     reason = ("product or benchmark configuration change" if product else
               "scheduled, main, manual, or empty change" if required else "documentation-only change")
