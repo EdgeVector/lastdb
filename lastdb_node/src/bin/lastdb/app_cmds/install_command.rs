@@ -14,7 +14,6 @@ pub(super) fn run(home: &Path, action: AppCommand) -> Result<(), String> {
             exclude_app,
             accept_install,
             accept_publisher,
-            accept_dependency_plan,
             inactive,
             json,
             ..
@@ -30,12 +29,7 @@ pub(super) fn run(home: &Path, action: AppCommand) -> Result<(), String> {
                 );
             }
             pin_app_env(home, source.env.as_deref())?;
-            let accept = (
-                accept_install,
-                accept_publisher.as_deref(),
-                accept_dependency_plan.as_deref(),
-                json,
-            );
+            let accept = (accept_install, accept_publisher.as_deref(), json);
             dependency_install::install_command(
                 home,
                 accept,
@@ -51,7 +45,6 @@ pub(super) fn run(home: &Path, action: AppCommand) -> Result<(), String> {
             exclude_app,
             accept_install,
             accept_publisher,
-            accept_dependency_plan,
             source,
             json,
             ..
@@ -60,7 +53,6 @@ pub(super) fn run(home: &Path, action: AppCommand) -> Result<(), String> {
             let consent = dependency_install::Consent {
                 install: accept_install,
                 publisher: accept_publisher.as_deref(),
-                dependency_plan: accept_dependency_plan.as_deref(),
                 json,
                 report: true,
                 excluded: &exclude_app,

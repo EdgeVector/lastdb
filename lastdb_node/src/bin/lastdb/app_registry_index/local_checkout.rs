@@ -132,7 +132,7 @@ fn stage_and_activate(
         let stage_opts = StageOptions {
             accept_install: accepted,
             inactive: opts.inactive,
-            expected_consent_hash: None,
+            expected_install_hash: None,
             allow_local_checkout: true,
         };
         let new = managed::stage_version(resolution, &stage, home, prior, stage_opts)?;

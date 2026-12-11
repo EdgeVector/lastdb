@@ -407,7 +407,9 @@ goes into the listing, under the publisher signature:
   `<app_id>/*` schemas do not re-prompt when install steps are unchanged,
   whereas widening `access` — adding an extension, expanding `read` or `write`
   to `"*"`, or adding a cross-namespace schema outside `<app_id>/*` — requires
-  fresh owner consent (interactive confirmation or `--accept-install`).
+  fresh owner consent (interactive confirmation or `--accept-install`) for an
+  app the owner names. A dependency installed or changed by the resolver needs
+  no consent.
 - Install refuses a listing that names an extension this build does not have.
 - Every managed app (whether installed from the registry, `lastdb app install --from-checkout`, or `lastdb dev install`) must declare `"access"`.
 
@@ -525,14 +527,16 @@ witness; cached history cannot authorize an installation.
 
 Installation resolves the transitive graph against other installed apps before
 activation (pass `--exclude-app <app>` to refuse an app anywhere in the
-closure). A satisfying installed release stays in place. Whenever any
-transitive dependency must be newly installed or changed, the installer needs
-interactive approval or the exact `--accept-dependency-plan <hash>` printed by
-an unattended invocation (`state: "needs_dependency_approval"`, including in
-`lastdb setup --app <id>`). Instruction consent (`--accept-install`) never
-approves installing or changing a dependency. The hash binds exact signed
-sources and installed state. A changed plan needs new consent. Upgrades,
-removals and rollbacks preserve dependent apps' version requirements.
+closure). A satisfying installed release stays in place. Any transitive
+dependency that must be newly installed or changed is installed or changed
+automatically, with no approval step, in interactive and unattended commands,
+`lastdb setup --app <id>`, and the background registry poll. Instruction
+consent (`--accept-install`) applies to the apps a person names; a dependency's
+install steps, access and background followers need no consent. A dependency
+release that was rolled back after a failed check is still held until a newer
+release or `--accept-install`. Conflicts, cycles and excluded apps still fail
+before activation. Upgrades, removals and rollbacks preserve dependent apps'
+version requirements.
 Failed activation restores executable state and reports any schema/data effects
 that remain; executable recovery is not a database rollback.
 

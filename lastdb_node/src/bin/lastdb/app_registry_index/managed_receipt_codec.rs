@@ -269,7 +269,7 @@ pub(crate) fn same_installed_state(
 pub(super) struct StageOptions<'a> {
     pub accept_install: bool,
     pub inactive: bool,
-    pub expected_consent_hash: Option<&'a str>,
+    pub expected_install_hash: Option<&'a str>,
     pub allow_local_checkout: bool,
 }
 

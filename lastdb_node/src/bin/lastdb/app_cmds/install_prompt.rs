@@ -1,4 +1,5 @@
-//! Interactive TTY approval prompt for app installs and dependency plans.
+//! Interactive TTY prompt for the install steps of the apps a person named.
+//! Dependencies in the same plan are listed, and install without a question.
 
 use std::collections::BTreeSet;
 use std::io::{self, Write};
@@ -10,16 +11,14 @@ use crate::app_registry_index::dependency_transaction as transaction;
 pub(super) fn confirm(
     document: &Value,
     prepared: &[transaction::Prepared],
-    roots: &BTreeSet<String>,
-    needs_install: bool,
-    needs_dependency_plan: bool,
+    dependencies: &BTreeSet<String>,
 ) -> Result<bool, String> {
     eprintln!("Proposed app changes:");
     for p in prepared {
-        let role = if roots.contains(&p.row.entry.app_id) {
-            ""
+        let role = if dependencies.contains(&p.row.entry.app_id) {
+            " (dependency, installs automatically)"
         } else {
-            " (dependency)"
+            ""
         };
         let from = p
             .prior
@@ -33,20 +32,11 @@ pub(super) fn confirm(
         print_access(p.row.entry.access.as_ref());
         print_install_steps(&p.instructions);
     }
-    if needs_install || needs_dependency_plan {
-        eprintln!(
-            "Install instructions: {}",
-            serde_json::to_string_pretty(document).map_err(|e| e.to_string())?
-        );
-    }
-    eprint!(
-        "{} [y/N] ",
-        if needs_dependency_plan {
-            "Install or upgrade these dependencies and apply this plan?"
-        } else {
-            "Install these apps with these instructions?"
-        }
+    eprintln!(
+        "Install instructions: {}",
+        serde_json::to_string_pretty(document).map_err(|e| e.to_string())?
     );
+    eprint!("Install these apps with these instructions? [y/N] ");
     io::stderr().flush().map_err(|e| e.to_string())?;
     let mut answer = String::new();
     io::stdin()

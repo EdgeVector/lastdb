@@ -9,8 +9,6 @@ mod advisor;
 mod catalog_candidates;
 #[path = "app_cmds/checkout_install.rs"]
 mod checkout_install;
-#[path = "app_cmds/dependency_consent.rs"]
-mod dependency_consent;
 #[path = "app_cmds/dependency_install.rs"]
 mod dependency_install;
 #[path = "app_cmds/dependency_resolve.rs"]
@@ -19,6 +17,8 @@ mod dependency_resolve;
 mod dev_install;
 #[path = "app_cmds/install_command.rs"]
 mod install_command;
+#[path = "app_cmds/install_consent.rs"]
+mod install_consent;
 #[path = "app_cmds/install_policy.rs"]
 mod install_policy;
 #[path = "app_cmds/interface_publish.rs"]
@@ -307,11 +307,10 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
     }
 }
 
-/// Setup uses the same resolver and never accepts a dependency plan implicitly.
+/// Setup uses the same resolver. It accepts the named app's install steps;
+/// its dependencies install automatically, as they do for every install.
 pub(crate) fn install_selected(
     home: &Path,
-    (accept_install, accept_publisher, dependency_plan): (bool, Option<&str>, Option<&str>),
-    inactive: bool,
     app_ids: &[String],
     src: &CatalogSource,
     excluded: &[String],
@@ -320,19 +319,14 @@ pub(crate) fn install_selected(
     dependency_install::install(
         home,
         dependency_install::Consent {
-            install: accept_install,
-            publisher: accept_publisher,
-            dependency_plan,
+            install: true,
+            publisher: None,
             json: true,
             report: false,
             excluded,
         },
-        inactive,
+        false,
         app_ids,
         src,
     )
-}
-
-pub(crate) fn pending_dependency_error(error: &str) -> Option<serde_json::Value> {
-    dependency_install::pending_error(error)
 }
