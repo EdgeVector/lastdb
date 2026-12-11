@@ -280,7 +280,6 @@ pub(crate) enum AppCommand {
                 "env",
                 "trust_key",
                 "accept_publisher",
-                "accept_dependency_plan",
             ]
         )]
         from_checkout: Option<PathBuf>,
@@ -289,11 +288,10 @@ pub(crate) enum AppCommand {
         /// Refuse this app anywhere in the selected dependency closure. Repeat for multiple apps.
         #[arg(long, value_name = "APP")]
         exclude_app: Vec<String>,
+        /// Accept the install steps of the named apps. Their dependencies install
+        /// and change automatically, without approval.
         #[arg(long)]
         accept_install: bool,
-        /// Approve exactly the displayed dependency upgrade plan. Never read from the environment.
-        #[arg(long, value_name = "SHA256")]
-        accept_dependency_plan: Option<String>,
         /// Accept a changed publisher key for one installed app. The value must equal
         /// the publisher key of the listing. Never read from the environment.
         #[arg(long, value_name = "PUBLISHER_KEY")]
@@ -312,11 +310,10 @@ pub(crate) enum AppCommand {
         /// Refuse this app anywhere in the selected dependency closure. Repeat for multiple apps.
         #[arg(long, value_name = "APP")]
         exclude_app: Vec<String>,
+        /// Accept changed install steps of the named apps. Their dependencies
+        /// upgrade and change automatically, without approval.
         #[arg(long)]
         accept_install: bool,
-        /// Approve exactly the displayed dependency upgrade plan. Never read from the environment.
-        #[arg(long, value_name = "SHA256")]
-        accept_dependency_plan: Option<String>,
         /// Accept a changed publisher key for one installed app. The value must equal
         /// the publisher key of the listing. Not with `--all`; never read from the environment.
         #[arg(long, value_name = "PUBLISHER_KEY", conflicts_with = "all")]

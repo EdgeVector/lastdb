@@ -45,11 +45,9 @@ release, publish that support explicitly, for example `^0.13.1 || ^1.0.0`.
 Upgrade this parent first, then the dependency. Remove legacy support only in a
 later deliberate compatibility change. Native installation resolves transitive
 dependencies, retains installed versions satisfying every constraint, and
-requires interactive approval or `--accept-dependency-plan <hash>`
-(`needs_dependency_approval` in unattended mode) before installing or changing
-any transitive dependency (`--exclude-app <app>` refuses an app anywhere in the
-closure). Refuse unresolved conflicts rather than bypassing the plan or editing
-receipts.
+installs or changes any transitive dependency automatically, with no approval
+step (`--exclude-app <app>` refuses an app anywhere in the closure). Unresolved
+conflicts fail before activation; do not bypass them by editing receipts.
 
 Sources: [npm node-semver range rules](https://github.com/npm/node-semver#ranges),
 [dependency installation](app-api.md).

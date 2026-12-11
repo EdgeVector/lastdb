@@ -13,7 +13,7 @@ mod compat;
 
 pub(super) use compat::{explain, CompatibilityTracker};
 
-/// Recheck only the exact selected catalogue sources after plan approval.
+/// Recheck only the exact selected catalogue sources just before activation.
 pub fn revalidate(
     home: &Path,
     source: &CatalogSource,

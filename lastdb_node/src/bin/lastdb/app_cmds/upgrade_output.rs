@@ -48,27 +48,10 @@ fn format_pending_human(doc: &Value) -> String {
         .get("state")
         .and_then(Value::as_str)
         .unwrap_or("pending");
-    let hash = doc.get("accept_dependency_plan").and_then(Value::as_str);
     match state {
-        "needs_dependency_approval" => match hash {
-            Some(plan) => {
-                format!("{app}: dependency approval required (repeat with --accept-dependency-plan {plan})")
-            }
-            None => format!("{app}: dependency approval required"),
-        },
         "needs_install_consent" => {
             format!("{app}: install consent required (repeat with --accept-install)")
         }
-        "dependency_plan_changed" => match hash {
-            Some(plan) => {
-                format!(
-                    "{app}: dependency plan changed (repeat with --accept-dependency-plan {plan})"
-                )
-            }
-            None => {
-                format!("{app}: dependency plan changed (repeat without --accept-dependency-plan)")
-            }
-        },
         _ => format!("{app}: {state}"),
     }
 }
@@ -198,8 +181,7 @@ pub(super) fn push_group_error(
         results.push(UpgradeOutcome::Pending(pending));
         return true;
     }
-    let blocked = error.contains("--accept-dependency-plan")
-        || error.contains("--accept-install")
+    let blocked = error.contains("--accept-install")
         || error.contains(super::super::INCOMPATIBLE_APP_NEEDLE);
     let state = if blocked { "blocked" } else { "red" };
     let redacted = registry::private_lists::redact_locator(error);

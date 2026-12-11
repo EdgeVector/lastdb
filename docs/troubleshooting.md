@@ -15,14 +15,13 @@ and tokens.
 `error.stage` names the step and `error.detail` says why. Fix that, then repeat
 the same command. Setup is safe to repeat, and a running database is reused.
 
-### `needs_dependency_approval`
+### An app needs another app
 
-An app you asked for needs another app installed or changed. Setup prints the
-resolved `plan` and an `accept_dependency_plan` hash and exits nonzero. Read the
-plan, then repeat with `lastdb setup --app <id> --accept-dependency-plan <hash>`.
-Add `--exclude-app <app>` to refuse one app anywhere in the plan.
-`--accept-install` alone never approves a dependency change:
-`review the plan and repeat with --accept-dependency-plan <hash>`.
+Setup and `lastdb app install` install or change the apps it depends on
+automatically. There is nothing to approve. Add `--exclude-app <app>` to refuse
+one app anywhere in the plan; the command then fails if the app needs it.
+`--accept-dependency-plan` was removed; a script that still passes it gets an
+`unexpected argument` error. Drop the flag.
 
 ### The machine is not an Apple Silicon Mac
 
@@ -127,7 +126,6 @@ lastdb app install <app> --accept-install   # approves it
 | You see | What to do |
 |---|---|
 | `review install instructions and repeat with --accept-install` | Normal. Without a terminal, an install prints its plan and waits. Read it, then repeat with `--accept-install`. |
-| `review the plan and repeat with --accept-dependency-plan <hash>` | The install changes another app. Read the plan, then pass the printed hash. |
 | `No app named '<app>' in the registry (channel <channel>)` | The registry lists no release of that app for your channel and environment. The command exits with status 3, so a script can tell this from a network or registry failure (status 1). Check the name with `lastdb app list`, and add `--channel next` or `--env dev` if that is where it was published. |
 | `publisher key of '<app>' changed from <old> to <new>; to accept the new key, run: lastdb app upgrade <app> --accept-publisher <new>` | See below. |
 | `--accept-publisher takes exactly one app` | Name one app. `--accept-publisher` does not work with several apps or with `--all`. |

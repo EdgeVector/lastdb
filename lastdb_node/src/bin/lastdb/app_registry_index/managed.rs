@@ -121,7 +121,7 @@ pub fn install(
     let opts = StageOptions {
         accept_install,
         inactive,
-        expected_consent_hash: None,
+        expected_install_hash: None,
         allow_local_checkout: false,
     };
     let res = stage_version(resolution, &stage, home, prior.as_ref(), opts).and_then(|new| {
@@ -204,10 +204,10 @@ pub(super) fn stage_version(
     let plan = InstallPlan::load(&source, &entry.app_id)?;
     let hash = plan.consent_hash()?;
     if opts
-        .expected_consent_hash
+        .expected_install_hash
         .is_some_and(|expected| expected != hash)
     {
-        return Err("install manifest changed since plan approval".into());
+        return Err("install manifest changed since the plan was resolved".into());
     }
     if prior.is_none_or(|r| {
         r.consent_hash != hash

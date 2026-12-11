@@ -235,10 +235,7 @@ def catalog_entry_isolation(op):
     _write_v2_catalog(
         op.index, op, op.seq, apps=[valid_12, pin_10, dep_10], releases=[valid_12, pin_10, dep_10]
     )
-    pin_prop = op.install(pin_app, "--accept-install", succeeds=False)
-    pin_plan = json.loads(pin_prop.stdout).get("accept_dependency_plan")
-    require(isinstance(pin_plan, str) and len(pin_plan) == 64, f"no plan for {pin_app}: {pin_prop.stdout}")
-    op.install(pin_app, "--accept-install", "--accept-dependency-plan", pin_plan)
+    op.install(pin_app, "--accept-install")
     op.run_app(shared_dep, "1.0.0")
 
     op.seq += 1
@@ -249,13 +246,9 @@ def catalog_entry_isolation(op):
         apps=[valid_12, pin_10, caller_10, dep_20],
         releases=[valid_12, pin_10, caller_10, dep_10, dep_15, dep_20],
     )
-    caller_prop = op.install(caller_app, "--accept-install", succeeds=False)
-    caller_plan = json.loads(caller_prop.stdout).get("accept_dependency_plan")
-    require(
-        isinstance(caller_plan, str) and len(caller_plan) == 64,
-        f"installed dependent constraint did not permit historical upgrade: {caller_prop.stdout} {caller_prop.stderr}",
-    )
-    op.install(caller_app, "--accept-install", "--accept-dependency-plan", caller_plan)
+    # Installed dependent constraints permit the historical 1.5.0 upgrade; the
+    # dependency change applies with no approval step.
+    op.install(caller_app, "--accept-install")
     op.run_app(shared_dep, "1.5.0")
     op.run_app(caller_app, "1.0.0")
 
