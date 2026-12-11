@@ -234,7 +234,8 @@ async fn open_waiting_databases(host: &Arc<Host>, retries: &mut Retries) {
         match Box::pin(super::waiting::open_waiting(host, &waiting.id)).await {
             super::Waited::Waits => retries.back_off_waiting(&waiting.id),
             super::Waited::NeedsUpgrade => retries.hold(&waiting.id),
-            super::Waited::Open | super::Waited::Failed(_) => {}
+            super::Waited::Open => retries.settled(&waiting.id),
+            super::Waited::Failed(_) => {}
         }
     }
 }
