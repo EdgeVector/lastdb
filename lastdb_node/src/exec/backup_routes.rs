@@ -28,7 +28,7 @@ pub(super) async fn backup_snapshot(
         let res = backup_snapshot_get(req, ctx, host);
         return render_typed(res, ctx);
     }
-    let res = backup_snapshot_post(req, ctx, host);
+    let res = backup_snapshot_post(req, ctx, host).await;
     render_typed(res, ctx)
 }
 
@@ -61,7 +61,7 @@ fn backup_snapshot_get(
         .map_err(|e| HostError::new(503, e))
 }
 
-fn backup_snapshot_post(
+async fn backup_snapshot_post(
     req: &UdsRequest,
     ctx: &AccessContext,
     host: &Host,
@@ -73,6 +73,23 @@ fn backup_snapshot_post(
             400,
             "erase_old_backup applies to a snapshot request, not to a sweep",
         ));
+    }
+    if body.erase_relay_copy {
+        if body.reclaim || body.erase_old_backup {
+            return Err(HostError::new(
+                400,
+                "erase_relay_copy is a request of its own: do not combine it with reclaim or erase_old_backup",
+            ));
+        }
+        let database_id = crate::log_sync::erase_database_copy(host, body.database.as_deref())
+            .await
+            .map_err(|e| HostError::new(409, e))?;
+        return Ok(BackupSnapshotPostReply {
+            ok: true,
+            user_hash: ctx.user_id.clone(),
+            database_id,
+            nonce: String::new(),
+        });
     }
     let asked = if body.reclaim {
         crate::log_sync::request_reclaim(host, body.database.as_deref())

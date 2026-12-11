@@ -44,6 +44,7 @@ mod database;
 pub(super) use database::upload_identity;
 use database::SyncDatabase;
 mod engine;
+mod erase_database;
 use engine::list_streams;
 mod incoming;
 mod incoming_kinds;
@@ -73,6 +74,7 @@ mod turn;
 mod verify;
 
 pub(super) use catch_up::{abandon_join, prepare_join, Asked};
+pub(crate) use erase_database::erase_copy as erase_database_copy;
 pub(crate) use permission::{held, write_path, WritePath};
 pub(crate) use reclaim_state::last as last_reclaim;
 pub use restore::{restore_databases, RestoreReport};

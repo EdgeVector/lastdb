@@ -244,6 +244,11 @@ pub struct BackupSnapshotRequest {
     /// database first (`database.reset`), then publish. The old relay copy is gone after it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub erase_old_backup: bool,
+    /// Erase what the relay holds of the named owned database, which is not the default one,
+    /// and stop syncing it on this node (`lastdb home copy --erase-old-backup`). No snapshot is
+    /// taken: the reply has an empty nonce. A database with members is refused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub erase_relay_copy: bool,
 }
 
 /// `POST /api/backup/snapshot` reply body.
