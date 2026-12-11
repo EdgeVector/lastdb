@@ -7,6 +7,7 @@ use lastdb_cloud_api::registry::{
     WithdrawAppRequest, WithdrawAppResponse, REGISTRY_APP_WITHDRAW_PATH_TEMPLATE,
 };
 use lastdb_node::cloud_backup_client::build_shared_http_client;
+use lastdb_node::net_error;
 use serde_json::json;
 use std::path::Path;
 use std::time::Duration;
@@ -93,7 +94,7 @@ async fn post(
         .json(request)
         .send()
         .await
-        .map_err(|e| format!("registry withdrawal request failed: {}", e.without_url()))?;
+        .map_err(net_error::context("registry withdrawal request", &endpoint))?;
     let value = publish_credentials::read_registry_json(
         "registry withdrawal",
         response,

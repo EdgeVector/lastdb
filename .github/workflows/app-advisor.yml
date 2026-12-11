@@ -36,6 +36,8 @@ jobs:
             --bin "$PWD/target/debug/lastdb" \
             --output "$RUNNER_TEMP/app-advisor-proof.json" |
             tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Plain errors and help text of the built CLI
+        run: python3 scripts/operations/cli_errors_proof.py --bin "$PWD/target/debug/lastdb"
       - name: Keep the proof summary
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

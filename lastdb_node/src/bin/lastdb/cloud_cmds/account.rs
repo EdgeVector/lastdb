@@ -284,7 +284,12 @@ pub(super) async fn exchange_json(
     if let Some(payload) = body {
         req = req.json(payload);
     }
-    let resp = req.send().await.map_err(|_| "cloud API request failed")?;
+    let resp = req.send().await.map_err(|e| {
+        format!(
+            "cloud API request failed: {}",
+            lastdb_node::net_error::describe(&e, url.as_str())
+        )
+    })?;
     if resp.status().is_redirection() || resp.url() != &url {
         return Err("cloud API request redirected unexpectedly".into());
     }

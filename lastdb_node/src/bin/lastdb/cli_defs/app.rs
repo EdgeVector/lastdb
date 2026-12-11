@@ -205,6 +205,7 @@ pub(crate) enum AppCommand {
         #[arg(long)]
         offline: bool,
     },
+    /// Switch an installed app back to the version it ran before its last upgrade.
     Rollback {
         app_id: String,
         #[arg(long)]
@@ -227,6 +228,7 @@ pub(crate) enum AppCommand {
         #[arg(long)]
         command: Option<String>,
     },
+    /// Publish an app release to the signed registry.
     Publish(PublishArgs),
     /// Manage delegated CI publish keys bound to this node's publisher key.
     PublishKey {
@@ -252,6 +254,7 @@ pub(crate) enum AppCommand {
     Revoke(RevokeAppArgs),
     /// Rotate an owned app's root publisher key with a signed continuity handoff.
     RotateKey(RotateKeyArgs),
+    /// List installed apps, or the registry versions of one app.
     List {
         #[arg(value_name = "APP")]
         app_id: Option<String>,
@@ -262,6 +265,7 @@ pub(crate) enum AppCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Install apps from the signed registry (or from a local checkout) and their dependencies.
     Install {
         #[arg(required_unless_present = "from_checkout")]
         app_ids: Vec<String>,
@@ -299,6 +303,7 @@ pub(crate) enum AppCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Upgrade installed apps to their newest registry release.
     Upgrade {
         #[arg(required_unless_present = "all")]
         app_ids: Vec<String>,

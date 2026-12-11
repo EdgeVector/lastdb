@@ -28,6 +28,7 @@ pub mod jobs;
 pub mod lastdb_uds;
 pub mod log_sync;
 pub mod mailbox;
+pub mod net_error;
 pub mod offline_home;
 pub(crate) mod owner_seal;
 pub mod pairing;

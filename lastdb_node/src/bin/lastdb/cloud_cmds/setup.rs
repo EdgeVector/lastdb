@@ -222,7 +222,12 @@ fn connect(
     let device_id = dir.device_id()?;
     let fut = register_native_device(env, &pair, &device_id);
     let (api_key, user_hash) = crate::block_on("native enrollment", fut).map_err(|e| {
-        format!("{e}; registration may have committed; retry only by an explicit request")
+        if e.contains(lastdb_node::net_error::REQUEST_NOT_SENT) {
+            // The request never left this machine, so nothing was registered.
+            e
+        } else {
+            format!("{e}; registration may have committed; retry only by an explicit request")
+        }
     })?;
     if user_hash != account_id.as_str()
         || dir.seed()?.as_ref() != seed.as_ref()

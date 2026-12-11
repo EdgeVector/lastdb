@@ -4,6 +4,7 @@ use super::registry_not_found::app_not_found;
 use app_identity_crypto::SigningKey;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use lastdb_node::cloud_backup_client::build_shared_http_client;
+use lastdb_node::net_error;
 use lastdb_node::profile::endpoints::{
     environment_for_registry_api_url, registry_api_url_for, Environment,
 };
@@ -252,7 +253,7 @@ pub(super) async fn post_publish(
         .json(&req)
         .send()
         .await
-        .map_err(|e| format!("registry publish request failed: {}", e.without_url()))?;
+        .map_err(net_error::context("registry publish request", &endpoint))?;
     let body = read_registry_json(
         "registry publish",
         resp,
@@ -291,7 +292,7 @@ pub(super) async fn get_owned_app(
         .bearer_auth(api_key)
         .send()
         .await
-        .map_err(|e| format!("registry owner read failed: {}", e.without_url()))?;
+        .map_err(net_error::context("registry owner read", &endpoint))?;
     let value =
         read_registry_json("registry owner read", resp, &endpoint, key_source, None).await?;
     let owned = serde_json::from_value(value.clone())

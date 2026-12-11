@@ -190,7 +190,12 @@ pub async fn register_native_device(
         .json(&body)
         .send()
         .await
-        .map_err(|_| "native registration request failed")?;
+        .map_err(|e| {
+            format!(
+                "native registration request failed: {}",
+                crate::net_error::describe(&e, url.as_str())
+            )
+        })?;
     if resp.status().is_redirection() || resp.url() != &url {
         return Err("native registration redirected".into());
     }

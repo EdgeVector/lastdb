@@ -14,6 +14,7 @@ modules = [
   "author_identity",
   "database_birth",
   "device_identity",
+  "net_error",
   "offline_home",
   "owner_seal",
   "database_author",

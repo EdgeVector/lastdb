@@ -10,6 +10,7 @@ use lastdb_cloud_api::registry::{
     RotateAppKeyRequest, RotateAppKeyResponse, REGISTRY_APP_ROTATE_KEY_PATH_TEMPLATE,
 };
 use lastdb_node::cloud_backup_client::build_shared_http_client;
+use lastdb_node::net_error;
 use serde_json::json;
 use std::path::Path;
 use std::time::Duration;
@@ -88,7 +89,10 @@ async fn post(
         .json(request)
         .send()
         .await
-        .map_err(|e| format!("registry key rotation request failed: {}", e.without_url()))?;
+        .map_err(net_error::context(
+            "registry key rotation request",
+            &endpoint,
+        ))?;
     let value = publish_credentials::read_registry_json(
         "registry key rotation",
         response,
