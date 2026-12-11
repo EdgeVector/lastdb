@@ -15,12 +15,14 @@ use crate::limits::{MAX_MUTATIONS, READS_PER_REQUEST};
 #[macro_use]
 mod macros;
 mod headers;
+mod item;
 mod queries;
 
 pub use headers::{
     HeaderSource, RouteHeader, APP_HEADER, CLIENT_HEADER, CONSUMER_PID_HEADER, IDEMPOTENCY_HEADER,
     LAUNCHER_DIR_HEADER, REGISTER_ONLY_HEADER,
 };
+pub use item::ItemResult;
 pub use queries::{BackupSnapshotQuery, DeleteLedgerQuery, ListSchemasQuery};
 
 /// HTTP method of a route.
@@ -131,22 +133,6 @@ pub struct RouteInfo {
     pub item_retry: bool,
 }
 
-/// A reply list item that is either one item's answer or one item's refusal. A client of a
-/// route with [`RouteInfo::item_retry`] reads the refusal to send that item again.
-pub trait ItemResult {
-    /// The refusal of this item, when the item failed.
-    fn item_error(&self) -> Option<&ErrorEnvelope>;
-}
-
-impl ItemResult for ReadResult {
-    fn item_error(&self) -> Option<&ErrorEnvelope> {
-        match self {
-            Self::Error(envelope) => Some(envelope),
-            Self::Records(_) | Self::Keys(_) => None,
-        }
-    }
-}
-
 use crate::app_bind::{AppBindExtensionReply, AppBindExtensionRequest};
 use crate::changes::{ChangesReply, ChangesRequest};
 use crate::databases_reply::{
@@ -154,7 +140,6 @@ use crate::databases_reply::{
     DatabasesStatusReply,
 };
 use crate::databases_req::DatabasesRequest;
-use crate::error::ErrorEnvelope;
 use crate::mailbox::{MailboxReply, MailboxRequest};
 use crate::owner::{
     AppBindReply, AppBindRequest, AppDeclareSchemaReply, AppDeclareSchemaRequest, AppRegisterReply,
@@ -169,7 +154,7 @@ use crate::owner_admin::{
     DbNativeStatusRequest, DbSchemaRetentionReply, DbSchemaRetentionRequest, DbSchemasReply,
     StatusReply,
 };
-use crate::read::{ReadReply, ReadRequest, ReadResult};
+use crate::read::{ReadReply, ReadRequest};
 use crate::sdk_routes::{
     AcceptDatabaseLinkRequest, AutoIdentityReply, CliOpsJson, CreateDatabaseRequest,
     SchemaDetailReply, SchemasListReply, VersionReply,

@@ -211,27 +211,18 @@ pub struct Error {
     pub code: ErrorCode,
     pub message: String,
     /// Zero-based position of the mutation this write refusal concerns. Omitted when the refusal is not about one mutation.
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "usize"))]
     pub index: Option<usize>,
     /// Why a write condition failed. exists: a create found a record. absent: a replace or a delete found none. revision: the record is at another revision. The message is mutation <index>: followed by one sentence for that reason, or the sentence alone when index is omitted.
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "ErrorReason"))]
     pub reason: Option<ErrorReason>,
     /// The structured body of this refusal, when the node builds one.
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "ErrorDetail"))]
     pub detail: Option<Box<ErrorDetail>>,
 }

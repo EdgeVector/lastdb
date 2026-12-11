@@ -179,11 +179,8 @@ pub struct MailboxRegisterVoucherRequest {
     pub address: String,
     /// Voucher end, milliseconds since the Unix epoch.
     pub ends_at_ms: u64,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "MailboxEnvironment"))]
     pub environment: Option<MailboxEnvironment>,
 }
@@ -198,18 +195,12 @@ pub struct MailboxUploadRequest {
     #[cfg_attr(feature = "schema", schemars(with = "Base64Field"))]
     pub object: String,
     /// Upload with this voucher instead of the connected paid account.
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub voucher: Option<String>,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "MailboxEnvironment"))]
     pub environment: Option<MailboxEnvironment>,
 }
@@ -224,11 +215,8 @@ pub struct MailboxFetchRequest {
     /// The object address: 64 lowercase hex characters, not all zeros.
     #[cfg_attr(feature = "schema", schemars(with = "Hex64"))]
     pub address: String,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "MailboxEnvironment"))]
     pub environment: Option<MailboxEnvironment>,
 }

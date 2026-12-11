@@ -12,11 +12,8 @@ use crate::types::Nullable;
 #[serde(deny_unknown_fields)]
 pub struct DbSchemaStorage {
     pub schema_name: String,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub display_name: Option<String>,
     pub bytes: u64,
@@ -235,11 +232,8 @@ pub enum DbRetentionSource {
 pub struct DbRetentionPolicy {
     pub ttl_seconds: u64,
     pub source: DbRetentionSource,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub overridden_manifest_ttl_seconds: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -283,19 +277,13 @@ pub struct DbAlternateIndexWork {
     pub schema: String,
     pub name: String,
     pub phase: DbAlternateIndexWorkPhase,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub after: Option<String>,
     pub done: u64,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub total: Option<u64>,
 }

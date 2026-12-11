@@ -71,26 +71,17 @@ pub use crate::schema_parts::*;
 pub struct DatabasesSchema {
     #[cfg_attr(feature = "schema", schemars(with = "SchemaNameText"))]
     pub name: String,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub descriptive_name: Option<String>,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub purpose_statement: Option<String>,
     /// Optional; when omitted it is inferred from record_keys.primary.kind. Must match it.
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "DeclaredSchemaType"))]
     pub schema_type: Option<DeclaredSchemaType>,
     pub record_keys: SchemaRecordKeys,
@@ -117,27 +108,18 @@ pub struct DatabasesSchema {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub field_declarations: BTreeMap<String, String>,
     /// Ignored on declare: the node recomputes it.
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub identity_hash: Option<String>,
     /// Ignored on declare: the node recomputes it.
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u32"))]
     pub identity_hash_algo_version: Option<u32>,
     /// Ignored on declare: the node sets it to the namespace. Must be absent on seed-system.
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub owner_app_id: Option<String>,
 }
@@ -158,14 +140,17 @@ macro_rules! stored_definition {
         pub struct $name {
             #[cfg_attr(feature = "schema", schemars(with = "SchemaNameText"))]
             pub name: String,
-            #[serde(default, deserialize_with = "crate::absent::present", skip_serializing_if = "Option::is_none")]
+            #[serde(default, deserialize_with = "crate::some")]
+            #[serde(skip_serializing_if = "Option::is_none")]
             #[cfg_attr(feature = "schema", schemars(with = "String"))]
             pub descriptive_name: Option<String>,
-            #[serde(default, deserialize_with = "crate::absent::present", skip_serializing_if = "Option::is_none")]
+            #[serde(default, deserialize_with = "crate::some")]
+            #[serde(skip_serializing_if = "Option::is_none")]
             #[cfg_attr(feature = "schema", schemars(with = "String"))]
             pub purpose_statement: Option<String>,
             pub schema_type: SchemaType,
-            #[serde(default, deserialize_with = "crate::absent::present", skip_serializing_if = "Option::is_none")]
+            #[serde(default, deserialize_with = "crate::some")]
+            #[serde(skip_serializing_if = "Option::is_none")]
             #[cfg_attr(feature = "schema", schemars(with = "SchemaRecordKeys"))]
             pub record_keys: Option<SchemaRecordKeys>,
             /// Records carry a file. Omitted when false.
@@ -188,13 +173,16 @@ macro_rules! stored_definition {
             pub field_versions: BTreeMap<String, u32>,
             #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
             pub field_declarations: BTreeMap<String, String>,
-            #[serde(default, deserialize_with = "crate::absent::present", skip_serializing_if = "Option::is_none")]
+            #[serde(default, deserialize_with = "crate::some")]
+            #[serde(skip_serializing_if = "Option::is_none")]
             #[cfg_attr(feature = "schema", schemars(with = "String"))]
             pub identity_hash: Option<String>,
-            #[serde(default, deserialize_with = "crate::absent::present", skip_serializing_if = "Option::is_none")]
+            #[serde(default, deserialize_with = "crate::some")]
+            #[serde(skip_serializing_if = "Option::is_none")]
             #[cfg_attr(feature = "schema", schemars(with = "u32"))]
             pub identity_hash_algo_version: Option<u32>,
-            #[serde(default, deserialize_with = "crate::absent::present", skip_serializing_if = "Option::is_none")]
+            #[serde(default, deserialize_with = "crate::some")]
+            #[serde(skip_serializing_if = "Option::is_none")]
             #[cfg_attr(feature = "schema", schemars(with = "String"))]
             pub owner_app_id: Option<String>,
             $($extra)*
@@ -245,19 +233,13 @@ pub enum AlternateKeyFill {
 pub struct SchemaAlternateKeyState {
     pub state: AlternateKeyFill,
     /// Records the fill walked. Only while filling.
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub records_done: Option<u64>,
     /// Live records when the fill began. Only while filling, once counted.
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub records_total: Option<u64>,
 }
@@ -286,7 +268,8 @@ stored_definition! {
         #[cfg_attr(feature = "schema", schemars(with = "Nullable<SchemaDefinition>"))]
         pub definition: Option<Option<SchemaDefinition>>,
         /// Present when the schema has alternate keys.
-        #[serde(default, deserialize_with = "crate::absent::present", skip_serializing_if = "Option::is_none")]
+        #[serde(default, deserialize_with = "crate::some")]
+        #[serde(skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "schema", schemars(with = "BTreeMap<String, SchemaAlternateKeyState>"))]
         pub key_states: Option<BTreeMap<String, SchemaAlternateKeyState>>,
     }

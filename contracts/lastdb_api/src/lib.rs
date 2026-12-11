@@ -21,6 +21,8 @@
 //! `contracts/snapshots/lastdb-owner-api.openapi.json`.
 
 mod absent;
+/// The short path the contract types name in `deserialize_with`: see [`absent::present`].
+pub(crate) use absent::present as some;
 pub mod access;
 pub mod app_bind;
 pub mod behaviors;

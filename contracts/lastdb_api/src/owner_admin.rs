@@ -131,11 +131,8 @@ pub struct DbFlushReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DbCleanupRequest {
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub request_id: Option<String>,
 }
@@ -167,11 +164,8 @@ pub struct DbNativeStatusReply {
     pub ok: bool,
     pub user_hash: String,
     pub native_disk: DbNativeDisk,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "DbStorageDiagnostics"))]
     pub storage_diagnostics: Option<DbStorageDiagnostics>,
 }
@@ -213,29 +207,20 @@ pub enum DbSchemaRetentionAction {
 pub struct DbSchemaRetentionRequest {
     pub action: DbSchemaRetentionAction,
     pub schema: String,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub ttl_seconds: Option<u64>,
     #[serde(default)]
     pub hash_partitions: Vec<String>,
     #[serde(default)]
     pub confirm_expire_existing: bool,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub cursor: Option<String>,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "usize"))]
     pub limit: Option<usize>,
 }
@@ -291,11 +276,8 @@ pub enum DbAlternateIndexAction {
 #[serde(deny_unknown_fields)]
 pub struct DbAlternateIndexRequest {
     pub action: DbAlternateIndexAction,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub schema: Option<String>,
 }
@@ -325,11 +307,8 @@ pub struct DbAlternateIndexReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct BackupSnapshotRequest {
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub database: Option<String>,
     #[serde(default)]
@@ -364,25 +343,16 @@ pub struct BackupSnapshotGetReply {
     pub ok: bool,
     pub user_hash: String,
     pub ready: bool,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub database_id: Option<String>,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "BackupReport"))]
     pub report: Option<BackupReport>,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub error: Option<String>,
 }

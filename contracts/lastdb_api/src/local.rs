@@ -67,11 +67,8 @@ pub enum AppAudience {
 pub struct AppMetadata {
     pub display_name: String,
     pub description: String,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub homepage_url: Option<String>,
 }
@@ -179,21 +176,15 @@ pub struct AppManifest {
     /// The app API version the app is built against. It must be [`crate::APP_API_VERSION`].
     pub app_api_version: u32,
     /// The git URL of the app source.
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub source: Option<String>,
     #[serde(default)]
     pub audience: AppAudience,
     pub metadata: AppMetadata,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "AppRun"))]
     pub run: Option<AppRun>,
     pub install: AppInstall,
@@ -214,11 +205,8 @@ pub struct AppManifest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub indexers: Vec<String>,
     /// Present (and true) when this app is an indexer.
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "OnlyTrue"))]
     pub indexer: Option<OnlyTrue>,
     /// App ids whose commands this app runs.

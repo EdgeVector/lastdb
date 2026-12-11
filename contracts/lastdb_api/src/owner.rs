@@ -54,11 +54,8 @@ pub struct HealthOkReply {
 #[serde(deny_unknown_fields)]
 pub struct AppBindRequest {
     pub app: String,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub database: Option<String>,
 }
@@ -113,11 +110,8 @@ pub struct AppRegisterRequest {
     #[serde(default)]
     pub access: AppRegisterAccess,
     /// Absolute path of `<apps root>/<app>/data`.
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub data: Option<String>,
 }
@@ -158,18 +152,12 @@ pub struct AppUnregisterReply {
 pub struct AppDeclareSchemaRequest {
     pub app_id: String,
     pub schema: DatabasesSchema,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "IntentCatalogSync"))]
     pub intent: Option<IntentCatalogSync>,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "DatabasesRetention"))]
     pub retention: Option<DatabasesRetention>,
 }
@@ -193,11 +181,8 @@ pub struct AppDeclareSchemaReply {
     pub definition_id: String,
     pub resolution: DeclareResolution,
     pub bind_eligible: bool,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "AppDeclareRetention"))]
     pub retention: Option<AppDeclareRetention>,
 }
@@ -248,18 +233,12 @@ pub struct DropSchemaReply {
     pub user_hash: String,
     pub dropped: Vec<String>,
     pub existed: bool,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub owner_app: Option<String>,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub schema: Option<String>,
 }

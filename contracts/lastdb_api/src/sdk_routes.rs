@@ -86,11 +86,8 @@ pub struct CreateDatabaseRequest {
 #[serde(deny_unknown_fields)]
 pub struct AcceptDatabaseLinkRequest {
     pub link: String,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub name: Option<String>,
 }
@@ -157,11 +154,8 @@ pub struct OpsCallRow {
     pub count: u64,
     pub items: u64,
     pub total_ns: u64,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub mean_ns: Option<u64>,
     pub slowest_ns: u64,
@@ -213,11 +207,8 @@ pub struct CliOpsJson {
     pub uptime_secs: u64,
     pub calls: Vec<OpsCallRow>,
     pub schemas: Vec<OpsSchemaRow>,
-    #[serde(
-        default,
-        deserialize_with = "crate::absent::present",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "OpsWritePhases"))]
     pub write_phases: Option<OpsWritePhases>,
 }

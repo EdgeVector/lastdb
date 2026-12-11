@@ -5,15 +5,15 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use lastdb_api::databases_req::{ActionDeclareSchema, ActionSchemas};
 use lastdb_api::limits::headers::X_LASTDB_APP;
 use lastdb_api::route::{
     AppsDeclareSchemaRoute, DatabaseAppsDeclareSchemaRoute, DatabaseListSchemasRoute,
     ListSchemasRoute,
 };
 use lastdb_api::{
-    ActionDeclareSchema, ActionSchemas, AppDeclareSchemaRequest, DatabaseSelector,
-    DatabasesDeclareRequest, DatabasesReply, DatabasesRequest, DatabasesSchemasRequest,
-    ListSchemasQuery, SchemaFieldKey, SchemasListReply,
+    AppDeclareSchemaRequest, DatabaseSelector, DatabasesDeclareRequest, DatabasesReply,
+    DatabasesRequest, DatabasesSchemasRequest, ListSchemasQuery, SchemaFieldKey, SchemasListReply,
 };
 
 use super::manifest::refused;
