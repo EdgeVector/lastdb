@@ -140,7 +140,11 @@ pub(super) fn lookup_bound_env(home: &Path, app_id: &str) -> Option<AppPaths> {
         if app_sandbox::is_external_socket(home, &entry.socket) && entry.socket.exists() {
             let same_app = std::env::var("LASTDB_APP").as_deref() == Ok(app_id)
                 || std::env::var("LASTDB_APP_ID").as_deref() == Ok(app_id);
-            let data_dir = if !same_app && app_sandbox::caller_is_sandboxed() {
+            // A caller that declared the `dependency_data` extension may open the
+            // dependency's own data folder inside its sandbox; its Seatbelt profile
+            // allows the path. Otherwise the dependency gets a scratch folder.
+            let shared = std::fs::read_dir(&entry.data_dir).is_ok();
+            let data_dir = if !same_app && !shared && app_sandbox::caller_is_sandboxed() {
                 std::env::var_os("TMPDIR")
                     .map(PathBuf::from)
                     .filter(|p| p.is_absolute())
