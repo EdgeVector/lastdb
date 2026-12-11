@@ -1,0 +1,357 @@
+//! Two phones share Friends through a mailbox invite, end to end over a loopback relay.
+//!
+//! Every call goes through `lastdb_ffi`, as the phone app makes it. The owner seals an
+//! invite to its contact at their pairwise address; the friend opens it and seals the
+//! acceptance to the response address; the owner grants the friend `submit` for 7 days,
+//! mints the read link and seals it as join material at the next slot. The friend adds
+//! Friends, reads the owner's post, and comments; the owner's node accepts the comment;
+//! the owner deletes it, and the friend sees it gone. The objects follow People's
+//! `last-social-mailbox-invites` spec. This program does not sleep.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use lastdb_ffi::{Node, RecordWrite};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+const SETUP: &[u8] = include_bytes!("../../fixtures/last-social-v1.json");
+const APP: &str = "people";
+const INVITE: &str = "last-social-invite-v1";
+const ACCEPT: &str = "last-social-accept-v1";
+const JOIN: &str = "last-social-join-v1";
+const WEEK_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+const POST: &str = "post-1";
+const TURNS: u32 = 40;
+
+fn main() -> ExitCode {
+    let started = std::thread::Builder::new()
+        .name("share-proof".into())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(prove);
+    match started.map(std::thread::JoinHandle::join) {
+        Ok(Ok(Ok(()))) => ExitCode::SUCCESS,
+        Ok(Ok(Err(error))) => {
+            eprintln!("share_proof: {error}");
+            ExitCode::from(1)
+        }
+        _ => {
+            eprintln!("share_proof: the proof thread stopped");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn err(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
+fn prove() -> Result<(), String> {
+    let root = std::env::temp_dir().join(format!("lastdb-share-proof-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).map_err(err)?;
+    std::env::set_var("LASTDB_SUPPRESS_RECOVERY_PHRASE", "1");
+    let relay = format!("http://{}", start_relay(&root.join("relay"))?);
+    let owner = Node::open(path(&root, "owner"), Some(relay.clone())).map_err(err)?;
+    let friend = Node::open(path(&root, "friend"), Some(relay)).map_err(err)?;
+    let friends = owner.create_database("Friends", SETUP).map_err(err)?;
+    put(&owner, &friends.id, "social/Post", POST, None, &post())?;
+    let owner_key = owner.mailbox_identity().map_err(err)?;
+    let friend_key = friend.mailbox_identity().map_err(err)?;
+
+    // Contact-first: each phone holds the other's node key. Both compute addr(n).
+    let slot0 = owner
+        .contact_address(&friend_key.node_key, 0)
+        .map_err(err)?;
+    if friend
+        .contact_address(&owner_key.node_key, 0)
+        .map_err(err)?
+        != slot0
+    {
+        return Err("the two contacts computed different addresses".into());
+    }
+    if owner
+        .contact_address(&friend_key.node_key, 1)
+        .map_err(err)?
+        == slot0
+    {
+        return Err("two slots share one address".into());
+    }
+
+    let secret = hex(&Sha256::digest(format!("secret-{}", std::process::id())));
+    let invite_id = hex(&Sha256::digest(format!("invite-{secret}")));
+    let now = now_ms();
+    let invite = json!({
+        "version": 1, "inviteId": invite_id, "databaseId": friends.id, "relay": "loopback",
+        "role": "submit", "issuedAt": now, "expiresAt": now + WEEK_MS,
+        "inviter": owner_key.node_key, "encryptionKey": owner_key.encryption_key,
+        "secret": secret, "slot": 0,
+    });
+    let sealed = owner
+        .mailbox_seal(
+            APP,
+            INVITE,
+            &invite.to_string(),
+            &friend_key.node_key,
+            &slot0,
+        )
+        .map_err(err)?;
+    owner.mailbox_put(sealed.clone()).map_err(err)?;
+    owner.mailbox_put(sealed.clone()).map_err(err)?;
+    let other = owner
+        .mailbox_seal(
+            APP,
+            INVITE,
+            &invite.to_string(),
+            &friend_key.node_key,
+            &slot0,
+        )
+        .map_err(err)?;
+    match owner.mailbox_put(other) {
+        Err(error) if error.to_string().contains("already_exists") => {}
+        _ => return Err("a second object at one address was not refused".into()),
+    }
+
+    // The friend probes its window, opens the invite, and accepts.
+    let fetched = friend
+        .mailbox_get(&slot0)
+        .map_err(err)?
+        .ok_or("the invite was not at its slot")?;
+    if friend.mailbox_open("other-app", fetched.clone()).is_ok() {
+        return Err("another app opened the invite".into());
+    }
+    if owner.mailbox_open(APP, fetched.clone()).is_ok() {
+        return Err("the inviter opened an object sealed to the invitee".into());
+    }
+    let opened = friend.mailbox_open(APP, fetched).map_err(err)?;
+    let payload: Value = serde_json::from_str(&opened.payload_json).map_err(err)?;
+    if opened.signer != owner_key.node_key
+        || opened.purpose != INVITE
+        || opened.address != slot0
+        || payload["databaseId"] != friends.id.as_str()
+        || payload["expiresAt"].as_u64() != Some(now + WEEK_MS)
+    {
+        return Err("the opened invite does not match what was sealed".into());
+    }
+    let response = response_address(&secret);
+    let acceptance = json!({"version": 1, "inviteId": invite_id, "invitee": friend_key.node_key});
+    let sealed = friend
+        .mailbox_seal(
+            APP,
+            ACCEPT,
+            &acceptance.to_string(),
+            &owner_key.node_key,
+            &response,
+        )
+        .map_err(err)?;
+    friend.mailbox_put(sealed).map_err(err)?;
+
+    // The owner opens the acceptance, grants 7 days, and returns join material.
+    let fetched = owner
+        .mailbox_get(&response)
+        .map_err(err)?
+        .ok_or("the acceptance was not at the response address")?;
+    let accepted = owner.mailbox_open(APP, fetched).map_err(err)?;
+    if accepted.signer != friend_key.node_key || accepted.purpose != ACCEPT {
+        return Err("the acceptance was not signed by the invitee".into());
+    }
+    let grant = owner
+        .grant(&friends.id, &accepted.signer, "submit", WEEK_MS)
+        .map_err(err)?;
+    let end = grant.until_ms.saturating_sub(now);
+    if grant.role != "submit" || !(WEEK_MS - 60_000..=WEEK_MS + 60_000).contains(&end) {
+        return Err(format!(
+            "the grant ends {end} ms after the invite, not 7 days"
+        ));
+    }
+    let link = owner.share_link(&friends.id).map_err(err)?;
+    let slot1 = owner
+        .contact_address(&friend_key.node_key, 1)
+        .map_err(err)?;
+    let join = json!({"version": 1, "inviteId": invite_id, "link": link});
+    let sealed = owner
+        .mailbox_seal(APP, JOIN, &join.to_string(), &friend_key.node_key, &slot1)
+        .map_err(err)?;
+    owner.mailbox_put(sealed).map_err(err)?;
+    drain(&owner)?;
+
+    // The friend joins Friends and reads the owner's post.
+    let fetched = friend
+        .mailbox_get(&slot1)
+        .map_err(err)?
+        .ok_or("the join material was not at the next slot")?;
+    let joined = friend.mailbox_open(APP, fetched).map_err(err)?;
+    let joined: Value = serde_json::from_str(&joined.payload_json).map_err(err)?;
+    let link = joined["link"]
+        .as_str()
+        .ok_or("the join material has no link")?;
+    let added = friend
+        .accept_link(link, "Friends of the owner")
+        .map_err(err)?;
+    if added.id != friends.id {
+        return Err("the link named another database".into());
+    }
+    until(&friend, "the friend read the owner's post", || {
+        Ok(friend
+            .get_record(&friends.id, "social/Post", POST, None)
+            .ok()
+            .flatten()
+            .is_some())
+    })?;
+    let role = friend.database_role(&friends.id).map_err(err)?;
+    if role.as_deref() != Some("submit") {
+        return Err(format!("the friend holds {role:?}, not submit"));
+    }
+
+    // The friend comments; the owner's node accepts it; the owner deletes it.
+    let comment = json!({"target": format!("social/Post:{POST}"), "author_id": friend_key.node_key,
+        "social_comment_text": "nice", "created_at": "2026-12-11T10:00:00Z"});
+    let pending = put(
+        &friend,
+        &friends.id,
+        "social/Comment",
+        POST,
+        Some("c1"),
+        &comment,
+    )?;
+    if !pending.starts_with("pending:") {
+        return Err("a member's comment was not a proposal".into());
+    }
+    let mut both = || {
+        owner.sync_tick().map_err(err)?;
+        Ok(owner
+            .get_record(&friends.id, "social/Comment", POST, Some("c1".into()))
+            .map_err(err)?
+            .is_some())
+    };
+    until(
+        &friend,
+        "the owner accepted the friend's comment",
+        &mut both,
+    )?;
+    drain(&owner)?;
+    until(&friend, "the friend read its accepted comment", || {
+        Ok(friend
+            .get_record(&friends.id, "social/Comment", POST, Some("c1".into()))
+            .map_err(err)?
+            .is_some())
+    })?;
+    if put(&friend, &friends.id, "social/Post", POST, None, &post()).is_ok() {
+        return Err("a member changed a record it did not create".into());
+    }
+    if !owner
+        .delete_record(&friends.id, "social/Comment", POST, Some("c1".into()))
+        .map_err(err)?
+    {
+        return Err("the owner's delete found no comment".into());
+    }
+    drain(&owner)?;
+    until(&friend, "the friend saw the owner's delete", || {
+        Ok(friend
+            .get_record(&friends.id, "social/Comment", POST, Some("c1".into()))
+            .map_err(err)?
+            .is_none())
+    })?;
+    drop(friend);
+    drop(owner);
+    let _ = std::fs::remove_dir_all(&root);
+    println!(
+        "share_proof: invite, acceptance, 7-day submit grant, join, comment accepted, owner delete"
+    );
+    Ok(())
+}
+
+fn post() -> Value {
+    json!({"album_id": "", "body": "hello friends", "created_at": "2026-12-11T10:00:00Z",
+        "kind": "text", "title": "note", "updated_at": "2026-12-11T10:00:00Z"})
+}
+
+fn put(
+    node: &Node,
+    database: &str,
+    schema: &str,
+    hash: &str,
+    range: Option<&str>,
+    record: &Value,
+) -> Result<String, String> {
+    node.put_record(RecordWrite {
+        database: database.to_owned(),
+        schema: schema.to_owned(),
+        hash: hash.to_owned(),
+        range: range.map(str::to_owned),
+        record_json: record.to_string(),
+        file: None,
+        inline_file: None,
+    })
+    .map_err(err)
+}
+
+/// Run sync turns on `node` until `done` holds, at most [`TURNS`].
+fn until(
+    node: &Node,
+    what: &str,
+    mut done: impl FnMut() -> Result<bool, String>,
+) -> Result<(), String> {
+    for _ in 0..TURNS {
+        node.sync_tick().map_err(err)?;
+        if done()? {
+            return Ok(());
+        }
+    }
+    Err(format!("not done after {TURNS} turns: {what}"))
+}
+
+fn drain(node: &Node) -> Result<(), String> {
+    until(node, "the spool was acknowledged", || {
+        Ok(!node.spool_pending().map_err(err)?)
+    })
+}
+
+/// `SHA-256("people-invite-response-v1" ‖ 0x00 ‖ secret bytes)`, the spec's response address.
+fn response_address(secret_hex: &str) -> String {
+    let secret: Vec<u8> = (0..secret_hex.len())
+        .step_by(2)
+        .filter_map(|i| u8::from_str_radix(&secret_hex[i..i + 2], 16).ok())
+        .collect();
+    let mut digest = Sha256::new();
+    digest.update(b"people-invite-response-v1");
+    digest.update([0u8]);
+    digest.update(&secret);
+    hex(&digest.finalize())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+fn path(root: &Path, name: &str) -> String {
+    root.join(name).display().to_string()
+}
+
+fn start_relay(home: &Path) -> Result<std::net::SocketAddr, String> {
+    std::fs::create_dir_all(home).map_err(err)?;
+    let (ready, bound) = tokio::sync::oneshot::channel();
+    let home = PathBuf::from(home);
+    std::thread::spawn(move || {
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            return;
+        };
+        if let Err(error) = rt.block_on(reference_relay::serve_local_ready(home, 0, Some(ready))) {
+            eprintln!("share_proof: relay stopped: {error}");
+        }
+    });
+    bound
+        .blocking_recv()
+        .map_err(|_| "the relay did not bind".to_owned())
+}

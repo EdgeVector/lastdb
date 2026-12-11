@@ -9,6 +9,10 @@ mod catch_up;
 #[cfg(feature = "embedded")]
 mod databases;
 #[cfg(feature = "embedded")]
+mod mailbox;
+#[cfg(feature = "embedded")]
+mod member_write;
+#[cfg(feature = "embedded")]
 mod phrase;
 #[cfg(feature = "embedded")]
 mod publish;
@@ -18,6 +22,8 @@ mod restore;
 #[cfg(feature = "embedded")]
 mod setup;
 #[cfg(feature = "embedded")]
+mod share;
+#[cfg(feature = "embedded")]
 mod social;
 #[cfg(feature = "embedded")]
 mod social_file;
@@ -25,7 +31,11 @@ mod social_file;
 #[cfg(feature = "embedded")]
 pub use databases::ListedDatabase;
 #[cfg(feature = "embedded")]
+pub use mailbox::{MailboxIdentity, OpenedMailbox};
+#[cfg(feature = "embedded")]
 pub use restore::restore_from_recovery_phrase;
+#[cfg(feature = "embedded")]
+pub use share::SignedGrant;
 #[cfg(feature = "embedded")]
 pub use social::{SocialAddress, SocialBytes, SocialRecord, SocialWrite};
 
@@ -264,31 +274,6 @@ impl Node {
         {
             Err("in-process catch-up is compiled only with the embedded feature".into())
         }
-    }
-
-    /// Copy this home's identity into a fresh `destination` and restore its
-    /// database from `relay_url`. The restored home is a second device. It is
-    /// not opened.
-    ///
-    /// # Errors
-    ///
-    /// This build is the shipping daemon, or the relay holds nothing to restore.
-    #[cfg(feature = "embedded")]
-    pub fn restore_peer(&self, destination: &Path, relay_url: &str) -> Result<(), String> {
-        publish::restore_peer(self, destination, relay_url)
-    }
-
-    /// Publish a snapshot of this home and sweep the log entries it covers.
-    ///
-    /// The call runs sync turns until the sweep has finished. It does not sleep.
-    ///
-    /// # Errors
-    ///
-    /// This build is the shipping daemon, the snapshot was refused, or the sweep
-    /// did not finish.
-    #[cfg(feature = "embedded")]
-    pub fn publish_snapshot_and_sweep(&self) -> Result<(), String> {
-        publish::publish_and_sweep(self)
     }
 
     /// Leave the behind mark the sync loop leaves, without re-exec. The proof

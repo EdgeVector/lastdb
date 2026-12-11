@@ -70,3 +70,30 @@ fn swept(host: &Host) -> bool {
 fn reclaim(host: &Host) -> Option<ReclaimStatus> {
     crate::log_sync::last_reclaim(&host.home, host.owned.default_id())
 }
+
+impl super::Node {
+    /// Copy this home's identity into a fresh `destination` and restore its
+    /// database from `relay_url`. The restored home is a second device. It is
+    /// not opened.
+    ///
+    /// # Errors
+    ///
+    /// This build is the shipping daemon, or the relay holds nothing to restore.
+    #[cfg(feature = "embedded")]
+    pub fn restore_peer(&self, destination: &Path, relay_url: &str) -> Result<(), String> {
+        restore_peer(self, destination, relay_url)
+    }
+
+    /// Publish a snapshot of this home and sweep the log entries it covers.
+    ///
+    /// The call runs sync turns until the sweep has finished. It does not sleep.
+    ///
+    /// # Errors
+    ///
+    /// This build is the shipping daemon, the snapshot was refused, or the sweep
+    /// did not finish.
+    #[cfg(feature = "embedded")]
+    pub fn publish_snapshot_and_sweep(&self) -> Result<(), String> {
+        publish_and_sweep(self)
+    }
+}

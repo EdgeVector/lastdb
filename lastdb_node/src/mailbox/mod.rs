@@ -6,6 +6,7 @@
 
 mod http;
 mod seal;
+pub(crate) mod statement;
 mod transfer;
 
 use std::fmt;

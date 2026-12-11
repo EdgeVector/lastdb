@@ -64,11 +64,11 @@ pub(crate) use personal::{
     SNAPSHOT_NOT_ADMITTED,
 };
 pub use personal::{restore_databases, RestoreReport, SnapshotBase};
+// A member's proposal: the owner socket's write call, and the embedded node's record write.
+pub(crate) use proposal::submit as submit_share_write;
 // The owner socket is the only caller. An embedded or iOS build has no socket.
 #[cfg(not(any(feature = "embedded", target_os = "ios")))]
-pub(crate) use proposal::{
-    status as write_status, submit as submit_share_write, ContributionError,
-};
+pub(crate) use proposal::{status as write_status, ContributionError};
 pub use relay::hung_relay_must_timeout;
 
 /// Resolve the relay base URL for one registered database entry.

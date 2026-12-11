@@ -35,6 +35,8 @@ pub(crate) struct AppState {
     pub(crate) trim_lock: Mutex<()>,
     /// A commit of a blob and a drop of blobs do not run beside each other.
     pub(crate) blob_lock: Mutex<()>,
+    /// Serializes the write-once check and store of a mailbox object.
+    pub(crate) mailbox_lock: Mutex<()>,
     /// The largest blob a `blob.put` begin may declare. `None` sets no limit.
     pub(crate) max_blob_bytes: Option<u64>,
     /// Proof only: read an upload body at most this many bytes a second.
