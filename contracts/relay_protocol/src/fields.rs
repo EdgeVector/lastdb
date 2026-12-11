@@ -10,6 +10,9 @@ pub mod error_fields {
     pub const NODE_KEY: &str = "node_key";
     /// Database id header or body field is missing, malformed, or mismatched.
     pub const DATABASE_ID: &str = "database_id";
+    /// `log.changed` `databases` is empty, too long, repeats a database, or does not start with
+    /// `database_id`.
+    pub const DATABASES: &str = "databases";
     /// Device id header or body field is missing or malformed.
     pub const DEVICE_ID: &str = "device_id";
     /// Request header `X-LastDB-Issued-At` is missing, malformed, or outside skew window.

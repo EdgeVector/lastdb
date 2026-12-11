@@ -48,6 +48,9 @@ pub const MAX_DROP_HEADS: usize = 1024;
 /// The most digests one `blob.drop` may name.
 pub const MAX_DROP_DIGESTS: usize = 25;
 
+/// The most databases one `log.changed` names.
+pub const MAX_CHANGED_DATABASES: usize = 64;
+
 /// Maximum number of relay-supplied headers on a presigned upload or download.
 pub const MAX_PRESIGNED_HEADERS: usize = 32;
 

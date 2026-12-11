@@ -1,5 +1,6 @@
 //! HTTP client for `/relay/v1/log/*`, speaking the types of [`relay_protocol`].
 
+mod changed;
 mod http;
 mod http_metrics;
 mod reset;

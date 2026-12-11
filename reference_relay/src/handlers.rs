@@ -9,8 +9,9 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use mutation_log::{DatabaseId, NodeKey, Operation, SignedEntry};
 use relay_protocol::{
-    error_fields, AppendBody, Endpoint, LogAppend, LogAppendAnswer, LogReadAnswer, LogReadRequest,
-    LogStreams, LogStreamsAnswer, ReadItem, MAX_MEMBER_FUTURE_SKEW_MS,
+    database_version, error_fields, AppendBody, DatabaseVersion, Endpoint, LogAppend,
+    LogAppendAnswer, LogChanged, LogChangedAnswer, LogReadAnswer, LogReadRequest, LogStreams,
+    LogStreamsAnswer, ReadItem, MAX_MEMBER_FUTURE_SKEW_MS,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -210,6 +211,33 @@ pub(crate) async fn log_streams(
         state.store.heads.list(&req.database_id, None)
     };
     Ok(Json(LogStreamsAnswer { streams }))
+}
+
+/// `log.changed`: the version of each named database the caller may read. A database the
+/// caller may not read, or one the relay does not hold, gets no version; the request still
+/// succeeds, so one database cannot fail the others.
+pub(crate) async fn log_changed(
+    State(state): State<Arc<AppState>>,
+    Extension(verified): Extension<Caller>,
+    body: Bytes,
+) -> ApiResult<Json<LogChangedAnswer>> {
+    let req = parse_verified::<LogChanged>(&verified, &body)?;
+    req.check()?;
+    let caller = verified.node_key;
+    let grants = state.grants.lock().await;
+    let databases = req
+        .databases
+        .iter()
+        .map(|id| {
+            let readable = gate::parse_id(id, error_fields::DATABASES)
+                .is_ok_and(|db| gate::admit(&grants, &db, &caller, Operation::Read).is_ok());
+            DatabaseVersion {
+                database_id: id.clone(),
+                version: readable.then(|| database_version(&state.store.heads.list(id, None))),
+            }
+        })
+        .collect();
+    Ok(Json(LogChangedAnswer { databases }))
 }
 
 /// Keep a `log/read` page inside the response limit. A page that stops early ends with a cursor

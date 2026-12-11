@@ -231,6 +231,69 @@ pub struct StreamHead {
     pub head_hash: String,
 }
 
+/// `log.changed`: one version for each named database, so a reader can skip the databases that
+/// did not change since its last turn. The first database is the one the request headers name.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct LogChangedRequest {
+    /// The first database of `databases`, 64 lowercase hex. The header repeats it.
+    pub database_id: String,
+    /// The databases, 64 lowercase hex, at most [`crate::MAX_CHANGED_DATABASES`], no repeats,
+    /// `database_id` first.
+    pub databases: Vec<String>,
+}
+
+/// The answer to a `log.changed`, one item for each requested database in request order.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct LogChangedAnswer {
+    /// The versions, in the order of the request.
+    pub databases: Vec<DatabaseVersion>,
+}
+
+/// The version of one database.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct DatabaseVersion {
+    /// The database, 64 lowercase hex.
+    pub database_id: String,
+    /// [`database_version`] of every stream head the relay stores for the database. Absent when
+    /// the caller may not read the database or the relay holds no such database: the caller
+    /// then runs its normal turn for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+/// The version of a database: SHA-256, 64 lowercase hex, over one line
+/// `<writer_key>:<device_id>:<head_seq>:<head_hash>\n` for each stream head, sorted by writer and
+/// device. It changes whenever any stream of the database gains an entry, and only then.
+#[must_use]
+pub fn database_version(heads: &[StreamHead]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut lines: Vec<String> = heads
+        .iter()
+        .map(|head| {
+            format!(
+                "{}:{}:{}:{}\n",
+                head.writer_key.as_deref().unwrap_or(""),
+                head.device_id,
+                head.head_seq,
+                head.head_hash
+            )
+        })
+        .collect();
+    lines.sort();
+    let mut hash = Sha256::new();
+    for line in &lines {
+        hash.update(line.as_bytes());
+    }
+    hash.finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 /// `log.trim`: drop what the `snapshot` entry at `writer_seq` of stream `device_id` covers.
 /// Only the database publisher can trim.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -46,7 +46,7 @@ use tokio::sync::Mutex;
 use blob_api::{blob_get, blob_put};
 use blob_http::{blob_bytes, blob_upload};
 use blob_reclaim::{blob_drop, blob_list};
-use handlers::{log_append, log_read, log_streams, AppState};
+use handlers::{log_append, log_changed, log_read, log_streams, AppState};
 use presign::{BLOB_BYTES_PATH, BLOB_UPLOAD_PATH};
 use reset::database_reset;
 use store::Store;
@@ -218,6 +218,7 @@ async fn serve(
         )
         .route(Route::LogRead.path(), post(log_read))
         .route(Route::LogStreams.path(), post(log_streams))
+        .route(Route::LogChanged.path(), post(log_changed))
         .route(
             Route::LogTrim.path(),
             post(log_trim).layer(middleware::from_fn(run_detached)),

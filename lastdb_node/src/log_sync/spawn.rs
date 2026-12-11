@@ -3,7 +3,9 @@
 //! Each database keeps its own poll and retry deadline. A protocol upgrade refusal holds only that
 //! database until the next daemon start or relay change. Its spool and error stay in place.
 
+mod changed;
 mod retry;
+pub use changed::{sync_changed, Versions};
 use retry::Retries;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -72,7 +74,7 @@ pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHan
 pub async fn sync_once(host: &Arc<Host>) {
     let mut retries = Retries::default();
     let mut cached = BTreeMap::new();
-    one_turn(host, &mut cached, &mut retries).await;
+    one_turn(host, &mut cached, &mut retries, &BTreeSet::new()).await;
 }
 
 /// Resolves once the stop flag or a soft-restart request is set.
@@ -209,7 +211,7 @@ async fn run_turn_and_pause(
     }
     host.cloud_sync.clear_turn_error();
     retries.begin_round(host);
-    one_turn(host, cached, retries).await;
+    one_turn(host, cached, retries, &BTreeSet::new()).await;
     if !crate::soft_restart::requested() {
         wake::pause_unless_wake(&host.home, retries.pause()).await;
     }
@@ -252,14 +254,16 @@ async fn one_turn(
     host: &Arc<Host>,
     cached: &mut BTreeMap<String, RelayClient>,
     retries: &mut Retries,
-) {
+    skip: &BTreeSet<String>,
+) -> Vec<String> {
+    let mut ran = Vec::new();
     open_waiting_databases(host, retries).await;
     let home_base = host.relay_base_url();
     let mut databases = host.databases.all();
     databases.sort_by_key(|database| database.id != host.owned.default_id());
     for database in databases {
         if crate::soft_restart::requested() {
-            return;
+            return ran;
         }
         let base = super::database_relay_url_by_id(host, &database.id);
         retries.select_database(&database.id, base.as_deref());
@@ -268,6 +272,7 @@ async fn one_turn(
         };
         if !host.databases.is_serving(&database)
             || !retries.due(&database.id)
+            || skip.contains(&database.id)
             || mutation_log::DatabaseId::from_hex(&database.id).is_err()
         {
             continue;
@@ -285,12 +290,15 @@ async fn one_turn(
                 continue;
             }
         };
-        let fast_proof = retry::fast_proof_relay(&base);
-        run_database_turn(host, client, database, retries, fast_proof, owned).await;
+        let (fast, id) = (retry::fast_proof_relay(&base), database.id.clone());
+        if run_database_turn(host, client, database, retries, fast, owned).await {
+            ran.push(id);
+        }
     }
     if let Some(revision) = announced_revision(host, cached) {
         host.cloud_sync.record_relay_revision(revision);
     }
+    ran
 }
 
 fn client_for_base<'a>(
@@ -327,7 +335,7 @@ async fn run_database_turn(
     retries: &mut Retries,
     fast_proof: bool,
     owned: bool,
-) {
+) -> bool {
     let one = Seen::before(host, database);
     let id = one.database.id.as_str();
     let turn = Box::pin(super::personal::turn(host, client, &one.database)).await;
@@ -336,7 +344,7 @@ async fn run_database_turn(
         retries.hold(id);
         tracing::warn!(target: "lastdbd::log_sync", %id, %reason, "sync paused for this database");
         host.cloud_sync.record_turn(id, Some(reason), owned);
-        return;
+        return false;
     }
     match turn {
         Ok(outcome) => {
@@ -356,6 +364,7 @@ async fn run_database_turn(
             };
             retries.poll_after(id, &plan);
             host.cloud_sync.record_turn(id, None, owned);
+            true
         }
         Err(err) => {
             if let Some(status) = permanent {
@@ -384,6 +393,7 @@ async fn run_database_turn(
             }
             host.cloud_sync
                 .record_turn(id, Some(super::personal::normalize_error(&err)), owned);
+            false
         }
     }
 }
