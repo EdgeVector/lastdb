@@ -66,7 +66,7 @@ no account.
 ### The daemon error log has little text
 
 Lines in the daemon's error log (`lastdbd.err.log`, under
-`/opt/homebrew/var/log/lastdb/` for a Homebrew install) carry only a timestamp,
+`~/.lastdb/logs/` for a managed install) carry only a timestamp,
 a severity and a category. They have no message text, so a failed daemon start
 or stop is hard to explain from the log alone. Run `lastdb status` and
 `lastdb ops` and include both in a bug report. A `service_timeout` means the

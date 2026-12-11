@@ -27,6 +27,19 @@ The starter leaves the record in the session. `lastdb dev down` stops the
 session and keeps its data. Use `lastdb dev up` from the same checkout to
 resume it. Local development uses a loopback relay and needs no account.
 
+The starter is not a Git repository. Before `lastdb app publish`, including
+`--dry-run`, run `git init`, commit the files, and add an HTTPS GitHub origin
+that ends in `.git` (`git remote add origin
+https://github.com/<owner>/<repo>.git`; the repository can be private). SSH
+origins are refused. See [Publish a release](#publish-a-release).
+
+A record's key is the address you send with each write (`key.hash`, and
+`key.range` if the schema has one). It is separate from the record body: LastDB
+does not compare the key with any field. If you also store the key in a field,
+keeping the two equal is your app's job. LastDB builds alternate keys from
+fields you mark `alternate_key`, in the same transaction, so a write never
+sends them.
+
 The app ID and permissions come from `lastdb-app.json`.
 `lastdb dev exec --as-app` supplies `LASTDB_APP`, `LASTDB_SOCKET_PATH` and
 `LASTDB_APP_DATA`. The starter connects with the supplied app ID and socket.
