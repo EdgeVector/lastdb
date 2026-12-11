@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File};
 
-use super::managed::{self, ManagedReceipt};
+use super::managed::{self, ManagedAppReceiptFile, ReceiptExt};
 use super::{str_err, ListEntry, RECEIPT_FILE};
 use app_identity_crypto::DependencyRequirements;
 
@@ -22,15 +22,15 @@ pub(crate) fn lock() -> Result<File, String> {
     Ok(file)
 }
 
-pub(crate) fn installed() -> Result<BTreeMap<String, ManagedReceipt>, String> {
+pub(crate) fn installed() -> Result<BTreeMap<String, ManagedAppReceiptFile>, String> {
     load_installed(true)
 }
 
-pub(crate) fn installed_quiet() -> Result<BTreeMap<String, ManagedReceipt>, String> {
+pub(crate) fn installed_quiet() -> Result<BTreeMap<String, ManagedAppReceiptFile>, String> {
     load_installed(false)
 }
 
-fn load_installed(warn: bool) -> Result<BTreeMap<String, ManagedReceipt>, String> {
+fn load_installed(warn: bool) -> Result<BTreeMap<String, ManagedAppReceiptFile>, String> {
     let root = managed::apps_root()?;
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
@@ -86,14 +86,10 @@ pub(crate) fn check_change(app: &str, replacement: Option<&ListEntry>) -> Result
     let mut selected: BTreeMap<_, _> = installed()?
         .into_iter()
         .filter(|(_, receipt)| !receipt.inactive)
-        .map(|(id, receipt)| (id, receipt.listing))
+        .map(|(id, receipt)| (id, receipt.entry()))
         .collect();
     selected.remove(app);
     for (parent, entry) in &selected {
-        let legacy = matches!(
-            entry.dependencies,
-            Some(app_identity_crypto::Dependencies::Legacy(_))
-        );
         for (dependency, range) in entry.dependency_requirements()? {
             if dependency != app {
                 continue;
@@ -103,7 +99,7 @@ pub(crate) fn check_change(app: &str, replacement: Option<&ListEntry>) -> Result
                     "'{parent}' requires '{dependency}' {range}; the dependency would be missing"
                 )
             })?;
-            if !app_identity_crypto::dependency_satisfies(&target.app_version, &range, legacy)? {
+            if !app_identity_crypto::npm_satisfies(&target.app_version, &range)? {
                 return Err(format!(
                     "'{parent}' requires '{dependency}' {range}, but the selected version is {}",
                     target.app_version
@@ -112,15 +108,11 @@ pub(crate) fn check_change(app: &str, replacement: Option<&ListEntry>) -> Result
         }
     }
     if let Some(entry) = replacement {
-        let legacy = matches!(
-            entry.dependencies,
-            Some(app_identity_crypto::Dependencies::Legacy(_))
-        );
         for (dependency, range) in entry.dependency_requirements()? {
             let target = selected.get(&dependency).ok_or_else(|| {
                 format!("'{app}' requires '{dependency}' {range}; the dependency would be missing")
             })?;
-            if !app_identity_crypto::dependency_satisfies(&target.app_version, &range, legacy)? {
+            if !app_identity_crypto::npm_satisfies(&target.app_version, &range)? {
                 return Err(format!(
                     "'{app}' requires '{dependency}' {range}, but the selected version is {}",
                     target.app_version
@@ -134,7 +126,7 @@ pub(crate) fn check_change(app: &str, replacement: Option<&ListEntry>) -> Result
 const MAX_DEPENDENCY_CLOSURE: usize = 64;
 
 /// Restricted active installed dependencies in the transitive closure of `root_app`
-/// strictly across signed/approved `receipt.listing.dependency_requirements()`.
+/// strictly across signed/approved `receipt.entry().dependency_requirements()`.
 pub(crate) fn restricted_dependency_closure(root_app: &str) -> Result<Vec<String>, String> {
     let installed = installed_quiet()?;
     let mut visited = BTreeSet::new();
@@ -146,7 +138,7 @@ pub(crate) fn restricted_dependency_closure(root_app: &str) -> Result<Vec<String
         let Some(receipt) = installed.get(&app).filter(|r| !r.inactive) else {
             continue;
         };
-        let Ok(reqs) = receipt.listing.dependency_requirements() else {
+        let Ok(reqs) = receipt.entry().dependency_requirements() else {
             continue;
         };
         for dep in reqs.into_keys() {

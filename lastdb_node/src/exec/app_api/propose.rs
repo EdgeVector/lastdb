@@ -6,18 +6,21 @@
 //! `pending` with the proposal's id. A node that may decide the proposal
 //! publishes it, or does not.
 
-use serde_json::{json, Value};
+use fold_db::schema::types::KeyValue;
+use serde::Serialize;
 
-use super::bad;
 use super::database::{target, Target};
-use super::write::WriteItem;
+use super::{bad, key_value};
 use crate::exec::reply::{json_ok, HostError};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 use crate::log_sync::{ContributionError, WritePath};
 use lastdb_api::limits::headers::IDEMPOTENCY_KEY;
 use lastdb_api::write::StatusPending;
-use lastdb_api::{ErrorCode, FilePatch, WriteOp, WritePending};
+use lastdb_api::{
+    ErrorCode, ErrorDetail, ErrorDetailRuleRefusal, FieldValues, FilePatch, RuleRefusalCode,
+    WriteItem, WritePending, WriteReply,
+};
 
 const NO_PERMISSION: &str = "this node holds no permission to write in this database";
 const ONE_MUTATION: &str = "this node may only propose changes to this database, and a \
@@ -26,8 +29,6 @@ const NO_FILE: &str = "this node may only propose changes to this database, and 
                        carries no file";
 const KEY_FORMAT: &str = "Idempotency-Key must be a lowercase hyphenated UUID";
 /// The codes of the record rule a member's device runs on its own proposal.
-const NOT_RECORD_CREATOR: &str = ErrorCode::NotRecordCreator.as_str();
-const EXPECTED_STATE_MISMATCH: &str = ErrorCode::ExpectedStateMismatch.as_str();
 const RETRY_AFTER_SECS: u64 = crate::exec::database_share::RETRY_AFTER_SECS;
 
 /// A proposal that this node signed and queued.
@@ -39,18 +40,12 @@ pub(in crate::exec) struct Pending {
 impl Pending {
     /// The 202 answer of the write call: the write waits for a node that may decide it.
     pub(super) fn response(&self) -> UdsResponse {
-        let payload = WritePending {
+        let payload = WriteReply::Pending(WritePending {
             status: StatusPending,
             mutation_id: self.mutation_id.to_string(),
             submission_sequence: self.sequence,
-        };
-        let body = serde_json::to_value(payload).unwrap_or_else(|_| {
-            json!({
-                "status": "pending", "mutation_id": self.mutation_id.to_string(),
-                "submission_sequence": self.sequence,
-            })
         });
-        let mut response = json_ok(&body);
+        let mut response = json_ok(&payload);
         if response.status == 200 {
             response.status = 202;
             response.reason = "Accepted";
@@ -124,32 +119,69 @@ async fn propose_document(
     })
 }
 
+/// What a proposal expects of the record it changes.
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Expected {
+    Absent,
+    Revision { revision: String },
+}
+
+/// The proposal document a node signs: one mutation, without a file.
+#[derive(Serialize)]
+struct ProposalDocument {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    schema: String,
+    key_value: KeyValue,
+    mutation_type: &'static str,
+    expected: Expected,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    record: Option<FieldValues>,
+}
+
 /// The proposal document of one write item: what the node signs.
 fn document(item: WriteItem) -> Result<Vec<u8>, HostError> {
-    if !matches!(item.file, FilePatch::Absent) || !matches!(item.inline_file, FilePatch::Absent) {
-        return Err(bad(NO_FILE));
-    }
-    let (mutation_type, expected) = match (item.op, item.revision) {
-        (WriteOp::Create, _) => ("create", json!({ "type": "absent" })),
-        (WriteOp::Replace, Some(revision)) => (
-            "replace",
-            json!({ "type": "revision", "revision": revision }),
-        ),
-        (WriteOp::Delete, Some(revision)) => (
-            "delete",
-            json!({ "type": "revision", "revision": revision }),
-        ),
-        (WriteOp::Replace | WriteOp::Delete, None) => {
-            return Err(bad("a replace or a delete names the revision it expects"));
+    let document = match item {
+        WriteItem::Create(m) => {
+            if m.file.is_some() || m.inline_file.is_some() {
+                return Err(bad(NO_FILE));
+            }
+            ProposalDocument {
+                kind: "mutation",
+                schema: m.schema.0,
+                key_value: key_value(&m.key),
+                mutation_type: "create",
+                expected: Expected::Absent,
+                record: Some(m.record),
+            }
         }
+        WriteItem::Replace(m) => {
+            if !matches!(m.file, FilePatch::Absent) || !matches!(m.inline_file, FilePatch::Absent) {
+                return Err(bad(NO_FILE));
+            }
+            ProposalDocument {
+                kind: "mutation",
+                schema: m.schema.0,
+                key_value: key_value(&m.key),
+                mutation_type: "replace",
+                expected: Expected::Revision {
+                    revision: m.revision,
+                },
+                record: Some(m.record),
+            }
+        }
+        WriteItem::Delete(m) => ProposalDocument {
+            kind: "mutation",
+            schema: m.schema.0,
+            key_value: key_value(&m.key),
+            mutation_type: "delete",
+            expected: Expected::Revision {
+                revision: m.revision,
+            },
+            record: None,
+        },
     };
-    let mut document = json!({
-        "type": "mutation", "schema": item.schema, "key_value": item.key,
-        "mutation_type": mutation_type, "expected": expected,
-    });
-    if item.op != WriteOp::Delete {
-        document["record"] = json!(item.record.unwrap_or_default());
-    }
     serde_json::to_vec(&document).map_err(|_| HostError::new(500, "cannot encode the proposal"))
 }
 
@@ -163,14 +195,27 @@ fn contribution_error(error: &ContributionError) -> HostError {
         ContributionError::Forbidden => HostError::new(403, message),
         ContributionError::Invalid => HostError::new(400, message),
         ContributionError::Conflict => HostError::new(409, message),
-        ContributionError::NotCreator => rule_refusal(403, NOT_RECORD_CREATOR, message),
-        ContributionError::ExpectedState => rule_refusal(409, EXPECTED_STATE_MISMATCH, message),
+        ContributionError::NotCreator => {
+            rule_refusal(403, RuleRefusalCode::NotRecordCreator, message)
+        }
+        ContributionError::ExpectedState => {
+            rule_refusal(409, RuleRefusalCode::ExpectedStateMismatch, message)
+        }
     }
 }
 
 /// The member's device ran the owner's record rule on its own proposal and refused it.
 /// Nothing was signed, so nothing waits and nothing is sent.
-fn rule_refusal(status: u16, code: &'static str, message: String) -> HostError {
-    let body: Value = json!({ "error": code, "message": message });
-    HostError::structured(status, message, body).with_code(code)
+fn rule_refusal(status: u16, code: RuleRefusalCode, message: String) -> HostError {
+    let wire = match code {
+        RuleRefusalCode::NotRecordCreator => ErrorCode::NotRecordCreator,
+        RuleRefusalCode::ExpectedStateMismatch => ErrorCode::ExpectedStateMismatch,
+    };
+    let detail = ErrorDetail::RuleRefusal(ErrorDetailRuleRefusal {
+        error: code,
+        message: message.clone(),
+    });
+    HostError::new(status, message)
+        .with_code(wire.as_str())
+        .with_detail(detail)
 }

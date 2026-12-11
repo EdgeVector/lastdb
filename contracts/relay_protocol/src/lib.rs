@@ -59,7 +59,7 @@ pub const PROTOCOL: &str = "1";
 /// that does not raise it. A relay names the revision it serves on every answer in
 /// [`answer_headers::REVISION`] as [`revision`]. A node speaks only this revision and does not
 /// negotiate: every route and field of the contract is used against every relay.
-pub const REVISION: u32 = 10;
+pub const REVISION: u32 = 11;
 
 /// The revision as a relay announces it and the OpenAPI document names it:
 /// `<PROTOCOL>.<REVISION>`, for example `1.1`.

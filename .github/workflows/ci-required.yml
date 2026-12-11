@@ -3,8 +3,10 @@ name: CI required
 # Required merge gate on GitHub Actions.
 # GitHub owns the required gate; retired Forgejo workflows are absent from this tree.
 # mutation_log clippy checks --lib only. The gate runs fmt, clippy, lints, lastdb_app_sdk
-# typecheck, secret scan, cargo-deny, cargo-machete, builds, record home proof, device pairing proof, embedded node proof, app contract
-# conformance (including shared databases), schema advisor CLI proof, upgrade proof, and
+# typecheck, contract-use and docs-contract lints, secret scan, cargo-deny, cargo-machete, builds, record home
+# proof, device pairing proof, embedded node proof, app contract conformance (every request and reply checked
+# against the contract, including shared databases), schema advisor CLI proof, upgrade proof, the contract
+# snapshots with the one API_VERSION rule, and
 # cloud_backup_protocol vs deployed LastDB Cloud prod-relay-source. No job installs or
 # checks out an app. The single required check is the `ci-required` job at the bottom.
 
@@ -66,16 +68,12 @@ jobs:
           tree: HEAD
       - name: Source lints (egress, redaction, byte slice, spawn, URLs, edition, statics, model purity)
         run: python3 scripts/lints/source_lints.py
-      - name: API surface vs API_VERSION
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          set -euo pipefail
-          args=(--check)
-          if [ -n "${BASE_SHA:-}" ] && ! [[ "$BASE_SHA" =~ ^0+$ ]] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
-            args+=(--base "$BASE_SHA")
-          fi
-          python3 scripts/lints/api_surface.py "${args[@]}"
+      - name: API surface snapshot is current
+        run: python3 scripts/lints/api_surface.py --check
+      - name: Contract use (no untyped request/reply JSON in server, CLI, Rust client)
+        run: python3 scripts/lints/contract_use.py
+      - name: Docs JSON examples match their contract types
+        run: python3 scripts/lints/docs_contract.py
       - name: Registry listings across an app API version change (advisory)
         continue-on-error: true
         env:
@@ -89,8 +87,6 @@ jobs:
           python3 scripts/ci/app_listing_gap.py "${args[@]}"
       - name: App API SDK types
         run: python3 scripts/lints/app_api_types.py --check
-      - name: Rust App Client contract types
-        run: python3 scripts/lints/app_client_types.py --check
       - name: App SDKs name every app API call
         run: python3 scripts/lints/sdk_interface.py
       - name: cargo fmt --check
@@ -315,18 +311,14 @@ jobs:
         run: python3 scripts/lints/lint-cloud-protocol-pin.py
 
   # Canonical contracts: regenerate all machine-readable snapshots from `contracts/*`,
-  # verify byte-for-byte equality with `contracts/snapshots/`, and run breaking-change
-  # and tracked-changelog gates (pinned oasdiff + disk-format schema diff).
+  # verify byte-for-byte equality with `contracts/snapshots/`, and apply the one version
+  # rule: a snapshot change <=> an API_VERSION change in the same change. No labels.
   contracts:
-    name: Canonical contracts (generated, breaking-change gated)
+    name: Canonical contracts (generated, one API_VERSION)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
-      pull-requests: read
-    env:
-      OASDIFF_VERSION: 1.35.0
-      OASDIFF_SHA256: a8023002fcb2eaa7f5758148a9303cb63d33b939886df312268bc0fc7b939140
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -365,42 +357,17 @@ jobs:
           retention-days: 14
           overwrite: true
           if-no-files-found: ignore
-      - name: Install oasdiff (pinned, checksum checked)
-        run: |
-          set -euo pipefail
-          archive="oasdiff_${OASDIFF_VERSION}_linux_amd64.tar.gz"
-          curl -fsSL -o "$RUNNER_TEMP/$archive" \
-            "https://github.com/oasdiff/oasdiff/releases/download/v${OASDIFF_VERSION}/$archive"
-          echo "$OASDIFF_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict
-          mkdir -p "$RUNNER_TEMP/oasdiff"
-          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/oasdiff" oasdiff
-      - name: Verify snapshots and run compatibility gates
+      - name: Verify snapshots and the API_VERSION rule
         env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number || '' }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || '' }}
-          RELAY_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'relay-contract-break-approved') }}
-          APP_API_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'lastdb-app-api-break-approved') }}
-          OWNER_API_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'lastdb-owner-api-break-approved') }}
-          DISK_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'disk-format-break-approved') }}
-          CLOUD_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'lastdb-cloud-api-break-approved') }}
         run: |
           base="$BASE_SHA"
           if [ "${GITHUB_EVENT_NAME}" = "pull_request" ] && git rev-parse --verify -q HEAD^2 >/dev/null 2>&1; then
             base="$(git rev-parse HEAD^1)"
           fi
-          flags=()
-          if [ "$RELAY_APPROVED" = "true" ]; then flags+=(--relay-break-approved); fi
-          if [ "$APP_API_APPROVED" = "true" ]; then flags+=(--app-api-break-approved); fi
-          if [ "$OWNER_API_APPROVED" = "true" ]; then flags+=(--owner-break-approved); fi
-          if [ "$DISK_APPROVED" = "true" ]; then flags+=(--disk-format-break-approved); fi
-          if [ "$CLOUD_APPROVED" = "true" ]; then flags+=(--cloud-break-approved); fi
           python3 scripts/ci/check_contracts.py \
             --base "$base" \
-            --generated-dir "$RUNNER_TEMP/contracts" \
-            --oasdiff "$RUNNER_TEMP/oasdiff/oasdiff" \
-            "${flags[@]}"
+            --generated-dir "$RUNNER_TEMP/contracts"
 
   pairing_proof:
     name: Device pairing proof

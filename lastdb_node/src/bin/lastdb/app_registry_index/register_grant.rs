@@ -1,46 +1,75 @@
 //! Tell the running node which access the current version of an app declared.
 //! A long-running process of that app is then served under the new lists.
 
+use crate::app_registry_index::managed::ReceiptExt;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use lastdb_api::route::{AppsRegisterRoute, AppsUnregisterRoute};
+use lastdb_api::{
+    AllSchemas, AppRegisterAccess, AppRegisterNameList, AppRegisterRequest, AppUnregisterRequest,
+};
 
-use super::managed::ManagedReceipt;
+use crate::uds_client::{describe, Client};
+
+use super::managed::ManagedAppReceiptFile;
 use super::managed_manifest::InstallPlan;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Register `receipt`'s access. An app that declares none is left unchanged.
-pub(super) fn register(home: &Path, receipt: &ManagedReceipt) -> Result<(), String> {
-    let Some(access) = receipt.listing.access.as_ref() else {
+/// Register `receipt`'s access. An app that declares none is left unchanged. The app API
+/// version comes from the manifest of the active version.
+pub(super) fn register(home: &Path, receipt: &ManagedAppReceiptFile) -> Result<(), String> {
+    let Some(access) = receipt.entry().access else {
         return Ok(());
     };
-    register_access(home, &receipt.app_id, access)
+    let source = super::managed::app_root(&receipt.app_id)?.join("current/source");
+    let manifest = super::managed_manifest::load_manifest(&source)?;
+    register_versioned(home, &receipt.app_id, manifest.app_api_version, &access)
 }
 
 /// Register one app's access with the node, as the installer does after it places the schemas.
+/// The caller parsed the manifest with `parse_manifest`, which accepts only
+/// [`lastdb_api::APP_API_VERSION`].
 pub(crate) fn register_access(
     home: &Path,
     app_id: &str,
     access: &app_identity_crypto::Access,
 ) -> Result<(), String> {
-    let data = app_data_dir(app_id)?;
-    let body = json!({
-        "app": app_id,
-        "access": {
-            "read": app_identity_crypto::registration_value(&access.read),
-            "write": app_identity_crypto::registration_value(&access.write),
-            "extensions": &access.extensions,
+    register_versioned(home, app_id, lastdb_api::APP_API_VERSION, access)
+}
+
+fn name_list(set: &app_identity_crypto::SchemaSet) -> AppRegisterNameList {
+    match set {
+        app_identity_crypto::SchemaSet::Named(map) => {
+            AppRegisterNameList::Names(map.keys().cloned().collect())
+        }
+        app_identity_crypto::SchemaSet::All(_) => AppRegisterNameList::All(AllSchemas),
+    }
+}
+
+fn register_versioned(
+    home: &Path,
+    app_id: &str,
+    app_api_version: u32,
+    access: &app_identity_crypto::Access,
+) -> Result<(), String> {
+    let request = AppRegisterRequest {
+        app: app_id.to_owned(),
+        app_api_version,
+        access: AppRegisterAccess {
+            read: name_list(&access.read),
+            write: name_list(&access.write),
+            extensions: access.extensions.iter().cloned().collect(),
         },
-        "data": data,
-    });
-    let socket = lastdb_node::lastdb_uds::socket_path(home);
-    let raw =
-        crate::uds_client::post_json_with_timeout(&socket, "/api/apps/register", &body, TIMEOUT)?;
-    let reply = crate::uds_client::parse_json_response(&raw, "app access")?;
-    if reply.get("app").and_then(Value::as_str) != Some(app_id) {
+        data: Some(app_data_dir(app_id)?),
+    };
+    let reply = Client::owner(home)
+        .timeout(TIMEOUT)
+        .call::<AppsRegisterRoute>(&request)
+        .map_err(|e| format!("app access: {}", describe(&e)))?;
+    if reply.app != app_id {
         return Err(format!("the node did not register app '{app_id}'"));
     }
     Ok(())
@@ -48,28 +77,25 @@ pub(crate) fn register_access(
 
 /// Drop this app's grant. `Ok(true)` means a grant was stored and is gone.
 ///
-/// No stored grant is success (`Ok(false)`) and does not rewrite the file.
-/// The caller's connect error is returned unchanged so a stopped node can be
-/// told from a timeout or a refused request.
+/// No stored grant is success (`Ok(false)`) and does not rewrite the file. A stopped
+/// node keeps the connect failure text, so a caller can tell it from a refusal.
 pub(super) fn unregister(home: &Path, app: &str) -> Result<bool, String> {
-    let body = json!({ "app": app });
-    let socket = lastdb_node::lastdb_uds::socket_path(home);
-    let raw =
-        crate::uds_client::post_json_with_timeout(&socket, "/api/apps/unregister", &body, TIMEOUT)?;
-    let reply = crate::uds_client::parse_json_response(&raw, "app grant")?;
-    if reply.get("app").and_then(Value::as_str) != Some(app) {
+    let reply = Client::owner(home)
+        .timeout(TIMEOUT)
+        .call::<AppsUnregisterRoute>(&AppUnregisterRequest {
+            app: app.to_owned(),
+        })
+        .map_err(|e| format!("app grant: {}", describe(&e)))?;
+    if reply.app != app {
         return Err(format!("the node did not unregister app '{app}'"));
     }
-    reply
-        .get("removed")
-        .and_then(Value::as_bool)
-        .ok_or_else(|| format!("the node did not say whether app '{app}' was removed"))
+    Ok(reply.removed)
 }
 
 /// Apply `new`'s grant state: register its access, or drop a prior grant if `old_restricted`.
 pub(super) fn sync_grant(
     home: &Path,
-    new: &ManagedReceipt,
+    new: &ManagedAppReceiptFile,
     old_restricted: bool,
 ) -> Result<(), String> {
     if new.listing.access.is_some() {

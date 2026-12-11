@@ -3,13 +3,13 @@
 
 use std::path::PathBuf;
 
-use super::managed::{self, ManagedReceipt};
+use super::managed::{self, ManagedAppReceiptFile};
 use super::managed_manifest::InstallPlan;
 use super::{str_err, valid_app_id};
 
 /// One command of one installed app.
 pub struct Launch {
-    pub receipt: ManagedReceipt,
+    pub receipt: ManagedAppReceiptFile,
     /// The program the command runs, inside the active version.
     pub program: PathBuf,
 }
@@ -80,7 +80,7 @@ fn env_candidate_apps() -> Vec<String> {
     }
     if let Some(raw) = std::env::var_os(crate::app_run::ENV_BOUND_APP_SOCKETS) {
         if let Ok(map) = serde_json::from_slice::<
-            std::collections::BTreeMap<String, serde_json::Value>,
+            std::collections::BTreeMap<String, serde::de::IgnoredAny>,
         >(raw.to_string_lossy().as_bytes())
         {
             names.extend(map.into_keys());

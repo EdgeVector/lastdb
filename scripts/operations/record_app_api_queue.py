@@ -8,6 +8,7 @@ import json
 import socket
 from pathlib import Path
 
+from v1_records import contract  # noqa: E402
 from record_app_api_calls import BY_ID
 from record_runs import require
 
@@ -19,7 +20,7 @@ QUEUE = 256
 def parallel_reads(node):
     """A registered app opens forty connections and reads one key on each."""
     access = {"read": [BY_ID], "write": [], "extensions": []}
-    app = node.call("/api/apps/register", {"app": "queue", "access": access})[0]["app"]
+    app = node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "queue", "access": access})[0]["app"]
     before = app_pool(node)
     replies = exchange(Path(node.socket).with_name("apps.sock"), app)
     require(

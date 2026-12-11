@@ -13,9 +13,7 @@ as its own stream and applies the other streams through the store's last-writer 
    syncs first. A record that A deleted does not come back when an older edit of B arrives after.
 4. A third home restored from the phrase equals A and B, key by key.
 5. The bytes the relay stored hold no record key, no record value and no schema name.
-5r. A reports the contract revision its relay names, and which features that relay serves, as the
-    relay restarts as itself, as a relay of revision 1.1 and as one from before revisions
-    (`personal_proof_revision.py`).
+5r. A reports the contract revision its relay names (`personal_proof_revision.py`).
 6. Alternate keys and files: B, C and a fourth home D read the records of A by their alternate
    key, after a move and a delete, and read the file of a record with the relay stopped.
 7. A restarts with the relay stopped, and signs the next entry on the right sequence. The relay

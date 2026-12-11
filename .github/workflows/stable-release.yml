@@ -11,7 +11,6 @@ on:
       - 'scripts/release/stable_*.py'
       - 'scripts/release/git_refs.py'
       - 'scripts/release/gh_include.py'
-      - 'scripts/release/sdk_floor.py'
       - 'lastdb_app_sdk/**'
       - 'lastdb_app_client/**'
       - 'contracts/snapshots/lastdb-app-api.openapi.json'
@@ -195,44 +194,6 @@ jobs:
           path: ${{ runner.temp }}/native-proof/*.log
           retention-days: 3
 
-  sdk-compatibility:
-    name: SDK compatibility with supported nodes
-    needs: [plan, build]
-    runs-on: macos-15
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ needs.plan.outputs.source }}
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-      - uses: ./.github/actions/setup-rust
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: stable-plan-${{ github.run_id }}
-          path: ${{ runner.temp }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: stable-bundles-${{ github.run_id }}-aarch64-apple-darwin
-          path: ${{ runner.temp }}/stable-bundles
-      - name: Check SDK packages against the supported floor and candidate
-        run: >-
-          python3 scripts/release/stable_plan.py sdk-compatibility --plan "$RUNNER_TEMP/stable-plan.json"
-          --bundles "$RUNNER_TEMP/stable-bundles" --output "$RUNNER_TEMP/sdk-compatibility"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: failure()
-        with:
-          name: stable-sdk-compatibility-logs-${{ github.run_id }}
-          path: ${{ runner.temp }}/sdk-compatibility/*/node.log
-          retention-days: 3
-
   smoke:
     needs: [plan, build, source-gates]
     if: >-
@@ -287,7 +248,7 @@ jobs:
           fi
 
   attest:
-    needs: [plan, build, source-gates, sdk-compatibility, smoke]
+    needs: [plan, build, source-gates, smoke]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -317,7 +278,7 @@ jobs:
             ${{ runner.temp }}/stable-plan.json
 
   publish:
-    needs: [plan, build, source-gates, sdk-compatibility, smoke, attest]
+    needs: [plan, build, source-gates, smoke, attest]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     environment: node-release
     runs-on: ubuntu-24.04
@@ -360,7 +321,7 @@ jobs:
 
   notify:
     name: Notify on failure
-    needs: [plan, source-gates, build, sdk-compatibility, smoke, attest, publish]
+    needs: [plan, source-gates, build, smoke, attest, publish]
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
@@ -368,4 +329,4 @@ jobs:
     uses: ./.github/workflows/notify-scheduled-failure.yml
     with:
       workflow_file: stable-release.yml
-      job_results: ${{ needs.plan.result }} ${{ needs.source-gates.result }} ${{ needs.build.result }} ${{ needs.sdk-compatibility.result }} ${{ needs.smoke.result }} ${{ needs.attest.result }} ${{ needs.publish.result }}
+      job_results: ${{ needs.plan.result }} ${{ needs.source-gates.result }} ${{ needs.build.result }} ${{ needs.smoke.result }} ${{ needs.attest.result }} ${{ needs.publish.result }}

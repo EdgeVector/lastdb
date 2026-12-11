@@ -11,6 +11,7 @@ use super::{
 };
 use crate::app_registry_index::{
     self as registry, dependency_state, dependency_transaction as transaction, managed as host,
+    managed::ReceiptExt,
 };
 
 #[derive(Clone, Copy)]
@@ -35,7 +36,7 @@ pub(super) fn install(
     inactive: bool,
     ids: &[String],
     source: &CatalogSource,
-) -> Result<Vec<host::ManagedReceipt>, String> {
+) -> Result<Vec<host::ManagedAppReceiptFile>, String> {
     let empty = BTreeMap::new();
     run_plan(
         home,
@@ -60,7 +61,7 @@ pub(super) fn upgrade(
     root_channels: &BTreeMap<String, String>,
     root_indexes: &BTreeMap<String, String>,
     trust_out: &mut super::revocation_enforce::TrustLinks,
-) -> Result<Vec<host::ManagedReceipt>, String> {
+) -> Result<Vec<host::ManagedAppReceiptFile>, String> {
     run_plan(
         home,
         &PlanRequest {
@@ -90,7 +91,7 @@ fn run_plan(
     home: &Path,
     req: &PlanRequest<'_>,
     trust_out: Option<&mut super::revocation_enforce::TrustLinks>,
-) -> Result<Vec<host::ManagedReceipt>, String> {
+) -> Result<Vec<host::ManagedAppReceiptFile>, String> {
     let policy = InstallPolicy::new(req.consent.excluded)?;
     policy.check_roots(req.ids)?;
     super::lifecycle::one_app_for_publisher(req.consent.publisher, req.ids.len())?;
@@ -134,7 +135,7 @@ fn run_plan(
     )?;
     let accepted =
         dependency_consent::approve(&document, &hash, &prepared, &approval_roots, &req.consent)?;
-    if !host::same_installed_state(&dependency_state::installed_quiet()?, &installed)? {
+    if !host::same_installed_state(&dependency_state::installed_quiet()?, &installed) {
         return Err(
             "installed app state changed after resolution; resolve and approve the new plan".into(),
         );
@@ -145,7 +146,7 @@ fn run_plan(
     for p in &prepared {
         if let Some(prior) = &p.prior {
             if prior.sha != p.row.entry.sha
-                && registry::is_entry_revoked_with_rotations(&prior.listing, &trust.0, &trust.1)
+                && registry::is_entry_revoked_with_rotations(&prior.entry(), &trust.0, &trust.1)
             {
                 host::record_rejected_source(&prior.app_id, &prior.sha)?;
             }
@@ -177,8 +178,8 @@ fn print_access_preview(prepared: &[transaction::Prepared]) {
         );
     }
     for p in prepared {
-        let prior = p.prior.as_ref().and_then(|r| r.listing.access.as_ref());
-        let lines = registry::access_preview_lines(prior, p.row.entry.access.as_ref());
+        let prior = p.prior.as_ref().and_then(|r| r.entry().access);
+        let lines = registry::access_preview_lines(prior.as_ref(), p.row.entry.access.as_ref());
         let mut lines = lines.iter();
         if let Some(first) = lines.next() {
             eprintln!(
@@ -195,7 +196,7 @@ fn print_access_preview(prepared: &[transaction::Prepared]) {
 fn poll_approval_roots(
     roots: &BTreeSet<String>,
     prepared: &[transaction::Prepared],
-    installed: &BTreeMap<String, host::ManagedReceipt>,
+    installed: &BTreeMap<String, host::ManagedAppReceiptFile>,
 ) -> Result<BTreeSet<String>, String> {
     let mut approval_roots = roots.clone();
     if std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() != Ok("1") {
@@ -212,22 +213,18 @@ fn poll_approval_roots(
 
 fn breaks_prior_dependent(
     entry: &crate::app_registry_index::ListEntry,
-    installed: &BTreeMap<String, host::ManagedReceipt>,
+    installed: &BTreeMap<String, host::ManagedAppReceiptFile>,
 ) -> Result<bool, String> {
     for (parent, receipt) in installed {
         if parent == &entry.app_id {
             continue;
         }
-        let legacy = matches!(
-            receipt.listing.dependencies,
-            Some(app_identity_crypto::Dependencies::Legacy(_))
-        );
         if let Some(range) = receipt
-            .listing
+            .entry()
             .dependency_requirements()?
             .get(&entry.app_id)
         {
-            if !app_identity_crypto::dependency_satisfies(&entry.app_version, range, legacy)? {
+            if !app_identity_crypto::npm_satisfies(&entry.app_version, range)? {
                 return Ok(true);
             }
         }
@@ -235,12 +232,12 @@ fn breaks_prior_dependent(
     Ok(false)
 }
 
-type PreparedSet = (Vec<transaction::Prepared>, Vec<host::ManagedReceipt>);
+type PreparedSet = (Vec<transaction::Prepared>, Vec<host::ManagedAppReceiptFile>);
 
 fn prepare_selected(
     home: &Path,
     selected: &[crate::app_registry_index::Resolution],
-    installed: &BTreeMap<String, host::ManagedReceipt>,
+    installed: &BTreeMap<String, host::ManagedAppReceiptFile>,
     roots: &BTreeSet<String>,
     inactive: TargetInactive,
     publisher: Option<&str>,
@@ -271,8 +268,8 @@ fn prepare_selected(
                 && p.listing.source == row.entry.source
                 && p.inactive == target_inactive
                 && p.publisher == row.entry.publisher_key
-                && p.listing.access == row.entry.access
-                && p.listing.dependency_requirements().ok()
+                && p.entry().access == row.entry.access
+                && p.entry().dependency_requirements().ok()
                     == row.entry.dependency_requirements().ok()
         }) {
             transaction::check_manifest(
@@ -320,7 +317,12 @@ pub(super) fn install_command(
     };
     let receipts = install(home, consent, inactive, ids, source)?;
     crate::origin_app::record_first_installed(home, ids, &receipts);
-    print_pretty_json(&receipts);
+    print_pretty_json(
+        &receipts
+            .iter()
+            .map(ReceiptExt::redacted)
+            .collect::<Vec<_>>(),
+    );
     host::install_poll(home)
 }
 

@@ -7,30 +7,48 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fold_db::access::AccessContext;
-use lastdb_api::{AppBindExtensionReply, AppBindExtensionRequest, AppBindReply, AppBindRequest};
+use lastdb_api::{
+    AppBindExtensionReply, AppBindExtensionRequest, AppBindReply, AppBindRequest, Error, ErrorCode,
+    APP_API_VERSION,
+};
 
 use super::app_bindings::{AppBinding, AppBindings};
 use super::{app_api, app_data, reply};
 use crate::host::app_grants::{AppGrant, AppGrants};
 use crate::host::Host;
-use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
+use crate::lastdb_uds::uds_http::UdsRequest;
+
+/// Refuse to bind an app that registered with another app API version than this node serves.
+fn require_app_api_version(grant: &AppGrant) -> Result<(), reply::HostError> {
+    if grant.app_api_version == APP_API_VERSION {
+        return Ok(());
+    }
+    Err(reply::HostError::new(
+        409,
+        format!(
+            "the app {} declares app API version {}; this node serves version {APP_API_VERSION}",
+            grant.app, grant.app_api_version
+        ),
+    )
+    .with_code(ErrorCode::VersionMismatch.as_str()))
+}
 
 pub(super) fn serve_owner_bind(
     bindings: &AppBindings,
+    bind: AppBindRequest,
     req: &UdsRequest,
     ctx: &AccessContext,
     host: &Host,
-) -> UdsResponse {
+) -> Result<AppBindReply, Error> {
     let result = (|| {
         if !ctx.is_owner {
             return Err(reply::HostError::new(403, "the owner binds the app socket"));
         }
-        let bind: AppBindRequest = serde_json::from_slice(&req.body)
-            .map_err(|error| reply::HostError::new(400, format!("invalid app binding: {error}")))?;
         let grant = host
             .app_grants
             .get(&bind.app)
             .ok_or_else(|| reply::HostError::new(403, "install and register the app first"))?;
+        require_app_api_version(&grant)?;
         let base = grant
             .data_dir
             .as_deref()
@@ -79,10 +97,8 @@ pub(super) fn serve_owner_bind(
         ));
         bindings.start_in(binding, None, None, consumer_pid)
     })();
-    match result {
-        Ok((socket, data_dir)) => reply::json_ok(&AppBindReply { socket, data_dir }),
-        Err(error) => app_api::fail(&error),
-    }
+    let (socket, data_dir) = result?;
+    Ok(AppBindReply { socket, data_dir })
 }
 
 const MAX_VERIFIED_SESSIONS: usize = 1024;
@@ -268,10 +284,11 @@ impl LauncherSessions {
 
 pub(super) fn serve_app_bind(
     bindings: &AppBindings,
+    bind: AppBindExtensionRequest,
     req: &UdsRequest,
     host: &Host,
     calling_grant: Option<&AppGrant>,
-) -> UdsResponse {
+) -> Result<AppBindExtensionReply, Error> {
     let result = (|| {
         if let Some(caller) = calling_grant {
             if !caller.extensions.contains("app_bind") {
@@ -284,8 +301,6 @@ pub(super) fn serve_app_bind(
                 ));
             }
         }
-        let bind: AppBindExtensionRequest = serde_json::from_slice(&req.body)
-            .map_err(|error| reply::HostError::new(400, format!("invalid app binding: {error}")))?;
         let caller_id = calling_grant.map(|g| g.app.as_str());
         if let Some(dir_name) = bind.launcher_dir.as_deref() {
             bindings.check_launcher_dir(dir_name, caller_id)?;
@@ -294,6 +309,7 @@ pub(super) fn serve_app_bind(
             .app_grants
             .get(&bind.app)
             .ok_or_else(|| reply::HostError::new(403, "install and register the app first"))?;
+        require_app_api_version(&grant)?;
         let base = grant
             .data_dir
             .as_deref()
@@ -327,10 +343,8 @@ pub(super) fn serve_app_bind(
             request_consumer_pid(req),
         )
     })();
-    match result {
-        Ok((socket, data_dir)) => reply::json_ok(&AppBindExtensionReply { socket, data_dir }),
-        Err(error) => app_api::fail(&error),
-    }
+    let (socket, data_dir) = result?;
+    Ok(AppBindExtensionReply { socket, data_dir })
 }
 
 pub(super) fn valid_launcher_dir(name: &str) -> bool {

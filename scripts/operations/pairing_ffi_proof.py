@@ -145,7 +145,7 @@ def start_owner(args, root, relay_url):
 
 def publish_personal(owner):
     personal = json.loads((owner.home / "databases" / "registry.json").read_text())["default_id"]
-    owner.call("/api/apps/register", {"app": NAMESPACE, "access": {
+    owner.call("/api/apps/register", {"app_api_version": v1.contract.APP_API_VERSION, "app": NAMESPACE, "access": {
         "read": [SCHEMA], "write": [SCHEMA], "extensions": ["databases"]}})
     schema = definition(SCHEMA, "Hash", ["id", "body"], description_prefix="Pairing phone ")
     schema.pop("source", None)
@@ -155,7 +155,7 @@ def publish_personal(owner):
     reply = owner.call(
         "/api/system/prepare-stop",
         {"upload": True, "deadline_ms": 60_000, "hold_ms": 60_000})[0]
-    owner.call("/api/system/prepare-stop/cancel", {})
+    owner.call("/api/system/prepare-stop/cancel", method="POST")
     require(reply.get("detail") == "uploaded the spool", f"prepare-stop: {reply!r}")
 
 

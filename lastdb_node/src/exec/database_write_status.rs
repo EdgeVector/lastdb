@@ -1,7 +1,10 @@
 //! The status of a write that waits, on any database of this node.
 
+use lastdb_api::{DatabaseWriteStatusRequest, DatabasesStatusReply, Error, PendingWriteState};
+
 use super::app_api::mutation_id;
-use super::*;
+use super::reply::HostError;
+use crate::host::Host;
 
 /// `POST /api/databases/{id}/write/status`: what became of a write that waits for a node
 /// that may decide it, on any database of this node. `pending`: not decided, or the
@@ -9,36 +12,30 @@ use super::*;
 /// signed no pending write under that id (a write it applied itself does not wait, and has
 /// no status).
 pub(super) async fn write_status(
-    req: &UdsRequest,
-    ctx: &AccessContext,
-    host: &Host,
+    body: DatabaseWriteStatusRequest,
     selector: &str,
-) -> UdsResponse {
-    if req.body.len() > 256 {
-        return error_response(400, "invalid write status request", ctx);
-    }
-    let Ok(body) = serde_json::from_slice::<lastdb_api::DatabaseWriteStatusRequest>(&req.body)
-    else {
-        return error_response(400, "invalid write status request", ctx);
-    };
+    host: &Host,
+) -> Result<DatabasesStatusReply, Error> {
     let Some(id) = mutation_id(&body.mutation_id) else {
-        return error_response(400, "invalid write status request", ctx);
+        return Err(HostError::new(400, "invalid write status request").into());
     };
-    let target = match super::app_api::target(Some(selector), host) {
-        Ok(target) => target,
-        Err(error) => return render(Err(error), ctx),
-    };
+    let target = super::app_api::target(Some(selector), host)?;
     if let Some(Ok(database)) = host.databases.find(&target.id) {
         if database.note_read() {
             crate::log_sync::wake_for_read();
         }
     }
-    match crate::log_sync::write_status(host, &target.id, &id).await {
-        Ok(status) => json_ok(&lastdb_api::DatabasesStatusReply {
-            ok: lastdb_api::tags::ConstTrue,
-            mutation_id: body.mutation_id,
-            status: status.to_owned(),
-        }),
-        Err(_) => error_response(503, "write status is unavailable", ctx),
-    }
+    let status = crate::log_sync::write_status(host, &target.id, &id)
+        .await
+        .map_err(|_| HostError::new(503, "write status is unavailable"))?;
+    Ok(DatabasesStatusReply {
+        ok: lastdb_api::tags::ConstTrue,
+        mutation_id: body.mutation_id,
+        status: match status {
+            "published" => PendingWriteState::Published,
+            "not_accepted" => PendingWriteState::NotAccepted,
+            "unknown" => PendingWriteState::Unknown,
+            _ => PendingWriteState::Pending,
+        },
+    })
 }

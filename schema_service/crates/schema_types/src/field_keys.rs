@@ -1,8 +1,6 @@
 //! A field marked as an alternate key, or as sorted.
 //!
-//! The mark sits beside a field's type. In the field-object form of a schema
-//! it is a property of the field; in the stored form it is the field's entry
-//! in `field_keys`:
+//! The mark is the field's entry in `field_keys`:
 //!
 //! - `"alternate_key": true` finds records by the field's value.
 //! - `"alternate_key": { "order_by": [..] }` does the same and orders the
@@ -17,95 +15,50 @@
 //!
 //! The mark is not part of the schema's identity: neither the catalog
 //! `identity_hash` nor the definition id reads `field_keys`.
+//!
+//! The mark types are the API contract's types.
 
 use crate::record_keys::{RecordKeyDefinition, RecordKeyKind, RecordKeys};
 use crate::typed_key::{ComputedKey, KeyPart};
 use crate::{DeclarativeSchemaDefinition, FieldValueType};
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+pub use lastdb_api::{
+    SchemaAlternateKeyMark as AlternateKeyMark, SchemaFieldKey as FieldKey,
+    SchemaFieldOrder as FieldOrder, SchemaOrderBy as OrderBy, SchemaOrderPart as OrderPart,
+    SchemaOrderedField as OrderedField,
+};
 
 /// Most parts in one `order_by`.
 pub const MAX_ORDER_PARTS: usize = 8;
 /// Most marked fields in one schema.
 pub const MAX_KEYS: usize = 16;
 
-/// The order of a sorted field, or of one `order_by` part.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FieldOrder {
-    #[default]
-    Ascending,
-    /// The largest value first. For a time that is the newest first.
-    LargestFirst,
-}
-
-/// One `order_by` part: a field name, or a field with its order.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum OrderPart {
-    Field(String),
-    Ordered(OrderedField),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct OrderedField {
-    pub field: String,
-    #[serde(default)]
-    pub order: FieldOrder,
-}
-
-/// `true`, or the fields the records under one value are ordered by.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum AlternateKeyMark {
-    Flag(bool),
-    Ordered(OrderBy),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct OrderBy {
-    pub order_by: Vec<OrderPart>,
-}
-
-/// The mark on one field.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FieldKey {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alternate_key: Option<AlternateKeyMark>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sorted: Option<FieldOrder>,
-}
-
-impl FieldKey {
-    /// The key this mark defines on `field`. `None` for `"alternate_key": false` alone.
-    fn computed(&self, field: &str) -> Result<Option<ComputedKey>, String> {
-        let part = |part: &OrderPart| match part {
-            OrderPart::Field(field) => KeyPart::new(field, FieldOrder::Ascending),
-            OrderPart::Ordered(ordered) => KeyPart::new(&ordered.field, ordered.order),
-        };
-        match (&self.alternate_key, self.sorted) {
-            (Some(AlternateKeyMark::Flag(false)) | None, None) => Ok(None),
-            (Some(AlternateKeyMark::Flag(false)) | None, Some(order)) => Ok(Some(ComputedKey {
-                hash: None,
-                parts: vec![KeyPart::new(field, order)],
-            })),
-            (Some(_), Some(_)) => Err("a field is an alternate key or sorted, not both".into()),
-            (Some(AlternateKeyMark::Flag(true)), None) => Ok(Some(ComputedKey {
-                hash: Some(field.to_owned()),
-                parts: Vec::new(),
-            })),
-            (Some(AlternateKeyMark::Ordered(by)), None) => {
-                if by.order_by.len() > MAX_ORDER_PARTS {
-                    return Err(format!("order_by has at most {MAX_ORDER_PARTS} parts"));
-                }
-                Ok(Some(ComputedKey {
-                    hash: Some(field.to_owned()),
-                    parts: by.order_by.iter().map(part).collect(),
-                }))
+/// The key `mark` defines on `field`. `None` for `"alternate_key": false` alone.
+fn mark_key(mark: &FieldKey, field: &str) -> Result<Option<ComputedKey>, String> {
+    let part = |part: &OrderPart| match part {
+        OrderPart::Field(field) => KeyPart::new(field, FieldOrder::Ascending),
+        OrderPart::Ordered(ordered) => KeyPart::new(&ordered.field, ordered.order),
+    };
+    match (&mark.alternate_key, mark.sorted) {
+        (Some(AlternateKeyMark::Flag(false)) | None, None) => Ok(None),
+        (Some(AlternateKeyMark::Flag(false)) | None, Some(order)) => Ok(Some(ComputedKey {
+            hash: None,
+            parts: vec![KeyPart::new(field, order)],
+        })),
+        (Some(_), Some(_)) => Err("a field is an alternate key or sorted, not both".into()),
+        (Some(AlternateKeyMark::Flag(true)), None) => Ok(Some(ComputedKey {
+            hash: Some(field.to_owned()),
+            parts: Vec::new(),
+        })),
+        (Some(AlternateKeyMark::Ordered(by)), None) => {
+            if by.order_by.len() > MAX_ORDER_PARTS {
+                return Err(format!("order_by has at most {MAX_ORDER_PARTS} parts"));
             }
+            Ok(Some(ComputedKey {
+                hash: Some(field.to_owned()),
+                parts: by.order_by.iter().map(part).collect(),
+            }))
         }
     }
 }
@@ -118,8 +71,7 @@ impl DeclarativeSchemaDefinition {
     pub fn apply_field_keys(&mut self) -> Result<(), String> {
         let mut computed = BTreeMap::new();
         for (field, mark) in &self.field_keys {
-            let key = mark
-                .computed(field)
+            let key = mark_key(mark, field)
                 .and_then(|key| key.map(|key| key.check(self).map(|()| key)).transpose())
                 .map_err(|e| format!("the mark on field {field}: {e}"))?;
             if let Some(key) = key {
@@ -133,7 +85,7 @@ impl DeclarativeSchemaDefinition {
                 Err("a field marked as an alternate key or sorted needs record_keys".into())
             };
         };
-        keys.alternates.retain(|_, key| key.fields.is_none());
+        keys.alternates.clear();
         check_names(keys, &computed)?;
         for (field, key) in computed {
             keys.alternates.insert(field, definition(key));

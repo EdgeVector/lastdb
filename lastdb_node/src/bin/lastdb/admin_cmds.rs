@@ -1,13 +1,17 @@
 //! Node status, database catalog, storage cleanup, and admin backup commands.
 
 use super::*;
-use fold_db::storage::disk_pack::{NativeCleanupPhase, NativeCleanupStatus};
-use lastdb_node::lastdb_uds::{
-    admin_handler_timeout_override, valid_selector, DATABASES_PATH, DATABASE_SCOPE_PREFIX,
-    DEFAULT_CLI_UDS_TIMEOUT_SECS,
+use lastdb_api::route::{
+    DatabaseDbCleanupRequestRoute, DatabaseDbCleanupStatusRoute, DatabasesCreateRoute,
+    DatabasesListRoute, DbCleanupRequestRoute, DbCleanupStatusRoute, StatusRoute,
 };
-use serde_json::{json, Value};
-use std::borrow::Cow;
+use lastdb_api::{
+    CreateDatabaseRequest, DatabaseRowState, DatabasesListItem, DatabasesListReply, DbCleanupPhase,
+    DbCleanupReply, DbCleanupRequest, DbCleanupStatus, NodeStatusBody, StatusCloudSync,
+};
+use lastdb_node::lastdb_uds::{
+    admin_handler_timeout_override, valid_selector, DEFAULT_CLI_UDS_TIMEOUT_SECS,
+};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -25,20 +29,17 @@ impl DatabaseTarget {
         Ok(Self { socket, selector })
     }
 
-    pub(crate) fn path<'p>(&self, path: &'p str) -> Cow<'p, str> {
-        let Some(sel) = self.selector.as_deref() else {
-            return Cow::Borrowed(path);
-        };
-        let suffix = path
-            .strip_prefix("/api")
-            .expect("database path starts with /api");
-        Cow::Owned(format!("{DATABASE_SCOPE_PREFIX}{sel}{suffix}"))
+    /// A typed client of this target's owner socket.
+    pub(crate) fn client(&self) -> Client {
+        Client::at(&self.socket)
     }
 }
 
-fn fetch_databases(socket: &Path) -> Result<Value, String> {
-    let raw = get_path(socket, DATABASES_PATH, Duration::from_secs(10))?;
-    parse_json_response(&raw, "database list")
+fn fetch_databases(socket: &Path) -> Result<DatabasesListReply, String> {
+    Client::at(socket)
+        .timeout(Duration::from_secs(10))
+        .get::<DatabasesListRoute>()
+        .map_err(|error| format!("database list: {}", describe(&error)))
 }
 
 fn resolve_database(socket: &Path, selector: &str) -> Result<String, String> {
@@ -48,13 +49,10 @@ fn resolve_database(socket: &Path, selector: &str) -> Result<String, String> {
     if selector == "personal" {
         return Ok(selector.to_owned());
     }
-    let rows = fetch_databases(socket)?["databases"]
-        .as_array()
-        .cloned()
-        .ok_or("missing database list")?;
+    let rows = fetch_databases(socket)?.databases;
     if let Some(db) = rows
         .iter()
-        .find(|db| db["id"].as_str() == Some(selector) || db["name"].as_str() == Some(selector))
+        .find(|db| db.id == selector || db.name.as_deref() == Some(selector))
     {
         return resolved_row(selector, db);
     }
@@ -64,15 +62,14 @@ fn resolve_database(socket: &Path, selector: &str) -> Result<String, String> {
     Err("database is not registered on this node".into())
 }
 
-fn resolved_row(selector: &str, db: &Value) -> Result<String, String> {
+fn resolved_row(selector: &str, db: &DatabasesListItem) -> Result<String, String> {
     if is_database_id(selector) {
         return Ok(selector.to_owned());
     }
-    let id = db["id"].as_str().ok_or("missing database list")?;
-    if !is_database_id(id) {
+    if !is_database_id(&db.id) {
         return Err("database is not registered on this node".into());
     }
-    Ok(id.to_owned())
+    Ok(db.id.clone())
 }
 
 /// Local owned database ids are Hex32 (db verifying key).
@@ -84,14 +81,14 @@ pub(super) fn list_databases(data_dir: Option<PathBuf>, json_only: bool) -> Resu
     let target = DatabaseTarget::open(data_dir, None)?;
     let resp = fetch_databases(&target.socket)?;
     if json_only {
-        println!("{resp}");
+        println!(
+            "{}",
+            serde_json::to_string(&resp).map_err(|e| e.to_string())?
+        );
         return Ok(());
     }
-    for db in resp["databases"]
-        .as_array()
-        .ok_or("missing database list")?
-    {
-        print_database_row(db)?;
+    for db in &resp.databases {
+        print_database_row(db);
     }
     Ok(())
 }
@@ -105,34 +102,37 @@ pub(super) fn create_database(
         return Err("invalid database name".into());
     }
     let target = DatabaseTarget::open(data_dir, None)?;
-    let body = json!({ "name": name });
-    let raw = post_json_with_timeout(
-        &target.socket,
-        DATABASES_PATH,
-        &body,
-        Duration::from_secs(30),
-    )?;
-    let response = parse_json_response(&raw, "database create")?;
-    let database = response
-        .get("database")
-        .ok_or("database create returned no database")?;
+    let body = CreateDatabaseRequest {
+        name: name.to_owned(),
+        database_id: None,
+    };
+    let database = target
+        .client()
+        .timeout(Duration::from_secs(30))
+        .call::<DatabasesCreateRoute>(&body)
+        .map_err(|error| format!("database create: {}", describe(&error)))?
+        .database;
     if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(database).map_err(|e| e.to_string())?
-        );
+        print_pretty_json(&database);
         return Ok(());
     }
-    print_database_row(database)
+    print_database_row(&database);
+    Ok(())
 }
 
-fn print_database_row(database: &Value) -> Result<(), String> {
-    let id = database["id"].as_str().ok_or("database has no ID")?;
-    let name = database["name"].as_str().unwrap_or(id);
-    let state = database["state"].as_str().ok_or("database has no state")?;
+fn database_state_word(state: DatabaseRowState) -> &'static str {
+    match state {
+        DatabaseRowState::Ready => "ready",
+        DatabaseRowState::Restoring => "restoring",
+    }
+}
+
+fn print_database_row(database: &DatabasesListItem) {
+    let id = database.id.as_str();
+    let name = database.name.as_deref().unwrap_or(id);
+    let state = database_state_word(database.state);
     let held = super::status_lines::held_words(database);
     println!("{name}\t{id}\t{held}\t{state}");
-    Ok(())
 }
 
 pub(super) fn status(
@@ -148,17 +148,17 @@ pub(super) fn status(
     let (home, socket) = resolve_client_home_and_socket(data_dir)?;
     let health = probe_health(&socket);
     let running = health.is_ok();
-    let status_val = running
-        .then(|| get_path_retry(&socket, "/api/status", budget))
-        .and_then(|r| parse_json_response(&r.ok()?, "status").ok())
-        .and_then(|v| v.get("status").cloned());
-    let daemon_build = status_val
-        .as_ref()
-        .and_then(|s| s.pointer("/build/version")?.as_str());
-    let cloud_sync = status_val
-        .as_ref()
-        .and_then(|s| s.get("cloud_sync"))
-        .cloned();
+    let status_val: Option<NodeStatusBody> = running
+        .then(|| {
+            Client::at(&socket)
+                .timeout(budget)
+                .get::<StatusRoute>()
+                .ok()
+        })
+        .flatten()
+        .map(|reply| reply.status);
+    let daemon_build = status_val.as_ref().map(|s| s.build.version.as_str());
+    let cloud_sync = status_val.as_ref().map(|s| s.cloud_sync.clone());
     let warm = super::status_lines::warm_set(running, &socket, budget);
     let daemon_status = health.as_ref().map_or_else(
         |e| format!("lastdbd: not reachable — {e}"),
@@ -174,11 +174,9 @@ pub(super) fn status(
             daemon_build,
             cloud_sync,
             warm_set: warm,
-            databases: status_val
-                .as_ref()
-                .and_then(|s| s.get("databases").cloned()),
+            databases: status_val.as_ref().map(|s| s.databases.clone()),
         });
-        print_pretty_json(&serde_json::to_value(payload).unwrap_or_else(|_| json!({})));
+        print_pretty_json(&payload);
     } else {
         println!(
             "{}\nHome: {}\nSocket: {}",
@@ -193,14 +191,11 @@ pub(super) fn status(
         if let Some(ver) = daemon_build {
             println!("Build: {ver}");
         }
-        if let Some(up) = status_val.as_ref().and_then(|s| s["uptime_secs"].as_u64()) {
-            println!("Uptime: {up}s");
+        if let Some(status) = status_val.as_ref() {
+            println!("Uptime: {}s", status.uptime_secs);
         }
-        if let Some(line) = status_val
-            .as_ref()
-            .and_then(|s| super::status_lines::commit_log_line(&s["commit_log"]))
-        {
-            println!("{line}");
+        if let Some(log) = status_val.as_ref().and_then(|s| s.commit_log.as_ref()) {
+            println!("{}", super::status_lines::commit_log_line(log));
         }
         super::status_lines::print_local(warm.as_ref(), status_val.as_ref());
         if let Some(line) = cloud_sync.as_ref().and_then(format_cloud_sync_line) {
@@ -229,29 +224,14 @@ pub(super) fn status(
     Ok(running)
 }
 
-fn format_cloud_sync_line(sync: &Value) -> Option<String> {
-    let connected = sync
-        .get("connected")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let payment_hold = sync
-        .get("payment_hold")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let last_error = sync.get("last_error").and_then(Value::as_str);
-    if !connected && !payment_hold && last_error.is_none() {
+fn format_cloud_sync_line(sync: &StatusCloudSync) -> Option<String> {
+    let last_error = sync.last_error.as_deref();
+    if !sync.connected && !sync.payment_hold && last_error.is_none() {
         return None;
     }
-    let env = sync
-        .get("environment")
-        .and_then(Value::as_str)
-        .unwrap_or("unknown");
-    let captures = sync
-        .get("captures_accepted")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let base = if connected {
-        if captures {
+    let env = sync.environment.as_deref().unwrap_or("unknown");
+    let base = if sync.connected {
+        if sync.captures_accepted {
             format!("connected ({env})")
         } else {
             format!("connected ({env}, local capture pending restart)")
@@ -259,7 +239,7 @@ fn format_cloud_sync_line(sync: &Value) -> Option<String> {
     } else {
         String::from("disconnected")
     };
-    if payment_hold {
+    if sync.payment_hold {
         let detail = last_error.unwrap_or(lastdb_node::cloud::PAYMENT_REQUIRED_MESSAGE);
         Some(format!("Cloud sync: {base} — payment hold: {detail}"))
     } else if let Some(err) = last_error {
@@ -280,31 +260,42 @@ pub(super) fn run_admin(data_dir: Option<PathBuf>, action: AdminCommand) -> Resu
         }) => {
             let (_, socket) = resolve_client_home_and_socket(data_dir)?;
             require_reachable(&socket)?;
-            // The same call for every database: the scoped path names one by id or name.
-            let path = database.map_or_else(
-                || "/api/db/cleanup".to_owned(),
-                |id| format!("/api/databases/{id}/db/cleanup"),
-            );
-            db_cleanup(&socket, &path, status, wait, timeout, json)
+            // The same call for every database: the scoped route names one by id or name.
+            db_cleanup(&socket, database.as_deref(), status, wait, timeout, json)
         }
         AdminCommand::Backup(b) => admin_backup_command(data_dir, b),
         AdminCommand::AlternateKeys(AdminAlternateKeysCommand::Check(args)) => {
-            alternate_index(data_dir, "check", &args)
+            alternate_index(data_dir, lastdb_api::DbAlternateIndexAction::Check, &args)
         }
         AdminCommand::AlternateKeys(AdminAlternateKeysCommand::Rebuild(args)) => {
-            alternate_index(data_dir, "rebuild", &args)
+            alternate_index(data_dir, lastdb_api::DbAlternateIndexAction::Rebuild, &args)
         }
     }
 }
 
-fn decode_cleanup(raw: &str, label: &str) -> Result<NativeCleanupStatus, String> {
-    let v = parse_json_response(raw, label)?
-        .get("cleanup")
-        .cloned()
-        .ok_or("response missing cleanup")?;
-    let s: NativeCleanupStatus =
-        serde_json::from_value(v).map_err(|e| format!("invalid cleanup response: {e}"))?;
-    if s.complete != (s.phase == NativeCleanupPhase::Complete) {
+/// One cleanup call: the status, or a new request, of the default database or of `database`.
+fn cleanup_call(
+    socket: &Path,
+    database: Option<&str>,
+    request: bool,
+    timeout: Duration,
+) -> Result<DbCleanupStatus, String> {
+    let client = Client::at(socket).timeout(timeout);
+    let body = DbCleanupRequest::default();
+    let reply: Result<DbCleanupReply, lastdb_api::Error> = match (database, request) {
+        (None, false) => client.get::<DbCleanupStatusRoute>(),
+        (None, true) => client.call::<DbCleanupRequestRoute>(&body),
+        (Some(id), false) => client
+            .param("database", id)
+            .get::<DatabaseDbCleanupStatusRoute>(),
+        (Some(id), true) => client
+            .param("database", id)
+            .call::<DatabaseDbCleanupRequestRoute>(&body),
+    };
+    let s = reply
+        .map_err(|error| format!("cleanup: {}", describe(&error)))?
+        .cleanup;
+    if s.complete != (s.phase == DbCleanupPhase::Complete) {
         return Err("cleanup response has inconsistent completion fields".into());
     }
     Ok(s)
@@ -312,28 +303,22 @@ fn decode_cleanup(raw: &str, label: &str) -> Result<NativeCleanupStatus, String>
 
 fn db_cleanup(
     socket: &Path,
-    path: &str,
+    database: Option<&str>,
     status_only: bool,
     wait: bool,
     timeout: u64,
     json: bool,
 ) -> Result<(), String> {
-    let (raw, label) = if status_only {
-        (
-            get_path(socket, path, Duration::from_secs(30))?,
-            "cleanup status",
-        )
+    let first_timeout = if status_only {
+        Duration::from_secs(30)
     } else {
-        (
-            post_json_admin(socket, path, &json!({}))?,
-            "/api/db/cleanup",
-        )
+        lastdb_node::lastdb_uds::admin_handler_timeout()
     };
-    let mut s = decode_cleanup(&raw, label)?;
+    let mut s = cleanup_call(socket, database, !status_only, first_timeout)?;
     let id = s.request_id.clone();
     let (started, limit) = (Instant::now(), Duration::from_secs(timeout));
     while wait && !s.complete {
-        if s.phase == NativeCleanupPhase::RecoveryRequired || s.request_id.is_none() {
+        if s.phase == DbCleanupPhase::RecoveryRequired || s.request_id.is_none() {
             print_cleanup_status(&s, json);
             return Err(s
                 .last_error
@@ -345,10 +330,7 @@ fn db_cleanup(
         };
         std::thread::sleep(Duration::from_millis(250).min(left));
         if let Some(left) = limit.checked_sub(started.elapsed()) {
-            s = decode_cleanup(
-                &get_path(socket, path, Duration::from_secs(30).min(left))?,
-                "cleanup status",
-            )?;
+            s = cleanup_call(socket, database, false, Duration::from_secs(30).min(left))?;
             if s.request_id != id {
                 return Err("the latest cleanup request changed while this client waited".into());
             }
@@ -358,7 +340,7 @@ fn db_cleanup(
     Ok(())
 }
 
-fn print_cleanup_status(s: &NativeCleanupStatus, json: bool) {
+fn print_cleanup_status(s: &DbCleanupStatus, json: bool) {
     if json {
         print_pretty_json(s);
         return;
@@ -373,7 +355,7 @@ fn print_cleanup_status(s: &NativeCleanupStatus, json: bool) {
             m.tiered_runs, m.merging_runs, m.held_retired_bytes
         );
     }
-    if let Some(b) = s.completed_through {
+    if let Some(b) = &s.completed_through {
         println!(
             "  completed through: main {}, file blobs {}",
             b.main_frontier, b.cas_frontier

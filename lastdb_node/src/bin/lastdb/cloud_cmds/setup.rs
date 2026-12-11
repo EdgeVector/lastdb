@@ -173,12 +173,9 @@ pub(super) fn daemon_socket(data_dir_explicit: bool, home: &Path) -> PathBuf {
 
 pub(super) fn poke_running_daemon(data_dir_explicit: bool, home: &Path) {
     let socket = daemon_socket(data_dir_explicit, home);
-    let _ = crate::post_json_with_timeout(
-        &socket,
-        lastdb_node::lastdb_uds::CLOUD_WAKE_PATH,
-        &serde_json::json!({}),
-        std::time::Duration::from_millis(500),
-    );
+    let _ = crate::uds_client::Client::at(socket)
+        .timeout(std::time::Duration::from_millis(500))
+        .get::<lastdb_api::route::CloudWakeRoute>();
 }
 
 fn connect(
@@ -327,11 +324,11 @@ fn attach_prod_payment_guidance(
         };
         let (code, body) = crate::block_on(
             "payment status",
-            super::account::exchange_json(
+            super::account::exchange(
                 &session,
                 reqwest::Method::GET,
                 lastdb_cloud_api::auth::PAYMENTS_STATUS_PATH,
-                None,
+                None::<&()>,
             ),
         )
         .ok()?;
@@ -339,7 +336,7 @@ fn attach_prod_payment_guidance(
             return None;
         }
         let parsed: lastdb_cloud_api::auth::PaymentStatusResponse =
-            serde_json::from_value(body).ok()?;
+            serde_json::from_slice(&body).ok()?;
         if !parsed.ok {
             return None;
         }

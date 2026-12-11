@@ -20,10 +20,10 @@ _MAX_PATH_SIZE = 4096
 
 
 def owner_socket(home):
-    """Resolve only inside the selected node home, including older disk layouts."""
-    for candidate in (home / "owner.sock", home / "folddb.sock", home / "data/folddb.sock"):
-        if candidate.is_socket():
-            return candidate
+    """The owner socket inside the selected node home."""
+    candidate = home / "owner.sock"
+    if candidate.is_socket():
+        return candidate
     raise FileNotFoundError(f"no owner socket in {home}")
 
 

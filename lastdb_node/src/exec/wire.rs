@@ -2,7 +2,6 @@
 
 use base64::Engine as _;
 use fold_db::schema::types::{Query, QueryCursor};
-use serde_json::Value;
 
 use super::query::QueryResponseFormat;
 use super::reply::HostError;
@@ -36,13 +35,13 @@ pub(in crate::exec) fn decode_cursor_token(
 }
 
 pub(in crate::exec) fn encode_cursor_token(
-    next: &Value,
+    next: Option<&QueryCursor>,
     prefix: &str,
     err_msg: &'static str,
 ) -> Result<Option<String>, HostError> {
-    if next.is_null() {
+    let Some(next) = next else {
         return Ok(None);
-    }
+    };
     serde_json::to_vec(next)
         .map(|b| {
             let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b);
@@ -67,14 +66,6 @@ pub(in crate::exec) fn query_pairs(target: &str) -> impl Iterator<Item = (&str, 
         })
 }
 
-pub(in crate::exec) fn query_flag(target: &str, key: &str) -> bool {
-    query_value(target, key).is_some_and(|v| fold_db::env_flag::truthy(&v))
-}
-
-pub(in crate::exec) fn query_value(target: &str, key: &str) -> Option<String> {
-    query_pairs(target).find_map(|(k, v)| (k == key).then_some(v))
-}
-
 pub(in crate::exec) fn percent_decode(raw: &str) -> String {
     let (b, mut out, mut i) = (raw.as_bytes(), Vec::with_capacity(raw.len()), 0);
     while i < b.len() {
@@ -96,10 +87,4 @@ pub(in crate::exec) fn percent_decode(raw: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
-}
-
-pub(in crate::exec) fn schema_name_from_target(target: &str) -> Option<String> {
-    let end = target.find(['?', '#']).unwrap_or(target.len());
-    let raw = target[..end].strip_prefix("/api/schema/")?;
-    (!raw.is_empty() && !raw.contains('/')).then(|| percent_decode(raw))
 }

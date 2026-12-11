@@ -9,16 +9,20 @@ the unified `contracts` job (`scripts/ci/check_contracts.py` in
 Markdown documents under `docs/` explain behavior, workflows, and examples, and are never the
 normative wire or disk specification.
 
-## Structure & Breaking-Change Policy
+## Structure and change rule
 
-| Path | Contract | Generated Snapshot(s) | Compatibility Mode & Gate | Break-Glass Label |
-|---|---|---|---|---|
-| `contracts/lastdb_api/` | The LastDB wire format: every route of the app socket (`/v1/*`, `/v1/x/*`) and the owner socket (`/health`, `/api/*`, `/api/databases/{database}/*`) as a marker type in `route.rs` (`ROUTES`), every request and reply body, the one `ErrorEnvelope`, the app manifest (`AppManifest`), the launch environment (`LaunchEnvironment`), versions, capabilities, extensions, and limits | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json`, `lastdb-api-surface.json` | **Strict, one version:** any change to the generated documents bumps `API_VERSION` in the same change. A node and a client agree on one `API_VERSION`, and a node binds one `APP_API_VERSION`; there is no supported range and no compatibility shape. The promised behaviors (`behaviors.rs`) are proven by the app contract conformance check. TS (`app_api_types.py`) and Rust (`app_client_types.py`) SDK bindings are checked in CI. | `lastdb-app-api-break-approved` (app socket), `lastdb-owner-api-break-approved` (owner socket) |
-| `contracts/relay_protocol/` | LastDB Cloud Relay v1 HTTP routes, headers, bodies, errors, `SnapshotManifest`, revision/feature negotiation, and trim/drop rules | `lastdb-cloud-relay.openapi.json` | **Full (negotiated):** additions-only under `/relay/v1/` (`oasdiff breaking` + semantic `REVISION` bump, ignoring doc-only edits). | `relay-contract-break-approved` |
-| `contracts/mutation_log/` | Signed log entry wire format (`SignedEntry`, 9 kinds), binary signing layout, `AcceptEntry`, and grant book | Embedded into `lastdb-cloud-relay.openapi.json` via feature `schema` | Governed by the same relay contract gate. | `relay-contract-break-approved` |
-| `contracts/lastdb_cloud_api/` | Non-relay LastDB Cloud HTTP API: device self-registration, billing/payments, developer API keys, app registry publish/inspect/withdraw, signed static list/rank/node release documents, and contract-only encrypted mailbox upload (`mailbox.rs`; paid accounts; write-once `m/<address>`, owner-bound `d/<address>`, address-bound vouchers; public read URLs). | `lastdb-cloud.openapi.json` | **Backward (deployed CLI skew):** blocking `oasdiff breaking` + tracked changelog (use expand-and-contract on LastDB Cloud before retiring fields). | `lastdb-cloud-api-break-approved` |
-| `contracts/encrypted_mailbox/` | Generic encrypted mailbox and Deliver: fixed object addresses, secrets, Deliver links, public node contacts, the object envelope, seal framing, and header-bound signing checks. Pure Rust, no I/O or invitation policy. | None for this crate. The upload, voucher, and legacy-named invite-upload transport routes are in `lastdb-cloud.openapi.json`. | Generic transport; application protocols belong to the caller. | None. |
-| `contracts/disk_format/` | LastDB format-16 disk versions, all 6 `vendor/laststore` binary formats, 42 HKDF/HMAC/AAD crypto domains & hash tags, home directory layout, single canonical snapshot whitelist, physical collections, KV prefixes, key escaping, and versioned on-disk JSON DTO schemas | `disk-format.manifest.json` | **Full within Format 16 (upgrade + rollback):** blocking constant/list/schema diff (`disk_format_breaking.py`, including `format`, `required_files`/`retired_prefixes`, and rollback hazards on `deny_unknown_fields`). | `disk-format-break-approved` |
+One rule for every contract: CI regenerates each snapshot from the crates and requires byte
+equality, and a change to any snapshot ships with a higher `API_VERSION` in the same change
+(`scripts/ci/check_contracts.py`). There are no break-glass labels and no compatibility modes.
+
+| Path | Contract | Generated Snapshot(s) |
+|---|---|---|
+| `contracts/lastdb_api/` | The LastDB wire format: every route of the app socket (`/v1/*`, `/v1/x/*`) and the owner socket (`/health`, `/api/*`, `/api/databases/{database}/*`) as a marker type in `route.rs` (`ROUTES`), every request and reply body, the one `ErrorEnvelope`, the app manifest (`AppManifest`), the launch environment (`LaunchEnvironment`), versions, capabilities, extensions, and limits | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json`, `lastdb-api-surface.json` |
+| `contracts/relay_protocol/` | LastDB Cloud Relay v1 HTTP routes, headers, bodies, errors, `SnapshotManifest`, revision/feature negotiation, and trim/drop rules | `lastdb-cloud-relay.openapi.json` |
+| `contracts/mutation_log/` | Signed log entry wire format (`SignedEntry`, 9 kinds), binary signing layout, `AcceptEntry`, and grant book | Embedded into `lastdb-cloud-relay.openapi.json` via feature `schema` |
+| `contracts/lastdb_cloud_api/` | Non-relay LastDB Cloud HTTP API: device self-registration, billing/payments, developer API keys, app registry publish/inspect/withdraw, signed static list/rank/node release documents, and contract-only encrypted mailbox upload (`mailbox.rs`; paid accounts; write-once `m/<address>`, owner-bound `d/<address>`, address-bound vouchers; public read URLs). | `lastdb-cloud.openapi.json` |
+| `contracts/encrypted_mailbox/` | Generic encrypted mailbox and Deliver: fixed object addresses, secrets, Deliver links, public node contacts, the object envelope, seal framing, and header-bound signing checks. Pure Rust, no I/O or invitation policy. | None for this crate. The upload, voucher, and legacy-named invite-upload transport routes are in `lastdb-cloud.openapi.json`. |
+| `contracts/disk_format/` | LastDB format-16 disk versions, all 6 `vendor/laststore` binary formats, 42 HKDF/HMAC/AAD crypto domains & hash tags, home directory layout, single canonical snapshot whitelist, physical collections, KV prefixes, key escaping, and versioned on-disk JSON DTO schemas | `disk-format.manifest.json` |
 
 ## App contract: shape and behavior
 
@@ -34,7 +38,7 @@ registry app.
   `lastdb-api-surface.json` as `app_behaviors` by `scripts/lints/api_surface.py --write`. Each
   entry is one sentence an app may rely on for the life of an app API version. A behavior is
   added or made sharper at any time; it is removed only together with a higher
-  `APP_API_VERSION` (`api_surface.py --check --base`).
+  `APP_API_VERSION`.
 - **Proof:** `scripts/operations/app_contract_conformance.py` runs one case per behavior on a
   real node with a sample app of this repository: job `app_contract` of `ci-required` on every
   PR and main push, and the packaged bundle in the nightly release and the stable smoke test.
@@ -59,10 +63,8 @@ registry app.
    `lastdb-owner-api.openapi.json` bumps `API_VERSION` in the same change. `lastdb_api` has no
    old formats, no fallbacks, no minimum supported versions and no compatibility shims.
 4. **Other contracts:** `relay_protocol`, `mutation_log`, `lastdb_cloud_api` and `disk_format`
-   keep the compatibility modes in the table above. Where a mode is backward-compatible, add new
-   fields and routes beside old ones and retire the old ones into `retired_*` tombstones.
-5. **Break-glass workflow:** applying a `*-break-approved` label on a PR and re-running `contracts` queries PR labels live via GitHub API (no dummy commit needed); post-merge `main` pushes inherit the merged PR's labels so releases stay green.
-6. **CLI `--json` scope:** `contracts/lastdb_api/` also models three CLI `--json` shapes (`CliStatusJson`, `CliOpsJson`, `CliOpsSinceJson`, with `CliOpsJson` also served as `GET /api/ops`); other CLI `--json` outputs are outside the OpenAPI snapshots unless promoted.
+   follow the same rule: no old formats, no read fallbacks, no retired tombstones.
+5. **CLI `--json` scope:** `contracts/lastdb_api/` also models three CLI `--json` shapes (`CliStatusJson`, `CliOpsJson`, `CliOpsSinceJson`, with `CliOpsJson` also served as `GET /api/ops`); other CLI `--json` outputs are outside the OpenAPI snapshots unless promoted.
 
 ## Encrypted mailbox
 

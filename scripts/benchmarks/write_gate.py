@@ -13,7 +13,8 @@ from node import Node, file_hash, publish_summary, save
 from phases import capture_phases, read_ops
 from process_counters import counter_delta, read_counters
 from run import host_details, interrupted
-from workload import FIELDS, HASH, SCHEMA, Workload, benchmark_schema, describe, encoded, fields, key, read_rows
+from workload import FIELDS, HASH, SCHEMA, Workload, describe, encoded, fields, key, read_rows, seed_request
+import v1_records as v1
 
 RECORDS = 100000
 
@@ -24,24 +25,26 @@ class Writers:
         self.versions = {}
         self.sequence = 0
 
-    def mutation(self, number, version, create=False):
+    @staticmethod
+    def mutation(number, version, create=False):
+        """A create, or a replace draft of title and body that the benchmark client fills with the revision."""
         value = fields(number, version)
-        return {"type": "mutation", "schema": SCHEMA, "mutation_type": "create" if create else "update",
-                "durability": "durable", "key_value": {"hash": HASH, "range": key(number)},
-                "fields_and_values": value if create else {n: value[n] for n in ("title", "body")}}
+        if create:
+            return v1.create_item(SCHEMA, {"hash": HASH, "range": key(number)}, value)
+        return v1.replace_item(SCHEMA, {"hash": HASH, "range": key(number)}, {n: value[n] for n in ("title", "body")})
 
     def seed(self):
-        self.node.call("/api/schemas/seed-system", {"isolated_copy": True, "schema": benchmark_schema()})
+        self.node.call("/api/schemas/seed-system", seed_request())
         actual = self.node.call(f"/api/schema/{SCHEMA}")[0]["schema"]
         if len(set(actual["field_hashes"].values())) != len(FIELDS):
             raise ValueError("Benchmark schema must have distinct canonical fields")
         save(self.node.output / "schema-identities.json", {SCHEMA: actual})
         for first in range(0, RECORDS, 128):
             numbers = range(first, min(first + 128, RECORDS))
-            response, _, _ = self.node.call("/v1/write", {
-                "mutations": [self.mutation(n, "seed", True) for n in numbers]})
+            response, _, _ = self.node.call("/v1/write", v1.contract.write_request(
+                [self.mutation(n, "seed", True) for n in numbers]))
             Workload.validate_write(response, len(numbers))
-        if self.node.call("/api/db/flush", {})[0].get("durable") is not True:
+        if self.node.call("/api/db/flush", method="POST")[0].get("durable") is not True:
             raise ValueError("Generated seed lacks its durable flush")
         self.node.stop()
         self.node.start()
@@ -51,8 +54,8 @@ class Writers:
         numbers = [*range(32), *range(RECORDS - 256, RECORDS)]
         for first in range(0, len(numbers), 64):
             selected = numbers[first:first + 64]
-            result = self.node.call("/v1/read", {"reads": [
-                {"schema": SCHEMA, "key": {"hash": HASH, "range": key(n)}} for n in selected]})[0]
+            result = self.node.call("/v1/read", v1.contract.read_request(
+                [v1.point(SCHEMA, {"hash": HASH, "range": key(n)}) for n in selected]))[0]
             rows = read_rows(result)
             expected = {(HASH, key(n)): fields(n, self.versions.get(n, "seed")) for n in selected}
             actual = {(r["key"]["hash"], r["key"]["range"]): r["record"] for r in rows}

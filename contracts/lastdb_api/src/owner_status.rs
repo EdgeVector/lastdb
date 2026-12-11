@@ -183,24 +183,13 @@ pub struct StatusReclaim {
     pub message: Option<String>,
 }
 
-/// One relay protocol feature and whether the relay serves it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct StatusRelayFeature {
-    pub name: String,
-    pub since: u64,
-    pub supported: bool,
-}
-
-/// The contract revision of the relay this node syncs with, and its features. Empty until the relay answered.
+/// The contract revision of the relay this node syncs with. Empty until the relay answered.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StatusRelay {
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
     pub revision: Option<u64>,
-    pub features: Vec<StatusRelayFeature>,
 }
 
 /// What this device put on the relay and the relay accepted, for one database.

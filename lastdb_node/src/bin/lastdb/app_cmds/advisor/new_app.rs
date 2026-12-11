@@ -2,7 +2,16 @@
 
 use crate::cli_defs::AppNewArgs;
 use app_identity_crypto::valid_app_id;
-use serde_json::json;
+use lastdb_api::access::{ManifestAccess, ManifestNameList, ManifestSchemaSide};
+use lastdb_api::local::{
+    AppAudience, AppInstall, AppManifest, AppMetadata, AppSkill, InstallLink, InstallStep,
+};
+use lastdb_api::{
+    DatabasesSchema, DeclaredSchemaType, SchemaFieldValueType, SchemaRecordKeyDefinition,
+    SchemaRecordKeyKind, SchemaRecordKeys,
+};
+use serde::Serialize;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -62,63 +71,118 @@ fn is_valid_scaffold_app_id(value: &str) -> bool {
     valid_app_id(value) && value.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
 }
 
-fn manifest(app_id: &str) -> serde_json::Value {
+fn manifest(app_id: &str) -> AppManifest {
     let schema = format!("{app_id}/Note");
     let launcher = format!("bin/{app_id}");
-    json!({
-        "app_id": app_id,
-        "version": "0.1.0",
-        "audience": "public",
-        "metadata": {
-            "display_name": app_id,
-            "description": format!("LastDB app {app_id}.")
+    let step = |argv: Vec<String>, timeout_s: u64| InstallStep {
+        argv,
+        timeout_s,
+        accept_exit: vec![0],
+    };
+    let fields = [
+        ("note_id", "Stable opaque identifier of this note."),
+        ("note_text", "Body of the note."),
+    ];
+    AppManifest {
+        app_id: app_id.to_owned(),
+        version: "0.1.0".to_owned(),
+        app_api_version: lastdb_api::APP_API_VERSION,
+        source: None,
+        audience: AppAudience::Public,
+        metadata: AppMetadata {
+            display_name: app_id.to_owned(),
+            description: format!("LastDB app {app_id}."),
+            homepage_url: None,
         },
-        "dependencies": {},
-        "skills": {
-            "notes-usage": {
-                "path": format!("{SKILL_DIR}/SKILL.md"),
-                "description": "Create a note and verify its readback in the LastDB starter app."
-            },
+        run: None,
+        install: AppInstall {
+            prepare: vec![step(
+                vec!["bun".into(), "install".into(), "--frozen-lockfile".into()],
+                300,
+            )],
+            post_install: Vec::new(),
+            uninstall: Vec::new(),
+            probe: vec![step(vec![format!("./{launcher}"), "--version".into()], 10)],
+            links: vec![InstallLink {
+                source: launcher.clone(),
+                command: app_id.to_owned(),
+            }],
+            requires: Vec::new(),
+            background: Vec::new(),
         },
-        "access": {
-            "read": [schema],
-            "write": [schema],
-            "extensions": []
+        access: ManifestAccess {
+            read: ManifestSchemaSide::Names(ManifestNameList(vec![schema.clone()])),
+            write: ManifestSchemaSide::Names(ManifestNameList(vec![schema])),
+            extensions: ManifestNameList(Vec::new()),
         },
-        "schemas": [{
-            "name": "Note",
-            "purpose_statement": "A short note owned by this app.",
-            "schema_type": "Hash",
-            "record_keys": { "primary": { "kind": "hash" } },
-            "fields": {
-                "note_id": {
-                    "type": "String",
-                    "description": "Stable opaque identifier of this note."
+        schemas: vec![DatabasesSchema {
+            name: "Note".to_owned(),
+            descriptive_name: None,
+            purpose_statement: Some("A short note owned by this app.".to_owned()),
+            schema_type: Some(DeclaredSchemaType::Hash),
+            record_keys: SchemaRecordKeys {
+                primary: SchemaRecordKeyDefinition {
+                    kind: SchemaRecordKeyKind::Hash,
+                    allow_absent: None,
+                    range_type: None,
                 },
-                "note_text": {
-                    "type": "String",
-                    "description": "Body of the note."
-                }
-            }
+                alternates: Default::default(),
+            },
+            file_required: false,
+            fields: fields.iter().map(|(name, _)| (*name).to_owned()).collect(),
+            field_classifications: BTreeMap::new(),
+            field_descriptions: fields
+                .iter()
+                .map(|(name, text)| ((*name).to_owned(), (*text).to_owned()))
+                .collect(),
+            field_interest_categories: BTreeMap::new(),
+            field_types: fields
+                .iter()
+                .map(|(name, _)| ((*name).to_owned(), SchemaFieldValueType::String))
+                .collect(),
+            field_keys: BTreeMap::new(),
+            field_hashes: BTreeMap::new(),
+            field_versions: BTreeMap::new(),
+            field_declarations: BTreeMap::new(),
+            identity_hash: None,
+            identity_hash_algo_version: None,
+            owner_app_id: None,
         }],
-        "install": {
-            "prepare": [{ "argv": ["bun", "install", "--frozen-lockfile"], "timeout_s": 300 }],
-            "links": [{ "source": launcher, "command": app_id }],
-            "probe": [{ "argv": [format!("./{launcher}"), "--version"], "timeout_s": 10 }]
-        }
-    })
+        skills: BTreeMap::from([(
+            "notes-usage".to_owned(),
+            AppSkill {
+                path: format!("{SKILL_DIR}/SKILL.md"),
+                description: "Create a note and verify its readback in the LastDB starter app."
+                    .to_owned(),
+            },
+        )]),
+        dependencies: BTreeMap::new(),
+        contract_surfaces: Vec::new(),
+        indexers: Vec::new(),
+        indexer: None,
+        uses: Vec::new(),
+    }
 }
 
-fn package_json(app_id: &str) -> serde_json::Value {
-    json!({
-        "name": app_id,
-        "version": "0.1.0",
-        "private": true,
-        "type": "module",
-        "dependencies": {
-            "@lastdb/app-sdk": SDK_VERSION
-        }
-    })
+/// The scaffold's `package.json`.
+#[derive(Serialize)]
+struct PackageJson {
+    name: String,
+    version: &'static str,
+    private: bool,
+    #[serde(rename = "type")]
+    module_type: &'static str,
+    dependencies: BTreeMap<&'static str, &'static str>,
+}
+
+fn package_json(app_id: &str) -> PackageJson {
+    PackageJson {
+        name: app_id.to_owned(),
+        version: "0.1.0",
+        private: true,
+        module_type: "module",
+        dependencies: BTreeMap::from([("@lastdb/app-sdk", SDK_VERSION)]),
+    }
 }
 
 fn starter_app() -> &'static str {

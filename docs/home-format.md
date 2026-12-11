@@ -74,11 +74,6 @@ not decided (`designs/one-database-type.md`, section 9).
 
 ## The layout
 
-The retired native invitation preview used `mailbox-invites/`,
-`mailbox-requests/`, and `mailbox-joins/`. Native startup no longer creates or
-polls them. Existing directories and files stay untouched; there is no migration
-or automatic redemption. People owns invitation state in its app data directory.
-
 `[S]` marks what a snapshot carries.
 
 ```text
@@ -98,8 +93,7 @@ or automatic redemption. People owns invitation state in its app data directory.
   .shutdown_flush_ready      clean-shutdown flush receipt written on graceful daemon exit (not in a snapshot)
   last_boot_error.txt        human-readable startup error written when daemon boot fails (not in a snapshot)
   .metadata_never_index      macOS Spotlight exclusion marker written at boot (not in a snapshot)
-  owner.sock, apps.sock      the daemon's sockets (node files); for one release the daemon
-                             also listens on the old name folddb.sock
+  owner.sock, apps.sock      the daemon's sockets (node files)
   logs/                      LaunchAgent stdout/stderr logs created by `lastdb service install` (not in a snapshot)
   programs/<version>/        the program pairs of `lastdb upgrade` (`lastdb`, `lastdbd`, and signed `release.json`). Inside the home, not a database file
   current, previous          links to a folder of programs/; the service runs <home>/current/lastdbd
@@ -107,9 +101,6 @@ or automatic redemption. People owns invitation state in its app data directory.
                              `install-id`, `rejected`, `setup-pending`, `list-cache/`, `job-definition.before-adopt`. Not in a snapshot
   ops-history/
     ops-<unix_secs>.jsonl    local request history lines written once a minute. Not in a snapshot.
-  mailbox-invites/           retired native preview tokens and grant acknowledgements, if present. Left untouched. Not in a snapshot.
-  mailbox-requests/          retired native preview sealed requests, if present. Left untouched. Not in a snapshot.
-  mailbox-joins/             retired native preview sealed responses, if present. Left untouched. Not in a snapshot.
   mailbox-disabled           optional mode-0600 marker. A regular file turns mailbox off for this home. Absence leaves mailbox on. `LASTDB_MAILBOX` overrides it: `0`, `false`, `off`, and `no` force off; `1`, `true`, `on`, and `yes` force on; any other non-empty value forces off. A symlink is not the marker. Not in a snapshot.
   databases/
     registry.json            every database on this node, the default one included: id, name,
@@ -579,7 +570,7 @@ one is.
 | `signed-replay-*` | The rows for sync positions and the last-writer rule. Sync replays no stream entries on restart. |
 | `disk-cas`, `cas_blobs` | The file blob store. Keyed by record and write. |
 | `portable-local-author` | The local author stream. The other `portable-*` keys are retired and the store refuses them. |
-| `owner.sock` | The owner socket of the daemon. Its old name `folddb.sock` still answers for one release. |
+| `owner.sock` | The owner socket of the daemon. |
 | "cloud sync", `lastdb cloud` (alias `lastdb backup`), "relay", LastDB Cloud | One connection. The copy of the streams and snapshots on the relay is the backup, and reading it is the sync. |
 
 ## Version numbers

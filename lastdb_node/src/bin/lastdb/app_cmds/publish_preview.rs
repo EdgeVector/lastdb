@@ -4,14 +4,16 @@ use super::{
     interface_publish::build_publish_payload, publish_tarball::create_source_tarball, registry,
     PublishArgs,
 };
-use serde_json::{json, Value};
+use lastdb_cloud_api::registry::PublishAppRequest;
+use serde::Serialize;
+use serde_json::json;
 use std::path::Path;
 
-fn validate(home: &Path, args: &PublishArgs) -> Result<Value, (&'static str, String)> {
+fn validate(home: &Path, args: &PublishArgs) -> Result<Report, (&'static str, String)> {
     if !matches!(args.env.as_deref(), None | Some("dev" | "prod")) {
         return Err(("declaration", "--env must be dev or prod".into()));
     }
-    let node_checked = matches!(registry::running_node(home), Ok((_, "socket", ..)));
+    let node_checked = registry::running_node(home).source == "socket";
     let listing = build_publish_payload(node_checked.then_some(home), args, args.env.as_deref())
         .map_err(|error| ("declaration", error))?;
     let manifest = args
@@ -21,43 +23,51 @@ fn validate(home: &Path, args: &PublishArgs) -> Result<Value, (&'static str, Str
     let root = manifest
         .parent()
         .ok_or(("install_plan", "manifest parent is missing".into()))?;
-    let app = listing["app_id"]
-        .as_str()
-        .ok_or(("declaration", "manifest requires app_id".into()))?;
-    let version = listing["app_version"]
-        .as_str()
-        .ok_or(("declaration", "manifest requires app_version".into()))?;
-    let sha = listing["sha"]
-        .as_str()
-        .ok_or(("declaration", "manifest requires sha".into()))?;
+    let (app, version, sha) = (&listing.app_id, &listing.app_version, &listing.sha);
     let (gz_bytes, tarball_sha256) =
         create_source_tarball(&manifest, sha).map_err(|error| ("tarball", error))?;
     let skills =
         registry::preflight_tarball(&gz_bytes, app, version).map_err(|error| ("tarball", error))?;
     let plan = registry::local_install_plan(root, app).map_err(|error| ("install_plan", error))?;
-    Ok(json!({
-        "ok": true,
-        "node_checked": node_checked,
-        "listing": listing,
-        "skills": skills,
-        "tarball": {
-            "size": gz_bytes.len(),
-            "tarball_sha256": tarball_sha256,
+    Ok(Report {
+        ok: true,
+        node_checked,
+        tarball: TarballReport {
+            size: gz_bytes.len(),
+            tarball_sha256,
         },
-        "install": plan["install"],
-    }))
+        listing,
+        skills,
+        install: plan.install,
+    })
+}
+
+/// The `--json` report of a publish preview.
+#[derive(Serialize)]
+struct Report {
+    ok: bool,
+    node_checked: bool,
+    listing: PublishAppRequest,
+    skills: Vec<registry::skills::Skill>,
+    tarball: TarballReport,
+    install: registry::managed_manifest::InstallPlan,
+}
+
+#[derive(Serialize)]
+struct TarballReport {
+    size: usize,
+    tarball_sha256: String,
 }
 
 pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
     match validate(home, args) {
         Ok(report) => {
             if args.json {
-                println!("{report}");
+                println!("{}", serde_json::to_string(&report).unwrap_or_default());
             } else {
                 println!(
                     "Validated registry declaration, source tarball ({} bytes), and install plan for {}.",
-                    report["tarball"]["size"],
-                    report["listing"]["app_id"].as_str().unwrap_or("app")
+                    report.tarball.size, report.listing.app_id
                 );
             }
             Ok(())

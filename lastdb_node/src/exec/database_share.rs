@@ -2,15 +2,22 @@
 //!
 //! Membership is the signed grant chain (`grant` / `grants`). There
 //! is no LastDB Cloud share/members or sealed-invitation route.
-use super::*;
-use crate::host::databases::Database;
-use crate::lastdb_uds::uds_router::method_not_allowed_response;
-use crate::log_sync::CloudState;
-use serde_json::json;
 use std::path::Path;
 
+use fold_db::access::AccessContext;
+use lastdb_api::tags::ConstFalse;
+use lastdb_api::{
+    DatabasesShareLinkReply, Error, ErrorCode, ErrorDetail, ErrorDetailShareConfiguration,
+    ShareConfigurationCode,
+};
+
+use super::reply::HostError;
+use crate::host::databases::Database;
+use crate::host::Host;
+use crate::log_sync::CloudState;
+
 const NO_ACCOUNT: &str = "this node has no cloud account";
-pub(super) const RETRY_AFTER_SECS: u64 = 2;
+pub(super) const RETRY_AFTER_SECS: u64 = super::reply::SHARE_RETRY_AFTER_SECS;
 
 #[derive(Clone, Copy)]
 enum ConfigError {
@@ -29,38 +36,19 @@ fn cloud_failure(home: &Path) -> ConfigError {
     }
 }
 
-pub(super) enum Route {
-    Link,
-}
-
-impl Route {
-    pub(super) fn parse(path: &str) -> Option<Self> {
-        match path {
-            "share/link" => Some(Self::Link),
-            _ => None,
-        }
-    }
-}
-
-pub(super) fn execute(
-    route: Route,
-    req: &UdsRequest,
+/// `POST /api/databases/{database}/share/link` on any database of this node, through the one
+/// selector.
+pub(super) fn share_link(
+    selector: &str,
     ctx: &AccessContext,
     host: &Host,
-    selector: &str,
-) -> UdsResponse {
-    // Any database of this node, through the one selector.
-    let database = match super::app_api::target(Some(selector), host) {
-        Ok(target) => host.databases.get(&target.id),
-        Err(error) => return render(Err(error), ctx),
-    };
-    let Some(database) = database else {
-        return error_response(503, "database store is unavailable", ctx);
-    };
-    match (route, req.method.as_str()) {
-        (Route::Link, "POST") => link(req, ctx, host, &database),
-        (Route::Link, _) => method_not_allowed_response("POST"),
-    }
+) -> Result<DatabasesShareLinkReply, Error> {
+    let target = super::app_api::target(Some(selector), host)?;
+    let database = host
+        .databases
+        .get(&target.id)
+        .ok_or_else(|| HostError::new(503, "database store is unavailable"))?;
+    Ok(link(ctx, host, &database)?)
 }
 
 /// What a link is refused with where `admit` does not let this node's key make grants.
@@ -73,32 +61,31 @@ const MAY_NOT_SHARE: &str = "this node's key may not share this database";
 /// Minting checks local authority and saved connection metadata. Current payment,
 /// publication and delivery are checked by their respective cloud operations;
 /// retained sync errors remain diagnostic history for their own databases.
-fn link(req: &UdsRequest, ctx: &AccessContext, host: &Host, database: &Database) -> UdsResponse {
-    if !req.body.is_empty() {
-        return error_response(400, "invalid sharing request", ctx);
-    }
+fn link(
+    ctx: &AccessContext,
+    host: &Host,
+    database: &Database,
+) -> Result<DatabasesShareLinkReply, HostError> {
     let id = database.id.as_str();
     let author = crate::database_author::of(&host.home, id);
     if author
         .as_ref()
         .is_some_and(|author| !author.writes_directly())
     {
-        return error_response(403, MAY_NOT_SHARE, ctx);
+        return Err(HostError::new(403, MAY_NOT_SHARE));
     }
-    if let Err(error) = ensure_enrolled(host, id) {
-        return render(Err(host_error(error)), ctx);
-    }
+    ensure_enrolled(host, id).map_err(host_error)?;
     if author.is_none() && !matches!(database.keys, crate::host::databases::KeySource::SeedAndId) {
-        return error_response(403, MAY_NOT_SHARE, ctx);
+        return Err(HostError::new(403, MAY_NOT_SHARE));
     }
     match crate::share_link::issue(host, database) {
-        Ok(token) => json_ok(&lastdb_api::DatabasesShareLinkReply {
+        Ok(token) => Ok(DatabasesShareLinkReply {
             ok: true,
             user_hash: ctx.user_id.clone(),
             database_id: id.to_owned(),
             link: token,
         }),
-        Err(error) => link_error(host, &error, ctx),
+        Err(error) => Err(link_error(host, &error)),
     }
 }
 
@@ -109,39 +96,40 @@ fn ensure_enrolled(host: &Host, database_id: &str) -> Result<(), ConfigError> {
     }
 }
 
-fn link_error(
-    host: &Host,
-    error: &crate::share_link::IssueError,
-    ctx: &AccessContext,
-) -> UdsResponse {
-    let (status, message) = error.status();
+fn link_error(host: &Host, error: &crate::share_link::IssueError) -> HostError {
     if error.is_cloud_connection() {
-        let failure = cloud_failure(&host.home);
-        return render(Err(host_error(failure)), ctx);
+        return host_error(cloud_failure(&host.home));
     }
-    error_response(status, message, ctx)
+    let (status, message) = error.status();
+    HostError::new(status, message)
 }
 
 fn host_error(error: ConfigError) -> HostError {
-    let retry = matches!(error, ConfigError::Unconfirmed).then_some(RETRY_AFTER_SECS);
-    let (status, code, body) = match error {
+    let (status, code, detail_code, message) = match error {
         ConfigError::NoAccount => (
             409,
-            "no_cloud_account".to_owned(),
-            json!({ "message": NO_ACCOUNT }),
+            ErrorCode::NoCloudAccount,
+            ShareConfigurationCode::NoCloudAccount,
+            NO_ACCOUNT,
         ),
         ConfigError::Unconfirmed => (
             503,
-            "share_configuration_unconfirmed".to_owned(),
-            json!({ "message": "share configuration is not confirmed" }),
+            ErrorCode::ShareConfigurationUnconfirmed,
+            ShareConfigurationCode::ShareConfigurationUnconfirmed,
+            "share configuration is not confirmed",
         ),
     };
-    let mut body = body;
-    body["ok"] = json!(false);
-    body["error"] = json!(code);
-    let built = HostError::structured(status, code, body);
-    match retry {
-        Some(seconds) => built.with_retry_after(seconds),
-        None => built,
+    let refusal = HostError::new(status, message)
+        .with_code(code.as_str())
+        .with_detail(ErrorDetail::ShareConfiguration(
+            ErrorDetailShareConfiguration {
+                ok: ConstFalse,
+                error: detail_code,
+                message: message.to_owned(),
+            },
+        ));
+    match error {
+        ConfigError::Unconfirmed => refusal.with_retry_after(RETRY_AFTER_SECS),
+        ConfigError::NoAccount => refusal,
     }
 }

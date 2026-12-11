@@ -18,7 +18,7 @@ pub mod key_reads;
 pub mod launch;
 pub mod local_checkout;
 pub mod managed;
-mod managed_manifest;
+pub(crate) mod managed_manifest;
 mod managed_manifest_access;
 mod managed_receipt_codec;
 mod managed_recovery;
@@ -26,12 +26,22 @@ mod managed_tarball;
 mod managed_tarball_extract;
 mod managed_tarball_symlinks;
 
+/// The install plan of a local checkout, as `--check prepare` prints it.
+#[derive(serde::Serialize)]
+pub(crate) struct LocalInstallPlan {
+    pub(crate) app: String,
+    pub(crate) install: managed_manifest::InstallPlan,
+}
+
 pub(crate) fn local_install_plan(
     source: &std::path::Path,
     app: &str,
-) -> Result<serde_json::Value, String> {
-    let plan = managed_manifest::InstallPlan::load(source, app)?;
-    Ok(serde_json::json!({ "app": app, "install": plan }))
+) -> Result<LocalInstallPlan, String> {
+    let install = managed_manifest::InstallPlan::load(source, app)?;
+    Ok(LocalInstallPlan {
+        app: app.to_owned(),
+        install,
+    })
 }
 
 pub(crate) fn validate_local_install_links(
@@ -53,7 +63,7 @@ pub(crate) mod skill_exports;
 pub(crate) mod skills;
 mod transition;
 
-pub(crate) use crate::uds_client::running_node;
+pub(crate) use crate::uds_client::{running_node, RunningNode};
 pub(crate) use access_diff::{diff as access_diff, preview_lines as access_preview_lines};
 pub use app_identity_crypto::{
     valid_app_id, valid_source, validate_channel, IncompatibleEntry, InterfaceList, ListEntry,
@@ -90,12 +100,7 @@ pub(crate) fn strip_interface_suffix<'a>(
     channel: &str,
     api: u32,
 ) -> Option<&'a str> {
-    let signed_suffix = format!("/{channel}/api/{api}/releases.signed.json");
-    if let Some(base) = index.strip_suffix(&signed_suffix) {
-        return Some(base);
-    }
-    let legacy_suffix = format!("/{channel}/api/{api}.json");
-    index.strip_suffix(&legacy_suffix)
+    index.strip_suffix(&format!("/{channel}/api/{api}/releases.signed.json"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,12 +184,6 @@ impl IndexLocation {
                 base,
                 locator: Some(locator),
             });
-        }
-        if raw.starts_with("lastsecrets://") {
-            return Err(
-                "registry index location does not accept a lastsecrets locator; run 'lastdb app show <app> --save' to save a private list locator"
-                    .into(),
-            );
         }
         if raw.starts_with("http://") || raw.starts_with("https://") {
             return Ok(Self::Url {

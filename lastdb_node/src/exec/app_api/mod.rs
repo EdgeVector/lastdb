@@ -1,8 +1,7 @@
 //! App API: `POST /v1/read` and `POST /v1/write`, list bodies, and one error shape.
 
 use fold_db::schema::types::field::HashRangeFilter;
-use fold_db::schema::types::KeyValue;
-use serde_json::{json, Value};
+use lastdb_api::KeyInput;
 
 use super::calling_app::active_app;
 use super::reply::{content_free, json_ok, status_reason, HostError};
@@ -15,7 +14,6 @@ mod database;
 mod databases;
 mod databases_chain;
 mod databases_contact;
-mod databases_reply;
 mod file_place;
 mod mailbox;
 mod mailbox_crypto;
@@ -40,16 +38,21 @@ fn bad(message: impl Into<String>) -> HostError {
     HostError::new(400, message)
 }
 
-fn key_filter(key: &KeyValue) -> Result<HashRangeFilter, HostError> {
-    let hash = key
-        .hash
-        .clone()
-        .filter(|hash| !hash.is_empty())
-        .ok_or_else(|| bad("key.hash is required"))?;
+/// The filter of one primary key. The hash names the record group and must not be empty.
+fn key_filter(key: &KeyInput) -> Result<HashRangeFilter, HostError> {
+    if key.hash.is_empty() {
+        return Err(bad("key.hash is required"));
+    }
+    let hash = key.hash.clone();
     Ok(match key.range.clone() {
         Some(range) => HashRangeFilter::HashRangeKey { hash, range },
         None => HashRangeFilter::HashKey(hash),
     })
+}
+
+/// The storage key of a request key.
+fn key_value(key: &KeyInput) -> fold_db::schema::types::KeyValue {
+    fold_db::schema::types::KeyValue::new(Some(key.hash.clone()), key.range.clone())
 }
 
 const _: () = {
@@ -59,43 +62,32 @@ const _: () = {
     );
 };
 
-fn error_envelope(error: &HostError) -> lastdb_api::ErrorEnvelope {
+/// The contract error of a refusal. A 500 hides its cause: the message is fixed and the
+/// index, reason and detail are dropped. The other fields belong to a refusal the caller
+/// can act on.
+pub(in crate::exec) fn error_envelope(error: &HostError) -> lastdb_api::ErrorEnvelope {
     let status = lastdb_api::normalize_status(error.status);
-    let message = if status == 500 {
-        "internal error".to_owned()
-    } else {
-        error.message.clone()
-    };
+    if status == 500 {
+        return lastdb_api::Error::new(lastdb_api::ErrorCode::Internal, "internal error").into();
+    }
     let code = error
         .code
         .and_then(lastdb_api::ErrorCode::from_wire)
         .unwrap_or_else(|| lastdb_api::ErrorCode::for_status(status));
-    // A 500 hides the cause. index and reason belong to the refusal the caller can act on.
-    let (index, reason) = if status == 500 {
-        (None, None)
-    } else {
-        let reason = error.reason.and_then(|r| match r {
-            "exists" => Some(lastdb_api::ErrorReason::Exists),
-            "absent" => Some(lastdb_api::ErrorReason::Absent),
-            "revision" => Some(lastdb_api::ErrorReason::Revision),
-            _ => None,
-        });
-        (error.index, reason)
-    };
-    lastdb_api::ErrorEnvelope {
-        error: lastdb_api::Error {
-            code,
-            message,
-            index,
-            reason,
-        },
+    let reason = error.reason.and_then(|r| match r {
+        "exists" => Some(lastdb_api::ErrorReason::Exists),
+        "absent" => Some(lastdb_api::ErrorReason::Absent),
+        "revision" => Some(lastdb_api::ErrorReason::Revision),
+        _ => None,
+    });
+    lastdb_api::Error {
+        code,
+        message: error.message.clone(),
+        index: error.index,
+        reason,
+        detail: error.detail.as_deref().cloned(),
     }
-}
-
-fn error_value(error: &HostError) -> Value {
-    serde_json::to_value(error_envelope(error)).unwrap_or_else(|_| {
-        json!({ "error": { "code": lastdb_api::ErrorCode::Internal.as_str(), "message": "internal error" } })
-    })
+    .into()
 }
 
 pub(in crate::exec) fn fail(error: &HostError) -> UdsResponse {
@@ -103,12 +95,21 @@ pub(in crate::exec) fn fail(error: &HostError) -> UdsResponse {
     if status == 500 {
         tracing::error!(target: "lastdb_node::exec", status = error.status, "app api error: {}", error.message);
     }
-    serde_json::to_vec(&error_envelope(error)).map_or_else(
+    respond_error(status, &error_envelope(error), error.retry_after)
+}
+
+/// One error envelope at a normalized status, with `Retry-After` when the refusal is retryable.
+fn respond_error(
+    status: u16,
+    envelope: &lastdb_api::ErrorEnvelope,
+    retry_after: Option<u64>,
+) -> UdsResponse {
+    serde_json::to_vec(envelope).map_or_else(
         |_| content_free(500, "Internal Server Error"),
         |body| {
             let response = UdsResponse::new(status, status_reason(status), body)
                 .with_header("Content-Type", "application/json");
-            match error.retry_after {
+            match retry_after {
                 Some(seconds) => response.with_header(
                     lastdb_api::limits::headers::RETRY_AFTER,
                     seconds.to_string(),

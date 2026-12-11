@@ -163,13 +163,25 @@ fn force_window(label: &str) -> Result<Option<u64>, String> {
 }
 
 /// The stop window of the job for `--status`, and the time a clean stop of the node needs.
-pub(super) fn stop_window_report(label: &str, stop_timeout_secs: u64) -> serde_json::Value {
-    let window = force_window(label).ok().flatten();
-    serde_json::json!({
-        "granted_secs": window,
-        "needed_secs": needed_stop_secs(Some(stop_timeout_secs)),
-        "source": if is_mac() { "launchd exit timeout" } else { "systemd TimeoutStopSec" },
-    })
+pub(super) fn stop_window_report(label: &str, stop_timeout_secs: u64) -> StopWindow {
+    StopWindow {
+        granted_secs: force_window(label).ok().flatten(),
+        needed_secs: needed_stop_secs(Some(stop_timeout_secs)),
+        source: if is_mac() {
+            "launchd exit timeout"
+        } else {
+            "systemd TimeoutStopSec"
+        },
+    }
+}
+
+/// The stop window of the service job in the `--status` report.
+#[derive(serde::Serialize)]
+pub(super) struct StopWindow {
+    /// Seconds the job manager waits before it kills the node; `None` is no limit.
+    pub(super) granted_secs: Option<u64>,
+    pub(super) needed_secs: u64,
+    pub(super) source: &'static str,
 }
 
 /// The seconds a clean stop needs. On macOS the node closes inside its own budget, so this is

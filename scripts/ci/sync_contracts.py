@@ -32,7 +32,7 @@ CRATE_GENERATORS = (
 PYTHON_WRITERS = (
     ["scripts/lints/api_surface.py", "--write"],
     ["scripts/lints/app_api_types.py", "--write"],
-    ["scripts/lints/app_client_types.py", "--write"],
+    ["scripts/ci/python_contract.py", "--write"],
 )
 
 

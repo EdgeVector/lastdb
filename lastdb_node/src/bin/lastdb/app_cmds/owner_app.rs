@@ -3,37 +3,54 @@
 use super::publish_credentials::{self, RegistryAuth, RegistryTarget};
 use super::{print_pretty_json, OwnerAppArgs};
 use crate::app_registry_index as registry;
+use lastdb_cloud_api::registry::{PublishAppRequest, PublishAppResponse};
 use lastdb_node::profile::endpoints::{
     environment_for_registry_api_url, registry_index_url_for, Environment,
 };
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::Path;
+
+/// What `lastdb app publish` prints: the registry reply and where the listing lives.
+#[derive(Debug, Serialize)]
+pub(super) struct PublishOutput {
+    pub(super) status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) audience: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) index: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) private_list_path: Option<String>,
+}
+
+impl From<PublishAppResponse> for PublishOutput {
+    fn from(reply: PublishAppResponse) -> Self {
+        Self {
+            status: reply.status,
+            audience: None,
+            index: None,
+            private_list_path: None,
+        }
+    }
+}
 
 pub(super) fn record_published_location(
     target: &RegistryTarget,
     api_key: &str,
     key_source: &str,
-    payload: &Value,
-    response: &mut Value,
+    payload: &PublishAppRequest,
+    out: &mut PublishOutput,
 ) -> Result<Option<String>, String> {
-    let audience = payload
-        .get("audience")
-        .and_then(Value::as_str)
-        .unwrap_or("public");
-    let Some(obj) = response.as_object_mut() else {
-        return Ok(None);
-    };
-    obj.insert("audience".into(), json!(audience));
+    let audience = payload.audience.as_deref().unwrap_or("public");
+    out.audience = Some(audience.to_owned());
     let reg_env = environment_for_registry_api_url(&target.url);
     if audience != "private" {
         if let Some(env) = reg_env {
-            obj.insert("index".into(), json!(registry_index_url_for(env)));
+            out.index = Some(registry_index_url_for(env).to_owned());
         }
         return Ok(None);
     }
-    let app_id = payload["app_id"]
-        .as_str()
-        .ok_or("publish payload missing app_id")?;
+    let app_id = payload.app_id.as_str();
     let (owned, _) = crate::block_on(
         "app owner read",
         publish_credentials::get_owned_app(&target.url, api_key, key_source, app_id),
@@ -46,14 +63,14 @@ pub(super) fn record_published_location(
         .filter(|p| registry::private_lists::valid_private_prefix(p))
         .ok_or("registry owner metadata missing valid 32-hex private_prefix")?;
     if let Some(env) = reg_env {
-        let locator = registry::private_lists::save_for_app(env, account, Some(app_id), prefix)?;
-        obj.insert("index".into(), json!(locator));
+        let locator = registry::private_lists::save_for_app(env, account, app_id, prefix)?;
+        out.index = Some(locator.clone());
         return Ok(Some(format!(
             "Saved private list locator {locator} (run 'lastdb app show {app_id}' to view the private list URL)"
         )));
     }
     let path = format!("/v1/lists/private/{prefix}");
-    obj.insert("private_list_path".into(), json!(path));
+    out.private_list_path = Some(path.clone());
     Ok(Some(format!("Listed privately under {path}")))
 }
 
@@ -120,10 +137,7 @@ fn build_summary(
             .ok_or("registry owner metadata missing valid 32-hex private_prefix")?;
         if let Some(env) = reg_env {
             index = Some(registry::private_lists::save_for_app(
-                env,
-                account,
-                Some(app_id),
-                prefix,
+                env, account, app_id, prefix,
             )?);
             saved = true;
             if !save_only {

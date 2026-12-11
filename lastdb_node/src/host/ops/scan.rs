@@ -1,4 +1,5 @@
-//! Route label for one completed request. Known routes are `'static`. An
+//! Route label for one completed request. A contract route is labelled with its path
+//! template from `lastdb_api::ROUTES`, which is `'static`. An
 //! unknown path is copied into a fixed buffer, truncated on a char boundary.
 //! Also the caller and client of a request, and the slot of its error code.
 
@@ -69,82 +70,30 @@ pub(super) fn clip(value: &str, max: usize) -> &str {
     &value[..end]
 }
 
+/// The contract path template of the route `path` names, from the contract's route list. A
+/// `{...}` segment of a template matches any one nonempty segment.
 fn known_path(path: &str) -> Option<&'static str> {
-    exact(path).or_else(|| placeholder(path))
+    lastdb_api::ROUTES
+        .iter()
+        .map(|route| route.path)
+        .find(|template| matches_template(template, path))
 }
 
-fn exact(path: &str) -> Option<&'static str> {
-    Some(match path {
-        "/health" => "/health",
-        "/api/version" => "/api/version",
-        "/api/admin/shed" => "/api/admin/shed",
-        "/api/apps/bind" => "/api/apps/bind",
-        "/api/apps/declare-schema" => "/api/apps/declare-schema",
-        "/api/apps/register" => "/api/apps/register",
-        "/api/apps/unregister" => "/api/apps/unregister",
-        "/api/backup/snapshot" => "/api/backup/snapshot",
-        "/api/cloud/wake" => "/api/cloud/wake",
-        "/api/databases" => "/api/databases",
-        "/api/databases/accept" => "/api/databases/accept",
-        "/api/db/alternate-index" => "/api/db/alternate-index",
-        "/api/db/cleanup" => "/api/db/cleanup",
-        "/api/db/delete-ledger" => "/api/db/delete-ledger",
-        "/api/db/flush" => "/api/db/flush",
-        "/api/db/native-status" => "/api/db/native-status",
-        "/api/db/schema-retention" => "/api/db/schema-retention",
-        "/api/db/schemas" => "/api/db/schemas",
-        "/api/ops" => "/api/ops",
-        "/api/schemas" => "/api/schemas",
-        "/api/schemas/drop" => "/api/schemas/drop",
-        "/api/schemas/seed-system" => "/api/schemas/seed-system",
-        "/api/status" => "/api/status",
-        "/api/system/auto-identity" => "/api/system/auto-identity",
-        "/api/system/boot-identity" => "/api/system/boot-identity",
-        "/api/system/prepare-stop" => "/api/system/prepare-stop",
-        "/api/system/prepare-stop/cancel" => "/api/system/prepare-stop/cancel",
-        "/v1/read" => "/v1/read",
-        "/v1/write" => "/v1/write",
-        "/v1/x/changes" => "/v1/x/changes",
-        "/v1/x/databases" => "/v1/x/databases",
-        "/v1/x/mailbox" => "/v1/x/mailbox",
-        "/v1/x/app_bind" => "/v1/x/app_bind",
-        _ => return None,
-    })
-}
-
-fn placeholder(path: &str) -> Option<&'static str> {
-    if let Some(name) = path.strip_prefix("/api/schema/") {
-        if !name.is_empty() && !name.contains('/') {
-            return Some("/api/schema/{schema}");
+fn matches_template(template: &str, path: &str) -> bool {
+    let mut want = template.split('/');
+    let mut got = path.split('/');
+    loop {
+        match (want.next(), got.next()) {
+            (None, None) => return true,
+            (Some(want), Some(got)) => {
+                let placeholder = want.starts_with('{') && want.ends_with('}');
+                if (placeholder && got.is_empty()) || (!placeholder && want != got) {
+                    return false;
+                }
+            }
+            _ => return false,
         }
     }
-    let rest = path.strip_prefix("/api/databases/")?;
-    let (id, suffix) = rest.split_once('/')?;
-    if id.is_empty() {
-        return None;
-    }
-    Some(match suffix {
-        "share/link" => "/api/databases/{database}/share/link",
-        "write/status" => "/api/databases/{database}/write/status",
-        "schemas" => "/api/databases/{database}/schemas",
-        "schemas/seed-system" => "/api/databases/{database}/schemas/seed-system",
-        "schemas/drop" => "/api/databases/{database}/schemas/drop",
-        "apps/declare-schema" => "/api/databases/{database}/apps/declare-schema",
-        "admin/shed" => "/api/databases/{database}/admin/shed",
-        "db/schemas" => "/api/databases/{database}/db/schemas",
-        "db/flush" => "/api/databases/{database}/db/flush",
-        "db/cleanup" => "/api/databases/{database}/db/cleanup",
-        "db/native-status" => "/api/databases/{database}/db/native-status",
-        "db/delete-ledger" => "/api/databases/{database}/db/delete-ledger",
-        "db/schema-retention" => "/api/databases/{database}/db/schema-retention",
-        "db/alternate-index" => "/api/databases/{database}/db/alternate-index",
-        _ => schema_suffix(suffix)?,
-    })
-}
-
-fn schema_suffix(suffix: &str) -> Option<&'static str> {
-    let name = suffix.strip_prefix("schema/")?;
-    (!name.is_empty() && !name.contains('/')).then_some("/api/databases/{database}/schema/{schema}")
 }
 
 pub(super) fn caller_of<'a>(done: &'a Completed<'a>) -> &'a str {

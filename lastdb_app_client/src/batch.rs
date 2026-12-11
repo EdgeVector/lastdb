@@ -5,28 +5,29 @@ use std::fs::File;
 use std::io::Read as _;
 use std::ops::Range;
 
-use crate::client::{Client, READS_PER_REQUEST};
+use lastdb_api::limits::{APP_MAX_BODY_BYTES, MAX_MUTATIONS, READS_PER_REQUEST};
+use lastdb_api::{ErrorCode, ReadItem, ReadResult, WriteItem, WriteReply};
+
+use crate::client::Client;
 use crate::error::{Error, Result};
 use crate::retry::{fail_on_busy, retry_busy, Retry};
-use crate::wire::{Answer, Read, Write, Written};
-
-/// The most mutations the node accepts in one `POST /v1/write` call
-/// (`x-lastdb-limits.mutations_per_request`).
-pub const MAX_MUTATIONS_PER_REQUEST: usize = crate::contract::APP_API_MUTATIONS_PER_REQUEST;
 
 /// The most mutations `write_many` puts in one write call: 64 matches the read list
-/// and keeps each call short on a loaded node, well under [`MAX_MUTATIONS_PER_REQUEST`].
+/// and keeps each call short on a loaded node, well under `limits::MAX_MUTATIONS`.
 pub const MUTATIONS_PER_BATCH: usize = 64;
 
 /// The most serialized bytes the client puts in one write call. The node refuses a body above
-/// 8 MiB (`too_large`); half of that leaves room. One mutation above it goes alone.
-pub const BATCH_BYTES: usize = 4 * 1024 * 1024;
+/// `limits::APP_MAX_BODY_BYTES` (`too_large`); half of that leaves room. One mutation above it
+/// goes alone.
+pub const BATCH_BYTES: usize = APP_MAX_BODY_BYTES / 2;
+
+const _: () = assert!(MUTATIONS_PER_BATCH <= MAX_MUTATIONS);
 
 /// One call of a split write: the mutations it held (positions in the list given) and its reply.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WrittenBatch {
     pub mutations: Range<usize>,
-    pub written: Written,
+    pub written: WriteReply,
 }
 
 /// Every batch of a split write that the node accepted.
@@ -37,14 +38,14 @@ pub struct SplitWritten {
 
 impl SplitWritten {
     /// The revisions of the applied batches, one for each mutation, in list order. A batch that
-    /// became a proposal (`Written::Pending`) has none.
+    /// became a proposal (`WriteReply::Pending`) has none.
     #[must_use]
     pub fn revisions(&self) -> Vec<String> {
         self.batches
             .iter()
             .filter_map(|batch| match &batch.written {
-                Written::Applied { revisions } => Some(revisions.iter().cloned()),
-                Written::Pending { .. } => None,
+                WriteReply::Applied(applied) => Some(applied.revisions.iter().cloned()),
+                WriteReply::Pending(_) => None,
             })
             .flatten()
             .collect()
@@ -76,7 +77,7 @@ impl SplitWriteError {
     /// (the node counts inside the failed batch).
     #[must_use]
     pub fn conflict_index(&self) -> Option<usize> {
-        let index = self.error.api().and_then(|api| api.index)?;
+        let index = self.error.api().and_then(|api| api.error.index)?;
         Some(self.failed.start + index)
     }
 }
@@ -99,19 +100,19 @@ impl fmt::Display for SplitWriteError {
 impl std::error::Error for SplitWriteError {}
 
 impl Client {
-    /// Any number of reads, in calls of at most [`READS_PER_REQUEST`], one answer for each read in
-    /// the order given. An empty list gives an empty list. Each call is run through
+    /// Any number of reads, in calls of at most `limits::READS_PER_REQUEST`, one result for each
+    /// read in the order given. An empty list gives an empty list. Each call is run through
     /// [`retry_busy`] with `retry`, a busy item of the list included; reading again is always safe.
-    /// A failed read of another kind stays an [`Answer::Error`] in its place.
+    /// A failed read of another kind stays a [`ReadResult::Error`] in its place.
     ///
     /// # Errors
-    /// The refusal of a whole call, after the retries; no answers are returned then.
-    pub fn read_many(&self, reads: &[Read], retry: Retry) -> Result<Vec<Answer>> {
-        let mut answers = Vec::with_capacity(reads.len());
+    /// The refusal of a whole call, after the retries; no results are returned then.
+    pub fn read_many(&self, reads: &[ReadItem], retry: Retry) -> Result<Vec<ReadResult>> {
+        let mut results = Vec::with_capacity(reads.len());
         for chunk in reads.chunks(READS_PER_REQUEST) {
-            answers.extend(retry_busy(retry, || fail_on_busy(self.read(chunk)?))?);
+            results.extend(retry_busy(retry, || fail_on_busy(self.read(chunk)?))?);
         }
-        Ok(answers)
+        Ok(results)
     }
 
     /// Any number of mutations, in order, in batches of at most [`MUTATIONS_PER_BATCH`] mutations
@@ -131,7 +132,7 @@ impl Client {
     /// [`SplitWriteError`] (boxed: it is large), with the batches already written.
     pub fn write_many(
         &self,
-        mutations: &[Write],
+        mutations: &[WriteItem],
         retry: Retry,
     ) -> std::result::Result<SplitWritten, Box<SplitWriteError>> {
         let mut done = SplitWritten::default();
@@ -170,14 +171,14 @@ impl Client {
 fn is_single_mutation_proposal_refusal(error: &Error) -> bool {
     error.api().is_some_and(|api| {
         api.status == 400
-            && api.code == "invalid_request"
-            && api.message.contains("send one mutation")
+            && api.error.code == ErrorCode::InvalidRequest
+            && api.error.message.contains("send one mutation")
     })
 }
 
 fn send_single_mutations(
     client: &Client,
-    mutations: &[Write],
+    mutations: &[WriteItem],
     range: Range<usize>,
     retry: Retry,
     done: &mut SplitWritten,
@@ -207,7 +208,7 @@ fn send_single_mutations(
 
 /// The batches of a list: runs of mutations, each at most [`MUTATIONS_PER_BATCH`] mutations and
 /// [`BATCH_BYTES`] bytes (one larger mutation is a batch of its own).
-fn plan(mutations: &[Write]) -> Vec<Range<usize>> {
+fn plan(mutations: &[WriteItem]) -> Vec<Range<usize>> {
     let mut batches = Vec::new();
     let (mut start, mut bytes) = (0, 0);
     for (at, mutation) in mutations.iter().enumerate() {

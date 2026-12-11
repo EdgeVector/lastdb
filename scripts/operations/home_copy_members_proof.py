@@ -18,7 +18,6 @@ from benchmarks.node import Node
 from personal_proof_cleanup import cleanup_owned
 from personal_proof_nodes import Device, Relay, require, wait
 from personal_proof_by_id import SYNTHETIC_DEV_ENV_JSON, act, credentials, snapshot_of, uploaded
-from stable_place import expand_manifest_schema
 import v1_records as v1
 
 MEMBER_DB, PLAIN_DB = "with-members", "no-members"
@@ -26,9 +25,10 @@ SCHEMA = "memproof/Note"
 
 
 def place(node, database):
-    body = {"name": SCHEMA, "schema_type": "Hash", "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
-            "fields": {f: {"type": "String", "description": f"members proof {f}"} for f in ("id", "note")}}
-    node.call(f"/api/databases/{database}/apps/declare-schema", {"app_id": "memproof", "schema": expand_manifest_schema(body)})
+    schema = v1.contract.declared_schema(
+        SCHEMA, "Hash", {"primary": {"kind": "hash"}, "alternates": {}}, dict.fromkeys(("id", "note"), "String"),
+        {f: f"members proof {f}" for f in ("id", "note")})
+    node.call(f"/api/databases/{database}/apps/declare-schema", {"app_id": "memproof", "schema": schema})
     v1.write_items(node, [v1.create_item(SCHEMA, {"hash": f"k{n}"}, {"id": f"k{n}", "note": database[:8]}, database=database)
                           for n in range(5)])
 

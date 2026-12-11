@@ -273,36 +273,64 @@ impl Host {
     /// head and the acknowledged position of its spool when it is open. An open database
     /// also has the report of its spool, its commit log and whether its store asks for a
     /// recovery: what `spool` and `commit_log` of the status say of the default database.
-    pub fn database_rows(&self) -> Vec<serde_json::Value> {
+    pub fn database_rows(&self) -> Vec<lastdb_api::StatusDatabaseRow> {
+        use lastdb_api::{
+            ClosedDatabaseState, StatusClosedDatabaseRow, StatusCommitLog, StatusDatabaseRow,
+            StatusOpenDatabaseRow, StatusSpool,
+        };
         let default_id = self.owned.default_id();
-        let mut rows: Vec<(String, serde_json::Value)> = Vec::new();
+        let mut rows: Vec<StatusDatabaseRow> = Vec::new();
         for database in self.databases.all() {
             let runtime = database.store.db_ops().native_runtime();
             let status = runtime.accepted_status();
-            let row = serde_json::json!({
-                "state": "open", "spool_head": status.head, "spool_acked": status.acked,
-                "spool": runtime.accepted_report(),
-                "commit_log": runtime.commit_log_stats(),
-                "requires_recovery": runtime.requires_recovery(),
-            });
-            rows.push((database.id.clone(), row));
+            rows.push(StatusDatabaseRow::Open(StatusOpenDatabaseRow {
+                state: lastdb_api::owner_status::DatabaseStateOpen,
+                spool_head: status.head,
+                spool_acked: status.acked,
+                spool: runtime.accepted_report().map(|report| StatusSpool {
+                    head: report.head,
+                    acked: report.acked,
+                    snapshot_required: report.snapshot_required,
+                    gap: report.gap,
+                    retained_bytes: report.retained_bytes,
+                    uploaded_writer_seq: report.uploaded_writer_seq,
+                }),
+                commit_log: runtime.commit_log_stats().map(|stats| StatusCommitLog {
+                    flushes: stats.flushes,
+                    mean_flush_micros: stats.mean_flush_micros,
+                    total_flush_micros: stats.total_flush_micros,
+                    slowest_flush_micros: stats.slowest_flush_micros,
+                    memory_commits: stats.memory_commits,
+                    memory_bytes: stats.memory_bytes,
+                }),
+                requires_recovery: runtime.requires_recovery(),
+                default: database.id == default_id,
+                id: database.id.clone(),
+            }));
         }
         for (state, list) in [
-            ("waiting", self.databases.waiting()),
-            ("unavailable", self.databases.unavailable()),
+            (ClosedDatabaseState::Waiting, self.databases.waiting()),
+            (
+                ClosedDatabaseState::Unavailable,
+                self.databases.unavailable(),
+            ),
         ] {
             for database in list {
-                rows.push((database.id, serde_json::json!({ "state": state })));
+                rows.push(StatusDatabaseRow::Closed(StatusClosedDatabaseRow {
+                    state,
+                    default: database.id == default_id,
+                    id: database.id,
+                }));
             }
         }
-        rows.sort_by_key(|(id, _)| (id != default_id, id.clone()));
-        rows.into_iter()
-            .map(|(id, mut row)| {
-                row["default"] = serde_json::json!(id == default_id);
-                row["id"] = serde_json::json!(id);
-                row
-            })
-            .collect()
+        rows.sort_by_key(|row| {
+            let id = match row {
+                StatusDatabaseRow::Open(open) => &open.id,
+                StatusDatabaseRow::Closed(closed) => &closed.id,
+            };
+            (id != default_id, id.clone())
+        });
+        rows
     }
 
     /// The acknowledged position of the spool of every open database, by id.

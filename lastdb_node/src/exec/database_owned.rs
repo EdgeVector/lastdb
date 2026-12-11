@@ -1,30 +1,29 @@
 //! Owned database creation, catalog listing, and open-link accept.
 
-use lastdb_api::limits::headers::IDEMPOTENCY_KEY;
+use fold_db::access::AccessContext;
 use lastdb_api::{
-    AcceptDatabaseLinkRequest, CreateDatabaseRequest, DatabasesDatabaseReply, DatabasesListItem,
-    DatabasesListReply,
+    AcceptDatabaseLinkRequest, CreateDatabaseRequest, DatabaseRowState, DatabasesDatabaseReply,
+    DatabasesListItem, DatabasesListReply, Error,
 };
 
-use super::*;
+use super::reply::HostError;
 use crate::host::owned::{self, Entry, OwnedError, ReadKey};
+use crate::host::Host;
 use crate::log_sync::Waited;
-use serde_json::Value;
 
-pub(super) const ACCEPT_PATH: &str = "/api/databases/accept";
-const BODY_LIMIT: usize = 4 * 1024;
+/// The longest share link an accept reads.
+const LINK_LIMIT: usize = 4 * 1024;
 
-pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> UdsResponse {
-    let Some(body) = decode::<CreateDatabaseRequest>(req, BODY_LIMIT) else {
-        return error_response(400, create_decode_message(req), ctx);
-    };
-    if let Err(error) = owned::validate_create(&body.name) {
-        return fail(error, ctx);
-    }
-    let source = match create_source(req, &body) {
-        Ok(source) => source,
-        Err(message) => return error_response(400, message, ctx),
-    };
+/// `POST /api/databases`: create a database, or join one another device of this owner created.
+pub(super) async fn create(
+    body: CreateDatabaseRequest,
+    idempotency_key: Option<&str>,
+    ctx: &AccessContext,
+    host: &Host,
+) -> Result<DatabasesDatabaseReply, Error> {
+    owned::validate_create(&body.name).map_err(fail)?;
+    let source =
+        create_source(idempotency_key, &body).map_err(|message| HostError::new(400, message))?;
     let creating = host.owned.lock_creating().await;
     let created = host
         .owned
@@ -46,17 +45,19 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
             // A database this device joins opens once the relay gives its birth. Until then
             // it waits, and the reply names it as any registered database.
             if let Waited::Failed(error) = crate::log_sync::open_waiting(host, &entry.id).await {
-                return error_response(503, &format!("the database did not open: {error}"), ctx);
+                return Err(
+                    HostError::new(503, format!("the database did not open: {error}")).into(),
+                );
             }
             crate::log_sync::wake_retry_now();
             let database = describe_entry(host, &entry).await;
-            json_ok(&DatabasesDatabaseReply {
+            Ok(DatabasesDatabaseReply {
                 ok: true,
                 user_hash: ctx.user_id.clone(),
                 database,
             })
         }
-        Err(error) => fail(error, ctx),
+        Err(error) => Err(fail(error)),
     }
 }
 
@@ -65,10 +66,10 @@ pub(super) async fn create(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
 /// the same database. It may instead name the `databaseId` of a database another device of this
 /// owner created, to join it; that device has no birth material and takes the birth from the relay.
 fn create_source(
-    req: &UdsRequest,
+    idempotency_key: Option<&str>,
     body: &CreateDatabaseRequest,
 ) -> Result<owned::Source, &'static str> {
-    match (req.header(IDEMPOTENCY_KEY), body.database_id.as_deref()) {
+    match (idempotency_key, body.database_id.as_deref()) {
         (None, None) => Ok(owned::Source::Fresh),
         (Some(_), Some(_)) => Err("a join by databaseId takes no Idempotency-Key"),
         (Some(key), None) if valid_create_key(key) => Ok(owned::Source::Keyed(key.to_owned())),
@@ -85,12 +86,13 @@ fn valid_create_key(key: &str) -> bool {
         && key.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
-pub(super) async fn list(ctx: &AccessContext, host: &Host) -> UdsResponse {
+/// `GET /api/databases`: every database of this node.
+pub(super) async fn list(ctx: &AccessContext, host: &Host) -> Result<DatabasesListReply, Error> {
     let mut databases = Vec::new();
     for entry in &host.owned.rows() {
         databases.push(describe_entry(host, entry).await);
     }
-    json_ok(&DatabasesListReply {
+    Ok(DatabasesListReply {
         ok: true,
         user_hash: ctx.user_id.clone(),
         databases,
@@ -131,15 +133,17 @@ fn api_role(role: mutation_log::Role) -> lastdb_api::Role {
     }
 }
 
-pub(super) async fn accept(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> UdsResponse {
-    if req.body.len() > 4096 {
-        return error_response(400, "invalid link", ctx);
+/// `POST /api/databases/accept`: register a database from a share link.
+pub(super) async fn accept(
+    body: AcceptDatabaseLinkRequest,
+    ctx: &AccessContext,
+    host: &Host,
+) -> Result<DatabasesDatabaseReply, Error> {
+    if body.link.len() > LINK_LIMIT {
+        return Err(HostError::new(400, "invalid link").into());
     }
-    let Ok(body) = serde_json::from_slice::<AcceptDatabaseLinkRequest>(&req.body) else {
-        return error_response(400, "invalid link", ctx);
-    };
     let Ok(opened) = crate::share_link::open(&body.link) else {
-        return error_response(400, "invalid link", ctx);
+        return Err(HostError::new(400, "invalid link").into());
     };
     let creating = host.owned.lock_creating().await;
     match host
@@ -154,17 +158,17 @@ pub(super) async fn accept(req: &UdsRequest, ctx: &AccessContext, host: &Host) -
                     %error,
                     "a received database did not open"
                 );
-                return fail(OwnedError::Unavailable, ctx);
+                return Err(fail(OwnedError::Unavailable));
             }
             crate::log_sync::wake_retry_now();
             let database = describe_entry(host, &entry).await;
-            json_ok(&DatabasesDatabaseReply {
+            Ok(DatabasesDatabaseReply {
                 ok: true,
                 user_hash: ctx.user_id.clone(),
                 database,
             })
         }
-        Err(error) => fail(error, ctx),
+        Err(error) => Err(fail(error)),
     }
 }
 
@@ -172,7 +176,7 @@ fn row(entry: &Entry) -> DatabasesListItem {
     DatabasesListItem {
         id: entry.id.clone(),
         name: entry.name.clone(),
-        state: "ready".to_owned(),
+        state: DatabaseRowState::Ready,
         ..DatabasesListItem::default()
     }
 }
@@ -183,32 +187,16 @@ async fn received_row(host: &Host, entry: &Entry, owner: &str) -> DatabasesListI
         id: entry.id.clone(),
         publisher: Some(owner.to_owned()),
         name: entry.name.clone(),
-        state: if ready { "ready" } else { "restoring" }.to_owned(),
+        state: if ready {
+            DatabaseRowState::Ready
+        } else {
+            DatabaseRowState::Restoring
+        },
         publish: Some(crate::log_sync::publish_row(&entry.id, true)),
         ..DatabasesListItem::default()
     }
 }
 
-fn fail(error: OwnedError, ctx: &AccessContext) -> UdsResponse {
-    render(Err(error.into()), ctx)
-}
-
-fn decode<T: serde::de::DeserializeOwned>(req: &UdsRequest, limit: usize) -> Option<T> {
-    if req.body.len() > limit {
-        return None;
-    }
-    serde_json::from_slice(&req.body).ok()
-}
-
-fn create_decode_message(req: &UdsRequest) -> &'static str {
-    let Ok(value) = serde_json::from_slice::<Value>(&req.body) else {
-        return "invalid database name";
-    };
-    if value.get("kind").is_some() {
-        "unknown field kind"
-    } else if value.get("spec").is_some() {
-        "unknown field spec"
-    } else {
-        "invalid database name"
-    }
+fn fail(error: OwnedError) -> Error {
+    HostError::from(error).into()
 }

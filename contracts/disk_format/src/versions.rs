@@ -57,7 +57,7 @@ pub const ACCEPTED_BODY_VERSION: u16 = 1;
 pub const REGISTRY_FORMAT: u32 = 2;
 
 /// Installed-app grants `app-grants.json` format version.
-pub const APP_GRANTS_VERSION: u32 = 1;
+pub const APP_GRANTS_VERSION: u32 = 2;
 
 /// Managed-apps `private-lists.json` format version.
 pub const PRIVATE_LISTS_VERSION: u32 = 1;

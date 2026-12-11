@@ -10,6 +10,7 @@ import socket
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from v1_records import contract  # noqa: E402
 from dev_session_security import sign_revocation_entry, sign_rotation_entry
 
 MAILBOX_APP = "mailbox-managed"
@@ -70,13 +71,7 @@ def _uds_post(sock_path, route, payload, headers=None):
         hdrs = {"Content-Type": "application/json", **(headers or {})}
         conn.request("POST", route, json.dumps(payload), hdrs)
         resp = conn.getresponse()
-        raw = resp.read()
-        if not raw:
-            return resp.status, {}
-        try:
-            return resp.status, json.loads(raw)
-        except json.JSONDecodeError:
-            return resp.status, {"raw": raw.decode("utf-8", errors="replace")}
+        return resp.status, json.loads(resp.read())
     finally:
         conn.close()
 
@@ -91,12 +86,12 @@ def _init_repo(repo_dir, origin, app_id, version, access, script_text, schemas=N
     manifest = {
         "app_id": app_id,
         "version": version,
+        "app_api_version": contract.APP_API_VERSION,
         "audience": "public",
         "metadata": {
             "display_name": app_id,
             "description": f"LastDB app {app_id}.",
         },
-        "dependencies": {},
         "schemas": schemas or [],
         "access": access,
         "install": {
@@ -104,6 +99,7 @@ def _init_repo(repo_dir, origin, app_id, version, access, script_text, schemas=N
             "links": [{"source": f"bin/{app_id}", "command": app_id}],
         },
     }
+    contract.validate("AppManifest", manifest)
     (repo_dir / "lastdb-app.json").write_text(json.dumps(manifest, indent=2) + "\n")
     if not (repo_dir / ".git").exists():
         run(repo_dir, "git", "init", "-q")
@@ -135,7 +131,7 @@ def _verify_owner_app_id_reserved(owner_socket, source, exec_node, h_index):
     from dev_session_quickstart import require, run
 
     for candidate in ("owner", "OWNER"):
-        st, body = _uds_post(owner_socket, "/api/apps/register", {
+        st, body = _uds_post(owner_socket, "/api/apps/register", {"app_api_version": contract.APP_API_VERSION,
             "app": candidate,
             "access": {"read": [], "write": [], "extensions": []},
         })
@@ -144,11 +140,11 @@ def _verify_owner_app_id_reserved(owner_socket, source, exec_node, h_index):
               "--index", str(h_index), "--accept-install", "--json", expected=None, capture_err=True)
     require("invalid" in err.lower() or "owner" in err.lower(), f"install owner was not rejected: {err}")
 
-    st, signed = _uds_post(owner_socket, "/v1/x/mailbox",
-                           {"action": "sign", "purpose": "owner-check", "payload": {"who": "owner"}})
+    st, signed = _uds_post(owner_socket, "/v1/x/mailbox", contract.action_request(
+        "mailbox", "sign", purpose="owner-check", payload={"who": "owner"}))
     require(st == 200 and "statement" in signed, f"owner mailbox sign failed: {st} {signed}")
-    st, ver = _uds_post(owner_socket, "/v1/x/mailbox",
-                        {"action": "verify", "purpose": "owner-check", "statement": signed["statement"]})
+    st, ver = _uds_post(owner_socket, "/v1/x/mailbox", contract.action_request(
+        "mailbox", "verify", purpose="owner-check", statement=signed["statement"]))
     require(st == 200 and ver.get("payload") == {"who": "owner"}, f"owner mailbox verify failed: {st} {ver}")
     return signed["statement"]
 

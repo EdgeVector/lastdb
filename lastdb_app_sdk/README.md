@@ -3,20 +3,18 @@
 The runtime SDK for LastDB apps. A dependency-free TypeScript client over a
 node's Unix socket.
 
-App API calls are `read`, `write`, `app_bind`, `changes`, `databases`, and `mailbox`. Those shapes
-are defined in `contracts/lastdb_api` (`contracts/snapshots/lastdb-app-api.openapi.json`).
-The TypeScript types are generated from that contract.
+Everything on the wire comes from one contract, `contracts/lastdb_api`, through its two
+OpenAPI documents (`contracts/snapshots/lastdb-app-api.openapi.json` and
+`contracts/snapshots/lastdb-owner-api.openapi.json`). `src/contract.generated.ts` holds every
+request and reply type, the route table `ROUTES` (method, path, request, reply per operation
+id), the reply type of each `databases` and `mailbox` action (`ActionReplies`), the versions
+and the limits. `src/contract.schemas.generated.ts` holds the schemas as data: the client checks
+every request before it is sent and every reply when it arrives, and every object is closed.
+Regenerate both with `python3 scripts/lints/app_api_types.py --write`; CI runs `--check`.
 
-On the app socket, `listSchemas()`, `getSchema()`, and `resolveSchema()` route
-through `POST /v1/x/databases` (`action: 'schemas'`, which works under schema
-read grants without the `databases` extension), and `listDatabases()`,
-`createDatabase()`, and `getWriteStatus()` route through `POST /v1/x/databases`
-(`action: 'list'`, `'create'`, and `'write_status'`). `GET /api/version` (`version`,
-`requireApiVersion`) is served on `owner.sock` and bound per-app capability sockets
-(`/tmp/lastdb-app-<uuid>/<N>`), though not shared `apps.sock`. The owner socket also
-serves `autoIdentity` and the `/api/*` catalog routes.
-`LASTDB_SDK_API_VERSION` and `LASTDB_MIN_SUPPORTED_API_VERSION`
-are generated from the node source.
+There is one protocol version. `LASTDB_API_VERSION` and `LASTDB_APP_API_VERSION` must equal the
+node's `api_version` and `app_api_version` exactly; `connect()` checks both and throws
+`VersionMismatchError` otherwise. There is no supported range.
 
 ## Install
 
@@ -24,7 +22,7 @@ For a new app, start with [Build and publish a LastDB app](https://github.com/Ed
 For an existing app, install the exact version from npm and commit the lockfile.
 
 ```bash
-bun add --exact @lastdb/app-sdk@0.29.1
+bun add --exact @lastdb/app-sdk@1.0.0
 ```
 
 See the [SDK release runbook](https://github.com/EdgeVector/lastdb/blob/main/docs/runbooks/app-sdk-release.md)
@@ -55,8 +53,8 @@ warnings; it never blocks on them.
 ```ts
 import { connect } from '@lastdb/app-sdk';
 
-// Uses explicit socketPath when passed, else discovers LASTDB_SOCKET_PATH ->
-// FOLDDB_SOCKET_PATH -> the owner socket inside LASTDB_HOME (defaults to ~/.lastdb).
+// Uses socketPath when passed, else LASTDB_SOCKET_PATH, else owner.sock inside
+// LASTDB_HOME (default ~/.lastdb).
 const db = await connect({ appId: 'my-app' });
 
 await db.write([
@@ -80,13 +78,13 @@ For synchronous setup when the caller has already resolved `socketPath`, use
 `ownerClient`:
 
 ```ts
-import { ownerClient, LASTDB_SDK_API_VERSION } from '@lastdb/app-sdk';
+import { ownerClient } from '@lastdb/app-sdk';
 
 const db = ownerClient({
   appId: 'my-app',
   socketPath: '/Users/me/.lastdb/owner.sock',
 });
-await db.requireApiVersion(LASTDB_SDK_API_VERSION);
+await db.checkVersion();
 ```
 
 ## Run a local org
@@ -168,68 +166,44 @@ with the status of its command.
 
 ## Named databases
 
-`listDatabases` reads `GET /api/databases` on the owner socket and `POST /v1/x/databases`
-(`action: 'list'`) on an app socket: every database of the node, one row
-each. A row says what this node's key may do there (`may`: `read`, `write`,
-`propose`, `attach_files`, `grant`, `snapshot`, `cleanup`), the role the birth
-and the grants give it (`role`), and whether a call that names no database
-reaches it (`default`). It names no kind of database. `createDatabase` calls
-`POST /api/databases` on the owner socket and `POST /v1/x/databases` (`action: 'create'`)
-on an app socket. Every database is made the same way. `databaseId` joins a database
-that another device of the same owner created; its writes answer 503
-`birth_pending` until the birth arrives from the relay. A node keeps no sharing spec, so
-there is no `bindDatabaseSpec`, and a row has no `sharingMode` or `spec`. `select` returns a new
-client bound to one database ID or alias without mutating the existing client.
-That selection is the database for schema list, schema get, and `getWriteStatus`.
-
-`read`, `write`, and `changes` do not copy it. Name the database with the
-`database` field on each item. Omit `database` to address the default database.
+`listDatabases()` sends the `databases` action `list`: every database of the node, one
+`DatabasesListItem` each. A row says what this node's key may do there (`may`), the role the
+grants give it (`role`), and whether a call that names no database reaches it (`default`).
+`createDatabase({ name, databaseId? })` sends the action `create` and returns the new row.
+`databaseId` joins a database that another device of the same owner created; its writes answer
+503 `birth_pending` until the birth arrives from the relay. `select(id)` returns a new client
+whose schema and database helpers use that database. `read`, `write`, and `changes` do not copy
+it: name the database with the `database` field on each item, or omit it for the default database.
 
 ```ts
 const root = await connect({ appId: 'photos' });
 const created = await root.createDatabase({ name: 'photo-drafts' });
-const drafts = root.select(created.id);
-const same = await connect({ appId: 'photos', databaseId: created.name ?? created.id });
 const [album] = await root.read([
   { database: created.id, schema: 'photos/Album', key: { hash: 'vacation' } },
 ]);
 ```
 
-On the owner socket, schema list and schema get on a selected database use
-`/api/databases/<selector>/...`. On an app socket, `listSchemas()`, `getSchema()`,
-and `resolveSchema()` route through `POST /v1/x/databases` (`action: 'schemas'`)
-and work under schema read grants without the `databases` extension.
+The schema helpers (`listSchemas()`, `getSchema(name)`, `resolveSchema(descriptor)`) send the
+action `schemas` and return `SchemaListRow` values. On an app socket that action works under
+schema read grants without the `databases` extension.
 
 ## Set up sharing with People
 
-Sharing setup is done with People's own client, `@lastdb/people-client`.
-`peopleClient` ships with the People app at
-[EdgeVector/people `client/`](https://github.com/EdgeVector/people/tree/main/client)
-and calls the installed `people` command. This package is the data client.
-Point both at the same LastDB home. The People client returns the stable
-database ID.
+Sharing setup is done with People's own client, `@lastdb/people-client`, which ships with
+the People app and calls the installed `people` command. This package is the data client.
+Point both at the same LastDB home. The People client returns the database ID.
 
-Every database is read with `read` and written with `write`, with `database`
-set to its ID. The node does what the grants of the database let its key do.
-A key that may write directly gets `{ status: 'applied', written, revisions }`: the record is on
-disk. A key that may only propose gets `{ status: 'pending', mutation_id,
-submission_sequence }`: the node signed a proposal of the one mutation and
-wrote no record, and the database changes only when a node that may decide the
-proposal publishes it. A key that may do neither is refused with `AppApiError`
-403 `permission_denied`.
+Every database is read with `read` and written with `write`, with `database` set to its ID. A
+key that may write directly gets a `WriteResult` (`status: 'applied'`). A key that may only
+propose gets a `WritePending` (`status: 'pending'`, `mutation_id`, `submission_sequence`): the
+node signed a proposal of the one mutation and wrote no record. A key that may do neither is
+refused with `AppApiError` 403 `permission_denied`. A change the record rule of the database
+would not accept is refused at once with `not_record_creator` (403) or
+`expected_state_mismatch` (409).
 
-Before the node signs a proposal it runs the record rule of the database on it,
-from its own store. A change that would not be accepted is refused at once and
-never sent: the `AppApiError` code is `not_record_creator` (403: a `submit`
-member's change to a record another node created) or `expected_state_mismatch`
-(409: the record is not in the state the mutation expects; read it again). A
-proposal carries one mutation and no file.
-
-Pass `idempotencyKey` (a lowercase UUID) to name the proposal; a retry with the
-same key and body finds the proposal already signed. `getWriteStatus(mutationId)`
-on a client selected to that database reports `pending`, `published`,
-`not_accepted`, or `unknown`. A write the node applied itself does not wait and
-is `unknown` there.
+Pass `idempotencyKey` (a lowercase UUID) to name the proposal. `getWriteStatus(mutationId)` on
+a client selected to that database returns a `DatabasesStatusReply` whose `status` is
+`pending`, `published`, `not_accepted`, or `unknown`.
 
 ```ts
 import { randomUUID } from 'node:crypto';
@@ -248,211 +222,74 @@ if (answer.status === 'pending') {
 }
 ```
 
-## Owner and convenience operations
+## Client calls
 
-- `version()`, `requireApiVersion(required)` — `GET /api/version` (served on `owner.sock`
-  and bound per-app capability sockets `/tmp/lastdb-app-<uuid>/<N>`, though not shared `apps.sock`).
-- `autoIdentity()` — `GET /api/system/auto-identity` (owner socket).
-- `listSchemas()`, `getSchema(schemaName)`, `resolveSchema(descriptor)` —
-  schema catalog (`GET /api/schemas` / `GET /api/schema/<name>` on the owner socket;
-  `POST /v1/x/databases` `action: 'schemas'` on the app socket, where schema read
-  grants suffice without the `databases` extension).
-- `listDatabases()`, `createDatabase(req, options?)` (optional `{ idempotencyKey }`),
-  `select(id)` — named databases (`GET /api/databases` / `POST /api/databases` on the owner
-  socket; `POST /v1/x/databases` `action: 'list'` / `'create'` on an app socket granted the
-  `databases` extension).
-- `getWriteStatus(mutationId)` — what became of a write that answered `pending`.
-  Calls `POST /v1/x/databases` (`action: 'write_status'`), so it works on both the
-  owner socket and an app socket granted the `databases` extension.
-
-## App API
+- `read(reads)`, `write(mutations, { idempotencyKey? })`, `changes(request)`,
+  `appBind(request)`, `databases(request, { timeoutMs?, idempotencyKey? })` and
+  `mailbox(request)`: the app API. `databases` and `mailbox` return the reply type of the
+  action they send (`ActionReplies`).
+- `listSchemas()`, `getSchema(name)`, `resolveSchema(descriptor)`, `listDatabases()`,
+  `createDatabase(input)`, `getWriteStatus(mutationId)`: `databases` actions.
+- `version()`, `checkVersion()`, `autoIdentity()`: owner-socket routes (`version` is also
+  served on bound capability sockets).
+- `call(operationId, request, params)`: any route of `ROUTES`, typed by `RouteTypes`. A route
+  under `/api/databases/{database}/` takes `{ database }` as `params`.
 
 An app started by the LastDB launcher runs on the app socket. The launcher sets
-`LASTDB_SOCKET_PATH` to that socket and `LASTDB_APP` to the app id. On an app
-socket (`apps.sock` or a bound capability socket), `read`, `write`, `appBind`,
-`changes`, `databases`, and `mailbox` (along with the convenience wrappers
-`listSchemas()`, `getSchema()`, `resolveSchema()`, `listDatabases()`,
-`createDatabase()`, and `getWriteStatus()`) send `LASTDB_APP` (or the client's
-`appId` when `LASTDB_APP` is unset) as `X-LastDB-App` unless `withAppId(appId)`
-overrides it, `connect({ appId, socketPath })` / `ownerClient({ appId, socketPath })`
-targets an explicit bound capability socket (`lastdb-app-*` or `lastdb-launched-*`)
-with a different `appId`, or `defaultHeaders` provides an explicit `X-LastDB-App`
-header. On the owner socket (`owner.sock`), `X-LastDB-App` is omitted unless
-`withAppId(appId)`, `LASTDB_APP`, or `defaultHeaders['X-LastDB-App']` is explicitly
-set, keeping owner calls unattributed for cross-namespace `declare_schema`. Shared
-`apps.sock` serves only `/v1/*` calls; bound per-app capability sockets
-(`/tmp/lastdb-app-<uuid>/<N>`) also answer `GET /api/version`.
+`LASTDB_SOCKET_PATH` to that socket and `LASTDB_APP` to the app id. App API calls send
+`LASTDB_APP` (or the client's `appId` on an app socket) as `X-LastDB-App`, unless
+`withAppId(appId)` overrides it, an explicit bound capability socket was given with another
+`appId`, or `defaultHeaders` already carries `X-LastDB-App`. On the owner socket the header is
+omitted unless one of those sets it.
 
-Pass `database` on a read, a mutation, or `changes` to name a database. These
-methods do not copy the database chosen by `select`. An omitted `database`
-addresses the default database.
+A read names `schema` and one of `key` (`KeyInput`, `hash` required), `range`, or neither for a
+key list (`keys_only`). A read that matches none of these forms is refused before it is sent.
+A result is a records page, a keys page, or an `ErrorEnvelope`: a per-item error is returned,
+not thrown. A write item is `WriteCreate`, `WriteReplace` or `WriteDelete`, chosen by `op`.
 
-- `read(reads)` posts `{ reads }` to `POST /v1/read` and returns one result per
-  read, in order. A result is `{ records, next_cursor }`, `{ keys, next_cursor }`
-  when the read sets `keys_only: true`, or `{ error: { code, message, index?, reason? } }`.
-  A per-item error is returned. It is not thrown. Each read names `schema` and
-  exactly one of `key` or `range`, and may set `via`, `limit`, `cursor`,
-  `file: true`, and `keys_only: true`. A read with `keys_only: true` and
-  neither `key` nor `range` lists the primary keys of the schema; follow
-  `next_cursor` for the next page. `range` is one of seven forms: three text
-  forms for the primary key (`{ hash }`, `{ hash, prefix }`, `{ hash, start, end }`,
-  with `{ hash }` also serving alternate-key fields) plus four typed-value forms
-  for a marked alternate-key or sorted field (`{}` for sorted, `{ hash?, prefix }`,
-  `{ hash?, start, end? }`, and `{ hash?, end }` with `OrderValue[]` bounds). On
-  the owner socket, `file: true` with `file_dir` set to an existing directory asks
-  the node to name the file. `file_dir` is refused on the app socket. Inline file
-  bytes (`inline_file`) are returned inline with each record on non-`keys_only` reads.
-- `write(mutations, options?)` posts `{ mutations }` to `POST /v1/write` and returns
-  `{ status: 'applied', written, revisions }` after the write is on disk, or the
-  `pending` answer where this node's key may only propose. `create` carries
-  `record` and optional `file` / `inline_file`, and no `revision`. `replace`
-  adds `revision`. `delete` carries `revision` and no `record`, `file`, or `inline_file`.
-  `file` and `inline_file` are `{ path, name?, media_type? }`, a path on disk. On `replace`,
-  JSON `null` clears the record's file or inline file. Omitting it keeps it. Every
-  mutation in one list names the same database.
-- `appBind({ app, database?, launcher_dir? })` posts to `POST /v1/x/app_bind` and returns
-  `{ socket, data_dir }` for a registered target app. Requires the `app_bind` extension
-  on an app socket. Connect to `socket` in-process via
-  `await connect({ appId: app, socketPath: socket })` (or `client.withAppId(app)`).
-- `changes({ after?, limit?, schemas?, database?, refresh? })` posts that object to
-  `POST /v1/x/changes` and returns `{ id, head, through, gap, changes }`.
-  Omit `after` and the read starts at 0. Set `refresh: true` to record
-  foreground demand for a background relay refresh. The reply still uses the
-  local feed immediately; later polls may reflect new data. Omit it for a
-  passive read.
-- `databases(body, options?)` posts one action to `POST /v1/x/databases`
-  (`options` is a timeout in milliseconds or `{ timeoutMs?, idempotencyKey? }`).
-  The reply type follows `body.action`. The body is the owner route's JSON.
-  On an app socket, `action: 'schemas'` is permitted under the app's schema read
-  grants without the `databases` extension and restricts returned `schemas` and
-  `newer_identity_algo_*` aggregates to read-granted schemas; every other action
-  requires the `databases` extension.
-- `mailbox(request)` posts one action (`identity`, `sign`, `verify`, `seal`, `open`,
-  `register_voucher`, `upload`, or `fetch`) to `POST /v1/x/mailbox` and returns
-  `{ ok: true, ... }`. Requires the `mailbox` extension on an app socket; binary
-  `statement`, `plaintext`, and `object` fields use canonical standard-padded base64.
+The limits are exported as `APP_API_READS_PER_REQUEST`, `APP_API_MUTATIONS_PER_REQUEST`,
+`APP_API_READ_PAGE_DEFAULT`, `APP_API_READ_PAGE_CAP`, `APP_API_CHANGES_PAGE_DEFAULT`,
+`APP_API_CHANGES_PAGE_CAP`, `APP_API_CHANGES_KEPT`, `APP_API_MANIFEST_ACCESS_ENTRIES` and
+`APP_API_MAX_BODY_BYTES`. Every value of a closed string enum is exported as
+`<Name>Values`, for example `ErrorCodeValues`.
 
-Version 0.29.1 types the optional explicit environment for voucher registration;
-paid operations require it to match the saved connected account when provided.
-Version 0.29.0 follows node API 55 (`MIN_SUPPORTED_API_VERSION` 52): adds the permission-gated
-`mailbox()` API, durable grant retry keys, and exact-entry grant publication status.
-It keeps the same supported node floor; apps check the advertised `mailbox` extension
-before using mailbox operations.
-Version 0.28.0 follows node API 55 (`MIN_SUPPORTED_API_VERSION` 52): adds `refresh` on
-`changes()` / `Changes::refresh`, updates `DatabasesListItem` (`id`, `name`, `publisher`,
-`state`, grant-backed `role`), accepts additive error codes/reasons forward-compatibly, and
-stops sending `X-LastDB-App` implicitly on owner-socket (`owner.sock`) calls.
-Version 0.27.0 replaced `'enrolling'` with `'upgrading'` in `BUSY_CODES` for 503
-prepare-stop upgrade holds, removed the stale `DatabasesSpec` type, and exported
-`AllSchemas`, `ListingSchemaSide`, `ManifestSchemaSide`, `OrderValue`,
-`RangeSorted`, `RangeFieldPrefix`, `RangeFieldFrom`, and `RangeFieldUntil`.
-Version 0.26.0 follows node API 52. The TypeScript SDK is unchanged. The Rust client crate gains
-`Client::list_schemas()` and `list_schemas_in(database)`, the twin of `listSchemas()`: they use the `schemas`
-action of `POST /v1/x/databases` on the app socket, so an app does not call `GET /api/schemas` or look for
-the owner socket.
-Version 0.25.0 followed node API 52 and added the code `schema_absent` (`SCHEMA_ABSENT_CODE`, `isSchemaAbsent()`) and
-`BUSY_CODES` with `isBusy()`. The Rust client crate gains `retry_busy`, `read_many`, `write_many`, `node_status` and `node_ops`.
-Version 0.24.0 followed node API 52: the `sharingMode` member of `CreateDatabaseRequest` and of `ListedDatabase`, the `spec` member of `ListedDatabase` and the type `DatabaseSpec` are removed.
-Version 0.23.0 followed node API 52: `bindDatabaseSpec()` is removed (a node keeps no sharing spec), and
-`databaseId` on a create no longer needs `sharingMode`.
-Version 0.22.0 followed node API 51: `write()` takes no `alternates`; the types `Alternates` and
-`AlternateValue` are removed. Mark a field as an alternate key in the schema instead.
-Version 0.21.0 followed node API 50: `submitProposal()`, `changeRecord()` and
-`getShareSubmissionStatus()` are removed (`write()` and `getWriteStatus()` do
-their work on every database), and a database row has `may`, `role` and
-`default` and no `kind`, `access` or `selfAccess`. Version 0.19.0 added `databases()` and takes the app API types from `contracts/snapshots/lastdb-app-api.openapi.json`.
-Regenerate them with `python3 scripts/lints/app_api_types.py --write`.
-CI runs the same script with `--check` and fails when the committed file differs.
-`src/interface.ts` lists each app API call and the function that makes it; `scripts/lints/sdk_interface.py` fails in CI when a call of that file has no function, or a function names a call the node no longer serves.
-Use the schema names: `ReadItem`, `WriteItem`, `AppBindExtensionRequest`,
-`AppBindExtensionReply`, `ChangesRequest`, `ChangesReply`, `ChangeEntry`,
-`ReadResult`, `WriteResult`, `Record`, `FileInfo`, `FileLink`, `InlineFileInfo`,
-`Range`, `ErrorEnvelope`, `WriteCreate`, `WriteReplace`, `WriteDelete`,
-`DatabasesRequest`, `DatabasesReplyFor`, `MailboxHeader`, `MailboxRequest`,
-and `MailboxReply`.
-`AppApiError` is the class for a refused reply.
+`src/interface.ts` lists each app API call and the function that makes it;
+`scripts/lints/sdk_interface.py` fails in CI when a call has no function.
 
-A read list holds at most 64 items. A write list holds at most 1024 mutations.
-A read page defaults to 100 and is capped at 1000. A changes page defaults to
-500 and is capped at 500. The node keeps the newest 250000 change entries. The
-app socket accepts a body of at most 8388608 bytes. A manifest access list holds
-at most 256 names. The exported constants are `APP_API_READS_PER_REQUEST`,
-`APP_API_MUTATIONS_PER_REQUEST`, `APP_API_READ_PAGE_DEFAULT`,
-`APP_API_READ_PAGE_CAP`, `APP_API_CHANGES_PAGE_DEFAULT`,
-`APP_API_CHANGES_PAGE_CAP`, `APP_API_CHANGES_KEPT`,
-`APP_API_MANIFEST_ACCESS_ENTRIES`, `APP_API_MAX_BODY_BYTES`,
-`APP_API_ERROR_CODES`, and `APP_API_ERROR_REASONS`.
+## Errors
 
-A non-200 reply throws `AppApiError` with `status`, `code`, and `message`
-from `{ "error": { "code", "message" } }`, plus `retryAfter` (in seconds) when
-the node sends a `Retry-After` header. A refusal that names one mutation
-also sets `index`. A write whose condition failed also sets `reason`:
-`exists`, `absent`, or `revision`.
+- `AppApiError`: the node refused. Every refusal is an `ErrorEnvelope`; the error carries
+  `.status`, `.code` (`ErrorCode`), `.message`, and when the node sent them `.index`,
+  `.reason` (`exists`, `absent`, `revision`), `.detail` (`ErrorDetail`) and `.retryAfter`.
+- `UnexpectedResponseError`: a request or a reply that does not match the contract.
+- `VersionMismatchError`: the node speaks another `api_version` or `app_api_version`.
+- `TransportError`: no socket, a timeout, or a reply that is not JSON.
 
-A read through an alternate key that the node is still filling waits up to
-10 seconds and is then refused with the code `key_filling` (`KEY_FILLING_CODE`).
-`isKeyFilling(failure)` is true for that refusal, whether it is a thrown
-`AppApiError` or one failed item of a `read()` list (`{ error: { code } }`).
-Read again; do not match the message text.
-
-A request that names a schema this node does not hold (the app's schema is not installed or
-not loaded here) is refused with HTTP 404 and the code `schema_absent`
-(`SCHEMA_ABSENT_CODE`). `isSchemaAbsent(failure)` takes the same shapes as `isKeyFilling`.
-Install or declare the schema; a retry does not help.
-
-The node refuses with `busy`, `upgrading` or `birth_pending` (`BUSY_CODES`; HTTP 503) before it
-changes anything when it is loaded or not ready. `isBusy(failure)` is true for those codes. A
-`grant`, `remove_member`, or `publication_status` call before the first snapshot is published is
-`busy` with `Retry-After`; send the same call again after the wait. The same
-call can succeed a little later; wait for `AppApiError.retryAfter` when it is sent. Never send a write
-again after a timeout (the outcome is unknown) or a `conflict`. A `create`, `replace` or `delete` carries
-a condition, so a write sent again after a busy refusal cannot apply twice.
-
-This SDK has the predicates and the codes. The Rust crate `lastdb_app_client` also has
-convenience helpers (`retry_busy`, `read_many`, `write_many`, `node_status`, `node_ops`); this SDK has no
-retry or splitting helper, and its client takes `timeoutMs`.
+`isKeyFilling(failure)` is true for `key_filling` (an alternate key still being filled; read
+again). `isSchemaAbsent(failure)` is true for `schema_absent` (install or declare the schema).
+`isBusy(failure)` is true for `busy`, `upgrading` and `birth_pending` (`BUSY_CODES`): the same
+call can succeed a little later; wait for `retryAfter` when it is sent. Each takes a thrown
+`AppApiError` or one failed `read()` item. Never send a write again after a timeout or a
+`conflict`.
 
 ```ts
-const [page] = await db.read([
-  { schema: 'notes/Note', key: { hash: 'n1', range: null } },
-]);
+const [page] = await db.read([{ schema: 'notes/Note', key: { hash: 'n1' } }]);
 if (page !== undefined && 'records' in page) {
   const current = page.records[0];
-  if (current !== undefined) {
+  if (current !== undefined && current.key.hash !== null) {
     const saved = await db.write([
       {
         schema: 'notes/Note',
         op: 'replace',
-        key: current.key,
+        key: { hash: current.key.hash },
         revision: current.revision,
         record: { ...current.record, title: 'updated' },
       },
     ]);
-    if (saved.status === 'applied') {
-      console.log(saved.written, saved.revisions);
-    }
+    if (saved.status === 'applied') console.log(saved.written, saved.revisions);
   }
 }
-const feed = await db.changes({ after: 1200, schemas: ['notes/Note'] });
-console.log(feed.head, feed.gap, feed.changes);
 ```
-
-## Typed errors
-
-- `NodeTooOldError` — `GET /api/version` reported a lower `api_version` than
-  required.
-- `CasConflictError` — `409 {error: "cas_conflict"}` with `.schema`, `.key`,
-  `.expected`, `.actual`, and `.body`.
-- `RequestRejectedError` — `400` / `404` / non-CAS `409` / `413` request or
-  target rejection with `.kind`, `.status`, and `.body`.
-- `PermissionDeniedError` — `403` posture or namespace denial with `.category`.
-- `AuthenticationRequiredError` — `401` credential failure.
-- `AppApiError` — non-200 reply from `read`, `write`, `appBind`, `changes`, `databases`, or `mailbox`, with
-  `.status`, `.code`, `.message`, and optional `.retryAfter`. A refusal that names one mutation also
-  sets `.index`. A failed write condition also sets `.reason` (`exists`,
-  `absent`, or `revision`). A per-item read error is a result, not this class.
-- `TransportError` / `UnexpectedResponseError` — socket or timeout failure, or
-  an HTTP status this client does not model.
 
 ## Development
 

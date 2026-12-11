@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use app_identity_crypto::DependencyRequirements;
 use lastdb_node::profile::endpoints::Environment;
 
-use super::{Catalog, ManagedReceipt, Resolution};
+use super::{Catalog, ManagedAppReceiptFile, Resolution};
+use crate::app_registry_index::{managed::ReceiptExt, ListEntry};
 
 #[derive(Default)]
 pub(in super::super::super) struct CompatibilityTracker {
@@ -89,25 +90,25 @@ impl CompatibilityTracker {
     pub(in super::super::super) fn incompatible_selected(
         &self,
         selected: &[Resolution],
-        installed: &BTreeMap<String, ManagedReceipt>,
+        installed: &BTreeMap<String, ManagedAppReceiptFile>,
     ) -> Result<Option<String>, String> {
         let selected_ids: BTreeSet<&str> = selected
             .iter()
             .map(|row| row.entry.app_id.as_str())
             .collect();
-        let mut constraints: BTreeMap<String, Vec<(String, bool)>> = BTreeMap::new();
-        for entry in selected.iter().map(|row| &row.entry).chain(
-            installed
-                .iter()
-                .filter(|(app, _)| !selected_ids.contains(app.as_str()))
-                .map(|(_, receipt)| &receipt.listing),
-        ) {
-            let legacy = matches!(
-                entry.dependencies,
-                Some(app_identity_crypto::Dependencies::Legacy(_))
-            );
+        let mut constraints: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let installed_entries: Vec<ListEntry> = installed
+            .iter()
+            .filter(|(app, _)| !selected_ids.contains(app.as_str()))
+            .map(|(_, receipt)| receipt.entry())
+            .collect();
+        for entry in selected
+            .iter()
+            .map(|row| &row.entry)
+            .chain(installed_entries.iter())
+        {
             for (dep, range) in entry.dependency_requirements()? {
-                constraints.entry(dep).or_default().push((range, legacy));
+                constraints.entry(dep).or_default().push(range);
             }
         }
         for row in selected {
@@ -145,8 +146,8 @@ impl CompatibilityTracker {
                     continue;
                 }
                 let mut satisfies = true;
-                for (range, legacy) in reqs {
-                    if !app_identity_crypto::dependency_satisfies(ver, range, *legacy)? {
+                for range in reqs {
+                    if !app_identity_crypto::npm_satisfies(ver, range)? {
                         satisfies = false;
                         break;
                     }

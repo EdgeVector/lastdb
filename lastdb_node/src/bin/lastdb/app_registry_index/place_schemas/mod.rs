@@ -8,6 +8,7 @@
 //! neither side is `"*"`, a manifest schema that no side names is not placed.
 //! A missing or mismatched manifest definition fails the install.
 
+use crate::app_registry_index::managed::ReceiptExt;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -23,7 +24,7 @@ use manifest::refused;
 
 struct Pending {
     schema: DeclarativeSchemaDefinition,
-    retention: Option<Value>,
+    retention: Option<lastdb_api::DatabasesRetention>,
 }
 
 pub(crate) fn place(
@@ -56,15 +57,14 @@ pub(crate) fn place_installed(
         ));
     }
     let access = receipt
-        .listing
+        .entry()
         .access
-        .as_ref()
         .ok_or_else(|| format!("app '{app_id}' declares no LastDB access"))?;
     place_at(
         &current.join("source"),
         app_id,
         home,
-        access,
+        &access,
         Some(database),
     )
 }

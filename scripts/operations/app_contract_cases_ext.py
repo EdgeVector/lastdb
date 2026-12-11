@@ -8,8 +8,9 @@ import secrets
 import shutil
 
 from harness import send_unix_request
+from v1_records import contract
 from app_contract_cases import (
-    APP, ENTRY, HASH, ITEM, OTHER, THING, App, case, create, held, item, require, text,
+    APP, ENTRY, HASH, ITEM, OTHER, THING, App, case, create, field, held, item, require, schema,
 )
 
 BINDER = "contract-binder"
@@ -22,17 +23,17 @@ RANKED = f"{RANKED_APP}/Ranked"
 
 def ranked_schema():
     order = ["severity", {"field": "updated", "order": "largest_first"}, "title"]
-    return {"name": RANKED, "schema_type": "Hash", "record_keys": HASH, "fields": {
-        "item_id": text("Stable identifier of the ranked item."),
-        "state": text("State bucket with compound typed ordering.", alternate_key={"order_by": order}),
-        "severity": {"type": {"OneOf": ["Integer", "Null"]}, "description": "Signed integer severity."},
-        "updated": {"type": "DateTime", "description": "Timestamp ordered largest first."},
-        "title": text("Title tiebreaker that may hold #.")}}
+    return schema(RANKED, HASH,
+                  field("item_id", "Stable identifier of the ranked item."),
+                  field("state", "State bucket with compound typed ordering.",
+                        key={"alternate_key": {"order_by": order}}),
+                  field("severity", "Signed integer severity.", {"OneOf": ["Integer", "Null"]}),
+                  field("updated", "Timestamp ordered largest first.", "DateTime"),
+                  field("title", "Title tiebreaker that may hold #."))
 
 
 def thing_schema():
-    return {"name": THING, "schema_type": "Hash", "record_keys": HASH,
-            "fields": {"thing_id": text("Stable identifier of the thing.")}}
+    return schema(THING, HASH, field("thing_id", "Stable identifier of the thing."))
 
 
 def ext_manifests():
@@ -72,14 +73,14 @@ def bound_capability_socket(app, tag, kept=False):
     db_ids = getattr(app, "bound_dbs", {})
     if not kept:
         app.refused("/v1/x/app_bind", {"app": OTHER}, 403, "permission_denied")
-        status, created = binder.post("/v1/x/databases", {"action": "create", "name": db_name})
+        status, created = binder.post("/v1/x/databases", contract.action_request("databases", "create", name=db_name))
         require(status == 200 and isinstance((created.get("database") or {}).get("id"), str),
                 f"binder could not create named database {db_name}: {status} {created!r}")
         db_ids[tag] = created["database"]["id"]
         app.bound_dbs = db_ids
         status, declared = binder.post(
             "/v1/x/databases",
-            {"action": "declare_schema", "database": db_name, "app_id": OTHER, "schema": thing_schema()},
+            contract.action_request("databases", "declare_schema", database=db_name, app_id=OTHER, schema=thing_schema()),
         )
         require(status == 200 and declared.get("schema_name") == THING,
                 f"binder could not declare {THING} in {db_name}: {status} {declared!r}")
@@ -361,11 +362,12 @@ def asymmetric_access_and_restricted_schemas(app, tag, kept=False):
     require([held(r["record"])["body"] for r in entries] == ["from-asym", "from-write-only"],
             f"asymmetric writes were not durable across rounds: {entries!r}")
 
-    status, meta = asym.post("/v1/x/databases", {"action": "schemas", "include_full": True, "include_definition_ids": True})
+    status, meta = asym.post("/v1/x/databases", contract.action_request(
+        "databases", "schemas", include_full=True, include_definition_ids=True))
     names = [s.get("name") for s in (meta.get("schemas") or [])]
     require(status == 200 and names == [ITEM] and meta.get("count") == 1 and meta.get("user_hash") == ""
             and isinstance(meta["schemas"][0].get("definition_id"), str),
             f"restricted databases schemas reply leaked or omitted metadata: {status} {meta!r}")
-    asym.refused("/v1/x/databases", {"action": "list"}, 403, "permission_denied")
-    asym.refused("/v1/x/databases", {"action": "schemas", "database": "default"}, 403, "permission_denied")
-    writer_only.refused("/v1/x/databases", {"action": "schemas"}, 403, "permission_denied")
+    asym.refused("/v1/x/databases", contract.action_request("databases", "list"), 403, "permission_denied")
+    asym.refused("/v1/x/databases", contract.action_request("databases", "schemas", database="default"), 403, "permission_denied")
+    writer_only.refused("/v1/x/databases", contract.action_request("databases", "schemas"), 403, "permission_denied")

@@ -111,7 +111,7 @@ def held_by_updater(pub, c, kit, booted, pid, seq):
     held_mark = kit.wait("C to find it is behind and leave the mark", lambda: mark_of(c))
     time.sleep(5)
     require(boots(c) == booted and answers(c), f"C restarted during a prepare-stop hold: {boots(c)} starts")
-    c.node.call("/api/system/prepare-stop/cancel", {})
+    c.node.call("/api/system/prepare-stop/cancel", method="POST")
     restarts_itself(c, kit, booted, pid)
     installed(c, kit, seq)
     kit.converge((c,), "s7", "while-cut-off", pub.key, pub.key)

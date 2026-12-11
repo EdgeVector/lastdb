@@ -1,4 +1,5 @@
 use super::*;
+use crate::app_registry_index::managed::ReceiptExt;
 use crate::app_registry_index::{self as registry, managed as host};
 use lastdb_node::profile::endpoints::Environment;
 use std::path::{Path, PathBuf};
@@ -112,8 +113,13 @@ fn load_catalog(
     let ch = ch.unwrap_or(registry::DEFAULT_CHANNEL);
     let loc = registry::IndexLocation::resolve(index, env_override)?;
     let (vk, trust) = registry::resolve_list_trust_key(trust_key, &loc, env_override)?;
-    let (build, node_src, api, outbox, min_api) = registry::running_node(home)?;
-    let range = (min_api, api);
+    let registry::RunningNode {
+        build,
+        source: node_src,
+        app_api_version: api,
+    } = registry::running_node(home);
+    // A node reads registry lists for its own app API version only.
+    let range = (api, api);
     let loaded = if fresh {
         crate::block_on(
             "app catalog",
@@ -139,8 +145,7 @@ fn load_catalog(
         .collect();
     list.tarballs.retain(|k, _| !revoked_tarballs.contains(k));
     list.apps.retain(|e| {
-        e.outbox_format_version.is_none_or(|v| v == outbox)
-            && !registry::is_entry_revoked_with_rotations(e, &revs, &rots)
+        !registry::is_entry_revoked_with_rotations(e, &revs, &rots)
             && !revoked_tarballs.contains(&app_identity_crypto::tarball_key(&e.app_id, &e.sha))
     });
     list.releases.retain(|e| {
@@ -217,7 +222,7 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
         }
         AppCommand::Supervise => crate::app_registry_index::background::supervise(&home),
         AppCommand::Rollback { app_id, .. } => {
-            print_pretty_json(&host::rollback(&app_id, &home)?);
+            print_pretty_json(&host::rollback(&app_id, &home)?.redacted());
             Ok(())
         }
         AppCommand::Status {
@@ -315,7 +320,7 @@ pub(crate) fn install_selected(
     app_ids: &[String],
     src: &CatalogSource,
     excluded: &[String],
-) -> Result<Vec<host::ManagedReceipt>, String> {
+) -> Result<Vec<host::ManagedAppReceiptFile>, String> {
     let _mutating = registry::enter_mutating_catalog();
     dependency_install::install(
         home,

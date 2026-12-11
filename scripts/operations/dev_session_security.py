@@ -188,7 +188,7 @@ def verify_nested_probe_home(source, directory, prefix, index, exec_node):
 
     nested_apps = directory / ("nested-" + "a" * 50) / ("apps-" + "b" * 50)
     nested_apps.mkdir(parents=True, mode=0o700)
-    old_probe_sock = nested_apps / APP / "data/tmp/probe-home/folddb.sock"
+    old_probe_sock = nested_apps / APP / "data/tmp/probe-home/owner.sock"
     require(len(str(old_probe_sock).encode()) > 105, f"nested probe path not >105 bytes: {old_probe_sock}")
     before = set(Path("/tmp").glob("lastdb-probe-*"))
     res = json.loads(run(
@@ -204,59 +204,7 @@ def verify_nested_probe_home(source, directory, prefix, index, exec_node):
         "--index", str(index), "--accept-install", "--json")
 
 
-def verify_legacy_installed_no_access(source, exec_node, index, catalog, entry1, listing2, apps_root, os_home, seq):
-    from dev_session_quickstart import commit, json_bytes, require, run, sign_entry, write_catalog
-
-    api, sa_id, sa_origin = entry1["api_version"], "schema-advisor", "https://github.com/example/schema-advisor.git"
-    sa_repo = source.parent / "schema-advisor-repo"
-    (sa_repo / "bin").mkdir(parents=True)
-    sa_plan = {"probe": [{"argv": ["./bin/schema-advisor", "probe"], "timeout_s": 5}],
-               "links": [{"source": "bin/schema-advisor", "command": "schema-advisor"}]}
-    (sa_repo / "lastdb-app.json").write_text(json.dumps({"app_id": sa_id, "version": "0.2.2", "install": sa_plan}) + "\n")
-    (sa_repo / "bin/schema-advisor").write_text("#!/bin/sh\n[ \"${1:-}\" = \"probe\" ] && exit 0\nprintf '%s\\n' \"${LASTDB_SOCKET_PATH:-}\"\n")
-    (sa_repo / "bin/schema-advisor").chmod(0o755)
-    sa_sha1 = commit(sa_repo, "Release 0.2.2")
-    run(source, "git", "config", "--global", f"url.{sa_repo.as_uri()}.insteadOf", sa_origin)
-    sa_pub, sa_base = Ed25519PrivateKey.generate(), {k: v for k, v in dict(listing2, app_id=sa_id).items() if k != "access"}
-    sa_e1 = sign_entry(sa_base, sa_pub, source_override=sa_origin, sha_override=sa_sha1, version_override="0.2.2")
-    write_catalog(index, catalog, api, seq, [entry1, sa_e1], [entry1, sa_e1])
-    seq += 1
-    new_err = run(source, *exec_node, "install", sa_id, "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json", expected=None, capture_err=True)
-    require("no lastdb access" in new_err.lower(), f"new install without access was not refused: {new_err}")
-
-    base_rec = json.loads((apps_root / APP / "current/lastdb-app-install.json").read_text())
-    ver_dir = apps_root / sa_id / "versions" / f"{sa_sha1}-1"
-    shutil.copytree(sa_repo, ver_dir / "source")
-    canon_plan = {"uses": [], "prepare": [], "post_install": [], "requires": [],
-                  "probe": [{"argv": ["./bin/schema-advisor", "probe"], "timeout_s": 5, "accept_exit": [0]}],
-                  "links": [{"source": "bin/schema-advisor", "command": "schema-advisor"}]}
-    sa_rec = dict(base_rec, app_id=sa_id, sha=sa_sha1, version="0.2.2", publisher=sa_e1["publisher_key"],
-                  consent_hash=hashlib.sha256(json_bytes(canon_plan)).hexdigest(), listing=sa_e1)
-    (ver_dir / "lastdb-app-install.json").write_text(json.dumps(sa_rec, indent=2) + "\n")
-    (apps_root / sa_id / "current").symlink_to(ver_dir)
-    (os_home / ".local/bin/schema-advisor").symlink_to(apps_root / sa_id / "current/source/bin/schema-advisor")
-
-    st = json.loads(run(source, *exec_node, "status", sa_id, "--check", "--json"))
-    require(st[0]["state"] == "current" and st[0]["probe"] is None, f"legacy installed status --check failed: {st}")
-    ls = json.loads(run(source, *exec_node, "list", "--env", "prod", "--channel", "next", "--index", str(index), "--json"))
-    require(any(a["app_id"] == sa_id for a in ls["apps"]), f"list missing {sa_id}: {ls}")
-    u0 = json.loads(run(source, *exec_node, "upgrade", sa_id, "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json"))
-    require(u0[0]["state"] == "current" and u0[0]["receipt"]["version"] == "0.2.2", f"legacy unchanged upgrade failed: {u0}")
-
-    (sa_repo / "lastdb-app.json").write_text(json.dumps({"app_id": sa_id, "version": "0.2.3", "install": sa_plan}) + "\n")
-    sa_sha2 = commit(sa_repo, "Release 0.2.3")
-    sa_e2 = sign_entry(sa_base, sa_pub, source_override=sa_origin, sha_override=sa_sha2, version_override="0.2.3")
-    write_catalog(index, catalog, api, seq, [entry1, sa_e2], [entry1, sa_e1, sa_e2])
-    seq += 1
-    u1 = json.loads(run(source, *exec_node, "upgrade", sa_id, "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json"))
-    require(u1[0]["state"] == "current" and u1[0]["receipt"]["version"] == "0.2.3", f"legacy new-version upgrade failed: {u1}")
-    require(run(source, *exec_node, "run", sa_id, sa_id).endswith("lastdb-unavailable.sock"), "legacy no-access app got a LastDB socket")
-    require(json.loads(run(source, *exec_node, "rollback", sa_id, "--json"))["version"] == "0.2.2", "legacy rollback failed")
-    run(source, *exec_node, "remove", sa_id, "--delete-data", "--json")
-    return seq
-
-
-def exercise_missing_access_and_bad_archives(source, exec_node, index, catalog, publisher, entry1, listing2, tar_dir, apps_root, os_home):
+def exercise_missing_access_and_bad_archives(source, exec_node, index, catalog, publisher, entry1, listing2, tar_dir):
     from dev_session_quickstart import require, run, sign_entry, write_catalog
 
     api = entry1["api_version"]
@@ -268,7 +216,7 @@ def exercise_missing_access_and_bad_archives(source, exec_node, index, catalog, 
     (no_access_dir / "lastdb-app.json").write_text(json.dumps(na_manifest, indent=2) + "\n")
     co_err = run(source, *exec_node, "install", "--from-checkout", str(no_access_dir), "--accept-install", "--json", expected=None, capture_err=True)
     require("access" in co_err.lower(), f"--from-checkout without access was not refused: {co_err}")
-    seq = verify_legacy_installed_no_access(source, exec_node, index, catalog, entry1, listing2, apps_root, os_home, 2)
+    seq = 2
 
     manifest_bytes = (source / "lastdb-app.json").read_bytes()
     cases = (
@@ -312,7 +260,7 @@ def exercise_security_controls(source, directory, prefix, exec_node, index, cata
     tar_dir = index / "tarballs" / APP
     tar_dir.mkdir(parents=True, exist_ok=True)
     tar_file = tar_dir / f"{rev2}.tar.gz"
-    seq = exercise_missing_access_and_bad_archives(source, exec_node, index, catalog, publisher, entry1, listing2, tar_dir, apps_root, os_home)
+    seq = exercise_missing_access_and_bad_archives(source, exec_node, index, catalog, publisher, entry1, listing2, tar_dir)
 
     entry2_git, tar_meta2 = sign_entry(listing2, publisher), sign_tarball_meta(publisher, rev2, gz2)
     tar_file.unlink(missing_ok=True)

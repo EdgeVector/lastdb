@@ -2,7 +2,11 @@
 
 use app_identity_crypto::SigningKey;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use serde_json::{json, Map, Value};
+use lastdb_api::{
+    ConstTrue, MailboxHeader, MailboxIdentityReply, MailboxOpenReply, MailboxOpenRequest,
+    MailboxSealReply, MailboxSealRequest, MailboxSignReply, MailboxSignRequest, MailboxVerifyReply,
+    MailboxVerifyRequest,
+};
 use zeroize::Zeroizing;
 
 use crate::mailbox::statement::{self, base64_encoded_len, StatementError};
@@ -23,62 +27,72 @@ fn refused(error: StatementError) -> HostError {
     }
 }
 
-pub(super) fn run(
-    action: &str,
-    body: &Map<String, Value>,
-    app: &str,
-    host: &Host,
-) -> Result<Value, HostError> {
-    match action {
-        "sign" => sign(body, app, host),
-        "verify" => verify(body, app),
-        "seal" => seal(body, app),
-        "open" => open(body, app, host),
-        _ => Err(bad("unknown mailbox action")),
-    }
-}
-
 fn key(host: &Host) -> SigningKey {
     let seed = Zeroizing::new(host.keypair.secret_key_bytes());
     statement::signing_key(&seed)
 }
 
-pub(super) fn identity(host: &Host) -> Result<Value, HostError> {
+pub(super) fn identity(host: &Host) -> Result<MailboxIdentityReply, HostError> {
     let key = key(host);
     let device = crate::device_identity::device_id(&host.home)
         .map_err(|_| HostError::internal("mailbox identity unavailable"))?;
-    Ok(json!({"ok":true,
-        "node_key": app_identity_crypto::hex_lower(key.verifying_key().as_bytes()),
-        "encryption_key": app_identity_crypto::hex_lower(&key.verifying_key().to_montgomery().to_bytes()),
-        "device_id": device.to_hex(), "environment": super::mailbox::environment(host)?.as_str()
-    }))
+    Ok(MailboxIdentityReply {
+        ok: ConstTrue,
+        node_key: app_identity_crypto::hex_lower(key.verifying_key().as_bytes()),
+        encryption_key: app_identity_crypto::hex_lower(
+            &key.verifying_key().to_montgomery().to_bytes(),
+        ),
+        device_id: device.to_hex(),
+        environment: super::mailbox::wire_environment(super::mailbox::environment(host)?),
+    })
 }
 
-fn sign(body: &Map<String, Value>, app: &str, host: &Host) -> Result<Value, HostError> {
-    let purpose = text(body, "purpose")?;
-    let payload = body
-        .get("payload")
-        .ok_or_else(|| bad("payload is required"))?;
-    let bytes = statement::sign(&key(host), app, purpose, payload).map_err(refused)?;
-    Ok(json!({"ok":true,"statement":STANDARD.encode(&*bytes)}))
+pub(super) fn sign(
+    request: &MailboxSignRequest,
+    app: &str,
+    host: &Host,
+) -> Result<MailboxSignReply, HostError> {
+    let purpose = text(&request.purpose, "purpose")?;
+    let bytes = statement::sign(&key(host), app, purpose, &request.payload).map_err(refused)?;
+    Ok(MailboxSignReply {
+        ok: ConstTrue,
+        statement: STANDARD.encode(&*bytes),
+    })
 }
 
-fn verify(body: &Map<String, Value>, app: &str) -> Result<Value, HostError> {
-    let bytes = decode(body, "statement")?;
+pub(super) fn verify(
+    request: &MailboxVerifyRequest,
+    app: &str,
+) -> Result<MailboxVerifyReply, HostError> {
+    let bytes = decode(&request.statement, "statement")?;
     let (signer, payload) =
-        statement::verify(&bytes, app, text(body, "purpose")?).map_err(refused)?;
-    Ok(json!({"ok":true,"signer":signer,"payload":payload}))
+        statement::verify(&bytes, app, text(&request.purpose, "purpose")?).map_err(refused)?;
+    Ok(MailboxVerifyReply {
+        ok: ConstTrue,
+        signer,
+        payload,
+    })
 }
 
-fn seal(body: &Map<String, Value>, app: &str) -> Result<Value, HostError> {
-    let header: encrypted_mailbox::ObjectHeader = serde_json::from_value(
-        body.get("header")
-            .cloned()
-            .ok_or_else(|| bad("header is required"))?,
-    )
-    .map_err(|_| bad("invalid mailbox header"))?;
-    let recipient = encrypted_mailbox::Hex32::from_hex(text(body, "recipient_key")?)
-        .map_err(|_| bad("invalid recipient key"))?;
+/// The contract header as the mailbox object header. Both write the same JSON object.
+fn object_header(header: &MailboxHeader) -> Result<encrypted_mailbox::ObjectHeader, HostError> {
+    serde_json::to_value(header)
+        .and_then(serde_json::from_value)
+        .map_err(|_| bad("invalid mailbox header"))
+}
+
+/// The mailbox object header as the contract header.
+fn wire_header(header: &encrypted_mailbox::ObjectHeader) -> Result<MailboxHeader, HostError> {
+    serde_json::to_value(header)
+        .and_then(serde_json::from_value)
+        .map_err(|_| HostError::internal("mailbox header does not match the contract"))
+}
+
+pub(super) fn seal(request: &MailboxSealRequest, app: &str) -> Result<MailboxSealReply, HostError> {
+    let header = object_header(&request.header)?;
+    let recipient =
+        encrypted_mailbox::Hex32::from_hex(text(&request.recipient_key, "recipient_key")?)
+            .map_err(|_| bad("invalid recipient key"))?;
     let header_len = encrypted_mailbox::associated_data(&header)
         .map_err(|_| bad("invalid mailbox header"))?
         .len();
@@ -87,43 +101,52 @@ fn seal(body: &Map<String, Value>, app: &str) -> Result<Value, HostError> {
         .saturating_add(encrypted_mailbox::MIN_MAILBOX_CIPHERTEXT_BYTES)
         .saturating_add(b"{\"app\":\"\",\"plaintext\":\"\"}".len())
         .saturating_add(app.len());
-    let raw_plain = text(body, "plaintext")?;
+    let raw_plain = text(&request.plaintext, "plaintext")?;
     if raw_plain.len() > max_object.saturating_sub(fixed_overhead) {
         return Err(HostError::new(413, "mailbox object exceeds its size cap"));
     }
-    let plain = decode(body, "plaintext")?;
+    let plain = decode(raw_plain, "plaintext")?;
     let object = statement::seal(app, &header, &plain, &recipient).map_err(refused)?;
-    Ok(json!({"ok":true,"object":STANDARD.encode(object)}))
+    Ok(MailboxSealReply {
+        ok: ConstTrue,
+        object: STANDARD.encode(object),
+    })
 }
 
-fn open(body: &Map<String, Value>, app: &str, host: &Host) -> Result<Value, HostError> {
+pub(super) fn open(
+    request: &MailboxOpenRequest,
+    app: &str,
+    host: &Host,
+) -> Result<MailboxOpenReply, HostError> {
     let max_b64 = base64_encoded_len(encrypted_mailbox::ObjectKind::Mailbox.max_bytes());
-    let object = decode_capped(body, "object", max_b64)?;
+    let object = decode_capped(&request.object, "object", max_b64)?;
     let secret = Zeroizing::new(key(host).to_scalar_bytes());
     let (header, plaintext) = statement::open(app, &object, &secret).map_err(refused)?;
-    Ok(json!({"ok":true,"header":header,"plaintext":plaintext}))
+    Ok(MailboxOpenReply {
+        ok: ConstTrue,
+        header: wire_header(&header)?,
+        plaintext,
+    })
 }
 
-pub(super) fn text<'a>(body: &'a Map<String, Value>, field: &str) -> Result<&'a str, HostError> {
-    body.get(field)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| bad(format!("{field} must be a nonempty string")))
+/// A required string field: present and not empty.
+pub(super) fn text<'a>(value: &'a str, field: &str) -> Result<&'a str, HostError> {
+    if value.is_empty() {
+        return Err(bad(format!("{field} must be a nonempty string")));
+    }
+    Ok(value)
 }
 
-pub(super) fn decode(
-    body: &Map<String, Value>,
-    field: &str,
-) -> Result<Zeroizing<Vec<u8>>, HostError> {
-    decode_capped(body, field, MAX_ENCODED_FIELD_BYTES)
+pub(super) fn decode(value: &str, field: &str) -> Result<Zeroizing<Vec<u8>>, HostError> {
+    decode_capped(value, field, MAX_ENCODED_FIELD_BYTES)
 }
 
 fn decode_capped(
-    body: &Map<String, Value>,
+    value: &str,
     field: &str,
     max_raw_bytes: usize,
 ) -> Result<Zeroizing<Vec<u8>>, HostError> {
-    let raw = text(body, field)?;
+    let raw = text(value, field)?;
     if raw.len() > max_raw_bytes {
         return Err(HostError::new(413, "mailbox payload too large"));
     }

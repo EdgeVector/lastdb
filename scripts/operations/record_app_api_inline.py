@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 
+from v1_records import contract  # noqa: E402
 from harness import send_unix_request
 from record_app_api_calls import BY_ID, by_id, delete, error_body, read, replace, stored, write
 from record_runs import require
@@ -66,7 +67,7 @@ def _run(node, folder):
 
     app_id = node.call(
         "/api/apps/register",
-        {"app": "inline-reader", "access": {"read": [BY_ID], "write": [], "extensions": []}},
+        {"app_api_version": contract.APP_API_VERSION, "app": "inline-reader", "access": {"read": [BY_ID], "write": [], "extensions": []}},
     )[0]["app"]
     status, raw, _, _, _ = send_unix_request(
         Path(node.socket).with_name("apps.sock"), "POST", "/v1/read",

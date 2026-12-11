@@ -53,7 +53,6 @@ pub struct RelayClient {
     node_key_hex: String,
     pub(crate) database_hex: String,
     device_hex: String,
-    revision: std::sync::Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl RelayClient {
@@ -71,7 +70,6 @@ impl RelayClient {
             node_key_hex: actor.node_key_hex(),
             database_hex: database_id.to_hex(),
             device_hex: device_id.to_hex(),
-            revision: std::sync::Arc::default(),
         }
     }
 
@@ -156,14 +154,9 @@ impl RelayClient {
         self.list_streams(Some(writer_key)).await
     }
 
-    pub(crate) async fn fence_streams(&self, publisher: &str) -> Result<Vec<StreamHead>, String> {
-        let revision = self.revision.load(std::sync::atomic::Ordering::Relaxed);
-        let all = relay_protocol::supports(
-            Some(revision),
-            relay_protocol::Feature::WriterQualifiedStreams,
-        );
-        let streams = self.list_streams((!all).then_some(publisher)).await?;
-        if all && streams.iter().any(|head| head.writer_key.is_none()) {
+    pub(crate) async fn fence_streams(&self) -> Result<Vec<StreamHead>, String> {
+        let streams = self.list_streams(None).await?;
+        if streams.iter().any(|head| head.writer_key.is_none()) {
             return Err("database stream listing omitted the writer".into());
         }
         Ok(streams)
@@ -324,16 +317,6 @@ impl RelayClient {
             retryable: true,
         })?;
         let status = resp.status();
-        if status.is_success() {
-            let revision = resp
-                .headers()
-                .get(relay_protocol::answer_headers::REVISION)
-                .and_then(|header| header.to_str().ok())
-                .and_then(relay_protocol::parse_revision)
-                .unwrap_or_default();
-            self.revision
-                .store(revision, std::sync::atomic::Ordering::Relaxed);
-        }
         let text = resp.text().await.map_err(|e| Failure {
             message: format!("relay {path} body: {e}"),
             retryable: true,

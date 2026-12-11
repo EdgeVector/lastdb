@@ -1,6 +1,7 @@
 {
   "app_id": "example-notes",
   "version": "0.1.0",
+  "app_api_version": 2,
   "audience": "public",
   "metadata": {
     "display_name": "Example Notes",
@@ -8,25 +9,49 @@
   },
   "dependencies": {},
   "access": {
-    "read": ["example-notes/Note"],
-    "write": ["example-notes/Note"],
+    "read": [
+      "example-notes/Note"
+    ],
+    "write": [
+      "example-notes/Note"
+    ],
     "extensions": []
   },
   "schemas": [
     {
       "name": "Note",
       "purpose_statement": "A short note owned by this example app.",
-      "record_keys": { "primary": { "kind": "hash" }, "alternates": {} },
-      "fields": {
-        "note_text": {
-          "type": "String",
-          "description": "Body of the note."
+      "record_keys": {
+        "primary": {
+          "kind": "hash"
         }
+      },
+      "fields": [
+        "note_text"
+      ],
+      "field_types": {
+        "note_text": "String"
+      },
+      "field_descriptions": {
+        "note_text": "Body of the note."
       }
     }
   ],
   "install": {
-    "links": [{ "source": "bin/example-notes", "command": "example-notes" }],
-    "probe": [{ "argv": ["bin/example-notes", "--version"], "timeout_s": 10 }]
+    "links": [
+      {
+        "source": "bin/example-notes",
+        "command": "example-notes"
+      }
+    ],
+    "probe": [
+      {
+        "argv": [
+          "bin/example-notes",
+          "--version"
+        ],
+        "timeout_s": 10
+      }
+    ]
   }
 }

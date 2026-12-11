@@ -4,23 +4,18 @@ use std::env;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use lastdb_api::limits::sockets::{APP_SOCKET_FILE_NAME, OWNER_SOCKET_FILE_NAME};
+
 use crate::error::{Error, Result};
 
-const SOCKET_FILE_NAME: &str = "owner.sock";
-/// The owner socket's name before the rename; used only when `owner.sock` is absent.
-const LEGACY_SOCKET_FILE_NAME: &str = "folddb.sock";
-
-/// `LASTDB_SOCKET_PATH` (the launcher sets it to the app socket), then `FOLDDB_SOCKET_PATH`,
-/// then `<LASTDB_HOME or ~/.lastdb>/owner.sock` (or `folddb.sock` when only that one exists).
-/// A path never comes from a constant under `data/`.
+/// `LASTDB_SOCKET_PATH` (the launcher sets it to the app socket), then
+/// `<LASTDB_HOME or ~/.lastdb>/owner.sock`.
 ///
 /// # Errors
 /// [`Error::NoSocket`] when no variable names a socket and `HOME` is not set.
 pub fn socket_path() -> Result<PathBuf> {
-    for name in ["LASTDB_SOCKET_PATH", "FOLDDB_SOCKET_PATH"] {
-        if let Some(path) = variable(name) {
-            return Ok(expand_tilde(&path));
-        }
+    if let Some(path) = variable("LASTDB_SOCKET_PATH") {
+        return Ok(expand_tilde(&path));
     }
     let home = match variable("LASTDB_HOME") {
         Some(home) => expand_tilde(&home),
@@ -32,13 +27,7 @@ pub fn socket_path() -> Result<PathBuf> {
             })?
             .join(".lastdb"),
     };
-    let path = home.join(SOCKET_FILE_NAME);
-    let legacy = home.join(LEGACY_SOCKET_FILE_NAME);
-    Ok(if !path.exists() && legacy.exists() {
-        legacy
-    } else {
-        path
-    })
+    Ok(home.join(OWNER_SOCKET_FILE_NAME))
 }
 
 /// True for the shared app socket (`apps.sock`), resolving symlinks first.
@@ -47,7 +36,7 @@ pub fn socket_path() -> Result<PathBuf> {
 /// already carry their app grant on the listener and accept requests without `X-LastDB-App`.
 pub(crate) fn is_shared_app_socket_path(socket: &Path) -> bool {
     let resolved = std::fs::canonicalize(socket).unwrap_or_else(|_| socket.to_path_buf());
-    resolved.file_name().and_then(OsStr::to_str) == Some("apps.sock")
+    resolved.file_name().and_then(OsStr::to_str) == Some(APP_SOCKET_FILE_NAME)
 }
 
 fn variable(name: &str) -> Option<String> {

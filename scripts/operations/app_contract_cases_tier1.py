@@ -5,8 +5,9 @@ from pathlib import Path
 import subprocess
 import sys
 
+from v1_records import contract
 from app_contract_cases import (
-    ENTRY, HASH, ITEM, THING, App, case, create, held, item, require, text,
+    ENTRY, HASH, ITEM, THING, App, case, create, field, held, item, require, schema,
 )
 from app_contract_cases_ext import BINDER
 from app_contract_stdio import command as cli_json, run_command as cli_run
@@ -80,32 +81,23 @@ else:
 
 
 def sorted_schema():
-    return {
-        "name": SORTED,
-        "schema_type": "Hash",
-        "record_keys": HASH,
-        "fields": {
-            "metric_id": text("Stable identifier of the metric."),
-            "score": {"type": {"OneOf": ["Integer", "Null"]}, "description": "Score ordered ascending.", "sorted": "ascending"},
-            "updated_at": {"type": {"OneOf": ["DateTime", "Null"]}, "description": "Timestamp ordered largest first.", "sorted": "largest_first"},
-        },
-    }
+    return schema(SORTED, HASH,
+                  field("metric_id", "Stable identifier of the metric."),
+                  field("score", "Score ordered ascending.", {"OneOf": ["Integer", "Null"]},
+                        key={"sorted": "ascending"}),
+                  field("updated_at", "Timestamp ordered largest first.", {"OneOf": ["DateTime", "Null"]},
+                        key={"sorted": "largest_first"}))
 
 
 def evolve_schema(category_key=False, priority_sorted=None, extra_key=False):
-    fields = {
-        "doc_id": text("Stable identifier of the document."),
-        "category": text("Category field for dynamic alternate key."),
-        "priority": {"type": "Integer", "description": "Priority field for dynamic sorted key."},
-        "extra_tag": text("Extra tag for cross-namespace sparse key addition."),
-    }
-    if category_key:
-        fields["category"]["alternate_key"] = True
-    if priority_sorted is not None:
-        fields["priority"]["sorted"] = priority_sorted
-    if extra_key:
-        fields["extra_tag"]["alternate_key"] = True
-    return {"name": EVOLVE, "schema_type": "Hash", "record_keys": HASH, "fields": fields}
+    return schema(EVOLVE, HASH,
+                  field("doc_id", "Stable identifier of the document."),
+                  field("category", "Category field for dynamic alternate key.",
+                        key={"alternate_key": True} if category_key else None),
+                  field("priority", "Priority field for dynamic sorted key.", "Integer",
+                        key={"sorted": priority_sorted} if priority_sorted else None),
+                  field("extra_tag", "Extra tag for cross-namespace sparse key addition.",
+                        key={"alternate_key": True} if extra_key else None))
 
 
 def tier1_manifests():
@@ -197,7 +189,7 @@ def wildcard_schema_access(app, tag, kept=False):
     require(held(rows[0]["records"][0]["record"])["body"] == "from-wild"
             and held(rows[1]["records"][0]["record"])["thing_id"] == thing_key,
             f"wildcard read app could not read across schemas: {rows!r}")
-    st, meta = wild_read.post("/v1/x/databases", {"action": "schemas"})
+    st, meta = wild_read.post("/v1/x/databases", contract.action_request("databases", "schemas"))
     names = {s.get("name") for s in (meta.get("schemas") or [])}
     require(st == 200 and {ITEM, ENTRY, THING, SORTED} <= names,
             f"wildcard read databases schemas omitted installed schemas: {st} {names!r}")
@@ -208,7 +200,7 @@ def wildcard_schema_access(app, tag, kept=False):
 
 @case("record-author-attribution")
 def record_author_attribution(app, tag, kept=False):
-    st, ident = app.post("/v1/x/mailbox", {"action": "identity"})
+    st, ident = app.post("/v1/x/mailbox", contract.action_request("mailbox", "identity"))
     node_key = ident.get("node_key") if isinstance(ident, dict) else None
     require(st == 200 and isinstance(node_key, str) and len(node_key) == 64
             and all(c in "0123456789abcdef" for c in node_key),
@@ -258,13 +250,14 @@ def dynamic_field_key_evolution(app, tag, kept=False):
                     f"added ascending sorted key did not backfill in order: {asc!r}")
             binder.refused(
                 "/v1/x/databases",
-                {"action": "declare_schema", "app_id": EVOLVE_APP,
-                 "schema": evolve_schema(category_key=True, priority_sorted="largest_first")},
+                contract.action_request("databases", "declare_schema", app_id=EVOLVE_APP,
+                                        schema=evolve_schema(category_key=True, priority_sorted="largest_first")),
                 403, "permission_denied",
             )
             st, rep = binder.post(
                 "/v1/x/databases",
-                {"action": "declare_schema", "app_id": EVOLVE_APP, "schema": evolve_schema(extra_key=True)},
+                contract.action_request("databases", "declare_schema", app_id=EVOLVE_APP,
+                                        schema=evolve_schema(extra_key=True)),
             )
             require(st == 200 and rep.get("schema_name") == EVOLVE,
                     f"cross-namespace sparse key add failed: {st} {rep!r}")
@@ -303,15 +296,17 @@ def managed_app_launcher(app, tag, kept=False):
         exe.write_text("#!" + sys.executable + "\n" + LAUNCHER_BIN)
         exe.chmod(0o755)
         manifest = {
-            "app_id": LAUNCHER_APP, "version": "0.0.1", "dependencies": {},
+            "app_id": LAUNCHER_APP, "version": "0.0.1", "app_api_version": contract.APP_API_VERSION,
+            "metadata": {"display_name": "Contract launcher", "description": "Managed launcher conformance app."},
             "access": {"read": [LAUNCHER_SCHEMA], "write": [LAUNCHER_SCHEMA], "extensions": []},
-            "schemas": [{"name": LAUNCHER_SCHEMA, "schema_type": "Hash", "record_keys": HASH, "fields": {
-                "note_id": text("Stable note identifier."), "body": text("Note text.")}}],
+            "schemas": [schema(LAUNCHER_SCHEMA, HASH, field("note_id", "Stable note identifier."),
+                               field("body", "Note text."))],
             "install": {
                 "links": [{"source": "bin/" + LAUNCHER_APP, "command": LAUNCHER_APP}],
                 "probe": [{"argv": ["./bin/" + LAUNCHER_APP, "probe"], "timeout_s": 15}],
             },
         }
+        contract.validate("AppManifest", manifest)
         (source / "lastdb-app.json").write_text(json.dumps(manifest) + "\n")
         cli_json(node, env, "app", "install", "--from-checkout", str(source), "--accept-install", "--json")
         app.managed_launcher_installed = True

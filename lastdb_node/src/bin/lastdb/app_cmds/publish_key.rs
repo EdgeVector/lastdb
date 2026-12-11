@@ -13,7 +13,7 @@ use lastdb_node::profile::endpoints::Environment;
 use rand::rngs::OsRng;
 use rand::RngCore as _;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::io::{self, IsTerminal as _, Read};
 use std::path::Path;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
@@ -210,9 +210,12 @@ pub(super) fn ci_registry_target(
 }
 
 /// A key scoped to one app cannot publish another.
-pub(super) fn check_ci_key_scope(payload: &Value, ci_key: &ParsedPublishKey) -> Result<(), String> {
+pub(super) fn check_ci_key_scope(
+    payload: &lastdb_cloud_api::registry::PublishAppRequest,
+    ci_key: &ParsedPublishKey,
+) -> Result<(), String> {
     if let Some(scoped) = ci_key.delegation.app_id.as_deref() {
-        let app_id = payload["app_id"].as_str().unwrap_or_default();
+        let app_id = payload.app_id.as_str();
         if app_id != scoped {
             return Err(format!(
                 "CI publish key is scoped to app '{scoped}' and cannot publish '{app_id}'"

@@ -4,8 +4,8 @@
 //! `scripts/lints/sdk_interface.py` fails when a call has no row, a row names a call the node no
 //! longer serves, or a named function does not exist. The TypeScript SDK holds the same table
 //! (`lastdb_app_sdk/src/interface.ts`). `databases.<action>` is one action of
-//! `POST /v1/x/databases`; [`crate::Client::databases`] and the typed helpers in `databases.rs`
-//! send them.
+//! `POST /v1/x/databases`; [`crate::Client::databases`] sends any of them, and each named helper
+//! in `databases.rs` sends one.
 
 /// Call and function, one row each.
 pub const CALLS: &[(&str, &str)] = &[

@@ -1,5 +1,5 @@
 //! Developer API key management (`lastdb cloud developer-key {create,list,revoke}`).
-use super::account::{clean_str, ensure_ok, exchange_json, load_cloud_session, CloudSession};
+use super::account::{api_error, clean_str, decode_ok, exchange, load_cloud_session, CloudSession};
 use super::{print_pretty_json, CloudDeveloperKeyCommand};
 use lastdb_node::cloud::{
     developer_key_prefix, is_valid_developer_key, is_valid_key_prefix,
@@ -7,7 +7,7 @@ use lastdb_node::cloud::{
 };
 use lastdb_node::profile::endpoints::Environment;
 use reqwest::Method;
-use serde_json::{json, Value};
+use serde_json::json;
 use std::path::Path;
 use zeroize::Zeroizing;
 
@@ -39,14 +39,13 @@ fn issue_developer_key(
     delegate_key: Option<&str>,
     app_id: Option<&str>,
 ) -> Result<IssuedDeveloperKey, String> {
-    let payload = serde_json::to_value(lastdb_cloud_api::auth::DeveloperKeyCreateRequest {
+    let payload = lastdb_cloud_api::auth::DeveloperKeyCreateRequest {
         delegate_key: delegate_key.map(str::to_owned),
         app_id: app_id.map(str::to_owned),
-    })
-    .map_err(|_| "cannot encode developer key create request")?;
+    };
     let (status, body) = crate::block_on(
         "developer key create",
-        exchange_json(
+        exchange(
             session,
             Method::POST,
             lastdb_cloud_api::auth::DEVELOPER_API_KEYS_PATH,
@@ -54,17 +53,15 @@ fn issue_developer_key(
         ),
     )?;
     if status == 403
-        && body.get("code").and_then(Value::as_str)
+        && api_error(&body).and_then(|e| e.code).as_deref()
             == Some(lastdb_cloud_api::auth::PAID_ACCOUNT_REQUIRED_CODE)
     {
         return Err(
             "this Cloud account cannot issue a developer API key. For the App Registry alpha, confirm the enrollment for this account. For paid publishing, run 'lastdb cloud payment checkout'".into(),
         );
     }
-    ensure_ok(status, &body, "developer key create")?;
     let parsed: lastdb_cloud_api::auth::DeveloperKeyCreateResponse =
-        serde_json::from_value(body)
-            .map_err(|_| "developer key create response had unexpected shape")?;
+        decode_ok(status, &body, "developer key create")?;
     let raw_key = Zeroizing::new(clean_str(&parsed.key, "key", "developer key create")?);
     let prefix = clean_str(&parsed.prefix, "prefix", "developer key create")?;
     let created_at = parsed.created_at;
@@ -235,16 +232,15 @@ fn fetch_developer_key_rows(
 ) -> Result<Vec<lastdb_cloud_api::auth::DeveloperKeyRow>, String> {
     let (status, body) = crate::block_on(
         "developer key list",
-        exchange_json(
+        exchange(
             session,
             Method::GET,
             lastdb_cloud_api::auth::DEVELOPER_API_KEYS_PATH,
-            None,
+            None::<&()>,
         ),
     )?;
-    ensure_ok(status, &body, "developer key list")?;
-    let parsed: lastdb_cloud_api::auth::DeveloperKeyListResponse = serde_json::from_value(body)
-        .map_err(|_| "developer key list response had unexpected shape")?;
+    let parsed: lastdb_cloud_api::auth::DeveloperKeyListResponse =
+        decode_ok(status, &body, "developer key list")?;
     let mut keys = Vec::with_capacity(parsed.keys.len());
     for row in parsed.keys {
         let prefix = clean_str(&row.prefix, "prefix", "developer key list")?;
@@ -348,18 +344,19 @@ fn dev_key_revoke(
 }
 
 fn revoke_developer_key(session: &CloudSession, prefix: &str) -> Result<(), String> {
-    let payload = serde_json::to_value(lastdb_cloud_api::auth::DeveloperKeyRevokeRequest {
+    let payload = lastdb_cloud_api::auth::DeveloperKeyRevokeRequest {
         prefix: prefix.to_owned(),
-    })
-    .map_err(|_| "cannot encode revoke request")?;
+    };
     let (status, body) = crate::block_on(
         "developer key revoke",
-        exchange_json(
+        exchange(
             session,
             Method::DELETE,
             lastdb_cloud_api::auth::DEVELOPER_API_KEYS_PATH,
             Some(&payload),
         ),
     )?;
-    ensure_ok(status, &body, "developer key revoke")
+    let _: lastdb_cloud_api::auth::DeveloperKeyRevokeResponse =
+        decode_ok(status, &body, "developer key revoke")?;
+    Ok(())
 }

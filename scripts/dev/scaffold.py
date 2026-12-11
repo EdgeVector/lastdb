@@ -60,6 +60,7 @@ def starter_manifest(app_id):
     return {
         "app_id": app_id,
         "version": "0.1.0",
+        "app_api_version": 2,
         "audience": "public",
         "metadata": {
             "display_name": app_id,
@@ -77,16 +78,12 @@ def starter_manifest(app_id):
             "name": "Note",
             "purpose_statement": "A short note owned by this app.",
             "schema_type": "Hash",
-            "record_keys": {"primary": {"kind": "hash"}},
-            "fields": {
-                "note_id": {
-                    "type": "String",
-                    "description": "Stable opaque identifier of this note.",
-                },
-                "note_text": {
-                    "type": "String",
-                    "description": "Body of the note.",
-                },
+            "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
+            "fields": ["note_id", "note_text"],
+            "field_types": {"note_id": "String", "note_text": "String"},
+            "field_descriptions": {
+                "note_id": "Stable opaque identifier of this note.",
+                "note_text": "Body of the note.",
             },
         }],
         "install": {

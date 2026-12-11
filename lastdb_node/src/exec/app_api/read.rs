@@ -1,15 +1,20 @@
 //! `POST /v1/read`: a list of keyed reads, each with its own result or error.
 
 use fold_db::access::AccessContext;
+use fold_db::fold_db_core::query::RecordMetadata;
 use fold_db::schema::types::field::HashRangeFilter;
-use fold_db::schema::types::{KeyValue, Query};
+use fold_db::schema::types::Query;
 use futures::StreamExt as _;
-use serde::Deserialize;
-use serde_json::{json, Map, Value};
+use lastdb_api::{
+    DatabaseName, FieldValues, FileInfo, InlineFileInfo, Key, Range, ReadItem, ReadKeyList,
+    ReadKeysPage, ReadRecordsPage, ReadReply, ReadRequest, ReadResult, Record, SchemaName,
+};
 
 use super::super::calling_app::active_app;
-use super::{bad, database, error_value, fail, key_filter, require_exact_name, require_read};
-use crate::exec::query::{execute_query_with, QueryResponseFormat};
+use super::{
+    bad, database, error_envelope, fail, key_filter, ok, require_exact_name, require_read,
+};
+use crate::exec::query::{execute_query_with, QueryPage, QueryResponseFormat};
 use crate::exec::reply::{map_host_err, HostError};
 use crate::exec::schema_routes::resolve_schema_name;
 use crate::exec::wire::{decode_cursor_token, encode_cursor_token, QueryRequest};
@@ -19,42 +24,48 @@ use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 mod marked_field;
 mod points;
 
-use points::Answer;
-
 const MAX_READS: usize = lastdb_api::limits::READS_PER_REQUEST;
 const KEY_LIST_DEFAULT: usize = lastdb_api::limits::READ_PAGE_DEFAULT;
 const KEY_LIST_MAX: usize = lastdb_api::limits::READ_PAGE_CAP;
 const CONCURRENT_READS: usize = 4;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReadBody {
-    reads: Vec<ReadItem>,
+/// The fields a read by key and a read by range share.
+pub(super) struct Common<'a> {
+    pub(super) database: Option<&'a DatabaseName>,
+    pub(super) schema: &'a SchemaName,
+    pub(super) via: Option<&'a str>,
+    pub(super) limit: Option<usize>,
+    pub(super) cursor: Option<&'a str>,
+    pub(super) keys_only: bool,
+    pub(super) file: bool,
+    pub(super) file_dir: Option<&'a str>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReadItem {
-    #[serde(default)]
-    database: Option<String>,
-    schema: String,
-    #[serde(default)]
-    key: Option<KeyValue>,
-    #[serde(default)]
-    range: Option<lastdb_api::RawRangeSelector>,
-    #[serde(default)]
-    via: Option<String>,
-    #[serde(default)]
-    limit: Option<usize>,
-    #[serde(default)]
-    cursor: Option<String>,
-    #[serde(default)]
-    keys_only: bool,
-    #[serde(default)]
-    file: bool,
-    /// Owner socket only. The folder a held file is written into.
-    #[serde(default)]
-    file_dir: Option<String>,
+/// The shared fields of a read of records or keys. `None` for a key list.
+pub(super) fn common(item: &ReadItem) -> Option<Common<'_>> {
+    Some(match item {
+        ReadItem::ByKey(read) => Common {
+            database: read.database.as_ref(),
+            schema: &read.schema,
+            via: read.via.as_deref(),
+            limit: read.limit,
+            cursor: read.cursor.as_deref(),
+            keys_only: read.keys_only.unwrap_or(false),
+            file: read.file.unwrap_or(false),
+            file_dir: read.file_dir.as_deref(),
+        },
+        ReadItem::ByRange(read) => Common {
+            database: read.database.as_ref(),
+            schema: &read.schema,
+            via: read.via.as_deref(),
+            limit: read.limit,
+            cursor: read.cursor.as_deref(),
+            keys_only: read.keys_only.unwrap_or(false),
+            file: read.file.unwrap_or(false),
+            file_dir: read.file_dir.as_deref(),
+        },
+        ReadItem::KeyList(_) => return None,
+    })
 }
 
 pub(in crate::exec) async fn read_route(
@@ -67,30 +78,30 @@ pub(in crate::exec) async fn read_route(
         Err(error) => return fail(&error),
     };
     // Point reads share one lookup per schema. Every other read, and every
-    // point read that path does not answer, runs on its own as before.
+    // point read that path does not answer, runs on its own.
     let found = points::read(host, &items).await;
     let reads = items
         .into_iter()
         .zip(found)
         .map(|(item, found)| async move {
             match found {
-                Some(point) => Answer::Point(point),
-                None => Answer::Built(
-                    read_one(host, item)
-                        .await
-                        .unwrap_or_else(|error| error_value(&error)),
-                ),
+                Some(point) => points::result(point),
+                None => read_one(host, item)
+                    .await
+                    .unwrap_or_else(|error| ReadResult::Error(error_envelope(&error))),
             }
         });
-    let answers: Vec<Answer> = futures::stream::iter(reads)
+    let results: Vec<ReadResult> = futures::stream::iter(reads)
         .buffered(CONCURRENT_READS)
         .collect()
         .await;
-    points::reply(&answers)
+    ok(&ReadReply { results })
 }
 
+/// A read names a key, a range, or `keys_only` alone. Any other read does not parse
+/// and refuses the request with HTTP 400.
 fn parse(body: &[u8]) -> Result<Vec<ReadItem>, HostError> {
-    let parsed: ReadBody = serde_json::from_slice(body)
+    let parsed: ReadRequest = serde_json::from_slice(body)
         .map_err(|error| bad(format!("invalid /v1/read body: {error}")))?;
     if parsed.reads.is_empty() {
         return Err(bad("reads must hold at least one read"));
@@ -104,51 +115,45 @@ fn parse(body: &[u8]) -> Result<Vec<ReadItem>, HostError> {
     Ok(parsed.reads)
 }
 
+/// The filter of a primary-key read. The forms through a marked field are
+/// served by `marked_field`.
 fn filter(item: &ReadItem) -> Result<HashRangeFilter, HostError> {
-    match (&item.key, &item.range) {
-        (Some(key), None) => key_filter(key),
-        (None, Some(range)) => {
-            let hash = range
-                .hash
-                .clone()
-                .ok_or_else(|| bad("range.hash is required"))?;
-            let text = |value: &Value| value.as_str().map(str::to_owned);
-            let bounds = [&range.prefix, &range.start, &range.end].map(|v| v.as_ref().map(text));
-            match bounds {
-                [None, None, None] => Ok(HashRangeFilter::HashKey(hash)),
-                [Some(Some(prefix)), None, None] => {
-                    Ok(HashRangeFilter::HashRangePrefix { hash, prefix })
-                }
-                [None, Some(Some(start)), Some(Some(end))] => {
-                    Ok(HashRangeFilter::HashRangeRange { hash, start, end })
-                }
-                _ => Err(bad(
-                    "range takes hash alone, hash with prefix, or hash with start and end, each as text",
-                )),
-            }
-        }
-        _ => Err(bad("a read names exactly one of key or range")),
+    match item {
+        ReadItem::ByKey(read) => key_filter(&read.key),
+        ReadItem::ByRange(read) => match &read.range {
+            Range::All(range) => Ok(HashRangeFilter::HashKey(range.hash.clone())),
+            Range::Prefix(range) => Ok(HashRangeFilter::HashRangePrefix {
+                hash: range.hash.clone(),
+                prefix: range.prefix.clone(),
+            }),
+            Range::Bounds(range) => Ok(HashRangeFilter::HashRangeRange {
+                hash: range.hash.clone(),
+                start: range.start.clone(),
+                end: range.end.clone(),
+            }),
+            Range::Sorted(_)
+            | Range::FieldPrefix(_)
+            | Range::FieldFrom(_)
+            | Range::FieldUntil(_) => Err(bad(
+                "range takes hash alone, hash with prefix, or hash with start and end, each as text",
+            )),
+        },
+        ReadItem::KeyList(_) => Err(bad("a key list names no key and no range")),
     }
 }
 
 /// Every primary key of a schema, a page at a time. Only keys leave without a
 /// key or a hash: a read of records still names one.
-async fn list_keys(host: &Host, item: ReadItem) -> Result<Value, HostError> {
-    if !item.keys_only {
-        return Err(bad(
-            "a read of records names a key or a range; only keys_only lists a schema",
-        ));
-    }
-    if item.via.is_some() || item.file || item.file_dir.is_some() {
-        return Err(bad("a key list takes no via, no file, and no file_dir"));
-    }
+async fn list_keys(host: &Host, item: ReadKeyList) -> Result<ReadKeysPage, HostError> {
     let limit = match item.limit {
         Some(0) => return Err(bad("limit must be at least 1")),
         Some(limit) => limit.min(KEY_LIST_MAX),
         None => KEY_LIST_DEFAULT,
     };
-    let (schema, cursor) = (item.schema, item.cursor);
-    database::run_read(item.database.as_deref(), host, async {
+    let schema = item.schema.0;
+    let cursor = item.cursor;
+    let database = item.database.map(|d| d.0);
+    database::run_read(database.as_deref(), host, async {
         require_exact_name(host, &schema)?;
         let canonical = resolve_schema_name(host, &schema)?
             .ok_or_else(|| HostError::schema_absent(format!("no schema is named {schema}")))?;
@@ -157,36 +162,41 @@ async fn list_keys(host: &Host, item: ReadItem) -> Result<Value, HostError> {
             .list_schema_record_keys(&schema, &canonical, limit, cursor.as_deref(), None)
             .await
             .map_err(|error| map_host_err("key list failed", error))?;
-        let keys: Vec<lastdb_api::Key> = report
+        let keys = report
             .keys
             .iter()
-            .map(|key| lastdb_api::Key {
+            .map(|key| Key {
                 hash: Some(key.hash.clone()),
                 range: (!key.range.is_empty()).then(|| key.range.clone()),
             })
             .collect();
-        let page = lastdb_api::ReadKeysPage {
+        Ok(ReadKeysPage {
             keys,
             next_cursor: report.next_cursor,
-        };
-        serde_json::to_value(page)
-            .map_err(|_| HostError::internal("failed to encode key list reply"))
+        })
     })
     .await
 }
 
-async fn read_one(host: &Host, item: ReadItem) -> Result<Value, HostError> {
-    require_read(&item.schema)?;
-    let owner_dir = file_dir(host, &item)?;
-    if item.key.is_none() && item.range.is_none() {
-        return list_keys(host, item).await;
-    }
-    let cursor = decode_cursor_token(item.cursor.as_deref(), "", "invalid cursor")?;
-    let database = item.database.clone();
+async fn read_one(host: &Host, item: ReadItem) -> Result<ReadResult, HostError> {
+    let read = match item {
+        ReadItem::KeyList(list) => {
+            require_read(&list.schema.0)?;
+            return list_keys(host, list).await.map(ReadResult::Keys);
+        }
+        read => read,
+    };
+    let Some(shared) = common(&read) else {
+        return Err(HostError::internal("read form is incomplete"));
+    };
+    require_read(&shared.schema.0)?;
+    let owner_dir = file_dir(host, &shared)?;
+    let cursor = decode_cursor_token(shared.cursor, "", "invalid cursor")?;
+    let database = shared.database.map(|d| d.0.clone());
     database::run_read(
         database.as_deref(),
         host,
-        read_in(host, item, cursor, owner_dir),
+        read_in(host, &read, cursor, owner_dir),
     )
     .await
 }
@@ -194,49 +204,56 @@ async fn read_one(host: &Host, item: ReadItem) -> Result<Value, HostError> {
 /// One read of records or keys, in the store of its database.
 async fn read_in(
     host: &Host,
-    item: ReadItem,
+    item: &ReadItem,
     cursor: Option<fold_db::schema::types::QueryCursor>,
     owner_dir: Option<std::path::PathBuf>,
-) -> Result<Value, HostError> {
-    require_exact_name(host, &item.schema)?;
-    // A marked field takes typed values; the primary key takes text.
-    let filter = match marked_field::filter(host, &item)? {
-        Some(filter) => filter,
-        None => filter(&item)?,
+) -> Result<ReadResult, HostError> {
+    let Some(shared) = common(item) else {
+        return Err(HostError::internal("read form is incomplete"));
     };
-    let schema = item.schema.clone();
-    let mut query = Query::new_with_filter(item.schema, Some(filter));
-    query.key_name = item.via;
+    require_exact_name(host, &shared.schema.0)?;
+    // A marked field takes typed values; the primary key takes text.
+    let filter = match marked_field::filter(host, item)? {
+        Some(filter) => filter,
+        None => filter(item)?,
+    };
+    let schema = shared.schema.0.clone();
+    let mut query = Query::new_with_filter(schema.clone(), Some(filter));
+    query.key_name = shared.via.map(str::to_owned);
     // Only the full row form carries the file marker of a record. A key read
     // still reads and checks each record, but copies none of its fields.
-    let response_format = if item.keys_only {
+    let response_format = if shared.keys_only {
         QueryResponseFormat::Keys
     } else {
         QueryResponseFormat::Full
     };
     let request = QueryRequest {
         query,
-        limit: item.limit,
+        limit: shared.limit,
         offset: None,
         cursor,
         response_format,
     };
-    let (keys_only, with_paths) = (item.keys_only, item.file);
+    let (keys_only, with_paths) = (shared.keys_only, shared.file);
     let schema = schema.as_str();
     let dir = owner_dir.as_deref();
-    execute_query_with(host, request, |mut page| async move {
-        let mut out = shape(&mut page, keys_only)?;
-        if !keys_only {
-            super::file_place::attach(host, schema, &page, &mut out, with_paths, dir).await?;
+    execute_query_with(host, request, |page| async move {
+        if keys_only {
+            return keys_page(page).map(ReadResult::Keys);
         }
-        Ok(out)
+        let (mut records, metadata, next_cursor) = records_page(page)?;
+        super::file_place::attach(host, schema, &mut records, &metadata, with_paths, dir).await?;
+        Ok(ReadResult::Records(ReadRecordsPage {
+            records,
+            next_cursor,
+        }))
     })
     .await
 }
 
 /// `file_dir` is an owner-socket folder. An app's folder is its grant.
-fn file_dir(host: &Host, item: &ReadItem) -> Result<Option<std::path::PathBuf>, HostError> {
-    let Some(dir) = item.file_dir.as_deref() else {
+fn file_dir(host: &Host, read: &Common<'_>) -> Result<Option<std::path::PathBuf>, HostError> {
+    let Some(dir) = read.file_dir else {
         return Ok(None);
     };
     if active_app().is_some() {
@@ -244,83 +261,82 @@ fn file_dir(host: &Host, item: &ReadItem) -> Result<Option<std::path::PathBuf>, 
             "file_dir is refused on the app socket; the app's folder is fixed by its grant",
         ));
     }
-    if !item.file {
+    if !read.file {
         return Err(bad("file_dir requires file"));
-    }
-    if item.key.is_none() && item.range.is_none() {
-        return Err(bad("a key list takes no via, no file, and no file_dir"));
     }
     super::owner_file::accept(dir, &host.home).map(Some)
 }
 
-/// The name, media type, size and local path of a record's file, or null without one.
-/// `local` starts null. `file_place` fills it when this device has the file.
-fn file_info(marker: &Value) -> Value {
-    if marker.is_null() {
-        return Value::Null;
+fn next_cursor(page: &QueryPage) -> Result<Option<String>, HostError> {
+    encode_cursor_token(page.next_cursor.as_ref(), "", "cursor encoding failed")
+}
+
+fn key_of(key: fold_db::schema::types::KeyValue) -> Key {
+    Key {
+        hash: key.hash,
+        range: key.range,
     }
-    json!({
-        "name": marker["name"],
-        "media_type": marker["media_type"],
-        "size": marker["size_bytes"],
-        "local": Value::Null,
+}
+
+fn keys_page(page: QueryPage) -> Result<ReadKeysPage, HostError> {
+    Ok(ReadKeysPage {
+        next_cursor: next_cursor(&page)?,
+        keys: page.rows.into_iter().map(|row| key_of(row.key)).collect(),
     })
 }
 
-/// The name, media type, size and content hash of a record's inline file, or null without one.
-fn inline_info(marker: &Value) -> Value {
-    if marker.is_null() {
-        return Value::Null;
+/// The records of a page and each record's metadata, which `file_place` reads.
+/// The fields move out of the page: they are the bulk of a reply.
+fn records_page(
+    page: QueryPage,
+) -> Result<(Vec<Record>, Vec<Option<RecordMetadata>>, Option<String>), HostError> {
+    let next = next_cursor(&page)?;
+    let mut records = Vec::with_capacity(page.rows.len());
+    let mut metadata = Vec::with_capacity(page.rows.len());
+    for row in page.rows {
+        // An alternate entry whose record is gone has no revision and no fields.
+        let found = row
+            .record
+            .unwrap_or_else(|| fold_db::fold_db_core::query::Record {
+                revision: String::new(),
+                created_by: None,
+                updated_by: None,
+                fields: Default::default(),
+                metadata: None,
+            });
+        let meta = found.metadata;
+        let file = meta
+            .as_ref()
+            .and_then(|m| m.file.as_ref())
+            .map(|marker| FileInfo {
+                name: marker.name.clone(),
+                media_type: marker.media_type.clone(),
+                size: marker.size_bytes,
+                // `file_place` fills `local` when this device has the file.
+                local: None,
+                path: None,
+            });
+        let inline_file = meta
+            .as_ref()
+            .and_then(|m| m.inline_file.as_ref())
+            .map(|marker| InlineFileInfo {
+                name: marker.name.clone(),
+                media_type: marker.media_type.clone(),
+                size: marker.size_bytes,
+                sha256: marker.sha256.clone(),
+                // `file_place` fills the bytes.
+                data: String::new(),
+            });
+        records.push(Record {
+            key: key_of(row.key),
+            revision: found.revision,
+            created_by: found.created_by,
+            updated_by: found.updated_by,
+            record: FieldValues(found.fields.into_iter().collect()),
+            file,
+            inline_file,
+        });
+        metadata.push(meta);
     }
-    json!({
-        "name": marker["name"],
-        "media_type": marker["media_type"],
-        "size": marker["size_bytes"],
-        "sha256": marker["sha256"],
-    })
-}
-
-/// Copy one author key when the row has a string. Omit it otherwise. Never send null.
-fn copy_author(record: &mut Map<String, Value>, row: &Value, name: &str) {
-    if let Some(value) = row.get(name).filter(|value| value.is_string()) {
-        record.insert(name.to_owned(), value.clone());
-    }
-}
-
-/// Moves each record's fields out of the page: they are the bulk of a reply.
-/// The page keeps its keys and metadata for `file_place`.
-fn shape(page: &mut Value, keys_only: bool) -> Result<Value, HostError> {
-    let rows = page
-        .get_mut("results")
-        .and_then(Value::as_array_mut)
-        .ok_or_else(|| HostError::internal("read page is incomplete"))?;
-    let mut out = Map::new();
-    if keys_only {
-        let keys: Vec<Value> = rows.iter().map(|row| row["key"].clone()).collect();
-        out.insert("keys".into(), Value::Array(keys));
-    } else {
-        let records: Vec<Value> = rows
-            .iter_mut()
-            .map(|row| {
-                let mut record = Map::new();
-                record.insert("key".into(), row["key"].clone());
-                record.insert("revision".into(), row["revision"].clone());
-                // A missing key stays omitted. Indexing a missing key would yield null.
-                copy_author(&mut record, row, "created_by");
-                copy_author(&mut record, row, "updated_by");
-                let fields = row.get_mut("fields").map_or(Value::Null, Value::take);
-                record.insert("record".into(), fields);
-                record.insert("file".into(), file_info(&row["metadata"]["file"]));
-                record.insert(
-                    "inline_file".into(),
-                    inline_info(&row["metadata"]["inline_file"]),
-                );
-                Value::Object(record)
-            })
-            .collect();
-        out.insert("records".into(), Value::Array(records));
-    }
-    let next = encode_cursor_token(&page["next_cursor"], "", "cursor encoding failed")?;
-    out.insert("next_cursor".into(), json!(next));
-    Ok(Value::Object(out))
+    Ok((records, metadata, next))
 }

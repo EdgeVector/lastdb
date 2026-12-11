@@ -1,13 +1,24 @@
 """One implementation of POST /v1/read and POST /v1/write for CI scripts.
 
-A keyed read is one read item. Up to 64 items share one request. A key listing
-is a keys_only read, one page at a time. A write is create, replace, or delete.
-Create does not read first. Replace and delete read the revision when the
-caller did not already name one, then write. A write sends no key value: LastDB computes the keys
-of marked fields.
+Every request item is built and checked by scripts/lib/lastdb_contract.py, and
+every reply is checked against the same contract. A keyed read is one read
+item. Up to 64 items share one request. A key listing is a keys_only read, one
+page at a time. A write is create, replace, or delete. Create does not read
+first. Replace and delete read the revision when the caller did not already
+name one, then write. A write sends no key value: LastDB computes the keys of
+marked fields.
 """
 
-READ_LIMIT = 64
+from pathlib import Path
+import sys
+
+_LIB = str(Path(__file__).resolve().parent / "lib")
+if _LIB not in sys.path:
+    sys.path.insert(0, _LIB)
+
+import lastdb_contract as contract  # noqa: E402
+
+READ_LIMIT = contract.limit("ReadRequest", "reads", "maxItems")
 
 
 def reply_body(reply):
@@ -29,12 +40,10 @@ def read_items(node, items, *, strict=True):
     """
     if not items:
         return []
-    if len(items) > READ_LIMIT:
-        raise ValueError(f"/v1/read accepts at most {READ_LIMIT} items")
-    body = reply_body(node.call("/v1/read", {"reads": list(items)}))
-    results = body.get("results")
-    if not isinstance(results, list) or len(results) != len(items):
-        raise RuntimeError(f"/v1/read returned an unexpected reply: {body!r}")
+    body = reply_body(node.call("/v1/read", contract.read_request(items)))
+    results = contract.check_reply("read", 200, body)["results"]
+    if len(results) != len(items):
+        raise RuntimeError(f"/v1/read returned {len(results)} results for {len(items)} reads")
     if strict:
         for index, item in enumerate(results):
             _item_error("/v1/read", index, item)
@@ -57,97 +66,77 @@ def flat_records(results):
 
 
 def write_items(node, mutations):
-    """POST /v1/write. Return the reply. Do not send an empty list."""
+    """POST /v1/write. Return the applied reply. Do not send an empty list."""
     if not mutations:
-        return {"written": 0, "revisions": []}
-    body = reply_body(node.call("/v1/write", {"mutations": list(mutations)}))
-    revisions = body.get("revisions") if isinstance(body, dict) else None
-    if (not isinstance(body, dict) or body.get("written") != len(mutations)
-            or not isinstance(revisions, list) or len(revisions) != len(mutations)
-            or any(not isinstance(value, str) or not value for value in revisions)):
+        return {"status": "applied", "written": 0, "revisions": []}
+    body = reply_body(node.call("/v1/write", contract.write_request(mutations)))
+    contract.check_reply("write", 200, body)
+    if body.get("written") != len(mutations) or len(body.get("revisions") or []) != len(mutations):
         raise RuntimeError("a write did not report one revision for each mutation: " + repr(body))
     return body
 
 
 def key_input(key):
-    """A request key. A missing or empty range stays omitted, so a hash key stays a hash key."""
+    """A request key from a hash string or a {hash, range} dict. hash is required."""
     if not isinstance(key, dict):
-        return {"hash": key}
-    item = {}
-    if "hash" in key:
-        item["hash"] = key["hash"]
-    if key.get("range"):
-        item["range"] = key["range"]
-    return item
-
-
-def _with(item, *, database=None, file=None):
-    if database is not None:
-        item["database"] = database
-    if file is not None:
-        item["file"] = file
-    return item
+        return contract.key(key)
+    unknown = set(key) - {"hash", "range"}
+    if unknown or "hash" not in key:
+        raise contract.ContractError(f"a key is {{hash, range?}}, got {sorted(key)}")
+    return contract.key(key["hash"], key.get("range"))
 
 
 def create_item(schema, key, record, *, database=None, file=None):
-    return _with(
-        {"schema": schema, "op": "create", "key": key_input(key), "record": record},
-        database=database, file=file,
-    )
+    return contract.write_create(schema, key_input(key), record, database=database, file=file)
 
 
-def replace_item(schema, key, record, revision, *, database=None, file=None):
-    return _with(
-        {"schema": schema, "op": "replace", "key": key_input(key), "record": record, "revision": revision},
-        database=database, file=file,
-    )
-
-
-def delete_item(schema, key, revision, *, database=None):
-    return _with(
-        {"schema": schema, "op": "delete", "key": key_input(key), "revision": revision},
-        database=database,
-    )
-
-
-def _options(item, options):
-    for name in ("via", "limit", "cursor", "keys_only", "file", "database"):
-        if options.get(name) is not None:
-            item[name] = options[name]
+def _draft(item, **options):
+    """A replace or delete whose revision `commit` reads first. write_items checks it once filled."""
+    item.update({name: value for name, value in options.items() if value is not None})
     return item
 
 
+def replace_item(schema, key, record, revision=None, *, database=None, file=None):
+    if revision is None:
+        return _draft({"schema": schema, "op": "replace", "key": key_input(key), "record": record},
+                      database=database, file=file)
+    return contract.write_replace(schema, key_input(key), record, revision, database=database, file=file)
+
+
+def delete_item(schema, key, revision=None, *, database=None):
+    if revision is None:
+        return _draft({"schema": schema, "op": "delete", "key": key_input(key)}, database=database)
+    return contract.write_delete(schema, key_input(key), revision, database=database)
+
+
 def point(schema, key, **options):
-    return _options({"schema": schema, "key": key_input(key)}, options)
+    return contract.read_by_key(schema, key_input(key), **options)
 
 
 def range_read(schema, span, **options):
-    return _options({"schema": schema, "range": span}, options)
+    return contract.read_by_range(schema, span, **options)
 
 
 def key_list(schema, *, limit=None, cursor=None, database=None):
-    return _options({"schema": schema, "keys_only": True}, {"limit": limit, "cursor": cursor, "database": database})
+    return contract.read_key_list(schema, limit=limit, cursor=cursor, database=database)
 
 
 def commit(node, mutations):
     """Fill a missing revision from /v1/read, then POST /v1/write.
 
     Create skips the read. An item that already names its revision skips the
-    read, so a replay keeps the revision the caller saved. Delete drops record
-    and file.
+    read, so a replay keeps the revision the caller saved. Build a replace or
+    delete without a revision with replace_item or delete_item and no revision.
     """
     if not mutations:
         return []
     pending = [dict(item) for item in mutations]
     needed = [index for index, item in enumerate(pending) if item.get("op") != "create" and "revision" not in item]
     if needed:
-        reads = []
-        for index in needed:
-            item = pending[index]
-            read = {"schema": item["schema"], "key": item["key"]}
-            if "database" in item:
-                read["database"] = item["database"]
-            reads.append(read)
+        reads = [
+            point(pending[index]["schema"], pending[index]["key"], database=pending[index].get("database"))
+            for index in needed
+        ]
         for index, page in zip(needed, read_all(node, reads)):
             rows = page["records"]
             if len(rows) != 1:
@@ -157,79 +146,3 @@ def commit(node, mutations):
                 pending[index].pop("record", None)
                 pending[index].pop("file", None)
     return write_items(node, pending)["revisions"]
-
-
-def benchmark_batch(decoded):
-    mutations = decoded.get("mutations") if isinstance(decoded, dict) else None
-    return bool(mutations) and isinstance(mutations[0], dict) and "mutation_type" in mutations[0]
-
-
-def _benchmark_key(mutation):
-    return key_input(mutation["key_value"])
-
-
-def benchmark_current(send, mutations):
-    """Revision reads for updates and deletes. Creates are not read. Chunks of 64."""
-    targets = [item for item in mutations if item.get("mutation_type") != "create"]
-    if not targets:
-        return {}
-    schema = targets[0]["schema"]
-    if any(item["schema"] != schema for item in targets):
-        raise ValueError("benchmark batch must target a single schema")
-    found = {}
-    for start in range(0, len(targets), READ_LIMIT):
-        chunk = targets[start:start + READ_LIMIT]
-        reads = [{"schema": schema, "key": _benchmark_key(item)} for item in chunk]
-        # /v1/read holds 64 items, so a batch of 128 is two revision reads.
-        reply = reply_body(send("/v1/read", {"reads": reads}, receipt=True))
-        results = reply.get("results")
-        if not isinstance(results, list) or len(results) != len(chunk):
-            raise RuntimeError(f"/v1/read returned an unexpected reply: {reply!r}")
-        for index, page in enumerate(results):
-            _item_error("/v1/read", index, page)
-            for row in page["records"]:
-                found[(row["key"].get("hash"), row["key"].get("range"))] = row
-    return found
-
-
-def benchmark_items(mutations, current):
-    converted = []
-    for mutation in mutations:
-        key = _benchmark_key(mutation)
-        prior = current.get((key.get("hash"), key.get("range")))
-        kind = mutation["mutation_type"]
-        if kind == "purge":
-            raise RuntimeError("benchmark purge has no /v1 write")
-        if kind == "delete":
-            if not prior:
-                raise RuntimeError("benchmark delete target is absent")
-            converted.append(delete_item(mutation["schema"], key, prior["revision"]))
-            continue
-        fields = dict(prior["record"]) if prior else {}
-        fields.update(mutation["fields_and_values"])
-        if prior:
-            converted.append(replace_item(mutation["schema"], key, fields, prior["revision"]))
-        else:
-            converted.append(create_item(mutation["schema"], key, fields))
-    return converted
-
-
-def benchmark_write(send, mutations, on_conflict):
-    """Turn field patches into one /v1/write. The elapsed time of `send` includes the revision reads."""
-    for attempt in range(9):
-        converted = benchmark_items(mutations, benchmark_current(send, mutations))
-        try:
-            reply = send("/v1/write", {"mutations": converted})
-        except RuntimeError as error:
-            if getattr(error, "status", None) != 409 or attempt == 8:
-                raise
-            on_conflict()
-            continue
-        body = reply_body(reply)
-        revisions = body.get("revisions") if isinstance(body, dict) else None
-        if (not isinstance(body, dict) or body.get("written") != len(converted)
-                or not isinstance(revisions, list) or len(revisions) != len(converted)
-                or any(not isinstance(value, str) or not value for value in revisions)):
-            raise RuntimeError("benchmark response has incomplete revisions")
-        return reply
-    raise RuntimeError("benchmark write did not commit")

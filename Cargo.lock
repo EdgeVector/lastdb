@@ -1482,7 +1482,7 @@ dependencies = [
 
 [[package]]
 name = "lastdb_api"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "schemars",
  "serde",
@@ -1491,8 +1491,9 @@ dependencies = [
 
 [[package]]
 name = "lastdb_app_client"
-version = "0.29.1"
+version = "1.0.0"
 dependencies = [
+ "lastdb_api",
  "serde",
  "serde_json",
 ]
@@ -2406,6 +2407,7 @@ name = "schema_service_core"
 version = "0.1.0"
 dependencies = [
  "app_identity_crypto",
+ "lastdb_api",
  "lastdb_cloud_api",
  "schema_types",
  "serde",
@@ -2419,6 +2421,7 @@ dependencies = [
  "chrono",
  "disk_format",
  "json-canon",
+ "lastdb_api",
  "serde",
  "serde_json",
  "sha2",

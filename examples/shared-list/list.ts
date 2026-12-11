@@ -1,6 +1,6 @@
 // The data layer of the shared list. Every call names the shared database.
 import { randomUUID } from 'node:crypto';
-import { connect, type LastDbClient, type Record as Item } from '@lastdb/app-sdk';
+import { connect, type DatabasesSchema, type Key, type KeyInput, type LastDbClient, type Record as Item } from '@lastdb/app-sdk';
 import manifest from './lastdb-app.json';
 
 export const appId = manifest.app_id;
@@ -20,24 +20,13 @@ export function target(): { db: Promise<LastDbClient>; database: string } {
 
 /** Place the manifest's schema in the shared database. Only a node that may write to it can do this. */
 export async function declare(db: LastDbClient, database: string): Promise<string> {
-  const fields = definition?.fields ?? {};
-  const names = Object.keys(fields).sort();
-  const spec = (name: string) => fields[name as keyof typeof fields] as { type: string; description: string; alternate_key?: boolean };
+  if (definition === undefined) throw new Error('The manifest declares no schema.');
+  // The manifest holds the schema in the same list form the declaration takes.
   const reply = await db.databases({
     action: 'declare_schema',
     app_id: appId,
     database,
-    schema: {
-      name: definition?.name ?? 'Item',
-      descriptive_name: definition?.name ?? 'Item',
-      purpose_statement: definition?.purpose_statement,
-      schema_type: definition?.schema_type,
-      record_keys: { ...definition?.record_keys, alternates: {} },
-      fields: names,
-      field_types: Object.fromEntries(names.map((n) => [n, spec(n).type])),
-      field_descriptions: Object.fromEntries(names.map((n) => [n, spec(n).description])),
-      field_keys: Object.fromEntries(names.filter((n) => spec(n).alternate_key).map((n) => [n, { alternate_key: true }])),
-    },
+    schema: definition as DatabasesSchema,
   });
   return reply.schema_name;
 }
@@ -81,7 +70,13 @@ export async function markDone(db: LastDbClient, database: string, id: string): 
   const [result] = await db.read([{ database, schema, key: { hash: LIST, range: id } }]);
   const current = result !== undefined && 'records' in result ? result.records[0] : undefined;
   if (current === undefined) throw new Error(`No item ${id}.`);
-  await db.write([{ database, schema, op: 'replace', key: current.key, revision: current.revision, record: { ...current.record, item_state: 'done' } }]);
+  await db.write([{ database, schema, op: 'replace', key: keyInput(current.key), revision: current.revision, record: { ...current.record, item_state: 'done' } }]);
+}
+
+/** The request form of a key a reply returned. */
+function keyInput(key: Key): KeyInput {
+  if (key.hash === null) throw new Error('The record has no hash.');
+  return key.range === null ? { hash: key.hash } : { hash: key.hash, range: key.range };
 }
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

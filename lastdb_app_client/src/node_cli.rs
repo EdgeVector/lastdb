@@ -8,41 +8,42 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use lastdb_api::{CliOpsJson, CliStatusJson};
+use serde::de::DeserializeOwned;
 
 use crate::error::{Error, Result};
 
-/// `lastdb status --json`: the daemon, its build, the cloud sync state, the databases, the
-/// upgrade state. The keys are those of the command; `running` says whether a node answered.
+/// `lastdb status --json` as the contract's [`CliStatusJson`]: the daemon, its build, the cloud
+/// sync state, the databases, the upgrade state. `running` says whether a node answered.
 /// Requires owner context outside the macOS Seatbelt app sandbox (`<home>` is denied to sandboxed apps).
 ///
 /// # Errors
-/// [`Error::Transport`] when the command cannot start, does not end in `timeout`, or prints no JSON.
-pub fn node_status(timeout: Duration) -> Result<Value> {
+/// [`Error::Transport`] when the command cannot start, does not end in `timeout`, or prints no
+/// JSON; [`Error::Unexpected`] when the JSON is not a [`CliStatusJson`].
+pub fn node_status(timeout: Duration) -> Result<CliStatusJson> {
     run_json(&["status", "--json"], timeout)
 }
 
-/// `lastdb ops --json`: the requests the node completed since it started, by caller and by
-/// schema (`calls`, `schemas`, `write_phases`).
+/// `lastdb ops --json` as the contract's [`CliOpsJson`]: the requests the node completed since it
+/// started, by caller and by schema (`calls`, `schemas`, `write_phases`).
 /// Requires owner context outside the macOS Seatbelt app sandbox (`<home>` is denied to sandboxed apps).
 ///
 /// # Errors
 /// As [`node_status`]; the command also fails when no node is running.
-pub fn node_ops(timeout: Duration) -> Result<Value> {
+pub fn node_ops(timeout: Duration) -> Result<CliOpsJson> {
     run_json(&["ops", "--json"], timeout)
 }
 
-/// Run `lastdb <args>` and parse its standard output as JSON. The command runs without the app
-/// socket variables, so it finds the OWNER socket from the node home, not the app socket the
+/// Run `lastdb <args>` and parse its standard output as `T`. The command runs without the app
+/// socket variable, so it finds the OWNER socket from the node home, not the app socket the
 /// launcher gave this process. `~/.local/bin`, where installed commands live, is put on the PATH.
-fn run_json(args: &[&str], timeout: Duration) -> Result<Value> {
+fn run_json<T: DeserializeOwned>(args: &[&str], timeout: Duration) -> Result<T> {
     let label = format!("lastdb {}", args.join(" "));
     let fail = |what: String| Error::Transport(format!("{label}: {what}"));
     let mut command = Command::new("lastdb");
     command
         .args(args)
         .env_remove("LASTDB_SOCKET_PATH")
-        .env_remove("FOLDDB_SOCKET_PATH")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -72,7 +73,10 @@ fn run_json(args: &[&str], timeout: Duration) -> Result<Value> {
     };
     let stdout = out.map_or_else(Vec::new, |reader| reader.join().unwrap_or_default());
     let stderr = err.map_or_else(Vec::new, |reader| reader.join().unwrap_or_default());
-    serde_json::from_slice(&stdout).map_err(|_| {
+    serde_json::from_slice(&stdout).map_err(|error| {
+        if error.is_data() {
+            return Error::Unexpected(format!("{label}: not the contract type: {error}"));
+        }
         let text = String::from_utf8_lossy(if stderr.is_empty() { &stdout } else { &stderr });
         fail(format!(
             "{status}, no JSON on stdout: {}",

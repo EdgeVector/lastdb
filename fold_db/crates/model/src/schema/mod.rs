@@ -334,11 +334,6 @@ pub mod types {
             fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
                 // The derived reader of the wire struct: it does not apply the marks.
                 let mut wire = schema_types::DeclarativeSchemaDefinition::deserialize(d)?;
-                // Bytes written before named keys were removed (a stored
-                // schema, a log entry, a snapshot) can name some: dropped here.
-                if let Some(keys) = wire.record_keys.as_mut() {
-                    keys.drop_named();
-                }
                 wire.apply_field_keys().map_err(serde::de::Error::custom)?;
                 Ok(Self::from(wire))
             }

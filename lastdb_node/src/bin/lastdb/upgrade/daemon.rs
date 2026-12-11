@@ -5,10 +5,17 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use lastdb_api::read::{ReadByKey, ReadItem, ReadKeyList, ReadResult};
+use lastdb_api::route::{
+    DbNativeStatusGetRoute, DbSchemasRoute, StatusRoute, SystemAutoIdentityRoute,
+    SystemBootIdentityRoute,
+};
+use lastdb_api::{Key, KeyInput, OnlyTrue, SchemaName};
+use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
-use crate::{get_path, parse_json_response, probe_health, DatabaseTarget};
+use crate::probe_health;
+use crate::uds_client::{describe, read_one, Client};
 
 #[path = "daemon_drain.rs"]
 mod daemon_drain;
@@ -35,28 +42,12 @@ pub(super) struct Snapshot {
     pub(super) acked: u64,
     /// The node has saved cloud credentials (`cloud_sync.connected`).
     pub(super) cloud_connected: bool,
-    /// Cloud sync is set up at all: credentials, an environment, or an error reading them.
-    pub(super) cloud_configured: bool,
     pub(super) user_hash: String,
     pub(super) sample: Option<Sample>,
 }
 
-pub(super) fn status_code(raw: &str) -> u16 {
-    raw.lines()
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .and_then(|code| code.parse().ok())
-        .unwrap_or(0)
-}
-
-fn body_of(raw: &str) -> &str {
-    raw.split_once("\r\n\r\n")
-        .map_or("", |(_, body)| body.trim())
-}
-
-fn get_json(socket: &Path, path: &str, label: &str) -> Result<Value, String> {
-    let raw = get_path(socket, path, SOCKET_TIMEOUT)?;
-    parse_json_response(&raw, label)
+fn client(socket: &Path) -> Client {
+    Client::at(socket).timeout(SOCKET_TIMEOUT)
 }
 
 pub(super) fn health_ok(socket: &Path) -> bool {
@@ -65,56 +56,36 @@ pub(super) fn health_ok(socket: &Path) -> bool {
 
 /// The pid and start time the daemon reports, and its build.
 pub(super) fn boot_identity(socket: &Path) -> Result<(u32, u64, String), String> {
-    let v = get_json(socket, "/api/system/boot-identity", "boot identity")?;
-    let pid = v["pid"]
-        .as_u64()
-        .and_then(|p| u32::try_from(p).ok())
-        .ok_or("boot identity has no pid")?;
-    let start = v["process_start_ts"]
-        .as_u64()
-        .ok_or("boot identity has no start time")?;
-    let build = v["build"].as_str().ok_or("boot identity has no build")?;
-    Ok((pid, start, build.to_owned()))
+    let reply = client(socket)
+        .get::<SystemBootIdentityRoute>()
+        .map_err(|error| format!("boot identity: {}", describe(&error)))?;
+    Ok((reply.pid, reply.process_start_ts, reply.build))
 }
 
 pub(super) fn writer_failed(socket: &Path) -> Result<bool, String> {
-    let v = get_json(socket, "/api/db/native-status", "native status")?;
-    v["native_disk"]["writer_failed"]
-        .as_bool()
-        .ok_or_else(|| "native status has no writer_failed".to_string())
+    client(socket)
+        .get::<DbNativeStatusGetRoute>()
+        .map(|reply| reply.native_disk.writer_failed)
+        .map_err(|error| format!("native status: {}", describe(&error)))
 }
 
 struct Spool {
     head: u64,
     acked: u64,
     connected: bool,
-    configured: bool,
 }
 
-/// The spool position and the cloud state. A missing field is refused, never read as 0
-/// or false: a wrong 0 would make a backlog look sent.
+/// The spool position and the cloud state.
 fn spool_and_cloud(socket: &Path) -> Result<Spool, String> {
-    let v = get_json(socket, "/api/status", "status")?;
-    let status = v.get("status").ok_or("status reply has no status")?;
-    let sync = status
-        .get("cloud_sync")
-        .filter(|s| s.is_object())
-        .ok_or("status reply has no cloud_sync")?;
-    let connected = sync["connected"]
-        .as_bool()
-        .ok_or("status reply has no cloud_sync.connected")?;
-    let configured = connected
-        || sync["environment"].as_str().is_some()
-        || sync["last_error"].as_str().is_some();
-    let (head, acked) = match status.get("spool").filter(|s| !s.is_null()) {
-        Some(spool) => (
-            spool["head"]
-                .as_u64()
-                .ok_or("status reply has no spool.head")?,
-            spool["acked"]
-                .as_u64()
-                .ok_or("status reply has no spool.acked")?,
-        ),
+    let status = client(socket)
+        .get::<StatusRoute>()
+        .map_err(|error| format!("status: {}", describe(&error)))?
+        .status;
+    let sync = &status.cloud_sync;
+    let connected = sync.connected;
+    let configured = connected || sync.environment.is_some() || sync.last_error.is_some();
+    let (head, acked) = match &status.spool {
+        Some(spool) => (spool.head, spool.acked),
         // A home that captures nothing for the cloud has no spool and no backlog.
         None if !configured => (0, 0),
         None => return Err("cloud sync is set up, but the status reply has no spool".into()),
@@ -123,15 +94,7 @@ fn spool_and_cloud(socket: &Path) -> Result<Spool, String> {
         head,
         acked,
         connected,
-        configured,
     })
-}
-
-fn target(socket: &Path) -> DatabaseTarget {
-    DatabaseTarget {
-        socket: socket.to_path_buf(),
-        selector: None,
-    }
 }
 
 /// Read one record and hash its stored value: the key, the revision and the fields.
@@ -148,16 +111,43 @@ pub(super) fn record_hash(
     hash: &str,
     range: Option<&str>,
 ) -> Result<String, String> {
-    let item = crate::v1_records::record_item(schema, hash, range, None);
-    let page = crate::v1_records::read_page(&target(socket), &item, SOCKET_TIMEOUT)?;
-    let records = page["records"]
-        .as_array()
-        .ok_or("the sample read reply has no records array")?;
-    let stored: Vec<Value> = records
+    let item = ReadItem::ByKey(ReadByKey {
+        database: None,
+        schema: SchemaName(schema.to_owned()),
+        key: KeyInput {
+            hash: hash.to_owned(),
+            range: range.map(str::to_owned),
+        },
+        via: None,
+        limit: None,
+        cursor: None,
+        keys_only: None,
+        file: None,
+        file_dir: None,
+    });
+    let ReadResult::Records(page) = read_one(&client(socket), item)
+        .map_err(|error| format!("the sample read failed: {}", describe(&error)))?
+    else {
+        return Err("the sample read reply has no records".into());
+    };
+    /// The stored part of a record: what a write changes, not the shape of the reply.
+    #[derive(serde::Serialize)]
+    struct Stored<'a> {
+        key: &'a Key,
+        revision: &'a str,
+        record: &'a lastdb_api::FieldValues,
+    }
+    let stored: Vec<Stored<'_>> = page
+        .records
         .iter()
-        .map(|r| json!({ "key": r["key"], "revision": r["revision"], "record": r["record"] }))
+        .map(|r| Stored {
+            key: &r.key,
+            revision: &r.revision,
+            record: &r.record,
+        })
         .collect();
-    let canonical = canonical_json(&Value::Array(stored));
+    let value = serde_json::to_value(&stored).map_err(|e| e.to_string())?;
+    let canonical = canonical_json(&value);
     let bytes = serde_json::to_vec(&canonical).map_err(|e| e.to_string())?;
     Ok(fold_db::hex::hex_lower(Sha256::digest(&bytes)))
 }
@@ -180,18 +170,12 @@ fn canonical_json(value: &Value) -> Value {
 /// the hash of that record. `None` only when the home holds no record; any read error is
 /// an error, so the sample check is never dropped silently.
 fn pick_sample(socket: &Path) -> Result<Option<Sample>, String> {
-    let report = get_json(socket, "/api/db/schemas", "schema list")?;
-    let schemas = report["schema_storage"]["per_schema"]
-        .as_array()
-        .ok_or("the schema list has no per_schema array")?;
+    let report = client(socket)
+        .get::<DbSchemasRoute>()
+        .map_err(|error| format!("schema list: {}", describe(&error)))?;
     let mut largest: Option<(u64, &str)> = None;
-    for s in schemas {
-        let name = s["schema_name"]
-            .as_str()
-            .ok_or("a schema list entry has no schema_name")?;
-        let count = s["record_count"]
-            .as_u64()
-            .ok_or("a schema list entry has no record_count")?;
+    for s in &report.schema_storage.per_schema {
+        let (name, count) = (s.schema_name.as_str(), s.record_count);
         let better = largest.is_none_or(|(c, n)| count > c || (count == c && name < n));
         if count > 0 && better {
             largest = Some((count, name));
@@ -201,24 +185,23 @@ fn pick_sample(socket: &Path) -> Result<Option<Sample>, String> {
         return Ok(None);
     };
     let schema = schema.to_owned();
-    let item = json!({ "schema": schema, "keys_only": true, "limit": 1 });
-    let page = crate::v1_records::read_page(&target(socket), &item, SOCKET_TIMEOUT)?;
-    let key = page
-        .get("keys")
-        .and_then(Value::as_array)
-        .ok_or("the key listing of the largest schema has no keys")?
-        .first()
-        .ok_or(
-            "the schema list counts records, but the key listing of the largest schema is empty",
-        )?;
-    let hash = key["hash"]
-        .as_str()
-        .ok_or("the first key of the largest schema has no hash")?
-        .to_owned();
-    let range = key["range"]
-        .as_str()
-        .filter(|r| !r.is_empty())
-        .map(str::to_owned);
+    let item = ReadItem::KeyList(ReadKeyList {
+        database: None,
+        schema: SchemaName(schema.clone()),
+        keys_only: OnlyTrue,
+        limit: Some(1),
+        cursor: None,
+    });
+    let ReadResult::Keys(page) = read_one(&client(socket), item)
+        .map_err(|error| format!("the key listing failed: {}", describe(&error)))?
+    else {
+        return Err("the key listing of the largest schema has no keys".into());
+    };
+    let Key { hash, range } = page.keys.into_iter().next().ok_or(
+        "the schema list counts records, but the key listing of the largest schema is empty",
+    )?;
+    let hash = hash.ok_or("the first key of the largest schema has no hash")?;
+    let range = range.filter(|r| !r.is_empty());
     let record_hash = record_hash(socket, &schema, &hash, range.as_deref())?;
     Ok(Some(Sample {
         schema,
@@ -248,11 +231,10 @@ pub(super) fn preflight(socket: &Path, service_pid: Option<u32>) -> Result<Snaps
         return Err("the daemon's writer has failed; it needs a human before any upgrade".into());
     }
     let spool = spool_and_cloud(socket)?;
-    let id = get_json(socket, "/api/system/auto-identity", "identity")?;
-    let user_hash = id["user_hash"]
-        .as_str()
-        .ok_or("identity has no user hash")?
-        .to_owned();
+    let user_hash = client(socket)
+        .get::<SystemAutoIdentityRoute>()
+        .map_err(|error| format!("identity: {}", describe(&error)))?
+        .user_hash;
     let sample = pick_sample(socket).map_err(|e| format!("cannot read the sample record: {e}"))?;
     Ok(Snapshot {
         pid,
@@ -261,7 +243,6 @@ pub(super) fn preflight(socket: &Path, service_pid: Option<u32>) -> Result<Snaps
         head: spool.head,
         acked: spool.acked,
         cloud_connected: spool.connected,
-        cloud_configured: spool.configured,
         user_hash,
         sample,
     })

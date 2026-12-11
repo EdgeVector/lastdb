@@ -62,20 +62,15 @@ def admin(node, cli, action, schema):
 
 
 def schema_body(marks):
-    """The schema in the field-object form, as an app's manifest lists it."""
-    fields = {name: {"type": kind, "description": "Key change proof " + name} for name, kind in TYPES.items()}
-    for name, mark in marks.items():
-        fields[name] = fields[name] | mark
-    return {"name": "Item", "schema_type": "Hash", "fields": fields,
-            "record_keys": {"primary": {"kind": "hash"}, "alternates": {}}}
+    """The schema in the list form, as an app's manifest lists it."""
+    return v1.contract.declared_schema(
+        "Item", "Hash", {"primary": {"kind": "hash"}, "alternates": {}}, TYPES,
+        {name: "Key change proof " + name for name in TYPES}, marks)
 
 
 def declare(node, marks):
     """Declare by the app route, as the installer does."""
-    sys.path.insert(0, str(_OPS.parent / "release"))
-    from stable_place import expand_manifest_schema
-    body = schema_body(marks)
-    return v1.reply_body(node.call("/api/apps/declare-schema", {"app_id": APP, "schema": expand_manifest_schema(body)}))
+    return v1.reply_body(node.call("/api/apps/declare-schema", {"app_id": APP, "schema": schema_body(marks)}))
 
 
 def row(n):

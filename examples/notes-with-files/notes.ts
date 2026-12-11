@@ -7,6 +7,7 @@ import {
   isKeyFilling,
   type FileLink,
   type Key,
+  type KeyInput,
   type LastDbClient,
   type ReadItem,
   type Record as Note,
@@ -55,7 +56,13 @@ export async function addNotes(db: LastDbClient, notes: NewNote[]): Promise<Key[
   });
   const answer = await db.write(mutations);
   if (answer.status !== 'applied') throw new Error(`Expected the write to apply, received ${answer.status}.`);
-  return mutations.map((m) => ({ hash: m.key.hash ?? null, range: m.key.range ?? null }));
+  return mutations.map((m) => ({ hash: m.key.hash, range: m.key.range ?? null }));
+}
+
+/** The request form of a key a reply returned. */
+function keyInput(key: Key): KeyInput {
+  if (key.hash === null) throw new Error('The key has no hash.');
+  return key.range === null ? { hash: key.hash } : { hash: key.hash, range: key.range };
 }
 
 /** Follow `next_cursor` until the node says there are no more pages. */
@@ -99,7 +106,7 @@ export async function readNotes(db: LastDbClient, keys: Key[], withFile = false)
   for (let start = 0; start < keys.length; start += 64) {
     const items: ReadItem[] = keys.slice(start, start + 64).map((key) => ({
       schema,
-      key: { hash: key.hash, range: key.range },
+      key: keyInput(key),
       ...(withFile ? { file: true } : {}),
     }));
     for (const result of await db.read(items)) {

@@ -13,6 +13,7 @@ import re
 import signal
 import socket
 import subprocess
+import sys
 import time
 import urllib.request
 
@@ -48,14 +49,6 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         if self.error is None:
             return None
         raise self.error() if callable(self.error) else self.error
-SOCKET_OPERATIONS = {
-    "/health": "health", "/api/status": "status", "/api/system/boot-identity": "boot_identity",
-    "/api/db/native-status": "native_status", "/v1/read": "read", "/v1/write": "write",
-}
-SOCKET_REFUSALS = frozenset({
-    "cas_conflict", "compaction_behind", "field_value_too_large", "persist_queue_full",
-    "read_resource_limit", "storage_full", "write_resource_limit",
-})
 
 
 class UnixConnection(http.client.HTTPConnection):
@@ -71,7 +64,15 @@ class UnixConnection(http.client.HTTPConnection):
         self.sock.connect(str(self.path))
 
 
-def send_unix_request(socket_path, method, path, body=None, headers=None, *, timeout=30, max_bytes=None):
+def send_unix_request(socket_path, method, path, body=None, headers=None, *, timeout=30, max_bytes=None,
+                      contract_check=True):
+    """One HTTP exchange over a node socket: (status, raw, headers, elapsed_ms, request_bytes).
+
+    Every exchange is checked against scripts/lib/lastdb_contract.py: the reply
+    always, the request when the node accepted it (a proof may send a body the
+    node must refuse). A caller that checks the exchange itself passes
+    contract_check=False.
+    """
     payload = body
     if payload is not None and not isinstance(payload, (bytes, bytearray)):
         payload = json.dumps(payload, separators=(",", ":")).encode("utf-8")
@@ -82,30 +83,21 @@ def send_unix_request(socket_path, method, path, body=None, headers=None, *, tim
         response = connection.getresponse()
         raw = response.read() if max_bytes is None else response.read(max_bytes + 1)
         elapsed_ms = (time.perf_counter_ns() - started) / 1e6
-        return response.status, raw, {k.lower(): v for k, v in response.getheaders()}, elapsed_ms, len(payload or b"")
+        reply_headers = {k.lower(): v for k, v in response.getheaders()}
     finally:
         connection.close()
+    if contract_check and (max_bytes is None or len(raw) <= max_bytes):
+        _contract().check_exchange(method, path, payload, response.status, raw)
+    return response.status, raw, reply_headers, elapsed_ms, len(payload or b"")
 
 
-def classify_socket_refusal(path, response, *, decode_json_fn=json.loads, ignored_decode_errors=(ValueError,)):
-    refusal = {"operation": SOCKET_OPERATIONS.get(path, "other"), "status": response.status, "reason": "unrecognized"}
-    try:
-        raw = response.read(4097)
-    except (OSError, http.client.HTTPException):
-        return refusal
-    if len(raw) > 4096:
-        return refusal
-    if raw.startswith(b"node is busy: too many concurrent reads; retry after "):
-        refusal["reason"] = "read_busy"
-        return refusal
-    try:
-        body = decode_json_fn(raw)
-    except ignored_decode_errors:
-        return refusal
-    code = body.get("error") if isinstance(body, dict) else None
-    if isinstance(code, str) and code in SOCKET_REFUSALS:
-        refusal["reason"] = code
-    return refusal
+def _contract():
+    lib = str(ROOT / "scripts" / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import lastdb_contract
+
+    return lastdb_contract
 
 
 def marker_format(marker):
@@ -151,14 +143,6 @@ def poll_until(timeout_seconds, step, *, interval=0.05, timeout_error="timed out
     if callable(timeout_error):
         raise timeout_error()
     raise timeout_error if isinstance(timeout_error, BaseException) else RuntimeError(timeout_error)
-
-
-def mutation(schema, key_value, record, operation="replace", *, expected=None):
-    return {
-        "type": "mutation", "schema": schema, "key_value": key_value, "record": record,
-        "mutation_type": operation,
-        "expected": expected if expected is not None else {"type": "absent"} if operation == "create" else None,
-    }
 
 
 def append_step_summary(text):
@@ -265,9 +249,9 @@ def _main():
 
 __all__ = [
     "CREDENTIALS_FILE", "FORMAT", "HOME_FORMAT", "LAYOUT", "NODE_MARKER", "NoRedirect",
-    "UnixConnection", "append_step_summary", "classify_socket_refusal",
+    "UnixConnection", "append_step_summary",
     "clean_local_cargo_packages", "file_sha256",
-    "marker_format", "mutation", "poll_until", "read_shutdown_receipt",
+    "marker_format", "poll_until", "read_shutdown_receipt",
     "save_json", "send_unix_request", "source_constant",
     "stop_process", "summary_line", "verify_shutdown_receipt", "write_private",
 ]

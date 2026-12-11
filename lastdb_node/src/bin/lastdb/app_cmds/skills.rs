@@ -1,5 +1,6 @@
 //! Read app-provided agent instructions without launching the app.
 
+use crate::app_registry_index::managed::ReceiptExt;
 use std::path::{Path, PathBuf};
 
 use serde_json::json;
@@ -18,7 +19,7 @@ pub(crate) fn run(data_dir: Option<PathBuf>, action: AppSkillsCommand) -> Result
                 print_app(&exported(&app_id)?.summary(), json);
             } else {
                 let (receipt, _, skills) = skills::installed(&app_id)?;
-                print_list(&receipt.listing, &skills, json);
+                print_list(&receipt.entry(), &skills, json);
             }
         }
         AppSkillsCommand::List { app_id: None, json } => {

@@ -124,13 +124,11 @@ impl Switch<'_> {
         if daemon::writer_failed(&socket)? {
             return Err("the writer has failed".into());
         }
-        let id = crate::get_path(
-            &socket,
-            "/api/system/auto-identity",
-            Duration::from_secs(10),
-        )
-        .and_then(|raw| crate::parse_json_response(&raw, "identity"))?;
-        if id["user_hash"].as_str() != Some(progress.snap.user_hash.as_str()) {
+        let id = crate::uds_client::Client::at(&socket)
+            .timeout(Duration::from_secs(10))
+            .get::<lastdb_api::route::SystemAutoIdentityRoute>()
+            .map_err(|error| format!("identity: {}", crate::uds_client::describe(&error)))?;
+        if id.user_hash != progress.snap.user_hash {
             return Err("the owner user hash changed".into());
         }
         if let Some(sample) = &progress.sample {
@@ -174,21 +172,22 @@ impl Switch<'_> {
                 }
             }
             if need_ack {
-                let v = crate::get_path(&socket, "/api/status", Duration::from_secs(10))
-                    .and_then(|raw| crate::parse_json_response(&raw, "status"))?;
+                let status = crate::uds_client::Client::at(&socket)
+                    .timeout(Duration::from_secs(10))
+                    .get::<lastdb_api::route::StatusRoute>()
+                    .map_err(|error| format!("status: {}", crate::uds_client::describe(&error)))?
+                    .status;
                 let default_ok = progress.ack_target.is_none_or(|target| {
-                    v["status"]["spool"]["acked"].as_u64().unwrap_or(0) >= target
+                    status.spool.as_ref().map_or(0, |spool| spool.acked) >= target
                 });
-                let per_db_ok = v["status"]["databases"]["all"]
-                    .as_array()
-                    .is_none_or(|all| {
-                        progress.db_ack_targets.iter().all(|(db_id, target)| {
-                            all.iter().any(|row| {
-                                row["id"].as_str() == Some(db_id.as_str())
-                                    && row["spool_acked"].as_u64().unwrap_or(0) >= *target
-                            })
-                        })
-                    });
+                let per_db_ok = progress.db_ack_targets.iter().all(|(db_id, target)| {
+                    status.databases.all.iter().any(|row| match row {
+                        lastdb_api::StatusDatabaseRow::Open(row) => {
+                            row.id == *db_id && row.spool_acked >= *target
+                        }
+                        lastdb_api::StatusDatabaseRow::Closed(_) => false,
+                    })
+                });
                 if default_ok && per_db_ok {
                     acked_ok = true;
                 }

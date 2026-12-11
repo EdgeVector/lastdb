@@ -113,9 +113,9 @@ pub(super) fn check_registry_credential(
 
 /// The ownership check: a read of the owner endpoint, never the publish endpoint.
 fn check_ownership(steps: &mut Steps, plan: &PublishPlan<'_>, api_key: &str, key_source: &str) {
-    let app_id = plan.payload["app_id"].as_str().unwrap_or_default();
-    let version = plan.payload["app_version"].as_str().unwrap_or_default();
-    let sha = plan.payload["sha"].as_str().unwrap_or_default();
+    let app_id = plan.payload.app_id.as_str();
+    let version = plan.payload.app_version.as_str();
+    let sha = plan.payload.sha.as_str();
     let ours = plan.key.publisher_key();
     let owned = crate::block_on(
         "app owner read",
@@ -204,10 +204,7 @@ pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
         Ok(plan) => {
             canonical = String::from_utf8_lossy(&plan.statement).into_owned();
             listing = serde_json::from_slice(&plan.statement).unwrap_or(Value::Null);
-            listing_sig = plan.payload["publisher_sig"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned();
+            listing_sig = plan.payload.publisher_sig.clone();
             let tarball = steps.step(
                 "source_tarball",
                 prepare_tarball(&args.manifest, &plan.payload),
@@ -249,11 +246,11 @@ pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
         if let Ok(plan) = &plan {
             println!(
                 "  {} {} @ {} ({}/{})",
-                plan.payload["app_id"].as_str().unwrap_or_default(),
-                plan.payload["app_version"].as_str().unwrap_or_default(),
-                plan.payload["sha"].as_str().unwrap_or_default(),
+                plan.payload.app_id,
+                plan.payload.app_version,
+                plan.payload.sha,
                 plan.target.target_env,
-                plan.payload["channel"].as_str().unwrap_or_default()
+                plan.payload.channel
             );
         }
         for s in &steps.0 {

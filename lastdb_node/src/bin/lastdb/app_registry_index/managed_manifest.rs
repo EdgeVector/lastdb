@@ -6,55 +6,81 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use lastdb_api::local::{AppInstall, AppManifest};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use super::{str_err, ListEntry};
 
-const fn default_timeout() -> u64 {
-    30
-}
-fn default_exits() -> Vec<i32> {
-    vec![0]
-}
+pub(super) use lastdb_api::local::{InstallLink, InstallStep};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct InstallStep {
-    pub argv: Vec<String>,
-    #[serde(default = "default_timeout")]
-    pub timeout_s: u64,
-    #[serde(default = "default_exits")]
-    pub accept_exit: Vec<i32>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct InstallLink {
-    pub source: String,
-    pub command: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct InstallPlan {
-    #[serde(default, skip_deserializing)]
+/// The install plan the owner consents to: the manifest's `install` block and the
+/// app ids whose commands the app runs (`uses`).
+#[derive(Debug, Clone)]
+pub(crate) struct InstallPlan {
     pub uses: Vec<String>,
-    #[serde(default)]
-    pub prepare: Vec<InstallStep>,
-    #[serde(default)]
-    pub post_install: Vec<InstallStep>,
-    /// Stops what `post_install` started. `lastdb app remove` runs the newest
-    /// installed version's list before it deletes anything; see `remove`. An empty
-    /// list is not serialized, so a plan without one keeps its consent hash.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub uninstall: Vec<InstallStep>,
-    pub probe: Vec<InstallStep>,
-    pub links: Vec<InstallLink>,
-    #[serde(default)]
-    pub requires: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub background: Vec<super::background::BackgroundCommand>,
+    pub install: AppInstall,
+}
+
+impl std::ops::Deref for InstallPlan {
+    type Target = AppInstall;
+    fn deref(&self) -> &AppInstall {
+        &self.install
+    }
+}
+
+impl Serialize for InstallPlan {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        ConsentView {
+            uses: &self.uses,
+            install: &self.install,
+        }
+        .serialize(serializer)
+    }
+}
+
+/// Print the install steps, followers and links for install consent.
+pub(crate) fn print_install_steps(install: &AppInstall) {
+    for (phase, steps) in [
+        ("prepare", &install.prepare),
+        ("post_install", &install.post_install),
+        ("probe", &install.probe),
+    ] {
+        for step in steps {
+            let cmd = step.argv.join(" ");
+            if !cmd.is_empty() {
+                eprintln!("    {phase}: {cmd}");
+            }
+        }
+    }
+    super::background::print_background(install);
+    let shown: Vec<String> = install
+        .links
+        .iter()
+        .map(|link| format!("{} -> {}", link.command, link.source))
+        .collect();
+    if !shown.is_empty() {
+        eprintln!("    links: {}", shown.join(", "));
+    }
+}
+
+/// Print the `install` object of a dependency plan document (an [`InstallPlan`] as JSON).
+pub(crate) fn print_install_document(install: &serde_json::Value) {
+    let mut install = install.clone();
+    if let Some(object) = install.as_object_mut() {
+        object.remove("uses");
+    }
+    if let Ok(install) = serde_json::from_value::<AppInstall>(install) {
+        print_install_steps(&install);
+    }
+}
+
+/// The serialized form the consent hash covers.
+#[derive(Serialize)]
+struct ConsentView<'a> {
+    uses: &'a [String],
+    #[serde(flatten)]
+    install: &'a AppInstall,
 }
 
 fn relative(path: &str) -> Result<PathBuf, String> {
@@ -85,21 +111,35 @@ pub(crate) fn read_manifest(source: &Path) -> Result<Vec<u8>, String> {
     fs::read(&path).map_err(str_err)
 }
 
+/// Read and parse `source/lastdb-app.json` as the closed app manifest.
+pub(crate) fn load_manifest(source: &Path) -> Result<AppManifest, String> {
+    parse_manifest(&read_manifest(source)?)
+}
+
+/// Parse manifest bytes as the closed app manifest. Unknown keys are refused.
+pub(crate) fn parse_manifest(raw: &[u8]) -> Result<AppManifest, String> {
+    let manifest: AppManifest =
+        serde_json::from_slice(raw).map_err(|e| format!("invalid lastdb-app.json: {e}"))?;
+    if manifest.app_api_version != lastdb_api::APP_API_VERSION {
+        return Err(format!(
+            "lastdb-app.json app_api_version {} is not {}",
+            manifest.app_api_version,
+            lastdb_api::APP_API_VERSION
+        ));
+    }
+    Ok(manifest)
+}
+
 impl InstallPlan {
     pub(super) fn load(source: &Path, app: &str) -> Result<Self, String> {
-        let raw = read_manifest(source)?;
-        let val: serde_json::Value = serde_json::from_slice(&raw).map_err(str_err)?;
-        if val["app_id"].as_str() != Some(app) {
+        let manifest = load_manifest(source)?;
+        if manifest.app_id != app {
             return Err("source manifest app_id differs from signed listing".into());
         }
-        let mut plan: Self = serde_json::from_value(val["install"].clone())
-            .map_err(|e| format!("app needs an install manifest: {e}"))?;
-        let uses = val
-            .get("uses")
-            .cloned()
-            .unwrap_or_else(|| serde_json::json!([]));
-        plan.uses = serde_json::from_value(uses)
-            .map_err(|_| "manifest uses must be an array of strings")?;
+        let plan = Self {
+            uses: manifest.uses,
+            install: manifest.install,
+        };
         if plan.probe.is_empty() || plan.links.is_empty() {
             return Err("install needs links and at least one probe".into());
         }

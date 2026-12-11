@@ -80,7 +80,7 @@ def call(sock, path, body=None):
 def seed_and_write(sock, value):
     fields = ["id", "note"]
     schema = {
-        "source": "system_seed", "name": SCHEMA, "descriptive_name": SCHEMA, "schema_type": "Hash",
+        "name": SCHEMA, "descriptive_name": SCHEMA, "schema_type": "Hash",
         "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
         "fields": fields, "field_types": {f: "String" for f in fields},
         "field_descriptions": {f: "Updater proof " + f for f in fields}, "field_versions": {f: 1 for f in fields},

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections import Counter
-import copy
 import http.client
 import json
 import os
@@ -25,24 +24,54 @@ from harness import (  # noqa: E402
     poll_until, read_shutdown_receipt, save_json as save, send_unix_request,
     stop_process, verify_shutdown_receipt,
 )
-from v1_records import benchmark_batch, benchmark_write  # noqa: E402
+import v1_records as v1  # noqa: E402
+from v1_records import contract  # noqa: E402
 
 CATEGORIES = ("database", "other_home")
 SIZES = ("logical_bytes", "allocated_bytes")
 
 
-def declaration(body):
-    body = copy.deepcopy(body)
-    schema = body["schema"]
-    if "record_keys" in schema:
-        return body
-    primary = schema.pop("key", {}) or {}
-    ranged = primary.get("range_field")
-    definition = {"kind": "hash_range" if ranged else "hash"}
-    if ranged:
-        definition["range_type"] = schema.get("field_types", {}).get(ranged, "String")
-    schema["record_keys"] = {"primary": definition, "alternates": {}}
-    return body
+def has_drafts(body):
+    """A /v1/write body with a replace or delete that has no revision yet."""
+    mutations = body.get("mutations") if isinstance(body, dict) else None
+    return bool(mutations) and any(item["op"] != "create" and "revision" not in item for item in mutations)
+
+
+def fill_revisions(send, mutations):
+    """Read the current record of each replace or delete draft and fill its revision.
+
+    A replace draft carries only the changed fields; they are laid over the
+    current record. The reads are /v1/read requests of at most 64 items.
+    """
+    drafts = [index for index, item in enumerate(mutations) if item["op"] != "create" and "revision" not in item]
+    reads = [v1.point(mutations[index]["schema"], mutations[index]["key"]) for index in drafts]
+    current = []
+    for start in range(0, len(reads), v1.READ_LIMIT):
+        reply = v1.reply_body(send("/v1/read", contract.read_request(reads[start:start + v1.READ_LIMIT]), receipt=True))
+        for index, page in enumerate(contract.check_reply("read", 200, reply)["results"]):
+            if "error" in page:
+                raise RuntimeError(f"/v1/read item {index}: {page['error']}")
+            current.append(page["records"])
+    filled = [dict(item) for item in mutations]
+    for index, rows in zip(drafts, current):
+        if len(rows) != 1:
+            raise RuntimeError("a benchmark replace or delete names a key that is not one record")
+        filled[index]["revision"] = rows[0]["revision"]
+        if filled[index]["op"] == "replace":
+            filled[index]["record"] = {**rows[0]["record"], **filled[index]["record"]}
+    return contract.write_request(filled)
+
+
+def write_drafts(send, mutations, on_conflict):
+    """One /v1/write of drafts. The elapsed time of `send` includes the revision reads."""
+    for attempt in range(9):
+        try:
+            return send("/v1/write", fill_revisions(send, mutations))
+        except RuntimeError as error:
+            if getattr(error, "status", None) != 409 or attempt == 8:
+                raise
+            on_conflict()
+    raise RuntimeError("benchmark write did not commit")
 
 
 class RecordProtocol:
@@ -73,14 +102,12 @@ class RecordProtocol:
 
         try:
             decoded = json.loads(body) if isinstance(body, (bytes, bytearray)) else body
-            if path == "/api/schemas/seed-system":
-                result = send(path, declaration(decoded))
-            elif path == "/v1/write" and benchmark_batch(decoded):
-                # Field patches become one /v1/write. Revision reads stay inside this elapsed time.
+            if path == "/v1/write" and has_drafts(decoded):
+                # Drafts become one /v1/write. Revision reads stay inside this elapsed time.
                 def on_conflict():
                     with self.lock:
                         self.totals.update(conflicts=1, retries=1)
-                result = benchmark_write(send, decoded["mutations"], on_conflict)
+                result = write_drafts(send, decoded["mutations"], on_conflict)
             else:
                 return send(path, body)
             return result[0], (time.perf_counter_ns() - started) / 1e6, result[2]
@@ -190,36 +217,56 @@ class Node:
         """Create an empty home with the same binary identity and the caller's own runtime options."""
         return Node(self.binary, self.revision, output, version_marker=self.version_marker, **options)
 
-    def call(self, path, body=None, receipt=False, request_id=None, transport=None, timeout=60):
-        if self.record_protocol is not None:
-            return self.record_protocol.call(
-                self._exchange, path, body, receipt=receipt, request_id=request_id,
-                transport=transport, timeout=timeout)
-        return self._exchange(path, body, receipt=receipt, request_id=request_id, transport=transport, timeout=timeout)
+    def call(self, path, body=None, receipt=False, request_id=None, transport=None, timeout=60, *,
+             method=None, check=True):
+        """One owner-socket call checked against the contract. Return (reply, elapsed_ms, receipt).
 
-    def _exchange(self, path, body=None, receipt=False, request_id=None, transport=None, timeout=60):
+        method defaults to GET without a body and POST with one; pass method="POST" for
+        a POST route that takes no body. check=False sends a body the node must refuse
+        and skips the request check; the reply is still checked when the route exists.
+        """
+        options = {"receipt": receipt, "request_id": request_id, "transport": transport, "timeout": timeout,
+                   "method": method, "check": check}
+        if self.record_protocol is not None:
+            return self.record_protocol.call(self._exchange, path, body, **options)
+        return self._exchange(path, body, **options)
+
+    def _exchange(self, path, body=None, receipt=False, request_id=None, transport=None, timeout=60,
+                  method=None, check=True):
+        method = method or ("GET" if body is None else "POST")
+        sent = json.loads(body) if isinstance(body, (bytes, bytearray)) else body
+        try:
+            operation = contract.operation_for(method, path)
+        except contract.ContractError:
+            if check:
+                raise
+            operation = None
+        if check:
+            contract.check_request(operation, sent)
         headers = {"Content-Type": "application/json", "X-LastDB-Client": "github-benchmark"}
         if request_id is not None:
             headers["X-LastDB-Request-Id"] = request_id
         if receipt:
             headers["x-lastdb-read-receipt"] = "true"
         status, raw, resp_headers, elapsed, req_bytes = send_unix_request(
-            self.socket, "GET" if body is None else "POST", path, body, headers, timeout=timeout)
+            self.socket, method, path, body, headers, timeout=timeout, contract_check=False)
         if transport is not None:
             transport.update(request_body_bytes=req_bytes, response_body_bytes=len(raw),
                              rpc_count=1, response_status=status, latency_ms=elapsed)
         cost = resp_headers.get("x-lastdb-read-receipt")
-        if status != 200:
-            error = RuntimeError(f"{path}: HTTP {status}: {raw[:600]!r}")
-            error.status = status
-            raise error
         try:
             result = json.loads(raw)
         except json.JSONDecodeError as error:
             raise RuntimeError(f"{path}: HTTP {status} returned non-JSON: {raw[:600]!r}") from error
-        if result.get("ok") is False:
-            raise RuntimeError(f"{path}: HTTP {status}: {raw[:600]!r}")
-        return result.get("data", result), elapsed, json.loads(cost) if cost else None
+        if operation is not None:
+            contract.check_reply(operation, status, result, sent)
+        elif status >= 400:
+            contract.validate("ErrorEnvelope", result)
+        if status != 200:
+            error = RuntimeError(f"{path}: HTTP {status}: {raw[:600]!r}")
+            error.status = status
+            raise error
+        return result, elapsed, json.loads(cost) if cost else None
 
     def daemon_env(self, home=None):
         keep_lastdb = ("LASTDB_DEV_ENVIRONMENTS_JSON", "LASTDB_DEV_ENVIRONMENTS_FILE")
@@ -250,7 +297,7 @@ class Node:
                 return False
             try:
                 health, _, _ = self.call("/health")
-                if health.get("ok") is not True and health.get("status") != "ok":
+                if health["status"] != "ok":
                     return False
                 version, _, _ = self.call("/api/version")
             except (OSError, http.client.HTTPException):

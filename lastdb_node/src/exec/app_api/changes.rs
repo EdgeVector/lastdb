@@ -4,7 +4,6 @@
 use fold_db::access::AccessContext;
 use fold_db::db_operations::CHANGES_PAGE;
 use lastdb_api::{ChangeEntry, ChangesReply, ChangesRequest, Key};
-use serde_json::Value;
 
 use super::{
     bad, database, declared_reads, fail, ok, require_exact_name, require_extension, require_read,
@@ -25,7 +24,7 @@ pub(in crate::exec) async fn changes_route(
     }
 }
 
-async fn changes(host: &Host, body: &[u8]) -> Result<Value, HostError> {
+async fn changes(host: &Host, body: &[u8]) -> Result<ChangesReply, HostError> {
     require_extension("changes")?;
     let request: ChangesRequest = serde_json::from_slice(body)
         .map_err(|error| bad(format!("invalid /v1/x/changes body: {error}")))?;
@@ -92,15 +91,13 @@ async fn changes(host: &Host, body: &[u8]) -> Result<Value, HostError> {
                 deleted: change.deleted,
             })
             .collect();
-        let reply = ChangesReply {
+        Ok(ChangesReply {
             id: page.id,
             head: page.head,
             through: page.through,
             gap: page.gap,
             changes: entries,
-        };
-        serde_json::to_value(reply)
-            .map_err(|_| HostError::internal("failed to encode changes reply"))
+        })
     };
     if request.refresh.unwrap_or(false) {
         database::run_read(db, host, read).await

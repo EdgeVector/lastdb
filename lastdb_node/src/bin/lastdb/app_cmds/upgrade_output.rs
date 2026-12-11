@@ -3,24 +3,24 @@
 use serde_json::{json, Value};
 
 use super::status_table::{print_status_table, StatusLine, StatusListings};
-use crate::app_registry_index::{self as registry, managed as host};
+use crate::app_registry_index::{self as registry, managed as host, managed::ReceiptExt};
 
 pub(crate) enum UpgradeOutcome {
     Current {
         app: String,
         changed: bool,
-        receipt: Option<host::ManagedReceipt>,
+        receipt: Option<host::ManagedAppReceiptFile>,
         revocation: Option<registry::SignedAppRevocation>,
     },
     RolledBack {
         app: String,
-        receipt: host::ManagedReceipt,
+        receipt: host::ManagedAppReceiptFile,
         revocation: Option<registry::SignedAppRevocation>,
         unsatisfied_dependency: Option<String>,
     },
     Deactivated {
         app: String,
-        receipt: host::ManagedReceipt,
+        receipt: host::ManagedAppReceiptFile,
         revocation: Option<registry::SignedAppRevocation>,
         unsatisfied_dependency: Option<String>,
     },
@@ -30,12 +30,6 @@ pub(crate) enum UpgradeOutcome {
         state: &'static str,
         error: String,
     },
-}
-
-fn redact_receipt(receipt: &host::ManagedReceipt) -> host::ManagedReceipt {
-    let mut out = receipt.clone();
-    out.index = registry::private_lists::redact_locator(&out.index);
-    out
 }
 
 fn short_sha(sha: &str) -> String {
@@ -82,7 +76,7 @@ impl UpgradeOutcome {
                 revocation,
                 ..
             } => {
-                let receipt = receipt.as_ref().map(redact_receipt);
+                let receipt = receipt.as_ref().map(ReceiptExt::redacted);
                 let mut row = json!({"app": app, "state": "current", "receipt": receipt});
                 if let Some(rev) = revocation {
                     row["revocation"] = json!(rev);
@@ -157,14 +151,14 @@ impl UpgradeOutcome {
 fn state_receipt_json(
     state: &str,
     app: &str,
-    receipt: &host::ManagedReceipt,
+    receipt: &host::ManagedAppReceiptFile,
     revocation: Option<&registry::SignedAppRevocation>,
     unsatisfied_dependency: Option<&str>,
 ) -> Value {
     let mut row = json!({
         "app": app,
         "state": state,
-        "receipt": redact_receipt(receipt),
+        "receipt": receipt.redacted(),
     });
     if let Some(rev) = revocation {
         row["revocation"] = json!(rev);
@@ -266,11 +260,17 @@ pub(crate) fn status_apps(
                 };
                 if let Some(lookup) = table {
                     let key = lookup.then(|| listings.current_key(&r));
-                    lines.push(StatusLine::installed(&app, &r, state, probe.as_deref(), key));
+                    lines.push(StatusLine::installed(
+                        &app,
+                        &r,
+                        state,
+                        probe.as_deref(),
+                        key,
+                    ));
                 }
                 let act = std::fs::read_link(root.join("current")).ok();
                 let pri = std::fs::read_link(root.join("previous")).ok();
-                let redacted = redact_receipt(&r);
+                let redacted = r.redacted();
                 rows.push(json!({
                     "app": app,
                     "state": state,

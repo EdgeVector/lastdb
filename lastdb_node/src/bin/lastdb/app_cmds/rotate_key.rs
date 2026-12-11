@@ -93,14 +93,12 @@ async fn post(
             "registry key rotation request",
             &endpoint,
         ))?;
-    let value = publish_credentials::read_registry_json(
+    publish_credentials::read_registry_json(
         "registry key rotation",
         response,
         &endpoint,
         source,
         None,
     )
-    .await?;
-    serde_json::from_value(value)
-        .map_err(|e| format!("registry key rotation response did not match contract: {e}"))
+    .await
 }

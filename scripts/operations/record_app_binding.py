@@ -7,6 +7,7 @@ import subprocess
 import sys
 import uuid
 
+from v1_records import contract  # noqa: E402
 import record_sandbox_databases
 from harness import send_unix_request
 from record_runs import require
@@ -40,8 +41,7 @@ if sys.platform == "darwin":
     finally:
         s.close()
 if sys.platform != "darwin":
-    for sock_name in ("owner.sock", "folddb.sock"):
-        (Path(home) / sock_name).unlink(missing_ok=True)
+    (Path(home) / "owner.sock").unlink(missing_ok=True)
 subprocess.run(
     [cli, "--data-dir", home, "--db", db_name, "app", "run", "targetrun", "targetrun", home, ldir],
     check=True,
@@ -177,7 +177,7 @@ def _exercise_app_bind_extension(node, normal, bound, base, work_id, cli):
 
     wrapper_base = (node.root / WRAPPER / "data").resolve()
     wrapper_base.mkdir(parents=True)
-    node.call("/api/apps/register", {
+    node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION,
         "app": WRAPPER, "data": str(wrapper_base),
         "access": {"read": [], "write": [], "extensions": ["app_bind"]},
     })
@@ -224,11 +224,11 @@ def _exercise_app_bind_extension(node, normal, bound, base, work_id, cli):
         apps_root.mkdir(mode=0o700)
         w_data = install_local_app(apps_root, WRAPPER_RUN, ["app_bind"], WRAPPER_SCRIPT)
         t_data = install_local_app(apps_root, TARGET_RUN, [], TARGET_SCRIPT)
-        node.call("/api/apps/register", {
+        node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION,
             "app": WRAPPER_RUN, "data": str(w_data),
             "access": {"read": [], "write": [], "extensions": ["app_bind"]},
         })
-        node.call("/api/apps/register", {
+        node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION,
             "app": TARGET_RUN, "data": str(t_data),
             "access": {"read": ["RecordById"], "write": ["RecordById"], "extensions": []},
         })
@@ -267,7 +267,7 @@ def exercise(node, cli=None):
     base = (node.root / APP / "data").resolve()
     base.mkdir(parents=True)
     access = {"read": ["RecordById"], "write": ["RecordById"], "extensions": ["changes", "databases"]}
-    node.call("/api/apps/register", {"app": APP, "data": str(base), "access": access})
+    node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": APP, "data": str(base), "access": access})
     normal = Path(node.socket).with_name("apps.sock")
     binding = node.call("/api/apps/bind", {"app": APP, "database": "work"})[0]
     bound = Path(binding["socket"])

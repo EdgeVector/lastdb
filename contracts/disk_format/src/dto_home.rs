@@ -58,6 +58,8 @@ pub enum StoredSchemasFile {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StoredAppGrantFile {
+    /// The app API version the app registered with.
+    pub app_api_version: u32,
     pub read: StoredSchemasFile,
     pub write: StoredSchemasFile,
     pub extensions: BTreeSet<String>,

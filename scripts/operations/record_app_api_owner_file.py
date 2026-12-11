@@ -131,7 +131,7 @@ def app_refuses(node, folder):
     place = folder.parent / f"app-api-file-dir-app-{os.getpid()}"
     data = place / "filedir" / "data"
     data.mkdir(parents=True, mode=0o700)
-    registered = node.call("/api/apps/register", {
+    registered = node.call("/api/apps/register", {"app_api_version": v1.contract.APP_API_VERSION,
         "app": "filedir",
         "access": {"read": [BY_ID], "write": [], "extensions": []},
         "data": str(data),
@@ -177,7 +177,7 @@ def clear_file(node):
 
 
 def removed_routes(node):
-    """Each deleted record route is an unknown path: HTTP 404, body Not Found."""
+    """Each deleted record route is an unknown path: HTTP 404 with an ErrorEnvelope of code not_found."""
     headers = {"Content-Type": "application/json"}
     paths = list(REMOVED)
     for name in ("query", "queries/batch", "mutation", "mutations/batch", "list"):
@@ -186,6 +186,6 @@ def removed_routes(node):
     for method, path in paths:
         status, raw, _, _, _ = send_unix_request(
             node.socket, method, path, {} if method == "POST" else None, headers)
-        require(status == 404 and raw == b"Not Found",
-                f"{method} {path} was not a plain 404: {status} {raw[:80]!r}")
+        code = json.loads(raw).get("error", {}).get("code") if status == 404 else None
+        require(code == "not_found", f"{method} {path} was not a 404 not_found: {status} {raw[:120]!r}")
     print("Owner socket: the old record routes answer 404", flush=True)

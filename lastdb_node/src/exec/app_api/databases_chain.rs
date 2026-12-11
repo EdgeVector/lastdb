@@ -5,121 +5,122 @@
 //! service: grants exist only as publisher-signed `grant` entries.
 
 use fold_db::access::AccessContext;
-use lastdb_api::{DatabasesGrantReply, DatabasesReply};
+use lastdb_api::{
+    DatabaseSelector, DatabasesGrantReply, DatabasesGrantRequest, DatabasesRemoveMemberRequest,
+    DatabasesReply, DatabasesRequest,
+};
 use mutation_log::{Grantee, Hex32, Role};
-use serde_json::{Map, Value};
 
-use super::databases::{allow, database_id, required_string};
+use super::databases::database_id;
 use super::{bad, ok};
 use crate::exec::reply::HostError;
 use crate::host::Host;
-use crate::lastdb_uds::uds_http::UdsResponse;
+use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 use crate::log_sync::chain_error::ChainError;
 use crate::log_sync::chain_grant;
 use crate::log_sync::chain_read::{self, View};
-
-const ACTIONS: [&str; 7] = [
-    "grant",
-    "remove_member",
-    "grants",
-    "heads",
-    "relays",
-    "bootstrap_relay",
-    "publication_status",
-];
 
 /// The longest grant period: 366 days.
 const MAX_PERIOD_MS: u64 = lastdb_api::limits::MAX_GRANT_PERIOD_MS;
 /// The shortest grant period: one second.
 const MIN_PERIOD_MS: u64 = lastdb_api::limits::MIN_GRANT_PERIOD_MS;
 
-pub(super) fn handles(action: &str) -> bool {
-    ACTIONS.contains(&action)
-}
-
+/// Serve one signed-log action. Any other action is not one of these.
 pub(super) async fn run(
-    action: &str,
-    body: &Map<String, Value>,
-    req: &crate::lastdb_uds::uds_http::UdsRequest,
+    request: DatabasesRequest,
+    req: &UdsRequest,
     ctx: &AccessContext,
     host: &Host,
 ) -> Result<UdsResponse, HostError> {
     let user_hash = ctx.user_id.clone();
-    match action {
-        "grant" => Ok(ok(&Box::pin(grant(
-            body,
+    match request {
+        DatabasesRequest::Grant(request) => Ok(ok(&Box::pin(grant(
+            request,
             host,
             user_hash,
-            req.header("Idempotency-Key"),
+            req.header(lastdb_api::limits::headers::IDEMPOTENCY_KEY),
         ))
         .await?)),
-        "remove_member" => Ok(ok(&Box::pin(remove_member(body, host, user_hash)).await?)),
-        "grants" => Ok(ok(&read(body, host, View::Grants, user_hash).await?)),
-        "heads" => Ok(ok(&read(body, host, View::Heads, user_hash).await?)),
-        "publication_status" => {
-            allow(body, &["database", "entry_hash", "writer_seq"])?;
-            let selector = database_id(body, host)?;
-            let seq = body
-                .get("writer_seq")
-                .and_then(Value::as_u64)
-                .ok_or_else(|| bad("writer_seq must be positive"))?;
+        DatabasesRequest::RemoveMember(request) => {
+            Ok(ok(&Box::pin(remove_member(request, host, user_hash)).await?))
+        }
+        DatabasesRequest::Grants(request) => Ok(ok(&read(
+            request.database.as_ref(),
+            host,
+            View::Grants,
+            user_hash,
+        )
+        .await?)),
+        DatabasesRequest::Heads(request) => Ok(ok(&read(
+            request.database.as_ref(),
+            host,
+            View::Heads,
+            user_hash,
+        )
+        .await?)),
+        DatabasesRequest::Relays(request) => Ok(ok(&read(
+            request.database.as_ref(),
+            host,
+            View::Relays,
+            user_hash,
+        )
+        .await?)),
+        DatabasesRequest::BootstrapRelay(request) => Ok(ok(&read(
+            request.database.as_ref(),
+            host,
+            View::BootstrapRelay,
+            user_hash,
+        )
+        .await?)),
+        DatabasesRequest::PublicationStatus(request) => {
+            let selector = database_id(request.database.as_ref(), host)?;
             let reply = crate::log_sync::publication::status(
                 host,
                 &selector,
-                required_string(body, "entry_hash")?,
-                seq,
+                &request.entry_hash,
+                request.writer_seq,
                 user_hash,
             )
             .await
             .map_err(|error| refuse(&error))?;
             Ok(ok(&reply))
         }
-        "relays" => Ok(ok(&read(body, host, View::Relays, user_hash).await?)),
-        _ => Ok(ok(&read(body, host, View::BootstrapRelay, user_hash).await?)),
+        other => Err(HostError::internal(format!(
+            "the action {} is not a signed-log action",
+            other.tag()
+        ))),
     }
 }
 
 async fn grant(
-    body: &Map<String, Value>,
+    request: DatabasesGrantRequest,
     host: &Host,
     user_hash: String,
     operation: Option<&str>,
 ) -> Result<DatabasesGrantReply, HostError> {
     let _admitted = crate::prepare_stop::admit().ok_or_else(HostError::upgrading)?;
-    allow(
-        body,
-        &[
-            "database",
-            "grantee",
-            "role",
-            "until_ms",
-            "period_ms",
-            "renew_until_ms",
-        ],
-    )?;
-    let selector = database_id(body, host)?;
-    let grantee = grantee(body)?;
-    let role = match required_string(body, "role")? {
-        "read" => Role::Read,
-        "submit" => Role::Submit,
-        "write" => Role::Write,
-        _ => return Err(bad("role must be read, submit, or write")),
+    let selector = database_id(request.database.as_ref(), host)?;
+    let grantee = grantee(&request.grantee)?;
+    let role = match request.role {
+        lastdb_api::Role::Read => Role::Read,
+        lastdb_api::Role::Submit => Role::Submit,
+        lastdb_api::Role::Write => Role::Write,
     };
     let now = chain_grant::now_ms();
-    let period_ms = millis(body, "period_ms")?.unwrap_or(chain_grant::DEFAULT_PERIOD_MS);
+    let period_ms = request.period_ms.unwrap_or(chain_grant::DEFAULT_PERIOD_MS);
     if !(MIN_PERIOD_MS..=MAX_PERIOD_MS).contains(&period_ms) {
         return Err(bad("period_ms must be from 1 second to 366 days"));
     }
     // Every grant has a grant end, at most one period ahead. Without until_ms it
     // is one period after the entry is signed.
-    let until_ms = millis(body, "until_ms")?;
+    let until_ms = request.until_ms;
     if operation.is_none() && until_ms.is_some_and(|end| end <= now) {
         return Err(bad("until_ms must be in the future"));
     }
     if operation.is_none() && until_ms.is_some_and(|end| end > now.saturating_add(period_ms)) {
         return Err(bad("until_ms must be at most one grant period ahead"));
     }
-    let renew_until_ms = millis(body, "renew_until_ms")?;
+    let renew_until_ms = request.renew_until_ms;
     if operation.is_none() && renew_until_ms.is_some_and(|end| end <= now) {
         return Err(bad(
             "renew_until_ms must be in the future; remove_member stops renewal",
@@ -151,14 +152,13 @@ async fn grant(
 
 /// Removing a member: renewal stops, and access ends at the current grant end.
 async fn remove_member(
-    body: &Map<String, Value>,
+    request: DatabasesRemoveMemberRequest,
     host: &Host,
     user_hash: String,
 ) -> Result<DatabasesGrantReply, HostError> {
     let _admitted = crate::prepare_stop::admit().ok_or_else(HostError::upgrading)?;
-    allow(body, &["database", "grantee"])?;
-    let selector = database_id(body, host)?;
-    let grantee = grantee(body)?;
+    let selector = database_id(request.database.as_ref(), host)?;
+    let grantee = grantee(&request.grantee)?;
     Box::pin(chain_grant::remove_member(
         host, &selector, grantee, user_hash,
     ))
@@ -166,28 +166,13 @@ async fn remove_member(
     .map_err(|error| refuse(&error))
 }
 
-/// An optional field in milliseconds since the epoch.
-fn millis(body: &Map<String, Value>, field: &'static str) -> Result<Option<u64>, HostError> {
-    match body.get(field) {
-        None | Some(Value::Null) => Ok(None),
-        Some(value) => value.as_u64().map(Some).ok_or_else(|| {
-            bad(match field {
-                "until_ms" => "until_ms must be milliseconds since the epoch",
-                "renew_until_ms" => "renew_until_ms must be milliseconds since the epoch",
-                _ => "period_ms must be a number of milliseconds",
-            })
-        }),
-    }
-}
-
 async fn read(
-    body: &Map<String, Value>,
+    database: Option<&DatabaseSelector>,
     host: &Host,
     view: View,
     user_hash: String,
 ) -> Result<DatabasesReply, HostError> {
-    allow(body, &["database"])?;
-    let selector = database_id(body, host)?;
+    let selector = database_id(database, host)?;
     if let Ok(id) = host.database_id(&selector) {
         if let Some(Ok(database)) = host.databases.find(&id) {
             if database.note_read() {
@@ -200,8 +185,9 @@ async fn read(
         .map_err(|error| refuse(&error))
 }
 
-fn grantee(body: &Map<String, Value>) -> Result<Grantee, HostError> {
-    match required_string(body, "grantee")? {
+fn grantee(grantee: &str) -> Result<Grantee, HostError> {
+    match grantee {
+        "" => Err(bad("grantee is required")),
         "any" => Ok(Grantee::Any),
         key => Hex32::from_hex(key)
             .map(Grantee::Member)

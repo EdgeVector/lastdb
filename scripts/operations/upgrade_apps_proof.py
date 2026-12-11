@@ -153,7 +153,7 @@ def install_app(host, folder):
             "the installed sample app source or command links differ from the reserved plan")
     # The fields `lastdb upgrade` reads through: each one that the manifest marks as an
     # alternate key or as sorted.
-    keys = sum(1 for schema in manifest["schemas"] for mark in schema["fields"].values()
+    keys = sum(1 for schema in manifest["schemas"] for mark in (schema.get("field_keys") or {}).values()
                if mark.get("alternate_key") not in (None, False) or mark.get("sorted"))
     require(keys > 0, f"the {APP} manifest marks no field as an alternate key")
     return keys
@@ -162,7 +162,7 @@ def install_app(host, folder):
 def healthy(host):
     try:
         reply = call(host.sock, "/health")
-        return reply.get("status") == "ok" or reply.get("ok") is True
+        return reply.get("status") == "ok"
     except (Fail, OSError, ValueError):
         return False
 

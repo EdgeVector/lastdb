@@ -39,14 +39,10 @@ MARKED = {"state": {"alternate_key": True}}
 
 def declare(node):
     """Declare by the app route, as the installer does. `state` is a marked field."""
-    sys.path.insert(0, str(_OPS.parent / "release"))
-    from stable_place import expand_manifest_schema
-    fields = {name: {"type": kind, "description": "App client proof " + name} for name, kind in TYPES.items()}
-    for name, mark in MARKED.items():
-        fields[name] = fields[name] | mark
-    body = {"name": "Item", "schema_type": "Hash", "fields": fields,
-            "record_keys": {"primary": {"kind": "hash"}, "alternates": {}}}
-    return v1.reply_body(node.call("/api/apps/declare-schema", {"app_id": APP, "schema": expand_manifest_schema(body)}))
+    schema = v1.contract.declared_schema(
+        "Item", "Hash", {"primary": {"kind": "hash"}, "alternates": {}}, TYPES,
+        {name: "App client proof " + name for name in TYPES}, MARKED)
+    return v1.reply_body(node.call("/api/apps/declare-schema", {"app_id": APP, "schema": schema}))
 
 
 def run(program, environment, mode):
@@ -70,7 +66,7 @@ def register_app(node, root, app, read, write, extensions):
     reply = v1.reply_body(
         node.call(
             "/api/apps/register",
-            {
+            {"app_api_version": v1.contract.APP_API_VERSION,
                 "app": app,
                 "access": {"read": read, "write": write, "extensions": extensions},
                 "data": str(data),

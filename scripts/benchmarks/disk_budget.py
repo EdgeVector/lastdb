@@ -8,7 +8,7 @@ import time
 
 from growth import CASES as GROWTH_CASES, GrowthWorkload
 from node import save, validate_breakdown
-from workload import HASH, SCHEMA, Workload, key, read_request, read_rows
+from workload import HASH, SCHEMA, Workload, key, read_request, read_rows, v1
 
 LIMIT = 1.5
 PERCENT = 10
@@ -45,9 +45,8 @@ def delete_records(workload, count):
         raise ValueError("The delete workload must retain one quarter of its starting records")
     for start in range(first, workload.live_records, 128):
         numbers = list(range(start, min(start + 128, workload.live_records)))
-        request = {"mutations": [{"type": "mutation", "schema": SCHEMA, "mutation_type": "delete",
-                                  "durability": "durable", "key_value": {"hash": HASH, "range": key(n)},
-                                  "fields_and_values": {}} for n in numbers]}
+        # Delete drafts: the benchmark client reads each revision, then deletes.
+        request = {"mutations": [v1.delete_item(SCHEMA, {"hash": HASH, "range": key(n)}) for n in numbers]}
         result, _, _ = workload.node.call("/v1/write", request)
         Workload.validate_write(result, len(numbers))
         for number in numbers:
@@ -128,7 +127,7 @@ class DiskBudgetWorkload(GrowthWorkload):
         super().run()
 
     def checkpoint(self, number):
-        if self.node.call("/api/db/flush", {})[0].get("durable") is not True:
+        if self.node.call("/api/db/flush", method="POST")[0].get("durable") is not True:
             raise ValueError("The disk budget checkpoint lacks a durable flush")
         self.phase = "verify-disk-budget"
         self.read(0, self.live_records)

@@ -53,7 +53,7 @@ class _Joiner:
         require(not (self.node.home / "cloud-credentials.json").exists(),
                 "accountless home must not carry cloud-credentials.json")
         self.node.start()
-        self.node.call("/api/apps/register", {"app": APP, "access": {
+        self.node.call("/api/apps/register", {"app_api_version": v1.contract.APP_API_VERSION, "app": APP, "access": {
             "read": [SCHEMA], "write": [SCHEMA], "extensions": ["databases"]}})
         result = subprocess.run(
             [str(self.cli), "--data-dir", str(self.node.home), "share", "contact",
@@ -83,7 +83,6 @@ def prove_accountless(pub, wait, relay):
         default_id = next(row["id"] for row in rows if row.get("default") is True)
         schema = definition(SCHEMA, "Hash", ["id", "note"], description_prefix="Shared proof ",
                             field_keys={"note": {"alternate_key": True}})
-        schema.pop("source", None)
         code, reply = joiner.post("/v1/x/databases", {"action": "declare_schema", "database": default_id,
                                                       "schema": schema})
         require(code == 200, f"{joiner.name} personal declare_schema: HTTP {code} {reply!r}")
@@ -107,7 +106,7 @@ def prove_accountless(pub, wait, relay):
                     entry["relay"] = relay.url
             reg_path.write_text(json.dumps(reg, indent=2))
             joiner.node.start()
-            joiner.node.call("/api/apps/register", {"app": APP, "access": {
+            joiner.node.call("/api/apps/register", {"app_api_version": v1.contract.APP_API_VERSION, "app": APP, "access": {
                 "read": [SCHEMA], "write": [SCHEMA], "extensions": ["databases"]}})
 
         wait(f"{joiner.name} to catch up and read seed", lambda: joiner.row("seed", pub.db))
@@ -139,7 +138,7 @@ def prove_accountless(pub, wait, relay):
 
         prep = joiner.node.call("/api/system/prepare-stop",
                                 {"upload": True, "deadline_ms": 60_000, "hold_ms": 60_000})[0]
-        joiner.node.call("/api/system/prepare-stop/cancel", {})
+        joiner.node.call("/api/system/prepare-stop/cancel", method="POST")
         shared_row = next(row for row in prep["databases"] if row["id"] == pub.db)
         require(prep["detail"] == "uploaded the spool" and shared_row["state"] == "open",
                 f"{joiner.name} prepare-stop failed: {prep!r}")

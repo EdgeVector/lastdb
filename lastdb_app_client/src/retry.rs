@@ -3,16 +3,18 @@
 use std::thread::sleep;
 use std::time::Duration;
 
-use crate::error::Result;
-use crate::wire::Answer;
+use lastdb_api::ReadResult;
+
+use crate::error::{ApiError, Result};
+use crate::results::ReadResultExt;
 
 /// Run `op`; when the node refuses it because a key is still being filled
 /// ([`crate::Error::is_key_filling`]), wait `Retry-After` seconds (one when the node sent none)
 /// and run it again, up to `attempts` runs in all. Every other result, `Ok` or `Err`, returns at
 /// once. The node already waited 10 seconds on each run, so 30 attempts wait about five minutes.
 ///
-/// A failed read of a list is an [`crate::Answer::Error`], not an `Err`: turn it into one with
-/// [`crate::Answer::into_records`] inside `op`.
+/// A failed read of a list is a [`ReadResult::Error`], not an `Err`: turn it into one with
+/// [`ReadResultExt::into_records`] inside `op`.
 ///
 /// # Errors
 /// What `op` returns on its last run.
@@ -85,7 +87,7 @@ impl Default for Retry {
 /// applied fails as a [`crate::Error::Conflict`] and never applies twice. A write that may become a
 /// proposal (a member of a shared database) should send the same `Idempotency-Key` on every run.
 ///
-/// One failed item of a read list is an [`crate::Answer::Error`], not an `Err`. Pass the answers
+/// One failed item of a read list is a [`ReadResult::Error`], not an `Err`. Pass the results
 /// through [`fail_on_busy`] inside `op` to read the whole list again.
 ///
 /// # Errors
@@ -103,18 +105,17 @@ pub fn retry_busy<T>(retry: Retry, mut op: impl FnMut() -> Result<T>) -> Result<
     }
 }
 
-/// The answers of a read list, or the first refusal as busy: `Err` for the first item that failed
+/// The results of a read list, or the first refusal as busy: `Err` for the first item that failed
 /// with a busy code. Use it inside [`retry_busy`] so a busy item reads the list again.
 ///
 /// # Errors
 /// [`crate::Error::Api`] holding the first busy item.
-pub fn fail_on_busy(answers: Vec<Answer>) -> Result<Vec<Answer>> {
-    let busy = answers
+pub fn fail_on_busy(results: Vec<ReadResult>) -> Result<Vec<ReadResult>> {
+    let busy = results
         .iter()
-        .find_map(|answer| answer.refusal().filter(|api| api.is_busy()))
-        .cloned();
+        .find_map(|result| result.refusal().filter(ApiError::is_busy));
     match busy {
         Some(api) => Err(api.into()),
-        None => Ok(answers),
+        None => Ok(results),
     }
 }

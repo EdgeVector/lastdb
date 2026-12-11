@@ -1,5 +1,5 @@
 /**
- * HTTP/1.1 JSON and binary transport over the node's Unix-domain socket.
+ * HTTP/1.1 JSON transport over the node's Unix-domain socket.
  *
  * `lastdbd` serves its route table (`lastdb_uds::uds_router::route`) on
  * `owner.sock`. Node's built-in `http` client reaches that socket through
@@ -12,13 +12,10 @@ import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+import { OWNER_SOCKET_FILE_NAME } from './contract.generated.js';
 import { TransportError } from './errors.js';
 
-const SOCKET_FILE_NAME = 'owner.sock';
-/** The owner socket's name before the rename; used only when `owner.sock` is absent. */
-const LEGACY_SOCKET_FILE_NAME = 'folddb.sock';
 const LASTDB_SOCKET_PATH_ENV = 'LASTDB_SOCKET_PATH';
-const FOLDDB_SOCKET_PATH_ENV = 'FOLDDB_SOCKET_PATH';
 
 /**
  * Per-request correlation-ID header read by the node's request-ops telemetry.
@@ -34,18 +31,6 @@ export interface RawResponse {
   body: unknown;
   /** Seconds from the `Retry-After` response header when sent as a non-negative integer. */
   retryAfter?: number;
-}
-
-/** A binary HTTP response from routes that stream `application/octet-stream`. */
-export interface BinaryResponse {
-  /** The HTTP status. */
-  status: number;
-  /** Lowercase response headers. */
-  headers: Record<string, string>;
-  /** Raw response bytes on 2xx replies; empty on non-2xx replies. */
-  bytes: Uint8Array;
-  /** Parsed JSON or plain-text error body on non-2xx replies; `null` on 2xx. */
-  errorBody: unknown;
 }
 
 /** Options for one transport request. */
@@ -64,12 +49,6 @@ export interface Transport {
   readonly target: string;
   /** Perform one request and return the parsed JSON response. */
   send(method: 'GET' | 'POST', path: string, options?: TransportSendOptions): Promise<RawResponse>;
-  /** Perform one request expecting a binary `application/octet-stream` 2xx body. */
-  sendBinary?(
-    method: 'GET' | 'POST',
-    path: string,
-    options?: TransportSendOptions,
-  ): Promise<BinaryResponse>;
 }
 
 /** Per-request options for the Unix-domain socket transport. */
@@ -100,10 +79,6 @@ function resolveSocketPath(env: NodeJS.ProcessEnv): string | null {
   if (lastdbExplicit && lastdbExplicit.length > 0) {
     return expandTilde(lastdbExplicit);
   }
-  const explicit = env[FOLDDB_SOCKET_PATH_ENV];
-  if (explicit && explicit.length > 0) {
-    return expandTilde(explicit);
-  }
   const lastdbHome = env.LASTDB_HOME;
   const home =
     lastdbHome && lastdbHome.length > 0
@@ -112,15 +87,12 @@ function resolveSocketPath(env: NodeJS.ProcessEnv): string | null {
         ? join(homedir(), '.lastdb')
         : null;
   if (home === null) return null;
-  const path = join(home, SOCKET_FILE_NAME);
-  const legacy = join(home, LEGACY_SOCKET_FILE_NAME);
-  return !existsSync(path) && existsSync(legacy) ? legacy : path;
+  return join(home, OWNER_SOCKET_FILE_NAME);
 }
 
 /**
- * Open the discovered data-plane socket (`LASTDB_SOCKET_PATH`, then
- * `FOLDDB_SOCKET_PATH`, then `<LASTDB_HOME or ~/.lastdb>/owner.sock`, or
- * `folddb.sock` when only that one exists).
+ * Open the discovered socket: `LASTDB_SOCKET_PATH`, else the owner socket in
+ * `<LASTDB_HOME or ~/.lastdb>`.
  */
 export function openDiscoveredSocket(options: {
   defaultHeaders?: Record<string, string>;
@@ -223,14 +195,11 @@ class NodeHttpTransport implements Transport {
     try {
       return { status, ...meta, body: JSON.parse(text) };
     } catch {
-      if (status >= 200 && status < 300) {
-        throw new TransportError(
-          `non-JSON response (${status}) from ${this.target}${path}: ${text.slice(0, 200)}`,
-          'protocol',
-          { status },
-        );
-      }
-      return { status, ...meta, body: text };
+      throw new TransportError(
+        `non-JSON response (${status}) from ${this.target}${path}: ${text.slice(0, 200)}`,
+        'protocol',
+        { status },
+      );
     }
   }
 
@@ -314,19 +283,8 @@ class NodeHttpTransport implements Transport {
 
 function encodeRequestBody(body: unknown, headers: Record<string, string>): Buffer | undefined {
   if (body === undefined) return undefined;
-  if (body instanceof Uint8Array || body instanceof ArrayBuffer) {
-    const buf =
-      body instanceof Uint8Array
-        ? Buffer.isBuffer(body)
-          ? body
-          : Buffer.from(body.buffer, body.byteOffset, body.byteLength)
-        : Buffer.from(body);
-    if (!hasHeader(headers, 'content-type')) headers['content-type'] = 'application/octet-stream';
-    headers['content-length'] = String(buf.byteLength);
-    return buf;
-  }
   const buf = Buffer.from(JSON.stringify(body), 'utf8');
-  if (!hasHeader(headers, 'content-type')) headers['content-type'] = 'application/json';
+  headers['content-type'] = 'application/json';
   headers['content-length'] = String(buf.byteLength);
   return buf;
 }

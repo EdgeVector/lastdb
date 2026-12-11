@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, Once};
 
-use super::{AppPaths, BindError, BoundReply, ENV_BOUND_APP_SOCKETS};
+use super::{bind_error, AppPaths, BindError, BoundReply, ENV_BOUND_APP_SOCKETS};
 use crate::app_sandbox;
-use crate::uds_client::{self, PostOutcome};
+use crate::uds_client::Client;
+use lastdb_api::limits::headers::{X_LASTDB_APP, X_LASTDB_CONSUMER_PID};
 
 pub(super) const ENV_LAUNCHER_SOCKET_PATH: &str = "LASTDB_LAUNCHER_SOCKET_PATH";
 pub(super) const ENV_LAUNCHER_DIR: &str = "LASTDB_LAUNCHER_DIR";
@@ -22,14 +23,6 @@ extern "C" fn cleanup_unexeced_launcher_dir() {
             let _ = std::fs::remove_dir(dir_path);
         }
     }
-}
-
-pub(super) fn owner_bind_headers() -> String {
-    format!(
-        "{}: {}\r\nContent-Type: application/json\r\n",
-        lastdb_api::limits::headers::X_LASTDB_CONSUMER_PID,
-        std::process::id()
-    )
 }
 
 pub(super) fn create_launcher_dir() -> Result<(String, PathBuf), String> {
@@ -83,21 +76,16 @@ fn register_launcher_dir_with_daemon(child: &Command, dir_name: &str) {
     ) else {
         return;
     };
-    let owner_socket = lastdb_node::lastdb_uds::socket_path(Path::new(&home));
-    let body = serde_json::json!({ "app": app_id });
-    let headers = format!(
-        "{}: {}\r\nX-LastDB-Launcher-Dir: {dir_name}\r\nX-LastDB-Register-Only: 1\r\nContent-Type: application/json\r\n",
-        lastdb_api::limits::headers::X_LASTDB_CONSUMER_PID,
-        std::process::id()
-    );
-    let _ = uds_client::post_json_outcome_with_headers(
-        &owner_socket,
-        lastdb_node::lastdb_uds::APP_BIND_PATH,
-        &body,
-        &headers,
-        std::time::Duration::from_secs(2),
-        "launcher directory registration",
-    );
+    // The daemon records the launcher directory for this app; the reply carries nothing.
+    let _ = Client::owner(Path::new(&home))
+        .timeout(std::time::Duration::from_secs(2))
+        .header(X_LASTDB_CONSUMER_PID, std::process::id().to_string())
+        .header("X-LastDB-Launcher-Dir", dir_name)
+        .header("X-LastDB-Register-Only", "1")
+        .call::<lastdb_api::route::AppsBindRoute>(&lastdb_api::AppBindRequest {
+            app: app_id,
+            database: None,
+        });
 }
 
 pub(super) fn apply_launcher_env(
@@ -196,73 +184,38 @@ pub(super) fn try_bind_via_launcher(
             "launcher socket path is not set".into(),
         ));
     };
-    let mut body = serde_json::json!({ "app": app });
-    if let Some(database) = database {
-        body["database"] = serde_json::Value::String(database.to_owned());
-    }
-    if let Ok(launcher_dir) = std::env::var(ENV_LAUNCHER_DIR) {
-        if !launcher_dir.is_empty() {
-            body["launcher_dir"] = serde_json::Value::String(launcher_dir);
-        }
-    }
+    let request = lastdb_api::AppBindExtensionRequest {
+        app: app.to_owned(),
+        database: database.map(str::to_owned),
+        launcher_dir: std::env::var(ENV_LAUNCHER_DIR)
+            .ok()
+            .filter(|dir| !dir.is_empty()),
+    };
     let caller_app = std::env::var("LASTDB_APP")
         .ok()
         .or_else(|| std::env::var("LASTDB_APP_ID").ok())
         .map(|val| val.trim().to_owned())
         .filter(|val| !val.is_empty() && !val.contains(['\r', '\n']));
-    let pid = std::process::id();
-    let extra_headers = match caller_app {
-        Some(caller) => format!(
-            "{}: {caller}\r\n{}: {pid}\r\nContent-Type: application/json\r\n",
-            lastdb_api::limits::headers::X_LASTDB_APP,
-            lastdb_api::limits::headers::X_LASTDB_CONSUMER_PID
-        ),
-        None => format!(
-            "{}: {pid}\r\nContent-Type: application/json\r\n",
-            lastdb_api::limits::headers::X_LASTDB_CONSUMER_PID
-        ),
-    };
-    let timeout =
-        std::time::Duration::from_secs(lastdb_node::lastdb_uds::DEFAULT_CLI_UDS_TIMEOUT_SECS);
-    let outcome = if extra_headers == "Content-Type: application/json\r\n" {
-        uds_client::post_json_outcome(
-            &socket,
-            lastdb_api::limits::routes::V1_X_APP_BIND,
-            &body,
-            timeout,
-            "launcher app binding",
-        )
-    } else {
-        uds_client::post_json_outcome_with_headers(
-            &socket,
-            lastdb_api::limits::routes::V1_X_APP_BIND,
-            &body,
-            &extra_headers,
-            timeout,
-            "launcher app binding",
-        )
-    };
-    match outcome {
-        PostOutcome::Ok(bytes) => {
-            let reply: BoundReply = serde_json::from_slice(&bytes)
-                .map_err(|e| BindError::Fatal(format!("invalid launcher app binding: {e}")))?;
-            Ok(AppPaths {
-                socket: reply.socket,
-                data_dir: reply.data_dir,
-                bound: true,
-            })
-        }
-        PostOutcome::Unavailable(msg) => Err(BindError::Unavailable(msg)),
-        PostOutcome::Status {
-            status: 404,
-            message,
-        } => Err(BindError::Unsupported(message)),
-        PostOutcome::Status {
-            status: 403,
-            message,
-        } => Err(BindError::Unregistered(message)),
-        PostOutcome::Status { message, .. } | PostOutcome::Failed(message) => {
-            Err(BindError::Fatal(message))
-        }
+    let mut client = Client::at(socket)
+        .timeout(std::time::Duration::from_secs(
+            lastdb_node::lastdb_uds::DEFAULT_CLI_UDS_TIMEOUT_SECS,
+        ))
+        .header(X_LASTDB_CONSUMER_PID, std::process::id().to_string());
+    if let Some(caller) = caller_app {
+        client = client.header(X_LASTDB_APP, caller);
     }
+    if !client.reachable() {
+        return Err(BindError::Unavailable(format!(
+            "launcher app binding: no launcher answers at {}",
+            client.socket().display()
+        )));
+    }
+    let reply = client
+        .call::<lastdb_api::route::AppBindRoute>(&request)
+        .map_err(|error| bind_error(error, false))?;
+    Ok(AppPaths {
+        socket: PathBuf::from(reply.socket),
+        data_dir: PathBuf::from(reply.data_dir),
+        bound: true,
+    })
 }

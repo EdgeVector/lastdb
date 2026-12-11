@@ -12,12 +12,13 @@ mod prompt;
 use super::dependency_install::Consent;
 use super::print_pretty_json;
 use crate::app_registry_index::dependency_transaction as transaction;
+use crate::app_registry_index::managed::ReceiptExt;
 
 fn adds_new_dependency(prepared: &transaction::Prepared) -> Result<bool, String> {
     let Some(prior) = &prepared.prior else {
         return Ok(false);
     };
-    let prior_deps = prior.listing.dependency_requirements()?;
+    let prior_deps = prior.entry().dependency_requirements()?;
     let next_deps = prepared.row.entry.dependency_requirements()?;
     Ok(next_deps
         .keys()

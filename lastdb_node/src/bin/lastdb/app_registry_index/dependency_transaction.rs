@@ -9,7 +9,7 @@ use disk_format::dto_home::DependencyTransactionEntryFile as Original;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use super::managed::{self, ManagedReceipt};
+use super::managed::{self, ManagedAppReceiptFile, ReceiptExt};
 use super::managed_manifest::{self, InstallPlan};
 pub(crate) use super::managed_manifest_access::check_manifest;
 use super::{str_err, Resolution};
@@ -17,7 +17,7 @@ use super::{str_err, Resolution};
 pub(crate) struct Prepared {
     pub row: Resolution,
     pub inactive: bool,
-    pub prior: Option<ManagedReceipt>,
+    pub prior: Option<ManagedAppReceiptFile>,
     pub instructions: Value,
     pub consent_needed: bool,
     consent_hash: String,
@@ -34,15 +34,14 @@ impl Drop for Prepared {
 pub(crate) fn prepare(
     row: Resolution,
     inactive: bool,
-    prior: Option<ManagedReceipt>,
+    prior: Option<ManagedAppReceiptFile>,
     accept_publisher: Option<&str>,
 ) -> Result<Prepared, String> {
     super::check_publisher(prior.as_ref(), &row, accept_publisher)?;
     if !row.trust.starts_with("pinned:") {
         return Err("managed activation requires the pinned registry key".into());
     }
-    let allow_legacy_no_access = prior.as_ref().is_some_and(|p| p.listing.access.is_none());
-    if row.entry.access.is_none() && !allow_legacy_no_access {
+    if row.entry.access.is_none() {
         return Err(format!(
             "app '{}' declares no LastDB access; every app listing must declare `access`",
             row.entry.app_id
@@ -88,7 +87,7 @@ pub(crate) fn prepare(
             prior.consent_hash != hash
                 || prior.inactive != inactive
                 || super::access_widened(
-                    prior.listing.access.as_ref(),
+                    prior.entry().access.as_ref(),
                     prepared.row.entry.access.as_ref(),
                     &prepared.row.entry.app_id,
                 )
@@ -102,7 +101,7 @@ pub(crate) fn prepare(
 pub(crate) fn plan_document(
     prepared: &[Prepared],
     selected: &[Resolution],
-    installed: &BTreeMap<String, ManagedReceipt>,
+    installed: &BTreeMap<String, ManagedAppReceiptFile>,
     roots: &BTreeSet<String>,
     excluded: &BTreeSet<String>,
 ) -> Result<(Value, String), String> {
@@ -120,7 +119,7 @@ pub(crate) fn plan_document(
                 "inactive": p.inactive,
                 "listing": p.row.entry,
                 "access_diff": super::access_diff(
-                    p.prior.as_ref().and_then(|r| r.listing.access.as_ref()),
+                    p.prior.as_ref().and_then(|r| r.entry().access).as_ref(),
                     p.row.entry.access.as_ref(),
                 ),
                 "install": p.instructions,
@@ -142,7 +141,7 @@ pub(crate) fn plan_document(
             "channel": r.channel,
             "consent_hash": r.consent_hash,
             "inactive": r.inactive,
-            "listing": r.listing,
+            "listing": r.entry(),
             "index_hash": index_hash(&r.index),
             "trust": r.trust,
         }))).collect::<BTreeMap<_,_>>(),
@@ -183,7 +182,7 @@ pub(crate) fn activate_all(
     prepared: &[Prepared],
     home: &Path,
     accept_install: bool,
-) -> Result<Vec<ManagedReceipt>, String> {
+) -> Result<Vec<ManagedAppReceiptFile>, String> {
     let originals = snapshot(prepared)?;
     write_journal(&originals)?;
     let mut installed = Vec::new();
@@ -236,7 +235,11 @@ fn snapshot(prepared: &[Prepared]) -> Result<Vec<Original>, String> {
     Ok(originals)
 }
 
-fn activate_one(p: &Prepared, home: &Path, accept_install: bool) -> Result<ManagedReceipt, String> {
+fn activate_one(
+    p: &Prepared,
+    home: &Path,
+    accept_install: bool,
+) -> Result<ManagedAppReceiptFile, String> {
     let root = managed::app_root(&p.row.entry.app_id)?;
     let _lock = managed::lock(&root)?;
     let receipt = managed::stage_version(
@@ -333,7 +336,7 @@ fn restore(original: &Original, home: &Path) -> Result<(), String> {
 fn reconcile_prior_grant(
     home: &Path,
     app: &str,
-    prior: Option<&ManagedReceipt>,
+    prior: Option<&ManagedAppReceiptFile>,
 ) -> Result<(), String> {
     if let Some(receipt) = prior.filter(|receipt| receipt.listing.access.is_some()) {
         super::register_grant::register(home, receipt)

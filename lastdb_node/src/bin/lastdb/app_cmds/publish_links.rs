@@ -1,46 +1,28 @@
 //! Preserve every optional publisher-signed relationship in the registry contract.
 
 use app_identity_crypto::DependencyDeclaration;
-use serde_json::Value;
+use lastdb_api::local::AppManifest;
 
-/// Required manifest `dependencies`: an object mapping app ids to npm version ranges,
-/// or a legacy app-id list (no self, no repeats, at most 256).
+/// Manifest `dependencies`: app ids mapped to npm version ranges.
 pub(super) fn manifest_dependencies(
-    manifest: &Value,
-    app_id: &str,
+    manifest: &AppManifest,
 ) -> Result<app_identity_crypto::Dependencies, String> {
-    let Some(value) = manifest.get("dependencies") else {
-        return Err(
-            "manifest requires dependencies: an object mapping app ids to npm version ranges (empty when none)"
-                .into(),
-        );
-    };
-    let deps: app_identity_crypto::Dependencies =
-        serde_json::from_value(value.clone()).map_err(|_| {
-            "dependencies must map app ids to npm ranges, or be a historical app id list"
-        })?;
-    deps.requirements(app_id)?;
+    let deps = app_identity_crypto::Dependencies::Ranges(manifest.dependencies.clone());
+    deps.requirements(&manifest.app_id)?;
     Ok(deps)
 }
 
-pub(super) fn copy_relationships(
-    manifest: &Value,
-    app: &str,
-    payload: &mut Value,
-) -> Result<(), String> {
-    if let Some(indexers) = manifest.get("indexers") {
-        let ids: Vec<String> = serde_json::from_value(indexers.clone())
-            .map_err(|_| "indexers must be an array of app ids")?;
-        if !app_identity_crypto::valid_dependencies(app, &ids) {
+/// The publisher-signed `indexers` and `indexer` of the manifest, as the listing carries them.
+pub(super) fn relationships(
+    manifest: &AppManifest,
+) -> Result<(Option<Vec<String>>, Option<bool>), String> {
+    let indexers = if manifest.indexers.is_empty() {
+        None
+    } else {
+        if !app_identity_crypto::valid_dependencies(&manifest.app_id, &manifest.indexers) {
             return Err("indexers contain an invalid, duplicate or self app id".into());
         }
-        payload["indexers"] = indexers.clone();
-    }
-    if let Some(indexer) = manifest.get("indexer") {
-        if indexer.as_bool() != Some(true) {
-            return Err("indexer must be true when declared".into());
-        }
-        payload["indexer"] = indexer.clone();
-    }
-    Ok(())
+        Some(manifest.indexers.clone())
+    };
+    Ok((indexers, manifest.indexer.map(|_| true)))
 }

@@ -84,7 +84,7 @@ def exercise(node):
 
 def register(node, extensions):
     names = [SCHEMA, FOREIGN]
-    reply = node.call("/api/apps/register", {"app": APP, "access": {
+    reply = node.call("/api/apps/register", {"app_api_version": v1.contract.APP_API_VERSION, "app": APP, "access": {
         "read": names, "write": names, "extensions": extensions,
     }})[0]
     require(reply.get("app") == APP, "databases proof app was not registered: " + repr(reply.get("app")))
@@ -148,7 +148,6 @@ def same_list(node, sock):
 
 def place(sock, database, name, app_id=None):
     schema = definition(name, "Hash", ["id", "note"], description_prefix="Databases extension ")
-    schema.pop("source", None)
     body = {"action": "declare_schema", "database": database, "schema": schema}
     if app_id is not None:
         body["app_id"] = app_id

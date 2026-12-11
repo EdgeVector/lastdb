@@ -146,7 +146,6 @@ def smoke_release(plan_path, bundles, output):
         "schema": "lastdb.stable.smoke.v1", "source": plan["source"], "version": plan["version"],
         "target": TARGET, "bundle_sha256": digest(bundle), **signature,
         "api_version": version["api_version"], "home_format": HOME_FORMAT,
-        "outbox_format_version": version["current_outbox_format_version"],
         "started_at": started.isoformat(), "ended_at": datetime.now(timezone.utc).isoformat(),
         "duration_seconds": round(duration, 1),
         "checks": {name: True for name in checks}, "passed": True,
@@ -159,47 +158,6 @@ def smoke_release(plan_path, bundles, output):
         stream.write(line + "\n")
 
 
-NODE_ASSET = f"lastdb-{TARGET}"
-PREVIOUS_SDK = "0.27.0"
-PREVIOUS_TS = f"https://github.com/EdgeVector/lastdb/releases/download/sdk-v{PREVIOUS_SDK}"
-PREVIOUS_TS_SHA = "3b324658f33157c532aa1869b23e62dd26a765a2ac98549237e61963f3c899d4"
-PREVIOUS_RUST = "60fea59a74048d88f8d2be67d1616e1231299196"
-
-
-def prove_sdk_compatibility(plan_path, bundles, output):
-    from nightly_package import digest, document, validate_bundle
-    from nightly_probe import download_sdk_input, prepare_consumer, prove_sdk_consumer
-
-    plan = load(plan_path)
-    validate_bundle(bundles, TARGET, plan)
-    output.mkdir()
-    work = output.resolve()
-    from sdk_floor import prove as prove_floor
-
-    prove_floor(work)
-    old_tarball = work / f"lastdb-app-sdk-{PREVIOUS_SDK}.tgz"
-    download_sdk_input(f"{PREVIOUS_TS}/{old_tarball.name}", old_tarball, PREVIOUS_TS_SHA)
-
-    previous = work / "previous"
-    prepare_consumer(previous, old_tarball, '{ git = "https://github.com/EdgeVector/lastdb.git", '
-                     f'rev = "{PREVIOUS_RUST}", version = "={PREVIOUS_SDK}" }}')
-    candidate = bundles / f"{NODE_ASSET}.tar.gz"
-    api = prove_sdk_consumer(previous, candidate, document(bundles / f"{NODE_ASSET}.manifest.json"),
-                             plan["version"], plan["source"])
-
-    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-        summary.write(
-            "\n## Previous SDKs on the candidate node\n\n"
-            f"- SDK {PREVIOUS_SDK} [TypeScript tarball]({PREVIOUS_TS}/{old_tarball.name}) "
-            f"(SHA-256 `{PREVIOUS_TS_SHA}`) and "
-            f"[Rust Git dependency](https://github.com/EdgeVector/lastdb/tree/{PREVIOUS_RUST}/lastdb_app_client) "
-            f"passed against candidate {plan['version']} (socket API {api}, source `{plan['source']}`, "
-            f"bundle SHA-256 `{digest(candidate)}`).\n"
-            "- Each consumer checked the owner socket version, then created a synthetic record and "
-            "read back its exact key, value, and committed revision using a registered app grant "
-            "over the app socket.\n")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -207,18 +165,15 @@ def main():
     gates_cmd = sub.add_parser("gates")
     gates_cmd.add_argument("--plan", type=Path, required=True)
     gates_cmd.add_argument("--wait-seconds", type=int, default=RELEASE_GATE_WAIT_SECONDS)
-    for name in ("sdk-compatibility", "smoke"):
-        bundle_cmd = sub.add_parser(name)
-        bundle_cmd.add_argument("--plan", type=Path, required=True)
-        bundle_cmd.add_argument("--bundles", type=Path, required=True)
-        bundle_cmd.add_argument("--output", type=Path, required=True)
+    bundle_cmd = sub.add_parser("smoke")
+    bundle_cmd.add_argument("--plan", type=Path, required=True)
+    bundle_cmd.add_argument("--bundles", type=Path, required=True)
+    bundle_cmd.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.command == "plan":
         print(json.dumps(make(args.plan), sort_keys=True))
     elif args.command == "gates":
         print(json.dumps(wait_gates(load(args.plan), args.wait_seconds), sort_keys=True))
-    elif args.command == "sdk-compatibility":
-        prove_sdk_compatibility(args.plan, args.bundles, args.output)
     else:
         smoke_release(args.plan, args.bundles, args.output)
 

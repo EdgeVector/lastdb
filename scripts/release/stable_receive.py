@@ -116,7 +116,7 @@ def verify(args, selected, folder):
     hashes["SHA256SUMS.txt"] = digest(folder / "SHA256SUMS.txt")
     for target in TARGETS:
         native = validate_bundle(folder, target, plan)
-        if native["proof"]["api_version"] != proof["api_version"] or native["proof"]["current_outbox_format_version"] != proof["outbox_format_version"]:
+        if native["proof"]["api_version"] != proof["api_version"]:
             raise ValueError("The package and attested smoke proof report different interfaces")
     mac_hash = hashes[f"lastdb-{TARGET}.tar.gz"]
     for name in ("lastdb", "folddb"):

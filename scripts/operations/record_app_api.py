@@ -13,11 +13,11 @@ import sys
 
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
+from v1_records import contract  # noqa: E402
 from harness import send_unix_request  # noqa: E402
 from record_runs import (  # noqa: E402
     BY_BUCKET as MARK_BUCKET, FIELDS, MISSING_DATABASE, definition, held, refused, require, system_seed,
 )
-import app_api_schema  # noqa: E402
 import benchmarks.node as _bench_node  # noqa: E402
 import record_app_api_all  # noqa: E402
 import record_app_api_calls  # noqa: E402
@@ -25,7 +25,6 @@ import record_app_api_owner_file  # noqa: E402
 import record_app_api_queue  # noqa: E402
 import record_ops  # noqa: E402
 
-app_api_schema.install(sys.modules[__name__], _bench_node, record_app_api_calls)
 
 from record_app_api_calls import (  # noqa: E402
     BY_BUCKET, BY_ID, by_id, conflict, create, delete, error_body, read, replace, stored, value_of, write,
@@ -170,7 +169,7 @@ def files(node):
     place = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True) / f"app-api-place-{os.getpid()}"
     data = place / "exercise" / "data"
     data.mkdir(parents=True, mode=0o700)
-    app_id = node.call("/api/apps/register", {"app": "exercise", "access": {"read": [BY_ID], "write": [], "extensions": []}, "data": str(data)})[0]["app"]
+    app_id = node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "exercise", "access": {"read": [BY_ID], "write": [], "extensions": []}, "data": str(data)})[0]["app"]
     headers = {"Content-Type": "application/json", "X-LastDB-App": app_id}
     status, raw, _, _, _ = send_unix_request(
         Path(node.socket).with_name("apps.sock"), "POST", "/v1/read",
@@ -230,7 +229,7 @@ def app_socket(node):
 
     def register_app(read, write, extensions):
         access = {"read": read, "write": write, "extensions": extensions}
-        reply = node.call("/api/apps/register", {"app": "exercise", "access": access})[0]
+        reply = node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "exercise", "access": access})[0]
         require(reply.get("app") == "exercise" and "expires_in_seconds" not in reply, "the registration reply is not the app id without an expiry: " + repr(reply))
         return reply["app"]
 
@@ -257,7 +256,7 @@ def app_socket(node):
     refused(plain, "/v1/x/changes", {"limit": 0}, 403, "permission_denied")
     refused(plain, "/api/version", None, 404, "not_found")
     refused(plain, "/api/query", {"schema_name": BY_ID, "filter": {"HashKey": "dup"}}, 404, "not_found")
-    refused(plain, "/api/apps/register", {"app": "exercise"}, 404, "not_found")
+    refused(plain, "/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "exercise"}, 404, "not_found")
     refused(None, "/v1/read", reads, 403, "permission_denied")
     refused("0" * 64, "/v1/read", reads, 403, "permission_denied")
 
@@ -281,13 +280,13 @@ def app_socket(node):
 
 def app_socket_grants(node, sock, call, refused):
     access = {"read": [BY_ID], "write": [], "extensions": []}
-    other = node.call("/api/apps/register", {"app": "other", "access": access})[0]
-    limited = node.call("/api/apps/register", {"app": "limited", "access": access})[0]
+    other = node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "other", "access": access})[0]
+    limited = node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "limited", "access": access})[0]
     require(other.get("app") == "other" and "expires_in_seconds" not in other,
             "the registration reply is not the app id without an expiry: " + repr(other))
     require(limited.get("app") == "limited", "a second app was not registered under its id: " + repr(limited))
     for _ in range(5):
-        again = node.call("/api/apps/register", {"app": "limited", "access": access})[0]
+        again = node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "limited", "access": access})[0]
         require(again.get("app") == "limited" and "expires_in_seconds" not in again,
                 "registering an app again returned another value: " + repr(again))
     one = {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}}]}
@@ -314,11 +313,11 @@ def app_socket_grants(node, sock, call, refused):
 
     first = {"read": [BY_ID], "write": [], "extensions": []}
     second = {"read": [BY_BUCKET], "write": [BY_ID], "extensions": ["changes"]}
-    node.call("/api/apps/register", {"app": "exercise", "access": first})
+    node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "exercise", "access": first})
     status, reply = call("exercise", "/v1/read", {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}}]})
     require(status == 200 and len(reply["results"][0]["records"]) == 1,
             f"the first registration did not read: {status} {reply!r}")
-    node.call("/api/apps/register", {"app": "exercise", "access": second})
+    node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "exercise", "access": second})
     status, reply = call("exercise", "/v1/read", {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}}]})
     require(status == 200 and reply["results"][0].get("error", {}).get("code") == "permission_denied",
             f"the latest registration still served the previous read list: {status} {reply!r}")
@@ -338,13 +337,13 @@ def same_grant_leaves_the_file(node):
     """Registering the same grant does not rewrite app-grants.json. A different grant does."""
     path = node.home / "app-grants.json"
     access = {"read": [BY_ID], "write": [], "extensions": []}
-    node.call("/api/apps/register", {"app": "grantfile", "access": access})
+    node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "grantfile", "access": access})
     before = (path.read_bytes(), path.stat().st_mtime_ns)
-    again = node.call("/api/apps/register", {"app": "grantfile", "access": access})[0]
+    again = node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "grantfile", "access": access})[0]
     require(again.get("app") == "grantfile", "the same grant was not accepted: " + repr(again))
     require((path.read_bytes(), path.stat().st_mtime_ns) == before, "the same grant rewrote app-grants.json")
     changed = {"read": [BY_ID], "write": [BY_ID], "extensions": ["changes"]}
-    node.call("/api/apps/register", {"app": "grantfile", "access": changed})
+    node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "grantfile", "access": changed})
     after = (path.read_bytes(), path.stat().st_mtime_ns)
     require(after[0] != before[0] and after[1] != before[1], "a changed grant did not rewrite app-grants.json")
     print("App grants: the same grant leaves app-grants.json byte for byte, with the same modification time, and a changed grant rewrites it", flush=True)

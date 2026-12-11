@@ -850,16 +850,14 @@ made required, a changed type or a removed route is a breaking change and needs 
 - Revision 3 added `Feature::WriterQualifiedStreams` (publisher-wide `log.streams` and
   writer-qualified snapshot/fence positions). Revision 4 typed `SignedEntry` in the generated
   OpenAPI document, tightened header constraints, and omitted the never-sent `unknown` sentinel
-  from `ErrorCode`. The personal database proof restarts the reference relay at older revisions
-  (`--announce-revision`) and requires the node to follow; against the DEV relay it checks the
-  revision DEV serves.
+  from `ErrorCode`. The personal database proof checks the revision the relay serves, the
+  reference relay locally and DEV against the DEV relay.
 - An addition that every relay in use already serves needs no `Feature`: the relay adds first,
   as before.
 - `ci-required` job `contracts` regenerates `contracts/snapshots/lastdb-cloud-relay.openapi.json`
-  and fails when the committed file differs, fails when the contract changed but its revision did
-  not rise, then runs a pinned `oasdiff breaking` against the base commit's file and fails on any
-  WARN or ERR. The label `relay-contract-break-approved` lets a reviewed break through (removing
-  v1 once v2 serves every client).
+  and fails when the committed file differs. Like every generated contract document, a change to it
+  requires a new `API_VERSION` (`contracts/lastdb_api/src/version.rs`) in the same PR. There is no
+  breaking-change label.
 - LastDB Cloud builds its relay from the same crates through its `fold/` submodule (`contracts/relay_protocol`
   and `contracts/mutation_log`), so the relay it deploys carries the contract of that `fold/` commit.
 - The rules behind the shapes that every relay and client must apply the same way are compiled in

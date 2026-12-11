@@ -4,6 +4,7 @@
 //! serves only the schemas its grant allows. On macOS, restricted launches
 //! always run inside the deny-only Seatbelt profile.
 
+use crate::app_registry_index::managed::ReceiptExt;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::os::unix::process::CommandExt as _;
@@ -15,7 +16,7 @@ mod app_run_bind;
 
 use crate::app_registry_index::{dependency_state, launch};
 use crate::app_sandbox::{self, SandboxSpec, ENV_IN_APP_SANDBOX};
-use crate::uds_client::{self, PostOutcome};
+use crate::uds_client::{self, Client};
 use crate::AppCommand;
 
 pub(crate) const ENV_BOUND_APP_SOCKETS: &str = "LASTDB_BOUND_APP_SOCKETS";
@@ -101,7 +102,7 @@ fn prepare(
         return Err(format!("app '{app}' is inactive and cannot be started"));
     }
     let (declares_app_bind, declares_databases, declares_dependency_data, has_access) =
-        if let Some(access) = launch.receipt.listing.access.as_ref() {
+        if let Some(access) = launch.receipt.entry().access.as_ref() {
             (
                 access.extensions.iter().any(|ext| ext == "app_bind"),
                 access.extensions.iter().any(|ext| ext == "databases"),
@@ -165,8 +166,7 @@ fn prepare(
         .env("LASTDB_APP", &app_id)
         .env("LASTDB_APP_DATA", &ctx.paths.data_dir)
         .env("TMPDIR", &temp)
-        .env_remove("LASTDB_SOCKET")
-        .env_remove("FOLDDB_SOCKET_PATH");
+        .env_remove("LASTDB_SOCKET");
     app_run_bind::apply_launcher_env(
         &mut child,
         declares_app_bind,
@@ -361,53 +361,47 @@ fn try_bind(home: &Path, app: &str, database: Option<&str>) -> Result<AppPaths, 
     if app_sandbox::active_or_disabled() && app_run_bind::has_launcher_socket() {
         return app_run_bind::try_bind_via_launcher(app, database);
     }
-    let socket = lastdb_node::lastdb_uds::socket_path(home);
-    let body = match database {
-        Some(database) => serde_json::json!({ "app": app, "database": database }),
-        None => serde_json::json!({ "app": app }),
+    let client = Client::owner(home)
+        .timeout(std::time::Duration::from_secs(
+            lastdb_node::lastdb_uds::DEFAULT_CLI_UDS_TIMEOUT_SECS,
+        ))
+        .header(
+            lastdb_api::limits::headers::X_LASTDB_CONSUMER_PID,
+            std::process::id().to_string(),
+        );
+    if !client.reachable() {
+        if app_run_bind::has_launcher_socket() {
+            return app_run_bind::try_bind_via_launcher(app, database);
+        }
+        return Err(BindError::Unavailable(format!(
+            "app database binding: no daemon answers at {}",
+            client.socket().display()
+        )));
+    }
+    let request = lastdb_api::AppBindRequest {
+        app: app.to_owned(),
+        database: database.map(str::to_owned),
     };
-    let timeout =
-        std::time::Duration::from_secs(lastdb_node::lastdb_uds::DEFAULT_CLI_UDS_TIMEOUT_SECS);
-    match uds_client::post_json_outcome_with_headers(
-        &socket,
-        lastdb_node::lastdb_uds::APP_BIND_PATH,
-        &body,
-        &app_run_bind::owner_bind_headers(),
-        timeout,
-        "app database binding",
-    ) {
-        PostOutcome::Ok(bytes) => {
-            let reply: BoundReply = serde_json::from_slice(&bytes)
-                .map_err(|e| BindError::Fatal(format!("invalid app database binding: {e}")))?;
-            Ok(AppPaths {
-                socket: reply.socket,
-                data_dir: reply.data_dir,
-                bound: true,
-            })
+    let reply = client
+        .call::<lastdb_api::route::AppsBindRoute>(&request)
+        .map_err(|error| bind_error(error, database.is_none()))?;
+    Ok(AppPaths {
+        socket: PathBuf::from(reply.socket),
+        data_dir: PathBuf::from(reply.data_dir),
+        bound: true,
+    })
+}
+
+/// The kind of a bind refusal: a missing route, an app with no grant, or a failure.
+pub(super) fn bind_error(error: lastdb_api::Error, unscoped: bool) -> BindError {
+    use lastdb_api::ErrorCode;
+    let message = uds_client::describe(&error);
+    match error.code {
+        ErrorCode::NotFound => BindError::Unsupported(message),
+        ErrorCode::InvalidRequest if unscoped && error.message.contains("database") => {
+            BindError::Unsupported(message)
         }
-        PostOutcome::Unavailable(msg) => {
-            if app_run_bind::has_launcher_socket() {
-                app_run_bind::try_bind_via_launcher(app, database)
-            } else {
-                Err(BindError::Unavailable(msg))
-            }
-        }
-        PostOutcome::Status {
-            status: 404,
-            message,
-        } => Err(BindError::Unsupported(message)),
-        PostOutcome::Status {
-            status: 400,
-            message,
-        } if database.is_none() && message.contains("database") => {
-            Err(BindError::Unsupported(message))
-        }
-        PostOutcome::Status {
-            status: 403,
-            message,
-        } => Err(BindError::Unregistered(message)),
-        PostOutcome::Status { message, .. } | PostOutcome::Failed(message) => {
-            Err(BindError::Fatal(message))
-        }
+        ErrorCode::PermissionDenied => BindError::Unregistered(message),
+        _ => BindError::Fatal(message),
     }
 }

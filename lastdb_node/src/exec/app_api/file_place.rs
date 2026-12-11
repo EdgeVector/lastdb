@@ -8,9 +8,10 @@
 
 use std::path::Path;
 
+use fold_db::fold_db_core::query::RecordMetadata;
 use fold_db::record_value::FileMarker;
 use fold_db::schema::types::KeyValue;
-use serde_json::Value;
+use lastdb_api::{FileInfo, InlineFileInfo, Record};
 
 use super::super::app_data;
 use super::super::calling_app::active_app;
@@ -24,21 +25,17 @@ struct Folders<'a> {
     with_paths: bool,
 }
 
+/// Fill the file and inline file of each record. `metadata` holds each record's
+/// stored metadata, in the order of `records`.
 pub(super) async fn attach(
     host: &Host,
     schema: &str,
-    page: &Value,
-    out: &mut Value,
+    records: &mut [Record],
+    metadata: &[Option<RecordMetadata>],
     with_paths: bool,
     owner_dir: Option<&Path>,
 ) -> Result<(), HostError> {
-    let Some(records) = out.get_mut("records").and_then(Value::as_array_mut) else {
-        return Ok(());
-    };
-    let rows = page["results"]
-        .as_array()
-        .ok_or_else(|| HostError::internal("read page is incomplete"))?;
-    if rows.len() != records.len() {
+    if metadata.len() != records.len() {
         return Err(HostError::internal("read page is incomplete"));
     }
     let canonical = resolve_schema_name(host, schema)?.unwrap_or_else(|| schema.to_owned());
@@ -48,12 +45,17 @@ pub(super) async fn attach(
         owner: owner_dir,
         with_paths,
     };
-    for (row, record) in rows.iter().zip(records.iter_mut()) {
-        if !record["file"].is_null() {
-            place_one(host, &canonical, &folders, row, record).await?;
+    for (meta, record) in metadata.iter().zip(records.iter_mut()) {
+        let key = KeyValue::new(record.key.hash.clone(), record.key.range.clone());
+        if let Some(file) = record.file.as_mut() {
+            let hash = meta
+                .as_ref()
+                .and_then(|m| m.file.as_ref())
+                .map_or("", |marker| marker.sha256.as_str());
+            place_one(host, &canonical, &folders, &key, hash, file).await?;
         }
-        if !record["inline_file"].is_null() {
-            attach_inline(host, &canonical, row, record).await?;
+        if let Some(inline) = record.inline_file.as_mut() {
+            attach_inline(host, &canonical, &key, inline).await?;
         }
     }
     Ok(())
@@ -62,26 +64,18 @@ pub(super) async fn attach(
 async fn attach_inline(
     host: &Host,
     schema: &str,
-    row: &Value,
-    record: &mut Value,
+    key: &KeyValue,
+    inline: &mut InlineFileInfo,
 ) -> Result<(), HostError> {
-    let key: KeyValue = serde_json::from_value(record["key"].clone())
-        .map_err(|_| HostError::internal("read returned an invalid key"))?;
-    let expected_hash = row["metadata"]["inline_file"]["sha256"]
-        .as_str()
-        .ok_or_else(|| HostError::internal("read returned an invalid inline file hash"))?;
-    let expected_size = record["inline_file"]["size"]
-        .as_u64()
-        .ok_or_else(|| HostError::internal("read returned an invalid inline file size"))?;
-    let Some(file) = host.records()?.record_inline_file(schema, &key).await? else {
+    let Some(file) = host.records()?.record_inline_file(schema, key).await? else {
         return Err(HostError::internal("inline file is missing for record"));
     };
-    if file.marker.sha256 != expected_hash || file.marker.size_bytes != expected_size {
+    if file.marker.sha256 != inline.sha256 || file.marker.size_bytes != inline.size {
         return Err(HostError::internal(
             "inline file differs from its record marker",
         ));
     }
-    record["inline_file"]["data"] = Value::String(file.data);
+    inline.data = file.data;
     Ok(())
 }
 
@@ -89,25 +83,24 @@ async fn place_one(
     host: &Host,
     schema: &str,
     folders: &Folders<'_>,
-    row: &Value,
-    record: &mut Value,
+    key: &KeyValue,
+    hash: &str,
+    file: &mut FileInfo,
 ) -> Result<(), HostError> {
-    let key: KeyValue = serde_json::from_value(record["key"].clone())
-        .map_err(|_| HostError::internal("read returned an invalid key"))?;
-    match host.records()?.record_file_local_path(schema, &key).await? {
-        Some(file) if file.intact => {
-            set_here(&mut record["file"], &file.path, folders.with_paths);
+    match host.records()?.record_file_local_path(schema, key).await? {
+        Some(local) if local.intact => {
+            set_here(file, &local.path, folders.with_paths);
             Ok(())
         }
-        Some(file) if folders.with_paths => Err(HostError::new(
+        Some(local) if folders.with_paths => Err(HostError::new(
             404,
             format!(
                 "the file of this record is missing or changed at {}",
-                file.path.display()
+                local.path.display()
             ),
         )),
         Some(_) => Ok(()),
-        None => place_owned(host, schema, folders, &key, row, record).await,
+        None => place_owned(host, schema, folders, key, hash, file).await,
     }
 }
 
@@ -116,34 +109,30 @@ async fn place_owned(
     schema: &str,
     folders: &Folders<'_>,
     key: &KeyValue,
-    row: &Value,
-    record: &mut Value,
+    hash: &str,
+    file: &mut FileInfo,
 ) -> Result<(), HostError> {
-    let hash = row["metadata"]["file"]["sha256"].as_str().unwrap_or("");
-    let size = record["file"]["size"]
-        .as_u64()
-        .ok_or_else(|| HostError::internal("read returned an invalid file size"))?;
+    let size = file.size;
     if let Some(dir) = folders.owner {
         super::owner_file::confirm(dir)?;
     }
     if let Some(path) = already(folders, &host.home, hash, size) {
-        set_here(&mut record["file"], &path, folders.with_paths);
+        set_here(file, &path, folders.with_paths);
         return Ok(());
     }
     if !folders.with_paths {
         return Ok(());
     }
     let Some((marker, bytes)) = host.records()?.record_file_owned_bytes(schema, key).await? else {
-        record["file"]["path"] = Value::Null;
+        file.path = Some(None);
         return Ok(());
     };
     if !bytes_match(&marker, &bytes, size) {
         return Err(HostError::internal("record file differs from its marker"));
     }
-    let path = write_held(folders, &host.home, &marker.sha256, &bytes)?;
-    match path {
-        Some(path) => set_here(&mut record["file"], &path, true),
-        None => record["file"]["path"] = Value::Null,
+    match write_held(folders, &host.home, &marker.sha256, &bytes)? {
+        Some(path) => set_here(file, &path, true),
+        None => file.path = Some(None),
     }
     Ok(())
 }
@@ -184,10 +173,10 @@ fn bytes_match(marker: &FileMarker, bytes: &[u8], size: u64) -> bool {
         && fold_db::hex::sha256_hex(bytes) == marker.sha256
 }
 
-fn set_here(file: &mut Value, path: &Path, with_paths: bool) {
-    let text = Value::String(path.to_string_lossy().into_owned());
-    file["local"] = text.clone();
+fn set_here(file: &mut FileInfo, path: &Path, with_paths: bool) {
+    let text = path.to_string_lossy().into_owned();
     if with_paths {
-        file["path"] = text;
+        file.path = Some(Some(text.clone()));
     }
+    file.local = Some(text);
 }

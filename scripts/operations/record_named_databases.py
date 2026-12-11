@@ -18,7 +18,6 @@ import sys
 
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
-from harness import mutation  # noqa: E402
 import v1_records as v1  # noqa: E402
 from record_runs import (  # noqa: E402
     BY_BUCKET, FIELDS, MISSING_DATABASE, definition, refused, require,
@@ -45,7 +44,7 @@ def prepare(node, cli, output):
     graph = create(node, "graph")
     refuse(node, {"name": "family"}, "already registered")
     personal_id = owner_id(node)
-    refused(lambda: node.call("/api/databases/spec", {"id": alpha["id"], "spec": None}), "HTTP 404")
+    refused(lambda: node.call("/api/databases/spec", {"id": alpha["id"], "spec": None}, check=False), "HTTP 404")
     install(node, notes["id"])
     install(node, family["id"])
     install(node, alpha["id"])
@@ -96,14 +95,16 @@ def check(node, cli, output):
     cli_read(node, cli, "personal", "v3")
     cli_read(node, cli, "notes", "owner-only")
     wrong = run_cli(node, cli, MISSING_DATABASE)
-    require(wrong.returncode == 1 and "database is not registered" in wrong.stderr,
-            "an unknown database selector read personal data: " + wrong.stderr)
+    # The refusal is the whole request (exit 1) or the one read item (exit 0, item error).
+    refusal = wrong.stderr if wrong.returncode else json.dumps(json.loads(wrong.stdout)["results"][0].get("error"))
+    require("database is not registered" in refusal,
+            "an unknown database selector read personal data: " + wrong.stdout + wrong.stderr)
     check_cli_operations(node, cli, output, saved["notes_id"])
     print("Named databases survived restart with the same ids and isolated values", flush=True)
 
 
 def create(node, name):
-    database = node.call("/api/databases", {"name": name})[0]["database"]
+    database = node.call("/api/databases", v1.contract.build("CreateDatabaseRequest", name=name))[0]["database"]
     require(database["name"] == name and database["default"] is False, "create returned the wrong row")
     require(no_kind(database) and database["may"]["write"] is True and database["state"] == "ready",
             "create was not ready: " + repr(database))
@@ -124,7 +125,6 @@ PLACED_NOTE = "placed in the named database"
 def place_named_schema(node, database_id):
     """Place one app schema in an owned database and write one record of it there."""
     schema = definition(PLACED_SCHEMA, "Hash", ["id", "note"], description_prefix="Named database ")
-    schema.pop("source", None)
     placed = node.call(f"/api/databases/{database_id}/apps/declare-schema", {
         "app_id": "demo", "schema": schema,
     })[0]
@@ -198,7 +198,7 @@ def check_list(node, saved):
 
 
 def refuse(node, body, words):
-    refused(lambda: node.call("/api/databases", body), words)
+    refused(lambda: node.call("/api/databases", body, check=False), words)
 
 
 def cli_read(node, cli, selector, value):
@@ -208,13 +208,20 @@ def cli_read(node, cli, selector, value):
     require(got == value, f"lastdb --db {selector} read {got}")
 
 
-def run_cmd(node, binary, *arguments):
+def run_cmd(node, binary, *arguments, stdin=None):
     environment = {**os.environ, "LASTDB_HOME": str(node.home), "LASTDB_SOCKET_PATH": str(node.socket)}
-    return subprocess.run([str(binary), *arguments], capture_output=True, text=True, timeout=60, env=environment)
+    return subprocess.run([str(binary), *arguments], capture_output=True, text=True, timeout=60, env=environment,
+                          input=stdin)
+
+
+def cli_call(node, cli, command, request):
+    """`lastdb read` or `lastdb write` with one contract request on stdin."""
+    return run_cmd(node, cli, command, "-", stdin=json.dumps(request))
 
 
 def run_cli(node, cli, selector):
-    return run_cmd(node, cli, "--db", selector, "get", "RecordById", "--key-hash", "one", "--json")
+    request = v1.contract.read_request([v1.point("RecordById", {"hash": "one"}, database=selector)])
+    return cli_call(node, cli, "read", request)
 
 
 def check_cli_operations(node, cli, output, database_id):
@@ -228,53 +235,61 @@ def check_cli_operations(node, cli, output, database_id):
     listed = run_cmd(node, cli, "db", "list", "--json")
     require(listed.returncode == 0 and any(db["id"] == database_id for db in json.loads(listed.stdout)["databases"]),
             "db list missed the named database: " + listed.stderr)
-    keys = run_cmd(node, cli, "--db", database_id, "get-keys", "RecordById", "--json")
-    require(keys.returncode == 0 and [k["hash"] for k in json.loads(keys.stdout)["keys"]] == ["one"],
-            "selected database get-keys failed: " + keys.stderr)
-    request = output / "cli-mutate.json"
-    request.write_text(json.dumps(mutation(
-        "RecordById", {"hash": "cli-op"}, {"id": "cli-op", "bucket": "b1", "value": "via-cli"}, "create",
-        expected={"type": "absent"},
-    )))
-    written = run_cmd(node, cli, "--db", database_id, "mutate", "--request-file", str(request))
-    require(written.returncode == 0 and "record_revision" in json.loads(written.stdout),
-            "selected database mutate failed: " + written.stderr)
-    got = run_cmd(node, cli, "--db", database_id, "get", "RecordById", "--key-hash", "cli-op", "--json")
-    require(got.returncode == 0 and json.loads(got.stdout)["results"][0]["fields"]["value"] == "via-cli",
-            "selected database read missed CLI mutation: " + got.stderr)
-    wrong = run_cmd(node, cli, "--db", MISSING_DATABASE, "mutate", "--request-file", str(request))
+    keys = cli_call(node, cli, "read", v1.contract.read_request([v1.key_list("RecordById", database=database_id)]))
+    require(keys.returncode == 0 and [k["hash"] for k in json.loads(keys.stdout)["results"][0]["keys"]] == ["one"],
+            "selected database key list failed: " + keys.stderr)
+    request = v1.contract.write_request([v1.create_item(
+        "RecordById", {"hash": "cli-op"}, {"id": "cli-op", "bucket": "b1", "value": "via-cli"}, database=database_id,
+    )])
+    written = cli_call(node, cli, "write", request)
+    require(written.returncode == 0 and len(json.loads(written.stdout)["revisions"]) == 1,
+            "selected database write failed: " + written.stderr)
+    got = cli_call(node, cli, "read", v1.contract.read_request(
+        [v1.point("RecordById", {"hash": "cli-op"}, database=database_id)]))
+    require(got.returncode == 0 and json.loads(got.stdout)["results"][0]["records"][0]["record"]["value"] == "via-cli",
+            "selected database read missed the CLI write: " + got.stderr)
+    wrong_request = v1.contract.write_request([v1.create_item(
+        "RecordById", {"hash": "cli-op"}, {"id": "cli-op", "bucket": "b1", "value": "via-cli"},
+        database=MISSING_DATABASE,
+    )])
+    wrong = cli_call(node, cli, "write", wrong_request)
     require(wrong.returncode == 1 and "database is not registered" in wrong.stderr,
-            "an unknown database selector must refuse the mutation before dispatch: " + wrong.stderr)
+            "an unknown database selector must refuse the write: " + wrong.stderr)
     clear_file(node, cli, output, database_id)
 
 
 def clear_file(node, cli, output, database_id):
-    """`lastdb mutate` links a file by path, then clears it with `"file": null`."""
+    """`lastdb write` links a file by path, then clears it with `"file": null`."""
     folder = output / "cli-file"
     folder.mkdir()
-    (folder / "note.txt").write_text("keep this file where it is\n")
-    created = mutation(
+    note = folder / "note.txt"
+    note.write_text("keep this file where it is\n")
+    created = v1.create_item(
         "RecordById", {"hash": "cli-file"}, {"id": "cli-file", "bucket": "b1", "value": "with-file"},
-        "create", expected={"type": "absent"},
+        database=database_id, file=v1.contract.build("FileLink", path=str(note), name="note.txt"),
     )
-    request = folder / "create.json"
-    request.write_text(json.dumps({"mutation": created, "file": {"source": "note.txt", "name": "note.txt"}}))
-    written = run_cmd(node, cli, "--db", database_id, "mutate", "--request-file", str(request))
-    require(written.returncode == 0, "mutate did not link a file: " + written.stderr)
-    revision = json.loads(written.stdout)["record_revision"]
-    got = run_cmd(node, cli, "--db", database_id, "get", "RecordById", "--key-hash", "cli-file", "--json")
-    linked = json.loads(got.stdout)["results"][0].get("metadata", {}).get("file")
+    written = cli_call(node, cli, "write", v1.contract.write_request([created]))
+    require(written.returncode == 0, "write did not link a file: " + written.stderr)
+    revision = json.loads(written.stdout)["revisions"][0]
+    read = v1.contract.read_request([v1.point("RecordById", {"hash": "cli-file"}, database=database_id)])
+    got = cli_call(node, cli, "read", read)
+    linked = json.loads(got.stdout)["results"][0]["records"][0].get("file")
     require(got.returncode == 0 and isinstance(linked, dict) and linked.get("name") == "note.txt",
-            "mutate did not link the file by path: " + got.stdout)
-    replacement = mutation(
-        "RecordById", {"hash": "cli-file"}, {"id": "cli-file", "bucket": "b1", "value": "with-file"},
-        "replace",
-        expected={"type": "revision", "revision": revision},
+            "write did not link the file by path: " + got.stdout)
+    replacement = v1.replace_item(
+        "RecordById", {"hash": "cli-file"}, {"id": "cli-file", "bucket": "b1", "value": "with-file"}, revision,
+        database=database_id,
     )
-    clear = folder / "clear.json"
-    clear.write_text(json.dumps({"mutation": replacement, "file": None}))
-    cleared = run_cmd(node, cli, "--db", database_id, "mutate", "--request-file", str(clear))
-    require(cleared.returncode == 0, "mutate did not clear a file: " + cleared.stderr)
-    again = run_cmd(node, cli, "--db", database_id, "get", "RecordById", "--key-hash", "cli-file", "--json")
-    require(again.returncode == 0 and "metadata" not in json.loads(again.stdout)["results"][0],
+    replacement["file"] = None
+    cleared = cli_call(node, cli, "write", v1.contract.write_request([replacement]))
+    require(cleared.returncode == 0, "write did not clear a file: " + cleared.stderr)
+    again = cli_call(node, cli, "read", read)
+    require(again.returncode == 0 and json.loads(again.stdout)["results"][0]["records"][0]["file"] is None,
             "the cleared record still names a file: " + again.stdout)
+
+
+def cli_read(node, cli, selector, value):
+    result = run_cli(node, cli, selector)
+    require(result.returncode == 0, "lastdb read failed: " + result.stderr)
+    got = json.loads(result.stdout)["results"][0]["records"][0]["record"]["value"]
+    require(got == value, f"lastdb read of database {selector} returned {got}")

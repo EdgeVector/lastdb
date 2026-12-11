@@ -5,12 +5,13 @@ use crate::cli_defs::{
     AdvisorRegistryArgs, AppPlanArgs, AppRankArgs, AppRecommendArgs, AppReviewArgs,
 };
 use fold_db::schema::{schema_superset::incompatible_declaration_diffs, Schema};
+use lastdb_api::DatabasesSchema;
 use schema_service_core::{
     advice::{AdviceEvidence, AdviceFinding, AdviceKind, SchemaAdviceRequest},
     ranking::RankDocument,
     SchemaServiceState,
 };
-use schema_types::{expand_manifest_schema, DeclarativeSchemaDefinition};
+use schema_types::DeclarativeSchemaDefinition;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::io::{self, Read};
@@ -37,13 +38,14 @@ fn client(registry: &AdvisorRegistryArgs) -> Result<RegistryClient, String> {
     )
 }
 
-fn prepare_schema(schema: &Value) -> Result<Value, String> {
+/// A draft schema as the contract declaration. A `retention` entry is an
+/// install option, not part of the declaration, so it is dropped first.
+fn prepare_schema(schema: &Value) -> Result<DatabasesSchema, String> {
     let mut prepared = schema.clone();
     if let Some(object) = prepared.as_object_mut() {
         object.remove("retention");
     }
-    expand_manifest_schema(&mut prepared)?;
-    Ok(prepared)
+    serde_json::from_value(prepared).map_err(|error| format!("not a schema declaration: {error}"))
 }
 
 fn load_optional_snapshot(
@@ -68,28 +70,25 @@ fn dev_node_definitions() -> BTreeMap<String, DeclarativeSchemaDefinition> {
     let Ok((_, sock)) = crate::uds_client::resolve_client_home_and_socket(None) else {
         return BTreeMap::new();
     };
-    let Ok(raw) = crate::uds_client::get_path(
-        &sock,
-        "/api/schemas?include_definitions=true",
-        Duration::from_secs(5),
-    ) else {
-        return BTreeMap::new();
+    let query = lastdb_api::ListSchemasQuery {
+        include_definitions: Some(true),
+        ..lastdb_api::ListSchemasQuery::default()
     };
-    let Ok(parsed) = crate::uds_client::parse_json_response(&raw, "GET /api/schemas") else {
-        return BTreeMap::new();
-    };
-    let Some(rows) = parsed
-        .get("data")
-        .unwrap_or(&parsed)
-        .get("schemas")
-        .and_then(Value::as_array)
+    let Ok(reply) = crate::uds_client::Client::at(&sock)
+        .timeout(Duration::from_secs(5))
+        .call::<lastdb_api::route::ListSchemasRoute>(&query)
     else {
         return BTreeMap::new();
     };
-    rows.iter()
+    reply
+        .schemas
+        .into_iter()
         .filter_map(|row| {
-            let def = row.get("definition")?.clone();
-            let parsed_def: DeclarativeSchemaDefinition = serde_json::from_value(def).ok()?;
+            let def = row.definition.flatten()?;
+            // The node's stored definition and the schema crate's definition share one
+            // wire form; the schema crate's type carries the comparison rules.
+            let parsed_def: DeclarativeSchemaDefinition =
+                serde_json::from_value(serde_json::to_value(def).ok()?).ok()?;
             Some((parsed_def.name.clone(), parsed_def))
         })
         .collect()
@@ -106,7 +105,7 @@ fn add_immutable_diff_findings(
     snapshot: Option<&RegistrySnapshot>,
     dev_schemas: &BTreeMap<String, DeclarativeSchemaDefinition>,
     app_id: Option<&str>,
-    schema: &Value,
+    schema: &DatabasesSchema,
 ) {
     let Some(app_id) = app_id else {
         return;
@@ -164,7 +163,13 @@ fn advise_schema(
         let catalog = snapshot.catalog();
         advice.add_catalog_examples(&request, catalog, Some(&canonical));
     }
-    add_immutable_diff_findings(&mut advice.findings, snapshot, dev_schemas, app_id, schema);
+    add_immutable_diff_findings(
+        &mut advice.findings,
+        snapshot,
+        dev_schemas,
+        app_id,
+        &request.schema,
+    );
     serde_json::to_value(advice.findings).map_err(|error| error.to_string())
 }
 
@@ -312,7 +317,7 @@ fn print_rank(rank: &RankDocument) {
 /// Run advisor findings for a manifest without failing the caller when rank
 /// verification is unavailable. Used by publish so advice never blocks.
 pub(crate) fn advice_messages_for_manifest(
-    manifest: &Value,
+    manifest: &lastdb_api::local::AppManifest,
     env: &str,
     channel: &str,
 ) -> Vec<String> {
@@ -327,39 +332,30 @@ pub(crate) fn advice_messages_for_manifest(
 }
 
 fn review_messages(
-    manifest: &Value,
+    manifest: &lastdb_api::local::AppManifest,
     registry: &AdvisorRegistryArgs,
 ) -> Result<Vec<String>, String> {
-    let doc = manifest
-        .as_object()
-        .ok_or_else(|| "expected a JSON object".to_owned())?;
-    let schemas = match doc.get("schemas") {
-        Some(value) => value
-            .as_array()
-            .ok_or_else(|| "schemas must be an array".to_owned())?
-            .as_slice(),
-        None => return Ok(Vec::new()),
-    };
+    if manifest.schemas.is_empty() {
+        return Ok(Vec::new());
+    }
     let state = SchemaServiceState::from_builtin()?;
     let (snapshot, mut messages) = match client(registry)?.load_snapshot() {
         Ok(snapshot) => (Some(snapshot), Vec::new()),
         Err(error) => (None, vec![format!("schema catalog unavailable: {error}")]),
     };
     let dev_schemas = dev_node_definitions();
-    let app_id = doc.get("app_id").and_then(Value::as_str);
-    for schema in schemas {
-        let name = schema
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("Draft");
-        let findings = advise_schema(&state, snapshot.as_ref(), &dev_schemas, app_id, schema)?;
+    let app_id = Some(manifest.app_id.as_str());
+    for schema in &manifest.schemas {
+        // The advisor reviews drafts as JSON, so a typed manifest schema is encoded first.
+        let draft = serde_json::to_value(schema).map_err(|error| error.to_string())?;
+        let findings = advise_schema(&state, snapshot.as_ref(), &dev_schemas, app_id, &draft)?;
         for message in findings
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|finding| finding["message"].as_str())
         {
-            messages.push(format!("{name}: {message}"));
+            messages.push(format!("{}: {message}", schema.name));
         }
     }
     Ok(messages)

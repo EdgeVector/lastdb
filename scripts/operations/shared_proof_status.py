@@ -38,7 +38,7 @@ def drained(node, database, label, whole=True):
 
     `whole`: every spool must be sent. A member may hold a proposal the relay refuses, which stays."""
     reply = node.node.call("/api/system/prepare-stop", {"upload": True, "deadline_ms": 60_000, "hold_ms": 60_000})[0]
-    node.node.call("/api/system/prepare-stop/cancel", {})
+    node.node.call("/api/system/prepare-stop/cancel", method="POST")
     rows = {row["id"]: row for row in reply["databases"]}
     row = rows.get(database) or {}
     require(row.get("state") == "open", f"{label}: prepare-stop does not answer for {database[:8]}: {reply!r}")

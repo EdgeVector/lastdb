@@ -1,5 +1,4 @@
 use schema_types::{
-    expand_manifest_schema,
     field_keys::{AlternateKeyMark, FieldKey, OrderBy, OrderPart},
     record_keys::{RecordKeyDefinition, RecordKeyKind, RecordKeys},
     DeclarativeSchemaDefinition, DeclarativeSchemaType, FieldValueType,
@@ -18,9 +17,6 @@ impl Draft {
         if let Some(object) = prepared.as_object_mut() {
             object.remove("retention");
         }
-        // Same expansion as `review` / publish: object `fields` become names
-        // plus `field_types` so plan/recommend accept the scaffold format.
-        expand_manifest_schema(&mut prepared)?;
         let mut input = prepared
             .as_object()
             .cloned()

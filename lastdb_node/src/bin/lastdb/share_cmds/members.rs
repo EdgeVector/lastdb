@@ -5,10 +5,15 @@
 //! the same actions, and the node runs the same code for both
 //! (`exec/app_api/databases_chain.rs`).
 
-use crate::{parse_json_or_error, post_json_with_timeout, require_reachable, DatabaseTarget};
+use crate::{describe, require_reachable, DatabaseTarget};
+use lastdb_api::route::DatabasesRoute;
+use lastdb_api::{
+    DatabaseSelector, DatabasesGrantReply, DatabasesGrantRequest, DatabasesGrantsReply,
+    DatabasesGrantsRequest, DatabasesRemoveMemberRequest, DatabasesReply, DatabasesRequest, Role,
+};
 use lastdb_node::lastdb_uds::{admin_handler_timeout, handler_timeout};
 use lastdb_node::share_invitation::ShareContact;
-use serde_json::{json, Value};
+use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
@@ -46,21 +51,80 @@ fn member_key(member: &str) -> Result<String, String> {
     Ok(contact.identity_public_key().as_str().to_owned())
 }
 
-fn call(data_dir: Option<PathBuf>, database: &str, mut body: Value) -> Result<Value, String> {
+/// The database of a share command, resolved on the node of `data_dir`.
+fn target(data_dir: Option<PathBuf>, database: &str) -> Result<DatabaseTarget, String> {
     let target = DatabaseTarget::open(data_dir, Some(database))?;
     require_reachable(&target.socket)?;
-    body["database"] = json!(target.selector.as_deref());
-    let raw = post_json_with_timeout(
-        &target.socket,
-        lastdb_api::limits::routes::V1_X_DATABASES,
-        &body,
-        admin_handler_timeout().saturating_add(handler_timeout()),
-    )?;
-    parse_json_or_error(&raw, "database share")
+    Ok(target)
 }
 
-fn number(value: &Value, key: &str) -> Option<u64> {
-    value.get(key).and_then(Value::as_u64)
+fn selector(target: &DatabaseTarget) -> Option<DatabaseSelector> {
+    target.selector.clone().map(DatabaseSelector)
+}
+
+fn call(target: &DatabaseTarget, body: &DatabasesRequest) -> Result<DatabasesReply, String> {
+    target
+        .client()
+        .timeout(admin_handler_timeout().saturating_add(handler_timeout()))
+        .call::<DatabasesRoute>(body)
+        .map_err(|error| format!("database share: {}", describe(&error)))
+}
+
+/// A `grant` or `remove_member` action and its grant reply.
+fn call_grant(
+    target: &DatabaseTarget,
+    body: DatabasesRequest,
+) -> Result<DatabasesGrantReply, String> {
+    match call(target, &body)? {
+        DatabasesReply::Grant(reply) => Ok(reply),
+        _ => Err("database share: the reply is not a grant".into()),
+    }
+}
+
+fn grants(target: &DatabaseTarget) -> Result<DatabasesGrantsReply, String> {
+    let body = DatabasesRequest::Grants(DatabasesGrantsRequest {
+        database: selector(target),
+        ..DatabasesGrantsRequest::default()
+    });
+    match call(target, &body)? {
+        DatabasesReply::Grants(reply) => Ok(reply),
+        _ => Err("database share: the reply is not a member list".into()),
+    }
+}
+
+fn role_word(role: Role) -> &'static str {
+    match role {
+        Role::Read => "read",
+        Role::Submit => "submit",
+        Role::Write => "write",
+    }
+}
+
+fn parse_role(role: &str) -> Result<Role, String> {
+    match role {
+        "read" => Ok(Role::Read),
+        "submit" => Ok(Role::Submit),
+        "write" => Ok(Role::Write),
+        other => Err(format!("unknown role '{other}'; use read, submit or write")),
+    }
+}
+
+fn print_json_line<T: Serialize>(value: &T) -> Result<(), String> {
+    println!(
+        "{}",
+        serde_json::to_string(value).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+/// `lastdb share remove --json` output.
+#[derive(Serialize)]
+struct RemovedJson<'a> {
+    removed: &'a str,
+    role: Role,
+    renewal_stopped: bool,
+    access_ends_at: Option<String>,
+    access_ends_ms: Option<u64>,
 }
 
 pub(super) fn grant(
@@ -78,18 +142,21 @@ pub(super) fn grant(
     }
     let key = member_key(member)?;
     let renew_until_ms = now_ms().saturating_add(days.saturating_mul(DAY_MS));
-    let mut body = json!({
-        "action": "grant", "grantee": key, "role": role, "renew_until_ms": renew_until_ms,
-    });
-    if let Some(seconds) = period_seconds {
-        body["period_ms"] = json!(seconds.saturating_mul(1000));
-    }
-    let reply = call(data_dir, database, body)?;
+    let target = target(data_dir, database)?;
+    let body = DatabasesGrantRequest {
+        action: Default::default(),
+        database: selector(&target),
+        grantee: key.clone(),
+        role: parse_role(role)?,
+        until_ms: None,
+        period_ms: period_seconds.map(|seconds| seconds.saturating_mul(1000)),
+        renew_until_ms: Some(renew_until_ms),
+    };
+    let reply = call_grant(&target, DatabasesRequest::Grant(body))?;
     if json_out {
-        println!("{reply}");
-        return Ok(());
+        return print_json_line(&reply);
     }
-    let ends = number(&reply, "until_ms").map_or_else(String::new, when);
+    let ends = when(reply.until_ms);
     println!("Granted {role} on {database} to {key}.");
     println!("The node renews the grant until {}.", when(renew_until_ms));
     println!("Each grant lasts one period; the current one ends {ends}.");
@@ -102,13 +169,12 @@ pub(super) fn members(
     database: &str,
     json_out: bool,
 ) -> Result<(), String> {
-    let reply = call(data_dir, database, json!({ "action": "grants" }))?;
+    let reply = grants(&target(data_dir, database)?)?;
     if json_out {
-        println!("{reply}");
-        return Ok(());
+        return print_json_line(&reply);
     }
-    let rows = reply["members"].as_array().cloned().unwrap_or_default();
-    if rows.is_empty() && reply.get("any").is_none() {
+    let rows = &reply.members;
+    if rows.is_empty() && reply.any.is_none() {
         println!("No member holds access to {database}.");
         return Ok(());
     }
@@ -117,20 +183,20 @@ pub(super) fn members(
         "{:<64}  {:<6}  {:<20}  RENEWAL",
         "MEMBER", "ROLE", "ACCESS UNTIL"
     );
-    for row in &rows {
-        let renewal = match number(row, "renew_until_ms") {
+    for row in rows {
+        let renewal = match row.renew_until_ms {
             Some(end) if end > now => format!("renews until {}", when(end)),
             Some(_) => "stopped (removed)".to_owned(),
             None => "none".to_owned(),
         };
         println!(
             "{:<64}  {:<6}  {:<20}  {renewal}",
-            row["nodeKey"].as_str().unwrap_or("?"),
-            row["role"].as_str().unwrap_or("?"),
-            number(row, "until_ms").map_or_else(String::new, when),
+            row.node_key,
+            role_word(row.role),
+            when(row.until_ms),
         );
     }
-    if let Some(until) = number(&reply, "any_until_ms") {
+    if let Some(until) = reply.any_until_ms {
         println!("Anyone with the link can read until {}.", when(until));
     }
     Ok(())
@@ -143,32 +209,30 @@ pub(super) fn remove(
     json_out: bool,
 ) -> Result<(), String> {
     let key = member_key(member)?;
-    let body = json!({ "action": "remove_member", "grantee": key });
-    let reply = call(data_dir.clone(), database, body)?;
+    let target = target(data_dir, database)?;
+    let body = DatabasesRemoveMemberRequest {
+        action: Default::default(),
+        database: selector(&target),
+        grantee: key.clone(),
+    };
+    let reply = call_grant(&target, DatabasesRequest::RemoveMember(body))?;
     // The member's access lasts to the latest end among all its grants, which may be later
     // than the end of the grant just signed. Ask the node for the folded view.
-    let folded = call(data_dir, database, json!({ "action": "grants" }))
-        .ok()
-        .and_then(|view| {
-            view["members"]
-                .as_array()?
-                .iter()
-                .find(|row| row["nodeKey"].as_str() == Some(key.as_str()))
-                .and_then(|row| number(row, "until_ms"))
-        });
-    let end = folded.max(number(&reply, "until_ms"));
+    let folded = grants(&target).ok().and_then(|view| {
+        view.members
+            .iter()
+            .find(|row| row.node_key == key)
+            .map(|row| row.until_ms)
+    });
+    let end = folded.max(Some(reply.until_ms));
     if json_out {
-        println!(
-            "{}",
-            json!({
-                "removed": key,
-                "role": reply["role"],
-                "renewal_stopped": true,
-                "access_ends_at": end.map(when),
-                "access_ends_ms": end,
-            })
-        );
-        return Ok(());
+        return print_json_line(&RemovedJson {
+            removed: &key,
+            role: reply.role,
+            renewal_stopped: true,
+            access_ends_at: end.map(when),
+            access_ends_ms: end,
+        });
     }
     println!("Stopped renewing {key} on {database}.");
     println!(

@@ -20,7 +20,7 @@ ADVICE = "Check your network connection, then retry."
 
 
 def run(bin_path: Path, home: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("LASTDB_", "FOLDDB_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("LASTDB_")}
     env["LASTDB_HOME"] = str(home)
     env["LASTDB_TELEMETRY"] = "off"
     done = subprocess.run([str(bin_path), *args], text=True, capture_output=True, env=env, timeout=120)

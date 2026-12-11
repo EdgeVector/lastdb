@@ -56,20 +56,18 @@ TITLES = ["a#b", "a", "a#", "b#a#c", "#"]
 
 
 def schema(marks=None, types=None, alternates=None):
-    fields = {name: {"type": kind, "description": "Marked field proof " + name}
-              for name, kind in (types or TYPES).items()}
-    for name, mark in (MARKS if marks is None else marks).items():
-        fields[name] = fields.get(name, {"type": "String"}) | mark
+    marks = MARKS if marks is None else marks
+    field_types = dict(types or TYPES)
+    for name in marks:
+        field_types.setdefault(name, "String")
+    descriptions = {name: "Marked field proof " + name for name in (types or TYPES)}
     keys = {"primary": {"kind": "hash"}, "alternates": alternates or {}}
-    return {"name": "Item", "schema_type": "Hash", "record_keys": keys, "fields": fields}
+    return v1.contract.declared_schema("Item", "Hash", keys, field_types, descriptions, marks)
 
 
 def declare(node, body):
-    """Declare by the app route, in the field-object form, as an app's manifest does."""
-    sys.path.insert(0, str(_OPS.parent / "release"))
-    from stable_place import expand_manifest_schema
-    body = {"app_id": APP, "schema": expand_manifest_schema(body)}
-    return v1.reply_body(node.call("/api/apps/declare-schema", body))
+    """Declare by the app route, as the installer does."""
+    return v1.reply_body(node.call("/api/apps/declare-schema", {"app_id": APP, "schema": body}))
 
 
 def records():

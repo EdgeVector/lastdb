@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url';
 const sdkUrl = pathToFileURL(process.env.TS_SDK_ENTRY).href;
 const {
   AppApiError,
-  LASTDB_SDK_API_VERSION,
+  LASTDB_API_VERSION,
+  LASTDB_APP_API_VERSION,
   connect,
   isKeyFilling,
   isSchemaAbsent,
@@ -23,9 +24,10 @@ function ok(label) {
 }
 
 const owner = await connect({ appId, socketPath: ownerSock });
-const ver = await owner.requireApiVersion(LASTDB_SDK_API_VERSION);
-assert.ok(ver.apiVersion >= LASTDB_SDK_API_VERSION);
-ok('connect + requireApiVersion on owner socket');
+const ver = await owner.checkVersion();
+assert.equal(ver.api_version, LASTDB_API_VERSION);
+assert.equal(ver.app_api_version, LASTDB_APP_API_VERSION);
+ok('connect + checkVersion on owner socket');
 
 const created = await owner.write([
   {
@@ -123,7 +125,7 @@ ok('databases.schemas lists declared schema');
 
 // App socket WITHOUT LASTDB_APP set: verifies options.appId forwards X-LastDB-App.
 assert.equal(process.env.LASTDB_APP, undefined);
-const appClient = await connect({ appId, socketPath: appSock, requireApiVersion: 0 });
+const appClient = await connect({ appId, socketPath: appSock });
 const [appRead] = await appClient.read([{ schema, key: { hash: 'a' } }]);
 assert.ok('records' in appRead && appRead.records.length === 1);
 const [deniedRead] = await appClient.read([{ schema: deniedSchema, key: { hash: 'a' } }]);

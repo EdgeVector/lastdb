@@ -1,180 +1,56 @@
-//! Typed request, reply, and canonical base64 helpers for `POST /v1/x/mailbox`.
+//! `POST /v1/x/mailbox` ([`MailboxRoute`]) on [`Client`], and canonical base64 helpers.
+//!
+//! Each action is a contract request struct, and the reply is the reply type the contract gives
+//! that action ([`lastdb_api::ActionRequest::Reply`]). Request and reply types that can carry
+//! plaintext or a secret do not implement `Debug`.
 
-use std::fmt;
+use lastdb_api::route::MailboxRoute;
+use lastdb_api::{
+    ActionRequest, MailboxFetchRequest, MailboxIdentityRequest, MailboxOpenRequest,
+    MailboxRegisterVoucherRequest, MailboxSealRequest, MailboxSignRequest, MailboxUploadRequest,
+    MailboxVerifyRequest,
+};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
 
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
-
-use crate::client::{json, Client};
+use crate::client::Client;
 use crate::error::{Error, Result};
 
 const B64_ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-/// Cloud environment selector (`"dev"` or `"prod"`) for hosted mailbox actions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MailboxEnvironment {
-    Dev,
-    Prod,
+/// One action of the `/v1/x/mailbox` request union. Only the contract's mailbox action structs
+/// implement it, so a databases action cannot be sent here.
+pub trait MailboxAction: ActionRequest + Serialize {}
+
+macro_rules! mailbox_actions {
+    ($($request:ty),+ $(,)?) => {
+        $( impl MailboxAction for $request {} )+
+    };
 }
 
-/// Encrypted mailbox object kind (`"mailbox"` or `"deliver"`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MailboxKind {
-    Mailbox,
-    Deliver,
-}
-
-/// Clear object header authenticated as associated data by `seal` and returned by `open`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MailboxHeader {
-    pub version: u16,
-    pub kind: MailboxKind,
-    pub address: String,
-    pub issued_at_ms: String,
-}
-
-impl MailboxHeader {
-    /// Construct a version-1 `"mailbox"` object header for `address` and decimal `issued_at_ms`.
-    #[must_use]
-    pub fn new(address: &str, issued_at_ms: &str) -> Self {
-        Self {
-            version: 1,
-            kind: MailboxKind::Mailbox,
-            address: address.to_owned(),
-            issued_at_ms: issued_at_ms.to_owned(),
-        }
-    }
-}
-
-/// Tagged `POST /v1/x/mailbox` request union (8 actions).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
-pub enum MailboxRequest {
-    Identity,
-    Sign {
-        purpose: String,
-        payload: Value,
-    },
-    Verify {
-        purpose: String,
-        statement: String,
-    },
-    Seal {
-        header: MailboxHeader,
-        recipient_key: String,
-        plaintext: String,
-    },
-    Open {
-        object: String,
-    },
-    RegisterVoucher {
-        voucher_hash: String,
-        address: String,
-        ends_at_ms: u64,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        environment: Option<MailboxEnvironment>,
-    },
-    Upload {
-        object: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        voucher: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        environment: Option<MailboxEnvironment>,
-    },
-    Fetch {
-        kind: MailboxKind,
-        address: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        environment: Option<MailboxEnvironment>,
-    },
-}
-
-/// Successful `POST /v1/x/mailbox` reply (`ok == true` plus action-specific fields).
-///
-/// `Debug` prints `ok` and field names only so decrypted plaintext is never formatted.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub struct MailboxReply {
-    pub ok: bool,
-    #[serde(default, flatten)]
-    pub fields: Map<String, Value>,
-}
-
-impl fmt::Debug for MailboxReply {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let keys: Vec<&str> = self.fields.keys().map(String::as_str).collect();
-        f.debug_struct("MailboxReply")
-            .field("ok", &self.ok)
-            .field("field_keys", &keys)
-            .finish()
-    }
-}
-
-impl MailboxReply {
-    /// Look up an action-specific field by name.
-    #[must_use]
-    pub fn get(&self, key: &str) -> Option<&Value> {
-        self.fields.get(key)
-    }
-
-    /// Look up a string action-specific field by name.
-    #[must_use]
-    pub fn get_str(&self, key: &str) -> Option<&str> {
-        self.fields.get(key).and_then(Value::as_str)
-    }
-
-    /// Look up an unsigned integer action-specific field by name.
-    #[must_use]
-    pub fn get_u64(&self, key: &str) -> Option<u64> {
-        self.fields.get(key).and_then(Value::as_u64)
-    }
-
-    /// Parse the `"header"` object returned by `action = "open"`.
-    ///
-    /// # Errors
-    /// [`Error::Unexpected`] when `"header"` is absent or malformed.
-    pub fn header(&self) -> Result<MailboxHeader> {
-        let value = self
-            .fields
-            .get("header")
-            .cloned()
-            .ok_or_else(|| Error::Unexpected("mailbox reply has no header".into()))?;
-        serde_json::from_value(value)
-            .map_err(|error| Error::Unexpected(format!("invalid mailbox reply header: {error}")))
-    }
-}
+mailbox_actions!(
+    MailboxIdentityRequest,
+    MailboxSignRequest,
+    MailboxVerifyRequest,
+    MailboxSealRequest,
+    MailboxOpenRequest,
+    MailboxRegisterVoucherRequest,
+    MailboxUploadRequest,
+    MailboxFetchRequest,
+);
 
 impl Client {
-    /// `POST /v1/x/mailbox` with a raw JSON object. Requires the calling app's `mailbox` extension.
-    ///
-    /// Validates that the returned JSON is an object with `ok == true`.
-    ///
-    /// # Errors
-    /// A transport failure, the node's refusal, or [`Error::Unexpected`] if `ok` is not `true`.
-    pub fn mailbox(&self, request: &Value) -> Result<Value> {
-        let body = json(&self.app_call("/v1/x/mailbox", request, &[])?)?;
-        let is_ok = body
-            .as_object()
-            .and_then(|map| map.get("ok"))
-            .and_then(Value::as_bool)
-            == Some(true);
-        if !is_ok {
-            return Err(Error::Unexpected(format!("invalid mailbox reply: {body}")));
-        }
-        Ok(body)
-    }
-
-    /// Typed `POST /v1/x/mailbox`: send a [`MailboxRequest`] and parse a [`MailboxReply`].
+    /// Send one mailbox action and parse the reply type of that action. Requires the calling
+    /// app's `mailbox` extension.
     ///
     /// # Errors
-    /// A serialization error, transport failure, the node's refusal, or [`Error::Unexpected`].
-    pub fn mailbox_typed(&self, request: &MailboxRequest) -> Result<MailboxReply> {
-        let payload = serde_json::to_value(request)
-            .map_err(|error| Error::Request(format!("the mailbox request: {error}")))?;
-        let body = self.mailbox(&payload)?;
-        serde_json::from_value(body)
-            .map_err(|error| Error::Unexpected(format!("the mailbox reply: {error}")))
+    /// A transport failure, the node's refusal, or a reply that is not the action's reply type.
+    pub fn mailbox<A>(&self, request: &A) -> Result<A::Reply>
+    where
+        A: MailboxAction,
+        A::Reply: DeserializeOwned,
+    {
+        self.call_action::<MailboxRoute, A>(request, &[])
     }
 }
 

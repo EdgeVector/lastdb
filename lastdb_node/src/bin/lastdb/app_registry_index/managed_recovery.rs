@@ -4,9 +4,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use super::managed::{activate, app_root, lock, receipt, ManagedReceipt};
+use super::managed::{activate, app_root, lock, receipt, ManagedAppReceiptFile, ReceiptExt};
 use super::managed_manifest::InstallPlan;
-use super::managed_receipt_codec as receipt_codec;
 use super::{str_err, RECEIPT_FILE};
 
 pub(crate) fn is_rejected_source(root: &Path, sha: &str) -> bool {
@@ -24,7 +23,7 @@ pub(crate) fn record_rejected_source(app: &str, sha: &str) -> Result<(), String>
     .map_err(str_err)
 }
 
-pub fn rollback(app: &str, home: &Path) -> Result<ManagedReceipt, String> {
+pub fn rollback(app: &str, home: &Path) -> Result<ManagedAppReceiptFile, String> {
     let _set_lock = super::dependency_state::lock()?;
     super::dependency_transaction::recover(home)?;
     let root = app_root(app)?;
@@ -44,7 +43,7 @@ pub(crate) fn rollback_if_safe(
     home: &Path,
     revocations: &[super::SignedAppRevocation],
     rotations: &[super::SignedAppKeyRotation],
-) -> Result<ManagedReceipt, String> {
+) -> Result<ManagedAppReceiptFile, String> {
     let _set_lock = super::dependency_state::lock()?;
     super::dependency_transaction::recover(home)?;
     let root = app_root(app)?;
@@ -57,7 +56,7 @@ pub(crate) fn rollback_if_safe(
         return Err("rollback target is outside app versions".into());
     }
     let prev_receipt = receipt(&target)?;
-    if super::is_entry_revoked_with_rotations(&prev_receipt.listing, revocations, rotations) {
+    if super::is_entry_revoked_with_rotations(&prev_receipt.entry(), revocations, rotations) {
         return Err("previous release is also revoked".into());
     }
     let restored = restore_previous(&root, home)?;
@@ -73,7 +72,7 @@ fn deactivate_active_app(
     root: &Path,
     home: &Path,
     app: &str,
-) -> Result<(ManagedReceipt, bool), String> {
+) -> Result<(ManagedAppReceiptFile, bool), String> {
     let mut cur = receipt(&root.join("current"))?;
     if cur.inactive {
         return Ok((cur, false));
@@ -99,7 +98,7 @@ fn deactivate_active_app(
     )
     .map_err(str_err)?;
     cur.inactive = true;
-    let raw = serde_json::to_vec_pretty(&receipt_codec::to_disk(&cur)).map_err(str_err)?;
+    let raw = serde_json::to_vec_pretty(&cur).map_err(str_err)?;
     let receipt_path = root.join("current").join(RECEIPT_FILE);
     let tmp_path = root
         .join("current")
@@ -116,7 +115,7 @@ pub(crate) fn deactivate_revoked(
     app: &str,
     home: &Path,
     revocation: &super::SignedAppRevocation,
-) -> Result<ManagedReceipt, String> {
+) -> Result<ManagedAppReceiptFile, String> {
     let _set_lock = super::dependency_state::lock()?;
     super::dependency_transaction::recover(home)?;
     let root = app_root(app)?;
@@ -158,7 +157,7 @@ pub(crate) fn deactivate_dependent(
     app: &str,
     home: &Path,
     broken_dep: &str,
-) -> Result<ManagedReceipt, String> {
+) -> Result<ManagedAppReceiptFile, String> {
     let _set_lock = super::dependency_state::lock()?;
     super::dependency_transaction::recover(home)?;
     let root = app_root(app)?;
@@ -173,7 +172,7 @@ pub(crate) fn deactivate_dependent(
     Ok(cur)
 }
 
-pub(super) fn restore_previous(root: &Path, home: &Path) -> Result<ManagedReceipt, String> {
+pub(super) fn restore_previous(root: &Path, home: &Path) -> Result<ManagedAppReceiptFile, String> {
     let target = fs::canonicalize(root.join("previous")).map_err(str_err)?;
     let versions_dir =
         fs::canonicalize(root.join(disk_format::layout::MANAGED_VERSIONS_DIR)).map_err(str_err)?;
@@ -181,7 +180,7 @@ pub(super) fn restore_previous(root: &Path, home: &Path) -> Result<ManagedReceip
         return Err("rollback target is outside app versions".into());
     }
     let prior = receipt(&target)?;
-    super::dependency_state::check_change(&prior.app_id, Some(&prior.listing))?;
+    super::dependency_state::check_change(&prior.app_id, Some(&prior.entry()))?;
     if fs::read_to_string(root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE))
         .is_ok_and(|s| s.trim() == prior.sha)
     {
@@ -189,13 +188,7 @@ pub(super) fn restore_previous(root: &Path, home: &Path) -> Result<ManagedReceip
             "previous source is held after rollback; explicit install consent is required".into(),
         );
     }
-    let (_, _, api, outbox, min_api) = super::running_node(home)?;
-    if !(min_api..=api).contains(&prior.listing.api_version)
-        || prior
-            .listing
-            .outbox_format_version
-            .is_some_and(|v| v != outbox)
-    {
+    if prior.listing.api_version != super::running_node(home).app_api_version {
         return Err(
             "previous app does not match the running node app API; install the app again from the registry"
                 .into(),

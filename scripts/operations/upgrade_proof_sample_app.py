@@ -10,33 +10,37 @@ import json
 from pathlib import Path
 import subprocess
 
+from v1_records import contract
+
 
 def sample_manifest(app, version, origin, schema, key):
     """One schema with one field marked as an alternate key, a launcher and a probe. No dependency."""
     schema_path, launcher = f"{app}/{schema}", f"bin/{app}"
-    return {
+    manifest = {
         "app_id": app,
         "version": version,
+        "app_api_version": contract.APP_API_VERSION,
         "source": origin,
         "audience": "public",
-        "dependencies": {},
+        "metadata": {"display_name": app, "description": "Sample app of the LastDB upgrade proof."},
         "access": {"read": [schema_path], "write": [schema_path], "extensions": []},
         "schemas": [{
             "name": schema,
             "purpose_statement": "An item of the sample app that the LastDB upgrade proof installs.",
             "schema_type": "Hash",
             "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
-            "fields": {
-                "item_id": {"type": "String", "description": "Stable opaque identifier of this item."},
-                key: {"type": "String", "description": "Label that finds the items that carry it.",
-                      "alternate_key": True},
-            },
+            "fields": ["item_id", key],
+            "field_types": {"item_id": "String", key: "String"},
+            "field_descriptions": {"item_id": "Stable opaque identifier of this item.",
+                                   key: "Label that finds the items that carry it."},
+            "field_keys": {key: {"alternate_key": True}},
         }],
         "install": {
             "links": [{"source": launcher, "command": app}],
             "probe": [{"argv": [f"./{launcher}", "--version"], "timeout_s": 10}],
         },
     }
+    return contract.validate("AppManifest", manifest)
 
 
 def git(host, directory, *args):

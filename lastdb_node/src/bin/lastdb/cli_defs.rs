@@ -75,19 +75,6 @@ pub(crate) enum AdminBackupCommand {
     RecoverCredentialsHome(RecoverCredentialsArgs),
 }
 
-#[derive(Args, Debug)]
-pub(crate) struct RecordListArgs {
-    pub schema: String,
-    #[arg(long)]
-    pub key_hash: Option<String>,
-    #[arg(long, default_value_t = 100)]
-    pub limit: usize,
-    #[arg(long)]
-    pub cursor: Option<String>,
-    #[arg(long)]
-    pub json: bool,
-}
-
 #[derive(Parser, Debug)]
 #[command(name = "lastdb", about = "Tiny LastDB control CLI for LastDB Mini", version = env!("FOLDDB_BUILD_VERSION"))]
 pub(super) struct Cli {
@@ -166,33 +153,23 @@ pub(super) enum Command {
         #[arg(long, value_name = "DURATION")]
         since: Option<String>,
     },
-    /// Write one conditional record.
+    /// Send one `ReadRequest` to `POST /v1/read` and print the `ReadReply`.
     ///
-    /// The request names a file by path. The command does not copy the file,
-    /// and the file must stay where it is. On a replace, `"file": null` clears
-    /// the record's file. A request with no `file` key sends no file.
-    Mutate {
-        #[arg(long)]
-        request_file: PathBuf,
-        #[arg(long)]
-        durable: bool,
+    /// The request is the contract JSON as is: each read names its schema, and its
+    /// database when it is not the default one.
+    Read {
+        /// Absolute path of the request file. Absent or `-`: read the request from stdin.
+        #[arg(value_name = "REQUEST")]
+        request: Option<PathBuf>,
     },
-    /// List the keys of one schema, one page at a time.
-    GetKeys(RecordListArgs),
-    /// Read one record by key.
-    Get {
-        schema: String,
-        #[arg(long)]
-        key_hash: Option<String>,
-        #[arg(long)]
-        key_range: Option<String>,
-        #[arg(long)]
-        json: bool,
-        /// Folder the node writes the record's file into. A relative path is
-        /// resolved to an absolute path. The folder must already exist. This
-        /// command does not create it.
-        #[arg(long, value_name = "DIR")]
-        hydrate: Option<PathBuf>,
+    /// Send one `WriteRequest` to `POST /v1/write` and print the `WriteReply`.
+    ///
+    /// The request is the contract JSON as is. A file link names a path; the node
+    /// does not copy the file, so it must stay where it is.
+    Write {
+        /// Absolute path of the request file. Absent or `-`: read the request from stdin.
+        #[arg(value_name = "REQUEST")]
+        request: Option<PathBuf>,
     },
     /// Search, install, list, run, upgrade and publish apps from the signed registry.
     #[command(subcommand)]

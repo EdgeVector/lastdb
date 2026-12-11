@@ -1,17 +1,19 @@
 //! Declarative schema definition, catalog identity hashing, and wire codec.
 
 use crate::{
-    compute_field_hash, refuses_identity_downgrade, DeclarativeSchemaType, FieldValueType,
+    compute_field_hash, refuses_identity_downgrade, FieldValueType,
     IdentityRecompute::{self, Recomputed, RefusedDowngrade},
     OwnedDeclaration, IDENTITY_HASH_ALGO_VERSION as BIN_VER,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+/// A schema definition in its stored form (`lastdb_api::SchemaDefinition` on the
+/// wire). A declaration arrives as `lastdb_api::DatabasesSchema` and becomes this
+/// type through [`DeclarativeSchemaDefinition::from_declared`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(remote = "Self")]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct DeclarativeSchemaDefinition {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -283,61 +285,21 @@ impl Serialize for DeclarativeSchemaDefinition {
 
 impl<'de> Deserialize<'de> for DeclarativeSchemaDefinition {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        decode_definition(Map::<String, Value>::deserialize(d)?).map_err(serde::de::Error::custom)
+        Self::deserialize(d)?
+            .finish_decode()
+            .map_err(serde::de::Error::custom)
     }
 }
 
-fn decode_definition(mut map: Map<String, Value>) -> Result<DeclarativeSchemaDefinition, String> {
-    if let Some(k) = ["field_key_id", "record_mapper"]
-        .into_iter()
-        .find(|k| map.contains_key(*k))
-    {
-        return Err(format!("schema-level '{k}' is not supported"));
-    }
-    if map.remove("key").is_some_and(|v| !v.is_null()) {
-        return Err("schema-level 'key' is not supported; use record_keys".into());
-    }
-    let alt = map.remove("alternate_keys");
-    if alt.is_some_and(|v| !v.is_null() && !v.as_object().is_some_and(Map::is_empty)) {
-        return Err("schema-level 'alternate_keys' is not supported; use record_keys".into());
-    }
-    match map.remove("fields") {
-        None | Some(Value::Null) => {}
-        Some(Value::Array(arr)) => {
-            let ns: Vec<String> = arr
-                .into_iter()
-                .map(|v| {
-                    v.as_str()
-                        .map(str::to_owned)
-                        .ok_or("Invalid fields array; expected strings")
-                })
-                .collect::<Result<_, _>>()?;
-            map.insert("fields".into(), ns.into());
+impl DeclarativeSchemaDefinition {
+    /// Put the keys of the marked fields in place, check the definition, and
+    /// compute the identity hash an owned or file schema needs when it has none.
+    pub(crate) fn finish_decode(mut self) -> Result<Self, String> {
+        self.apply_field_keys()?;
+        self.validate_definition()?;
+        if self.identity_hash.is_none() && (self.owner_app_id.is_some() || self.file_required) {
+            self.compute_identity_hash();
         }
-        Some(Value::Object(obj)) => {
-            let mut ns: Vec<String> = obj.into_iter().map(|(k, _)| k).collect();
-            ns.sort();
-            map.insert("fields".into(), ns.into());
-        }
-        Some(_) => return Err("Invalid fields; expected array or object map".into()),
+        Ok(self)
     }
-    let had_type = map.get("schema_type").is_some_and(|v| !v.is_null());
-    if !had_type {
-        map.insert("schema_type".into(), Value::String("Single".into()));
-    }
-    let raw = Value::Object(map);
-    let mut s = DeclarativeSchemaDefinition::deserialize(raw).map_err(|e| e.to_string())?;
-    if !had_type {
-        let single = DeclarativeSchemaType::Single;
-        s.schema_type = s
-            .record_keys
-            .as_ref()
-            .map_or(single, |k| k.primary.kind.schema_type());
-    }
-    s.apply_field_keys()?;
-    s.validate_definition()?;
-    if s.identity_hash.is_none() && (s.owner_app_id.is_some() || s.file_required) {
-        s.compute_identity_hash();
-    }
-    Ok(s)
 }

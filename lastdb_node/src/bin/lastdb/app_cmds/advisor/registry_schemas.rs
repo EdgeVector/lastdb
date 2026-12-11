@@ -1,10 +1,10 @@
 //! Verified catalog schema snapshot and portable definition-hash authentication for Advisor.
 
 use app_identity_crypto::ListEntry;
+use lastdb_api::DatabasesSchema;
 use schema_service_core::advice::CatalogSchema;
 use schema_service_core::ranking::RankDocument;
-use schema_types::{expand_manifest_schema, DeclarativeSchemaDefinition, PortableSchemaId};
-use serde_json::Value;
+use schema_types::{DeclarativeSchemaDefinition, PortableSchemaId};
 use std::collections::BTreeSet;
 
 /// Verified rank document plus cryptographically hash-matched schema definitions.
@@ -58,14 +58,9 @@ pub(super) fn ranked_app_ids(rank: &RankDocument) -> BTreeSet<&str> {
 
 pub(crate) fn prepare_definition(
     app_id: &str,
-    entry: &Value,
+    entry: &DatabasesSchema,
 ) -> Result<DeclarativeSchemaDefinition, String> {
-    let mut raw = entry.clone();
-    if let Some(object) = raw.as_object_mut() {
-        object.remove("retention");
-    }
-    expand_manifest_schema(&mut raw)?;
-    let mut schema: DeclarativeSchemaDefinition = serde_json::from_value(raw)
+    let mut schema = DeclarativeSchemaDefinition::from_declared(entry.clone())
         .map_err(|error| format!("not a schema declaration: {error}"))?;
     let namespace = match schema.name.trim().split_once('/') {
         Some((namespace, _)) => namespace.to_owned(),
@@ -77,20 +72,11 @@ pub(crate) fn prepare_definition(
 
 pub(super) fn extract_verified_app_schemas(
     entry: &ListEntry,
-    manifest: &Value,
+    manifest: &lastdb_api::local::AppManifest,
     rank: &RankDocument,
 ) -> Result<Vec<(DeclarativeSchemaDefinition, CatalogMeta)>, String> {
-    let schemas = manifest
-        .get("schemas")
-        .and_then(Value::as_array)
-        .ok_or_else(|| {
-            format!(
-                "listed app {} at {} has no schemas array",
-                entry.app_id, entry.sha
-            )
-        })?;
     let mut rows = Vec::new();
-    for schema in schemas {
+    for schema in &manifest.schemas {
         let prepared = prepare_definition(&entry.app_id, schema).map_err(|error| {
             format!(
                 "listed app {} schema could not be prepared: {error}",

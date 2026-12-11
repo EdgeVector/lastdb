@@ -7,9 +7,9 @@ use super::publish_tarball;
 use super::*;
 use crate::app_registry_index as registry;
 use fold_db::schema::types::DeclarativeSchemaDefinition;
+use lastdb_api::local::{AppAudience, AppManifest};
+use lastdb_cloud_api::registry::PublishAppRequest;
 use lastdb_node::exec::normalize_app_manifest_schema;
-use schema_types::expand_manifest_schema;
-use serde_json::{json, Value};
 use std::process::Command;
 use std::time::Duration;
 
@@ -21,25 +21,15 @@ pub(super) struct ListedSchema {
     definition_id: String,
 }
 
-pub(super) fn listed_schemas(manifest: &Value, app_id: &str) -> Result<Vec<ListedSchema>, String> {
-    let schemas = manifest
-        .get("schemas")
-        .ok_or("manifest must list the schemas the app declares in `schemas` (an empty list when it declares none)")?
-        .as_array()
-        .ok_or("manifest `schemas` must be a list of schema declarations")?;
-    let untyped: Vec<String> = schemas
+pub(super) fn listed_schemas(manifest: &AppManifest) -> Result<Vec<ListedSchema>, String> {
+    let untyped: Vec<String> = manifest
+        .schemas
         .iter()
         .flat_map(|s| {
-            let name = s["name"].as_str().unwrap_or("?");
-            let typed = s["field_types"].as_object();
-            s["fields"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(move |v| {
-                    let f = v.as_str()?;
-                    (!typed.is_some_and(|m| m.contains_key(f))).then(|| format!("{name}.{f}"))
-                })
+            s.fields
+                .iter()
+                .filter(|f| !s.field_types.contains_key(*f))
+                .map(|f| format!("{}.{f}", s.name))
         })
         .collect();
     if !untyped.is_empty() {
@@ -48,19 +38,17 @@ pub(super) fn listed_schemas(manifest: &Value, app_id: &str) -> Result<Vec<Liste
             untyped.join(", ")
         ));
     }
-    schemas
+    manifest
+        .schemas
         .iter()
-        .map(|entry| {
-            let label = entry["name"].as_str().unwrap_or("<unnamed>");
-            let mut entry = entry.clone();
-            if let Some(obj) = entry.as_object_mut() {
-                obj.remove("retention");
-            }
-            expand_manifest_schema(&mut entry)?;
-            let raw: DeclarativeSchemaDefinition = serde_json::from_value(entry).map_err(|e| {
-                format!("manifest schema '{label}' is not a schema declaration: {e}")
-            })?;
-            let s = normalize_app_manifest_schema(app_id, raw)
+        .map(|schema| {
+            let label = schema.name.as_str();
+            let raw = schema_types::DeclarativeSchemaDefinition::from_declared(schema.clone())
+                .map(DeclarativeSchemaDefinition::from)
+                .map_err(|e| {
+                    format!("manifest schema '{label}' is not a schema declaration: {e}")
+                })?;
+            let s = normalize_app_manifest_schema(&manifest.app_id, raw)
                 .map_err(|e| format!("manifest schema '{label}' cannot be declared: {e}"))?;
             if s.identity_hash.is_none() {
                 return Err(format!("manifest schema '{label}' has no identity hash"));
@@ -86,25 +74,18 @@ fn held_schema_notes(
     app_id: &str,
     listed: &[ListedSchema],
 ) -> Result<Vec<String>, String> {
-    let held = get_path_retry(socket, "/api/schemas", Duration::from_secs(30))
-        .and_then(|raw| parse_json_response(&raw, "GET /api/schemas"))
-        .and_then(|v| {
-            let rows = v.get("data").unwrap_or(&v)["schemas"]
-                .as_array()
-                .ok_or_else(|| "the node's schema list has no schemas array".to_string())?;
-            let text = |r: &Value, k: &str| r[k].as_str().map(str::to_string);
-            Ok(rows
-                .iter()
-                .filter(|r| r["owner_app_id"].as_str() == Some(app_id))
-                .map(|r| {
-                    (
-                        text(r, "name").unwrap_or_default(),
-                        text(r, "descriptive_name"),
-                        text(r, "identity_hash"),
-                    )
-                })
-                .collect::<Vec<_>>())
+    let held = crate::uds_client::Client::at(socket)
+        .timeout(Duration::from_secs(30))
+        .call::<lastdb_api::route::ListSchemasRoute>(&lastdb_api::ListSchemasQuery::default())
+        .map(|reply| {
+            reply
+                .schemas
+                .into_iter()
+                .filter(|r| r.owner_app_id.as_deref() == Some(app_id))
+                .map(|r| (r.name, r.descriptive_name, r.identity_hash))
+                .collect::<Vec<_>>()
         })
+        .map_err(|e| crate::uds_client::describe(&e))
         .map_err(|e| {
             format!(
                 "publish reads the running node at {} to compare it with the manifest of app '{app_id}': {e}",
@@ -164,11 +145,14 @@ pub(super) fn git(root: &Path, args: &[&str]) -> Result<String, String> {
         .ok_or_else(|| format!("git {} failed", args.join(" ")))
 }
 
-pub(super) fn publish_payload(home: &Path, input: &PublishArgs) -> Result<Value, String> {
+pub(super) fn publish_payload(
+    home: &Path,
+    input: &PublishArgs,
+) -> Result<PublishAppRequest, String> {
     build_publish_payload(Some(home), input, None)
 }
 
-type Manifest = (Value, String, String, Vec<ListedSchema>);
+type Manifest = (AppManifest, Vec<ListedSchema>);
 
 fn read_checkout(input: &PublishArgs) -> Result<(PathBuf, PathBuf), String> {
     let path = input.manifest.canonicalize().map_err(|e| e.to_string())?;
@@ -194,27 +178,21 @@ fn read_checkout(input: &PublishArgs) -> Result<(PathBuf, PathBuf), String> {
 }
 
 fn read_manifest(path: &Path) -> Result<Manifest, String> {
-    let m: Value = serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
-    let app_id = m["app_id"]
-        .as_str()
-        .ok_or("manifest requires app_id")?
-        .to_owned();
-    if !registry::valid_app_id(&app_id) {
+    let m = registry::managed_manifest::parse_manifest(
+        &std::fs::read(path).map_err(|e| e.to_string())?,
+    )?;
+    if !registry::valid_app_id(&m.app_id) {
         return Err("invalid app_id".to_owned());
     }
-    let listed = listed_schemas(&m, &app_id)?;
-    let ver = m["version"]
-        .as_str()
-        .ok_or("manifest requires version")?
-        .to_owned();
+    let listed = listed_schemas(&m)?;
+    let ver = &m.version;
     if ver.trim() != ver || ver.is_empty() {
         return Err(
             "version must be a non-empty SemVer string without surrounding whitespace".to_owned(),
         );
     }
-    semver::Version::parse(&ver).map_err(|e| format!("version must be valid SemVer: {e}"))?;
-    Ok((m, app_id, ver, listed))
+    semver::Version::parse(ver).map_err(|e| format!("version must be valid SemVer: {e}"))?;
+    Ok((m, listed))
 }
 
 fn read_origin(root: &Path) -> Result<(String, String), String> {
@@ -230,7 +208,7 @@ pub(super) fn build_publish_payload(
     home: Option<&Path>,
     input: &PublishArgs,
     env_hint: Option<&str>,
-) -> Result<Value, String> {
+) -> Result<PublishAppRequest, String> {
     build_publish_payload_steps(home, input, env_hint, &mut Steps::default())
 }
 
@@ -241,28 +219,31 @@ pub(super) fn build_publish_payload_steps(
     input: &PublishArgs,
     env_hint: Option<&str>,
     steps: &mut Steps,
-) -> Result<Value, String> {
+) -> Result<PublishAppRequest, String> {
     let (path, root) = steps.step("git_worktree", read_checkout(input), |(_, root)| {
         format!("clean checkout at {}", root.display())
     })?;
-    let (m, app_id, ver, listed) = steps.step("manifest", read_manifest(&path), |m| {
-        format!("{} {}, {} schema(s) declared", m.1, m.2, m.3.len())
+    let (m, listed) = steps.step("manifest", read_manifest(&path), |(m, listed)| {
+        format!(
+            "{} {}, {} schema(s) declared",
+            m.app_id,
+            m.version,
+            listed.len()
+        )
     })?;
     let (source, sha) = steps.step("source_and_sha", read_origin(&root), |(source, sha)| {
         format!("source {source}, sha {sha}")
     })?;
-    let (build, api_version, outbox) = steps.step(
+    let (build, api_version) = steps.step(
         "node_versions",
-        resolve_publish_versions(home, &app_id, &listed),
-        |(build, api_version, outbox)| {
+        resolve_publish_versions(home, &m.app_id, &listed),
+        |(build, api_version)| {
             let from = if home.is_some() {
                 "running node"
             } else {
                 "this lastdb build"
             };
-            format!(
-                "{from}: build {build}, api_version {api_version}, outbox_format_version {outbox}"
-            )
+            format!("{from}: build {build}, api_version {api_version}")
         },
     )?;
     let channel = input
@@ -273,35 +254,32 @@ pub(super) fn build_publish_payload_steps(
         "listing",
         (|| {
             registry::validate_channel(channel)?;
-            let decl = m.get("access").ok_or("manifest requires access")?;
-            let mut payload = json!({
-                "app_id": app_id, "app_version": ver, "source": source, "sha": sha,
-                "channel": channel, "api_version": api_version, "lastdb_build": build,
-                "access": declared_access(&listed, decl)?
-            });
-            if m.get("outbox_format_version").is_some() {
-                payload["outbox_format_version"] = json!(outbox);
-            }
-            if let Some(aud) = m.get("audience") {
-                if !aud
-                    .as_str()
-                    .is_some_and(|v| v == "public" || v == "private")
-                {
-                    return Err("manifest audience must be public or private".to_owned());
-                }
-                payload["audience"] = aud.clone();
-            }
-            payload["dependencies"] =
-                json!(super::publish_links::manifest_dependencies(&m, &app_id)?);
-            super::publish_links::copy_relationships(&m, &app_id, &mut payload)?;
-            if let Some(d) = m
-                .get("description")
-                .or_else(|| m.pointer("/metadata/description"))
-                .filter(|v| !v.is_null())
-            {
-                let text = d.as_str().ok_or("manifest description must be a string")?;
-                payload["description"] = json!(text);
-            }
+            let (indexers, indexer) = super::publish_links::relationships(&m)?;
+            let payload = PublishAppRequest {
+                app_id: m.app_id.clone(),
+                app_version: m.version.clone(),
+                source: source.clone(),
+                sha: sha.clone(),
+                channel: channel.to_owned(),
+                api_version,
+                lastdb_build: build.clone(),
+                access: Some(declared_access(&listed, &m.access)?),
+                outbox_format_version: None,
+                audience: Some(
+                    match m.audience {
+                        AppAudience::Public => "public",
+                        AppAudience::Private => "private",
+                    }
+                    .to_owned(),
+                ),
+                dependencies: super::publish_links::manifest_dependencies(&m)?,
+                indexers,
+                indexer,
+                description: Some(m.metadata.description.clone()),
+                publisher_delegation: None,
+                publisher_key: String::new(),
+                publisher_sig: String::new(),
+            };
             Ok(payload)
         })(),
         |_| format!("channel {channel}, access, audience, dependencies"),
@@ -317,20 +295,23 @@ fn resolve_publish_versions(
     home: Option<&Path>,
     app_id: &str,
     listed: &[ListedSchema],
-) -> Result<(String, u32, u32), String> {
+) -> Result<(String, u32), String> {
     let Some(home) = home else {
         return Ok((
             lastdb_node::version::build_version().to_owned(),
-            lastdb_node::version::APP_API_VERSION,
-            lastdb_node::version::CURRENT_OUTBOX_FORMAT_VERSION,
+            lastdb_api::APP_API_VERSION,
         ));
     };
-    let (build, _, api_version, outbox, _) = registry::running_node(home)?;
+    let registry::RunningNode {
+        build,
+        app_api_version: api_version,
+        ..
+    } = registry::running_node(home);
     let sock = lastdb_node::lastdb_uds::socket_path(home);
     for note in held_schema_notes(&sock, app_id, listed)? {
         eprintln!("{note}");
     }
-    Ok((build, api_version, outbox))
+    Ok((build, api_version))
 }
 
 pub(super) fn publish_interface(home: &Path, input: &PublishArgs) -> Result<(), String> {
@@ -372,7 +353,7 @@ pub(super) fn publish_interface(home: &Path, input: &PublishArgs) -> Result<(), 
             println!("{line}");
         }
     }
-    (response["status"].as_str() == Some("listed"))
+    (response.status == "listed")
         .then_some(())
         .ok_or_else(|| "registry did not list the app".into())
 }

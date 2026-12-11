@@ -8,6 +8,7 @@ import json
 import time
 from pathlib import Path
 
+from v1_records import contract  # noqa: E402
 from harness import send_unix_request
 from record_runs import require
 
@@ -60,7 +61,7 @@ def exercise_api(call, apps, previous=None):
 def exercise(node):
     apps = ("mailboxproof", "othermailbox", "deniedmailbox")
     for app in apps:
-        node.call("/api/apps/register", {
+        node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION,
             "app": app, "access": {"read": [], "write": [],
                 "extensions": [] if app == apps[2] else ["mailbox"]},
         })

@@ -204,14 +204,12 @@ async fn post(
         .send()
         .await
         .map_err(net_error::context("registry revocation request", &endpoint))?;
-    let value = publish_credentials::read_registry_json(
+    publish_credentials::read_registry_json(
         "registry revocation",
         response,
         &endpoint,
         source,
         None,
     )
-    .await?;
-    serde_json::from_value(value)
-        .map_err(|e| format!("registry revocation response did not match contract: {e}"))
+    .await
 }

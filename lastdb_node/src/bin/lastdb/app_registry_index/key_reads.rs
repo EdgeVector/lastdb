@@ -10,13 +10,17 @@
 //! Nothing here writes. `lastdb app status --check` runs it, and `lastdb
 //! upgrade` runs it before the stop and again on the new build.
 
+use crate::app_registry_index::managed::ReceiptExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use lastdb_api::range::{Range, RangeAll, RangeSorted};
+use lastdb_api::read::{ReadByRange, ReadItem, ReadRequest, ReadResult};
+use lastdb_api::SchemaName;
 use schema_types::FieldValueType;
-use serde_json::{json, Value};
+use serde_json::Value;
 
-use super::managed::{self, ManagedReceipt};
+use super::managed::{self, ManagedAppReceiptFile};
 use super::{valid_app_id, RECEIPT_FILE};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -71,7 +75,7 @@ fn field_probe(entry: &Value, field: &str) -> String {
 pub(crate) struct Installed {
     pub(crate) app: String,
     pub(crate) root: PathBuf,
-    pub(crate) receipt: ManagedReceipt,
+    pub(crate) receipt: ManagedAppReceiptFile,
 }
 
 /// Every app with an install receipt under the apps root, in name order. A
@@ -103,8 +107,11 @@ pub(crate) fn installed() -> Vec<Installed> {
 /// The fields the manifest of the active version marks as an alternate key or as sorted, for the
 /// schemas the app's signed access lets it read. An app that declares no
 /// LastDB access has none: it is not served on the app socket.
-pub(crate) fn declared(root: &Path, receipt: &ManagedReceipt) -> Result<Vec<KeyRead>, String> {
-    let Some(access) = receipt.listing.access.as_ref() else {
+pub(crate) fn declared(
+    root: &Path,
+    receipt: &ManagedAppReceiptFile,
+) -> Result<Vec<KeyRead>, String> {
+    let Some(access) = receipt.entry().access else {
         return Ok(Vec::new());
     };
     let readable = app_identity_crypto::registration_value(&access.read);
@@ -165,35 +172,45 @@ pub(crate) fn read_each(
         Ok(_) => home.join(lastdb_node::lastdb_uds::APP_SOCKET_FILE_NAME),
         Err(err) => return Err(err),
     };
-    let headers = format!("X-LastDB-App: {app}\r\nContent-Type: application/json\r\n");
+    let client = crate::uds_client::Client::at(socket)
+        .timeout(TIMEOUT)
+        .header(lastdb_api::limits::headers::X_LASTDB_APP, app.to_owned());
     let mut answers = Vec::with_capacity(keys.len());
     for chunk in keys.chunks(MAX_READS) {
-        let reads: Vec<Value> = chunk
+        let reads: Vec<ReadItem> = chunk
             .iter()
             .map(|k| {
                 let range = if k.sorted {
-                    json!({})
+                    Range::Sorted(RangeSorted {})
                 } else {
-                    json!({ "hash": k.hash })
+                    Range::All(RangeAll {
+                        hash: k.hash.clone(),
+                    })
                 };
-                json!({ "schema": k.schema, "via": k.key, "range": range,
-                        "limit": 1, "keys_only": true })
+                ReadItem::ByRange(ReadByRange {
+                    database: None,
+                    schema: SchemaName(k.schema.clone()),
+                    range,
+                    via: Some(k.key.clone()),
+                    limit: Some(1),
+                    cursor: None,
+                    keys_only: Some(true),
+                    file: None,
+                    file_dir: None,
+                })
             })
             .collect();
-        let body = serde_json::to_vec(&json!({ "reads": reads })).map_err(|e| e.to_string())?;
-        let request = crate::uds_client::build_post_request("/v1/read", &headers, &body);
-        let raw = crate::uds_client::request_with_timeout(&socket, &request, TIMEOUT)?;
-        let reply = crate::uds_client::parse_json_response(&raw, "app read")?;
-        let results = reply["results"]
-            .as_array()
-            .filter(|results| results.len() == chunk.len())
-            .ok_or("the app read reply does not hold one result for each read")?;
-        for result in results {
-            answers.push(result.get("error").map(|error| {
-                error["message"]
-                    .as_str()
-                    .map_or_else(|| error.to_string(), str::to_owned)
-            }));
+        let reply = client
+            .call::<lastdb_api::route::ReadRoute>(&ReadRequest { reads })
+            .map_err(|e| format!("app read: {}", crate::uds_client::describe(&e)))?;
+        if reply.results.len() != chunk.len() {
+            return Err("the app read reply does not hold one result for each read".into());
+        }
+        for result in reply.results {
+            answers.push(match result {
+                ReadResult::Error(envelope) => Some(envelope.error.message),
+                ReadResult::Records(_) | ReadResult::Keys(_) => None,
+            });
         }
     }
     Ok(answers)
@@ -231,7 +248,11 @@ pub(crate) fn describe(app: &str, refused: &[(KeyRead, String)]) -> String {
 }
 
 /// `lastdb app status --check`: every field the manifest marks as a key is served.
-pub(crate) fn check(root: &Path, home: &Path, receipt: &ManagedReceipt) -> Result<(), String> {
+pub(crate) fn check(
+    root: &Path,
+    home: &Path,
+    receipt: &ManagedAppReceiptFile,
+) -> Result<(), String> {
     let keys = declared(root, receipt)?;
     if keys.is_empty() {
         return Ok(());

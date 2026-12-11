@@ -2,11 +2,11 @@
 """Advisory: which registry apps lose their listing when the app API version moves.
 
 The registry files one signed list per channel and app API version at
-`<index>/<channel>/api/<n>/releases.signed.json`. A node reads the lists from
-`MIN_SUPPORTED_APP_API_VERSION` through `APP_API_VERSION` (contracts/lastdb_api/src/version.rs).
-Nobody republishes automatically, so a raise of `APP_API_VERSION` leaves every app
-without a listing at the new number, and a raise of the minimum strands every app whose only
-listings sit below it. This script prints that gap in the job summary. It always exits 0.
+`<index>/<channel>/api/<n>/releases.signed.json`. A node reads only the list of its own
+`APP_API_VERSION` (contracts/lastdb_api/src/version.rs); there is no supported range. Nobody
+republishes automatically, so a change of `APP_API_VERSION` leaves every app without a listing
+at the new number until its owner republishes. This script prints that gap in the job summary.
+It always exits 0.
 
 The socket `API_VERSION` does not name a list. A change of only that number prints a note.
 
@@ -34,7 +34,7 @@ MAX_SPAN = 8  # never fetch more than this many versions per channel
 
 def constants(text: str) -> dict[str, int]:
     out = {}
-    for name in ("API_VERSION", "APP_API_VERSION", "MIN_SUPPORTED_APP_API_VERSION"):
+    for name in ("API_VERSION", "APP_API_VERSION"):
         m = re.search(rf"^pub const {name}: u32 = (\d+);", text, re.M)
         if not m:
             raise SystemExit(f"{VERSION_FILE}: no constant {name}")
@@ -73,8 +73,6 @@ def main() -> int:
     ap.add_argument("--base", default="", help="base commit; compare its version.rs with the working tree")
     ap.add_argument("--from-app-api", type=int, help="old APP_API_VERSION (no --base)")
     ap.add_argument("--to-app-api", type=int, help="new APP_API_VERSION (no --base)")
-    ap.add_argument("--from-min", type=int, help="old MIN_SUPPORTED_APP_API_VERSION (default 1)")
-    ap.add_argument("--to-min", type=int, help="new MIN_SUPPORTED_APP_API_VERSION (default old)")
     ap.add_argument("--index", help="registry index URL (default: prod in environments.json)")
     args = ap.parse_args()
 
@@ -83,9 +81,8 @@ def main() -> int:
     old_text = base_text(args.base)
     old = constants(old_text) if old_text else dict(head)
     old_api = args.from_app_api or old["APP_API_VERSION"]
-    old_min = args.from_min or old["MIN_SUPPORTED_APP_API_VERSION"]
     new_api = args.to_app_api or head["APP_API_VERSION"]
-    new_min = args.to_min or (old_min if args.to_app_api else head["MIN_SUPPORTED_APP_API_VERSION"])
+    old_min, new_min = old_api, new_api
 
     lines = ["### Registry listings across an app API version change", ""]
     if old["API_VERSION"] != head["API_VERSION"] and not args.to_app_api:
@@ -94,8 +91,8 @@ def main() -> int:
             "list, so no listing moves."
         )
         lines.append("")
-    if (old_api, old_min) == (new_api, new_min):
-        lines.append(f"APP_API_VERSION ({new_api}) and MIN_SUPPORTED_APP_API_VERSION ({new_min}) are unchanged. Nothing to check.")
+    if old_api == new_api:
+        lines.append(f"APP_API_VERSION ({new_api}) is unchanged. Nothing to check.")
         return emit(lines)
     if new_api - old_min >= MAX_SPAN:
         lines.append(f"Version span {old_min}..{new_api} is over {MAX_SPAN}; not checked.")
@@ -107,7 +104,7 @@ def main() -> int:
             index = json.load(f)["environments"]["prod"]["registry_index"]
     index = index.rstrip("/")
     lines.append(
-        f"App API version {old_api} -> {new_api}, minimum {old_min} -> {new_min}. "
+        f"App API version {old_api} -> {new_api}. "
         f"Lists read from `{index}` and not signature-verified (advisory)."
     )
     lines.append("")
@@ -141,7 +138,7 @@ def main() -> int:
         for app in missing:
             ent = next((lists[v][app] for v in sorted(lists, reverse=True) if app in lists.get(v, {})), {})
             at = ",".join(str(v) for v in sorted(lists) if app in lists[v])
-            effect = "not installable" if app in stranded else f"still readable through api/{new_min}..{new_api}; no listing at {new_api}"
+            effect = "not installable" if app in stranded else f"no listing at {new_api}"
             lines.append(f"| {app} | {ent.get('app_version', '?')} | api/{at} | {effect} | {ent.get('source', '?')} |")
         lines.append("")
         lines.append(

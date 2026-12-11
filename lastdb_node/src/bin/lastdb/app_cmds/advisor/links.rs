@@ -3,7 +3,8 @@
 
 use super::review::advice_messages_for_manifest;
 use app_identity_crypto::DependencyDeclaration;
-use serde_json::Value;
+use lastdb_api::access::ManifestSchemaSide;
+use lastdb_api::local::AppManifest;
 use std::path::Path;
 
 /// One link the signed listing will expose to ranking and installers.
@@ -24,10 +25,10 @@ pub(crate) fn print_publish_notes(
     let path = manifest_path
         .canonicalize()
         .map_err(|error| error.to_string())?;
-    let manifest: Value =
-        serde_json::from_slice(&std::fs::read(&path).map_err(|error| error.to_string())?)
-            .map_err(|error| error.to_string())?;
-    let app_id = manifest["app_id"].as_str().unwrap_or("");
+    let manifest = crate::app_registry_index::managed_manifest::parse_manifest(
+        &std::fs::read(&path).map_err(|error| error.to_string())?,
+    )?;
+    let app_id = manifest.app_id.as_str();
     let messages = advice_messages_for_manifest(&manifest, env, channel);
     // stderr so `--json` / piped publish responses stay machine-readable on stdout.
     if messages.is_empty() {
@@ -43,14 +44,10 @@ pub(crate) fn print_publish_notes(
 }
 
 /// Collect the links implied by a validated manifest.
-fn listing_links(manifest: &Value, app_id: &str) -> Vec<ListingLink> {
+fn listing_links(manifest: &AppManifest, app_id: &str) -> Vec<ListingLink> {
     let mut links = Vec::new();
-    if let Some(deps) = manifest
-        .get("dependencies")
-        .and_then(|value| {
-            serde_json::from_value::<app_identity_crypto::Dependencies>(value.clone()).ok()
-        })
-        .and_then(|deps| deps.requirements(app_id).ok())
+    if let Ok(deps) = app_identity_crypto::Dependencies::Ranges(manifest.dependencies.clone())
+        .requirements(app_id)
     {
         for (dep, range) in deps {
             links.push(ListingLink {
@@ -60,14 +57,12 @@ fn listing_links(manifest: &Value, app_id: &str) -> Vec<ListingLink> {
             });
         }
     }
-    if let Some(indexers) = manifest.get("indexers").and_then(Value::as_array) {
-        for indexer in indexers.iter().filter_map(Value::as_str) {
-            links.push(ListingLink {
-                kind: "indexer",
-                target: indexer.to_owned(),
-                detail: None,
-            });
-        }
+    for indexer in &manifest.indexers {
+        links.push(ListingLink {
+            kind: "indexer",
+            target: indexer.clone(),
+            detail: None,
+        });
     }
     for schema in access_reads(manifest) {
         let Some(owner) = schema.split_once('/').map(|(owner, _)| owner) else {
@@ -85,14 +80,10 @@ fn listing_links(manifest: &Value, app_id: &str) -> Vec<ListingLink> {
     links
 }
 
-fn access_reads(manifest: &Value) -> Vec<&str> {
-    let Some(access) = manifest.get("access") else {
-        return Vec::new();
-    };
-    match access.get("read") {
-        Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).collect(),
-        Some(Value::String(star)) if star == "*" => vec!["*"],
-        _ => Vec::new(),
+fn access_reads(manifest: &AppManifest) -> Vec<&str> {
+    match &manifest.access.read {
+        ManifestSchemaSide::Names(names) => names.0.iter().map(String::as_str).collect(),
+        ManifestSchemaSide::All(_) => vec!["*"],
     }
 }
 

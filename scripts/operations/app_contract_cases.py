@@ -10,6 +10,7 @@ from pathlib import Path
 import time
 
 from harness import send_unix_request
+from v1_records import contract
 from record_mailbox import exercise_api as exercise_mailbox_api
 from app_contract_stdio import exercise as exercise_managed_stdio
 from app_contract_managed import exercise as exercise_managed_extensions
@@ -24,21 +25,38 @@ LISTED_PER_ROUND = 25
 CASES = {}
 
 
-def text(description, **marks):
-    return {"type": "String", "description": description, **marks}
+def field(name, description, kind="String", key=None):
+    """One declared field: its name, type, description and optional key mark."""
+    return name, kind, description, key
+
+
+def schema(name, record_keys, *fields):
+    """A declared schema in the stored list form."""
+    keys = {field_name: mark for field_name, _, _, mark in fields if mark}
+    declared = {
+        "name": name,
+        "schema_type": "HashRange" if record_keys["primary"]["kind"] == "hash_range" else "Hash",
+        "record_keys": record_keys,
+        "fields": [field_name for field_name, *_ in fields],
+        "field_types": {field_name: kind for field_name, kind, _, _ in fields},
+        "field_descriptions": {field_name: description for field_name, _, description, _ in fields},
+    }
+    if keys:
+        declared["field_keys"] = keys
+    return contract.validate("DatabasesSchema", declared)
 
 
 def item_schema(*added):
     """The Item schema. `added` names fields a later version of the sample app adds."""
-    fields = {"item_id": text("Stable identifier of the item."),
-              "tag": text("Label that finds the items that carry it.", alternate_key=True),
-              "body": text("Text of the item.")}
-    fields.update({name: text("Field that a later version of the sample app added.") for name in added})
-    return {"name": ITEM, "schema_type": "Hash", "record_keys": HASH, "fields": fields}
+    return schema(ITEM, HASH,
+                  field("item_id", "Stable identifier of the item."),
+                  field("tag", "Label that finds the items that carry it.", key={"alternate_key": True}),
+                  field("body", "Text of the item."),
+                  *(field(name, "Field that a later version of the sample app added.") for name in added))
 
 
 def manifests():
-    """The sample app and its permission peers, in the form of app manifests.
+    """The sample app and its permission peers: the app id, grant and schemas of each manifest.
 
     The sample app's grant names a schema that is not installed (`Absent`), so the node's
     answer for an absent schema is reached and is not hidden by the grant check.
@@ -47,15 +65,13 @@ def manifests():
     return [
         {"app_id": APP, "access": {"read": names, "write": names, "extensions": ["mailbox"]}, "schemas": [
             item_schema(),
-            {"name": ENTRY, "schema_type": "HashRange", "record_keys": HASH_RANGE, "fields": {
-                "list": text("List that holds the entry."),
-                "position": text("Place of the entry in its list."),
-                "body": text("Text of the entry.")}},
-            {"name": LISTED, "schema_type": "Hash", "record_keys": HASH, "fields": {
-                "item_id": text("Stable identifier of the listed item.")}}]},
+            schema(ENTRY, HASH_RANGE,
+                   field("list", "List that holds the entry."),
+                   field("position", "Place of the entry in its list."),
+                   field("body", "Text of the entry.")),
+            schema(LISTED, HASH, field("item_id", "Stable identifier of the listed item."))]},
         {"app_id": OTHER, "access": {"read": [THING], "write": [THING], "extensions": []}, "schemas": [
-            {"name": THING, "schema_type": "Hash", "record_keys": HASH, "fields": {
-                "thing_id": text("Stable identifier of the thing.")}}]},
+            schema(THING, HASH, field("thing_id", "Stable identifier of the thing."))]},
         {"app_id": MAILBOX_OTHER, "access": {"read": [], "write": [], "extensions": ["mailbox"]}, "schemas": []},
         *ext_manifests(),
     ]
@@ -125,7 +141,7 @@ class App:
         error = reply.get("error") if isinstance(reply, dict) else None
         require(got == status and isinstance(error, dict) and set(reply) == {"error"} and error.get("code") == code
                 and isinstance(error.get("message"), str) and error["message"]
-                and set(error) <= {"code", "message", "index", "reason"},
+                and set(error) <= {"code", "message", "index", "reason", "detail"},
                 f"{path} was not refused with {status} {code} in the one error shape: {got} {reply!r}")
         return error
 

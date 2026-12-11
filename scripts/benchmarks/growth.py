@@ -7,7 +7,7 @@ import threading
 import time
 
 from node import save
-from workload import Workload, benchmark_schema, read_request, read_rows, validate_read, write_request
+from workload import Workload, read_request, seed_request, read_rows, validate_read, write_request
 
 PROFILES = {
     "standard": {"records": 512, "rounds": 3, "idle_seconds": 1},
@@ -105,7 +105,7 @@ class GrowthWorkload:
         return {"format": 2, "automatic_merges": True, "settled_seconds": settled}
 
     def checkpoint(self, number):
-        result, _, _ = self.node.call("/api/db/flush", {})
+        result, _, _ = self.node.call("/api/db/flush", method="POST")
         if result.get("durable") is not True:
             raise RuntimeError("A growth checkpoint lacks a durable flush")
         before = self.node.disk_breakdown()
@@ -130,7 +130,7 @@ class GrowthWorkload:
                 "compacted_allocated_disk_bytes": after["database"]["allocated_bytes"], "compaction": receipt}
 
     def seed(self):
-        self.node.call("/api/schemas/seed-system", {"isolated_copy": True, "schema": benchmark_schema()})
+        self.node.call("/api/schemas/seed-system", seed_request())
         self.write(0, self.live_records, "growth-seed", True)
 
     def measure(self, case):

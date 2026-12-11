@@ -52,7 +52,13 @@ def edit_schema(source):
     write, read = guide_block("### Add a title field", "ts", 2)
     path = source / "lastdb-app.json"
     manifest = json.loads(path.read_text())
-    manifest["schemas"][0]["fields"].update(json.loads("{" + fields + "}"))
+    # The guide shows the added field in the list form: its name, its type and its description.
+    added, schema = json.loads(fields), manifest["schemas"][0]
+    require(set(added) == {"fields", "field_types", "field_descriptions"},
+            "the guide's title field is not in the stored list form")
+    schema["fields"].extend(added["fields"])
+    schema["field_types"].update(added["field_types"])
+    schema["field_descriptions"].update(added["field_descriptions"])
     path.write_text(json.dumps(manifest, indent=2) + "\n")
     path = source / "app.ts"
     app = path.read_text()

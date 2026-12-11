@@ -323,8 +323,7 @@ def check_app(cli, directory, home, env, result):
             bound_socket = Path(bound["socket"])
             if not bound_socket.is_socket():
                 raise RuntimeError("the local node's bound app capability socket is missing")
-            for sock_name in ("owner.sock", "folddb.sock"):
-                (probe_home / sock_name).symlink_to(bound_socket)
+            (probe_home / "owner.sock").symlink_to(bound_socket)
             probe_env = {**hook_env, "LASTDB_SOCKET_PATH": str(bound_socket), "LASTDB_APP": result.app}
             probe_profile = (
                 macos_sandbox_profile(

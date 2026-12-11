@@ -30,9 +30,9 @@ For work on sharing, follow
 > keys, not records. List the keys, then read the records by key in batches. Use it to build, rebuild or
 > inspect, not as the normal read path.
 >
-> The app API contract is [docs/app-api.md](docs/app-api.md) and
-> `contracts/snapshots/lastdb-app-api.openapi.json`. If a code comment disagrees
-> with them, they win; fix the comment.
+> The app API contract is the `lastdb_api` crate (`contracts/lastdb_api/src`), generated as
+> `contracts/snapshots/lastdb-app-api.openapi.json` and explained in [docs/app-api.md](docs/app-api.md).
+> If a code comment disagrees with them, they win; fix the comment.
 
 ## Owned values and alternate keys
 
@@ -191,7 +191,7 @@ their clean core memory publication before the ack. No collection timer delays t
   `fold_db/crates/model/src/keys.rs`. A local write has the 64 KiB record cap
   (`MAX_RECORD_BYTES`). A growing list is one record per entry in a HashRange
   schema; large bytes go in a file blob.
-- **Docs.** `docs/app-api.md` is the app API contract. `docs/home-format.md`
+- **Docs.** `docs/app-api.md` explains the app API contract (`contracts/lastdb_api`). `docs/home-format.md`
   describes the format 16 home on disk as built: the files, the rows, and what
   travels in a snapshot. Update it in the same PR as a change to the home.
   `docs/designs/` keeps designs for work in progress. Read a removed page with

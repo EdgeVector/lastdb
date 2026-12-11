@@ -26,20 +26,10 @@ TYPES = {"id": "String", "state": "String", "n": "Integer"}
 
 
 def declare_schema(node, name, marked=False):
-    sys.path.insert(0, str(_OPS.parent / "release"))
-    from stable_place import expand_manifest_schema
-    fields = {k: {"type": kind, "description": "TS SDK proof " + k} for k, kind in TYPES.items()}
-    if marked:
-        fields["state"] = fields["state"] | {"alternate_key": True}
-    body = {
-        "name": name,
-        "schema_type": "Hash",
-        "fields": fields,
-        "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
-    }
-    return v1.reply_body(
-        node.call("/api/apps/declare-schema", {"app_id": APP, "schema": expand_manifest_schema(body)})
-    )
+    schema = v1.contract.declared_schema(
+        name, "Hash", {"primary": {"kind": "hash"}, "alternates": {}}, TYPES,
+        {k: "TS SDK proof " + k for k in TYPES}, {"state": {"alternate_key": True}} if marked else None)
+    return v1.reply_body(node.call("/api/apps/declare-schema", {"app_id": APP, "schema": schema}))
 
 
 def clean_environment(**extra):
@@ -125,8 +115,8 @@ const spyServer = http.createServer((req, res) => {
     res.end(JSON.stringify({ socket: '/tmp/spy-bound', data_dir: '/tmp/spy-data' }));
     return;
   }
-  res.writeHead(413, { 'Content-Type': 'text/plain' });
-  res.end('  request body exceeds 8388608 bytes  \\n');
+  res.writeHead(413, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ error: { code: 'too_large', message: 'request body exceeds 8388608 bytes' } }));
 });
 await new Promise((resolve) => spyServer.listen(spySocket, resolve));
 try {
@@ -138,12 +128,13 @@ try {
     (err) =>
       err instanceof AppApiError &&
       err.status === 413 &&
+      err.code === 'too_large' &&
       err.message === 'request body exceeds 8388608 bytes',
   );
 } finally {
   await new Promise((resolve) => spyServer.close(resolve));
 }
-console.log('ok: appBind sends X-LastDB-Consumer-Pid and non-200 plain-text UDS errors preserve body text');
+console.log('ok: appBind sends X-LastDB-Consumer-Pid and a 413 ErrorEnvelope maps to AppApiError');
 """
 
 
@@ -153,7 +144,7 @@ def register_app(node, root, app, read, write, extensions):
     grant = v1.reply_body(
         node.call(
             "/api/apps/register",
-            {
+            {"app_api_version": v1.contract.APP_API_VERSION,
                 "app": app,
                 "access": {"read": read, "write": write, "extensions": extensions},
                 "data": str(data),

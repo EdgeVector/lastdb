@@ -8,7 +8,7 @@
 //! is added to tell those apart.
 
 use fold_db::schema::types::KeyValue;
-use serde_json::Value;
+use lastdb_api::{ErrorDetail, ErrorDetailCasConflict};
 
 use crate::exec::reply::HostError;
 
@@ -27,19 +27,13 @@ pub(super) struct WrittenKey {
 /// Replace an engine compare-and-set refusal with the app API's conflict.
 /// Any other error is returned as it arrived.
 pub(super) fn name_conflict(error: HostError, written: &[WrittenKey]) -> HostError {
-    if error.status != 409 {
-        return error;
-    }
-    let Ok(body) = serde_json::from_str::<Value>(&error.message) else {
+    let Some(ErrorDetail::CasConflict(conflict)) = error.detail.as_deref() else {
         return error;
     };
-    if body.get("error").and_then(Value::as_str) != Some("cas_conflict") {
-        return error;
-    }
-    let Some(reason) = conflict_reason(&body) else {
+    let Some(reason) = conflict_reason(conflict) else {
         return HostError::new(409, "the condition for this write does not hold");
     };
-    match conflict_index(&body, written) {
+    match conflict_index(conflict, written) {
         Some(index) => conflict_error(index, reason),
         None => HostError::new(409, sentence(reason)).with_reason(reason),
     }
@@ -61,21 +55,20 @@ fn sentence(reason: &str) -> &'static str {
 }
 
 /// `expected` and `actual` are enough. `<absent>` with a revision is a create
-/// that found a record. A null `actual` is a replace or delete that found
+/// that found a record. No `actual` is a replace or delete that found
 /// none. Any other found revision is a different revision.
-fn conflict_reason(body: &Value) -> Option<&'static str> {
-    let expected = body.get("expected").and_then(Value::as_str)?;
-    match body.get("actual")? {
-        Value::String(_) if expected == EXPECTED_ABSENT => Some(EXISTS),
-        Value::Null if expected != EXPECTED_ABSENT => Some(ABSENT),
-        Value::String(found) if expected != EXPECTED_ABSENT && found != expected => Some(REVISION),
+fn conflict_reason(conflict: &ErrorDetailCasConflict) -> Option<&'static str> {
+    let expected = conflict.expected.as_str();
+    match conflict.actual.as_deref() {
+        Some(_) if expected == EXPECTED_ABSENT => Some(EXISTS),
+        None if expected != EXPECTED_ABSENT => Some(ABSENT),
+        Some(found) if expected != EXPECTED_ABSENT && found != expected => Some(REVISION),
         _ => None,
     }
 }
 
-fn conflict_index(body: &Value, written: &[WrittenKey]) -> Option<usize> {
-    let schema = body.get("schema").and_then(Value::as_str)?;
-    let key = body.get("key").and_then(Value::as_str)?;
+fn conflict_index(conflict: &ErrorDetailCasConflict, written: &[WrittenKey]) -> Option<usize> {
+    let (schema, key) = (conflict.schema.as_str(), conflict.key.as_str());
     written
         .iter()
         .position(|item| item.schema == schema && item.key == key)

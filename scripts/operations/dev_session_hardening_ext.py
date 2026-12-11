@@ -11,6 +11,7 @@ import uuid
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from v1_records import contract  # noqa: E402
 from dev_session_hardening import _dry_run_listing, _init_repo, _uds_post
 from dev_session_security import (
     build_checkout_tar_gz,
@@ -216,12 +217,12 @@ def _verify_app_bind_eviction_and_launcher_prune(
     t_data.mkdir(parents=True, exist_ok=True)
     temp_ldirs = []
     try:
-        st, body = _uds_post(owner_socket, "/api/apps/register", {
+        st, body = _uds_post(owner_socket, "/api/apps/register", {"app_api_version": contract.APP_API_VERSION,
             "app": l_app, "data": str(l_data),
             "access": {"read": [], "write": [], "extensions": ["app_bind"]},
         })
         require(st == 200, f"register {l_app} failed: {st} {body}")
-        st, body = _uds_post(owner_socket, "/api/apps/register", {
+        st, body = _uds_post(owner_socket, "/api/apps/register", {"app_api_version": contract.APP_API_VERSION,
             "app": t_app, "data": str(t_data),
             "access": {"read": [], "write": [], "extensions": []},
         })
@@ -304,10 +305,10 @@ def _verify_seatbelt_status_and_cache(source, directory, prefix, exec_node, r10_
         "purpose_statement": "Synthetic item with alternate key for sandboxed status --check proof.",
         "schema_type": "Hash",
         "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
-        "fields": {
-            "item_id": {"type": "String", "description": "Primary item identifier."},
-            "tag": {"type": "String", "description": "Tag alternate key.", "alternate_key": True},
-        },
+        "fields": ["item_id", "tag"],
+        "field_types": {"item_id": "String", "tag": "String"},
+        "field_descriptions": {"item_id": "Primary item identifier.", "tag": "Tag alternate key."},
+        "field_keys": {"tag": {"alternate_key": True}},
     }
     fq = f"{SELF_STATUS_APP}/Item"
     _init_repo(repo, origin, SELF_STATUS_APP, "0.1.0",

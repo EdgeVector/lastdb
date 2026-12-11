@@ -99,7 +99,6 @@ def main():
                                    "cleanup_method": "LastDB backup snapshot/reclaim only",
                                    "retention_state": "pending verification"}
         schema = definition(SCHEMA, "Hash", ["id", "note"], description_prefix="Daily DEV proof ")
-        schema.pop("source", None)
         pub.act(action="declare_schema", database=db, schema=schema)
         write(pub, "seed", "snapshot-content")
         converge((pub,), "seed", "snapshot-content", pub.key, pub.key)

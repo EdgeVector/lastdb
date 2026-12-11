@@ -226,7 +226,7 @@ async fn after_trim(
 
 async fn put_empty_manifest(client: &RelayClient, upload_id: &str) -> Result<(Hex32, u64), String> {
     let manifest = relay_protocol::SnapshotManifest {
-        version: None,
+        version: relay_protocol::MANIFEST_VERSION,
         upload_id: upload_id.to_owned(),
         files: Vec::new(),
     };

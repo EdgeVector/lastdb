@@ -198,8 +198,10 @@ and checks it; each app checks that it is compatible with LastDB.
 
 The app contract is the only thing LastDB and an app share. It has two parts:
 
-- The shape of the app API: `contracts/snapshots/lastdb-app-api.openapi.json`,
-  gated by the `contracts` job.
+- The shape of the app API: the `lastdb_api` contract crate, generated as
+  `contracts/snapshots/lastdb-app-api.openapi.json` and gated by the `contracts`
+  job (a change to a generated document requires a new `API_VERSION` in the
+  same PR, and the reverse).
 - The behaviors an installed app may rely on: `APP_BEHAVIORS` in
   `contracts/lastdb_api/src/behaviors.rs`, copied into
   `contracts/snapshots/lastdb-api-surface.json` as `app_behaviors`.
@@ -228,9 +230,9 @@ Rules:
 - Every behavior has exactly one case of the same id, and the check fails on
   a behavior without a case and on a case without a behavior.
 - Within one app API version a behavior is only added or made sharper. A case
-  does not change what it expects. A change that breaks a behavior needs a new
-  `APP_API_VERSION`, and a behavior is removed only together with a higher
-  `MIN_SUPPORTED_APP_API_VERSION`.
+  does not change what it expects. A change that breaks or removes a behavior
+  needs a new `APP_API_VERSION`. There is no supported range: a node binds only
+  apps that declare its `APP_API_VERSION`.
 - When an app breaks on a build that passed this check, the fix on the LastDB
   side is always the same two steps: add the missing behavior to
   `APP_BEHAVIORS` (or make an existing one sharper), and add its case. Do not
@@ -317,8 +319,8 @@ tree-sitter packages (`tree-sitter==0.23.2`, `tree-sitter-rust==0.23.2`), then b
 
 - Health: `target/debug/lastdb --data-dir ~/.lastdb-dev status` (exit 0 when
   `<home>/owner.sock` answers).
-- Prove a write with a keyed read: `lastdb get <schema> --key-hash <id>`, or
-  `POST /v1/read` with one `key`. A read names a key or a range.
+- Prove a write with a keyed read: `lastdb read <abs path>` (or stdin) with a
+  contract `ReadRequest` that names one `key`. A read names a key or a range.
 - Do not pass `--all-features`.
 - Checks for this repo: `cargo fmt --all -- --check`,
   `cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd`, and

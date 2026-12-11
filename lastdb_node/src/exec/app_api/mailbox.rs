@@ -7,7 +7,11 @@ use std::time::{Duration, Instant};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use fold_db::access::AccessContext;
-use serde_json::{json, Map, Value};
+use lastdb_api::{
+    ConstTrue, MailboxEnvironment, MailboxFetchReply, MailboxFetchRequest, MailboxKind,
+    MailboxRegisterVoucherReply, MailboxRegisterVoucherRequest, MailboxRequest, MailboxUploadReply,
+    MailboxUploadRequest,
+};
 
 use super::mailbox_crypto::{decode, text};
 use super::{bad, ok};
@@ -99,12 +103,12 @@ pub(in crate::exec) async fn mailbox_route(
     host: &Host,
 ) -> UdsResponse {
     match run(req, host).await {
-        Ok(value) => ok(&value),
+        Ok(response) => response,
         Err(error) => super::fail(&error),
     }
 }
 
-async fn run(req: &UdsRequest, host: &Host) -> Result<Value, HostError> {
+async fn run(req: &UdsRequest, host: &Host) -> Result<UdsResponse, HostError> {
     let app = active_app();
     if let Some(app) = &app {
         if !app.extensions.contains("mailbox") {
@@ -119,32 +123,41 @@ async fn run(req: &UdsRequest, host: &Host) -> Result<Value, HostError> {
     }
     let calling_app_id = app.as_ref().map(|a| a.app.as_str());
     let scope_id = calling_app_id.unwrap_or("owner");
-    let body: Map<String, Value> =
-        serde_json::from_slice(&req.body).map_err(|_| bad("invalid mailbox request"))?;
-    let action = text(&body, "action")?;
-    match action {
-        "identity" => super::mailbox_crypto::identity(host),
-        "sign" | "verify" | "seal" | "open" => {
-            super::mailbox_crypto::run(action, &body, scope_id, host)
+    let request: MailboxRequest = serde_json::from_slice(&req.body)
+        .map_err(|error| bad(format!("invalid mailbox request: {error}")))?;
+    use super::mailbox_crypto as crypto;
+    Ok(match request {
+        MailboxRequest::Identity(_) => ok(&crypto::identity(host)?),
+        MailboxRequest::Sign(request) => ok(&crypto::sign(&request, scope_id, host)?),
+        MailboxRequest::Verify(request) => ok(&crypto::verify(&request, scope_id)?),
+        MailboxRequest::Seal(request) => ok(&crypto::seal(&request, scope_id)?),
+        MailboxRequest::Open(request) => ok(&crypto::open(&request, scope_id, host)?),
+        MailboxRequest::RegisterVoucher(request) => {
+            ok(&register(&request, calling_app_id, host).await?)
         }
-        "register_voucher" => register(&body, calling_app_id, host).await,
-        "upload" => upload(&body, calling_app_id, host).await,
-        "fetch" => {
-            let address = encrypted_mailbox::ObjectAddress::parse(text(&body, "address")?)
-                .map_err(|_| bad("invalid address"))?;
-            let kind = match text(&body, "kind")? {
-                "mailbox" => encrypted_mailbox::ObjectKind::Mailbox,
-                "deliver" => encrypted_mailbox::ObjectKind::DeliverObject,
-                _ => return Err(bad("invalid mailbox kind")),
-            };
-            let object =
-                crate::mailbox::fetch_public(request_environment(&body, host)?, kind, &address)
-                    .await
-                    .map_err(refuse)?;
-            Ok(json!({"ok":true,"object":object.map(|v|STANDARD.encode(v))}))
-        }
-        _ => Err(bad("unknown mailbox action")),
-    }
+        MailboxRequest::Upload(request) => ok(&upload(&request, calling_app_id, host).await?),
+        MailboxRequest::Fetch(request) => ok(&fetch(&request, host).await?),
+    })
+}
+
+async fn fetch(request: &MailboxFetchRequest, host: &Host) -> Result<MailboxFetchReply, HostError> {
+    let address = encrypted_mailbox::ObjectAddress::parse(text(&request.address, "address")?)
+        .map_err(|_| bad("invalid address"))?;
+    let kind = match request.kind {
+        MailboxKind::Mailbox => encrypted_mailbox::ObjectKind::Mailbox,
+        MailboxKind::Deliver => encrypted_mailbox::ObjectKind::DeliverObject,
+    };
+    let object = crate::mailbox::fetch_public(
+        request_environment(request.environment, host)?,
+        kind,
+        &address,
+    )
+    .await
+    .map_err(refuse)?;
+    Ok(MailboxFetchReply {
+        ok: ConstTrue,
+        object: object.map(|bytes| STANDARD.encode(bytes)),
+    })
 }
 
 pub(super) fn environment(host: &Host) -> Result<Environment, HostError> {
@@ -156,25 +169,36 @@ pub(super) fn environment(host: &Host) -> Result<Environment, HostError> {
         .map_or(Environment::Prod, |c| c.env))
 }
 
-fn request_environment(body: &Map<String, Value>, host: &Host) -> Result<Environment, HostError> {
-    match body.get("environment") {
-        None => environment(host),
-        Some(Value::String(env)) => {
-            Environment::try_from_str(env).map_err(|_| bad("invalid environment"))
-        }
-        _ => Err(bad("invalid environment")),
+/// The environment of a node environment, in the terms of the contract.
+pub(super) const fn wire_environment(env: Environment) -> MailboxEnvironment {
+    match env {
+        Environment::Dev => MailboxEnvironment::Dev,
+        Environment::Prod => MailboxEnvironment::Prod,
     }
 }
 
-fn client(body: &Map<String, Value>, host: &Host) -> Result<MailboxClient, HostError> {
-    let requested = body
-        .get("environment")
-        .map(|_| request_environment(body, host))
-        .transpose()?;
+const fn node_environment(env: MailboxEnvironment) -> Environment {
+    match env {
+        MailboxEnvironment::Dev => Environment::Dev,
+        MailboxEnvironment::Prod => Environment::Prod,
+    }
+}
+
+fn request_environment(
+    requested: Option<MailboxEnvironment>,
+    host: &Host,
+) -> Result<Environment, HostError> {
+    match requested {
+        None => environment(host),
+        Some(env) => Ok(node_environment(env)),
+    }
+}
+
+fn client(requested: Option<MailboxEnvironment>, host: &Host) -> Result<MailboxClient, HostError> {
     let creds = crate::cloud::load_verified_cloud_credentials(&host.home)
         .map_err(|_| HostError::new(503, "cloud credentials unavailable"))?
         .ok_or_else(|| HostError::new(403, "mailbox upload requires a connected paid account"))?;
-    if requested.is_some_and(|env| env != creds.env) {
+    if requested.is_some_and(|env| node_environment(env) != creds.env) {
         return Err(bad(
             "mailbox environment does not match the connected account",
         ));
@@ -183,47 +207,49 @@ fn client(body: &Map<String, Value>, host: &Host) -> Result<MailboxClient, HostE
 }
 
 async fn register(
-    body: &Map<String, Value>,
+    request: &MailboxRegisterVoucherRequest,
     calling_app_id: Option<&str>,
     host: &Host,
-) -> Result<Value, HostError> {
-    let request = lastdb_cloud_api::mailbox::MailboxVoucherRequest {
-        voucher_hash: text(body, "voucher_hash")?.into(),
-        address: text(body, "address")?.into(),
-        ends_at_ms: body
-            .get("ends_at_ms")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| bad("invalid ends_at_ms"))?,
+) -> Result<MailboxRegisterVoucherReply, HostError> {
+    let voucher = lastdb_cloud_api::mailbox::MailboxVoucherRequest {
+        voucher_hash: text(&request.voucher_hash, "voucher_hash")?.into(),
+        address: text(&request.address, "address")?.into(),
+        ends_at_ms: request.ends_at_ms,
     };
-    let mailbox_client = client(body, host)?;
+    let mailbox_client = client(request.environment, host)?;
     check_paid_app_budget(&host.home, calling_app_id, PaidQuota::Voucher)?;
     mailbox_client
-        .register_voucher(&request, crate::log_sync::chain_grant::now_ms())
+        .register_voucher(&voucher, crate::log_sync::chain_grant::now_ms())
         .await
         .map_err(refuse)?;
-    Ok(json!({"ok":true}))
+    Ok(MailboxRegisterVoucherReply { ok: ConstTrue })
 }
 
 async fn upload(
-    body: &Map<String, Value>,
+    request: &MailboxUploadRequest,
     calling_app_id: Option<&str>,
     host: &Host,
-) -> Result<Value, HostError> {
-    let object = decode(body, "object")?;
-    let stored = if let Some(v) = body.get("voucher") {
+) -> Result<MailboxUploadReply, HostError> {
+    let object = decode(&request.object, "object")?;
+    let stored = if let Some(voucher) = request.voucher.as_deref() {
         crate::mailbox::voucher_upload(
-            request_environment(body, host)?,
-            v.as_str().ok_or_else(|| bad("invalid voucher"))?,
+            request_environment(request.environment, host)?,
+            voucher,
             &object,
         )
         .await
     } else {
-        let mailbox_client = client(body, host)?;
+        let mailbox_client = client(request.environment, host)?;
         check_paid_app_budget(&host.home, calling_app_id, PaidQuota::Upload(object.len()))?;
         mailbox_client.upload(&object).await
     }
     .map_err(refuse)?;
-    Ok(json!({"ok":true,"key":stored.key,"sha256":stored.sha256,"size":stored.size}))
+    Ok(MailboxUploadReply {
+        ok: ConstTrue,
+        key: stored.key,
+        sha256: stored.sha256,
+        size: stored.size,
+    })
 }
 
 pub(super) fn refuse(error: MailboxError) -> HostError {

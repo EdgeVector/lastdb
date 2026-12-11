@@ -12,7 +12,7 @@ BY_BUCKET = record_app_api_calls.BY_BUCKET
 
 
 def check(node):
-    registered = node.call("/api/apps/register", {
+    registered = node.call("/api/apps/register", {"app_api_version": v1.contract.APP_API_VERSION,
         "app": APP,
         "access": {"read": [BY_ID, BY_BUCKET], "write": [BY_ID], "extensions": []},
     })[0]

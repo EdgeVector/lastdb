@@ -1,17 +1,16 @@
 //! `POST /api/system/prepare-stop` and its cancel: the write hold and the upload before a stop.
 
 use fold_db::access::AccessContext;
-use lastdb_api::{PrepareStopCancelReply, PrepareStopReply, PrepareStopRequest};
+use lastdb_api::{Error, PrepareStopCancelReply, PrepareStopReply, PrepareStopRequest};
 
-use super::admin_routes::{require_empty_json_body, require_owner};
-use super::reply::{json_ok, render, HostError};
+use super::admin_routes::require_owner;
+use super::reply::HostError;
 use crate::host::Host;
-use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 
 /// The state a prepare-stop answer reports: the spool head and the acknowledged position of the
 /// default database, whether every open database is caught up with the cloud, and the spool of
 /// every database.
-fn prepare_stop_state(host: &Host, detail: &str) -> UdsResponse {
+fn prepare_stop_state(host: &Host, detail: &str) -> PrepareStopReply {
     // A default database that is not open accepts no write: its spool holds nothing to send.
     let (head, acked, unavailable) = match host.default_store() {
         Ok(store) => {
@@ -32,67 +31,46 @@ fn prepare_stop_state(host: &Host, detail: &str) -> UdsResponse {
         "behind"
     };
     // `head` and `acked` are of the default database; `cloud` reflects every open database.
-    json_ok(&PrepareStopReply {
+    PrepareStopReply {
         head,
         acked,
         cloud: cloud.to_owned(),
         detail: detail.to_owned(),
         unavailable,
         databases: host.database_rows(),
-    })
+    }
 }
 
 /// `POST /api/system/prepare-stop`: refuse new writes, then send the spool to the cloud.
 pub(super) async fn prepare_stop(
-    req: &UdsRequest,
+    request: PrepareStopRequest,
     ctx: &AccessContext,
     host: &Host,
-) -> UdsResponse {
+) -> Result<PrepareStopReply, Error> {
     use std::time::{Duration, Instant};
 
     use crate::prepare_stop as hold;
 
-    let parsed: Result<PrepareStopRequest, HostError> = (|| {
-        require_owner(ctx, "prepare-stop is owner-only")?;
-        let request: PrepareStopRequest = if req.body.is_empty() {
-            PrepareStopRequest::default()
-        } else {
-            serde_json::from_slice(&req.body).map_err(|e| {
-                HostError::new(
-                    400,
-                    format!(
-                        "invalid /api/system/prepare-stop body: expected {{upload, deadline_ms, hold_ms}}: {e}"
-                    ),
-                )
-            })?
-        };
-        if request.hold_ms == 0 || request.hold_ms > hold::MAX_HOLD_MS {
-            return Err(HostError::new(
-                400,
-                format!("hold_ms must be from 1 to {}", hold::MAX_HOLD_MS),
-            ));
-        }
-        if request.deadline_ms > hold::MAX_DEADLINE_MS {
-            return Err(HostError::new(
-                400,
-                format!("deadline_ms must be at most {}", hold::MAX_DEADLINE_MS),
-            ));
-        }
-        Ok(request)
-    })();
-    let request = match parsed {
-        Ok(request) => request,
-        Err(error) => return render(Err(error), ctx),
-    };
+    require_owner(ctx, "prepare-stop is owner-only")?;
+    if request.hold_ms == 0 || request.hold_ms > hold::MAX_HOLD_MS {
+        return Err(HostError::new(
+            400,
+            format!("hold_ms must be from 1 to {}", hold::MAX_HOLD_MS),
+        )
+        .into());
+    }
+    if request.deadline_ms > hold::MAX_DEADLINE_MS {
+        return Err(HostError::new(
+            400,
+            format!("deadline_ms must be at most {}", hold::MAX_DEADLINE_MS),
+        )
+        .into());
+    }
     let began = Instant::now();
     let deadline = Duration::from_millis(request.deadline_ms);
     let Some(drain_lock) = hold::lock_drain(deadline).await else {
-        return render(
-            Err(
-                HostError::new(503, "another prepare-stop drain is already in progress")
-                    .with_retry_after(1),
-            ),
-            ctx,
+        return Err(
+            HostError::new(503, "another prepare-stop drain is already in progress").into(),
         );
     };
     let drain_guard = match hold::begin(
@@ -100,7 +78,7 @@ pub(super) async fn prepare_stop(
         Duration::from_millis(request.hold_ms),
         request.upload,
     ) {
-        hold::Begin::AlreadyDrained { detail } => return prepare_stop_state(host, &detail),
+        hold::Begin::AlreadyDrained { detail } => return Ok(prepare_stop_state(host, &detail)),
         hold::Begin::Drain(guard) => guard,
     };
     tracing::info!(
@@ -124,7 +102,7 @@ pub(super) async fn prepare_stop(
         ("upload was not asked for".to_owned(), false)
     };
     drain_guard.finish(&detail, uploaded);
-    prepare_stop_state(host, &detail)
+    Ok(prepare_stop_state(host, &detail))
 }
 
 /// The most sends of the spool in one drain.
@@ -202,18 +180,8 @@ async fn upload_spool(host: &Host, left: std::time::Duration) -> (String, bool) 
 }
 
 /// `POST /api/system/prepare-stop/cancel`: accept writes again.
-pub(super) fn prepare_stop_cancel(req: &UdsRequest, ctx: &AccessContext) -> UdsResponse {
-    let res: Result<(), HostError> = (|| {
-        require_owner(ctx, "prepare-stop is owner-only")?;
-        require_empty_json_body(
-            &req.body,
-            "invalid /api/system/prepare-stop/cancel body: expected an empty JSON object",
-        )?;
-        Ok(())
-    })();
-    if let Err(error) = res {
-        return render(Err(error), ctx);
-    }
+pub(super) fn prepare_stop_cancel(ctx: &AccessContext) -> Result<PrepareStopCancelReply, Error> {
+    require_owner(ctx, "prepare-stop is owner-only")?;
     match crate::prepare_stop::cancel() {
         crate::prepare_stop::CancelResult::Cancelled { was_holding } => {
             tracing::info!(
@@ -221,7 +189,7 @@ pub(super) fn prepare_stop_cancel(req: &UdsRequest, ctx: &AccessContext) -> UdsR
                 was_holding,
                 "prepare-stop cancelled"
             );
-            json_ok(&PrepareStopCancelReply {
+            Ok(PrepareStopCancelReply {
                 holding: false,
                 was_holding,
             })
@@ -231,13 +199,7 @@ pub(super) fn prepare_stop_cancel(req: &UdsRequest, ctx: &AccessContext) -> UdsR
                 target: "lastdbd::prepare_stop",
                 "prepare-stop cancel refused: drain in progress"
             );
-            render(
-                Err(HostError::new(
-                    409,
-                    "a prepare-stop drain is currently in progress",
-                )),
-                ctx,
-            )
+            Err(HostError::new(409, "a prepare-stop drain is currently in progress").into())
         }
     }
 }

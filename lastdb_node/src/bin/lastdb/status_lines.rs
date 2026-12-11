@@ -5,118 +5,115 @@ use std::path::Path;
 use std::time::Duration;
 
 use fold_db::storage::disk_pack::{NODE_MARKER, RECORD_NODE_BYTES};
-use serde_json::{json, Value};
+use lastdb_api::{
+    CliWarmSet, DatabasesListItem, NodeStatusBody, StatusCloudSync, StatusCommitLog,
+    StatusDatabaseRow, StatusDatabasesSummary,
+};
 
 use super::snapshot_line::size;
-use super::uds_client::{get_path_retry, parse_json_response};
 
-pub(crate) fn commit_log_line(log: &Value) -> Option<String> {
-    let n = |k: &str| log[k].as_u64();
-    Some(format!(
+pub(crate) fn commit_log_line(log: &StatusCommitLog) -> String {
+    format!(
         "Commit log: {} flushes, mean {} µs, slowest {} µs; {} commits ({} bytes) not yet in a run",
-        n("flushes")?,
-        n("mean_flush_micros")?,
-        n("slowest_flush_micros")?,
-        n("memory_commits")?,
-        n("memory_bytes")?
-    ))
+        log.flushes,
+        log.mean_flush_micros,
+        log.slowest_flush_micros,
+        log.memory_commits,
+        log.memory_bytes
+    )
 }
 
 /// The warm set counters from `/api/db/native-status`. `hits` and `misses`
 /// count record fetches since the daemon started: a hit is answered from
 /// memory, a miss from disk. `None` when the daemon is not serving.
-pub(crate) fn warm_set(running: bool, socket: &Path, budget: Duration) -> Option<Value> {
+pub(crate) fn warm_set(running: bool, socket: &Path, budget: Duration) -> Option<CliWarmSet> {
     if !running {
         return None;
     }
-    let raw = get_path_retry(socket, "/api/db/native-status", budget).ok()?;
-    let native = parse_json_response(&raw, "native status").ok()?;
-    let disk = native.get("native_disk")?;
-    let n = |k: &str| disk[k].as_u64();
-    let bytes = |k: &str| disk["core_warm_bytes"][k].as_u64();
-    Some(json!({
-        "records": n("warm_records")?,
-        "used_bytes": bytes("used_bytes")?,
-        "limit_bytes": bytes("limit_bytes")?,
-        "hits": n("core_warm_hits")?,
-        "misses": n("core_warm_misses")?,
-        "purged": n("core_warm_purged")?,
-    }))
+    let native = super::uds_client::Client::at(socket)
+        .timeout(budget)
+        .get::<lastdb_api::route::DbNativeStatusGetRoute>()
+        .ok()?;
+    let disk = native.native_disk;
+    Some(CliWarmSet {
+        records: disk.warm_records,
+        used_bytes: disk.core_warm_bytes.used_bytes,
+        limit_bytes: disk.core_warm_bytes.limit_bytes,
+        hits: disk.core_warm_hits,
+        misses: disk.core_warm_misses,
+        purged: disk.core_warm_purged,
+    })
 }
 
-pub(crate) fn warm_set_line(warm: &Value) -> Option<String> {
-    let n = |k: &str| warm[k].as_u64();
-    let (hits, misses) = (n("hits")?, n("misses")?);
+pub(crate) fn warm_set_line(warm: &CliWarmSet) -> String {
+    let (hits, misses) = (warm.hits, warm.misses);
     let fetches = hits.saturating_add(misses);
     let share = if fetches == 0 {
         String::from("no fetches yet")
     } else {
         format!("{:.1}% from memory", hits as f64 * 100.0 / fetches as f64)
     };
-    Some(format!(
+    format!(
         "Warm set: {} records, {} of {}; {hits} hits, {misses} misses ({share}); {} purged",
-        n("records")?,
-        size(n("used_bytes")?),
-        size(n("limit_bytes")?),
-        n("purged")?
-    ))
+        warm.records,
+        size(warm.used_bytes),
+        size(warm.limit_bytes),
+        warm.purged
+    )
 }
 
 /// The database lines of `lastdb status`, from `databases` of `/api/status`: how many are
 /// open, each one whose store did not open, with the cause, and each one that waits for its
 /// birth. The node serves the others.
-fn database_lines(databases: &Value) -> Vec<String> {
-    let mut lines = Vec::new();
-    if let Some(open) = databases["open"].as_u64() {
-        lines.push(format!("Databases: {open} open"));
-    }
-    for database in databases["all"].as_array().into_iter().flatten() {
-        let Some(id) = database["id"].as_str() else {
-            continue;
+fn database_lines(databases: &StatusDatabasesSummary) -> Vec<String> {
+    let mut lines = vec![format!("Databases: {} open", databases.open)];
+    for database in &databases.all {
+        let (id, default, state, spool) = match database {
+            StatusDatabaseRow::Open(row) => (
+                &row.id,
+                row.default,
+                "open",
+                format!(", spool {} of {} sent", row.spool_acked, row.spool_head),
+            ),
+            StatusDatabaseRow::Closed(row) => (
+                &row.id,
+                row.default,
+                match row.state {
+                    lastdb_api::ClosedDatabaseState::Waiting => "waiting",
+                    lastdb_api::ClosedDatabaseState::Unavailable => "unavailable",
+                },
+                String::new(),
+            ),
         };
-        let default = if database["default"].as_bool() == Some(true) {
-            " (default)"
-        } else {
-            ""
-        };
-        let state = database["state"].as_str().unwrap_or("?");
-        let spool = match (
-            database["spool_head"].as_u64(),
-            database["spool_acked"].as_u64(),
-        ) {
-            (Some(head), Some(acked)) => format!(", spool {acked} of {head} sent"),
-            _ => String::new(),
-        };
+        let default = if default { " (default)" } else { "" };
         lines.push(format!("Database {id}{default}: {state}{spool}"));
     }
-    for database in databases["unavailable"].as_array().into_iter().flatten() {
+    for database in &databases.unavailable {
         lines.push(format!(
             "Database {} is unavailable: {}",
-            database["id"].as_str().unwrap_or("?"),
-            database["error"].as_str().unwrap_or("?")
+            database.id, database.error
         ));
     }
-    for database in databases["waiting"].as_array().into_iter().flatten() {
+    for database in &databases.waiting {
         lines.push(format!(
             "Database {} is not open yet: {}",
-            database["id"].as_str().unwrap_or("?"),
-            database["error"].as_str().unwrap_or("?")
+            database.id, database.error
         ));
     }
-    if let Some(error) = databases["registry_error"].as_str() {
+    if let Some(error) = &databases.registry_error {
         lines.push(format!("Databases: {error}"));
     }
     lines
 }
 
 /// Print the warm set line and the database lines of `lastdb status`.
-pub(crate) fn print_local(warm: Option<&Value>, status: Option<&Value>) {
-    if let Some(line) = warm.and_then(warm_set_line) {
-        println!("{line}");
+pub(crate) fn print_local(warm: Option<&CliWarmSet>, status: Option<&NodeStatusBody>) {
+    if let Some(warm) = warm {
+        println!("{}", warm_set_line(warm));
     }
     for line in status
         .iter()
-        .flat_map(|status| database_lines(&status["databases"]))
+        .flat_map(|status| database_lines(&status.databases))
     {
         println!("{line}");
     }
@@ -141,10 +138,21 @@ pub(super) fn print_tail(home: &Path) {
 
 /// What this node's key may do in a database now: the words of the row's `may` that are
 /// true. A database whose store is not open reports none.
-pub(super) fn held_words(database: &Value) -> String {
-    let may = database["may"].as_object().into_iter().flatten();
-    let held = may.filter(|(_, on)| on.as_bool() == Some(true));
-    let words: Vec<&str> = held.map(|(word, _)| word.as_str()).collect();
+pub(super) fn held_words(database: &DatabasesListItem) -> String {
+    let words: Vec<&str> = database.may.map_or_else(Vec::new, |may| {
+        [
+            ("read", may.read),
+            ("write", may.write),
+            ("propose", may.propose),
+            ("attach_files", may.attach_files),
+            ("grant", may.grant),
+            ("snapshot", may.snapshot),
+            ("cleanup", may.cleanup),
+        ]
+        .into_iter()
+        .filter_map(|(word, on)| on.then_some(word))
+        .collect()
+    });
     if words.is_empty() {
         "-".into()
     } else {
@@ -169,9 +177,9 @@ pub(super) struct StatusJsonInput<'a> {
     pub(super) daemon_status: String,
     pub(super) health_error: Option<String>,
     pub(super) daemon_build: Option<&'a str>,
-    pub(super) cloud_sync: Option<Value>,
-    pub(super) warm_set: Option<Value>,
-    pub(super) databases: Option<Value>,
+    pub(super) cloud_sync: Option<StatusCloudSync>,
+    pub(super) warm_set: Option<CliWarmSet>,
+    pub(super) databases: Option<StatusDatabasesSummary>,
 }
 
 pub(super) fn status_json(input: StatusJsonInput<'_>) -> lastdb_api::CliStatusJson {

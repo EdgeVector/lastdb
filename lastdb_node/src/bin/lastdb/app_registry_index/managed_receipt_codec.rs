@@ -1,13 +1,11 @@
-//! Exhaustive codec mapping `ManagedReceipt` (and its embedded `ListEntry`)
-//! to and from canonical `disk_format::dto_home::ManagedAppReceiptFile`.
+//! The installed app receipt is `disk_format::dto_home::ManagedAppReceiptFile`. This module
+//! maps its embedded listing to and from the signed registry `ListEntry`.
 
 use app_identity_crypto::{Access, Dependencies, ListEntry, PublisherDelegation, SchemaSet};
 use disk_format::dto_home::{
     ManagedAccessFile, ManagedAppReceiptFile, ManagedDependenciesFile, ManagedListingFile,
     ManagedPublisherDelegationFile, ManagedSchemaSetFile,
 };
-
-use super::managed::ManagedReceipt;
 
 fn schema_set_to_disk(set: &SchemaSet) -> ManagedSchemaSetFile {
     match set {
@@ -50,17 +48,13 @@ fn access_from_disk(access: ManagedAccessFile) -> Access {
 }
 
 fn deps_to_disk(deps: &Dependencies) -> ManagedDependenciesFile {
-    match deps {
-        Dependencies::Legacy(ids) => ManagedDependenciesFile::Legacy(ids.clone()),
-        Dependencies::Ranges(map) => ManagedDependenciesFile::Ranges(map.clone()),
-    }
+    let Dependencies::Ranges(map) = deps;
+    ManagedDependenciesFile::Ranges(map.clone())
 }
 
 fn deps_from_disk(deps: ManagedDependenciesFile) -> Dependencies {
-    match deps {
-        ManagedDependenciesFile::Legacy(ids) => Dependencies::Legacy(ids),
-        ManagedDependenciesFile::Ranges(map) => Dependencies::Ranges(map),
-    }
+    let ManagedDependenciesFile::Ranges(map) = deps;
+    Dependencies::Ranges(map)
 }
 
 fn delegation_to_disk(delegation: &PublisherDelegation) -> ManagedPublisherDelegationFile {
@@ -89,7 +83,7 @@ fn delegation_from_disk(delegation: ManagedPublisherDelegationFile) -> Publisher
     }
 }
 
-fn listing_to_disk(entry: &ListEntry) -> ManagedListingFile {
+pub(super) fn listing_to_disk(entry: &ListEntry) -> ManagedListingFile {
     let ListEntry {
         app_id,
         channel,
@@ -134,7 +128,7 @@ fn listing_to_disk(entry: &ListEntry) -> ManagedListingFile {
     }
 }
 
-fn listing_from_disk(file: ManagedListingFile) -> ListEntry {
+pub(crate) fn listing_from_disk(file: ManagedListingFile) -> ListEntry {
     let ManagedListingFile {
         app_id,
         channel,
@@ -179,90 +173,32 @@ fn listing_from_disk(file: ManagedListingFile) -> ListEntry {
     }
 }
 
-pub(super) fn to_disk(receipt: &ManagedReceipt) -> ManagedAppReceiptFile {
-    let ManagedReceipt {
-        app_id,
-        sha,
-        version,
-        channel,
-        index,
-        trust,
-        publisher,
-        consent_hash,
-        inactive,
-        installed_at,
-        listing,
-    } = receipt;
-    ManagedAppReceiptFile {
-        app_id: app_id.clone(),
-        sha: sha.clone(),
-        version: version.clone(),
-        channel: channel.clone(),
-        index: index.clone(),
-        trust: trust.clone(),
-        publisher: publisher.clone(),
-        consent_hash: consent_hash.clone(),
-        inactive: *inactive,
-        installed_at: installed_at.clone(),
-        listing: listing_to_disk(listing),
-    }
-}
-
-pub(super) fn from_disk(file: ManagedAppReceiptFile) -> ManagedReceipt {
-    let ManagedAppReceiptFile {
-        app_id,
-        sha,
-        version,
-        channel,
-        index,
-        trust,
-        publisher,
-        consent_hash,
-        inactive,
-        installed_at,
-        listing,
-    } = file;
-    ManagedReceipt {
-        app_id,
-        sha,
-        version,
-        channel,
-        index,
-        trust,
-        publisher,
-        consent_hash,
-        inactive,
-        installed_at,
-        listing: listing_from_disk(listing),
-    }
-}
-
-impl ManagedReceipt {
+/// Receipt helpers that need the signed listing type or the private locator rules.
+pub(crate) trait ReceiptExt {
+    /// The signed registry listing this receipt installed.
+    fn entry(&self) -> ListEntry;
+    /// A copy whose private registry locator is redacted, for output.
     #[must_use]
-    pub(crate) fn redacted(&self) -> Self {
+    fn redacted(&self) -> Self;
+}
+
+impl ReceiptExt for ManagedAppReceiptFile {
+    fn entry(&self) -> ListEntry {
+        listing_from_disk(self.listing.clone())
+    }
+
+    fn redacted(&self) -> Self {
         let mut out = self.clone();
         out.index = super::private_lists::redact_locator(&out.index);
         out
     }
 }
 
-impl serde::Serialize for ManagedReceipt {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        to_disk(&self.redacted()).serialize(serializer)
-    }
-}
-
 pub(crate) fn same_installed_state(
-    left: &std::collections::BTreeMap<String, ManagedReceipt>,
-    right: &std::collections::BTreeMap<String, ManagedReceipt>,
-) -> Result<bool, String> {
-    let left_wire: std::collections::BTreeMap<&String, ManagedAppReceiptFile> =
-        left.iter().map(|(k, v)| (k, to_disk(v))).collect();
-    let right_wire: std::collections::BTreeMap<&String, ManagedAppReceiptFile> =
-        right.iter().map(|(k, v)| (k, to_disk(v))).collect();
-    let lv = serde_json::to_value(left_wire).map_err(|e| e.to_string())?;
-    let rv = serde_json::to_value(right_wire).map_err(|e| e.to_string())?;
-    Ok(lv == rv)
+    left: &std::collections::BTreeMap<String, ManagedAppReceiptFile>,
+    right: &std::collections::BTreeMap<String, ManagedAppReceiptFile>,
+) -> bool {
+    left == right
 }
 
 #[derive(Clone, Copy)]
@@ -298,7 +234,7 @@ pub(super) fn persist_receipt_index(resolution: &super::Resolution) -> Result<St
         return super::private_lists::save_for_app(
             env,
             &resolution.entry.publisher_account,
-            Some(&resolution.entry.app_id),
+            &resolution.entry.app_id,
             prefix,
         );
     }

@@ -72,6 +72,7 @@ WRITE_GRANT_MS, LONG_GRANT_MS = 60_000, 3_600_000  # A's and B's write grants ou
 OUTCOMES = {}
 
 
+
 def wait(what, probe, seconds=WAIT_SECONDS):
     """Poll probe() until it returns a truthy value. Name `what` and the last value on timeout."""
     deadline, last = time.monotonic() + seconds, None
@@ -104,7 +105,7 @@ class Member:
     def start(self):
         self.node.start()
         names = [SCHEMA]
-        self.node.call("/api/apps/register", {"app": APP, "access": {
+        self.node.call("/api/apps/register", {"app_api_version": v1.contract.APP_API_VERSION, "app": APP, "access": {
             "read": names, "write": names, "extensions": ["databases"]}})
         result = subprocess.run(
             [str(self.cli), "--data-dir", str(self.node.home), "share", "contact",
@@ -250,7 +251,6 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     # `note` is marked as an alternate key: LastDB computes its entries on every node (step 2).
     schema = definition(SCHEMA, "Hash", ["id", "note"], description_prefix="Shared proof ",
                         field_keys={"note": {"alternate_key": True}})
-    schema.pop("source", None)
     pub.act(action="declare_schema", database=pub.db, schema=schema)
     keyed = prove_keyed_create(pub, schema)
     seed = v1.create_item(SCHEMA, {"hash": "seed"}, {"id": "seed", "note": "seed"}, database=pub.db)

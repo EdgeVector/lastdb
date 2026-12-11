@@ -5,9 +5,15 @@ use fold_db::schema::{
     ManifestRetention, ManifestRetentionPlan, ManifestRetentionStatus, RetentionSource,
     SchemaError, SchemaRetentionPolicy,
 };
-use serde_json::{json, Value};
+use lastdb_api::schema_def::{RetentionSourceManifest, RetentionStillRunning};
+use lastdb_api::tags::{ConstFalse, NullValue};
+use lastdb_api::{
+    AppDeclareRetention, AppDeclareRetentionApplied, AppDeclareRetentionStillRunning,
+    RetentionChange, RetentionStatus,
+};
 
 use super::Proposal;
+use crate::exec::reply::contract;
 use crate::host::Host;
 
 pub(super) struct ManifestRetentionLayout {
@@ -134,7 +140,7 @@ pub(super) async fn finish_retention(
     anchor: &str,
     layout: Option<ManifestRetentionLayout>,
     checked: Option<&(ManifestRetentionPlan, bool)>,
-) -> Result<Option<Value>, String> {
+) -> Result<Option<AppDeclareRetention>, String> {
     let records = host.records()?;
     let schemas = records.db_ops().schemas();
     let Some((mut lay, &(ref plan, may_expire))) = layout.zip(checked) else {
@@ -153,10 +159,17 @@ pub(super) async fn finish_retention(
             "this manifest no longer declares a retention for {}, but a manifest TTL of {m_ttl}s is still running. Removing the key does not clear the policy. Clear it via POST /api/db/schema-retention with {{\"action\":\"clear\",\"schema\":\"{anchor}\"}}",
             d.local_schema_id
         );
-        return Ok(Some(json!({
-            "declared": false, "status": "manifest_policy_still_running",
-            "ttl_seconds": m_ttl, "anchor": anchor, "notes": [], "warnings": [warn], "blocked": null,
-        })));
+        return Ok(Some(AppDeclareRetention::StillRunning(
+            AppDeclareRetentionStillRunning {
+                declared: ConstFalse,
+                status: RetentionStillRunning,
+                ttl_seconds: m_ttl,
+                anchor: anchor.to_owned(),
+                notes: Vec::new(),
+                warnings: vec![warn],
+                blocked: NullValue,
+            },
+        )));
     };
     let ttl = lay.ttl_seconds;
     let (confirmed, binding) = (
@@ -179,15 +192,15 @@ pub(super) async fn finish_retention(
         .as_ref()
         .and_then(SchemaRetentionPolicy::manifest_ttl_seconds);
     let change = match (plan.status, plan.current.as_ref()) {
-        (ManifestRetentionStatus::Unchanged, _) => "unchanged",
+        (ManifestRetentionStatus::Unchanged, _) => RetentionChange::Unchanged,
         (_, Some(c)) if c.source == RetentionSource::Manifest => {
             if ttl < c.ttl_seconds {
-                "shortened"
+                RetentionChange::Shortened
             } else {
-                "lengthened"
+                RetentionChange::Lengthened
             }
         }
-        _ => "new",
+        _ => RetentionChange::New,
     };
     if may_expire {
         lay.warnings.push(existing_warning(binding, ttl));
@@ -197,8 +210,14 @@ pub(super) async fn finish_retention(
             vec![format!("a new manifest TTL of {ttl}s is in force")]
         }
         ManifestRetentionStatus::Updated => vec![format!(
-            "the manifest TTL changed from {}s to {ttl}s ({change})",
-            prev_ttl.unwrap_or(0)
+            "the manifest TTL changed from {}s to {ttl}s ({})",
+            prev_ttl.unwrap_or(0),
+            match change {
+                RetentionChange::Unchanged => "unchanged",
+                RetentionChange::Shortened => "shortened",
+                RetentionChange::Lengthened => "lengthened",
+                RetentionChange::New => "new",
+            }
         )],
         ManifestRetentionStatus::Unchanged => Vec::new(),
         ManifestRetentionStatus::OperatorOverride => vec![format!(
@@ -206,12 +225,28 @@ pub(super) async fn finish_retention(
             out.effective.ttl_seconds
         )],
     };
-    Ok(Some(json!({
-        "ttl_seconds": ttl, "source": RetentionSource::Manifest.as_str(),
-        "anchor": anchor, "change": change, "previous_ttl_seconds": prev_ttl,
-        "age_rule": lay.age_rule, "warnings": lay.warnings,
-        "existing_records_may_expire": may_expire, "shortened": plan.shortened,
-        "confirmed_expire_existing": confirmed, "status": out.status,
-        "effective": out.effective, "notes": notes,
-    })))
+    let status = match out.status {
+        ManifestRetentionStatus::Applied => RetentionStatus::Applied,
+        ManifestRetentionStatus::Updated => RetentionStatus::Updated,
+        ManifestRetentionStatus::Unchanged => RetentionStatus::Unchanged,
+        ManifestRetentionStatus::OperatorOverride => RetentionStatus::OperatorOverride,
+    };
+    let effective = contract(&out.effective).map_err(|error| error.message)?;
+    Ok(Some(AppDeclareRetention::Applied(
+        AppDeclareRetentionApplied {
+            ttl_seconds: ttl,
+            source: RetentionSourceManifest,
+            anchor: anchor.to_owned(),
+            change,
+            previous_ttl_seconds: prev_ttl,
+            age_rule: lay.age_rule.to_owned(),
+            warnings: lay.warnings,
+            existing_records_may_expire: may_expire,
+            shortened: plan.shortened,
+            confirmed_expire_existing: confirmed,
+            status,
+            effective,
+            notes,
+        },
+    )))
 }

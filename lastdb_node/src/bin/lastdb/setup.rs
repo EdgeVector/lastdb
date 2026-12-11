@@ -260,7 +260,7 @@ fn print_pending_dependency_plan(app_state: &Value, data_dir: Option<&Path>, arg
             let publisher = change["publisher"].as_str().unwrap_or("?");
             eprintln!("  {app}{role}: {from} -> {to} ({channel}, sha {sha})");
             eprintln!("    publisher: {publisher}");
-            print_install_steps(&change["install"]);
+            crate::app_registry_index::managed_manifest::print_install_document(&change["install"]);
         }
     }
     let hash = app_state
@@ -272,41 +272,6 @@ fn print_pending_dependency_plan(app_state: &Value, data_dir: Option<&Path>, arg
         eprintln!("To approve and apply this plan, run:\n  {cmd}");
     } else {
         eprintln!("No dependency changes remain. To continue, run:\n  {cmd}");
-    }
-}
-
-fn print_install_steps(install: &Value) {
-    for phase in ["prepare", "post_install", "probe"] {
-        let Some(steps) = install.get(phase).and_then(Value::as_array) else {
-            continue;
-        };
-        for step in steps {
-            let Some(argv) = step.get("argv").and_then(Value::as_array) else {
-                continue;
-            };
-            let cmd = argv
-                .iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join(" ");
-            if !cmd.is_empty() {
-                eprintln!("    {phase}: {cmd}");
-            }
-        }
-    }
-    crate::app_registry_index::background::print_background(install);
-    if let Some(links) = install.get("links").and_then(Value::as_array) {
-        let shown: Vec<String> = links
-            .iter()
-            .filter_map(|link| {
-                let command = link.get("command").and_then(Value::as_str)?;
-                let source = link.get("source").and_then(Value::as_str)?;
-                Some(format!("{command} -> {source}"))
-            })
-            .collect();
-        if !shown.is_empty() {
-            eprintln!("    links: {}", shown.join(", "));
-        }
     }
 }
 

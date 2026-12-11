@@ -2,11 +2,9 @@
 """Check each app SDK against the interface file, in both directions.
 
 The interface file is `contracts/snapshots/lastdb-app-api.openapi.json`. A call is an APP call
-when the app socket serves it: a path of that file. `api_surface.py` keeps the file equal to the
-node's `/v1/*` routes and `/v1/x/<extension>` extensions. Every `/api/*` route and
-`/health` is an OWNER call; an SDK names the few it uses in `LASTDB_API_ROUTES`, and
-`api_surface.py --check` already fails when one is not served. This check covers the
-other half, the app calls.
+when the app socket serves it: a path of that file, which is generated from the `ROUTES` table of
+`contracts/lastdb_api`. Every `/api/*` route and `/health` is an OWNER call; the SDKs take
+those from the generated contract bindings. This check covers the app calls.
 
 The calls are `read`, `write`, `changes`, and `databases.<action>` for each action of
 the `databases` extension (the `action` constants of `DatabasesRequest.oneOf`).
@@ -19,7 +17,9 @@ The check fails when:
   * a row names a call the interface file no longer has (a function for a dead call);
   * a row names a function that the SDK source does not define;
   * the SDK source names a `/v1/` path that the interface file does not have;
-  * a `DatabasesRequest` member type is not exported by the TypeScript or Rust SDK;
+  * a request or reply type of an app route, or a `DatabasesRequest` member type, is not
+    exported by the TypeScript SDK (`contract.generated.ts`, re-exported by `index.ts`) or
+    by the Rust SDK (a `pub use lastdb_api::...` of `lastdb_app_client/src/lib.rs`);
   * the SDKs differ in version (`package.json` and `lastdb_app_client/Cargo.toml`),
     or app scaffold pins differ from each other or run ahead of the workspace SDK version.
 
@@ -40,47 +40,57 @@ BEGIN, END = "sdk-calls:begin", "sdk-calls:end"
 ROW = re.compile(r"""^\s*\(?\s*['"]([a-z_.]+)['"]\s*[:,]\s*['"]([A-Za-z_]+(?:\.|::)[A-Za-z_]+)['"]""")
 
 
-def _check_exports(sdk, entry_path, extra_types=()):
-    """Every request type of the databases actions and extension DTOs is exported by the package entrypoint."""
-    entrypoint = (ROOT / entry_path).read_text()
+TS_CONTRACT = "lastdb_app_sdk/src/contract.generated.ts"
+TS_ENTRY = "lastdb_app_sdk/src/index.ts"
+RUST_ENTRY = "lastdb_app_client/src/lib.rs"
+EXTRA_TYPES = ("AppBindExtensionRequest", "AppBindExtensionReply")
+
+
+def ref_name(schema):
+    ref = (schema or {}).get("$ref", "")
+    return ref.rsplit("/", 1)[-1] if ref else None
+
+
+def required_types():
+    """The request and reply types of every app route, and each `DatabasesRequest` member."""
     spec = json.loads((ROOT / APP_API).read_text())
-    errors = []
-    required = [
-        member["$ref"].rsplit("/", 1)[-1]
-        for member in spec["components"]["schemas"]["DatabasesRequest"]["oneOf"]
-    ]
-    for name in [*required, *extra_types]:
-        if not re.search(rf"\b{name}\b", entrypoint):
-            errors.append(f"{sdk['name']}: {entry_path} does not export the request type {name}")
-    return errors
+    names = set(EXTRA_TYPES)
+    for item in spec["paths"].values():
+        for operation in item.values():
+            body = operation.get("requestBody", {}).get("content", {}).get("application/json", {})
+            names.add(ref_name(body.get("schema")))
+            for response in operation.get("responses", {}).values():
+                content = response.get("content", {}).get("application/json", {})
+                names.add(ref_name(content.get("schema")))
+    names.update(ref_name(member) for member in spec["components"]["schemas"]["DatabasesRequest"]["oneOf"])
+    names.discard(None)
+    # The error envelope is every route's error reply, not an SDK call type.
+    names.discard("ErrorEnvelope")
+    return sorted(names)
 
 
 def typescript_exports(sdk, calls):
-    return _check_exports(
-        sdk,
-        "lastdb_app_sdk/src/index.ts",
-        (
-            "AppBindExtensionRequest",
-            "AppBindExtensionReply",
-            "MailboxHeader",
-            "MailboxRequest",
-            "MailboxReply",
-        ),
-    )
+    """`contract.generated.ts` exports each type, and `index.ts` re-exports that file."""
+    errors = []
+    entry = (ROOT / TS_ENTRY).read_text()
+    if not re.search(r"""^export \* from ['"]\./contract\.generated\.js['"];""", entry, re.M):
+        errors.append(f"{sdk['name']}: {TS_ENTRY} does not re-export ./contract.generated.js")
+    generated = (ROOT / TS_CONTRACT).read_text()
+    for name in required_types():
+        if not re.search(rf"^export (?:interface|type|const|enum|class) {name}\b", generated, re.M):
+            errors.append(f"{sdk['name']}: {TS_CONTRACT} does not export the type {name}")
+    return errors
 
 
 def rust_exports(sdk, calls):
-    return _check_exports(
-        sdk,
-        "lastdb_app_client/src/lib.rs",
-        (
-            "AppBind",
-            "AppBindReply",
-            "MailboxHeader",
-            "MailboxRequest",
-            "MailboxReply",
-        ),
-    )
+    """`lastdb_app_client` re-exports each contract type with `pub use lastdb_api::...`."""
+    text = (ROOT / RUST_ENTRY).read_text()
+    exported = set()
+    for block in re.findall(r"pub use lastdb_api::\{(.*?)\};", text, re.S):
+        exported.update(re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\b", block))
+    exported.update(re.findall(r"pub use lastdb_api::([A-Za-z_][A-Za-z0-9_]*);", text))
+    return [f"{sdk['name']}: {RUST_ENTRY} does not re-export the contract type {name}"
+            for name in required_types() if name not in exported]
 
 
 SDKS = [

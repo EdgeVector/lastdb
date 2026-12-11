@@ -6,8 +6,7 @@ pub mod ranking;
 
 use schema_types::FieldValueType;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 /// Maximum allowed sensitivity level (`0` = Public through `4` = Highly Restricted).
 const MAX_SENSITIVITY_LEVEL: u8 = 4;
@@ -130,7 +129,6 @@ fn builtin_definitions() -> Result<Vec<(String, CanonicalField)>, String> {
 #[derive(Debug, Clone)]
 pub struct SchemaServiceState {
     pub(crate) canonical_fields: HashMap<String, CanonicalField>,
-    vocabulary_json: Value,
 }
 
 impl SchemaServiceState {
@@ -141,21 +139,7 @@ impl SchemaServiceState {
     pub fn from_builtin() -> Result<Self, String> {
         let definitions = builtin_definitions()?;
         let canonical_fields = canonical_fields_after_insert(&definitions)?;
-        let sorted: BTreeMap<&String, &CanonicalField> = canonical_fields.iter().collect();
-        let vocabulary_json = json!({
-            "name_policy_version": NAME_POLICY_VERSION,
-            "fields": sorted,
-        });
-        Ok(Self {
-            canonical_fields,
-            vocabulary_json,
-        })
-    }
-
-    /// Public standard vocabulary document (`GET /v1/fields/vocabulary`).
-    #[must_use]
-    pub const fn canonical_vocabulary(&self) -> &Value {
-        &self.vocabulary_json
+        Ok(Self { canonical_fields })
     }
 
     /// Canonical field names in the built-in vocabulary.

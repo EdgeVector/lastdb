@@ -114,7 +114,6 @@ fn info_json(
         "status": entry.status,
         "published_at": entry.published_at,
         "lastdb_build": entry.lastdb_build,
-        "outbox_format_version": entry.outbox_format_version,
         "publisher_account": entry.publisher_account,
         "publisher_key": entry.publisher_key,
         "publisher_delegation": entry.publisher_delegation,
@@ -223,8 +222,6 @@ fn print_schema_set(side: &str, set: &InterfaceSchemaSet) {
 fn print_dependencies(entry: &ListEntry) {
     match &entry.dependencies {
         None => println!("Dependencies:  none"),
-        Some(Dependencies::Legacy(list)) if list.is_empty() => println!("Dependencies:  none"),
-        Some(Dependencies::Legacy(list)) => println!("Dependencies:  {}", list.join(", ")),
         Some(Dependencies::Ranges(map)) if map.is_empty() => println!("Dependencies:  none"),
         Some(Dependencies::Ranges(map)) => {
             println!("Dependencies:");

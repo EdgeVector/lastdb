@@ -28,9 +28,9 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Value};
+use serde::Serialize;
 
-use super::managed::{self, ManagedReceipt};
+use super::managed::{self, ManagedAppReceiptFile};
 use super::managed_manifest::InstallPlan;
 use super::{str_err, RECEIPT_FILE};
 
@@ -43,7 +43,7 @@ const NODE_DOWN: &str = "failed to connect to daemon socket";
 
 struct Held {
     dir: PathBuf,
-    receipt: Option<ManagedReceipt>,
+    receipt: Option<ManagedAppReceiptFile>,
     plan: InstallPlan,
 }
 
@@ -58,7 +58,7 @@ pub(crate) fn remove(
     home: &Path,
     delete_data: bool,
     post_install_stopped: bool,
-) -> Result<Value, String> {
+) -> Result<RemoveReport, String> {
     let _set_lock = super::dependency_state::lock()?;
     super::dependency_transaction::recover(home)?;
     super::dependency_state::check_change(app, None)?;
@@ -95,13 +95,43 @@ pub(crate) fn remove(
     let removed = files::unlink_commands(app, &root, &commands)?;
     files::delete_tree(&root, data)?;
     let mut body = report(app, grant, data, &removed);
-    body["post_install_stopped"] = json!(post_install_stopped);
-    body["uninstall_ran"] = json!(uninstalled);
-    body["post_install_steps_covered"] = json!(covered
-        .iter()
-        .map(|(sha, steps)| json!({"sha": sha, "steps": steps}))
-        .collect::<Vec<_>>());
+    body.post_install_stopped = Some(post_install_stopped);
+    body.uninstall_ran = Some(uninstalled);
+    body.post_install_steps_covered = Some(
+        covered
+            .iter()
+            .map(|(sha, steps)| StepsRun {
+                sha: sha.to_string(),
+                steps: steps.iter().map(ToString::to_string).collect(),
+            })
+            .collect(),
+    );
     Ok(body)
+}
+
+/// What `lastdb app remove` prints.
+#[derive(Serialize)]
+pub(crate) struct RemoveReport {
+    app: String,
+    state: &'static str,
+    grant: &'static str,
+    data: String,
+    commands_removed: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    post_install_stopped: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    uninstall_ran: Option<Option<StepsRun>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    post_install_steps_covered: Option<Vec<StepsRun>>,
+}
+
+/// The steps one version ran.
+#[derive(Serialize)]
+pub(super) struct StepsRun {
+    pub(super) sha: String,
+    pub(super) steps: Vec<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -114,7 +144,7 @@ fn installed(root: &Path) -> bool {
     root.join("current").join(RECEIPT_FILE).is_file()
 }
 
-fn finish_grant(app: &str, home: &Path, root: &Path) -> Result<Value, String> {
+fn finish_grant(app: &str, home: &Path, root: &Path) -> Result<RemoveReport, String> {
     // The files are already gone. `--delete-data` applied on the first run.
     match drop_grant(app, home)? {
         Grant::Removed => Ok(report(app, Grant::Removed, data_word(root), &[])),
@@ -134,25 +164,29 @@ fn drop_grant(app: &str, home: &Path) -> Result<Grant, String> {
     }
 }
 
-fn report(app: &str, grant: Grant, data: &str, commands: &[String]) -> Value {
+fn report(app: &str, grant: Grant, data: &str, commands: &[String]) -> RemoveReport {
     let grant_text = match &grant {
         Grant::Removed => "removed",
         Grant::Absent => "absent",
         Grant::NotRemoved(_) => "not_removed",
     };
-    let mut body = json!({
-        "app": app,
-        "state": "removed",
-        "grant": grant_text,
-        "data": data,
-        "commands_removed": commands,
-    });
+    let mut body = RemoveReport {
+        app: app.to_owned(),
+        state: "removed",
+        grant: grant_text,
+        data: data.to_owned(),
+        commands_removed: commands.to_vec(),
+        message: None,
+        post_install_stopped: None,
+        uninstall_ran: None,
+        post_install_steps_covered: None,
+    };
     if let Grant::NotRemoved(error) = grant {
         let message = format!(
             "The app files were removed. The grant was not removed because the node is not running ({error}). Run `lastdb app remove {app}` again when the node is up."
         );
         eprintln!("{message}");
-        body["message"] = json!(message);
+        body.message = Some(message);
     }
     body
 }

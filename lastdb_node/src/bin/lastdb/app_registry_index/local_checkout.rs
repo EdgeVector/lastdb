@@ -7,7 +7,7 @@ use std::path::Path;
 #[path = "local_checkout_scan.rs"]
 mod scan;
 
-use super::managed::{self, ManagedReceipt};
+use super::managed::{self, ManagedAppReceiptFile, ReceiptExt};
 use super::managed_manifest::InstallPlan;
 use super::managed_receipt_codec::StageOptions;
 use super::managed_tarball;
@@ -39,7 +39,7 @@ pub(crate) fn install(
     tree_sha256: &str,
     home: &Path,
     opts: CheckoutInstallOpts,
-) -> Result<ManagedReceipt, String> {
+) -> Result<ManagedAppReceiptFile, String> {
     if resolution.trust != "local-checkout" || !resolution.index.starts_with("file://") {
         return Err(
             "local checkout install requires local-checkout trust and file:// index".into(),
@@ -74,9 +74,9 @@ pub(crate) fn install(
             && r.channel == entry.channel
             && r.index == managed::expected_receipt_index(resolution)
             && r.inactive == opts.inactive
-            && r.listing.app_version == entry.app_version
-            && r.listing.access == entry.access
-            && r.listing.dependencies == entry.dependencies
+            && r.entry().app_version == entry.app_version
+            && r.entry().access == entry.access
+            && r.entry().dependencies == entry.dependencies
             && managed_tarball::read_tarball_sha256(&cur).as_deref() == Some(tree_sha256)
     }) {
         if std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() != Ok("1") {
@@ -102,9 +102,9 @@ fn stage_and_activate(
     tree_sha256: &str,
     home: &Path,
     root: &Path,
-    prior: Option<&ManagedReceipt>,
+    prior: Option<&ManagedAppReceiptFile>,
     opts: CheckoutInstallOpts,
-) -> Result<ManagedReceipt, String> {
+) -> Result<ManagedAppReceiptFile, String> {
     let entry = &resolution.entry;
     let rej = root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE);
     let stage = root.join(format!("stage-{}", std::process::id()));
@@ -118,7 +118,7 @@ fn stage_and_activate(
     let version = root
         .join(disk_format::layout::MANAGED_VERSIONS_DIR)
         .join(format!("{}-{ts}", entry.sha));
-    let res = (|| -> Result<ManagedReceipt, String> {
+    let res = (|| -> Result<ManagedAppReceiptFile, String> {
         fs::create_dir_all(&stage).map_err(str_err)?;
         scan::stage_checkout_tree(checkout_dir, &stage, &entry.sha, tree_sha256)?;
         let accepted = resolve_consent(
@@ -159,7 +159,7 @@ fn stage_and_activate(
 fn resolve_consent(
     stage: &Path,
     entry: &super::ListEntry,
-    prior: Option<&ManagedReceipt>,
+    prior: Option<&ManagedAppReceiptFile>,
     accept_install: bool,
     inactive: bool,
     json: bool,
@@ -173,7 +173,7 @@ fn resolve_consent(
         r.consent_hash != hash
             || r.inactive != inactive
             || super::access_widened(
-                r.listing.access.as_ref(),
+                r.entry().access.as_ref(),
                 entry.access.as_ref(),
                 &entry.app_id,
             )

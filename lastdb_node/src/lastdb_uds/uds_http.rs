@@ -236,12 +236,46 @@ fn read_body(
     Ok(body)
 }
 
-/// Owner socket. Other tools read this body. The app socket uses [`APP_QUEUE_FULL_BODY`].
-pub(super) const OWNER_QUEUE_FULL_BODY: &[u8] =
-    br#"{"status":"busy","error":"uds_worker_queue_full"}"#;
-/// App API error shape: a whole-request `busy`. Kept with `Retry-After: 1`.
+/// The owner socket's refusal of a connection that its full worker queue turned away.
+pub(super) const OWNER_QUEUE_FULL_BODY: &[u8] = br#"{"error":{"code":"uds_worker_queue_full","message":"the owner socket is busy","detail":{"status":"busy","error":"uds_worker_queue_full"}}}"#;
+/// The app socket's full queue: a whole-request `busy`. Kept with `Retry-After: 1`.
 pub(super) const APP_QUEUE_FULL_BODY: &[u8] =
     br#"{"error":{"code":"busy","message":"the app socket is busy"}}"#;
+
+/// The reason phrase of an HTTP status this node answers with.
+#[must_use]
+pub const fn reason_phrase(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        202 => "Accepted",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        402 => "Payment Required",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        409 => "Conflict",
+        413 => "Payload Too Large",
+        422 => "Unprocessable Entity",
+        423 => "Locked",
+        429 => "Too Many Requests",
+        431 => "Request Header Fields Too Large",
+        503 => "Service Unavailable",
+        505 => "HTTP Version Not Supported",
+        507 => "Insufficient Storage",
+        _ => "Internal Server Error",
+    }
+}
+
+/// A refusal at `status` with the one error envelope as its body.
+#[must_use]
+pub fn envelope_response(status: u16, error: lastdb_api::Error) -> UdsResponse {
+    let body = serde_json::to_vec(&lastdb_api::ErrorEnvelope::from(error)).unwrap_or_else(|_| {
+        br#"{"error":{"code":"internal","message":"internal error"}}"#.to_vec()
+    });
+    UdsResponse::new(status, reason_phrase(status), body)
+        .with_header("Content-Type", "application/json")
+}
 
 pub(super) fn write_busy_and_close(stream: &mut UnixStream, body: &[u8]) -> io::Result<()> {
     let resp = UdsResponse::new(503, "Service Unavailable", body.to_vec())
@@ -339,21 +373,27 @@ pub enum Received {
     BodyTooLarge(UdsRequest),
 }
 
-fn http_refusal(err: &HttpErr) -> Option<(u16, &'static str)> {
+fn http_refusal(err: &HttpErr) -> Option<(u16, lastdb_api::ErrorCode, &'static str)> {
+    use lastdb_api::ErrorCode;
     match err {
         HttpErr::Silent => None,
-        HttpErr::Bad => Some((400, "Bad Request")),
-        HttpErr::Version => Some((505, "HTTP Version Not Supported")),
-        HttpErr::HeadersLarge => Some((431, "Request Header Fields Too Large")),
-        HttpErr::BodyLarge => Some((413, "Payload Too Large")),
+        HttpErr::Bad => Some((400, ErrorCode::InvalidRequest, "malformed HTTP request")),
+        HttpErr::Version => Some((
+            505,
+            ErrorCode::InvalidRequest,
+            "only HTTP/1.0 and HTTP/1.1 are served",
+        )),
+        HttpErr::HeadersLarge => Some((431, ErrorCode::TooLarge, "request headers are too large")),
+        HttpErr::BodyLarge => Some((413, ErrorCode::TooLarge, "request body is too large")),
     }
 }
 
 fn refuse_http(stream: &mut UnixStream, err: &HttpErr) -> io::Result<Received> {
-    let Some((status, reason)) = http_refusal(err) else {
+    let Some((status, code, message)) = http_refusal(err) else {
         return Ok(Received::Finished);
     };
-    finish_connection(stream, &UdsResponse::new(status, reason, reason.into()))?;
+    let response = envelope_response(status, lastdb_api::Error::new(code, message));
+    finish_connection(stream, &response)?;
     Ok(Received::Finished)
 }
 

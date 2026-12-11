@@ -55,7 +55,6 @@ def prove_share_cli(pub, member, wait):
     database = cli(pub, "db", "create", "share-cli", "--json")["id"]
     schema = definition(SCHEMA, "Hash", ["id", "note"], description_prefix="Share CLI proof ",
                         field_keys={"note": {"alternate_key": True}})
-    schema.pop("source", None)
     pub.act(action="declare_schema", database=database, schema=schema)
     seed = v1.create_item(SCHEMA, {"hash": "seed"}, {"id": "seed", "note": "seed"}, database=database)
     status, reply = pub.post("/v1/write", {"mutations": [seed]})

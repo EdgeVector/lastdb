@@ -1,7 +1,7 @@
 //! Developer Origin App earnings and LastDB Cloud billing credit commands
 //! (`lastdb app earnings` and `lastdb app earnings credit`).
 
-use super::account::{clean_str, ensure_ok, exchange_json, load_cloud_session};
+use super::account::{clean_str, decode_ok, exchange, load_cloud_session};
 use super::print_pretty_json;
 use reqwest::Method;
 use serde_json::json;
@@ -15,16 +15,15 @@ pub(crate) fn developer_earnings(home: &Path, json: bool) -> Result<(), String> 
     let session = load_cloud_session(home)?;
     let (status, body) = crate::block_on(
         "developer earnings",
-        exchange_json(
+        exchange(
             &session,
             Method::GET,
             lastdb_cloud_api::auth::DEVELOPER_EARNINGS_PATH,
-            None,
+            None::<&()>,
         ),
     )?;
-    ensure_ok(status, &body, "developer earnings")?;
-    let parsed: lastdb_cloud_api::auth::DeveloperEarningsResponse = serde_json::from_value(body)
-        .map_err(|_| "developer earnings response had unexpected shape")?;
+    let parsed: lastdb_cloud_api::auth::DeveloperEarningsResponse =
+        decode_ok(status, &body, "developer earnings")?;
     if json {
         print_pretty_json(&json!({
             "ok": true,
@@ -83,21 +82,18 @@ pub(crate) fn developer_bill_credit(
     json: bool,
 ) -> Result<(), String> {
     let session = load_cloud_session(home)?;
-    let payload =
-        serde_json::to_value(lastdb_cloud_api::auth::DeveloperBillCreditRequest { amount_cents })
-            .map_err(|_| "cannot encode billing credit request")?;
+    let payload = lastdb_cloud_api::auth::DeveloperBillCreditRequest { amount_cents };
     let (status, body) = crate::block_on(
         "developer bill credit",
-        exchange_json(
+        exchange(
             &session,
             Method::POST,
             lastdb_cloud_api::auth::DEVELOPER_EARNINGS_CREDIT_PATH,
             Some(&payload),
         ),
     )?;
-    ensure_ok(status, &body, "developer bill credit")?;
-    let parsed: lastdb_cloud_api::auth::DeveloperBillCreditResponse = serde_json::from_value(body)
-        .map_err(|_| "developer bill credit response had unexpected shape")?;
+    let parsed: lastdb_cloud_api::auth::DeveloperBillCreditResponse =
+        decode_ok(status, &body, "developer bill credit")?;
     let credit_id = clean_str(&parsed.credit_id, "credit_id", "developer bill credit")?;
     if json {
         print_pretty_json(&json!({

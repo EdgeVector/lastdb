@@ -61,39 +61,34 @@ nightly to stable is not promised to work.
 
 ## The app API and the SDK
 
-An app talks to a node over a local socket. Two kinds of number describe that
-contract. Both are in `contracts/lastdb_api/src/version.rs`, and a node reports
-them on `GET /api/version`.
+An app talks to a node over a local socket. The contract is the `lastdb_api`
+crate. Two numbers describe it. Both are in `contracts/lastdb_api/src/version.rs`,
+and a node reports them on `GET /api/version`.
 
 | Number | Today | What it describes |
 |---|---|---|
-| `app_api_version` | 1 | The app contract: `/v1/read`, `/v1/write`, and how extensions are served under `/v1/x/<name>`. |
-| `min_supported_app_api_version` | 1 | The oldest app API version whose registry listings this node still reads. |
-| `api_version` | 55 | The full socket protocol, used by the `lastdb` CLI and the SDK. |
-| `min_supported_api_version` | 52 | The oldest socket protocol version this build supports. |
+| `app_api_version` | 2 | The app contract: `/v1/read`, `/v1/write`, and how extensions are served under `/v1/x/<name>`. An app declares it in `lastdb-app.json`. |
+| `api_version` | 56 | The full socket protocol, used by the `lastdb` CLI and the SDKs. |
 
 How they work now:
 
+- There is one version of each and no supported range. A node registers only an
+  app that declares its `app_api_version`, and reads registry listings filed under
+  that version only.
+- The `lastdb` CLI and the SDKs speak exactly one `api_version`. The Rust client's
+  `check_version` and the TypeScript SDK refuse a node of another version.
+- Every request, reply and error is a closed contract type. A node refuses a
+  request with a member the type does not name.
 - `app_api_version` changes only when `/v1/read`, `/v1/write` or the extension
-  mechanism changes in a way that breaks an installed app. Adding an extension,
-  adding a field, or changing the owner-only socket does not change it. The
-  socket `api_version` moves much more often, and it does not move your app's
-  listing in the registry.
-- A node reads registry listings filed under every app API version from
-  `min_supported_app_api_version` through `app_api_version`. Apps you published
-  under an older supported version stay installable.
-- A node does not reject a request because of a version number. The numbers
-  tell a client what the node offers. The SDK reads them: `require_api_version`
-  returns `NodeTooOld` when the node reports a lower `api_version` than your
-  app needs. Check the version at start up if you use a newer call.
-- New features arrive as named extensions, which carry no version. A node lists
-  the ones it has in `extensions` on `GET /api/version`. Probe for an extension
-  before you rely on it.
+  mechanism changes in a way that breaks an installed app. The socket
+  `api_version` moves more often, and it does not move your app's listing in the
+  registry.
+- A node lists its extensions in `extensions` on `GET /api/version`.
 - The behaviors in [What an app may rely on](app-api.md#what-an-app-may-rely-on)
   are checked on every build. Within one app API version that list only grows.
   Rely on a listed behavior, not on something a node happens to do.
 - The OpenAPI documents in `contracts/snapshots/` are generated from the same
-  types, and CI checks a change to them for breaking changes.
+  types. CI requires a new `api_version` for any change to them.
 
 ### Removal policy
 
@@ -102,7 +97,7 @@ From now on:
 - A removal or incompatible change to the app API, the SDK, or a documented
   command is announced in the release notes of a stable release before it
   happens. It then takes effect no earlier than the next stable release.
-- A change that raises `app_api_version` or `min_supported_app_api_version`
+- A change that raises `app_api_version`
   follows the same rule, and the notes name the apps' republish step.
 - Fixing a security problem may be faster. The release notes then say so.
 - While LastDB is alpha, a change may still break you in other ways. The
