@@ -360,7 +360,7 @@ pub enum Error {
     Unexpected(String),
     /// A list split over its limit failed in one part. The parts before it are committed;
     /// `completed` counts their items.
-    Split { completed: usize, error: Box<Error> },
+    Split { completed: usize, error: Box<Self> },
     /// The node speaks another version than this client.
     VersionMismatch {
         field: &'static str,
@@ -1343,13 +1343,13 @@ impl Client {
     ) -> Result<BackupSnapshotGetReply> {
         let mut query: Vec<(&str, String)> = Vec::new();
         if let Some(value) = &request.database {
-            query.push(("database", value.to_string()));
+            query.push(("database", value.clone()));
         }
         if let Some(value) = &request.nonce {
-            query.push(("nonce", value.to_string()));
+            query.push(("nonce", value.clone()));
         }
         if let Some(value) = &request.reclaim {
-            query.push(("reclaim", value.to_string()));
+            query.push(("reclaim", value.clone()));
         }
         let path = with_query("/api/backup/snapshot", &query);
         let reply = self.exchange(&routes::BACKUP_SNAPSHOT_STATUS, &path, None, options)?;

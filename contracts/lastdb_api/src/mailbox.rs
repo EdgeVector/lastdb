@@ -84,7 +84,9 @@ pub enum MailboxEnvironment {
 #[serde(rename_all = "snake_case")]
 pub enum MailboxKind {
     Mailbox,
-    Deliver,
+    /// A delivery object, on the wire `deliver`.
+    #[serde(rename = "deliver")]
+    DeliveryObject,
 }
 
 /// Clear object header. seal authenticates it as associated data; open returns it.

@@ -9,6 +9,7 @@ use app_identity_crypto::{key_id, verifying_key_from_base64, VerifyingKey};
 mod access_diff;
 pub(crate) mod background;
 mod command_names;
+mod dependency_recovery;
 pub(crate) mod dependency_state;
 pub(crate) mod dependency_transaction;
 mod fetch_cache;
@@ -18,6 +19,7 @@ pub mod key_reads;
 pub mod launch;
 pub mod local_checkout;
 pub mod managed;
+mod managed_git_source;
 pub(crate) mod managed_manifest;
 mod managed_manifest_access;
 mod managed_receipt_codec;
@@ -80,8 +82,8 @@ pub(crate) use place_schemas::place_installed as place_installed_schemas;
 pub(crate) use place_schemas::portable_definition_id;
 pub(crate) use register_grant::register_access;
 pub(crate) use transition::{
-    check_publisher, is_entry_revoked_with_rotations,
-    is_tarball_revoked_with_rotations, matching_revocation_with_rotations,
+    check_publisher, is_entry_revoked_with_rotations, is_tarball_revoked_with_rotations,
+    matching_revocation_with_rotations,
 };
 
 pub const RECEIPT_FILE: &str = disk_format::layout::MANAGED_RECEIPT_FILE;

@@ -212,7 +212,7 @@ pub enum Error {
     Unexpected(String),
     /// A list split over its limit failed in one part. The parts before it are committed;
     /// `completed` counts their items.
-    Split { completed: usize, error: Box<Error> },
+    Split { completed: usize, error: Box<Self> },
     /// The node speaks another version than this client.
     VersionMismatch {
         field: &'static str,
@@ -720,16 +720,23 @@ def batch_block(op, schemas):
 '''
 
 
+def _query_text(q, expr):
+    """A String from a query value: clone a string, format anything else (bool, integer)."""
+    types = (q.get("schema") or {}).get("type")
+    is_string = types == "string" or (isinstance(types, list) and "string" in types)
+    return f"{expr}.clone()" if is_string else f"{expr}.to_string()"
+
+
 def query_lines(op):
     lines = ["        let mut query: Vec<(&str, String)> = Vec::new();"]
     for q in op["query"]:
         name = ident(q["name"], op["id"])
         if q["required"]:
-            lines.append(f"        query.push(({rs_str(q['name'])}, request.{name}.to_string()));")
+            lines.append(f"        query.push(({rs_str(q['name'])}, {_query_text(q, 'request.' + name)}));")
         else:
             lines.append(
                 f"        if let Some(value) = &request.{name} {{\n"
-                f"            query.push(({rs_str(q['name'])}, value.to_string()));\n"
+                f"            query.push(({rs_str(q['name'])}, {_query_text(q, 'value')}));\n"
                 f"        }}"
             )
     return "\n".join(lines)

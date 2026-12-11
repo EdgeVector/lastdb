@@ -17,6 +17,7 @@ mod select;
 mod service;
 mod service_cmds;
 mod service_jobfile;
+mod service_stop;
 mod setup_service;
 mod stage;
 mod state;

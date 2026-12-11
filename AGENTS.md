@@ -145,8 +145,8 @@ This authorizes the release smoke test in
 `.github/workflows/stable-release.yml`,
 `scripts/release/stable_plan.py`, `scripts/release/stable_tap.py`,
 `scripts/release/stable_publish.py`,
-`scripts/release/nightly_package.py`, and its packaged-program helper
-`scripts/release/nightly_probe.py`. They use only fresh generated CI homes and public packaged
+`scripts/release/nightly_package.py`, and its packaged-program helpers
+`scripts/release/nightly_probe.py` and `scripts/release/packaged_sdks.py`. They use only fresh generated CI homes and public packaged
 programs.
 
 Keep all other test targets retired. No local benchmarks or runtime proofs

@@ -8,6 +8,8 @@ use zeroize::Zeroizing;
 
 #[path = "cloud_cmds/account.rs"]
 mod account;
+#[path = "cloud_cmds/dev_key_cmds.rs"]
+mod dev_key_cmds;
 #[path = "cloud_cmds/dev_keys.rs"]
 mod dev_keys;
 #[path = "cloud_cmds/earnings.rs"]

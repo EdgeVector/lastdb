@@ -145,7 +145,7 @@ async fn fetch(request: &MailboxFetchRequest, host: &Host) -> Result<MailboxFetc
         .map_err(|_| bad("invalid address"))?;
     let kind = match request.kind {
         MailboxKind::Mailbox => encrypted_mailbox::ObjectKind::Mailbox,
-        MailboxKind::Deliver => encrypted_mailbox::ObjectKind::DeliverObject,
+        MailboxKind::DeliveryObject => encrypted_mailbox::ObjectKind::DeliverObject,
     };
     let object = crate::mailbox::fetch_public(
         request_environment(request.environment, host)?,

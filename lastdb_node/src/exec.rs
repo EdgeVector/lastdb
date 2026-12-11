@@ -6,7 +6,6 @@
 //! handler and writes the reply; every refusal is one `ErrorEnvelope`.
 
 use std::future::Future;
-use std::time::Duration;
 
 use fold_db::access::AccessContext;
 use lastdb_api::limits::headers::{IDEMPOTENCY_KEY, X_LASTDB_APP};
@@ -16,7 +15,6 @@ use lastdb_api::{Error, ErrorCode};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 use crate::lastdb_uds::uds_router::Matched;
-use crate::lastdb_uds::{admin_handler_timeout, handler_timeout};
 
 mod admin_routes;
 mod alternate_index_route;
@@ -25,6 +23,7 @@ mod app_bindings;
 mod app_bindings_ext;
 mod app_data;
 mod backup_routes;
+mod budget;
 mod calling_app;
 mod database_owned;
 mod database_routes;
@@ -37,8 +36,11 @@ mod query;
 mod reply;
 mod route_body;
 mod schema_declare;
+mod schema_names;
 mod schema_routes;
 mod status_reply;
+mod store_errors;
+mod uds_conn;
 mod uds_server;
 mod wire;
 
@@ -47,24 +49,7 @@ use reply::{error_reply, reply};
 pub use schema_declare::normalize_app_manifest_schema;
 pub use uds_server::UdsServer;
 
-/// Run `fut` within `budget`. Past it the reply is a `busy` refusal.
-pub(in crate::exec) async fn with_handler_timeout_budget<F: Future<Output = UdsResponse>>(
-    ctx: &AccessContext,
-    budget: Duration,
-    fut: F,
-) -> UdsResponse {
-    tokio::time::timeout(budget, fut).await.unwrap_or_else(|_| {
-        tracing::warn!(
-            caller = %ctx.user_id,
-            timeout_secs = budget.as_secs(),
-            "uds handler deadline exceeded; returning 503"
-        );
-        error_reply(Error::new(
-            ErrorCode::Busy,
-            "node is busy: handler deadline exceeded; retry after 1s",
-        ))
-    })
-}
+pub(in crate::exec) use budget::{route_budget, with_handler_timeout_budget};
 
 /// Run one matched route on the runtime, within its budget.
 pub(in crate::exec) fn block_on_route(
@@ -361,42 +346,4 @@ pub(in crate::exec) async fn store_route(
     }
     // Health, the binds and the app API are answered before a request reaches here.
     crate::lastdb_uds::uds_router::not_found_response()
-}
-
-/// The wall-clock budget of one route.
-#[must_use]
-pub(in crate::exec) fn route_budget(matched: &Matched) -> Duration {
-    let admin = matched.is::<DbSchemasRoute>()
-        || matched.is::<DatabaseDbSchemasRoute>()
-        || matched.is::<DbDeleteLedgerRoute>()
-        || matched.is::<DatabaseDbDeleteLedgerRoute>()
-        || matched.is::<DbAlternateIndexRoute>()
-        || matched.is::<DatabaseDbAlternateIndexRoute>()
-        || matched.is::<AppsDeclareSchemaRoute>()
-        || matched.is::<DatabaseAppsDeclareSchemaRoute>()
-        || matched.is::<DropSchemaRoute>()
-        || matched.is::<DatabaseDropSchemaRoute>()
-        || matched.is::<BackupSnapshotStatusRoute>()
-        || matched.is::<BackupSnapshotRequestRoute>()
-        || matched.is::<CloudWakeRoute>();
-    if admin {
-        admin_handler_timeout()
-    } else if matched.is::<StatusRoute>() || matched.is::<OpsRoute>() {
-        Duration::from_secs(2)
-    } else if matched.is::<AdminShedRoute>() || matched.is::<DatabaseAdminShedRoute>() {
-        Duration::from_secs(60)
-    } else if matched.is::<SystemBootIdentityRoute>() {
-        Duration::from_secs(1)
-    } else if matched.is::<SystemPrepareStopRoute>() {
-        // The handler applies its own deadline (`deadline_ms`, at most `MAX_DEADLINE_MS`);
-        // this budget only keeps the reply an error envelope.
-        Duration::from_millis(crate::prepare_stop::MAX_DEADLINE_MS)
-            .saturating_add(admin_handler_timeout())
-    } else if matched.is::<DatabasesRoute>() || matched.is::<MailboxRoute>() {
-        // The handler applies the real deadline. This budget only keeps the reply an
-        // error envelope.
-        admin_handler_timeout().saturating_add(handler_timeout())
-    } else {
-        handler_timeout()
-    }
 }

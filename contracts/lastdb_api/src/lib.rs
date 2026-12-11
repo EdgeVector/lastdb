@@ -28,7 +28,9 @@ pub mod cli;
 pub mod databases_reply;
 pub mod databases_req;
 pub mod error;
+pub mod error_detail;
 pub mod limits;
+mod literal_tag;
 pub mod local;
 pub mod mailbox;
 #[cfg(feature = "schema")]
@@ -41,6 +43,7 @@ pub mod range;
 pub mod read;
 pub mod route;
 pub mod schema_def;
+pub mod schema_parts;
 pub mod sdk_routes;
 pub mod tags;
 pub mod types;

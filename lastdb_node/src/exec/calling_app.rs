@@ -47,10 +47,8 @@ pub(in crate::exec) fn active_database() -> Option<Arc<str>> {
 
 fn into_grant(list: AppRegisterNameList) -> Result<SchemaGrant, HostError> {
     match list {
-        AppRegisterNameList::All(marker) if marker == app_identity_crypto::ALL_SCHEMAS => {
-            Ok(SchemaGrant::All)
-        }
-        AppRegisterNameList::All(_) => Err(HostError::new(400, "invalid app grant")),
+        // AllSchemas parses only from "*", so the marker needs no second check.
+        AppRegisterNameList::All(_) => Ok(SchemaGrant::All),
         AppRegisterNameList::Names(names) => Ok(SchemaGrant::Names(names)),
     }
 }

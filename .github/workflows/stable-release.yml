@@ -16,6 +16,7 @@ on:
       - 'contracts/snapshots/lastdb-app-api.openapi.json'
       - 'scripts/harness.py'
       - 'scripts/release/nightly_*.py'
+      - 'scripts/release/packaged_sdks.py'
       - 'contracts/lastdb_api/**'
       # The smoke test runs the app contract conformance check on the shipped bundle.
       - 'scripts/operations/app_contract_*.py'
@@ -230,7 +231,7 @@ jobs:
           SOURCE_SHA: ${{ needs.plan.outputs.source }}
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          python3 scripts/release/nightly_probe.py --packaged-sdks \
+          python3 scripts/release/packaged_sdks.py \
             --bundle "$RUNNER_TEMP/stable-bundles/lastdb-$TARGET.tar.gz" \
             --manifest "$RUNNER_TEMP/stable-bundles/lastdb-$TARGET.manifest.json" \
             --version "$VERSION" --source "$SOURCE_SHA" \

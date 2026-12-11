@@ -1,0 +1,123 @@
+//! The macros that turn the route table in the parent module into marker types,
+//! [`super::ROUTES`] and the OpenAPI schema registration. Each expands in the parent module,
+//! so the names it uses resolve there.
+
+macro_rules! route_responses {
+    ($reply:ident;) => {
+        &[RouteResponse { status: "200", schema: stringify!($reply) }]
+    };
+    ($reply:ident; $($status:literal $ok:ident),+) => {
+        &[$(RouteResponse { status: $status, schema: stringify!($ok) }),+]
+    };
+}
+
+macro_rules! route_batch {
+    (@sum) => {
+        None
+    };
+    (@sum $sum:literal) => {
+        Some($sum)
+    };
+    () => {
+        None
+    };
+    ($field:literal => $reply:literal max $limit:ident $(sum $sum:literal)?) => {
+        Some(BatchLimit {
+            field: $field,
+            reply_field: $reply,
+            limit: $limit,
+            constant: stringify!($limit),
+            sum_field: route_batch!(@sum $($sum)?),
+        })
+    };
+}
+
+macro_rules! route_request_name {
+    (None, $req:ident) => {
+        ""
+    };
+    ($body:ident, $req:ident) => {
+        stringify!($req)
+    };
+}
+
+#[cfg(feature = "schema")]
+macro_rules! route_register_request {
+    ($generator:ident, Json, $req:ident) => {
+        let _ = $generator.subschema_for::<$req>();
+    };
+    ($generator:ident, OptionalJson, $req:ident) => {
+        let _ = $generator.subschema_for::<$req>();
+    };
+    ($generator:ident, $body:ident, $req:ident) => {};
+}
+
+#[cfg(feature = "schema")]
+macro_rules! route_query_schema {
+    ($operation_id:ident, $id:literal, Query, $req:ident) => {
+        if $operation_id == $id {
+            return Some(schemars::schema_for!($req));
+        }
+    };
+    ($operation_id:ident, $id:literal, $body:ident, $req:ident) => {};
+}
+
+macro_rules! routes {
+    ($(
+        $marker:ident: $surface:ident $method:ident $path:literal, $id:literal,
+        $body:ident($req:ident) => $reply:ident $([$($status:literal $ok:ident),+])?,
+        headers [$($header:expr),*],
+        $(batch $bfield:literal => $breply:literal max $blimit:ident $(sum $bsum:literal)?,)?
+        $summary:literal;
+    )+) => {
+        $(
+            #[doc = $summary]
+            #[doc = ""]
+            #[doc = concat!("`", stringify!($method), " ", $path, "`, operation id `", $id, "`.")]
+            #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+            pub struct $marker;
+
+            impl Route for $marker {
+                const METHOD: Method = Method::$method;
+                const PATH: &'static str = $path;
+                const INFO: RouteInfo = RouteInfo {
+                    method: Method::$method,
+                    path: $path,
+                    surface: Surface::$surface,
+                    operation_id: $id,
+                    summary: $summary,
+                    body: Body::$body,
+                    request: route_request_name!($body, $req),
+                    reply: stringify!($reply),
+                    responses: route_responses!($reply; $($($status $ok),+)?),
+                    headers: &[CLIENT_HEADER, $($header),*],
+                    batch: route_batch!($($bfield => $breply max $blimit $(sum $bsum)?)?),
+                };
+                type Request = $req;
+                type Reply = $reply;
+            }
+        )+
+
+        /// Every route of both sockets: the 6 app routes first, then the 49 owner routes.
+        pub const ROUTES: &[RouteInfo] = &[$(<$marker as Route>::INFO),+];
+
+        /// Register the request and response schemas of every route of `surface`.
+        #[cfg(feature = "schema")]
+        pub(crate) fn register_schemas(generator: &mut schemars::SchemaGenerator, surface: Surface) {
+            $(
+                if Surface::$surface == surface {
+                    route_register_request!(generator, $body, $req);
+                    let _ = generator.subschema_for::<$reply>();
+                    $($( let _ = generator.subschema_for::<$ok>(); )+)?
+                }
+            )+
+        }
+
+        /// The query parameter schema of a route whose body is [`Body::Query`].
+        #[cfg(feature = "schema")]
+        pub(crate) fn query_schema(operation_id: &str) -> Option<schemars::Schema> {
+            $( route_query_schema!(operation_id, $id, $body, $req); )+
+            None
+        }
+    };
+}

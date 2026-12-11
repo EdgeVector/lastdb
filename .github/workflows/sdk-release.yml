@@ -31,6 +31,7 @@ on:
       - 'scripts/release/sdk_package_check.py'
       - 'scripts/release/nightly_package.py'
       - 'scripts/release/nightly_probe.py'
+      - 'scripts/release/packaged_sdks.py'
       - 'contracts/snapshots/lastdb-app-api.openapi.json'
       - 'contracts/lastdb_api/**'
       - '.github/workflows/sdk-release.yml'

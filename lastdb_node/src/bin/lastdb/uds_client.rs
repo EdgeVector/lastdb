@@ -8,14 +8,13 @@
 use lastdb_api::limits::headers::X_LASTDB_CLIENT;
 use lastdb_api::limits::sockets::OWNER_SOCKET_FILE_NAME;
 use lastdb_api::read::{ReadItem, ReadRequest, ReadResult};
-use lastdb_api::route::{HealthRoute, ReadRoute, VersionRoute};
+use lastdb_api::route::ReadRoute;
 use lastdb_api::{Body, Error, ErrorCode, ErrorEnvelope, Method, NoRequest, Route};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::Command as ProcessCommand;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
@@ -258,106 +257,11 @@ pub(crate) fn print_pretty_json<T: Serialize + ?Sized>(value: &T) {
     );
 }
 
-pub(crate) fn probe_health(socket: &Path) -> Result<(), String> {
-    Client::at(socket)
-        .timeout(Duration::from_secs(2))
-        .get::<HealthRoute>()
-        .map(|_| ())
-        .map_err(|error| describe(&error))
-}
-
-pub(crate) fn require_reachable(socket: &Path) -> Result<(), String> {
-    probe_health(socket).map_err(|_| {
-        format!(
-            "lastdbd not reachable at {} — start the daemon first",
-            socket.display()
-        )
-    })
-}
-
-/// The home and the owner socket the CLI talks to. `LASTDB_SOCKET_PATH` names the socket
-/// when no `--data-dir` is given.
-pub(crate) fn resolve_client_home_and_socket(
-    data_dir: Option<PathBuf>,
-) -> Result<(PathBuf, PathBuf), String> {
-    let env_sock = data_dir
-        .is_none()
-        .then(|| std::env::var_os("LASTDB_SOCKET_PATH"))
-        .flatten()
-        .filter(|v| !v.is_empty());
-    let home = lastdb_node::host::resolve_home(data_dir)?;
-    let sock = match env_sock {
-        Some(p) => lastdb_node::profile::paths::expand_tilde_path(p)?,
-        None => home.join(OWNER_SOCKET_FILE_NAME),
-    };
-    Ok((home, sock))
-}
-
-/// The build that serves registry commands, where its build string came from, and the app
-/// API version it serves.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RunningNode {
-    pub(crate) build: String,
-    /// `socket` (the running node answered), `lastdbd` (the sibling binary), or `cli`.
-    pub(crate) source: &'static str,
-    pub(crate) app_api_version: u32,
-}
-
-/// The running node's build and app API version from `/api/version`. When no node answers,
-/// the build of the sibling `lastdbd`, or of this CLI, and the app API version compiled in.
-pub(crate) fn running_node(home: &Path) -> RunningNode {
-    let sock = crate::app_sandbox::caller_is_sandboxed()
-        .then(|| std::env::var_os("LASTDB_SOCKET_PATH"))
-        .flatten()
-        .filter(|v| !v.is_empty())
-        .and_then(|v| lastdb_node::profile::paths::expand_tilde_path(v).ok())
-        .unwrap_or_else(|| home.join(OWNER_SOCKET_FILE_NAME));
-    if let Ok(version) = Client::at(sock)
-        .timeout(Duration::from_secs(2))
-        .get::<VersionRoute>()
-    {
-        return RunningNode {
-            build: version.build,
-            source: "socket",
-            app_api_version: version.app_api_version,
-        };
-    }
-    let app_api_version = lastdb_api::APP_API_VERSION;
-    let sibling = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|p| p.join("lastdbd")));
-    for c in sibling.into_iter().chain([PathBuf::from("lastdbd")]) {
-        let Ok(out) = ProcessCommand::new(c)
-            .arg("--version")
-            .env("RUST_LOG", "off")
-            .output()
-        else {
-            continue;
-        };
-        if !out.status.success() {
-            continue;
-        }
-        for l in String::from_utf8_lossy(&out.stdout).lines() {
-            if let Some(b) = l
-                .trim()
-                .strip_prefix("lastdbd ")
-                .map(str::trim)
-                .filter(|b| !b.is_empty())
-            {
-                return RunningNode {
-                    build: b.to_string(),
-                    source: "lastdbd",
-                    app_api_version,
-                };
-            }
-        }
-    }
-    RunningNode {
-        build: lastdb_node::version::build_version().to_string(),
-        source: "cli",
-        app_api_version,
-    }
-}
+#[path = "uds_client/probe.rs"]
+mod probe;
+pub(crate) use probe::{
+    probe_health, require_reachable, resolve_client_home_and_socket, running_node, RunningNode,
+};
 
 type RawErr = (&'static str, std::io::Error, Duration);
 

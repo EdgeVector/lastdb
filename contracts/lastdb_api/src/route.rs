@@ -10,13 +10,18 @@
 //! `/api/databases/{database}/` has the operation id of the unscoped route with the prefix
 //! `database`.
 
-use serde::{Deserialize, Serialize};
-
-use crate::limits::headers::{
-    IDEMPOTENCY_KEY, X_LASTDB_APP, X_LASTDB_CLIENT, X_LASTDB_CONSUMER_PID, X_LASTDB_LAUNCHER_DIR,
-    X_LASTDB_REGISTER_ONLY,
-};
 use crate::limits::{MAX_MUTATIONS, READS_PER_REQUEST};
+
+#[macro_use]
+mod macros;
+mod headers;
+mod queries;
+
+pub use headers::{
+    HeaderSource, RouteHeader, APP_HEADER, CLIENT_HEADER, CONSUMER_PID_HEADER, IDEMPOTENCY_HEADER,
+    LAUNCHER_DIR_HEADER, REGISTER_ONLY_HEADER,
+};
+pub use queries::{BackupSnapshotQuery, DeleteLedgerQuery, ListSchemasQuery};
 
 /// HTTP method of a route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -76,84 +81,6 @@ pub trait Route {
     type Reply;
 }
 
-/// Where a client takes the value of a request header from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum HeaderSource {
-    /// The client's own label.
-    ClientName,
-    /// The app id the client acts as (see [`crate::limits::sockets::SOCKET_RULE`]).
-    AppId,
-    /// The id of the calling process.
-    ProcessId,
-    /// The caller passes the value with the one call.
-    Caller,
-}
-
-impl HeaderSource {
-    /// The name the OpenAPI documents use (`x-lastdb-header-source`).
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::ClientName => "client_name",
-            Self::AppId => "app_id",
-            Self::ProcessId => "process_id",
-            Self::Caller => "caller",
-        }
-    }
-}
-
-/// One request header a route reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct RouteHeader {
-    pub name: &'static str,
-    /// The node refuses the request without it.
-    pub required: bool,
-    pub source: HeaderSource,
-}
-
-/// `X-LastDB-Client`, read by every route for `GET /api/ops`.
-pub const CLIENT_HEADER: RouteHeader = RouteHeader {
-    name: X_LASTDB_CLIENT,
-    required: false,
-    source: HeaderSource::ClientName,
-};
-
-/// `X-LastDB-App`. The app socket requires it on every route (the `app` security scheme);
-/// a bound capability socket and the owner socket do not.
-pub const APP_HEADER: RouteHeader = RouteHeader {
-    name: X_LASTDB_APP,
-    required: false,
-    source: HeaderSource::AppId,
-};
-
-/// `Idempotency-Key`, a retry key the caller chooses.
-pub const IDEMPOTENCY_HEADER: RouteHeader = RouteHeader {
-    name: IDEMPOTENCY_KEY,
-    required: false,
-    source: HeaderSource::Caller,
-};
-
-/// `X-LastDB-Consumer-Pid`, the process that keeps a bound socket alive.
-pub const CONSUMER_PID_HEADER: RouteHeader = RouteHeader {
-    name: X_LASTDB_CONSUMER_PID,
-    required: false,
-    source: HeaderSource::ProcessId,
-};
-
-/// `X-LastDB-Launcher-Dir`, the launcher directory an app bind registers.
-pub const LAUNCHER_DIR_HEADER: RouteHeader = RouteHeader {
-    name: X_LASTDB_LAUNCHER_DIR,
-    required: false,
-    source: HeaderSource::Caller,
-};
-
-/// `X-LastDB-Register-Only`: `1` registers the launcher directory without binding.
-pub const REGISTER_ONLY_HEADER: RouteHeader = RouteHeader {
-    name: X_LASTDB_REGISTER_ONLY,
-    required: false,
-    source: HeaderSource::Caller,
-};
-
 /// The list field of a route's request that holds at most `limit` items, and the list field of
 /// its reply that answers them in order. A client splits a longer list into calls of at most
 /// `limit` items and joins the reply lists in order. Each call commits on its own.
@@ -199,175 +126,6 @@ pub struct RouteInfo {
     pub batch: Option<BatchLimit>,
 }
 
-/// Query parameters of `GET /api/schemas`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct ListSchemasQuery {
-    /// Include every definition field of each schema.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "bool"))]
-    pub include_full: Option<bool>,
-    /// Include definition_id and field_keys.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "bool"))]
-    pub include_definition_ids: Option<bool>,
-    /// Include the stored definition the definition id hashes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "bool"))]
-    pub include_definitions: Option<bool>,
-}
-
-/// Query parameters of `GET /api/backup/snapshot`. Name nonce or reclaim.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct BackupSnapshotQuery {
-    /// Database selector; omitted: the default database.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    pub database: Option<String>,
-    /// Snapshot request nonce.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    pub nonce: Option<String>,
-    /// Sweep request nonce.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    pub reclaim: Option<String>,
-}
-
-/// Query parameters of `GET /api/db/delete-ledger`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct DeleteLedgerQuery {
-    /// Most entries to return. Default and cap 10000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "usize"))]
-    pub limit: Option<usize>,
-}
-
-macro_rules! route_responses {
-    ($reply:ident;) => {
-        &[RouteResponse { status: "200", schema: stringify!($reply) }]
-    };
-    ($reply:ident; $($status:literal $ok:ident),+) => {
-        &[$(RouteResponse { status: $status, schema: stringify!($ok) }),+]
-    };
-}
-
-macro_rules! route_batch {
-    (@sum) => {
-        None
-    };
-    (@sum $sum:literal) => {
-        Some($sum)
-    };
-    () => {
-        None
-    };
-    ($field:literal => $reply:literal max $limit:ident $(sum $sum:literal)?) => {
-        Some(BatchLimit {
-            field: $field,
-            reply_field: $reply,
-            limit: $limit,
-            constant: stringify!($limit),
-            sum_field: route_batch!(@sum $($sum)?),
-        })
-    };
-}
-
-macro_rules! route_request_name {
-    (None, $req:ident) => {
-        ""
-    };
-    ($body:ident, $req:ident) => {
-        stringify!($req)
-    };
-}
-
-#[cfg(feature = "schema")]
-macro_rules! route_register_request {
-    ($generator:ident, Json, $req:ident) => {
-        let _ = $generator.subschema_for::<$req>();
-    };
-    ($generator:ident, OptionalJson, $req:ident) => {
-        let _ = $generator.subschema_for::<$req>();
-    };
-    ($generator:ident, $body:ident, $req:ident) => {};
-}
-
-#[cfg(feature = "schema")]
-macro_rules! route_query_schema {
-    ($operation_id:ident, $id:literal, Query, $req:ident) => {
-        if $operation_id == $id {
-            return Some(schemars::schema_for!($req));
-        }
-    };
-    ($operation_id:ident, $id:literal, $body:ident, $req:ident) => {};
-}
-
-macro_rules! routes {
-    ($(
-        $marker:ident: $surface:ident $method:ident $path:literal, $id:literal,
-        $body:ident($req:ident) => $reply:ident $([$($status:literal $ok:ident),+])?,
-        headers [$($header:expr),*],
-        $(batch $bfield:literal => $breply:literal max $blimit:ident $(sum $bsum:literal)?,)?
-        $summary:literal;
-    )+) => {
-        $(
-            #[doc = $summary]
-            #[doc = ""]
-            #[doc = concat!("`", stringify!($method), " ", $path, "`, operation id `", $id, "`.")]
-            #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-            pub struct $marker;
-
-            impl Route for $marker {
-                const METHOD: Method = Method::$method;
-                const PATH: &'static str = $path;
-                const INFO: RouteInfo = RouteInfo {
-                    method: Method::$method,
-                    path: $path,
-                    surface: Surface::$surface,
-                    operation_id: $id,
-                    summary: $summary,
-                    body: Body::$body,
-                    request: route_request_name!($body, $req),
-                    reply: stringify!($reply),
-                    responses: route_responses!($reply; $($($status $ok),+)?),
-                    headers: &[CLIENT_HEADER, $($header),*],
-                    batch: route_batch!($($bfield => $breply max $blimit $(sum $bsum)?)?),
-                };
-                type Request = $req;
-                type Reply = $reply;
-            }
-        )+
-
-        /// Every route of both sockets: the 6 app routes first, then the 49 owner routes.
-        pub const ROUTES: &[RouteInfo] = &[$(<$marker as Route>::INFO),+];
-
-        /// Register the request and response schemas of every route of `surface`.
-        #[cfg(feature = "schema")]
-        pub(crate) fn register_schemas(generator: &mut schemars::SchemaGenerator, surface: Surface) {
-            $(
-                if Surface::$surface == surface {
-                    route_register_request!(generator, $body, $req);
-                    let _ = generator.subschema_for::<$reply>();
-                    $($( let _ = generator.subschema_for::<$ok>(); )+)?
-                }
-            )+
-        }
-
-        /// The query parameter schema of a route whose body is [`Body::Query`].
-        #[cfg(feature = "schema")]
-        pub(crate) fn query_schema(operation_id: &str) -> Option<schemars::Schema> {
-            $( route_query_schema!(operation_id, $id, $body, $req); )+
-            None
-        }
-    };
-}
-
 use crate::app_bind::{AppBindExtensionReply, AppBindExtensionRequest};
 use crate::changes::{ChangesReply, ChangesRequest};
 use crate::databases_reply::{
@@ -394,6 +152,8 @@ use crate::sdk_routes::{
     AcceptDatabaseLinkRequest, AutoIdentityReply, CliOpsJson, CreateDatabaseRequest,
     SchemaDetailReply, SchemasListReply, VersionReply,
 };
+#[cfg(feature = "schema")]
+use crate::write::{WritePending, WriteResult};
 use crate::write::{WriteReply, WriteRequest};
 
 routes! {
