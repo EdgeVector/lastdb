@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import argparse
 import base64
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -40,6 +40,16 @@ def load(path):
     return result
 
 
+# The first Monday of the fortnightly stable cadence. A scheduled run publishes only every
+# second Monday from here; a manual dispatch publishes on any day.
+CADENCE_START = date(2026, 12, 14)
+
+
+def cadence_due(today):
+    days = (today - CADENCE_START).days
+    return days >= 0 and days % 14 == 0
+
+
 def make(output):
     source = _capture(["git", "rev-parse", "HEAD"]).strip()
     event = os.environ["GITHUB_EVENT_NAME"]
@@ -48,7 +58,8 @@ def make(output):
         raise ValueError("Stable publication only runs from main")
     if _capture(["git", "status", "--porcelain"]).strip():
         raise ValueError("Release source must be clean")
-    if publish:
+    off_week = event == "schedule" and not cadence_due(datetime.now(timezone.utc).date())
+    if publish and not off_week:
         # Stop at once when a gate of this source was cancelled or failed; wait only for running gates.
         choose_source(source)
     formula = api(f"repos/{TAP}/contents/Formula/lastdb.rb?ref=main")
@@ -64,7 +75,7 @@ def make(output):
             "run_url": f"https://github.com/EdgeVector/lastdb/actions/runs/{os.environ['GITHUB_RUN_ID']}"}
     marker = f"<!-- lastdb-stable:v1 source={source} "
     rows = api(f"repos/{TAP}/releases?per_page=100")
-    skip = publish and any(not row["draft"] and not row["prerelease"] and marker in row.get("body", "") for row in rows)
+    skip = publish and (off_week or any(not row["draft"] and not row["prerelease"] and marker in row.get("body", "") for row in rows))
     Path(output).write_text(json.dumps(plan, indent=2) + "\n")
     with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
         for key in ("source", "version", "tag", "base"):

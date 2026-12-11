@@ -42,6 +42,14 @@ What these promises do not cover:
   [what moves and what does not](home-format-change.md#what-moves-and-what-does-not).
 - Alpha means bugs exist. Keep your own copy of data you cannot lose.
 
+## How often stable changes
+
+A new stable release is cut every second Monday, starting 14 December 2026. It
+is cut only from a `main` commit that passed every gate: CI, benchmarks, security
+analysis, and a smoke test of the signed and notarized build. The release notes
+list the merged changes. Between those Mondays stable does not move, except for a
+security fix, which may be cut sooner.
+
 ## The nightly channel gives none of this
 
 The nightly channel changes every day and may change anything, including the

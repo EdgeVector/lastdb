@@ -2,7 +2,8 @@ name: Stable Homebrew release
 
 on:
   schedule:
-    - cron: '45 7 * * *'
+    # Every Monday. stable_plan.py skips the Mondays that are not on the fortnightly cadence.
+    - cron: '45 7 * * 1'
   workflow_dispatch:
   pull_request:
     paths:
