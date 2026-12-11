@@ -222,7 +222,7 @@ device is another writer of the same node key. It is not a grantee.
 A paired device holds the node seed, so it is the owner. There is no per-device
 node-key revoke and no node-key rotation. Publisher, developer, and app keys
 still revoke through `lastdb app revoke`, `lastdb app publish-key revoke`, and
-`lastdb cloud developer-key revoke`. `lastdb share remove-member` ends a grant;
+`lastdb cloud developer-key revoke`. The `remove_member` database action ends a grant;
 it does not unpair a device that already holds the seed. Destroying the
 one-time key on import is cleanup, not a new revocation protocol.
 

@@ -22,7 +22,7 @@
 //! There is no per-device node-key revoke and no node-key rotation. Publisher,
 //! developer, and app keys still revoke through `lastdb app revoke`,
 //! `lastdb app publish-key revoke`, and `lastdb cloud developer-key revoke`.
-//! A grant's end time is `lastdb share remove-member`, which does not unpair a
+//! Ending a grant (the `remove_member` database action) does not unpair a
 //! device that already holds the seed. The one-time key is destroyed on import;
 //! that is cleanup, not a new revocation protocol.
 
