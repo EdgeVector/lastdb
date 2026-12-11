@@ -6,6 +6,10 @@ use super::{
 };
 use cloud_backup_protocol::{AccountId, Id};
 use fold_db::security::Ed25519KeyPair;
+use lastdb_api::cli::cloud::{
+    CloudBackupInitJson, CloudConnectExistingJson, CloudConnectJson, BACKUP_INIT_SCHEMA,
+    CLOUD_CONNECT_SCHEMA,
+};
 use lastdb_node::cloud::{
     register_native_device, SavedConnection, SavedCredentials, CLOUD_CREDENTIALS_FILE,
 };
@@ -97,12 +101,19 @@ fn initialize(
     target.write(PHRASE_FILE, phrase.as_bytes())?;
     target.commit()?;
     print_backup(
-        &serde_json::json!({
-            "schema": "lastdb.native-backup-init.v1", "ok": true, "environment": env.as_str(),
-            "account_id": account, "home": destination, "recovery_phrase_file": phrase_path,
-            "cloud_sync_off": true, "local_store_opened": false, "network_request": false,
-            "identity_seed_output": false, "recovery_phrase_output": false,
-        }),
+        &CloudBackupInitJson {
+            schema: BACKUP_INIT_SCHEMA.to_owned(),
+            ok: true,
+            environment: env.as_str().to_owned(),
+            account_id: account,
+            home: destination.to_string_lossy().into_owned(),
+            recovery_phrase_file: phrase_path.to_string_lossy().into_owned(),
+            cloud_sync_off: true,
+            local_store_opened: false,
+            network_request: false,
+            identity_seed_output: false,
+            recovery_phrase_output: false,
+        },
         json,
     )
 }
@@ -192,19 +203,28 @@ fn connect(
     let emit = |registered: bool, api_key: Option<Zeroizing<String>>| -> Result<(), String> {
         let restart_required = wake_and_check_restart(data_dir_explicit, home);
         lastdb_node::log_sync::request_wake(home);
-        let mut out = serde_json::json!({
-            "schema": "lastdb.native-backup-connect.v1", "ok": true, "environment": env.as_str(),
-            "account_id": account_id, "home": home, "credential_file": CLOUD_CREDENTIALS_FILE,
-            "cloud_sync_off": false, "local_store_opened": false,
-            "local_store_read_only": false, "database_writer_opened": false,
-            "registration_attempted": registered, "credentials_saved": true,
-            "api_key_output": false, "restored_home": false,
-            "automatic_backup_enabled": !restart_required,
-        });
-        if restart_required {
-            out["restart_required"] = serde_json::json!(true);
-        }
-        attach_prod_payment_guidance(env, &account_id, api_key, &mut out, json);
+        let payment = prod_payment_guidance(env, &account_id, api_key, json);
+        let out = CloudConnectJson {
+            schema: CLOUD_CONNECT_SCHEMA.to_owned(),
+            ok: true,
+            environment: env.as_str().to_owned(),
+            account_id: account_id.as_str().to_owned(),
+            home: home.to_string_lossy().into_owned(),
+            credential_file: CLOUD_CREDENTIALS_FILE.to_owned(),
+            cloud_sync_off: false,
+            local_store_opened: false,
+            local_store_read_only: false,
+            database_writer_opened: false,
+            registration_attempted: registered,
+            credentials_saved: true,
+            api_key_output: false,
+            restored_home: false,
+            automatic_backup_enabled: !restart_required,
+            restart_required: restart_required.then_some(true),
+            subscription_status: payment.subscription_status,
+            payment_required: payment.payment_required,
+            next_step: payment.next_step,
+        };
         print_backup(&out, json)?;
         print_connect_guidance(restart_required, json);
         Ok(())
@@ -291,29 +311,40 @@ fn connect_existing(
     .map_err(|e| e.to_string())?;
     let restart_required = wake_and_check_restart(data_dir_explicit, home);
     lastdb_node::log_sync::request_wake(home);
-    let mut out = serde_json::json!({
-        "ok": true, "environment": env.as_str(), "account_id": account_id,
-        "credentials_saved": true, "registration_attempted": false,
-        "automatic_backup_enabled": !restart_required,
-    });
-    if restart_required {
-        out["restart_required"] = serde_json::json!(true);
-    }
-    attach_prod_payment_guidance(env, &account_id, Some(api_key), &mut out, json);
+    let payment = prod_payment_guidance(env, &account_id, Some(api_key), json);
+    let out = CloudConnectExistingJson {
+        ok: true,
+        environment: env.as_str().to_owned(),
+        account_id: account_id.as_str().to_owned(),
+        credentials_saved: true,
+        registration_attempted: false,
+        automatic_backup_enabled: !restart_required,
+        restart_required: restart_required.then_some(true),
+        subscription_status: payment.subscription_status,
+        payment_required: payment.payment_required,
+        next_step: payment.next_step,
+    };
     print_backup(&out, json)?;
     print_connect_guidance(restart_required, json);
     Ok(())
 }
 
-fn attach_prod_payment_guidance(
+/// The payment fields of a connect output. All absent on a dev connection.
+#[derive(Default)]
+struct PaymentGuidance {
+    subscription_status: Option<String>,
+    payment_required: Option<bool>,
+    next_step: Option<String>,
+}
+
+fn prod_payment_guidance(
     env: Environment,
     account_id: &AccountId,
     api_key: Option<Zeroizing<String>>,
-    output: &mut serde_json::Value,
     json: bool,
-) {
+) -> PaymentGuidance {
     if env != Environment::Prod {
-        return;
+        return PaymentGuidance::default();
     }
     let status = api_key.and_then(|api_key| {
         let session = super::account::CloudSession {
@@ -346,27 +377,17 @@ fn attach_prod_payment_guidance(
         let active = !configured || sub == lastdb_cloud_api::auth::PAYMENT_ACTIVE_STATUS;
         (Some(sub), !active)
     });
-    if let Some(obj) = output.as_object_mut() {
-        if let Some(sub) = sub_status {
-            obj.insert("subscription_status".into(), serde_json::json!(sub));
-        }
-        obj.insert(
-            "payment_required".into(),
-            serde_json::json!(payment_required),
-        );
-        if payment_required {
-            obj.insert(
-                "next_step".into(),
-                serde_json::json!(
-                    "run 'lastdb cloud payment checkout' to activate prod cloud writes"
-                ),
-            );
-        }
-    }
     if !json && payment_required {
         println!(
             "Note: {} before prod cloud writes can sync.",
             lastdb_node::cloud::PAYMENT_REQUIRED_MESSAGE
         );
+    }
+    PaymentGuidance {
+        subscription_status: sub_status,
+        payment_required: Some(payment_required),
+        next_step: payment_required.then(|| {
+            "run 'lastdb cloud payment checkout' to activate prod cloud writes".to_owned()
+        }),
     }
 }

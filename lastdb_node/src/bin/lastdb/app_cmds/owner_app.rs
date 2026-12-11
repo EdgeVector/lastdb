@@ -3,12 +3,14 @@
 use super::publish_credentials::{self, RegistryAuth, RegistryTarget};
 use super::{print_pretty_json, OwnerAppArgs};
 use crate::app_registry_index as registry;
-use lastdb_cloud_api::registry::{PublishAppRequest, PublishAppResponse};
+use lastdb_cloud_api::registry::{
+    OwnerAppInterface, OwnerAppResponse, OwnerAppTarball, PublishAppRequest, PublishAppResponse,
+    SignedAppKeyRotation, SignedAppRevocation,
+};
 use lastdb_node::profile::endpoints::{
     environment_for_registry_api_url, registry_index_url_for, Environment,
 };
 use serde::Serialize;
-use serde_json::{json, Value};
 use std::path::Path;
 
 /// What `lastdb app publish` prints: the registry reply and where the listing lives.
@@ -51,7 +53,7 @@ pub(super) fn record_published_location(
         return Ok(None);
     }
     let app_id = payload.app_id.as_str();
-    let (owned, _) = crate::block_on(
+    let owned = crate::block_on(
         "app owner read",
         publish_credentials::get_owned_app(&target.url, api_key, key_source, app_id),
     )?;
@@ -74,6 +76,27 @@ pub(super) fn record_published_location(
     Ok(Some(format!("Listed privately under {path}")))
 }
 
+/// What `lastdb app show --json` prints. Fields are declared in sorted order so the output
+/// keeps the key order it had when it was built as a JSON object.
+#[derive(Debug, Serialize)]
+struct AppShowOutput {
+    account: String,
+    app_id: String,
+    audience: String,
+    environment: &'static str,
+    index: Option<String>,
+    interfaces: Vec<OwnerAppInterface>,
+    key_rotations: Vec<SignedAppKeyRotation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    list_url: Option<String>,
+    publisher_key: String,
+    revocations: Vec<SignedAppRevocation>,
+    saved: bool,
+    source: String,
+    status: String,
+    tarballs: Vec<OwnerAppTarball>,
+}
+
 pub(super) fn show_owned_app(home: &Path, args: &OwnerAppArgs) -> Result<(), String> {
     if !registry::valid_app_id(&args.app_id) {
         return Err("invalid app_id".into());
@@ -84,7 +107,7 @@ pub(super) fn show_owned_app(home: &Path, args: &OwnerAppArgs) -> Result<(), Str
         registry_url: args.registry_url.as_deref(),
     };
     let target = publish_credentials::resolve_target(home, &auth)?;
-    let (owned, raw) = publish_credentials::with_registry_credential(
+    let owned = publish_credentials::with_registry_credential(
         home,
         &auth,
         &target,
@@ -96,14 +119,7 @@ pub(super) fn show_owned_app(home: &Path, args: &OwnerAppArgs) -> Result<(), Str
         },
     )?;
     let reg_env = environment_for_registry_api_url(&target.url);
-    let summary = build_summary(
-        &args.app_id,
-        target.target_env,
-        reg_env,
-        &owned,
-        &raw,
-        args.save,
-    )?;
+    let summary = build_summary(&args.app_id, target.target_env, reg_env, owned, args.save)?;
     if args.json {
         print_pretty_json(&summary);
     } else {
@@ -116,16 +132,11 @@ fn build_summary(
     app_id: &str,
     target_env: Environment,
     reg_env: Option<Environment>,
-    owned: &lastdb_cloud_api::registry::OwnerAppResponse,
-    raw: &Value,
+    owned: OwnerAppResponse,
     save_only: bool,
-) -> Result<Value, String> {
-    let meta = &owned.metadata;
-    let audience = meta.audience.as_deref().unwrap_or("public");
-    let status = meta.status.as_str();
-    let account = meta.account.as_str();
-    let publisher_key = meta.publisher_key.as_str();
-    let source = meta.source.as_deref().unwrap_or("");
+) -> Result<AppShowOutput, String> {
+    let meta = owned.metadata;
+    let audience = meta.audience.unwrap_or_else(|| "public".to_owned());
     let mut index: Option<String> = None;
     let mut list_url: Option<String> = None;
     let mut saved = false;
@@ -137,7 +148,10 @@ fn build_summary(
             .ok_or("registry owner metadata missing valid 32-hex private_prefix")?;
         if let Some(env) = reg_env {
             index = Some(registry::private_lists::save_for_app(
-                env, account, app_id, prefix,
+                env,
+                &meta.account,
+                app_id,
+                prefix,
             )?);
             saved = true;
             if !save_only {
@@ -153,137 +167,84 @@ fn build_summary(
             list_url = Some(public);
         }
     }
-    let interfaces = clean_interfaces(&owned.interfaces);
-    let tarballs = raw_array(raw, "tarballs");
-    let key_rotations = raw_array(raw, "key_rotations");
-    let revocations = raw_array(raw, "revocations");
-    let mut out = json!({
-        "app_id": app_id,
-        "environment": reg_env.unwrap_or(target_env).as_str(),
-        "status": status,
-        "audience": audience,
-        "account": account,
-        "publisher_key": publisher_key,
-        "source": source,
-        "index": index,
-        "saved": saved,
-        "interfaces": interfaces,
-        "tarballs": tarballs,
-        "key_rotations": key_rotations,
-        "revocations": revocations,
-    });
-    if let (Some(url), Some(obj)) = (list_url, out.as_object_mut()) {
-        obj.insert("list_url".into(), json!(url));
-    }
-    Ok(out)
-}
-
-fn clean_interfaces(rows: &[lastdb_cloud_api::registry::OwnerAppInterface]) -> Vec<Value> {
-    let mut sorted = rows.to_vec();
-    sorted.sort_by(|a, b| {
+    let mut interfaces = owned.interfaces;
+    interfaces.sort_by(|a, b| {
         a.channel
             .cmp(&b.channel)
             .then_with(|| a.api_version.cmp(&b.api_version))
     });
-    sorted
-        .into_iter()
-        .map(|row| {
-            json!({
-                "channel": row.channel,
-                "api_version": row.api_version,
-                "app_version": row.app_version,
-                "sha": row.sha,
-                "status": row.status,
-                "published_at": row.published_at,
-            })
-        })
-        .collect()
+    Ok(AppShowOutput {
+        account: meta.account,
+        app_id: app_id.to_owned(),
+        audience,
+        environment: reg_env.unwrap_or(target_env).as_str(),
+        index,
+        interfaces,
+        key_rotations: owned.key_rotations,
+        list_url,
+        publisher_key: meta.publisher_key,
+        revocations: owned.revocations,
+        saved,
+        source: meta.source.unwrap_or_default(),
+        status: meta.status,
+        tarballs: owned.tarballs,
+    })
 }
 
-fn print_human_summary(summary: &Value) {
-    let s = |k: &str| summary.get(k).and_then(Value::as_str).unwrap_or("");
-    println!("App:           {}", s("app_id"));
-    println!("Environment:   {}", s("environment"));
-    println!("Status:        {}", s("status"));
-    println!("Audience:      {}", s("audience"));
-    println!("Account:       {}", s("account"));
-    if let Some(idx) = summary.get("index").and_then(Value::as_str) {
-        let suffix = if summary["saved"].as_bool() == Some(true) {
-            " (saved)"
-        } else {
-            ""
-        };
+fn print_human_summary(summary: &AppShowOutput) {
+    println!("App:           {}", summary.app_id);
+    println!("Environment:   {}", summary.environment);
+    println!("Status:        {}", summary.status);
+    println!("Audience:      {}", summary.audience);
+    println!("Account:       {}", summary.account);
+    if let Some(idx) = &summary.index {
+        let suffix = if summary.saved { " (saved)" } else { "" };
         println!("Index:         {idx}{suffix}");
     }
-    if let Some(url) = summary.get("list_url").and_then(Value::as_str) {
+    if let Some(url) = &summary.list_url {
         println!("List URL:      {url}");
     }
-    println!("Publisher key: {}", s("publisher_key"));
-    if !s("source").is_empty() {
-        println!("Source:        {}", s("source"));
+    println!("Publisher key: {}", summary.publisher_key);
+    if !summary.source.is_empty() {
+        println!("Source:        {}", summary.source);
     }
-    if let Some(rows) = summary
-        .get("interfaces")
-        .and_then(Value::as_array)
-        .filter(|r| !r.is_empty())
-    {
+    if !summary.interfaces.is_empty() {
         println!("Interfaces:");
-        for r in rows {
+        for r in &summary.interfaces {
             println!(
                 "  {}\tapp API {}\t{}\t{}\t{}\t{}",
-                r["channel"].as_str().unwrap_or(""),
-                r["api_version"].as_u64().unwrap_or(0),
-                r["app_version"].as_str().unwrap_or(""),
-                r["sha"].as_str().unwrap_or(""),
-                r["status"].as_str().unwrap_or(""),
-                r["published_at"].as_str().unwrap_or(""),
+                r.channel, r.api_version, r.app_version, r.sha, r.status, r.published_at,
             );
         }
     }
     print_owner_supply_chain(summary);
 }
 
-fn raw_array(raw: &Value, key: &str) -> Vec<Value> {
-    raw.get(key)
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
-}
-
-fn print_owner_supply_chain(summary: &Value) {
-    let tarballs = raw_array(summary, "tarballs");
-    println!("Tarballs:      {}", tarballs.len());
-    for row in &tarballs {
+fn print_owner_supply_chain(summary: &AppShowOutput) {
+    println!("Tarballs:      {}", summary.tarballs.len());
+    for row in &summary.tarballs {
         println!(
             "  {}\t{}\t{} bytes\t{}",
-            row["sha"].as_str().unwrap_or(""),
-            row["tarball_sha256"].as_str().unwrap_or(""),
-            row["size"].as_u64().unwrap_or(0),
-            row["uploaded_at"].as_str().unwrap_or(""),
+            row.sha, row.tarball_sha256, row.size, row.uploaded_at,
         );
     }
-    let rotations = raw_array(summary, "key_rotations");
-    println!("Key rotations: {}", rotations.len());
-    for row in &rotations {
+    println!("Key rotations: {}", summary.key_rotations.len());
+    for row in &summary.key_rotations {
         println!(
             "  {} -> {}\t{}",
-            row["old_publisher_key"].as_str().unwrap_or(""),
-            row["new_publisher_key"].as_str().unwrap_or(""),
-            row["rotated_at"].as_str().unwrap_or(""),
+            row.old_publisher_key, row.new_publisher_key, row.rotated_at,
         );
     }
-    let revocations = raw_array(summary, "revocations");
-    println!("Revocations:   {}", revocations.len());
-    for row in &revocations {
-        let stmt = &row["statement"];
-        let target = &stmt["target"];
+    println!("Revocations:   {}", summary.revocations.len());
+    for row in &summary.revocations {
+        let stmt = &row.statement;
         println!(
             "  {}\tapp API {}\t{}={}\t{}",
-            stmt["channel"].as_str().unwrap_or(""),
-            stmt["api_version"].as_u64().unwrap_or(0),
-            target["type"].as_str().unwrap_or(""),
-            target["value"].as_str().unwrap_or(""),
-            stmt["revoked_at"].as_str().unwrap_or(""),
+            stmt.channel,
+            stmt.api_version,
+            stmt.target.target_type.as_str(),
+            stmt.target.value,
+            stmt.revoked_at,
         );
     }
 }

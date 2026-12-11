@@ -5,7 +5,6 @@
 //! always run inside the deny-only Seatbelt profile.
 
 use crate::app_registry_index::managed::ReceiptExt;
-use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -217,10 +216,15 @@ pub(crate) struct AppSandboxContext {
     pub(crate) bound_sockets_env: Option<String>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-pub(super) struct BoundReply {
-    pub(super) socket: PathBuf,
-    pub(super) data_dir: PathBuf,
+/// One entry of `LASTDB_BOUND_APP_SOCKETS` (app id to its bound socket and data folder): the
+/// reply of `/api/apps/bind`, passed on to the child.
+pub(super) type BoundReply = lastdb_api::AppBindReply;
+
+fn bound_reply(socket: &Path, data_dir: &Path) -> BoundReply {
+    BoundReply {
+        socket: socket.to_string_lossy().into_owned(),
+        data_dir: data_dir.to_string_lossy().into_owned(),
+    }
 }
 
 pub(super) enum BindError {
@@ -269,10 +273,7 @@ pub(crate) fn resolve_sandbox_context(
     let mut bound_map = app_run_bind::existing_bound_map();
     bound_map.insert(
         app_id.to_owned(),
-        BoundReply {
-            socket: paths.socket.clone(),
-            data_dir: paths.data_dir.clone(),
-        },
+        bound_reply(&paths.socket, &paths.data_dir),
     );
     let mut dependency_apps = Vec::new();
     let mut dependency_data = Vec::new();
@@ -285,13 +286,7 @@ pub(crate) fn resolve_sandbox_context(
         match try_bind(home, &dep_id, database) {
             Ok(dep_paths) => {
                 dependency_data.push(dep_paths.data_dir.clone());
-                bound_map.insert(
-                    dep_id,
-                    BoundReply {
-                        socket: dep_paths.socket.clone(),
-                        data_dir: dep_paths.data_dir,
-                    },
-                );
+                bound_map.insert(dep_id, bound_reply(&dep_paths.socket, &dep_paths.data_dir));
                 extra_sockets.push(dep_paths.socket);
             }
             Err(

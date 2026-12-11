@@ -64,7 +64,9 @@ pub(crate) mod skills;
 mod transition;
 
 pub(crate) use crate::uds_client::{running_node, RunningNode};
-pub(crate) use access_diff::{diff as access_diff, preview_lines as access_preview_lines};
+pub(crate) use access_diff::{
+    diff as access_diff, preview_lines as access_preview_lines, AccessDiff,
+};
 pub use app_identity_crypto::{
     valid_app_id, valid_source, validate_channel, IncompatibleEntry, InterfaceList, ListEntry,
     LoadedInterfaceList, SignedAppKeyRotation, SignedAppRevocation,

@@ -1,7 +1,6 @@
 //! What `lastdb upgrade` asks of a running daemon: the preflight snapshot, the drain
 //! before a stop, and the checks after a start. All calls go over the owner socket.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -11,7 +10,6 @@ use lastdb_api::route::{
     SystemBootIdentityRoute,
 };
 use lastdb_api::{Key, KeyInput, OnlyTrue, SchemaName};
-use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
 use crate::probe_health;
@@ -131,11 +129,14 @@ pub(super) fn record_hash(
         return Err("the sample read reply has no records".into());
     };
     /// The stored part of a record: what a write changes, not the shape of the reply.
+    /// The hash must not depend on field order: the fields are declared in sorted order, and
+    /// `serde_json` is built without `preserve_order`, so every map inside `record` (and
+    /// `Key`, whose fields are already sorted) serializes with sorted keys too.
     #[derive(serde::Serialize)]
     struct Stored<'a> {
         key: &'a Key,
-        revision: &'a str,
         record: &'a lastdb_api::FieldValues,
+        revision: &'a str,
     }
     let stored: Vec<Stored<'_>> = page
         .records
@@ -146,24 +147,8 @@ pub(super) fn record_hash(
             record: &r.record,
         })
         .collect();
-    let value = serde_json::to_value(&stored).map_err(|e| e.to_string())?;
-    let canonical = canonical_json(&value);
-    let bytes = serde_json::to_vec(&canonical).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec(&stored).map_err(|e| e.to_string())?;
     Ok(fold_db::hex::hex_lower(Sha256::digest(&bytes)))
-}
-
-fn canonical_json(value: &Value) -> Value {
-    match value {
-        Value::Array(values) => Value::Array(values.iter().map(canonical_json).collect()),
-        Value::Object(fields) => {
-            let ordered: BTreeMap<_, _> = fields
-                .iter()
-                .map(|(key, value)| (key.clone(), canonical_json(value)))
-                .collect();
-            Value::Object(ordered.into_iter().collect())
-        }
-        _ => value.clone(),
-    }
 }
 
 /// The first key of a `keys_only` listing of the schema with the most records, and

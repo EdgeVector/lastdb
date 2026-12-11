@@ -6,7 +6,6 @@ use std::pin::Pin;
 
 use fold_db::fold_db_core::mutation_manager::{MutationManager, ResidentCommitReceipt};
 use fold_db::schema::types::{Mutation, SchemaError};
-use serde_json::Value;
 
 use super::reply::HostError;
 use super::schema_routes::resolve_schema_name;
@@ -72,11 +71,12 @@ async fn run_core_commit(
         })
 }
 
-async fn validate_mutation_fields(
+/// Only the field names of `record_fields` are checked, so any value type works.
+async fn validate_mutation_fields<V>(
     host: &Host,
     requested: &str,
     canonical: &str,
-    record_fields: &HashMap<String, Value>,
+    record_fields: &HashMap<String, V>,
 ) -> Result<(), HostError> {
     if record_fields.is_empty() {
         return Ok(());

@@ -14,6 +14,7 @@ mod checkout_install;
 mod dependency_consent;
 #[path = "app_cmds/dependency_install.rs"]
 mod dependency_install;
+pub(crate) use dependency_consent::{PendingApproval, PendingState};
 #[path = "app_cmds/dependency_resolve.rs"]
 mod dependency_resolve;
 #[path = "app_cmds/dev_install.rs"]
@@ -338,6 +339,6 @@ pub(crate) fn install_selected(
     )
 }
 
-pub(crate) fn pending_dependency_error(error: &str) -> Option<serde_json::Value> {
+pub(crate) fn pending_dependency_error(error: &str) -> Option<PendingApproval> {
     dependency_install::pending_error(error)
 }

@@ -1,5 +1,6 @@
 //! Review, plan, recommend, and rank entry points for `lastdb app`.
 
+use super::plan::DraftDocument;
 use super::registry::{prepare_definition, resolve_environment, RegistryClient, RegistrySnapshot};
 use crate::cli_defs::{
     AdvisorRegistryArgs, AppPlanArgs, AppRankArgs, AppRecommendArgs, AppReviewArgs,
@@ -12,13 +13,29 @@ use schema_service_core::{
     SchemaServiceState,
 };
 use schema_types::DeclarativeSchemaDefinition;
-use serde_json::{json, Value};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::io::{self, Read};
 use std::path::Path;
 use std::time::Duration;
 
-fn read_input(input: &str) -> Result<Value, String> {
+/// A command's output with the advisor findings for its draft added.
+#[derive(Serialize)]
+struct WithFindings<T> {
+    #[serde(flatten)]
+    body: T,
+    findings: Vec<AdviceFinding>,
+}
+
+/// One schema's findings in `lastdb app review --json`.
+#[derive(Serialize)]
+struct SchemaReport<'a> {
+    schema: &'a str,
+    findings: Vec<AdviceFinding>,
+}
+
+fn read_input<T: DeserializeOwned>(input: &str) -> Result<T, String> {
     let bytes = if input == "-" {
         let mut bytes = Vec::new();
         io::stdin()
@@ -40,7 +57,7 @@ fn client(registry: &AdvisorRegistryArgs) -> Result<RegistryClient, String> {
 
 /// A draft schema as the contract declaration. A `retention` entry is an
 /// install option, not part of the declaration, so it is dropped first.
-fn prepare_schema(schema: &Value) -> Result<DatabasesSchema, String> {
+fn prepare_schema(schema: &DraftDocument) -> Result<DatabasesSchema, String> {
     let mut prepared = schema.clone();
     if let Some(object) = prepared.as_object_mut() {
         object.remove("retention");
@@ -150,8 +167,8 @@ fn advise_schema(
     snapshot: Option<&RegistrySnapshot>,
     dev_schemas: &BTreeMap<String, DeclarativeSchemaDefinition>,
     app_id: Option<&str>,
-    schema: &Value,
-) -> Result<Value, String> {
+    schema: &DraftDocument,
+) -> Result<Vec<AdviceFinding>, String> {
     let prepared = prepare_schema(schema)?;
     let request = SchemaAdviceRequest {
         app_id: app_id.map(str::to_owned),
@@ -170,10 +187,13 @@ fn advise_schema(
         app_id,
         &request.schema,
     );
-    serde_json::to_value(advice.findings).map_err(|error| error.to_string())
+    Ok(advice.findings)
 }
 
-fn findings_for_draft(draft: &Value, registry: &AdvisorRegistryArgs) -> Result<Value, String> {
+fn findings_for_draft(
+    draft: &DraftDocument,
+    registry: &AdvisorRegistryArgs,
+) -> Result<Vec<AdviceFinding>, String> {
     let state = SchemaServiceState::from_builtin()?;
     let snapshot = load_optional_snapshot(registry)?;
     let dev_schemas = BTreeMap::new();
@@ -181,7 +201,7 @@ fn findings_for_draft(draft: &Value, registry: &AdvisorRegistryArgs) -> Result<V
 }
 
 fn review_document(
-    input: &Value,
+    input: &DraftDocument,
     machine_readable: bool,
     registry: &AdvisorRegistryArgs,
 ) -> Result<(), String> {
@@ -198,30 +218,26 @@ fn review_document(
     let state = SchemaServiceState::from_builtin()?;
     let snapshot = load_optional_snapshot(registry)?;
     let dev_schemas = dev_node_definitions();
-    let app_id = doc.get("app_id").and_then(Value::as_str);
+    let app_id = doc.get("app_id").and_then(DraftDocument::as_str);
     let mut reports = Vec::new();
     for schema in schemas {
         let name = schema
             .get("name")
-            .and_then(Value::as_str)
+            .and_then(DraftDocument::as_str)
             .unwrap_or("Draft");
         let findings = advise_schema(&state, snapshot.as_ref(), &dev_schemas, app_id, schema)?;
         if machine_readable {
-            reports.push(json!({ "schema": name, "findings": findings }));
+            reports.push(SchemaReport {
+                schema: name,
+                findings,
+            });
         } else {
             println!("{name}");
-            let Some(items) = findings.as_array() else {
-                println!("  No findings.");
-                continue;
-            };
-            if items.is_empty() {
+            if findings.is_empty() {
                 println!("  No findings.");
             }
-            for message in items
-                .iter()
-                .filter_map(|finding| finding["message"].as_str())
-            {
-                println!("  {message}");
+            for finding in &findings {
+                println!("  {}", finding.message);
             }
         }
     }
@@ -237,19 +253,21 @@ fn review_document(
 }
 
 pub(crate) fn review(args: &AppReviewArgs) -> Result<(), String> {
-    review_document(&read_input(&args.input)?, args.json, &args.registry)
+    let input: DraftDocument = read_input(&args.input)?;
+    review_document(&input, args.json, &args.registry)
 }
 
 pub(crate) fn plan(args: &AppPlanArgs) -> Result<(), String> {
-    let draft = read_input(&args.input)?;
-    let mut proposal = super::plan::schema(&draft, &args.id, &args.ordered)?;
+    let draft: DraftDocument = read_input(&args.input)?;
+    let proposal = super::plan::schema(&draft, &args.id, &args.ordered)?;
     let findings = findings_for_draft(&draft, &args.registry)?;
-    if let Some(object) = proposal.as_object_mut() {
-        object.insert("findings".into(), findings);
-    }
+    let output = WithFindings {
+        body: proposal,
+        findings,
+    };
     println!(
         "{}",
-        serde_json::to_string_pretty(&proposal).map_err(|error| error.to_string())?
+        serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?
     );
     Ok(())
 }
@@ -258,16 +276,17 @@ pub(crate) fn recommend(args: &AppRecommendArgs) -> Result<(), String> {
     if args.input == "-" && args.queries == "-" {
         return Err("supply either the draft or the queries on standard input, not both".into());
     }
-    let draft = read_input(&args.input)?;
-    let mut recommendation =
-        super::recommend::schema(&draft, &read_input(&args.queries)?, args.primary.as_deref())?;
+    let draft: DraftDocument = read_input(&args.input)?;
+    let queries: Vec<super::recommend::QueryInput> = read_input(&args.queries)?;
+    let recommendation = super::recommend::schema(&draft, &queries, args.primary.as_deref())?;
     let findings = findings_for_draft(&draft, &args.registry)?;
-    if let Some(object) = recommendation.as_object_mut() {
-        object.insert("findings".into(), findings);
-    }
+    let output = WithFindings {
+        body: recommendation,
+        findings,
+    };
     println!(
         "{}",
-        serde_json::to_string_pretty(&recommendation).map_err(|error| error.to_string())?
+        serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?
     );
     Ok(())
 }
@@ -349,13 +368,8 @@ fn review_messages(
         // The advisor reviews drafts as JSON, so a typed manifest schema is encoded first.
         let draft = serde_json::to_value(schema).map_err(|error| error.to_string())?;
         let findings = advise_schema(&state, snapshot.as_ref(), &dev_schemas, app_id, &draft)?;
-        for message in findings
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|finding| finding["message"].as_str())
-        {
-            messages.push(format!("{}: {message}", schema.name));
+        for finding in findings {
+            messages.push(format!("{}: {}", schema.name, finding.message));
         }
     }
     Ok(messages)

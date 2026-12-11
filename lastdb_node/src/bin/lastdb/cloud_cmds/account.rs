@@ -1,12 +1,12 @@
 //! Pseudonymous Stripe payment commands and shared cloud session client for a LastDB home.
 use super::{dev_keys, print_pretty_json, CloudAccountCommand, CloudPaymentCommand};
 use cloud_backup_protocol::AccountId;
+use lastdb_api::cli::cloud::{CloudPaymentStatusJson, CloudPaymentUrlJson};
 use lastdb_cloud_api::auth::CloudApiError;
 use lastdb_node::cloud::load_verified_cloud_credentials;
 use lastdb_node::cloud_backup_client::{build_shared_http_client, read_bounded_bytes};
 use lastdb_node::profile::endpoints::Environment;
 use reqwest::{Method, Url};
-use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use zeroize::Zeroizing;
@@ -55,17 +55,10 @@ pub(super) fn load_cloud_session(home: &Path) -> Result<CloudSession, String> {
     })
 }
 
-/// The request body of a hosted payment URL.
-#[derive(serde::Serialize)]
-#[serde(untagged)]
-enum HostedRequest {
-    Checkout(lastdb_cloud_api::auth::PaymentCheckoutRequest),
-    Portal(lastdb_cloud_api::auth::EmptyRequest),
-}
-
-struct HostedUrlSpec<'a> {
+/// One hosted payment URL request. `B` is the contract request body of `path`.
+struct HostedUrlSpec<'a, B> {
     path: &'a str,
-    payload: &'a HostedRequest,
+    payload: &'a B,
     expected_host: &'a str,
     label: &'a str,
     origin_app: Option<&'a str>,
@@ -87,7 +80,7 @@ fn run_payment(
             json,
         } => payment_checkout(home, session, origin_app.as_deref(), *no_origin_app, *json),
         CloudPaymentCommand::Portal { json } => {
-            let empty = HostedRequest::Portal(lastdb_cloud_api::auth::EmptyRequest {});
+            let empty = lastdb_cloud_api::auth::EmptyRequest {};
             payment_hosted_url(
                 session,
                 &HostedUrlSpec {
@@ -154,10 +147,10 @@ fn payment_checkout(
             eprintln!("Origin app: {id} ($1/month LastDB Cloud share for 24 paid months)");
         }
     }
-    let payload = HostedRequest::Checkout(lastdb_cloud_api::auth::PaymentCheckoutRequest {
+    let payload = lastdb_cloud_api::auth::PaymentCheckoutRequest {
         origin_app: origin_app.clone(),
         usage: lastdb_node::usage::checkout_link(home),
-    });
+    };
     payment_hosted_url(
         session,
         &HostedUrlSpec {
@@ -208,11 +201,16 @@ fn payment_status(
         super::setup::poke_running_daemon(data_dir_explicit, home);
     }
     if json {
-        print_pretty_json(&json!({
-            "ok": true, "account_id": user_hash, "environment": session.env.as_str(),
-            "configured": configured, "status": sub_status, "can_checkout": can_checkout,
-            "can_manage": can_manage, "review_required": review_required,
-        }));
+        print_pretty_json(&CloudPaymentStatusJson {
+            ok: true,
+            account_id: user_hash,
+            environment: session.env.as_str().to_owned(),
+            configured,
+            status: sub_status,
+            can_checkout,
+            can_manage,
+            review_required,
+        });
         return Ok(());
     }
     println!("Account:         {user_hash}");
@@ -225,9 +223,9 @@ fn payment_status(
     Ok(())
 }
 
-fn payment_hosted_url(
+fn payment_hosted_url<B: serde::Serialize>(
     session: &CloudSession,
-    spec: &HostedUrlSpec<'_>,
+    spec: &HostedUrlSpec<'_, B>,
     json: bool,
 ) -> Result<(), String> {
     let (status, body) = crate::block_on(
@@ -239,14 +237,13 @@ fn payment_hosted_url(
     let url = clean_str(&parsed.url, "url", spec.label)?;
     validate_stripe_url(&url, spec.expected_host)?;
     if json {
-        let mut out = json!({
-            "ok": true, "account_id": session.expected_account_id,
-            "environment": session.env.as_str(), "url": url,
+        print_pretty_json(&CloudPaymentUrlJson {
+            ok: true,
+            account_id: session.expected_account_id.clone(),
+            environment: session.env.as_str().to_owned(),
+            url,
+            origin_app: spec.origin_app.map(str::to_owned),
         });
-        if let Some(id) = spec.origin_app {
-            out["origin_app"] = Value::String(id.to_owned());
-        }
-        print_pretty_json(&out);
     } else {
         println!("{url}");
     }

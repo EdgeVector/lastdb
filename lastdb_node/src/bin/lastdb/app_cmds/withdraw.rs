@@ -8,7 +8,7 @@ use lastdb_cloud_api::registry::{
 };
 use lastdb_node::cloud_backup_client::build_shared_http_client;
 use lastdb_node::net_error;
-use serde_json::json;
+use serde::Serialize;
 use std::path::Path;
 use std::time::Duration;
 
@@ -48,17 +48,14 @@ pub(super) fn run(home: &Path, args: &WithdrawAppArgs) -> Result<(), String> {
         return Err("registry did not confirm withdrawal".into());
     }
     if args.json {
-        let mut out = json!({
-            "app_id": args.app_id,
-            "environment": target.target_env.as_str(),
-            "channel": args.channel,
-            "api_version": args.api_version,
-            "status": reply.status,
+        super::print_pretty_json(&WithdrawOutput {
+            api_version: args.api_version,
+            app_id: &args.app_id,
+            app_version: args.version.as_deref(),
+            channel: &args.channel,
+            environment: target.target_env.as_str(),
+            status: &reply.status,
         });
-        if let Some(version) = &args.version {
-            out["app_version"] = json!(version);
-        }
-        super::print_pretty_json(&out);
     } else if let Some(version) = &args.version {
         println!(
             "Withdrew {} {} from {}/API {} in {}. Installed copies are unchanged.",
@@ -103,4 +100,18 @@ async fn post(
         None,
     )
     .await
+}
+
+/// What `lastdb app withdraw --json` prints. Fields are in sorted order, the key order the
+/// output had when it was built as a JSON object. `app_version` is present only when one
+/// version was withdrawn.
+#[derive(Serialize)]
+struct WithdrawOutput<'a> {
+    api_version: u32,
+    app_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    app_version: Option<&'a str>,
+    channel: &'a str,
+    environment: &'static str,
+    status: &'a str,
 }

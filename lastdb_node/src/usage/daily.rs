@@ -2,10 +2,10 @@
 //! first command of the day. Only buckets and flags leave the machine.
 
 use super::{dir, emit, resolve};
-use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use usage_events::PropValue;
 
 const DAY_FILE: &str = "last-daily";
 const DAY_MS: u64 = 86_400_000;
@@ -33,20 +33,20 @@ fn apps_root() -> Option<PathBuf> {
         })
 }
 
-fn props(home: &Path) -> Vec<(&'static str, Value)> {
+fn props(home: &Path) -> Vec<(&'static str, PropValue)> {
     let apps = apps_root().map_or(0, |r| count_dirs(&r, Some("current")));
     let databases = count_dirs(&home.join(disk_format::layout::DATABASES_DIR), None);
     vec![
-        ("apps", json!(usage_events::apps_bucket(apps))),
+        ("apps", usage_events::apps_bucket(apps).into()),
         (
             "databases",
-            json!(usage_events::databases_bucket(databases)),
+            usage_events::databases_bucket(databases).into(),
         ),
         (
             "cloud",
-            json!(home
-                .join(disk_format::layout::CLOUD_CREDENTIALS_FILE)
-                .is_file()),
+            home.join(disk_format::layout::CLOUD_CREDENTIALS_FILE)
+                .is_file()
+                .into(),
         ),
     ]
 }

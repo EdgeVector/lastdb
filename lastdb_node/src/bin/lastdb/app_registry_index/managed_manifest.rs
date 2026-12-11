@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 
 use lastdb_api::local::{AppInstall, AppManifest};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{str_err, ListEntry};
@@ -15,10 +15,12 @@ use super::{str_err, ListEntry};
 pub(super) use lastdb_api::local::{InstallLink, InstallStep};
 
 /// The install plan the owner consents to: the manifest's `install` block and the
-/// app ids whose commands the app runs (`uses`).
-#[derive(Debug, Clone)]
+/// app ids whose commands the app runs (`uses`). Its JSON form is `uses` next to the
+/// fields of the `install` block; the consent hash covers that form.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct InstallPlan {
     pub uses: Vec<String>,
+    #[serde(flatten)]
     pub install: AppInstall,
 }
 
@@ -26,16 +28,6 @@ impl std::ops::Deref for InstallPlan {
     type Target = AppInstall;
     fn deref(&self) -> &AppInstall {
         &self.install
-    }
-}
-
-impl Serialize for InstallPlan {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ConsentView {
-            uses: &self.uses,
-            install: &self.install,
-        }
-        .serialize(serializer)
     }
 }
 
@@ -62,25 +54,6 @@ pub(crate) fn print_install_steps(install: &AppInstall) {
     if !shown.is_empty() {
         eprintln!("    links: {}", shown.join(", "));
     }
-}
-
-/// Print the `install` object of a dependency plan document (an [`InstallPlan`] as JSON).
-pub(crate) fn print_install_document(install: &serde_json::Value) {
-    let mut install = install.clone();
-    if let Some(object) = install.as_object_mut() {
-        object.remove("uses");
-    }
-    if let Ok(install) = serde_json::from_value::<AppInstall>(install) {
-        print_install_steps(&install);
-    }
-}
-
-/// The serialized form the consent hash covers.
-#[derive(Serialize)]
-struct ConsentView<'a> {
-    uses: &'a [String],
-    #[serde(flatten)]
-    install: &'a AppInstall,
 }
 
 fn relative(path: &str) -> Result<PathBuf, String> {

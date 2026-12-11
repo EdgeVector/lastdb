@@ -2,10 +2,10 @@
 
 use super::SEND_TIMEOUT;
 use crate::profile::endpoints::{cloud_api_url_for, Environment};
-use serde_json::Value;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Mutex;
 use std::time::Instant;
+use usage_events::PropValue;
 
 static PENDING: Mutex<Vec<(Instant, Receiver<()>)>> = Mutex::new(Vec::new());
 
@@ -90,7 +90,7 @@ pub(super) fn link(install_id: String) -> lastdb_cloud_api::auth::UsageLink {
     }
 }
 
-fn post(base: &str, install_id: &str, event: &str, props: &[(String, Value)]) -> Option<()> {
+fn post(base: &str, install_id: &str, event: &str, props: &[(String, PropValue)]) -> Option<()> {
     let version = crate::version::build_version();
     let (os, os_major) = os_info();
     let env = usage_events::Envelope {
@@ -102,7 +102,8 @@ fn post(base: &str, install_id: &str, event: &str, props: &[(String, Value)]) ->
         os_major,
         arch: arch(),
     };
-    let pairs: Vec<(&str, Value)> = props.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+    let pairs: Vec<(&str, PropValue)> =
+        props.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
     let body = usage_events::build(&env, event, &pairs).ok()?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -129,7 +130,7 @@ pub(super) fn spawn(
     env: Environment,
     install_id: String,
     event: String,
-    props: Vec<(String, Value)>,
+    props: Vec<(String, PropValue)>,
 ) {
     let Some(base) = base_url(env) else {
         return;

@@ -8,7 +8,6 @@ use lastdb_node::net_error;
 use lastdb_node::profile::endpoints::{
     environment_for_registry_api_url, registry_api_url_for, Environment,
 };
-use serde_json::Value;
 use std::io::{self, Read};
 use std::path::Path;
 use std::time::Duration;
@@ -260,7 +259,7 @@ pub(super) async fn get_owned_app(
     api_key: &str,
     key_source: &str,
     app_id: &str,
-) -> Result<(lastdb_cloud_api::registry::OwnerAppResponse, Value), String> {
+) -> Result<lastdb_cloud_api::registry::OwnerAppResponse, String> {
     if !crate::app_registry_index::valid_app_id(app_id) {
         return Err("invalid app_id".into());
     }
@@ -281,13 +280,7 @@ pub(super) async fn get_owned_app(
         .send()
         .await
         .map_err(net_error::context("registry owner read", &endpoint))?;
-    // The owner read carries tarball, key rotation and revocation rows the contract
-    // does not type yet; keep the whole reply for `lastdb app show`.
-    let value: Value =
-        read_registry_json("registry owner read", resp, &endpoint, key_source, None).await?;
-    let owned = serde_json::from_value(value.clone())
-        .map_err(|e| format!("registry owner response did not match contract: {e}"))?;
-    Ok((owned, value))
+    read_registry_json("registry owner read", resp, &endpoint, key_source, None).await
 }
 
 /// Read a registry reply as its contract type. `publish` is `(url, api_key, app_id)`
@@ -345,7 +338,7 @@ async fn stale_publisher_key_error(
     app_id: &str,
     error: String,
 ) -> String {
-    let Ok((owned, _)) = Box::pin(get_owned_app(url, api_key, key_source, app_id)).await else {
+    let Ok(owned) = Box::pin(get_owned_app(url, api_key, key_source, app_id)).await else {
         return error;
     };
     let key = owned.metadata.publisher_key.as_str();

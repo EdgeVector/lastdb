@@ -6,7 +6,6 @@ use super::{
 };
 use lastdb_cloud_api::registry::PublishAppRequest;
 use serde::Serialize;
-use serde_json::json;
 use std::path::Path;
 
 fn validate(home: &Path, args: &PublishArgs) -> Result<Report, (&'static str, String)> {
@@ -53,6 +52,15 @@ struct Report {
     install: registry::managed_manifest::InstallPlan,
 }
 
+/// What `lastdb app publish --preview --json` prints when a stage fails. Fields are in sorted
+/// order, the key order the output had when it was built as a JSON object.
+#[derive(Serialize)]
+struct PreviewFailed<'a> {
+    error: &'a str,
+    ok: bool,
+    stage: &'static str,
+}
+
 #[derive(Serialize)]
 struct TarballReport {
     size: usize,
@@ -74,7 +82,12 @@ pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
         }
         Err((stage, error)) => {
             if args.json {
-                println!("{}", json!({"ok": false, "stage": stage, "error": error}));
+                let failed = PreviewFailed {
+                    error: &error,
+                    ok: false,
+                    stage,
+                };
+                println!("{}", serde_json::to_string(&failed).unwrap_or_default());
             }
             Err(format!("{stage}: {error}"))
         }

@@ -7,13 +7,13 @@
 use std::collections::BTreeMap;
 
 use app_identity_crypto::{Access, SchemaSet};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// More schemas than this are grouped by prefix in the human summary.
 const GROUP_ABOVE: usize = 8;
 
 /// Added, removed and changed names of one access list.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ListDiff {
     pub added: Vec<String>,
     pub removed: Vec<String>,
@@ -28,7 +28,7 @@ impl ListDiff {
 }
 
 /// The access difference between an installed receipt and a listing.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct AccessDiff {
     /// True when no access was recorded before (a first install).
     pub first_install: bool,

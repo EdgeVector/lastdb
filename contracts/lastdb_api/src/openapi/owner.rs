@@ -11,7 +11,7 @@ use crate::version::API_VERSION;
 /// Build the complete OpenAPI 3.1.0 document for `contracts/snapshots/lastdb-owner-api.openapi.json`.
 #[must_use]
 pub fn owner_api_document() -> Value {
-    let schemas = component_schemas(Surface::Owner, |_| {});
+    let schemas = component_schemas(Surface::Owner, crate::cli::register_schemas);
     json!({
         "openapi": "3.1.0",
         "info": {

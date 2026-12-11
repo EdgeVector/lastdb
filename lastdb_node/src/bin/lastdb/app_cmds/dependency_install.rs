@@ -326,6 +326,6 @@ pub(super) fn install_command(
     host::install_poll(home)
 }
 
-pub(super) fn pending_error(error: &str) -> Option<serde_json::Value> {
+pub(super) fn pending_error(error: &str) -> Option<dependency_consent::PendingApproval> {
     dependency_consent::pending_error(error)
 }

@@ -1,11 +1,61 @@
-use super::plan::Draft;
+use super::plan::{Draft, DraftDocument, PrimarySupply, Proposal, SuppliesOnWrite};
 use schema_types::{
     field_keys::{AlternateKeyMark, FieldKey, OrderBy, OrderPart},
     record_keys::{RecordKeyDefinition, RecordKeyKind, RecordKeys},
     DeclarativeSchemaDefinition, FieldValueType,
 };
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// One query the draft's records must answer, as the user writes it for
+/// `lastdb app recommend`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct QueryInput {
+    name: String,
+    kind: QueryKind,
+    hash: String,
+    #[serde(default)]
+    range: Option<String>,
+    /// The app guarantees these coordinates are stable, always present, and unique.
+    #[serde(default)]
+    identity: bool,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum QueryKind {
+    Lookup,
+    Ordered,
+}
+
+/// The fields that fill a layout's primary key. `range_from` is null for a Hash primary.
+#[derive(Serialize)]
+struct PrimaryFields<'a> {
+    hash_from: &'a str,
+    range_from: Option<&'a str>,
+}
+
+/// One candidate key layout of a recommendation.
+#[derive(Serialize)]
+struct LayoutSummary<'a> {
+    primary_query: &'a str,
+    primary_key: RecordKeyDefinition,
+    primary_fields: PrimaryFields<'a>,
+    reason: &'static str,
+    alternate_fields: Vec<&'a str>,
+    query_keys: BTreeMap<&'a str, &'a str>,
+}
+
+/// `lastdb app recommend` output, before the caller adds the advisor findings.
+#[derive(Serialize)]
+pub(crate) struct Recommendation<'a> {
+    recommended: LayoutSummary<'a>,
+    alternatives: Vec<LayoutSummary<'a>>,
+    #[serde(flatten)]
+    proposal: Proposal<'a>,
+    notes: [&'static str; 4],
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Coordinates<'a> {
@@ -22,48 +72,19 @@ struct Query<'a> {
 }
 
 impl<'a> Query<'a> {
-    fn parse(value: &'a Value, draft: &Draft, index: usize) -> Result<Self, String> {
-        let query = value
-            .as_object()
-            .ok_or_else(|| format!("query {} must be an object", index + 1))?;
-        let name = query
-            .get("name")
-            .and_then(Value::as_str)
-            .ok_or_else(|| format!("query {} needs a name", index + 1))?;
+    fn parse(query: &'a QueryInput, draft: &Draft) -> Result<Self, String> {
+        let name = query.name.as_str();
         DeclarativeSchemaDefinition::validate_field_name(name)?;
         if name == "primary" {
             return Err("primary is reserved as a query key name".into());
         }
-        if let Some(field) = query.keys().find(|key| {
-            !matches!(
-                key.as_str(),
-                "name" | "kind" | "hash" | "range" | "identity"
-            )
-        }) {
-            return Err(format!("{name}: unknown query property {field}"));
-        }
-
-        let ordered = match query.get("kind").and_then(Value::as_str) {
-            Some("lookup") => false,
-            Some("ordered") => true,
-            _ => return Err(format!("{name}: kind must be lookup or ordered")),
-        };
-        let identity = match query.get("identity") {
-            Some(value) => value
-                .as_bool()
-                .ok_or_else(|| format!("{name}: identity must be a boolean"))?,
-            None => false,
-        };
-        let hash = query
-            .get("hash")
-            .and_then(Value::as_str)
+        let ordered = matches!(query.kind, QueryKind::Ordered);
+        let identity = query.identity;
+        let hash = Some(query.hash.as_str())
             .filter(|field| draft.field_type(field) == Some(&FieldValueType::String))
             .ok_or_else(|| format!("{name}: supply a known, declared String hash field"))?;
-        let (range, range_type) = match query.get("range") {
-            Some(value) => {
-                let range = value
-                    .as_str()
-                    .ok_or_else(|| format!("{name}: range must name one declared field"))?;
+        let (range, range_type) = match query.range.as_deref() {
+            Some(range) => {
                 let range_type = draft
                     .field_type(range)
                     .ok_or_else(|| format!("{name}: {range:?} is not a declared range field"))?;
@@ -215,47 +236,47 @@ impl<'a, 'q> Layout<'a, 'q> {
         })
     }
 
-    fn summary(&self) -> Value {
-        json!({
-            "primary_query": self.primary.name,
-            "primary_key": self.primary.key,
-            "primary_fields": {
-                "hash_from": self.primary.coordinates.hash,
-                "range_from": self.primary.coordinates.range,
+    fn summary(&self) -> LayoutSummary<'a> {
+        LayoutSummary {
+            primary_query: self.primary.name,
+            primary_key: self.primary.key.clone(),
+            primary_fields: PrimaryFields {
+                hash_from: self.primary.coordinates.hash,
+                range_from: self.primary.coordinates.range,
             },
-            "reason": self.primary.primary_reason(),
-            "alternate_fields": self.marks.keys().copied().collect::<Vec<_>>(),
-            "query_keys": self.query_keys,
-        })
+            reason: self.primary.primary_reason(),
+            alternate_fields: self.marks.keys().copied().collect(),
+            query_keys: self.query_keys.clone(),
+        }
     }
 
-    fn proposal(&self, draft: &Draft) -> Result<Value, String> {
+    fn proposal(&self, draft: &Draft) -> Result<Proposal<'a>, String> {
         let field_keys = self
             .marks
             .iter()
             .map(|(field, mark)| ((*field).to_owned(), mark.clone()))
             .collect();
-        let mapping = json!({
-            "primary": match self.primary.coordinates.range {
-                Some(range) => json!({
-                    "hash_from": self.primary.coordinates.hash,
-                    "range_from": range,
-                }),
-                None => json!({ "hash_from": self.primary.coordinates.hash }),
-            },
-        });
         draft.proposal(
             RecordKeys {
                 primary: self.primary.key.clone(),
                 alternates: BTreeMap::new(),
             },
             &field_keys,
-            &mapping,
+            SuppliesOnWrite {
+                primary: PrimarySupply {
+                    hash_from: self.primary.coordinates.hash,
+                    range_from: self.primary.coordinates.range,
+                },
+            },
         )
     }
 }
 
-pub(crate) fn schema(draft: &Value, input: &Value, primary: Option<&str>) -> Result<Value, String> {
+pub(crate) fn schema<'a>(
+    draft: &DraftDocument,
+    input: &'a [QueryInput],
+    primary: Option<&str>,
+) -> Result<Recommendation<'a>, String> {
     let requested_layout = draft
         .get("schema_type")
         .map(|kind| match kind.as_str() {
@@ -278,11 +299,8 @@ pub(crate) fn schema(draft: &Value, input: &Value, primary: Option<&str>) -> Res
     }
 
     let queries = input
-        .as_array()
-        .ok_or("queries must be a JSON array")?
         .iter()
-        .enumerate()
-        .map(|(index, value)| Query::parse(value, &draft, index))
+        .map(|query| Query::parse(query, &draft))
         .collect::<Result<Vec<_>, _>>()?;
     if queries.is_empty() {
         return Err("describe at least one query for the record".into());
@@ -327,18 +345,17 @@ pub(crate) fn schema(draft: &Value, input: &Value, primary: Option<&str>) -> Res
         layouts.push(Layout::for_queries(candidate, &queries)?.summary());
     }
 
-    Ok(json!({
-        "recommended": selected.summary(),
-        "alternatives": layouts,
-        "declaration": proposal["declaration"],
-        "app_supplies_on_write": proposal["app_supplies_on_write"],
-        "notes": [
+    Ok(Recommendation {
+        recommended: selected.summary(),
+        alternatives: layouts,
+        proposal,
+        notes: [
             "Identity choices rely on the app's guarantee of stable, unique coordinates.",
             "Alternate keys are marks on fields. LastDB computes each entry from the record; the app sends no alternate key values on write.",
             "A read names the marked field in via. An ordered mark uses order_by parts under one hash field value.",
-            "Without a requested primary, the advisor prefers a single-field identity, then a known pair for exact lookup. Query order breaks ties."
+            "Without a requested primary, the advisor prefers a single-field identity, then a known pair for exact lookup. Query order breaks ties.",
         ],
-    }))
+    })
 }
 
 fn contains_any(field_type: &FieldValueType) -> bool {

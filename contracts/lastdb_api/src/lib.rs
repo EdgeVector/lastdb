@@ -24,6 +24,7 @@ pub mod access;
 pub mod app_bind;
 pub mod behaviors;
 pub mod changes;
+pub mod cli;
 pub mod databases_reply;
 pub mod databases_req;
 pub mod error;

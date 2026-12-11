@@ -204,6 +204,53 @@ impl DeclarativeSchemaDefinition {
         .finish_decode()
     }
 
+    /// The declaration of this definition: the reverse of [`Self::from_declared`].
+    ///
+    /// # Errors
+    ///
+    /// A message when the layout is not one a declaration accepts (Hash or
+    /// HashRange), or when the definition has no record keys.
+    pub fn to_declared(&self) -> Result<DatabasesSchema, String> {
+        let schema_type = match self.schema_type {
+            DeclarativeSchemaType::Hash => DeclaredSchemaType::Hash,
+            DeclarativeSchemaType::HashRange => DeclaredSchemaType::HashRange,
+            ref other => {
+                return Err(format!(
+                    "schema_type {other:?} cannot be declared; a declaration is Hash or HashRange"
+                ))
+            }
+        };
+        let record_keys = self
+            .record_keys
+            .as_ref()
+            .map(SchemaRecordKeys::from)
+            .ok_or("the definition has no record_keys")?;
+        Ok(DatabasesSchema {
+            name: self.name.clone(),
+            descriptive_name: self.descriptive_name.clone(),
+            purpose_statement: self.purpose_statement.clone(),
+            schema_type: Some(schema_type),
+            record_keys,
+            file_required: self.file_required,
+            fields: self.fields.clone().unwrap_or_default(),
+            field_classifications: to_btree_map(&self.field_classifications),
+            field_descriptions: to_btree_map(&self.field_descriptions),
+            field_interest_categories: to_btree_map(&self.field_interest_categories),
+            field_types: self
+                .field_types
+                .iter()
+                .map(|(name, kind)| (name.clone(), kind.into()))
+                .collect(),
+            field_keys: self.field_keys.clone(),
+            field_hashes: to_btree_map(&self.field_hashes),
+            field_versions: to_btree_map(&self.field_versions),
+            field_declarations: to_btree_map(&self.field_declarations),
+            identity_hash: self.identity_hash.clone(),
+            identity_hash_algo_version: self.identity_hash_algo_version,
+            owner_app_id: self.owner_app_id.clone(),
+        })
+    }
+
     /// The stored definition on the wire.
     #[must_use]
     pub fn to_definition(&self) -> SchemaDefinition {

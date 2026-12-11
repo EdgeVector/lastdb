@@ -24,6 +24,13 @@ allowed only as the contract type `FieldValues` (a map of field name to value), 
 lint does not match because it is a different name. A bare `Map<String, Value>` is not
 allowed: wrap it in `FieldValues`.
 
+One more kind of open JSON is not a request or reply: a user's draft schema that the
+`lastdb app plan` / `recommend` / `review` advisor reads before it is a declaration (it may
+lack `record_keys` and may carry install options). It is named by exactly one type alias,
+`DraftDocument = serde_json::Value`, and the value-alias rule accepts an alias with that
+name and no other (OPEN_JSON_ALIASES). Signatures that use the alias name do not name
+`Value`, so no other rule needs an exception.
+
 There is no allowlist and no escape comment. Comments and string literals are ignored.
 A file that imports a different type named `Value` (for example `toml::Value`) is checked
 only for the rules that do not depend on that name.
@@ -43,6 +50,8 @@ DIRS = (
     "lastdb_app_client/src",
 )
 WIRE_SUFFIXES = ("Request", "Reply", "Response", "Body", "Item")
+# Type alias names that may name `serde_json::Value`. See the docstring.
+OPEN_JSON_ALIASES = frozenset({"DraftDocument"})
 
 JSON_MACRO = re.compile(r"(?<![A-Za-z0-9_])json!\s*[\(\[\{]")
 VALUE = r"(?:serde_json::)?\bValue\b"
@@ -53,7 +62,7 @@ DECODE_TURBOFISH = re.compile(
 )
 LET_VALUE = re.compile(r"\blet\s+(?:mut\s+)?\w+\s*:\s*" + VALUE + r"\s*=")
 DECODE_CALL = re.compile(r"\bfrom_(?:slice|str|reader|value|bytes)\s*[\(:]|\.json\s*\(")
-TYPE_ALIAS = re.compile(r"\btype\s+\w+\s*(?:<[^=;]*>)?\s*=\s*([^;]*);")
+TYPE_ALIAS = re.compile(r"\btype\s+(\w+)\s*(?:<[^=;]*>)?\s*=\s*([^;]*);")
 FN_HEAD = re.compile(r"\bfn\s+(\w+)\s*")
 ITEM_HEAD = re.compile(r"\b(struct|enum)\s+(\w+)")
 DERIVE_WIRE = re.compile(r"\bderive\s*\([^)]*\b(?:Serialize|Deserialize)\b")
@@ -217,7 +226,7 @@ def check_file(path: Path) -> list[tuple[int, str, str]]:
             report(m.start(), "value-decode")
 
     for m in TYPE_ALIAS.finditer(text):
-        if names_value(m.group(1)):
+        if m.group(1) not in OPEN_JSON_ALIASES and names_value(m.group(2)):
             report(m.start(), "value-alias")
 
     for m in FN_HEAD.finditer(text):

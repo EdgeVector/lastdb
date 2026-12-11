@@ -3,12 +3,10 @@
 use std::collections::BTreeSet;
 use std::io::{self, Write};
 
-use serde_json::Value;
-
-use crate::app_registry_index::dependency_transaction as transaction;
+use crate::app_registry_index::dependency_transaction::{self as transaction, DependencyPlan};
 
 pub(super) fn confirm(
-    document: &Value,
+    document: &DependencyPlan,
     prepared: &[transaction::Prepared],
     roots: &BTreeSet<String>,
     needs_install: bool,
@@ -31,7 +29,7 @@ pub(super) fn confirm(
         );
         eprintln!("    publisher: {}", p.row.entry.publisher_key);
         print_access(p.row.entry.access.as_ref());
-        crate::app_registry_index::managed_manifest::print_install_document(&p.instructions);
+        crate::app_registry_index::managed_manifest::print_install_steps(&p.instructions);
     }
     if needs_install || needs_dependency_plan {
         eprintln!(

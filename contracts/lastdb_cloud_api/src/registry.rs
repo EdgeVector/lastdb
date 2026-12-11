@@ -238,6 +238,16 @@ pub struct OwnerAppInterface {
     pub published_at: String,
 }
 
+/// One mirrored source tarball row returned by `GET /v1/apps/{app_id}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct OwnerAppTarball {
+    pub sha: String,
+    pub tarball_sha256: String,
+    pub size: u64,
+    pub uploaded_at: String,
+}
+
 /// 2xx response body for `GET /v1/apps/{app_id}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -245,6 +255,12 @@ pub struct OwnerAppResponse {
     pub metadata: OwnerAppMetadata,
     #[serde(default)]
     pub interfaces: Vec<OwnerAppInterface>,
+    #[serde(default)]
+    pub tarballs: Vec<OwnerAppTarball>,
+    #[serde(default)]
+    pub key_rotations: Vec<SignedAppKeyRotation>,
+    #[serde(default)]
+    pub revocations: Vec<SignedAppRevocation>,
 }
 
 /// One publisher-signed release, parameterized by the dependency wire grammar.

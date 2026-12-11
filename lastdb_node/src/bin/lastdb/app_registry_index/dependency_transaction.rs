@@ -6,19 +6,87 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use disk_format::dto_home::DependencyTransactionEntryFile as Original;
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::managed::{self, ManagedAppReceiptFile, ReceiptExt};
 use super::managed_manifest::{self, InstallPlan};
 pub(crate) use super::managed_manifest_access::check_manifest;
-use super::{str_err, Resolution};
+use super::{str_err, AccessDiff, ListEntry, Resolution};
+
+// The plan hash is SHA-256 over the canonical (RFC 8785, sorted keys) JSON of a
+// `DependencyPlan` with no `plan_hash`. The owner approves that hash with
+// `--accept-dependency-plan`, so these types must serialize to exactly the keys and values
+// the approval was shown. Canonicalization sorts keys, so field order does not change the
+// hash; the fields are still declared in sorted key order so the printed document lists keys
+// in the same order as the hashed form.
+
+/// The dependency plan an install or upgrade shows for approval.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DependencyPlan {
+    pub changes: Vec<PlanChange>,
+    pub excluded_apps: BTreeSet<String>,
+    pub installed: BTreeMap<String, PlanInstalled>,
+    /// The hash of the rest of the plan; absent only while the hash is computed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_hash: Option<String>,
+    pub selected: Vec<PlanSelected>,
+}
+
+impl DependencyPlan {
+    /// True when the plan installs or changes an app that no root selected.
+    pub(crate) fn has_dependency_changes(&self) -> bool {
+        self.changes.iter().any(|change| change.dependency)
+    }
+}
+
+/// One app the plan installs or upgrades.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PlanChange {
+    pub access_diff: AccessDiff,
+    pub app: String,
+    pub channel: String,
+    pub dependency: bool,
+    pub from: Option<String>,
+    pub inactive: bool,
+    pub install: InstallPlan,
+    pub listing: ListEntry,
+    pub publisher: String,
+    pub sha: String,
+    pub to: String,
+}
+
+/// One signed listing the plan selected.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PlanSelected {
+    pub index_hash: String,
+    pub listing: ListEntry,
+    pub trust: String,
+}
+
+/// One installed app the plan was computed against.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PlanInstalled {
+    pub channel: String,
+    pub consent_hash: String,
+    pub inactive: bool,
+    pub index_hash: String,
+    pub listing: ListEntry,
+    pub publisher: String,
+    pub sha: String,
+    pub trust: String,
+    pub version: String,
+}
 
 pub(crate) struct Prepared {
     pub row: Resolution,
     pub inactive: bool,
     pub prior: Option<ManagedAppReceiptFile>,
-    pub instructions: Value,
+    pub instructions: InstallPlan,
     pub consent_needed: bool,
     consent_hash: String,
     stage: PathBuf,
@@ -63,21 +131,31 @@ pub(crate) fn prepare(
             row.entry.sha,
             chrono::Utc::now().timestamp_micros()
         ));
+    // `Prepared` removes the stage directory on drop, but it holds the install plan, so
+    // it exists only once the plan is loaded; until then a failure removes the stage here.
+    let source = stage.join("source");
+    fs::create_dir_all(&stage).map_err(str_err)?;
+    let plan = super::managed_tarball::fetch_source(&source, &row)
+        .and_then(|()| check_manifest(&source, &row.entry))
+        .and_then(|()| InstallPlan::load(&source, &row.entry.app_id));
+    let plan = match plan {
+        Ok(plan) => plan,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&stage);
+            return Err(error);
+        }
+    };
     let mut prepared = Prepared {
         row,
         inactive,
         prior,
-        instructions: Value::Null,
+        instructions: plan,
         consent_needed: false,
         consent_hash: String::new(),
         stage,
         version,
     };
-    let source = prepared.stage.join("source");
-    fs::create_dir_all(&prepared.stage).map_err(str_err)?;
-    super::managed_tarball::fetch_source(&source, &prepared.row)?;
-    check_manifest(&source, &prepared.row.entry)?;
-    let plan = InstallPlan::load(&source, &prepared.row.entry.app_id)?;
+    let plan = &prepared.instructions;
     // A prepare step may build the command (for example dist/lastseek).
     // Validate its declared relative path now, and its resulting file after
     // the approved prepare steps in managed::stage_version.
@@ -94,7 +172,6 @@ pub(crate) fn prepare(
         }) || fs::read_to_string(root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE))
             .is_ok_and(|sha| sha.trim() == prepared.row.entry.sha);
     prepared.consent_hash = hash;
-    prepared.instructions = serde_json::to_value(plan).map_err(str_err)?;
     Ok(prepared)
 }
 
@@ -104,51 +181,60 @@ pub(crate) fn plan_document(
     installed: &BTreeMap<String, ManagedAppReceiptFile>,
     roots: &BTreeSet<String>,
     excluded: &BTreeSet<String>,
-) -> Result<(Value, String), String> {
-    let changes: Vec<_> = prepared
+) -> Result<(DependencyPlan, String), String> {
+    let changes = prepared
         .iter()
-        .map(|p| {
-            json!({
-                "app": p.row.entry.app_id,
-                "from": p.prior.as_ref().map(|r| &r.version),
-                "to": p.row.entry.app_version,
-                "sha": p.row.entry.sha,
-                "publisher": p.row.entry.publisher_key,
-                "channel": p.row.entry.channel,
-                "dependency": !roots.contains(&p.row.entry.app_id),
-                "inactive": p.inactive,
-                "listing": p.row.entry,
-                "access_diff": super::access_diff(
-                    p.prior.as_ref().and_then(|r| r.entry().access).as_ref(),
-                    p.row.entry.access.as_ref(),
-                ),
-                "install": p.instructions,
-            })
+        .map(|p| PlanChange {
+            access_diff: super::access_diff(
+                p.prior.as_ref().and_then(|r| r.entry().access).as_ref(),
+                p.row.entry.access.as_ref(),
+            ),
+            app: p.row.entry.app_id.clone(),
+            channel: p.row.entry.channel.clone(),
+            dependency: !roots.contains(&p.row.entry.app_id),
+            from: p.prior.as_ref().map(|r| r.version.clone()),
+            inactive: p.inactive,
+            install: p.instructions.clone(),
+            listing: p.row.entry.clone(),
+            publisher: p.row.entry.publisher_key.clone(),
+            sha: p.row.entry.sha.clone(),
+            to: p.row.entry.app_version.clone(),
         })
         .collect();
-    let mut plan = json!({
-        "excluded_apps": excluded,
-        "changes": changes,
-        "selected": selected.iter().map(|r| json!({
-            "listing": r.entry,
-            "index_hash": index_hash(&r.index),
-            "trust": r.trust,
-        })).collect::<Vec<_>>(),
-        "installed": installed.iter().map(|(app, r)| (app, json!({
-            "version": r.version,
-            "sha": r.sha,
-            "publisher": r.publisher,
-            "channel": r.channel,
-            "consent_hash": r.consent_hash,
-            "inactive": r.inactive,
-            "listing": r.entry(),
-            "index_hash": index_hash(&r.index),
-            "trust": r.trust,
-        }))).collect::<BTreeMap<_,_>>(),
-    });
-    let bytes = app_identity_crypto::canonicalize(&plan).map_err(str_err)?;
+    let mut plan = DependencyPlan {
+        changes,
+        excluded_apps: excluded.clone(),
+        installed: installed
+            .iter()
+            .map(|(app, r)| {
+                let row = PlanInstalled {
+                    channel: r.channel.clone(),
+                    consent_hash: r.consent_hash.clone(),
+                    inactive: r.inactive,
+                    index_hash: index_hash(&r.index),
+                    listing: r.entry(),
+                    publisher: r.publisher.clone(),
+                    sha: r.sha.clone(),
+                    trust: r.trust.clone(),
+                    version: r.version.clone(),
+                };
+                (app.clone(), row)
+            })
+            .collect(),
+        plan_hash: None,
+        selected: selected
+            .iter()
+            .map(|r| PlanSelected {
+                index_hash: index_hash(&r.index),
+                listing: r.entry.clone(),
+                trust: r.trust.clone(),
+            })
+            .collect(),
+    };
+    let canonical = serde_json::to_value(&plan).map_err(str_err)?;
+    let bytes = app_identity_crypto::canonicalize(&canonical).map_err(str_err)?;
     let hash = format!("{:x}", Sha256::digest(bytes));
-    plan["plan_hash"] = json!(hash);
+    plan.plan_hash = Some(hash.clone());
     Ok((plan, hash))
 }
 

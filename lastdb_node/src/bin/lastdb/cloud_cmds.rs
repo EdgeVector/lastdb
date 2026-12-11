@@ -1,7 +1,6 @@
 //! Backup connection setup, snapshot requests, and recovery-home commands.
 
 use super::*;
-use serde_json::Value;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -171,7 +170,7 @@ pub(super) fn admin_backup_command(
     }
 }
 
-pub(super) fn print_backup(value: &Value, json: bool) -> Result<(), String> {
+pub(super) fn print_backup<T: serde::Serialize>(value: &T, json: bool) -> Result<(), String> {
     if !json {
         println!("Signed backup");
     }

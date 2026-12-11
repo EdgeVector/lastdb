@@ -6,9 +6,10 @@ use app_identity_crypto::{
     tarball_key, InterfaceList, ListEntry, RegistryTarballMeta, SignedAppKeyRotation,
     SignedAppRevocation,
 };
-use lastdb_cloud_api::registry::{Dependencies, InterfaceSchemaSet};
+use lastdb_cloud_api::registry::{
+    Dependencies, InterfaceAccess, InterfaceSchemaSet, PublisherDelegation,
+};
 use schema_service_core::ranking::RankedApp;
-use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 struct AppSupplyChain<'a> {
@@ -84,51 +85,86 @@ pub(crate) fn info(args: &AppInfoArgs) -> Result<(), String> {
     Ok(())
 }
 
-fn info_json(
-    entry: &ListEntry,
-    env: &str,
-    rank: Option<&RankedApp>,
-    releases: &[&ListEntry],
-    supply_chain: &AppSupplyChain<'_>,
-) -> Value {
-    let release_rows: Vec<Value> = releases
+/// `lastdb app info --json`: one public listing with its supply chain and rank.
+#[derive(serde::Serialize)]
+struct AppInfoJson<'a> {
+    app_id: &'a str,
+    environment: &'a str,
+    channel: &'a str,
+    api_version: u32,
+    app_version: &'a str,
+    status: &'a str,
+    published_at: &'a str,
+    lastdb_build: &'a str,
+    publisher_account: &'a str,
+    publisher_key: &'a str,
+    publisher_delegation: Option<&'a PublisherDelegation>,
+    source: &'a str,
+    sha: &'a str,
+    tarball: Option<&'a RegistryTarballMeta>,
+    access: Option<&'a InterfaceAccess>,
+    dependencies: Option<&'a Dependencies>,
+    indexers: Option<&'a [String]>,
+    indexer: Option<bool>,
+    rank: Option<&'a RankedApp>,
+    key_rotations: &'a [&'a SignedAppKeyRotation],
+    revocations: &'a [&'a SignedAppRevocation],
+    releases: Vec<AppInfoRelease<'a>>,
+}
+
+/// One release row of [`AppInfoJson`].
+#[derive(serde::Serialize)]
+struct AppInfoRelease<'a> {
+    app_version: &'a str,
+    sha: &'a str,
+    published_at: &'a str,
+    lastdb_build: &'a str,
+    has_tarball: bool,
+}
+
+fn info_json<'a>(
+    entry: &'a ListEntry,
+    env: &'a str,
+    rank: Option<&'a RankedApp>,
+    releases: &[&'a ListEntry],
+    supply_chain: &'a AppSupplyChain<'a>,
+) -> AppInfoJson<'a> {
+    let releases = releases
         .iter()
-        .map(|row| {
-            json!({
-                "app_version": row.app_version,
-                "sha": row.sha,
-                "published_at": row.published_at,
-                "lastdb_build": row.lastdb_build,
-                "has_tarball": supply_chain
-                    .tarballs
-                    .contains_key(&tarball_key(&row.app_id, &row.sha)),
-            })
+        .map(|row| AppInfoRelease {
+            app_version: &row.app_version,
+            sha: &row.sha,
+            published_at: &row.published_at,
+            lastdb_build: &row.lastdb_build,
+            has_tarball: supply_chain
+                .tarballs
+                .contains_key(&tarball_key(&row.app_id, &row.sha)),
         })
         .collect();
-    json!({
-        "app_id": entry.app_id,
-        "environment": env,
-        "channel": entry.channel,
-        "api_version": entry.api_version,
-        "app_version": entry.app_version,
-        "status": entry.status,
-        "published_at": entry.published_at,
-        "lastdb_build": entry.lastdb_build,
-        "publisher_account": entry.publisher_account,
-        "publisher_key": entry.publisher_key,
-        "publisher_delegation": entry.publisher_delegation,
-        "source": entry.source,
-        "sha": entry.sha,
-        "tarball": supply_chain.current_tarball,
-        "access": entry.access,
-        "dependencies": entry.dependencies,
-        "indexers": entry.indexers,
-        "indexer": entry.indexer,
-        "rank": rank,
-        "key_rotations": supply_chain.key_rotations,
-        "revocations": supply_chain.revocations,
-        "releases": release_rows,
-    })
+    AppInfoJson {
+        app_id: &entry.app_id,
+        environment: env,
+        channel: &entry.channel,
+        api_version: entry.api_version,
+        app_version: &entry.app_version,
+        status: &entry.status,
+        published_at: &entry.published_at,
+        lastdb_build: &entry.lastdb_build,
+        publisher_account: &entry.publisher_account,
+        publisher_key: &entry.publisher_key,
+        publisher_delegation: entry.publisher_delegation.as_ref(),
+        source: &entry.source,
+        sha: &entry.sha,
+        tarball: supply_chain.current_tarball,
+        access: entry.access.as_ref(),
+        dependencies: entry.dependencies.as_ref(),
+        indexers: entry.indexers.as_deref(),
+        indexer: entry.indexer,
+        rank,
+        key_rotations: &supply_chain.key_rotations,
+        revocations: &supply_chain.revocations,
+        releases,
+    }
 }
 
 fn print_human_info(

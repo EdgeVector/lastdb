@@ -49,7 +49,15 @@ pub(super) fn filter(host: &Host, item: &ReadItem) -> Result<Option<HashRangeFil
         return Ok(None);
     };
     let parts = |values: &[OrderValue]| -> Result<String, HostError> {
-        let list: Vec<Value> = values.iter().map(value_of).collect();
+        // The key encoder reads each part as the field value it orders: a JSON scalar.
+        let list: Vec<Value> = values
+            .iter()
+            .map(|value| match value {
+                OrderValue::String(text) => Value::String(text.clone()),
+                OrderValue::Integer(number) => Value::from(*number),
+                OrderValue::Boolean(flag) => Value::Bool(*flag),
+            })
+            .collect();
         key.read_parts(&schema, &list).map_err(bad)
     };
     let hash_of = |hash: Option<&str>| -> Result<String, HostError> {
@@ -116,15 +124,6 @@ pub(super) fn filter(host: &Host, item: &ReadItem) -> Result<Option<HashRangeFil
     };
     let hash = hash_of(bounds.hash.as_deref())?;
     bounded(key, hash, &bounds, parts).map(Some)
-}
-
-/// One typed order value as the JSON value the key encoder reads.
-fn value_of(value: &OrderValue) -> Value {
-    match value {
-        OrderValue::String(text) => Value::String(text.clone()),
-        OrderValue::Integer(number) => Value::from(*number),
-        OrderValue::Boolean(flag) => Value::Bool(*flag),
-    }
 }
 
 fn bounded(

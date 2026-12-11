@@ -14,11 +14,10 @@ use crate::app_registry_index::managed::ReceiptExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use app_identity_crypto::SchemaSet;
 use lastdb_api::range::{Range, RangeAll, RangeSorted};
 use lastdb_api::read::{ReadByRange, ReadItem, ReadRequest, ReadResult};
-use lastdb_api::SchemaName;
-use schema_types::FieldValueType;
-use serde_json::Value;
+use lastdb_api::{SchemaFieldValueType, SchemaName};
 
 use super::managed::{self, ManagedAppReceiptFile};
 use super::{valid_app_id, RECEIPT_FILE};
@@ -43,32 +42,18 @@ pub(crate) struct KeyRead {
 
 /// A valid hash text for a field of this type. `OneOf` takes its first type
 /// that is not Null; a type that is not a valid key type gets the probe text.
-fn probe_hash(kind: &FieldValueType) -> &'static str {
+fn probe_hash(kind: &SchemaFieldValueType) -> &'static str {
     match kind {
-        FieldValueType::Boolean => "false",
-        FieldValueType::Integer => "0",
-        FieldValueType::Date => "1970-01-01",
-        FieldValueType::DateTime => "1970-01-01T00:00:00Z",
-        FieldValueType::OneOf(kinds) => kinds
+        SchemaFieldValueType::Boolean => "false",
+        SchemaFieldValueType::Integer => "0",
+        SchemaFieldValueType::Date => "1970-01-01",
+        SchemaFieldValueType::DateTime => "1970-01-01T00:00:00Z",
+        SchemaFieldValueType::OneOf(kinds) => kinds
             .iter()
-            .find(|k| **k != FieldValueType::Null)
+            .find(|k| **k != SchemaFieldValueType::Null)
             .map_or(PROBE_HASH, probe_hash),
         _ => PROBE_HASH,
     }
-}
-
-/// The probe hash of one field of a manifest entry: its type is in the field
-/// object (`type`) or in `field_types`.
-fn field_probe(entry: &Value, field: &str) -> String {
-    let declared = [
-        &entry["fields"][field]["type"],
-        &entry["field_types"][field],
-    ];
-    declared
-        .into_iter()
-        .find_map(|kind| serde_json::from_value::<FieldValueType>(kind.clone()).ok())
-        .map_or(PROBE_HASH, |kind| probe_hash(&kind))
-        .to_owned()
 }
 
 /// One installed app: its id, its folder under the apps root and its receipt.
@@ -114,47 +99,39 @@ pub(crate) fn declared(
     let Some(access) = receipt.entry().access else {
         return Ok(Vec::new());
     };
-    let readable = app_identity_crypto::registration_value(&access.read);
-    let path = root.join("current/source/lastdb-app.json");
-    let raw = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let manifest: Value = serde_json::from_slice(&raw)
-        .map_err(|e| format!("{} is not valid JSON: {e}", path.display()))?;
+    let source = root.join("current/source");
+    let manifest = super::managed_manifest::load_manifest(&source)
+        .map_err(|e| format!("{}: {e}", source.join("lastdb-app.json").display()))?;
     let mut keys = Vec::new();
-    for entry in manifest["schemas"].as_array().into_iter().flatten() {
-        let Some(name) = entry["name"].as_str() else {
-            continue;
-        };
+    for entry in &manifest.schemas {
         // A bare manifest name is declared under the app id.
-        let schema = if name.contains('/') {
-            name.to_owned()
+        let schema = if entry.name.contains('/') {
+            entry.name.clone()
         } else {
-            format!("{}/{name}", receipt.app_id)
+            format!("{}/{}", receipt.app_id, entry.name)
         };
-        let may_read = match &readable {
-            Value::String(_) => true,
-            Value::Array(names) => names.iter().any(|n| n.as_str() == Some(schema.as_str())),
-            _ => false,
+        let may_read = match &access.read {
+            SchemaSet::All(_) => true,
+            SchemaSet::Named(names) => names.contains_key(&schema),
         };
         if !may_read {
             continue;
         }
-        // A field object carries the mark in `alternate_key` or `sorted`; the
-        // stored form lists it in `field_keys`.
-        let marked = |mark: &Value| match (&mark["alternate_key"], &mark["sorted"]) {
-            (Value::Null | Value::Bool(false), Value::Null) => None,
-            (_, sorted) => Some(!sorted.is_null()),
-        };
-        for list in [&entry["fields"], &entry["field_keys"]] {
-            for (field, mark) in list.as_object().into_iter().flatten() {
-                if let Some(sorted) = marked(mark) {
-                    keys.push(KeyRead {
-                        schema: schema.clone(),
-                        key: field.clone(),
-                        sorted,
-                        hash: field_probe(entry, field),
-                    });
-                }
+        // `field_keys` marks a field as an alternate key or as sorted.
+        for (field, mark) in &entry.field_keys {
+            if mark.alternate_key.is_none() && mark.sorted.is_none() {
+                continue;
             }
+            keys.push(KeyRead {
+                schema: schema.clone(),
+                key: field.clone(),
+                sorted: mark.sorted.is_some(),
+                hash: entry
+                    .field_types
+                    .get(field)
+                    .map_or(PROBE_HASH, probe_hash)
+                    .to_owned(),
+            });
         }
     }
     Ok(keys)

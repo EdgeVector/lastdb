@@ -12,15 +12,19 @@ use lastdb_api::route::{
 };
 use lastdb_api::{
     AppDeclareSchemaRequest, DatabaseSelector, DatabasesDeclareRequest, DatabasesReply,
-    DatabasesRequest, DatabasesSchema, DatabasesSchemasRequest, ListSchemasQuery, SchemasListReply,
+    DatabasesRequest, DatabasesSchemasRequest, ListSchemasQuery, SchemaFieldKey, SchemasListReply,
 };
-use serde_json::Value;
 
 use super::manifest::refused;
 use super::Pending;
 use crate::uds_client::{describe, Client};
 
-pub(super) type Held = (BTreeMap<String, Option<String>>, BTreeMap<String, Value>);
+/// The marks of one schema: field name to its alternate-key or sorted mark.
+pub(super) type Marks = BTreeMap<String, SchemaFieldKey>;
+
+/// Schema name to its held definition id, and schema name to its held marks. A schema the
+/// node reports no marks for has no entry in the marks map.
+pub(super) type Held = (BTreeMap<String, Option<String>>, BTreeMap<String, Marks>);
 
 pub(super) enum SocketMode {
     Owner(PathBuf),
@@ -103,7 +107,6 @@ fn held_schemas(reply: SchemasListReply) -> Result<Held, String> {
     let (mut out, mut marks) = (BTreeMap::new(), BTreeMap::new());
     for row in reply.schemas {
         if let Some(field_keys) = row.field_keys.flatten() {
-            let field_keys = serde_json::to_value(field_keys).map_err(|e| e.to_string())?;
             marks.insert(row.name.clone(), field_keys);
         }
         out.insert(row.name, row.definition_id.flatten());
@@ -125,10 +128,10 @@ pub(super) fn post_one(
             &format!("app '{app_id}' may not set retention on namespace '{namespace}'"),
         ));
     }
-    // The schema crate's definition and the contract's declared schema share one wire form.
-    let schema: DatabasesSchema = serde_json::to_value(&item.schema)
-        .and_then(serde_json::from_value)
-        .map_err(|error| refused(&name, &format!("the definition does not encode: {error}")))?;
+    let schema = item
+        .schema
+        .to_declared()
+        .map_err(|error| refused(&name, &format!("the definition does not declare: {error}")))?;
     match mode {
         SocketMode::Owner(socket) => {
             let request = AppDeclareSchemaRequest {

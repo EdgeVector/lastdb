@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use app_identity_crypto::ListEntry;
 use lastdb_cloud_api::registry::{Dependencies, InterfaceSchemaSet};
 use serde::Serialize;
-use serde_json::json;
 
 use super::registry::{resolve_environment, RegistryClient};
 use crate::cli_defs::AppSearchArgs;
@@ -20,6 +19,15 @@ struct SearchAppRow<'a> {
     schemas_read: Vec<&'a str>,
     schemas_write: Vec<&'a str>,
     dependencies: Dependencies,
+}
+
+/// `lastdb app search --json`.
+#[derive(Serialize)]
+struct SearchJson<'a> {
+    channel: &'a str,
+    environment: &'a str,
+    query: Option<&'a str>,
+    apps: &'a [SearchAppRow<'a>],
 }
 
 /// Search or browse listed public apps on the selected registry channel.
@@ -72,12 +80,12 @@ pub(crate) fn search(args: &AppSearchArgs) -> Result<(), String> {
             .then_with(|| left.app_id.cmp(right.app_id))
     });
     if args.json {
-        crate::print_pretty_json(&json!({
-            "channel": args.registry.channel,
-            "environment": env_name,
-            "query": query,
-            "apps": rows,
-        }));
+        crate::print_pretty_json(&SearchJson {
+            channel: &args.registry.channel,
+            environment: env_name,
+            query,
+            apps: &rows,
+        });
     } else {
         print_human(&rows, env_name, &args.registry.channel, query);
     }
