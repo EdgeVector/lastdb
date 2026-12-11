@@ -14,7 +14,11 @@ from record_runs import require
 
 
 def exercise_api(call, apps, previous=None):
-    """Use only the app socket; a later round opens the earlier round's actual bytes."""
+    """Use only the app socket; a later round opens the earlier round's actual bytes.
+
+    call(app, body, unchecked=False) sends one mailbox request; unchecked=True sends a body
+    that breaks the contract on purpose, which the node must refuse.
+    """
     def granted(body):
         status, reply = call(apps[0], body)
         require(status == 200, "authorized mailbox operation refused")
@@ -49,11 +53,11 @@ def exercise_api(call, apps, previous=None):
     require(call(apps[1], {"action": "open", "object": object_bytes})[0] == 403,
             "another app decrypted this app's mailbox")
     require(call(apps[0], {"action": "upload", "object": object_bytes,
-            "environment": "unknown"})[0] == 400,
+            "environment": "unknown"}, unchecked=True)[0] == 400,
             "paid upload ignored an explicit invalid environment")
     require(call(apps[0], {"action": "register_voucher", "voucher_hash": "12" * 32,
             "address": "12" * 32, "ends_at_ms": int(time.time() * 1000) + 60_000,
-            "environment": "unknown"})[0] == 400,
+            "environment": "unknown"}, unchecked=True)[0] == 400,
             "voucher registration ignored an explicit invalid environment")
     return {"identity": identity, "statement": statement, "object": object_bytes}
 
@@ -67,9 +71,9 @@ def exercise(node):
         })
     socket = Path(node.socket).with_name("apps.sock")
 
-    def call(app, body):
+    def call(app, body, unchecked=False):
         status, raw, *_ = send_unix_request(socket, "POST", "/v1/x/mailbox", body,
-            {"Content-Type": "application/json", "X-LastDB-App": app})
+            {"Content-Type": "application/json", "X-LastDB-App": app}, unchecked=unchecked)
         return status, json.loads(raw)
 
     exercise_api(call, apps)

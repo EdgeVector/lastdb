@@ -115,11 +115,12 @@ class Member:
         self.key = json.loads(result.stdout)["recipient_public_key"]
         require(len(self.key) == 64, f"{self.name}: the node key is not 64 hex characters")
 
-    def post(self, path, body, extra_headers=None, method="POST"):
+    def post(self, path, body, extra_headers=None, method="POST", unchecked=False):
+        """One app-socket call. unchecked=True sends a body that breaks the contract on purpose."""
         headers = {"Content-Type": "application/json", "X-LastDB-App": APP}
         if extra_headers:
             headers.update(extra_headers)
-        status, raw, _, _, _ = send_unix_request(self.sock, method, path, body, headers)
+        status, raw, _, _, _ = send_unix_request(self.sock, method, path, body, headers, unchecked=unchecked)
         try:
             return status, (json.loads(raw) if raw else {})
         except json.JSONDecodeError:

@@ -222,8 +222,9 @@ class Node:
         """One owner-socket call checked against the contract. Return (reply, elapsed_ms, receipt).
 
         method defaults to GET without a body and POST with one; pass method="POST" for
-        a POST route that takes no body. check=False sends a body the node must refuse
-        and skips the request check; the reply is still checked when the route exists.
+        a POST route that takes no body. check=False sends a request that breaks the
+        contract on purpose: the request is not checked and the node must refuse it with
+        an ErrorEnvelope (harness.send_unix_request unchecked=True).
         """
         options = {"receipt": receipt, "request_id": request_id, "transport": transport, "timeout": timeout,
                    "method": method, "check": check}
@@ -249,7 +250,8 @@ class Node:
         if receipt:
             headers["x-lastdb-read-receipt"] = "true"
         status, raw, resp_headers, elapsed, req_bytes = send_unix_request(
-            self.socket, method, path, body, headers, timeout=timeout, contract_check=False)
+            self.socket, method, path, body, headers, timeout=timeout, contract_check=False,
+            unchecked=not check)
         if transport is not None:
             transport.update(request_body_bytes=req_bytes, response_body_bytes=len(raw),
                              rpc_count=1, response_status=status, latency_ms=elapsed)

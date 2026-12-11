@@ -108,23 +108,26 @@ def ranges(node):
 def refusals(node):
     results = read(node,
                    {"schema": BY_ID, "key": {"hash": "dup"}},
-                   {"schema": BY_ID},
                    {"schema": BY_ID, "key": {"hash": "dup"}, "database": MISSING_DATABASE})
     require(len(results[0]["records"]) == 1, "a good read beside a refused read returned nothing")
-    require(results[1]["error"]["code"] == "invalid_request", "a read with no key was not refused")
-    require(results[2]["error"]["code"] == "not_found", "a read of an absent database was not refused")
-    for path, body in [("/v1/read", {"reads": []}), ("/v1/write", {"mutations": []}),
+    require(results[1]["error"]["code"] == "not_found", "a read of an absent database was not refused")
+    # Each body below breaks the contract on purpose. A read with no key matches no read form,
+    # so it refuses the whole list rather than one item.
+    for path, body in [("/v1/read", {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}}, {"schema": BY_ID}]}),
+                       ("/v1/read", {"reads": []}), ("/v1/write", {"mutations": []}),
                        ("/v1/read", {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}, "where": []}]}),
                        ("/v1/write", {"mutations": [{"schema": BY_ID, "op": "create", "key": {"hash": "x"}}]}),
                        ("/v1/write", {"mutations": [{**by_id("x", "b1", "v"), "op": "put"}]}),
                        ("/v1/write", {"mutations": [{**by_id("x", "b1", "v"), "op": "replace"}]}),
                        ("/v1/write", {"mutations": [{"schema": BY_ID, "op": "delete", "key": {"hash": "dup"}}]}),
-                       ("/v1/write", {"mutations": [{**by_id("x", "b1", "v"), "revision": "r"}]}),
-                       ("/v1/write", {"mutations": [by_id("x", "b1", "v"),
-                                                    by_id("y", "b1", "v", database=MISSING_DATABASE)]})]:
-        status, reply = error_body(node, path, body)
+                       ("/v1/write", {"mutations": [{**by_id("x", "b1", "v"), "revision": "r"}]})]:
+        status, reply = error_body(node, path, body, unchecked=True)
         require(status == 400 and reply["error"]["code"] == "invalid_request" and reply["error"]["message"],
                 f"{path} {body!r} was not refused in the one error shape: {status} {reply!r}")
+    body = {"mutations": [by_id("x", "b1", "v"), by_id("y", "b1", "v", database=MISSING_DATABASE)]}
+    status, reply = error_body(node, "/v1/write", body)
+    require(status == 400 and reply["error"]["code"] == "invalid_request" and reply["error"]["message"],
+            f"a write list across two databases was not refused in the one error shape: {status} {reply!r}")
     status, reply = error_body(node, "/v1/write", {"mutations": [by_id("x", "b1", "v", database=MISSING_DATABASE)]})
     require(status == 404 and reply["error"]["code"] == "not_found",
             f"a write to an absent database was not refused: {status} {reply!r}")
@@ -152,12 +155,14 @@ def files(node):
             "a replace without a file dropped the record's file")
     require(stored(node, "dup")["file"] is None and with_path("dup")["records"][0]["file"] is None,
             "a record without a file reported one")
-    for item in [{**by_id("nofile", "b8", "v"), "file": {"path": str(folder / "absent.bin")}},
-                 {**by_id("nofile", "b8", "v"), "file": {"path": str(node.store_dir() / "laststore-pack-node-v1")}},
-                 {**by_id("nofile", "b8", "v"), "file": {"path": str(node.home / "identity.key")}},
-                 {**by_id("nofile", "b8", "v"), "file": {"path": str(original), "bytes_b64": "QQ=="}},
-                 {**delete(BY_ID, {"hash": "filed"}, second), "file": link}]:
-        status, reply = error_body(node, "/v1/write", {"mutations": [item]})
+    # The last two bodies break the contract on purpose: a file link with bytes, and a delete with a file.
+    for item, unchecked in [({**by_id("nofile", "b8", "v"), "file": {"path": str(folder / "absent.bin")}}, False),
+                            ({**by_id("nofile", "b8", "v"),
+                              "file": {"path": str(node.store_dir() / "laststore-pack-node-v1")}}, False),
+                            ({**by_id("nofile", "b8", "v"), "file": {"path": str(node.home / "identity.key")}}, False),
+                            ({**by_id("nofile", "b8", "v"), "file": {"path": str(original), "bytes_b64": "QQ=="}}, True),
+                            ({**delete(BY_ID, {"hash": "filed"}, second), "file": link}, True)]:
+        status, reply = error_body(node, "/v1/write", {"mutations": [item]}, unchecked=unchecked)
         require(status == 400 and reply["error"]["code"] == "invalid_request",
                 f"a file link that cannot be used was not refused: {status} {reply!r}")
     require(value_of(node, "nofile") is None, "a refused file write wrote its record")
@@ -208,8 +213,9 @@ def changes(node, database=None):
     if database is None:
         require(changed(node, after=start["head"], schemas=[BY_BUCKET])["changes"] == [], "a schema filter returned another schema's entries")
         require(changed(node, after=page["head"] + 1000)["gap"] is True, "a position past the head did not report a gap")
-        for body in [{"after": 0, "where": []}, {"schemas": [""]}, {"after": -1}]:
-            status, reply = error_body(node, "/v1/x/changes", body)
+        # The first and the last body break the contract on purpose; an empty schema name is well formed.
+        for body, unchecked in [({"after": 0, "where": []}, True), ({"schemas": [""]}, False), ({"after": -1}, True)]:
+            status, reply = error_body(node, "/v1/x/changes", body, unchecked=unchecked)
             require(status == 400 and reply["error"]["code"] == "invalid_request",
                     f"/v1/x/changes {body!r} was not refused in the one error shape: {status} {reply!r}")
     print(f"App API changes extension: head, entries with keys in commit order, schema filter, position and gap passed ({database or 'personal'})", flush=True)
@@ -302,7 +308,8 @@ def app_socket_grants(node, sock, call, refused):
 
     # Larger than APP_MAX_BODY_LEN in lastdb_node/src/exec/uds_server.rs.
     oversized = b'{"reads":[]}' + b" " * (8 * 1024 * 1024)
-    status, raw, _, _, _ = send_unix_request(sock, "POST", "/v1/read", oversized, {"Content-Type": "application/json"})
+    status, raw, _, _, _ = send_unix_request(sock, "POST", "/v1/read", oversized, {"Content-Type": "application/json"},
+                                             unchecked=True)
     reply = json.loads(raw)
     require(status == 413 and reply["error"]["code"] == "too_large",
             f"a body over 8 MiB on the app socket was not refused: {status} {reply!r}")

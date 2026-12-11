@@ -37,13 +37,22 @@ impl RegistryClient {
         })
     }
 
-    /// Fetch and verify `{channel}/api/1/rank.signed.json`.
+    /// Fetch and verify `{channel}/api/{APP_API_VERSION}/rank.signed.json`.
     pub(crate) fn load_rank(&self) -> Result<RankDocument, String> {
         let trust = self.trust_key()?;
         let base = self.rank_base()?;
-        let bundle_url = format!("{base}/{}", rank_bundle_path(&self.channel));
+        let bundle_url = format!(
+            "{base}/{}",
+            rank_bundle_path(&self.channel, lastdb_api::APP_API_VERSION)
+        );
         let envelope_bytes = self.fetch_bytes(&bundle_url, MAX_SIGNED_INDEX_BYTES as u64)?;
-        RankDocument::load_bundle(&envelope_bytes, &trust, &self.channel, 1).map_err(|error| {
+        RankDocument::load_bundle(
+            &envelope_bytes,
+            &trust,
+            &self.channel,
+            lastdb_api::APP_API_VERSION,
+        )
+        .map_err(|error| {
             format!(
                 "registry rank for {}/{} could not be verified: {error}",
                 self.environment.as_str(),
@@ -154,7 +163,7 @@ impl RegistryClient {
         Ok(format!("{root}/v1/rank"))
     }
 
-    /// Fetch and verify `{channel}/api/1/releases.signed.json`.
+    /// Fetch and verify `{channel}/api/{APP_API_VERSION}/releases.signed.json`.
     pub(crate) fn load_list(&self) -> Result<InterfaceList, String> {
         self.load_list_with_descriptions().map(|(list, _)| list)
     }
@@ -165,13 +174,14 @@ impl RegistryClient {
         &self,
     ) -> Result<(InterfaceList, BTreeMap<String, String>), String> {
         let (trust, base) = (self.trust_key()?, self.index_base()?);
-        let bundle_url = format!("{base}/{}/api/1/releases.signed.json", self.channel);
+        let api = lastdb_api::APP_API_VERSION;
+        let bundle_url = format!("{base}/{}/api/{api}/releases.signed.json", self.channel);
         let envelope_bytes = self.fetch_bytes(&bundle_url, MAX_SIGNED_INDEX_BYTES as u64)?;
         let (mut list, raw_bytes) = app_identity_crypto::load_interface_list_bundle_with_bytes(
             &envelope_bytes,
             &trust,
             &self.channel,
-            1,
+            api,
         )
         .map_err(|e| self.list_verify_error(&e))?;
         if let Some(env) = list

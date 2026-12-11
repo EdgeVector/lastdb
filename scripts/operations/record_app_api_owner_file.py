@@ -93,15 +93,14 @@ def owner_file(node):
     bare = read(node, {"schema": SCHEMA, "key": {"hash": PHOTO}, "file_dir": str(folder)})[0]
     require(bare["error"]["code"] == "invalid_request" and bare["error"]["message"] == "file_dir requires file",
             "file_dir without file was not refused: " + repr(bare))
-    # A key list that sets file or file_dir matches no ReadItem form. The schema
-    # checker rejects a 200 whose request matches none, so this call stays raw.
+    # A key list that sets file or file_dir matches no ReadItem form: the body breaks the
+    # contract on purpose and the whole request is refused.
     body = {"reads": [{"schema": BY_ID, "keys_only": True, "file": True, "file_dir": str(folder)}]}
     status, raw, _, _, _ = send_unix_request(
-        node.socket, "POST", "/v1/read", body, {"Content-Type": "application/json"})
-    listed = json.loads(raw)["results"][0]
-    require(status == 200 and listed["error"]["code"] == "invalid_request"
-            and "file_dir" in listed["error"]["message"],
-            "a key list with file_dir was not refused: " + repr(listed))
+        node.socket, "POST", "/v1/read", body, {"Content-Type": "application/json"}, unchecked=True)
+    listed = json.loads(raw)
+    require(status == 400 and listed["error"]["code"] == "invalid_request",
+            f"a key list with file_dir was not refused: {status} {listed!r}")
     app_refuses(node, folder)
     clear_file(node)
     source.unlink()

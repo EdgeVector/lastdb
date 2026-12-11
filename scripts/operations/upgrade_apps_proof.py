@@ -57,7 +57,7 @@ ORIGIN = f"https://github.com/lastdb-ci/{APP}.git"
 APP_SCHEMA = "Item"
 APP_KEY = "tag"
 READ_SOURCE = Path("lastdb_node/src/exec/app_api/read.rs")
-ANCHOR = "    let owner_dir = file_dir(host, &item)?;\n"
+ANCHOR = "    let owner_dir = file_dir(host, &shared)?;\n"
 REFUSAL = "alternate key is not declared"
 
 
@@ -73,7 +73,7 @@ def cmd_refuse(_args):
     text = READ_SOURCE.read_text()
     require(text.count(ANCHOR) == 1,
             f"{READ_SOURCE} no longer holds the line this proof changes; update ANCHOR in {Path(__file__).name}")
-    refusal = f'    if item.via.is_some() {{\n        return Err(bad("{REFUSAL}"));\n    }}\n'
+    refusal = f'    if shared.via.is_some() {{\n        return Err(bad("{REFUSAL}"));\n    }}\n'
     READ_SOURCE.write_text(text.replace(ANCHOR, refusal + ANCHOR))
     say(f"{READ_SOURCE}: every read through an alternate key is now refused")
 

@@ -44,9 +44,11 @@ def value_of(node, name, **options):
     return held(row["record"]).get("value") if row else None
 
 
-def error_body(node, path, body):
+def error_body(node, path, body, unchecked=False):
+    """One owner-socket call that may be refused. unchecked=True sends a body that breaks the
+    contract on purpose; the node must refuse it with an ErrorEnvelope."""
     status, raw, _, _, _ = send_unix_request(
-        node.socket, "POST", path, body, {"Content-Type": "application/json"})
+        node.socket, "POST", path, body, {"Content-Type": "application/json"}, unchecked=unchecked)
     return status, json.loads(raw)
 
 

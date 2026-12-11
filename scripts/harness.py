@@ -65,12 +65,14 @@ class UnixConnection(http.client.HTTPConnection):
 
 
 def send_unix_request(socket_path, method, path, body=None, headers=None, *, timeout=30, max_bytes=None,
-                      contract_check=True):
+                      contract_check=True, unchecked=False):
     """One HTTP exchange over a node socket: (status, raw, headers, elapsed_ms, request_bytes).
 
-    Every exchange is checked against scripts/lib/lastdb_contract.py: the reply
-    always, the request when the node accepted it (a proof may send a body the
-    node must refuse). A caller that checks the exchange itself passes
+    Every exchange is checked against scripts/lib/lastdb_contract.py: the
+    request and the reply. unchecked=True is the one path for a body that
+    breaks the contract on purpose (a proof that the node refuses it): the
+    request is not checked, and the reply must be an error status with a
+    contract ErrorEnvelope. A caller that checks the exchange itself passes
     contract_check=False.
     """
     payload = body
@@ -86,7 +88,9 @@ def send_unix_request(socket_path, method, path, body=None, headers=None, *, tim
         reply_headers = {k.lower(): v for k, v in response.getheaders()}
     finally:
         connection.close()
-    if contract_check and (max_bytes is None or len(raw) <= max_bytes):
+    if unchecked:
+        _contract().check_refusal(method, path, response.status, raw)
+    elif contract_check and (max_bytes is None or len(raw) <= max_bytes):
         _contract().check_exchange(method, path, payload, response.status, raw)
     return response.status, raw, reply_headers, elapsed_ms, len(payload or b"")
 

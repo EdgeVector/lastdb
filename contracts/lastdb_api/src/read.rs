@@ -124,7 +124,7 @@ pub struct ReadKeyList {
     pub cursor: Option<String>,
 }
 
-/// One read: by one key, by a range, or a list of the schema's primary keys. A body that matches none of these forms (no key and no range without keys_only, a key and a range together, or a key list that sets via, file, or file_dir) is refused: the request is HTTP 400 invalid_request with index set to the read's position. A keyed cursor is URL-safe base64 with no padding. A key-list cursor is a storage key. Both are opaque strings.
+/// One read: by one key, by a range, or a list of the schema's primary keys. A body that matches none of these forms (no key and no range without keys_only, a key and a range together, or a key list that sets via, file, or file_dir) is refused: the whole request is HTTP 400 invalid_request. A keyed cursor is URL-safe base64 with no padding. A key-list cursor is a storage key. Both are opaque strings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]

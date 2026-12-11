@@ -96,11 +96,13 @@ class App:
         self.node, self.app_id = node, app_id
         self.sock = Path(node.socket).with_name("apps.sock")
 
-    def post(self, path, body, app_id=True):
+    def post(self, path, body, app_id=True, unchecked=False):
+        """One call. unchecked=True sends a body that breaks the contract on purpose; the node must refuse it."""
         headers = {"Content-Type": "application/json", "X-LastDB-Client": "app-contract-conformance"}
         if app_id is not None:
             headers["X-LastDB-App"] = self.app_id if app_id is True else app_id
-        status, raw, _, _, _ = send_unix_request(self.sock, "POST", path, body, headers, timeout=60)
+        status, raw, _, _, _ = send_unix_request(self.sock, "POST", path, body, headers, timeout=60,
+                                                 unchecked=unchecked)
         return status, json.loads(raw)
 
     def read(self, *items):
@@ -135,9 +137,12 @@ class App:
         require("records" in page, f"a read through the marked field failed: {page!r}")
         return sorted(row["key"]["hash"] for row in page["records"])
 
-    def refused(self, path, body, status, code, app_id=True):
-        """One refusal: the status, the code and the one error shape. Returns the error."""
-        got, reply = self.post(path, body, app_id)
+    def refused(self, path, body, status, code, app_id=True, unchecked=False):
+        """One refusal: the status, the code and the one error shape. Returns the error.
+
+        unchecked=True when the body breaks the contract on purpose (see App.post).
+        """
+        got, reply = self.post(path, body, app_id, unchecked)
         error = reply.get("error") if isinstance(reply, dict) else None
         require(got == status and isinstance(error, dict) and set(reply) == {"error"} and error.get("code") == code
                 and isinstance(error.get("message"), str) and error["message"]
@@ -240,11 +245,13 @@ def batch(app, tag, kept=False):
         require(error.get("index") == 1 and error.get("reason") == "exists",
                 f"a refused list did not name its mutation and why: {error!r}")
         require(app.one(ITEM, {"hash": extra}) is None, "a refused list wrote one of its records")
-    results = app.read(*[{"schema": ITEM, "key": {"hash": name}} for name in names],
-                       {"schema": ITEM, "key": {"hash": f"batch-{tag}-missing"}}, {"schema": ITEM})
+    reads = [{"schema": ITEM, "key": {"hash": name}} for name in names]
+    results = app.read(*reads, {"schema": ITEM, "key": {"hash": f"batch-{tag}-missing"}})
     require([held(page["records"][0]["record"])["body"] for page in results[:3]] == names
-            and results[3]["records"] == [] and results[4].get("error", {}).get("code") == "invalid_request",
+            and results[3]["records"] == [],
             f"a list of reads did not answer each read in order: {results!r}")
+    # A read with no key and no range matches no read form: the whole list is refused.
+    app.refused("/v1/read", {"reads": [*reads, {"schema": ITEM}]}, 400, "invalid_request", unchecked=True)
 
 
 @case("keys-listing")
@@ -313,8 +320,8 @@ def mailbox(app, tag, kept=False):
     objects = getattr(app, "mailbox_objects", {})
     previous = objects[tag] if kept else None
 
-    def call(app_id, body):
-        return app.post("/v1/x/mailbox", body, app_id)
+    def call(app_id, body, unchecked=False):
+        return app.post("/v1/x/mailbox", body, app_id, unchecked)
 
     current = exercise_mailbox_api(call, (APP, MAILBOX_OTHER, OTHER), previous)
     if not kept:
@@ -350,12 +357,15 @@ def errors(app, tag, kept=False):
     require(row and row["revision"] == revision, "a refused write changed the record")
     for path, body in [("/v1/read", {"reads": []}), ("/v1/write", {"mutations": []}),
                        ("/v1/write", {"mutations": [{**item(f"err-op-{tag}", None), "op": "put"}]}),
-                       ("/v1/write", {"mutations": [{"schema": ITEM, "op": "create", "key": {"hash": "x"}}]}),
-                       ("/v1/write", {"mutations": [create(ITEM, {"hash": f"err-field-{tag}"}, {"nope": "x"})]})]:
-        app.refused(path, body, 400, "invalid_request")
+                       ("/v1/write", {"mutations": [{"schema": ITEM, "op": "create", "key": {"hash": "x"}}]})]:
+        # Each body breaks the contract on purpose.
+        app.refused(path, body, 400, "invalid_request", unchecked=True)
+    # A well formed write that names a field the schema does not have.
+    app.refused("/v1/write", {"mutations": [create(ITEM, {"hash": f"err-field-{tag}"}, {"nope": "x"})]},
+                400, "unknown_fields")
     app.refused("/v1/write", {"mutations": [create(ABSENT, {"hash": "x"}, {})]}, 404, "schema_absent")
     oversized = b'{"reads":[]}' + b" " * (8 * 1024 * 1024)
-    app.refused("/v1/read", oversized, 413, "too_large")
+    app.refused("/v1/read", oversized, 413, "too_large", unchecked=True)
     pages = app.read({"schema": ABSENT, "key": {"hash": "x"}}, {"schema": ITEM, "via": "body", "range": {"hash": "x"}},
                      {"schema": ITEM, "key": {"hash": name}})
     codes = [(page.get("error") or {}).get("code") for page in pages]

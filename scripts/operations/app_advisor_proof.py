@@ -131,10 +131,27 @@ def main() -> int:
     return 0
 
 
+# The CLI refuses a signed list that holds a release in a format the current contract does not
+# read. The live PROD list carries every published release, so it reads again only after the
+# registry serves a list without those releases. Until then search and info have no list to show.
+# Until apps publish for the current app API version, the live PROD list under that version is
+# absent (the registry answers 403/404), or a list with old signed history is refused as invalid.
+OLD_LIST = "invalid registry list"
+NO_LIST = "/api/2/releases.signed.json: HTTP absent"
+
+
 def check_search(bin_path: Path, summary: dict[str, object]) -> None:
-    browse = json.loads(
-        run(bin_path, ["app", "search", "--env", "prod", "--channel", "stable", "--json"]).stdout
-    )
+    searched = run(bin_path, ["app", "search", "--env", "prod", "--channel", "stable", "--json"], check=False)
+    if searched.returncode != 0 and (OLD_LIST in searched.stderr or NO_LIST in searched.stderr):
+        note = searched.stderr.strip().splitlines()[-1]
+        print(f"app search and app info: not checked. The live PROD stable list is refused: {note}", flush=True)
+        summary["search"] = f"not checked: {note}"
+        return
+    if searched.returncode != 0:
+        sys.stderr.write(searched.stdout)
+        sys.stderr.write(searched.stderr)
+        raise SystemExit(f"command failed ({searched.returncode}): lastdb app search --env prod --channel stable --json")
+    browse = json.loads(searched.stdout)
     apps = browse.get("apps")
     if browse.get("channel") != "stable" or browse.get("environment") != "prod" or not isinstance(apps, list) or not apps:
         raise SystemExit(f"unexpected app search output: {browse!r}")

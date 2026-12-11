@@ -205,8 +205,8 @@ def check_exchange(method, path, request, status, raw):
     """Check one exchange found by METHOD and path. Return the decoded reply.
 
     The request and the reply are checked at every status; an unknown route
-    must be refused with an ErrorEnvelope. A proof that sends a body the node
-    must refuse turns the check off (contract_check=False / check=False).
+    must be refused with an ErrorEnvelope. A proof that sends a body the
+    contract refuses on purpose uses check_refusal instead.
     """
     try:
         reply = json.loads(raw)
@@ -221,6 +221,23 @@ def check_exchange(method, path, request, status, raw):
     decoded = json.loads(request) if isinstance(request, (bytes, bytearray, str)) else request
     check_request(operation_id, decoded)
     return check_reply(operation_id, status, reply, decoded)
+
+
+def check_refusal(method, path, status, raw):
+    """Check the reply to a request that breaks the contract on purpose. Return the decoded reply.
+
+    This is the one path for a proof that shows the node refuses a malformed
+    body (a read with no key, an unknown field, a missing field). The request
+    is not checked; the node must refuse it at an error status with an
+    ErrorEnvelope.
+    """
+    try:
+        reply = json.loads(raw)
+    except ValueError as error:
+        raise ContractError(f"{method} {path}: HTTP {status} reply is not JSON: {raw[:200]!r}") from error
+    if status < 400:
+        raise ContractError(f"{method} {path}: a request that breaks the contract was accepted with HTTP {status}")
+    return validate("ErrorEnvelope", reply, f"{method} {path} {status} reply")
 
 
 def url(operation_id, path_params=None, query=None):
@@ -245,8 +262,9 @@ def exchange(socket_path, operation_id, request=None, path_params=None, *, query
              timeout=30, check=True):
     """Send one call; return (status, reply, reply_headers) without raising on a refusal.
 
-    The request is validated before it is sent unless check is false (a proof
-    that sends a body the node must refuse). The reply is always validated.
+    The request is validated before it is sent unless check is false: then the
+    body breaks the contract on purpose and the node must refuse it with an
+    ErrorEnvelope (check_refusal). The reply is always validated.
     """
     from harness import send_unix_request
 
@@ -262,7 +280,7 @@ def exchange(socket_path, operation_id, request=None, path_params=None, *, query
         sent.setdefault("Content-Type", "application/json")
     status, raw, reply_headers, _elapsed, _size = send_unix_request(
         socket_path, entry["method"], url(operation_id, path_params, query), request, sent, timeout=timeout,
-        contract_check=False)
+        contract_check=False, unchecked=not check)
     try:
         reply = json.loads(raw)
     except ValueError as error:

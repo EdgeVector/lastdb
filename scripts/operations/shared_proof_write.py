@@ -29,11 +29,14 @@ REMOVED = ("submit", "change", "submission_status")
 
 
 def removed(node, database):
-    """What each removed action answers on `node`: an unknown action, whatever the node may do."""
+    """What each removed action answers on `node`: an unknown action, whatever the node may do.
+
+    Each body names an action the contract does not have, so it is sent unchecked."""
     found = {}
     for action in REMOVED:
-        status, reply = node.post("/v1/x/databases", {"action": action, "database": database})
-        found[action] = (status, (reply.get("error") or {}).get("message"))
+        status, reply = node.post("/v1/x/databases", {"action": action, "database": database}, unchecked=True)
+        message = (reply.get("error") or {}).get("message") or ""
+        found[action] = (status, f"unknown variant `{action}`" in message)
     return found
 
 
@@ -83,7 +86,8 @@ def prove_marked_field(pub, writer, nodes, wait):
     for node in (pub, writer):
         sent = v1.create_item(SCHEMA, {"hash": "sent"}, {"id": "sent", "note": "sent"}, database=database)
         sent["alternates"] = {"note": {"hash": "sent", "range": "sent"}}
-        status, reply = node.post("/v1/write", {"mutations": [sent]})
+        # A mutation has no `alternates` field: the body breaks the contract on purpose.
+        status, reply = node.post("/v1/write", {"mutations": [sent]}, unchecked=True)
         message = (reply.get("error") or {}).get("message", "")
         require(status == 400 and "alternates" in message,
                 f"{node.name}: a write that sends `alternates`: HTTP {status} {reply!r}")
@@ -123,7 +127,7 @@ def prove_write(pub, writer, reader, nodes, wait):
     # The calls that existed for one kind of database are gone, on every node the same.
     gone = {who: removed(node, database) for who, node in
             (("owner", pub), ("submit member", writer), ("read member", reader))}
-    want = {action: (400, f"unknown action {action}") for action in REMOVED}
+    want = {action: (400, True) for action in REMOVED}
     require(all(found == want for found in gone.values()), f"a removed action still answers: {gone!r}")
     print("2. the plain write call by permission: owner 200 applied; submit member 202 pending, published "
           f"on {len(nodes)} nodes; two mutations 400; read member 403; {', '.join(REMOVED)} are unknown "

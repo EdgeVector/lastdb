@@ -201,13 +201,6 @@ def refuse(node, body, words):
     refused(lambda: node.call("/api/databases", body, check=False), words)
 
 
-def cli_read(node, cli, selector, value):
-    result = run_cli(node, cli, selector)
-    require(result.returncode == 0, "lastdb get failed: " + result.stderr)
-    got = json.loads(result.stdout)["results"][0]["fields"]["value"]
-    require(got == value, f"lastdb --db {selector} read {got}")
-
-
 def run_cmd(node, binary, *arguments, stdin=None):
     environment = {**os.environ, "LASTDB_HOME": str(node.home), "LASTDB_SOCKET_PATH": str(node.socket)}
     return subprocess.run([str(binary), *arguments], capture_output=True, text=True, timeout=60, env=environment,

@@ -124,9 +124,16 @@ def discover(recipient, release, expected_markdown):
             "the discovered instructions did not come from the active archive")
 
 
+def read_on_node(recipient, read):
+    """One contract read through `lastdb read`, the ReadRequest on stdin. The one result."""
+    request = json.dumps({"reads": [read]})
+    reply = json.loads(run(recipient, *on_node("recipient", "read", "-"), input_text=request))
+    return reply["results"][0]
+
+
 def read_note(recipient, key):
-    result = json.loads(run(recipient, *on_node("recipient", "get", SCHEMA, "--key-hash", key, "--json")))
-    return result["results"][0]["fields"]
+    record = read_on_node(recipient, {"schema": SCHEMA, "key": {"hash": key}})["records"][0]["record"]
+    return {field: value for field, value in record.items() if value is not None}
 
 
 def rehearsal(directory, catalog):
@@ -164,7 +171,7 @@ def rehearsal(directory, catalog):
         require(active_revision(recipient) == first_sha, "recipient installed another revision")
         discover(recipient, first, first_skill)
         require(app_command(recipient, "run", APP, APP, "roundtrip", NOTE) == NOTE, "note roundtrip failed")
-        keys = json.loads(run(recipient, *on_node("recipient", "get-keys", SCHEMA, "--json")))["keys"]
+        keys = read_on_node(recipient, {"schema": SCHEMA, "keys_only": True})["keys"]
         require(len(keys) == 1, "the recipient did not start with its own empty database")
         key = keys[0]["hash"]
         original = {"note_id": key, "note_text": NOTE}
