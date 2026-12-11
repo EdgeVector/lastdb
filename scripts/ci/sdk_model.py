@@ -35,7 +35,7 @@ REF_PREFIX = "#/components/schemas/"
 IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 HEADER_SOURCES = ("client_name", "app_id", "process_id", "caller")
 SOCKET_KEYS = ("path_env", "home_env", "default_home", "owner_socket", "app_socket", "app_env")
-RETRY_KEYS = ("attempts", "first_delay_ms", "max_wait_secs")
+RETRY_KEYS = ("attempts", "first_delay_ms", "max_wait_secs", "timeout_ms")
 METHODS = ("get", "post")
 
 

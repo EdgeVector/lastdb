@@ -28,7 +28,7 @@ def sample_manifest(app, version, origin, schema, key):
             "name": schema,
             "purpose_statement": "An item of the sample app that the LastDB upgrade proof installs.",
             "schema_type": "Hash",
-            "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
+            "record_keys": {"primary": {"kind": "hash"}},
             "fields": ["item_id", key],
             "field_types": {"item_id": "String", key: "String"},
             "field_descriptions": {"item_id": "Stable opaque identifier of this item.",

@@ -283,7 +283,7 @@ pub fn envelope_response(status: u16, error: lastdb_api::Error) -> UdsResponse {
 pub(super) fn write_busy_and_close(stream: &mut UnixStream, body: &[u8]) -> io::Result<()> {
     let resp = UdsResponse::new(503, "Service Unavailable", body.to_vec())
         .with_header("Content-Type", "application/json")
-        .with_header("Retry-After", "1");
+        .with_header(lastdb_api::limits::headers::RETRY_AFTER, "1");
     write_with_budget(stream, &resp, Duration::from_secs(2))
 }
 

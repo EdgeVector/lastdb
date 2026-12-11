@@ -9,8 +9,7 @@
       "record_keys": {
         "primary": {
           "kind": "hash"
-        },
-        "alternates": {}
+        }
       },
       "fields": [
         "title",
@@ -43,8 +42,7 @@
         "primary": {
           "kind": "hash_range",
           "range_type": "String"
-        },
-        "alternates": {}
+        }
       },
       "fields": [
         "photo_id",
@@ -73,8 +71,7 @@
       "record_keys": {
         "primary": {
           "kind": "hash"
-        },
-        "alternates": {}
+        }
       },
       "fields": [
         "photo_taken_at",
@@ -125,8 +122,7 @@
         "primary": {
           "kind": "hash_range",
           "range_type": "String"
-        },
-        "alternates": {}
+        }
       },
       "fields": [
         "target",
@@ -164,8 +160,7 @@
       "record_keys": {
         "primary": {
           "kind": "hash"
-        },
-        "alternates": {}
+        }
       },
       "fields": [
         "title",
@@ -204,8 +199,7 @@
         "primary": {
           "kind": "hash_range",
           "range_type": "String"
-        },
-        "alternates": {}
+        }
       },
       "fields": [
         "target",
@@ -240,8 +234,7 @@
       "record_keys": {
         "primary": {
           "kind": "hash"
-        },
-        "alternates": {}
+        }
       },
       "fields": [
         "node_key",

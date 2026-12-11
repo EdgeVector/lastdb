@@ -22,8 +22,8 @@ pub(super) async fn create(
     host: &Host,
 ) -> Result<DatabasesDatabaseReply, Error> {
     owned::validate_create(&body.name).map_err(fail)?;
-    let source =
-        create_source(idempotency_key, &body).map_err(|message| HostError::new(400, message))?;
+    let source = create_source(idempotency_key, &body)
+        .map_err(|message| HostError::new(lastdb_api::ErrorCode::InvalidRequest, message))?;
     let creating = host.owned.lock_creating().await;
     let created = host
         .owned
@@ -45,9 +45,11 @@ pub(super) async fn create(
             // A database this device joins opens once the relay gives its birth. Until then
             // it waits, and the reply names it as any registered database.
             if let Waited::Failed(error) = crate::log_sync::open_waiting(host, &entry.id).await {
-                return Err(
-                    HostError::new(503, format!("the database did not open: {error}")).into(),
-                );
+                return Err(HostError::new(
+                    lastdb_api::ErrorCode::Busy,
+                    format!("the database did not open: {error}"),
+                )
+                .into());
             }
             crate::log_sync::wake_retry_now();
             let database = describe_entry(host, &entry).await;
@@ -140,10 +142,10 @@ pub(super) async fn accept(
     host: &Host,
 ) -> Result<DatabasesDatabaseReply, Error> {
     if body.link.len() > LINK_LIMIT {
-        return Err(HostError::new(400, "invalid link").into());
+        return Err(HostError::new(lastdb_api::ErrorCode::InvalidRequest, "invalid link").into());
     }
     let Ok(opened) = crate::share_link::open(&body.link) else {
-        return Err(HostError::new(400, "invalid link").into());
+        return Err(HostError::new(lastdb_api::ErrorCode::InvalidRequest, "invalid link").into());
     };
     let creating = host.owned.lock_creating().await;
     match host

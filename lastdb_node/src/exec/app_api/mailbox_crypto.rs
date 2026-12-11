@@ -20,9 +20,13 @@ const MAX_ENCODED_FIELD_BYTES: usize = 2 * 1024 * 1024;
 /// A statement or envelope refusal, in the terms of the route.
 fn refused(error: StatementError) -> HostError {
     match error {
-        StatementError::TooLarge(message) => HostError::new(413, message),
+        StatementError::TooLarge(message) => {
+            HostError::new(lastdb_api::ErrorCode::TooLarge, message)
+        }
         StatementError::Invalid(message) => bad(message),
-        StatementError::Forbidden(message) => HostError::new(403, message),
+        StatementError::Forbidden(message) => {
+            HostError::new(lastdb_api::ErrorCode::PermissionDenied, message)
+        }
         StatementError::Mailbox(error) => super::mailbox::refuse(error),
     }
 }
@@ -103,7 +107,10 @@ pub(super) fn seal(request: &MailboxSealRequest, app: &str) -> Result<MailboxSea
         .saturating_add(app.len());
     let raw_plain = text(&request.plaintext, "plaintext")?;
     if raw_plain.len() > max_object.saturating_sub(fixed_overhead) {
-        return Err(HostError::new(413, "mailbox object exceeds its size cap"));
+        return Err(HostError::new(
+            lastdb_api::ErrorCode::TooLarge,
+            "mailbox object exceeds its size cap",
+        ));
     }
     let plain = decode(raw_plain, "plaintext")?;
     let object = statement::seal(app, &header, &plain, &recipient).map_err(refused)?;
@@ -148,7 +155,10 @@ fn decode_capped(
 ) -> Result<Zeroizing<Vec<u8>>, HostError> {
     let raw = text(value, field)?;
     if raw.len() > max_raw_bytes {
-        return Err(HostError::new(413, "mailbox payload too large"));
+        return Err(HostError::new(
+            lastdb_api::ErrorCode::TooLarge,
+            "mailbox payload too large",
+        ));
     }
     let bytes = STANDARD
         .decode(raw)

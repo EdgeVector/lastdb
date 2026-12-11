@@ -35,7 +35,8 @@ use fold_db::record_replacement::RecordTarget;
 use fold_db::schema::types::{CasExpectation, Mutation, MutationType};
 use fold_db::schema::SchemaError;
 use mutation_log::{
-    entry_hash, stream_id_of, DeviceHead, DeviceId, EntryHash, GrantBook, NodeKey, SignedEntry,
+    entry_hash, stream_id_of, DeviceHead, DeviceId, EntryHash, GrantBook, IntentMutation, NodeKey,
+    ProposalIntent, SignedEntry,
 };
 use serde_json::Value;
 
@@ -260,44 +261,26 @@ fn about_the_proposal(error: &SchemaError) -> bool {
 }
 
 fn parse_intent(value: &[u8]) -> Result<Intent, ()> {
-    let Value::Object(doc) = serde_json::from_slice(value).map_err(|_| ())? else {
-        return Err(());
+    let intent: ProposalIntent = serde_json::from_slice(value).map_err(|_| ())?;
+    let mutation_type = match intent.mutation_type {
+        IntentMutation::Create => MutationType::Create,
+        IntentMutation::Replace => MutationType::Replace,
+        IntentMutation::Delete => MutationType::Delete,
     };
-    let kind = doc.get("mutation_type").and_then(Value::as_str).ok_or(())?;
-    let mutation_type = match kind {
-        "create" => MutationType::Create,
-        "replace" => MutationType::Replace,
-        "delete" => MutationType::Delete,
-        _ => return Err(()),
-    };
-    let expected = match doc.get("expected") {
-        Some(Value::Object(exp)) if exp.get("type").and_then(Value::as_str) == Some("absent") => {
-            Expect::Absent
+    let fields = match (intent.mutation_type, intent.record) {
+        (IntentMutation::Delete, _) => HashMap::new(),
+        (_, Some(record)) => {
+            let raw = serde_json::to_vec(&record).map_err(|_| ())?;
+            shared_record::decode_record_value(&raw)
+                .map_err(|_| ())?
+                .ok_or(())?
+                .fields
         }
-        Some(Value::Object(exp)) if exp.get("type").and_then(Value::as_str) == Some("stamp") => {
-            match exp.get("stamp") {
-                Some(Value::Null) => Expect::Stamp(None),
-                Some(stamp @ Value::Object(_)) => {
-                    Expect::Stamp(Some(serde_json::from_value(stamp.clone()).map_err(|_| ())?))
-                }
-                _ => return Err(()),
-            }
-        }
-        _ => return Err(()),
-    };
-    let fields = if kind == "delete" {
-        HashMap::new()
-    } else {
-        let record = doc.get("record").ok_or(())?;
-        let raw = serde_json::to_vec(record).map_err(|_| ())?;
-        shared_record::decode_record_value(&raw)
-            .map_err(|_| ())?
-            .ok_or(())?
-            .fields
+        (_, None) => return Err(()),
     };
     Ok(Intent {
         mutation_type,
-        expected,
+        expected: Expect::from_intent(intent.expected),
         fields,
     })
 }

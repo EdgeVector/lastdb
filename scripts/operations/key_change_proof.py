@@ -64,7 +64,7 @@ def admin(node, cli, action, schema):
 def schema_body(marks):
     """The schema in the list form, as an app's manifest lists it."""
     return v1.contract.declared_schema(
-        "Item", "Hash", {"primary": {"kind": "hash"}, "alternates": {}}, TYPES,
+        "Item", "Hash", {"primary": {"kind": "hash"}}, TYPES,
         {name: "Key change proof " + name for name in TYPES}, marks)
 
 

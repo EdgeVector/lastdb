@@ -33,6 +33,9 @@ mod view;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use lastdb_api::route::ReadRoute;
+use lastdb_api::Route as _;
+
 pub(crate) use phases::WriteTimes;
 pub(crate) use scan::{call_of, CallLabel};
 
@@ -198,16 +201,17 @@ impl Ops {
         let caller = scan::clip(scan::caller_of(done), CALL_CLIP);
         let client = scan::clip(scan::client_of(done), CALL_CLIP);
         let ns = u64::try_from(done.elapsed.as_nanos()).unwrap_or(u64::MAX);
-        let scan = match done.call.as_str() {
-            "/v1/read" => body::items(done.body, b"reads"),
-            "/v1/write" => body::items(done.body, b"mutations"),
-            _ => None,
-        };
+        // A route with a batch list counts its items, and the schemas they name, from the
+        // list field the contract names for that route.
+        let route = done.call.route();
+        let scan = route
+            .and_then(|info| info.batch)
+            .and_then(|batch| body::items(done.body, batch.field.as_bytes()));
         let items = scan.as_ref().map_or(1, |found| found.items);
         let mut tables = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         tables.add_call(caller, client, &done.call, done.status, ns, items);
-        if let Some(found) = scan.as_ref() {
-            let op = if done.call.as_str() == "/v1/read" {
+        if let (Some(found), Some(info)) = (scan.as_ref(), route) {
+            let op = if info.operation_id == ReadRoute::INFO.operation_id {
                 Op::Read
             } else {
                 Op::Write

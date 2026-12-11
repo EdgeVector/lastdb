@@ -18,19 +18,22 @@ use crate::host::app_grants::{AppGrant, AppGrants};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::UdsRequest;
 
+fn denied(message: &'static str) -> reply::HostError {
+    reply::HostError::new(ErrorCode::PermissionDenied, message)
+}
+
 /// Refuse to bind an app that registered with another app API version than this node serves.
 fn require_app_api_version(grant: &AppGrant) -> Result<(), reply::HostError> {
     if grant.app_api_version == APP_API_VERSION {
         return Ok(());
     }
     Err(reply::HostError::new(
-        409,
+        ErrorCode::VersionMismatch,
         format!(
             "the app {} declares app API version {}; this node serves version {APP_API_VERSION}",
             grant.app, grant.app_api_version
         ),
-    )
-    .with_code(ErrorCode::VersionMismatch.as_str()))
+    ))
 }
 
 pub(super) fn serve_owner_bind(
@@ -42,27 +45,30 @@ pub(super) fn serve_owner_bind(
 ) -> Result<AppBindReply, Error> {
     let result = (|| {
         if !ctx.is_owner {
-            return Err(reply::HostError::new(403, "the owner binds the app socket"));
+            return Err(denied("the owner binds the app socket"));
         }
         let grant = host
             .app_grants
             .get(&bind.app)
-            .ok_or_else(|| reply::HostError::new(403, "install and register the app first"))?;
+            .ok_or_else(|| denied("install and register the app first"))?;
         require_app_api_version(&grant)?;
         let base = grant
             .data_dir
             .as_deref()
-            .ok_or_else(|| reply::HostError::new(403, "the app grant has no data directory"))?;
+            .ok_or_else(|| denied("the app grant has no data directory"))?;
         let consumer_pid = request_consumer_pid(req);
         let launcher_dir = req
-            .header("X-LastDB-Launcher-Dir")
+            .header(lastdb_api::limits::headers::X_LASTDB_LAUNCHER_DIR)
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        let register_only = req.header("X-LastDB-Register-Only").map(str::trim) == Some("1");
+        let register_only = req
+            .header(lastdb_api::limits::headers::X_LASTDB_REGISTER_ONLY)
+            .map(str::trim)
+            == Some("1");
         if let Some(dir_name) = launcher_dir {
             if !grant.extensions.contains("app_bind") {
                 return Err(reply::HostError::new(
-                    403,
+                    ErrorCode::PermissionDenied,
                     format!(
                         "the app {} did not declare the extension app_bind",
                         grant.app
@@ -206,7 +212,10 @@ impl LauncherSessions {
         caller: Option<&str>,
     ) -> Result<PathBuf, reply::HostError> {
         if !valid_launcher_dir(name) {
-            return Err(reply::HostError::new(400, "invalid launcher_dir"));
+            return Err(reply::HostError::new(
+                ErrorCode::InvalidRequest,
+                "invalid launcher_dir",
+            ));
         }
         let directory = Path::new("/tmp").join(name);
         let meta = match std::fs::symlink_metadata(&directory) {
@@ -214,7 +223,7 @@ impl LauncherSessions {
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 if !self.is_verified(name, caller) {
                     return Err(reply::HostError::new(
-                        400,
+                        ErrorCode::InvalidRequest,
                         "launcher_dir must name an existing private directory under /tmp",
                     ));
                 }
@@ -293,7 +302,7 @@ pub(super) fn serve_app_bind(
         if let Some(caller) = calling_grant {
             if !caller.extensions.contains("app_bind") {
                 return Err(reply::HostError::new(
-                    403,
+                    ErrorCode::PermissionDenied,
                     format!(
                         "the app {} did not declare the extension app_bind",
                         caller.app
@@ -308,12 +317,12 @@ pub(super) fn serve_app_bind(
         let grant = host
             .app_grants
             .get(&bind.app)
-            .ok_or_else(|| reply::HostError::new(403, "install and register the app first"))?;
+            .ok_or_else(|| denied("install and register the app first"))?;
         require_app_api_version(&grant)?;
         let base = grant
             .data_dir
             .as_deref()
-            .ok_or_else(|| reply::HostError::new(403, "the app grant has no data directory"))?;
+            .ok_or_else(|| denied("the app grant has no data directory"))?;
         let (database, data) = match bind.database.as_deref() {
             Some(db) => {
                 let database = app_api::target(Some(db), host)?.id;
@@ -362,8 +371,7 @@ fn verify_private_user_dir(meta: &std::fs::Metadata) -> Result<(), reply::HostEr
     let uid = unsafe { libc::geteuid() };
     let private_mode = (meta.permissions().mode() & 0o077) == 0;
     if !meta.is_dir() || meta.file_type().is_symlink() || meta.uid() != uid || !private_mode {
-        return Err(reply::HostError::new(
-            403,
+        return Err(denied(
             "launcher_dir is not a private directory owned by this user",
         ));
     }

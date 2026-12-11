@@ -24,14 +24,14 @@ use crate::host::owned::OwnedError;
 /// again when it starts, so the refusal can be tried again.
 impl From<crate::host::databases::Unavailable> for HostError {
     fn from(unavailable: crate::host::databases::Unavailable) -> Self {
-        Self::new(503, unavailable.to_string())
+        Self::new(ErrorCode::Busy, unavailable.to_string())
     }
 }
 
 impl From<OwnedError> for HostError {
     fn from(error: OwnedError) -> Self {
-        let (status, message) = error.status();
-        Self::new(status, message)
+        let (code, message) = error.code();
+        Self::new(code, message)
     }
 }
 
@@ -39,7 +39,7 @@ impl From<FoldDbError> for HostError {
     fn from(err: FoldDbError) -> Self {
         match err {
             FoldDbError::Schema(s) => Self::from(s),
-            FoldDbError::Config(m) => Self::new(400, m),
+            FoldDbError::Config(m) => Self::new(ErrorCode::InvalidRequest, m),
             other => Self::internal(other.to_string()),
         }
     }
@@ -49,26 +49,23 @@ impl From<SchemaError> for HostError {
     fn from(err: SchemaError) -> Self {
         let message = err.to_string();
         match err {
-            SchemaError::NotFound(m) => Self::new(404, m),
+            SchemaError::NotFound(m) => Self::new(ErrorCode::NotFound, m),
             SchemaError::StorageRead { .. } => Self::internal(message),
             SchemaError::Blocked(m) if m == FILLING => Self::key_filling(),
-            SchemaError::Blocked(m) => Self::new(503, m.clone())
-                .with_code(ErrorCode::SchemaBlocked.as_str())
-                .with_retry_after(1)
+            SchemaError::Blocked(m) => Self::new(ErrorCode::SchemaBlocked, m.clone())
                 .with_detail(ErrorDetail::SchemaBlocked(ErrorDetailSchemaBlocked {
                     error: DetailSchemaBlocked,
                     retryable: ConstTrue,
                     retry_after_secs: DetailRetryAfter1,
                     message: m,
                 })),
-            SchemaError::InvalidCursor(m) => Self::new(400, m),
+            SchemaError::InvalidCursor(m) => Self::new(ErrorCode::InvalidRequest, m),
             SchemaError::CasConflict {
                 schema,
                 key,
                 expected,
                 actual,
-            } => Self::new(409, message.clone())
-                .with_code(ErrorCode::CasConflict.as_str())
+            } => Self::new(ErrorCode::CasConflict, message.clone())
                 .with_detail(ErrorDetail::CasConflict(ErrorDetailCasConflict {
                     ok: ConstFalse,
                     error: DetailCasConflict,
@@ -78,8 +75,7 @@ impl From<SchemaError> for HostError {
                     actual,
                     message,
                 })),
-            SchemaError::RecordTooLarge { size, limit } => Self::new(413, message.clone())
-                .with_code(ErrorCode::FieldValueTooLarge.as_str())
+            SchemaError::RecordTooLarge { size, limit } => Self::new(ErrorCode::FieldValueTooLarge, message.clone())
                 .with_detail(ErrorDetail::FieldValueTooLarge(
                     ErrorDetailFieldValueTooLarge {
                         ok: ConstFalse,
@@ -91,8 +87,7 @@ impl From<SchemaError> for HostError {
                         message,
                     },
                 )),
-            SchemaError::ReadResourceLimit { detail } => Self::new(400, detail.clone())
-                .with_code(ErrorCode::ReadResourceLimit.as_str())
+            SchemaError::ReadResourceLimit { detail } => Self::new(ErrorCode::ReadResourceLimit, detail.clone())
                 .with_detail(ErrorDetail::ReadResourceLimit(
                     ErrorDetailReadResourceLimit {
                         error: DetailReadResourceLimit,
@@ -110,9 +105,7 @@ impl From<SchemaError> for HostError {
                         WriteLimitCode::WriteResourceLimit,
                     )
                 };
-                Self::new(503, detail.clone())
-                    .with_code(code.as_str())
-                    .with_retry_after(2)
+                Self::new(code, detail.clone())
                     .with_detail(
                     ErrorDetail::WriteResourceLimit(ErrorDetailWriteResourceLimit {
                         error: kind,
@@ -122,8 +115,7 @@ impl From<SchemaError> for HostError {
                     }),
                 )
             }
-            SchemaError::StorageFull { detail } => Self::new(507, message.clone())
-                .with_code(ErrorCode::StorageFull.as_str())
+            SchemaError::StorageFull { detail } => Self::new(ErrorCode::StorageFull, message.clone())
                 .with_detail(ErrorDetail::StorageFull(ErrorDetailStorageFull {
                     ok: ConstFalse,
                     error: DetailStorageFull,
@@ -132,7 +124,7 @@ impl From<SchemaError> for HostError {
                     hint: "the host filesystem is out of space; free disk space, then retry the same write".to_owned(),
                     message,
                 })),
-            _ => Self::new(400, message),
+            _ => Self::new(ErrorCode::InvalidRequest, message),
         }
     }
 }
@@ -154,7 +146,7 @@ impl From<StorageError> for HostError {
 /// A host error whose 500 message names the operation that failed.
 pub(in crate::exec) fn map_host_err(op: &str, err: FoldDbError) -> HostError {
     let mut m = HostError::from(err);
-    if m.status == 500 {
+    if m.code == ErrorCode::Internal {
         m.message = format!("{op}: {}", m.message);
     }
     m

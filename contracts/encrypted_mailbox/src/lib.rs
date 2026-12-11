@@ -8,6 +8,7 @@
 
 mod accept;
 mod address;
+mod app_envelope;
 mod contact;
 mod deliver;
 mod millis;
@@ -18,6 +19,7 @@ mod x25519;
 
 pub use accept::{accept_deliver, AcceptedDeliver, DeliverRead};
 pub use address::{deliver_address, ObjectAddress};
+pub use app_envelope::AppEnvelope;
 pub use contact::{
     encode_contact_link, parse_contact_link, NodeContact, CONTACT_DOMAIN, CONTACT_LINK_PREFIX,
 };

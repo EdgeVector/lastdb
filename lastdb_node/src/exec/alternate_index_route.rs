@@ -30,10 +30,20 @@ pub(super) async fn db_alternate_index(
     let schemas = records.schema_manager();
     let names = match request.schema {
         Some(name) if name.is_empty() => {
-            return Err(HostError::new(400, "schema must not be empty").into());
+            return Err(HostError::new(
+                lastdb_api::ErrorCode::InvalidRequest,
+                "schema must not be empty",
+            )
+            .into());
         }
-        Some(name) => vec![super::schema_routes::resolve_schema_name(host, &name)?
-            .ok_or_else(|| HostError::new(404, format!("Schema '{name}' not found")))?],
+        Some(name) => vec![
+            super::schema_routes::resolve_schema_name(host, &name)?.ok_or_else(|| {
+                HostError::new(
+                    lastdb_api::ErrorCode::NotFound,
+                    format!("Schema '{name}' not found"),
+                )
+            })?,
+        ],
         None => schemas
             .schemas_with_alternate_keys()
             .map_err(|e| map_host_err("alternate-key index failed", e.into()))?,

@@ -17,7 +17,6 @@ use crate::host::Host;
 use crate::log_sync::CloudState;
 
 const NO_ACCOUNT: &str = "this node has no cloud account";
-pub(super) const RETRY_AFTER_SECS: u64 = super::reply::SHARE_RETRY_AFTER_SECS;
 
 #[derive(Clone, Copy)]
 enum ConfigError {
@@ -47,7 +46,7 @@ pub(super) fn share_link(
     let database = host
         .databases
         .get(&target.id)
-        .ok_or_else(|| HostError::new(503, "database store is unavailable"))?;
+        .ok_or_else(|| HostError::new(ErrorCode::Busy, "database store is unavailable"))?;
     Ok(link(ctx, host, &database)?)
 }
 
@@ -72,11 +71,11 @@ fn link(
         .as_ref()
         .is_some_and(|author| !author.writes_directly())
     {
-        return Err(HostError::new(403, MAY_NOT_SHARE));
+        return Err(HostError::new(ErrorCode::PermissionDenied, MAY_NOT_SHARE));
     }
     ensure_enrolled(host, id).map_err(host_error)?;
     if author.is_none() && !matches!(database.keys, crate::host::databases::KeySource::SeedAndId) {
-        return Err(HostError::new(403, MAY_NOT_SHARE));
+        return Err(HostError::new(ErrorCode::PermissionDenied, MAY_NOT_SHARE));
     }
     match crate::share_link::issue(host, database) {
         Ok(token) => Ok(DatabasesShareLinkReply {
@@ -100,36 +99,28 @@ fn link_error(host: &Host, error: &crate::share_link::IssueError) -> HostError {
     if error.is_cloud_connection() {
         return host_error(cloud_failure(&host.home));
     }
-    let (status, message) = error.status();
-    HostError::new(status, message)
+    let (code, message) = error.code();
+    HostError::new(code, message)
 }
 
 fn host_error(error: ConfigError) -> HostError {
-    let (status, code, detail_code, message) = match error {
+    let (code, detail_code, message) = match error {
         ConfigError::NoAccount => (
-            409,
             ErrorCode::NoCloudAccount,
             ShareConfigurationCode::NoCloudAccount,
             NO_ACCOUNT,
         ),
         ConfigError::Unconfirmed => (
-            503,
             ErrorCode::ShareConfigurationUnconfirmed,
             ShareConfigurationCode::ShareConfigurationUnconfirmed,
             "share configuration is not confirmed",
         ),
     };
-    let refusal = HostError::new(status, message)
-        .with_code(code.as_str())
-        .with_detail(ErrorDetail::ShareConfiguration(
-            ErrorDetailShareConfiguration {
-                ok: ConstFalse,
-                error: detail_code,
-                message: message.to_owned(),
-            },
-        ));
-    match error {
-        ConfigError::Unconfirmed => refusal.with_retry_after(RETRY_AFTER_SECS),
-        ConfigError::NoAccount => refusal,
-    }
+    HostError::new(code, message).with_detail(ErrorDetail::ShareConfiguration(
+        ErrorDetailShareConfiguration {
+            ok: ConstFalse,
+            error: detail_code,
+            message: message.to_owned(),
+        },
+    ))
 }

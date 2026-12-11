@@ -81,7 +81,7 @@ struct Payload {
 }
 
 pub(crate) struct IssueError {
-    status: u16,
+    code: lastdb_api::ErrorCode,
     message: &'static str,
     /// Saved credentials could not be opened. The caller classifies enrollment.
     cloud_connection: bool,
@@ -90,7 +90,7 @@ pub(crate) struct IssueError {
 impl IssueError {
     const fn invalid(message: &'static str) -> Self {
         Self {
-            status: 400,
+            code: lastdb_api::ErrorCode::InvalidRequest,
             message,
             cloud_connection: false,
         }
@@ -98,7 +98,7 @@ impl IssueError {
 
     const fn unavailable(message: &'static str) -> Self {
         Self {
-            status: 503,
+            code: lastdb_api::ErrorCode::Busy,
             message,
             cloud_connection: false,
         }
@@ -106,7 +106,7 @@ impl IssueError {
 
     const fn cloud_connection() -> Self {
         Self {
-            status: 503,
+            code: lastdb_api::ErrorCode::Busy,
             message: "cloud connection is unavailable",
             cloud_connection: true,
         }
@@ -116,8 +116,9 @@ impl IssueError {
         self.cloud_connection
     }
 
-    pub(crate) fn status(&self) -> (u16, &'static str) {
-        (self.status, self.message)
+    /// The contract code and the text a request gets.
+    pub(crate) fn code(&self) -> (lastdb_api::ErrorCode, &'static str) {
+        (self.code, self.message)
     }
 }
 

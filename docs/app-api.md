@@ -27,7 +27,7 @@ Versions:
 
 | Constant | Value | Meaning |
 |---|---|---|
-| `API_VERSION` | 56 | The version of the socket API, the CLI and the SDKs. The node, the CLI and the SDKs speak exactly one version; a client refuses a node of another version. |
+| `API_VERSION` | 57 | The version of the socket API, the CLI and the SDKs. The node, the CLI and the SDKs speak exactly one version; a client refuses a node of another version. |
 | `APP_API_VERSION` | 2 | The version of the app contract (`/v1/read`, `/v1/write`, the extension mechanism). An app declares it as `app_api_version` in `lastdb-app.json`; a node registers no app that declares another version. |
 
 Both live in `contracts/lastdb_api/src/version.rs`. There is no supported range
@@ -684,7 +684,7 @@ Sending a call again:
   `key_filling` is the one 400 to read again.
 - Both SDKs do this in every generated method: a refusal whose code the contract marks
   retryable (`x-lastdb-retryable` on `ErrorCode`) is sent again after `Retry-After`, up to the
-  `x-lastdb-retry` policy, and a read list over 64 items or a write list over 1024 is split
+  `x-lastdb-retry` policy (its `timeout_ms` is the default wait for one run), and a read list over 64 items or a write list over 1024 is split
   into several calls (`x-lastdb-batch-limit`). A split list is not atomic. On `/v1/read`
   (`x-lastdb-item-retry`) the SDK also sends again, with the same policy, only the items whose
   result is a retryable `ErrorEnvelope`, and puts the new results in their places; an app does
@@ -697,10 +697,10 @@ which one it saw.
   `this node has no cloud account`, no `Retry-After`. Do not retry. The code is
   its own value so that an app does not read it as `conflict`.
 - Connected, and the answer could not be confirmed. A grant call answers 503
-  `busy` with the message `signed grant was not confirmed` when the signed entry
-  did not reach local acceptance and the signed log. For `share_link`, saved
-  credentials that could not be read or verified are 503
-  `share_configuration_unconfirmed`. That is not proof of a missing account, so
+  `share_configuration_unconfirmed` with the message `signed grant was not
+  confirmed` when the signed entry did not reach local acceptance and the signed
+  log. For `share_link`, saved credentials that could not be read or verified are
+  503 `share_configuration_unconfirmed` too. That is not proof of a missing account, so
   the call may be retried.
 
 Before a database has published its first snapshot, `grant`, `remove_member`,
@@ -857,8 +857,8 @@ compatible declaration into the installed schema superset: new fields union
 into the catalog, omitted fields and their marks stay in place, and fields may
 be marked or unmarked as an alternate key or as sorted. It refuses a
 declaration that changes an existing field's type or non-empty description,
-changes `file_required` or the primary key, or names a key in
-`record_keys.alternates`. That refusal fails the install, and the previous
+changes `file_required` or the primary key, or sends `record_keys.alternates`
+(record_keys holds only `primary`). That refusal fails the install, and the previous
 version stays active.
 
 The declaration is recorded with the install. The installer registers it when
@@ -916,7 +916,7 @@ adds it to the list and proves it from then on.
 
 ## Versions and listings
 
-`API_VERSION` (56) and `APP_API_VERSION` (2) live in
+`API_VERSION` (57) and `APP_API_VERSION` (2) live in
 `contracts/lastdb_api/src/version.rs`. `GET /api/version` returns a
 `VersionReply` with both, the build, the capabilities and the extensions.
 
@@ -924,7 +924,7 @@ adds it to the list and proves it from then on.
 ```json
 {
   "ok": true,
-  "api_version": 56,
+  "api_version": 57,
   "build": "lastdb 0.0.0",
   "capabilities": { "changes": true },
   "extensions": ["app_bind", "changes", "databases", "mailbox"],
@@ -1172,8 +1172,8 @@ The mark is the field's entry in the map `field_keys`, beside its type in
 - A mark names declared fields with a declared type. A Float or a Number field
   cannot be a key or an order part; the declaration is refused with that
   reason. A schema has at most 16 keys, marked fields and sorted fields
-  together. A schema names no key in `record_keys.alternates`: a declaration
-  that does is refused.
+  together. `record_keys` holds only `primary`: a declaration that sends
+  `record_keys.alternates` is refused.
 - A record with no value for the marked field or for a part (absent, null or
   empty text) has no entry under that key. The write is not refused. A hash, or
   the parts together, over 1024 bytes also get no entry.

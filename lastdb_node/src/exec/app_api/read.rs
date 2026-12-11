@@ -95,7 +95,7 @@ pub(in crate::exec) async fn read_route(
         .buffered(CONCURRENT_READS)
         .collect()
         .await;
-    ok(&ReadReply { results })
+    ok::<lastdb_api::route::ReadRoute>(ReadReply { results })
 }
 
 /// A read names a key, a range, or `keys_only` alone. Any other read does not parse

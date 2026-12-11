@@ -17,11 +17,7 @@ pub(super) fn ops_since(
     let since_secs = parse_duration(window)?;
     let (home, _) = resolve_client_home_and_socket(data_dir)?;
     let now = fold_db::clock::unix_secs();
-    // The history reader still returns JSON; it has the `CliOpsSinceJson` shape.
-    let value: CliOpsSinceJson = serde_json::from_value(lastdb_node::jobs::ops_history::window(
-        &home, since_secs, now,
-    )?)
-    .map_err(|error| format!("invalid ops history: {error}"))?;
+    let value: CliOpsSinceJson = lastdb_node::jobs::ops_history::window(&home, since_secs, now)?;
     if json {
         return write_json_line(&value);
     }

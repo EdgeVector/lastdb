@@ -14,6 +14,8 @@ use crate::tags::DeclareResolution;
 use crate::types::Nullable;
 
 define_literal_tag!(const HealthStatusOk = "ok");
+define_literal_tag!(const SeedSourceSystem = "system_seed");
+define_literal_tag!(const RestartCauseClean = "clean");
 
 /// Default `upload` value for [`PrepareStopRequest`].
 pub const PREPARE_STOP_DEFAULT_UPLOAD: bool = true;
@@ -206,20 +208,39 @@ pub struct SeedSystemSchemaReply {
     pub ok: bool,
     pub user_hash: String,
     pub system_seed_schema: String,
-    pub source: String,
+    pub source: SeedSourceSystem,
 }
 
-/// `POST /api/schemas/drop` request body.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// `POST /api/schemas/drop` request body: one schema by name, or every schema one app owns.
+/// Each branch is closed, so a body that names both, or neither, is refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(untagged)]
+pub enum DropSchemaRequest {
+    Schema(DropSchemaByName),
+    OwnerApp(DropSchemasOfApp),
+}
+
+/// Drop one schema by name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-pub struct DropSchemaRequest {
-    /// The schema to drop. Name schema or owner_app, not both.
-    #[serde(default)]
+pub struct DropSchemaByName {
+    /// The schema to drop.
     pub schema: String,
-    /// Drop every schema this app owns.
+    /// Refuse with 404 when no schema is installed under that name.
     #[serde(default)]
+    pub must_exist: bool,
+}
+
+/// Drop every schema one app owns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct DropSchemasOfApp {
+    /// The app whose schemas are dropped.
     pub owner_app: String,
+    /// Refuse with 404 when the app owns no installed schema.
     #[serde(default)]
     pub must_exist: bool,
 }
@@ -251,7 +272,7 @@ pub struct BootIdentityReply {
     pub pid: u32,
     pub process_start_ts: u64,
     pub build: String,
-    pub restart_cause: String,
+    pub restart_cause: RestartCauseClean,
 }
 
 /// `POST /api/system/prepare-stop` request body.

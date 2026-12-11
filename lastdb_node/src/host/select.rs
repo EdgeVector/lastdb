@@ -16,11 +16,17 @@ pub(crate) enum NoDatabase {
 }
 
 impl NoDatabase {
-    /// The status and the text a request gets.
-    pub(crate) fn status(self) -> (u16, &'static str) {
+    /// The contract code and the text a request gets.
+    pub(crate) fn code(self) -> (lastdb_api::ErrorCode, &'static str) {
         match self {
-            Self::Invalid => (400, "invalid database identifier"),
-            Self::NotRegistered => (404, "database is not registered on this node"),
+            Self::Invalid => (
+                lastdb_api::ErrorCode::InvalidRequest,
+                "invalid database identifier",
+            ),
+            Self::NotRegistered => (
+                lastdb_api::ErrorCode::NotFound,
+                "database is not registered on this node",
+            ),
         }
     }
 }

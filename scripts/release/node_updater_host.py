@@ -15,6 +15,9 @@ import time
 from launchd_labels import label_for
 from node_updater_cleanup import OwnedCleanup
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from v1_records import contract  # noqa: E402
+
 LABEL = "com.edgevector.lastdbd"
 SCHEMA = "updaterproof"
 KEY = "known-record"
@@ -63,25 +66,26 @@ class Unix(http.client.HTTPConnection):
 
 
 def call(sock, path, body=None):
+    """One owner-socket call; the request and the reply are checked against the contract."""
+    method = "GET" if body is None else "POST"
     conn = Unix(sock)
     try:
-        conn.request("GET" if body is None else "POST", path,
-                     None if body is None else json.dumps(body),
+        conn.request(method, path, None if body is None else json.dumps(body),
                      {"Content-Type": "application/json", "X-LastDB-Client": "node-updater-proof"})
         reply = conn.getresponse()
         raw = reply.read()
     finally:
         conn.close()
+    doc = contract.check_exchange(method, path, body, reply.status, raw)
     require(reply.status == 200, f"{path}: HTTP {reply.status}: {raw[:300]!r}")
-    doc = json.loads(raw)
-    return doc.get("data", doc)
+    return doc
 
 
 def seed_and_write(sock, value):
     fields = ["id", "note"]
     schema = {
         "name": SCHEMA, "descriptive_name": SCHEMA, "schema_type": "Hash",
-        "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
+        "record_keys": {"primary": {"kind": "hash"}},
         "fields": fields, "field_types": {f: "String" for f in fields},
         "field_descriptions": {f: "Updater proof " + f for f in fields}, "field_versions": {f: 1 for f in fields},
     }

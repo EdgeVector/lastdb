@@ -88,7 +88,7 @@ def exercise(app):
             "metadata": {"display_name": "Contract stdio", "description": "Managed stdio conformance app."},
             "access": {"read": [schema], "write": [schema], "extensions": extensions},
             "schemas": [{"name": schema, "schema_type": "Hash",
-                         "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
+                         "record_keys": {"primary": {"kind": "hash"}},
                          "fields": ["output_id"], "field_types": {"output_id": "String"},
                          "field_descriptions": {"output_id": "Identifier of sample output."}}],
             "install": {"links": [{"source": "bin/" + APP, "command": APP}], "probe": [step]},

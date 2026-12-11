@@ -7,8 +7,8 @@ use lastdb_api::local::{
     AppAudience, AppInstall, AppManifest, AppMetadata, AppSkill, InstallLink, InstallStep,
 };
 use lastdb_api::{
-    DatabasesSchema, DeclaredSchemaType, EmptyObject, SchemaFieldValueType,
-    SchemaRecordKeyDefinition, SchemaRecordKeyKind, SchemaRecordKeys,
+    DatabasesSchema, DeclaredSchemaType, SchemaFieldValueType, SchemaRecordKeyDefinition,
+    SchemaRecordKeyKind, SchemaRecordKeys,
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -126,7 +126,6 @@ fn manifest(app_id: &str) -> AppManifest {
                     allow_absent: None,
                     range_type: None,
                 },
-                alternates: EmptyObject,
             },
             file_required: false,
             fields: fields.iter().map(|(name, _)| (*name).to_owned()).collect(),

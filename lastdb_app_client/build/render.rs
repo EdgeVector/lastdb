@@ -129,6 +129,7 @@ pub fn generate(model: &Model) -> Fallible<String> {
         .replace("@@RETRY_ATTEMPTS@@", &model.retry[0].to_string())
         .replace("@@RETRY_DELAY_MS@@", &model.retry[1].to_string())
         .replace("@@RETRY_MAX_WAIT@@", &model.retry[2].to_string())
+        .replace("@@TIMEOUT_MS@@", &model.retry[3].to_string())
         .replace(
             "@@CALLER_FIELDS@@",
             &joined(model, "\n", &|name, option| {

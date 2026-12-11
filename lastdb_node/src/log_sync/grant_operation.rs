@@ -67,36 +67,20 @@ fn operation_key(scope: &str) -> String {
 
 async fn lookup_stored(
     target: &chain_author::OwnedTarget,
-    primary_key: &str,
-    app: Option<&str>,
-    operation: &str,
+    key: &str,
 ) -> Result<Option<Stored>, ChainError> {
-    let manager = target.store.mutation_manager();
-    if let Some(bytes) = manager
-        .signed_log_row(primary_key)
+    let Some(bytes) = target
+        .store
+        .mutation_manager()
+        .signed_log_row(key)
         .await
         .map_err(|_| ChainError::Unconfirmed)?
-    {
-        return serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|_| ChainError::Unconfirmed);
-    }
-    // Preserve recognition of non-colliding `{app}\0{operation}` retry identities committed
-    // before the `app:` prefix was introduced, while keeping `app == Some("owner")` isolated
-    // from owner-socket `"owner\0{operation}"` markers.
-    if let Some(id) = app.filter(|id| *id != "owner") {
-        let legacy_key = operation_key(&format!("{id}\0{operation}"));
-        if let Some(bytes) = manager
-            .signed_log_row(&legacy_key)
-            .await
-            .map_err(|_| ChainError::Unconfirmed)?
-        {
-            return serde_json::from_slice(&bytes)
-                .map(Some)
-                .map_err(|_| ChainError::Unconfirmed);
-        }
-    }
-    Ok(None)
+    else {
+        return Ok(None);
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| ChainError::Unconfirmed)
 }
 
 pub(crate) async fn grant(
@@ -117,16 +101,14 @@ pub(crate) async fn grant(
     let id = chain_read::database_id(host, selector)?;
     chain_author::may_sign(host, &id)?;
     let target = chain_author::owned_target(host, &id)?;
-    let params = serde_json::json!({"grantee":request.grantee,"role":request.role,
-        "until_ms":request.until_ms,"period_ms":request.period_ms,"renew_until_ms":request.renew_until_ms});
-    let encoded = serde_json::to_vec(&params).map_err(|_| ChainError::Unconfirmed)?;
+    let encoded = serde_json::to_vec(&request).map_err(|_| ChainError::Unconfirmed)?;
     let request_hash = app_identity_crypto::hex_lower(&Sha256::digest(encoded));
     let scope = match app {
         Some(id) => format!("app:{id}\0{operation}"),
         None => format!("owner\0{operation}"),
     };
     let key = operation_key(&scope);
-    if let Some(stored) = lookup_stored(&target, &key, app, operation).await? {
+    if let Some(stored) = lookup_stored(&target, &key).await? {
         if stored.request_hash != request_hash {
             return Err(ChainError::Conflict(
                 "Idempotency-Key was used with different grant parameters",

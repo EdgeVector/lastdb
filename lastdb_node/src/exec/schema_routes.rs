@@ -134,12 +134,21 @@ pub(in crate::exec) fn get_schema(
     host: &Host,
 ) -> Result<SchemaDetailReply, Error> {
     if name.is_empty() {
-        return Err(HostError::new(400, "the schema name is required").into());
+        return Err(HostError::new(
+            lastdb_api::ErrorCode::InvalidRequest,
+            "the schema name is required",
+        )
+        .into());
     }
     let store = host.records().map_err(HostError::from)?;
     let mgr = store.schema_manager();
     note_schema_read(host);
-    let nf = || HostError::new(404, format!("Schema not found: {name}"));
+    let nf = || {
+        HostError::new(
+            lastdb_api::ErrorCode::NotFound,
+            format!("Schema not found: {name}"),
+        )
+    };
     let canonical = resolve_schema_name(host, name)?.ok_or_else(nf)?;
     let schema = mgr
         .get_schema_metadata(&canonical)
@@ -203,11 +212,14 @@ async fn drop_schema_inner(
     ctx: &AccessContext,
     host: &Host,
 ) -> Result<DropSchemaReply, HostError> {
-    let (schema, app) = (b.schema.trim(), b.owner_app.trim());
+    let (schema, app, must_exist) = match &b {
+        DropSchemaRequest::Schema(by_name) => (by_name.schema.trim(), "", by_name.must_exist),
+        DropSchemaRequest::OwnerApp(of_app) => ("", of_app.owner_app.trim(), of_app.must_exist),
+    };
     if schema.is_empty() == app.is_empty() {
         return Err(HostError::new(
-            400,
-            "pass exactly one of schema or owner_app",
+            lastdb_api::ErrorCode::InvalidRequest,
+            "pass exactly one of schema or owner_app, not empty",
         ));
     }
     let admitted = crate::prepare_stop::admit().ok_or_else(HostError::upgrading)?;
@@ -229,9 +241,9 @@ async fn drop_schema_inner(
         if !dropped.is_empty() {
             crate::log_sync::wake_loop(&host.active_database_id());
         }
-        if b.must_exist && dropped.is_empty() {
+        if must_exist && dropped.is_empty() {
             return Err(HostError::new(
-                404,
+                lastdb_api::ErrorCode::NotFound,
                 format!("no installed schema is owned by '{app}'"),
             ));
         }
@@ -258,9 +270,9 @@ async fn drop_schema_inner(
     if existed {
         crate::log_sync::wake_loop(&host.active_database_id());
     }
-    if b.must_exist && !existed {
+    if must_exist && !existed {
         return Err(HostError::new(
-            404,
+            lastdb_api::ErrorCode::NotFound,
             format!("no schema is installed under '{canonical}'"),
         ));
     }
@@ -276,7 +288,7 @@ async fn drop_schema_inner(
 }
 
 fn blocked_drop_target(host: &Host, requested: &str, error: &HostError) -> Option<String> {
-    matches!(error.status, 400 | 503).then_some(())?;
+    matches!(error.status(), 400 | 503).then_some(())?;
     let schemas = host
         .records()
         .ok()?

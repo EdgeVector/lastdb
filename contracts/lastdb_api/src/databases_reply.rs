@@ -251,9 +251,11 @@ pub struct DatabasesGrantsReply {
     pub any_renew_until_ms: Option<u64>,
     #[serde(rename = "entryHash", default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    #[serde(deserialize_with = "crate::some")]
     pub entry_hash: Option<String>,
     #[serde(rename = "writerSeq", default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
+    #[serde(deserialize_with = "crate::some")]
     pub writer_seq: Option<u64>,
 }
 

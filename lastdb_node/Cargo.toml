@@ -63,6 +63,7 @@ app_identity_crypto = { workspace = true }
 clap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+serde_urlencoded = "0.7"
 tokio = { workspace = true, features = ["fs", "process", "io-util", "sync", "time", "rt"] }
 futures = { workspace = true }
 tracing = { workspace = true }

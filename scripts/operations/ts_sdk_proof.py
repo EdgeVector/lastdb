@@ -27,7 +27,7 @@ TYPES = {"id": "String", "state": "String", "n": "Integer"}
 
 def declare_schema(node, name, marked=False):
     schema = v1.contract.declared_schema(
-        name, "Hash", {"primary": {"kind": "hash"}, "alternates": {}}, TYPES,
+        name, "Hash", {"primary": {"kind": "hash"}}, TYPES,
         {k: "TS SDK proof " + k for k in TYPES}, {"state": {"alternate_key": True}} if marked else None)
     return v1.reply_body(node.call("/api/apps/declare-schema", {"app_id": APP, "schema": schema}))
 

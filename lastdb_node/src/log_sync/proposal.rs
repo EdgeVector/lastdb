@@ -26,8 +26,9 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use fold_db::fold_db_core::FoldDB;
 use fold_db::storage::disk_backup::accepted::LocalEntry;
-use mutation_log::{admit, entry_hash, DatabaseId, GrantBook, Grantee, NodeKey, Operation};
-use serde_json::Value;
+use mutation_log::{
+    admit, entry_hash, DatabaseId, GrantBook, Grantee, NodeKey, Operation, ProposalChange,
+};
 use sha2::{Digest as _, Sha256};
 
 use draft::Draft;
@@ -104,7 +105,7 @@ async fn expected_state(
     owner: &NodeKey,
 ) -> Result<(Expect, Option<Live>), ContributionError> {
     let (namespace, record_key) = (&proposed.namespace, &proposed.record_key);
-    let create = proposed.mutation_type == "create";
+    let create = matches!(proposed.change, ProposalChange::Create { .. });
     let live = match shared_record::key_value(store, namespace, record_key) {
         Ok(at) => rule::live(store, namespace, record_key, &at, owner)
             .await
@@ -116,20 +117,12 @@ async fn expected_state(
     if create {
         return Ok((Expect::Absent, live));
     }
-    let revision = proposed.expected.get("revision").and_then(Value::as_str);
+    let revision = proposed.change.revision();
     let expected = match &live {
         Some(live) if revision == Some(live.revision.as_str()) => live.as_expected(),
         _ => Expect::Stamp(None),
     };
     Ok((expected, live))
-}
-
-/// The expected state as the signed proposal names it.
-fn expected_value(proposed: &Proposed, expected: &Expect) -> Value {
-    match expected {
-        Expect::Absent => proposed.expected.clone(),
-        Expect::Stamp(stamp) => serde_json::json!({ "type": "stamp", "stamp": stamp }),
-    }
 }
 
 /// Run the owner's record rule on this member's own proposal, from the replica.
@@ -217,7 +210,7 @@ pub(crate) async fn submit(
     canonicalize_proposed(&store, &mut proposed)?;
     let (expected, live) = expected_state(&store, &proposed, &owner).await?;
     predict(&book, &identity.node_key, now, &expected, live.as_ref())?;
-    let value = envelope(&proposed, expected_value(&proposed, &expected))?;
+    let value = envelope(&proposed, expected.to_intent())?;
     let draft = Draft {
         database: DatabaseId::from_hex(database_id).map_err(|_| ContributionError::Unavailable)?,
         owner,

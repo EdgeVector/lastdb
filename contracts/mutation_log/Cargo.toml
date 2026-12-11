@@ -14,6 +14,7 @@ app_identity_crypto = { path = "../../app_identity_crypto" }
 base64 = { workspace = true }
 schemars = { version = "1.0", optional = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 

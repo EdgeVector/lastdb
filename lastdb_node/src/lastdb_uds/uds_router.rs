@@ -12,10 +12,6 @@ use lastdb_api::{Error, ErrorCode};
 
 use super::uds_http::{envelope_response, UdsRequest, UdsResponse};
 
-pub use lastdb_api::limits::routes::{
-    APP_BIND as APP_BIND_PATH, CLOUD_WAKE as CLOUD_WAKE_PATH, DATABASES as DATABASES_PATH,
-    DATABASE_SCOPE_PREFIX,
-};
 pub use lastdb_api::limits::sockets::{
     APP_SOCKET_FILE_NAME, OWNER_SOCKET_FILE_NAME as SOCKET_FILE_NAME,
 };
@@ -121,13 +117,6 @@ pub(super) fn record_fd_exhaustion(
 
 pub fn valid_selector(selector: &str) -> bool {
     crate::profile::valid_label_64(selector)
-}
-
-pub fn split_database_path(target: &str) -> Option<(&str, &str)> {
-    target
-        .strip_prefix(DATABASE_SCOPE_PREFIX)?
-        .split_once('/')
-        .filter(|(s, _)| valid_selector(s))
 }
 
 /// A request matched to one contract route.

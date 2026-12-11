@@ -7,7 +7,7 @@
 use fold_db::access::AccessContext;
 use lastdb_api::{
     DatabaseSelector, DatabasesGrantReply, DatabasesGrantRequest, DatabasesRemoveMemberRequest,
-    DatabasesReply, DatabasesRequest,
+    DatabasesReply, DatabasesRequest, GranteeSelector,
 };
 use mutation_log::{Grantee, Hex32, Role};
 
@@ -34,44 +34,36 @@ pub(super) async fn run(
 ) -> Result<UdsResponse, HostError> {
     let user_hash = ctx.user_id.clone();
     match request {
-        DatabasesRequest::Grant(request) => Ok(ok(&Box::pin(grant(
-            request,
-            host,
-            user_hash,
-            req.header(lastdb_api::limits::headers::IDEMPOTENCY_KEY),
-        ))
-        .await?)),
-        DatabasesRequest::RemoveMember(request) => {
-            Ok(ok(&Box::pin(remove_member(request, host, user_hash)).await?))
-        }
-        DatabasesRequest::Grants(request) => Ok(ok(&read(
-            request.database.as_ref(),
-            host,
-            View::Grants,
-            user_hash,
-        )
-        .await?)),
-        DatabasesRequest::Heads(request) => Ok(ok(&read(
-            request.database.as_ref(),
-            host,
-            View::Heads,
-            user_hash,
-        )
-        .await?)),
-        DatabasesRequest::Relays(request) => Ok(ok(&read(
-            request.database.as_ref(),
-            host,
-            View::Relays,
-            user_hash,
-        )
-        .await?)),
-        DatabasesRequest::BootstrapRelay(request) => Ok(ok(&read(
-            request.database.as_ref(),
-            host,
-            View::BootstrapRelay,
-            user_hash,
-        )
-        .await?)),
+        DatabasesRequest::Grant(request) => Ok(ok::<lastdb_api::route::DatabasesRoute>(
+            Box::pin(grant(
+                request,
+                host,
+                user_hash,
+                req.header(lastdb_api::limits::headers::IDEMPOTENCY_KEY),
+            ))
+            .await?,
+        )),
+        DatabasesRequest::RemoveMember(request) => Ok(ok::<lastdb_api::route::DatabasesRoute>(
+            Box::pin(remove_member(request, host, user_hash)).await?,
+        )),
+        DatabasesRequest::Grants(request) => Ok(ok::<lastdb_api::route::DatabasesRoute>(
+            read(request.database.as_ref(), host, View::Grants, user_hash).await?,
+        )),
+        DatabasesRequest::Heads(request) => Ok(ok::<lastdb_api::route::DatabasesRoute>(
+            read(request.database.as_ref(), host, View::Heads, user_hash).await?,
+        )),
+        DatabasesRequest::Relays(request) => Ok(ok::<lastdb_api::route::DatabasesRoute>(
+            read(request.database.as_ref(), host, View::Relays, user_hash).await?,
+        )),
+        DatabasesRequest::BootstrapRelay(request) => Ok(ok::<lastdb_api::route::DatabasesRoute>(
+            read(
+                request.database.as_ref(),
+                host,
+                View::BootstrapRelay,
+                user_hash,
+            )
+            .await?,
+        )),
         DatabasesRequest::PublicationStatus(request) => {
             let selector = database_id(request.database.as_ref(), host)?;
             let reply = crate::log_sync::publication::status(
@@ -83,7 +75,7 @@ pub(super) async fn run(
             )
             .await
             .map_err(|error| refuse(&error))?;
-            Ok(ok(&reply))
+            Ok(ok::<lastdb_api::route::DatabasesRoute>(reply))
         }
         other => Err(HostError::internal(format!(
             "the action {} is not a signed-log action",
@@ -185,11 +177,10 @@ async fn read(
         .map_err(|error| refuse(&error))
 }
 
-fn grantee(grantee: &str) -> Result<Grantee, HostError> {
+fn grantee(grantee: &GranteeSelector) -> Result<Grantee, HostError> {
     match grantee {
-        "" => Err(bad("grantee is required")),
-        "any" => Ok(Grantee::Any),
-        key => Hex32::from_hex(key)
+        GranteeSelector::Any => Ok(Grantee::Any),
+        GranteeSelector::Member(key) => Hex32::from_hex(key)
             .map(Grantee::Member)
             .map_err(|_| bad("grantee must be 64 lowercase hex characters or any")),
     }
@@ -197,15 +188,9 @@ fn grantee(grantee: &str) -> Result<Grantee, HostError> {
 
 fn refuse(error: &ChainError) -> HostError {
     let reply = error.reply();
-    let mut refusal = HostError::new(reply.status, reply.message);
-    if let Some(code) = reply.code {
-        refusal = refusal.with_code(code);
+    let refusal = HostError::new(reply.code, reply.message);
+    match reply.retry_after {
+        Some(seconds) => refusal.with_retry_after(seconds),
+        None => refusal,
     }
-    if reply.retry {
-        let seconds = reply
-            .retry_after
-            .unwrap_or(crate::exec::database_share::RETRY_AFTER_SECS);
-        refusal = refusal.with_retry_after(seconds);
-    }
-    refusal
 }

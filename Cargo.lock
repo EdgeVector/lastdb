@@ -1566,6 +1566,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "sha2",
  "shared_record",
  "tokio",
@@ -1719,6 +1720,7 @@ dependencies = [
  "base64",
  "schemars",
  "serde",
+ "serde_json",
  "sha2",
  "thiserror 1.0.69",
 ]

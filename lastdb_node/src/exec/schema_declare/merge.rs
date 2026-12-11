@@ -64,7 +64,7 @@ pub(super) fn reconcile(
 ) -> Result<MergeOutcome, HostError> {
     incoming
         .validate_owned_schema()
-        .map_err(|e| HostError::new(409, e))?;
+        .map_err(|e| HostError::new(lastdb_api::ErrorCode::Conflict, e))?;
     let Some(installed) = find_installed(host, local_id, incoming)? else {
         let mut fresh = incoming.clone();
         strip_inactive_field_keys(&mut fresh);
@@ -75,7 +75,7 @@ pub(super) fn reconcile(
     let diffs = incompatible_declaration_diffs(&installed, incoming);
     if !diffs.is_empty() {
         return Err(HostError::new(
-            409,
+            lastdb_api::ErrorCode::Conflict,
             format!("{BREAKING_CHANGE}: {}", diffs.join("; ")),
         ));
     }
@@ -84,7 +84,7 @@ pub(super) fn reconcile(
     merge_field_keys(&mut merged, &installed, incoming, scope)?;
     merged
         .apply_field_keys()
-        .map_err(|e| HostError::new(409, e))?;
+        .map_err(|e| HostError::new(lastdb_api::ErrorCode::Conflict, e))?;
     if let IdentityRecompute::RefusedDowngrade { stored, binary } =
         merged.recompute_identity_hash_unless_newer()
     {
@@ -110,7 +110,7 @@ fn find_installed(
     let mgr = host.records()?.schema_manager();
     if mgr
         .is_schema_blocked(local_id)
-        .map_err(|e| HostError::new(409, e.to_string()))?
+        .map_err(|e| HostError::new(lastdb_api::ErrorCode::Conflict, e.to_string()))?
     {
         return Err(HostError::from(fold_db::schema::SchemaError::Blocked(
             BLOCKED_SCHEMA.to_owned(),
@@ -118,7 +118,7 @@ fn find_installed(
     }
     let entries = mgr
         .get_schemas_with_states()
-        .map_err(|e| HostError::new(409, e.to_string()))?;
+        .map_err(|e| HostError::new(lastdb_api::ErrorCode::Conflict, e.to_string()))?;
     let mut found: Option<Schema> = None;
     for entry in entries {
         let schema = &entry.schema;
@@ -136,7 +136,7 @@ fn find_installed(
         }
         if let Some(prev) = &found {
             return Err(HostError::new(
-                409,
+                lastdb_api::ErrorCode::Conflict,
                 format!(
                     "{BREAKING_CHANGE}: declaration for '{local_id}' matches multiple installed schemas ('{}' and '{}')",
                     prev.name, schema.name
@@ -190,13 +190,13 @@ fn merge_overlapping_field(
     if st != pt {
         if !retyped {
             return Err(HostError::new(
-                409,
+                lastdb_api::ErrorCode::Conflict,
                 format!("{BREAKING_CHANGE}: field '{field}' changed type from {st} to {pt}"),
             ));
         }
         if let CallerScope::CrossNamespace { caller, namespace } = scope {
             return Err(HostError::new(
-                403,
+                lastdb_api::ErrorCode::PermissionDenied,
                 format!("app '{caller}' may not narrow field '{field}' on namespace '{namespace}'"),
             ));
         }
@@ -206,7 +206,7 @@ fn merge_overlapping_field(
     if let (Some(old_desc), Some(new_desc)) = (sd, pd) {
         if old_desc != new_desc {
             return Err(HostError::new(
-                409,
+                lastdb_api::ErrorCode::Conflict,
                 format!(
                     "{BREAKING_CHANGE}: field '{field}' description changed from {old_desc:?} to {new_desc:?} (field descriptions are part of the immutable schema identity)"
                 ),
@@ -263,7 +263,7 @@ fn merge_field_keys(
                 if existing.is_some() {
                     if next != existing {
                         return Err(HostError::new(
-                            403,
+                            lastdb_api::ErrorCode::PermissionDenied,
                             format!(
                                 "app '{caller}' may not modify existing field_key '{field}' on namespace '{namespace}'"
                             ),

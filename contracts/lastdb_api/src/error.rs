@@ -5,22 +5,6 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The HTTP statuses the app API answers with. Every other status maps onto one of them.
-#[must_use]
-pub const fn normalize_status(status: u16) -> u16 {
-    match status {
-        400 | 422 => 400,
-        401 | 403 => 403,
-        404 => 404,
-        405 => 405,
-        409 => 409,
-        413 => 413,
-        423 | 429 | 503 => 503,
-        507 => 507,
-        _ => 500,
-    }
-}
-
 macro_rules! error_codes {
     ($( $variant:ident = $wire:literal ),+ $(,)?) => {
         /// Machine-readable refusal code of `Error.code`. The list is closed: a node sends no
@@ -114,17 +98,50 @@ impl ErrorCode {
         )
     }
 
-    /// Default code for a normalized HTTP status when no more specific code applies.
+    /// The HTTP status of a refusal with this code. Every code has exactly one status; the
+    /// node answers with it and the OpenAPI snapshot documents it from here.
     #[must_use]
-    pub const fn for_status(status: u16) -> Self {
-        match normalize_status(status) {
-            403 => Self::PermissionDenied,
-            404 => Self::NotFound,
-            400 | 405 => Self::InvalidRequest,
-            409 => Self::Conflict,
-            413 => Self::TooLarge,
-            503 => Self::Busy,
-            _ => Self::Internal,
+    pub const fn http_status(self) -> u16 {
+        match self {
+            Self::InvalidRequest
+            | Self::KeyFilling
+            | Self::InvalidShareConfiguration
+            | Self::ReadResourceLimit
+            | Self::UnknownFields => 400,
+            Self::PaymentRequired => 402,
+            Self::PermissionDenied | Self::NotRecordCreator => 403,
+            Self::NotFound | Self::SchemaAbsent => 404,
+            Self::Conflict
+            | Self::NoCloudAccount
+            | Self::ExpectedStateMismatch
+            | Self::VersionMismatch
+            | Self::CasConflict => 409,
+            Self::TooLarge | Self::FieldValueTooLarge => 413,
+            Self::Busy
+            | Self::Upgrading
+            | Self::BirthPending
+            | Self::ShareConfigurationUnconfirmed
+            | Self::SchemaBlocked
+            | Self::WriteResourceLimit
+            | Self::CompactionBehind
+            | Self::UdsWorkerQueueFull => 503,
+            Self::StorageFull => 507,
+            Self::Internal => 500,
+        }
+    }
+
+    /// Seconds for the `Retry-After` header of a refusal with this code. A refusal may name a
+    /// longer wait (a rate limit does); it never names one for a code without a default here.
+    #[must_use]
+    pub const fn retry_after_secs(self) -> Option<u64> {
+        match self {
+            Self::Upgrading => Some(crate::limits::UPGRADING_RETRY_AFTER_MS.div_ceil(1000)),
+            Self::BirthPending => Some(crate::limits::BIRTH_PENDING_RETRY_SECS),
+            Self::KeyFilling => Some(crate::limits::KEY_FILLING_RETRY_SECS),
+            Self::SchemaBlocked | Self::Busy | Self::UdsWorkerQueueFull => Some(1),
+            Self::WriteResourceLimit | Self::CompactionBehind => Some(2),
+            Self::ShareConfigurationUnconfirmed => Some(crate::limits::SHARE_RETRY_AFTER_SECS),
+            _ => None,
         }
     }
 }
@@ -149,7 +166,8 @@ impl schemars::JsonSchema for ErrorCode {
             "x-lastdb-retry": {
                 "attempts": RETRY_ATTEMPTS,
                 "first_delay_ms": RETRY_FIRST_DELAY_MS,
-                "max_wait_secs": RETRY_MAX_WAIT_SECS
+                "max_wait_secs": RETRY_MAX_WAIT_SECS,
+                "timeout_ms": crate::limits::DEFAULT_CALL_TIMEOUT_MS
             }
         })
     }
@@ -201,7 +219,8 @@ pub use crate::error_detail::*;
 /// structured body of a refusal that has one. index, reason and detail are omitted on status
 /// 500. A share call with no cloud account is 409 no_cloud_account and the message is "this
 /// node has no cloud account"; do not retry. The message "share configuration is not
-/// confirmed" is 503 share_configuration_unconfirmed. A 409 conflict on a share call is only
+/// confirmed" is 503 share_configuration_unconfirmed, and so is
+/// "signed grant was not confirmed". A 409 conflict on a share call is only
 /// the share revision conflict. A grant, remove_member, or publication_status call before
 /// this database has published its first snapshot is 503 busy with Retry-After.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

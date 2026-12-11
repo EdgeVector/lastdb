@@ -33,6 +33,7 @@ import tempfile
 import time
 
 READ_BATCH = 64
+KEYS_PAGE = 1000
 WRITE_BATCH = 100
 WRITE_BYTES = 2_000_000
 SCHEMAS = "/api/schemas?include_full=true&include_definitions=true&include_definition_ids=true"
@@ -61,38 +62,40 @@ def call(sock, path, body=None, headers=None):
         connection.close()
     if status != 200:
         raise RuntimeError(f"{path}: HTTP {status}: {raw[:400]!r}")
-    reply = json.loads(raw)
-    return reply.get("data", reply) if isinstance(reply, dict) else reply
+    return json.loads(raw)
 
 
+# The request bodies this program sends. scripts/lints/home_copy_contract.py checks each one
+# against the contract in CI; this file stays standard library only.
 def selector(db):
     """The `database` member of a read or a write item. The default database names none."""
     return {"database": db} if db else {}
 
 
-def catalog(sock, db=None):
-    path = SCHEMAS if db is None else f"/api/databases/{db}/schemas?" + SCHEMAS.split("?", 1)[1]
-    rows = call(sock, path)["schemas"]
-    return {row["name"]: row for row in rows if row.get("definition")}
+def keys_read(schema, db=None, cursor=None):
+    """A `/v1/read` request for one page of a schema's primary keys."""
+    return {"reads": [{"schema": schema, "keys_only": True, "limit": KEYS_PAGE, **selector(db),
+                       **({"cursor": cursor} if cursor else {})}]}
 
 
-def database_rows(sock):
-    return call(sock, "/api/databases").get("databases", [])
+def records_read(schema, keys, db=None, file_dir=None):
+    """A `/v1/read` request for `keys` by key; with `file_dir` the node places each file there."""
+    extra = {"file": True, "file_dir": str(file_dir)} if file_dir is not None else {}
+    return {"reads": [{"schema": schema, "key": key_input(k), **extra, **selector(db)} for k in keys]}
 
 
-def keys_of(sock, schema, db=None):
-    found, cursor = [], None
-    while True:
-        read = {"schema": schema, "keys_only": True, "limit": 1000, **selector(db)}
-        if cursor:
-            read["cursor"] = cursor
-        page = call(sock, "/v1/read", {"reads": [read]})["results"][0]
-        if "error" in page:
-            raise RuntimeError(f"{schema}: {page['error']}")
-        found.extend((k["hash"], k.get("range")) for k in page["keys"])
-        cursor = page.get("next_cursor")
-        if not cursor:
-            return found
+def create_item(schema, key, record, db=None, file=None, inline_file=None):
+    """One create mutation of a `/v1/write` request."""
+    return {"schema": schema, "op": "create", "key": key_input(key), "record": record, **selector(db),
+            **({"file": file} if file else {}), **({"inline_file": inline_file} if inline_file else {})}
+
+
+REQUESTS = {  # operation id -> builder of its request body
+    "appsDeclareSchema": lambda name, definition: {"app_id": name.split("/")[0], "schema": definition},
+    "databases": lambda database_id: {"action": "grants", "database": database_id},
+    "databasesCreate": lambda name: {"name": name},
+    "backupSnapshotRequest": lambda database_id: {"database": database_id, "erase_relay_copy": True},
+}
 
 
 def key_input(key):
@@ -104,7 +107,7 @@ def read_records(sock, schema, keys, files=None, db=None):
     out = {}
     for start in range(0, len(keys), READ_BATCH):
         chunk = keys[start:start + READ_BATCH]
-        results = call(sock, "/v1/read", {"reads": [{"schema": schema, "key": key_input(k), **selector(db)} for k in chunk]})["results"]
+        results = call(sock, "/v1/read", records_read(schema, chunk, db))["results"]
         for key, result in zip(chunk, results):
             if "error" in result or len(result["records"]) != 1:
                 raise RuntimeError(f"{schema} {key}: {result}")
@@ -114,8 +117,7 @@ def read_records(sock, schema, keys, files=None, db=None):
                 if files is None:
                     info = {"name": row["file"].get("name"), "media_type": row["file"].get("media_type"), "path": None}
                 else:
-                    again = call(sock, "/v1/read", {"reads": [{"schema": schema, "key": key_input(key), "file": True,
-                                                              "file_dir": str(files), **selector(db)}]})["results"][0]["records"][0]
+                    again = call(sock, "/v1/read", records_read(schema, [key], db, files))["results"][0]["records"][0]
                     info = {"name": row["file"].get("name"), "media_type": row["file"].get("media_type"),
                             "path": (again.get("file") or {}).get("path")}
                     if not info["path"]:
@@ -142,11 +144,9 @@ def write_all(sock, schema, rows, db=None):
     with tempfile.TemporaryDirectory(prefix="lastdb-home-copy-inline-") as stage:
         stage_dir = Path(stage)
         for index, (key, (record, info, inline)) in enumerate(rows.items()):
-            item = {"schema": schema, "op": "create", "key": key_input(key), "record": record, **selector(db)}
-            if info:
-                item["file"] = {k: v for k, v in info.items() if v}
-            if inline and "data" in inline:
-                item["inline_file"] = stage_inline(stage_dir, index, inline, schema, key)
+            file = {k: v for k, v in info.items() if v} if info else None
+            link = stage_inline(stage_dir, index, inline, schema, key) if inline and "data" in inline else None
+            item = create_item(schema, key, record, db, file, link)
             cost = len(json.dumps(item))
             if batch and (len(batch) >= WRITE_BATCH or size + cost > WRITE_BYTES):
                 call(sock, "/v1/write", {"mutations": batch})
@@ -203,7 +203,7 @@ def precheck(src):
 def members_of(sock, row):
     """Who follows an owned database by its id: the keys with a grant in force, and 'any' for public read."""
     try:
-        reply = call(sock, "/v1/x/databases", {"action": "grants", "database": row["id"]})
+        reply = call(sock, "/v1/x/databases", REQUESTS["databases"](row["id"]))
     except RuntimeError as error:
         if "no_cloud_account" in str(error):  # a node with no cloud account cannot share: nobody follows its databases
             return []
@@ -219,7 +219,7 @@ def target_database(dst, row, mode):
             return there["id"]
     if mode != "copy":
         return None
-    made = call(dst, "/api/databases", {"name": row["name"]}, {"Idempotency-Key": row["id"]})
+    made = call(dst, "/api/databases", REQUESTS["databasesCreate"](row["name"]), {"Idempotency-Key": row["id"]})
     return made["database"]["id"]
 
 
@@ -229,7 +229,7 @@ def copy_database(args, src, dst, sdb, ddb, label, files, report):
     if args.mode == "copy":
         for name, row in wanted.items():
             path = "/api/apps/declare-schema" if ddb is None else f"/api/databases/{ddb}/apps/declare-schema"
-            call(dst, path, {"app_id": name.split("/")[0], "schema": row["definition"]})
+            call(dst, path, REQUESTS["appsDeclareSchema"](name, row["definition"]))
     if args.mode != "plan":
         placed = catalog(dst, ddb)
         for name, row in wanted.items():
@@ -283,7 +283,7 @@ def erase_old_copies(args, src, dst, units, report):
             print(f"KEPT: the old cloud copy of database {name} ({ids['source']}) stays, because its members still read it", flush=True)
             continue
         try:
-            call(src, "/api/backup/snapshot", {"database": ids["source"], "erase_relay_copy": True})
+            call(src, "/api/backup/snapshot", REQUESTS["backupSnapshotRequest"](ids["source"]))
             report["erased_old_databases"].append({"name": name, "id": ids["source"]})
             print(f"ERASED: the old cloud copy of database {name} ({ids['source']})", flush=True)
         except RuntimeError as error:

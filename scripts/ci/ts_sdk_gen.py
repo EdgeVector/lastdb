@@ -811,7 +811,8 @@ interface RouteFact {
 
 const CALLER_OPTIONS: readonly (keyof CallerHeaders)[] = @@CALLER_OPTIONS@@;
 
-const DEFAULT_TIMEOUT_MS = 30_000;
+/** `x-lastdb-retry.timeout_ms`: how long one run of a call may take. */
+const DEFAULT_TIMEOUT_MS = @@TIMEOUT_MS@@;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -1266,6 +1267,7 @@ def render_client(model):
     )
     rest = (
         CLIENT_REST.replace("@@CALLER_FIELDS@@", caller_fields)
+        .replace("@@TIMEOUT_MS@@", str(retry["timeout_ms"]))
         .replace("@@CALLER_OPTIONS@@", caller_options)
         .replace("@@METHODS@@", "\n\n".join(methods))
     )

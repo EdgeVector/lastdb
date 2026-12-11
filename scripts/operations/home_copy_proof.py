@@ -45,7 +45,7 @@ WORDS = "alpha record note design decision papercut sync relay snapshot key sche
 def declare(node, app, name, fields, marks=None, hash_range=False, database=None):
     primary = {"kind": "hash_range", "range_type": "String"} if hash_range else {"kind": "hash"}
     schema = v1.contract.declared_schema(
-        name, "HashRange" if hash_range else "Hash", {"primary": primary, "alternates": {}},
+        name, "HashRange" if hash_range else "Hash", {"primary": primary},
         dict.fromkeys(fields, "String"), {f: f"home copy {f}" for f in fields}, marks)
     path = "/api/apps/declare-schema" if database is None else f"/api/databases/{database}/apps/declare-schema"
     node.call(path, {"app_id": app, "schema": schema})

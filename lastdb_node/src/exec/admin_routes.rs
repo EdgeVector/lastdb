@@ -20,7 +20,7 @@ use crate::host::Host;
 pub(super) fn require_owner(ctx: &AccessContext, msg: &'static str) -> Result<(), HostError> {
     ctx.is_owner
         .then_some(())
-        .ok_or_else(|| HostError::new(403, msg))
+        .ok_or_else(|| HostError::new(lastdb_api::ErrorCode::PermissionDenied, msg))
 }
 
 pub(super) async fn admin_shed(ctx: &AccessContext, host: &Host) -> Result<AdminShedReply, Error> {
@@ -49,7 +49,12 @@ pub(super) async fn db_schemas(ctx: &AccessContext, host: &Host) -> Result<DbSch
         .db_ops()
         .schema_storage_report()
         .await
-        .map_err(|e| HostError::new(500, format!("db schemas failed: {e}")))?;
+        .map_err(|e| {
+            HostError::new(
+                lastdb_api::ErrorCode::Internal,
+                format!("db schemas failed: {e}"),
+            )
+        })?;
     Ok(DbSchemasReply {
         ok: true,
         user_hash: ctx.user_id.clone(),
@@ -89,7 +94,12 @@ pub(super) async fn db_cleanup_request(
         .as_deref()
         .map(uuid::Uuid::parse_str)
         .transpose()
-        .map_err(|e| HostError::new(400, format!("invalid cleanup request: {e}")))?;
+        .map_err(|e| {
+            HostError::new(
+                lastdb_api::ErrorCode::InvalidRequest,
+                format!("invalid cleanup request: {e}"),
+            )
+        })?;
     let cleanup = rt
         .request_native_cleanup(request_id)
         .await
@@ -110,7 +120,12 @@ pub(super) async fn db_flush(ctx: &AccessContext, host: &Host) -> Result<DbFlush
         .native_runtime()
         .flush_native()
         .await
-        .map_err(|e| HostError::new(503, format!("local flush failed: {e}")))?;
+        .map_err(|e| {
+            HostError::new(
+                lastdb_api::ErrorCode::Busy,
+                format!("local flush failed: {e}"),
+            )
+        })?;
     Ok(DbFlushReply {
         ok: true,
         user_hash: ctx.user_id.clone(),
@@ -163,7 +178,12 @@ pub(super) async fn db_delete_ledger(
         .records()
         .list_record_delete_ledger(limit)
         .await
-        .map_err(|e| HostError::new(500, format!("delete-ledger failed: {e}")))?;
+        .map_err(|e| {
+            HostError::new(
+                lastdb_api::ErrorCode::Internal,
+                format!("delete-ledger failed: {e}"),
+            )
+        })?;
     let entries = rows.iter().map(contract).collect::<Result<Vec<_>, _>>()?;
     Ok(DbDeleteLedgerReply {
         ok: true,
@@ -188,7 +208,7 @@ fn check_clear_expiry(
     }
     if !confirm {
         return Err(HostError::new(
-            409,
+            lastdb_api::ErrorCode::Conflict,
             format!(
                 "clearing the operator policy of {}s puts the manifest TTL of {}s in force. existing_records_may_expire: every record older than {}s is deleted for good, a Range schema's at the next sweep.",
                 op.ttl_seconds, res.ttl_seconds, res.ttl_seconds
@@ -205,11 +225,18 @@ pub(super) async fn db_retention(
 ) -> Result<DbSchemaRetentionReply, Error> {
     require_owner(ctx, "schema retention is owner-only")?;
     if b.schema.is_empty() {
-        return Err(HostError::new(400, "schema is required").into());
+        return Err(
+            HostError::new(lastdb_api::ErrorCode::InvalidRequest, "schema is required").into(),
+        );
     }
     let records = host.records().map_err(HostError::from)?;
     let store = records.db_ops().schemas();
-    let ret_err = |e| HostError::new(400, format!("schema retention failed: {e}"));
+    let ret_err = |e| {
+        HostError::new(
+            lastdb_api::ErrorCode::InvalidRequest,
+            format!("schema retention failed: {e}"),
+        )
+    };
     if b.action == DbSchemaRetentionAction::Partitions {
         let (observed_hash_partitions, next_cursor) = store
             .schema_retention_hash_partitions_page(
@@ -237,9 +264,12 @@ pub(super) async fn db_retention(
     let policy = match b.action {
         DbSchemaRetentionAction::Get | DbSchemaRetentionAction::Partitions => prev,
         DbSchemaRetentionAction::Set => {
-            let ttl_seconds = b
-                .ttl_seconds
-                .ok_or_else(|| HostError::new(400, "ttl_seconds is required for set"))?;
+            let ttl_seconds = b.ttl_seconds.ok_or_else(|| {
+                HostError::new(
+                    lastdb_api::ErrorCode::InvalidRequest,
+                    "ttl_seconds is required for set",
+                )
+            })?;
             store
                 .set_schema_retention_policy(
                     &b.schema,
@@ -284,7 +314,7 @@ pub(super) async fn seed_system(
 ) -> Result<SeedSystemSchemaReply, Error> {
     if !request.isolated_copy || !fold_db::env_flag::var_truthy("LASTDB_ISOLATED_COPY") {
         return Err(HostError::new(
-            409,
+            lastdb_api::ErrorCode::Conflict,
             "system seed setup requires isolated_copy=true and LASTDB_ISOLATED_COPY=1",
         )
         .into());
@@ -296,16 +326,21 @@ pub(super) async fn seed_system(
         .is_some_and(|o| !o.trim().is_empty())
     {
         return Err(HostError::new(
-            400,
+            lastdb_api::ErrorCode::InvalidRequest,
             "system seed setup requires a schema without owner_app_id",
         )
         .into());
     }
     let schema = schema_types::DeclarativeSchemaDefinition::from_declared(request.schema)
         .map(DeclarativeSchemaDefinition::from)
-        .map_err(|e| HostError::new(400, format!("invalid system seed schema: {e}")))?;
+        .map_err(|e| {
+            HostError::new(
+                lastdb_api::ErrorCode::InvalidRequest,
+                format!("invalid system seed schema: {e}"),
+            )
+        })?;
     fold_db::schema::require_logical_layout(&schema.schema_type)
-        .map_err(|e| HostError::new(400, e.to_string()))?;
+        .map_err(|e| HostError::new(lastdb_api::ErrorCode::InvalidRequest, e.to_string()))?;
     schema
         .validate()
         .map_err(|e| map_host_err("system seed setup failed", e.into()))?;
@@ -321,6 +356,6 @@ pub(super) async fn seed_system(
         ok: true,
         user_hash: ctx.user_id.clone(),
         system_seed_schema: name,
-        source: "system_seed".to_owned(),
+        source: lastdb_api::owner::SeedSourceSystem,
     })
 }

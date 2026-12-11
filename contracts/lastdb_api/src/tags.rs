@@ -83,11 +83,19 @@ impl schemars::JsonSchema for PublishOutcome {
 }
 
 /// HTTP status code or symbolic failure status on [`crate::DatabasesPublishAttempt`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum PublishStatus {
     Http(u16),
-    Reason(String),
+    Reason(PublishFailure),
+}
+
+/// Why a relay append stopped when no HTTP status names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PublishFailure {
+    /// The node has no usable cloud credentials.
+    NoCredentials,
 }
 
 #[cfg(feature = "schema")]
@@ -104,7 +112,13 @@ impl schemars::JsonSchema for NullablePublishStatus {
     }
 
     fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({ "type": ["integer", "string", "null"] })
+        schemars::json_schema!({
+            "oneOf": [
+                { "type": "null" },
+                { "type": "integer" },
+                { "type": "string", "enum": ["no_credentials"] }
+            ]
+        })
     }
 }
 

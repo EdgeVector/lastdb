@@ -16,8 +16,12 @@ const POISONED_READ_VIEW: &str =
 
 async fn stamp_and_validate(host: &Host, mutation: &mut Mutation) -> Result<(), HostError> {
     let req = mutation.schema_name.clone();
-    let canonical = resolve_schema_name(host, &req)?
-        .ok_or_else(|| HostError::new(404, format!("Schema not found: {req}")))?;
+    let canonical = resolve_schema_name(host, &req)?.ok_or_else(|| {
+        HostError::new(
+            lastdb_api::ErrorCode::NotFound,
+            format!("Schema not found: {req}"),
+        )
+    })?;
     validate_mutation_fields(host, &req, &canonical, &mutation.record_fields).await?;
     mutation.schema_name = canonical;
     mutation.uuid = uuid::Uuid::new_v4().to_string();
@@ -61,10 +65,10 @@ async fn run_core_commit(
         .await
         .map_err(|error| {
             if matches!(&error, SchemaError::InvalidData(m) if m == POISONED_READ_VIEW) {
-                return HostError::new(503, POISONED_READ_VIEW);
+                return HostError::new(lastdb_api::ErrorCode::Busy, POISONED_READ_VIEW);
             }
             let mut mapped = HostError::from(error);
-            if mapped.status == 500 {
+            if mapped.code == lastdb_api::ErrorCode::Internal {
                 mapped.message = format!("{failed}: {}", mapped.message);
             }
             mapped
@@ -121,16 +125,16 @@ async fn validate_mutation_fields<V>(
             avail.join(", ")
         }
     );
-    Err(HostError::new(400, msg.clone())
-        .with_code(lastdb_api::ErrorCode::UnknownFields.as_str())
-        .with_detail(lastdb_api::ErrorDetail::UnknownFields(
-            lastdb_api::ErrorDetailUnknownFields {
+    Err(
+        HostError::new(lastdb_api::ErrorCode::UnknownFields, msg.clone()).with_detail(
+            lastdb_api::ErrorDetail::UnknownFields(lastdb_api::ErrorDetailUnknownFields {
                 ok: lastdb_api::tags::ConstFalse,
                 error: lastdb_api::error::DetailUnknownFields,
                 message: msg,
                 schema_name: requested.to_owned(),
                 unknown_fields: unknown,
                 available_fields: avail,
-            },
-        )))
+            }),
+        ),
+    )
 }

@@ -1,4 +1,5 @@
-//! Unix-socket headers, filenames, route paths, and App API limits.
+//! Unix-socket headers, filenames, and App API limits. Route paths are the `PATH` of each
+//! route marker in [`crate::route`].
 
 /// HTTP header names used on the owner and app Unix sockets.
 pub mod headers {
@@ -59,26 +60,6 @@ pub mod sockets {
     };
 }
 
-/// Canonical route paths on the Unix sockets.
-pub mod routes {
-    pub const HEALTH: &str = "/health";
-    pub const VERSION: &str = "/api/version";
-    pub const V1_READ: &str = "/v1/read";
-    pub const V1_WRITE: &str = "/v1/write";
-    pub const V1_X_APP_BIND: &str = "/v1/x/app_bind";
-    pub const V1_X_MAILBOX: &str = "/v1/x/mailbox";
-    pub const V1_X_CHANGES: &str = "/v1/x/changes";
-    pub const V1_X_DATABASES: &str = "/v1/x/databases";
-    pub const DATABASES: &str = "/api/databases";
-    pub const DATABASE_SCOPE_PREFIX: &str = "/api/databases/";
-    pub const DATABASES_ACCEPT: &str = "/api/databases/accept";
-    pub const APP_BIND: &str = "/api/apps/bind";
-    pub const CLOUD_WAKE: &str = "/api/cloud/wake";
-    pub const SCHEMAS: &str = "/api/schemas";
-    pub const SCHEMA_PREFIX: &str = "/api/schema/";
-    pub const AUTO_IDENTITY: &str = "/api/system/auto-identity";
-}
-
 /// Maximum request body accepted on `apps.sock` (8 MiB).
 pub const APP_MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 /// Maximum number of reads in one `POST /v1/read` request.
@@ -123,3 +104,8 @@ pub const BIRTH_PENDING_RETRY_SECS: u64 = 5;
 pub const KEY_FILLING_RETRY_SECS: u64 = 1;
 /// `Retry-After` seconds reported when a share/chain operation asks the caller to retry.
 pub const SHARE_RETRY_AFTER_SECS: u64 = 2;
+/// Milliseconds a caller waits before it retries a write refused with `upgrading`.
+pub const UPGRADING_RETRY_AFTER_MS: u64 = 5_000;
+/// Milliseconds a client waits for one run of a call before it gives up (the SDKs' default
+/// timeout). The OpenAPI snapshot carries it as `x-lastdb-retry.timeout_ms`.
+pub const DEFAULT_CALL_TIMEOUT_MS: u64 = 30_000;

@@ -78,7 +78,7 @@ def starter_manifest(app_id):
             "name": "Note",
             "purpose_statement": "A short note owned by this app.",
             "schema_type": "Hash",
-            "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
+            "record_keys": {"primary": {"kind": "hash"}},
             "fields": ["note_id", "note_text"],
             "field_types": {"note_id": "String", "note_text": "String"},
             "field_descriptions": {

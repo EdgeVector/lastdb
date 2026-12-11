@@ -192,7 +192,7 @@ fn schema_json(name: &str, namespace: &str) -> Value {
         "name": name,
         "schema_type": "Hash",
         "owner_app_id": namespace,
-        "record_keys": { "primary": { "kind": "hash" }, "alternates": {} },
+        "record_keys": { "primary": { "kind": "hash" } },
         "fields": ["id", "body"],
         "field_types": { "id": "String", "body": "String" },
         "field_descriptions": { "id": "record id", "body": "record body" },

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use fold_db::fold_db_core::FoldDB;
 use fold_db::record_replacement::RecordTarget;
 use fold_db::schema::types::KeyValue;
+use mutation_log::{IntentExpected, ProposalChange, ProposalDocument, ProposalIntent, ProposalKey};
 use serde_json::Value;
 
 use super::ContributionError;
@@ -17,76 +18,31 @@ pub(super) struct Proposed {
     hash: String,
     range: Option<String>,
     pub(super) record_key: String,
-    pub(super) mutation_type: String,
-    pub(super) expected: Value,
-    pub(super) record: Option<Value>,
+    pub(super) change: ProposalChange,
 }
 
-/// Map the owner submission document onto the proposal record convention.
+/// Read the submitted proposal document onto the proposal record convention.
 pub(super) fn parse(body: &[u8]) -> Result<Proposed, ContributionError> {
-    let Ok(Value::Object(doc)) = serde_json::from_slice::<Value>(body) else {
-        return Err(ContributionError::Invalid);
-    };
-    let text = |value: Option<&Value>| value.and_then(Value::as_str).map(str::to_owned);
-    if text(doc.get("type")).as_deref() != Some("mutation") {
-        return Err(ContributionError::Invalid);
-    }
-    let namespace = text(doc.get("schema")).ok_or(ContributionError::Invalid)?;
-    let key = doc.get("key_value").and_then(Value::as_object);
-    let hash = text(key.and_then(|key| key.get("hash"))).ok_or(ContributionError::Invalid)?;
-    let range = match key.and_then(|key| key.get("range")) {
-        None | Some(Value::Null) => None,
-        Some(range) => Some(text(Some(range)).ok_or(ContributionError::Invalid)?),
-    };
+    let document: ProposalDocument =
+        serde_json::from_slice(body).map_err(|_| ContributionError::Invalid)?;
+    let ProposalKey { hash, range } = document.key_value;
     let record_key =
         mutation_log::join_record_key(&hash, range.as_deref()).ok_or(ContributionError::Invalid)?;
-    let carries_file = doc.get("file").is_some_and(|file| !file.is_null());
-    let carries_inline = doc.get("inline_file").is_some_and(|file| !file.is_null());
-    let mutation_type = text(doc.get("mutation_type")).ok_or(ContributionError::Invalid)?;
+    let namespace = document.schema;
     if namespace.is_empty()
         || namespace.len() > NAMESPACE_MAX
         || record_key.is_empty()
         || record_key.len() > usize::from(u16::MAX)
-        || carries_file
-        || carries_inline
-        || !matches!(mutation_type.as_str(), "create" | "replace" | "delete")
     {
         return Err(ContributionError::Invalid);
     }
-    let expected = doc
-        .get("expected")
-        .ok_or(ContributionError::Invalid)?
-        .clone();
-    validate_expected(&mutation_type, &expected)?;
-    let record = if mutation_type == "delete" {
-        None
-    } else {
-        let Some(record @ Value::Object(_)) = doc.get("record") else {
-            return Err(ContributionError::Invalid);
-        };
-        Some(record.clone())
-    };
     Ok(Proposed {
         namespace,
         hash,
         range,
         record_key,
-        mutation_type,
-        expected,
-        record,
+        change: document.change,
     })
-}
-
-fn validate_expected(mutation_type: &str, expected: &Value) -> Result<(), ContributionError> {
-    match (mutation_type, expected.get("type").and_then(Value::as_str)) {
-        ("create", Some("absent")) => Ok(()),
-        ("replace" | "delete", Some("revision"))
-            if expected.get("revision").and_then(Value::as_str).is_some() =>
-        {
-            Ok(())
-        }
-        _ => Err(ContributionError::Invalid),
-    }
 }
 
 /// Name the record by the replica's schema: its canonical key.
@@ -126,11 +82,8 @@ fn check_proposed_size(
     store: Option<&FoldDB>,
     proposed: &Proposed,
 ) -> Result<(), ContributionError> {
-    if proposed.mutation_type == "delete" {
+    let Some(map) = proposed.change.record() else {
         return Ok(());
-    }
-    let Some(Value::Object(map)) = &proposed.record else {
-        return Err(ContributionError::Invalid);
     };
     let key = if let Some(store) = store {
         shared_record::key_value(store, &proposed.namespace, &proposed.record_key)
@@ -148,18 +101,16 @@ fn check_proposed_size(
 }
 
 /// The publisher decision envelope that goes into the signed proposal.
-pub(super) fn envelope(proposed: &Proposed, expected: Value) -> Result<Vec<u8>, ContributionError> {
-    let mut envelope = serde_json::Map::new();
-    envelope.insert(
-        "mutation_type".into(),
-        Value::String(proposed.mutation_type.clone()),
-    );
-    envelope.insert("expected".into(), expected);
-    if let Some(record) = &proposed.record {
-        envelope.insert("record".into(), record.clone());
-    }
-    let value =
-        serde_json::to_vec(&Value::Object(envelope)).map_err(|_| ContributionError::Invalid)?;
+pub(super) fn envelope(
+    proposed: &Proposed,
+    expected: IntentExpected,
+) -> Result<Vec<u8>, ContributionError> {
+    let intent = ProposalIntent {
+        expected,
+        mutation_type: proposed.change.mutation_type(),
+        record: proposed.change.record().cloned(),
+    };
+    let value = serde_json::to_vec(&intent).map_err(|_| ContributionError::Invalid)?;
     if value.len() > BODY_MAX {
         return Err(ContributionError::Invalid);
     }

@@ -63,6 +63,7 @@ mod ids;
 mod kinds;
 mod named_blobs;
 mod payload;
+mod proposal;
 mod record_key;
 mod sealed;
 mod snapshot_body;
@@ -99,6 +100,10 @@ pub use kinds::{domain, EntryKind, Grantee, Role, StreamKind};
 pub use named_blobs::named_blobs;
 pub use payload::{
     decode_record_payload, encode_record_payload, PayloadError, RecordPayload, RecordPosition,
+};
+pub use proposal::{
+    AbsentTag, ExpectAbsent, ExpectRevision, IntentExpected, IntentMutation, IntentStamp,
+    ProposalChange, ProposalDocument, ProposalIntent, ProposalKey, ProposalKind, StampTag,
 };
 pub use record_key::{join_record_key, split_record_key, RANGE_SEPARATOR};
 pub use sealed::{pack_hiding_namespace, unpack_hiding_namespace, SealOpener, SEALED_NAMESPACE};

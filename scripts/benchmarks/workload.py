@@ -43,7 +43,7 @@ def benchmark_schema():
     return {
         "name": SCHEMA, "descriptive_name": SCHEMA,
         "schema_type": "HashRange",
-        "record_keys": {"primary": {"kind": "hash_range", "range_type": "String"}, "alternates": {}},
+        "record_keys": {"primary": {"kind": "hash_range", "range_type": "String"}},
         "fields": FIELDS, "field_types": dict.fromkeys(FIELDS, "String"),
         "field_descriptions": {f: f"generated benchmark {f}" for f in FIELDS},
     }

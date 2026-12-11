@@ -68,8 +68,7 @@ where
 }
 
 fn is_retryable_fill_view_error(err: &HostError) -> bool {
-    err.status == 400
-        && err.code.is_none()
+    err.code == lastdb_api::ErrorCode::InvalidRequest
         && fold_db::fold_db_core::query::fill_wait::is_stale_alternate_view_error(&err.message)
 }
 
@@ -90,7 +89,7 @@ where
         .db_ops()
         .read_scope()
         .await
-        .map_err(|e| HostError::new(503, e.to_string()))?
+        .map_err(|e| HostError::new(lastdb_api::ErrorCode::Busy, e.to_string()))?
         .run_result(Box::pin(async {
             let page = match execute_query_scoped(host, req).await {
                 Ok(page) => page,
@@ -113,7 +112,7 @@ where
 async fn execute_query_scoped(host: &Host, mut req: QueryRequest) -> Result<QueryPage, HostError> {
     if req.offset.unwrap_or(0) != 0 {
         return Err(HostError::new(
-            400,
+            lastdb_api::ErrorCode::InvalidRequest,
             "offset paging is not supported; use a cursor",
         ));
     }
@@ -125,7 +124,10 @@ async fn execute_query_scoped(host: &Host, mut req: QueryRequest) -> Result<Quer
     };
     req.query.schema_name = canonical;
     if req.query.filter.is_none() {
-        return Err(HostError::new(400, "a query requires a key filter"));
+        return Err(HostError::new(
+            lastdb_api::ErrorCode::InvalidRequest,
+            "a query requires a key filter",
+        ));
     }
     if req.query.key_name.is_some() {
         return alternate_execute(host, req).await;
@@ -210,13 +212,13 @@ fn prepare_comparison(
         match c.comparison.as_deref() {
             Some(recv) if binding.as_deref() != Some(recv) => {
                 return Err(HostError::new(
-                    409,
+                    lastdb_api::ErrorCode::Conflict,
                     "cursor comparison context changed; restart from the first page",
                 ));
             }
             None if cmp.is_some() => {
                 return Err(HostError::new(
-                    409,
+                    lastdb_api::ErrorCode::Conflict,
                     "a cursor without its comparison tag cannot continue; restart from the first page",
                 ));
             }

@@ -13,6 +13,9 @@ import tarfile
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from v1_records import contract  # noqa: E402
+
 APP = "notes-demo"
 ORIGIN = "https://github.com/example/notes-demo.git"
 NOGIT_ORIGIN = "https://github.com/example/notes-demo-tarball-only.git"
@@ -29,7 +32,7 @@ if sys.argv[1] == "af-unix-probe":
             self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             self.sock.connect(sock_path)
     conn = UdsConn("localhost")
-    conn.request("POST", "/v1/read", json.dumps({"reads": [{"schema": "Note", "key": {"hash": "probe"}}]}),
+    conn.request("POST", "/v1/read", PROBE_READ_BODY,
                  {"Content-Type": "application/json", "X-LastDB-App": os.environ["LASTDB_APP"]})
     resp = conn.getresponse()
     assert resp.status == 200, f"probe /v1/read failed: {resp.status} {resp.read()}"
@@ -165,7 +168,8 @@ def prepare_tarball_release(source, version_str, commit_fn, preview_fn, run_fn):
     if af_probe not in probe_list:
         probe_list.append(af_probe)
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
-    (source / "sandbox_probe.py").write_text(SANDBOX_PROBE_PY)
+    probe_read = json.dumps(contract.read_request([contract.read_by_key("Note", contract.key("probe"))]))
+    (source / "sandbox_probe.py").write_text(SANDBOX_PROBE_PY.replace("PROBE_READ_BODY", repr(probe_read)))
     launcher = source / "bin" / APP
     launcher.write_text(
         "#!/bin/sh\nset -eu\ncd \"$(dirname \"$0\")/..\"\n"

@@ -55,10 +55,18 @@ registry app.
 1. **One definition, no shadow types:** `contracts/lastdb_api` is the only definition of the
    LastDB wire format. Every server handler, the CLI, the Rust SDK (`lastdb_app_client`) and the
    TypeScript SDK (`lastdb_app_sdk`, generated from the snapshot) use these types. No other crate
-   restates a body shape with its own struct or reads one through `serde_json::Value`. Record
-   field values are the only open JSON.
+   restates a body shape with its own struct or reads one through `serde_json::Value`. Two
+   values are open JSON: record field values, and the app's own `payload` of a mailbox call
+   (`AnyJson`), which LastDB carries without reading it.
 2. **Closed objects:** every request and reply object refuses unknown fields. Every refusal, at
    every status, is one `ErrorEnvelope` with a closed `ErrorCode` and a typed `ErrorDetail`.
+   `ErrorCode` also names the HTTP status and the default `Retry-After` of each code; the node
+   and the OpenAPI snapshot read both from there. The closed crates are `lastdb_api`,
+   `encrypted_mailbox`, and the signed proposal documents of `mutation_log`. The reply types of
+   `lastdb_cloud_api` are not closed yet: the deployed LastDB Cloud service owns them and may
+   add a field before the node is updated, so a closed client would refuse a working service.
+   The `relay_protocol` types the node both writes and reads (manifests and other documents
+   stored by digest) stay as they are.
 3. **Version bump on any change:** any change to `lastdb-app-api.openapi.json` or
    `lastdb-owner-api.openapi.json` bumps `API_VERSION` in the same change. `lastdb_api` has no
    old formats, no fallbacks, no minimum supported versions and no compatibility shims.

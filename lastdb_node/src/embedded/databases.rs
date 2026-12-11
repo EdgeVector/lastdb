@@ -71,7 +71,7 @@ async fn create(host: &Host, name: &str, pieces: Vec<Piece>) -> Result<ListedDat
             },
         )
         .await
-        .map_err(|error| error.status().1)?;
+        .map_err(|error| error.code().1)?;
     drop(creating);
     let store = setup::open_store(host, &entry.id)?;
     setup::declare(&store, pieces).await?;

@@ -245,8 +245,6 @@ class Node:
         if check:
             contract.check_request(operation, sent)
         headers = {"Content-Type": "application/json", "X-LastDB-Client": "github-benchmark"}
-        if request_id is not None:
-            headers["X-LastDB-Request-Id"] = request_id
         if receipt:
             headers["x-lastdb-read-receipt"] = "true"
         status, raw, resp_headers, elapsed, req_bytes = send_unix_request(

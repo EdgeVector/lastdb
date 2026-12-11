@@ -19,7 +19,7 @@ const SOCKET_KEYS: [&str; 6] = [
     "app_socket",
     "app_env",
 ];
-const RETRY_KEYS: [&str; 3] = ["attempts", "first_delay_ms", "max_wait_secs"];
+const RETRY_KEYS: [&str; 4] = ["attempts", "first_delay_ms", "max_wait_secs", "timeout_ms"];
 const METHODS: [&str; 2] = ["get", "post"];
 
 pub type Fallible<T> = Result<T, String>;
@@ -94,7 +94,7 @@ pub struct Model {
     pub socket: Vec<(&'static str, String)>,
     pub codes: Vec<String>,
     pub retryable: Vec<String>,
-    pub retry: [u64; 3],
+    pub retry: [u64; 4],
     pub schemas: Map<String, Value>,
     pub operations: Vec<Operation>,
     /// Caller headers as (header name, option name), first use first.
@@ -301,7 +301,7 @@ pub fn build(app: &Value, owner: &Value) -> Fallible<Model> {
         socket: socket_rule(app, owner)?,
         codes: Vec::new(),
         retryable: Vec::new(),
-        retry: [0; 3],
+        retry: [0; 4],
         schemas: merged_schemas(app, owner)?,
         operations: Vec::new(),
         caller_headers: Vec::new(),

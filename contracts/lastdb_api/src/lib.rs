@@ -32,6 +32,7 @@ pub mod databases_reply;
 pub mod databases_req;
 pub mod error;
 pub mod error_detail;
+pub mod grantee;
 pub mod limits;
 mod literal_tag;
 pub mod local;
@@ -44,6 +45,7 @@ pub mod owner_db;
 pub mod owner_status;
 pub mod range;
 pub mod read;
+mod reply_variants;
 pub mod route;
 pub mod schema_def;
 pub mod schema_parts;
@@ -77,14 +79,15 @@ pub use databases_req::{
     DATABASES_ACTION_REPLIES,
 };
 pub use error::{
-    normalize_status, Error, ErrorCode, ErrorDetail, ErrorDetailBirthPending,
-    ErrorDetailCasConflict, ErrorDetailFieldValueTooLarge, ErrorDetailQueueFull,
-    ErrorDetailReadResourceLimit, ErrorDetailRuleRefusal, ErrorDetailSchemaBlocked,
-    ErrorDetailShareConfiguration, ErrorDetailStorageFull, ErrorDetailUnknownFields,
-    ErrorDetailUpgrading, ErrorDetailWriteResourceLimit, ErrorEnvelope, ErrorReason,
-    RuleRefusalCode, ShareConfigurationCode, WriteLimitCode,
+    Error, ErrorCode, ErrorDetail, ErrorDetailBirthPending, ErrorDetailCasConflict,
+    ErrorDetailFieldValueTooLarge, ErrorDetailQueueFull, ErrorDetailReadResourceLimit,
+    ErrorDetailRuleRefusal, ErrorDetailSchemaBlocked, ErrorDetailShareConfiguration,
+    ErrorDetailStorageFull, ErrorDetailUnknownFields, ErrorDetailUpgrading,
+    ErrorDetailWriteResourceLimit, ErrorEnvelope, ErrorReason, RuleRefusalCode,
+    ShareConfigurationCode, WriteLimitCode,
 };
 pub use error::{RETRY_ATTEMPTS, RETRY_FIRST_DELAY_MS, RETRY_MAX_WAIT_SECS};
+pub use grantee::GranteeSelector;
 pub use limits::sockets::{SocketRule, SOCKET_RULE};
 pub use local::{
     AppAudience, AppInstall, AppManifest, AppMetadata, AppRun, AppSkill, BackgroundCommand,
@@ -101,9 +104,9 @@ pub use mailbox::{
 pub use owner::{
     AppBindReply, AppBindRequest, AppDeclareSchemaReply, AppDeclareSchemaRequest,
     AppRegisterAccess, AppRegisterNameList, AppRegisterReply, AppRegisterRequest,
-    AppUnregisterReply, AppUnregisterRequest, BootIdentityReply, DropSchemaReply,
-    DropSchemaRequest, HealthOkReply, PrepareStopCancelReply, PrepareStopReply, PrepareStopRequest,
-    SeedSystemSchemaReply, SeedSystemSchemaRequest,
+    AppUnregisterReply, AppUnregisterRequest, BootIdentityReply, DropSchemaByName, DropSchemaReply,
+    DropSchemaRequest, DropSchemasOfApp, HealthOkReply, PrepareStopCancelReply, PrepareStopReply,
+    PrepareStopRequest, SeedSystemSchemaReply, SeedSystemSchemaRequest,
 };
 pub use owner_admin::{
     AdminShedReply, AlternateIndexBody, BackupSnapshotGetReply, BackupSnapshotPostReply,
@@ -158,7 +161,7 @@ pub use sdk_routes::{
 };
 pub use tags::{
     AnyRole, ConstFalse, ConstTrue, DeclareResolution, EmptyObject, NullValue, OnlyFalse, OnlyTrue,
-    PublishOutcome, PublishStatus, Role,
+    PublishFailure, PublishOutcome, PublishStatus, Role,
 };
 pub use types::{
     DatabaseName, DatabaseSelector, FieldValues, Key, KeyInput, OrderValue, SchemaName,

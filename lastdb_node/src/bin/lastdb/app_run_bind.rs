@@ -80,8 +80,8 @@ fn register_launcher_dir_with_daemon(child: &Command, dir_name: &str) {
     let _ = Client::owner(Path::new(&home))
         .timeout(std::time::Duration::from_secs(2))
         .header(X_LASTDB_CONSUMER_PID, std::process::id().to_string())
-        .header("X-LastDB-Launcher-Dir", dir_name)
-        .header("X-LastDB-Register-Only", "1")
+        .header(lastdb_api::limits::headers::X_LASTDB_LAUNCHER_DIR, dir_name)
+        .header(lastdb_api::limits::headers::X_LASTDB_REGISTER_ONLY, "1")
         .call::<lastdb_api::route::AppsBindRoute>(&lastdb_api::AppBindRequest {
             app: app_id,
             database: None,

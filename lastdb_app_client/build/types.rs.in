@@ -299,7 +299,8 @@ struct RouteFacts {
     headers: &'static [Header],
 }
 
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+/// `x-lastdb-retry.timeout_ms`: how long one run of a call may take.
+const DEFAULT_TIMEOUT: Duration = Duration::from_millis(@@TIMEOUT_MS@@);
 
 fn body<T: Serialize>(request: &T) -> Result<Vec<u8>> {
     serde_json::to_vec(request).map_err(|error| Error::Request(format!("the request body: {error}")))

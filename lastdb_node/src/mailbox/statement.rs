@@ -8,10 +8,10 @@
 use app_identity_crypto::SigningKey;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use encrypted_mailbox::{
-    ContractError, Hex32, ObjectHeader, Signed, StandaloneBody, StatementBody,
+    AppEnvelope, ContractError, Hex32, ObjectHeader, Signed, StandaloneBody, StatementBody,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use zeroize::Zeroizing;
 
 use super::MailboxError;
@@ -172,8 +172,11 @@ pub(crate) fn seal(
         .len();
     let max_object = encrypted_mailbox::ObjectKind::Mailbox.max_bytes();
     let wrapped = Zeroizing::new(
-        serde_json::to_vec(&json!({"app":app,"plaintext":STANDARD.encode(plain)}))
-            .map_err(|_| StatementError::Invalid("invalid mailbox plaintext"))?,
+        serde_json::to_vec(&AppEnvelope {
+            app: app.to_owned(),
+            plaintext: STANDARD.encode(plain),
+        })
+        .map_err(|_| StatementError::Invalid("invalid mailbox plaintext"))?,
     );
     if header_len
         .saturating_add(encrypted_mailbox::MIN_MAILBOX_CIPHERTEXT_BYTES)
@@ -196,28 +199,20 @@ pub(crate) fn open(
         .map_err(|_| StatementError::Invalid("invalid mailbox object"))?
         .header;
     let plain = super::open_mailbox(object, scalar).map_err(StatementError::Mailbox)?;
-    let wrapped: Value = serde_json::from_slice(&plain)
+    let wrapped: AppEnvelope = serde_json::from_slice(&plain)
         .map_err(|_| StatementError::Invalid("invalid app mailbox envelope"))?;
-    if wrapped
-        .get("app")
-        .and_then(Value::as_str)
-        .is_some_and(super::is_reserved_namespace)
-    {
+    if super::is_reserved_namespace(&wrapped.app) {
         return Err(StatementError::Forbidden(
             "core pairing mailbox cannot be opened through the app API",
         ));
     }
-    if wrapped.get("app").and_then(Value::as_str) != Some(app) {
+    if wrapped.app != app {
         return Err(StatementError::Forbidden("mailbox belongs to another app"));
     }
-    let text = wrapped
-        .get("plaintext")
-        .and_then(Value::as_str)
-        .ok_or(StatementError::Invalid("invalid app mailbox envelope"))?;
     STANDARD
-        .decode(text)
+        .decode(&wrapped.plaintext)
         .map_err(|_| StatementError::Invalid("invalid app mailbox envelope"))?;
-    Ok((header, text.to_owned()))
+    Ok((header, wrapped.plaintext.clone()))
 }
 
 /// The signing key of a node seed.

@@ -32,16 +32,19 @@ pub(super) async fn lock_signing() -> tokio::sync::MutexGuard<'static, ()> {
 /// the grant call, not a field of the signed grant: a grant carries its end only.
 pub(crate) const DEFAULT_PERIOD_MS: u64 = 24 * 60 * 60 * 1000;
 
-/// What a grant request asks for.
+/// What a grant request asks for. Its serialized bytes identify a retried grant
+/// (`grant_operation`): the fields stay in name order, so the bytes of a request do not
+/// change when a field moves; a new field changes every request hash.
+#[derive(serde::Serialize)]
 pub(crate) struct GrantRequest {
     pub(crate) grantee: Grantee,
-    pub(crate) role: Role,
-    /// The grant end. `None`: one grant period after the entry is signed.
-    pub(crate) until_ms: Option<u64>,
     /// The grant period. A grant end is at most one period ahead.
     pub(crate) period_ms: u64,
     /// Renew-until: owner devices renew the grant while this is ahead.
     pub(crate) renew_until_ms: Option<u64>,
+    pub(crate) role: Role,
+    /// The grant end. `None`: one grant period after the entry is signed.
+    pub(crate) until_ms: Option<u64>,
 }
 
 struct AuthorTarget<'a> {

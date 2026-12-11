@@ -1,7 +1,11 @@
 //! Normalize `schemars 1.x` output into the strict JSON Schema subset enforced by
 //! `scripts/ci/sdk_model.py` (the generated SDKs) and `scripts/operations/app_api_schema.py`.
 
-use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+
+use serde_json::{Map, Value};
+
+use crate::ErrorCode;
 
 /// A union whose branches may overlap sets this key to keep `anyOf`; every other `anyOf`
 /// becomes `oneOf`. The key itself is removed.
@@ -64,15 +68,37 @@ pub(super) fn schema(value: &mut Value) {
     }
 }
 
+/// The codes of each HTTP status, read from [`ErrorCode::http_status`], with what each code means.
 fn error_status_codes() -> Value {
-    json!({
-        "400": "invalid_request. Status 422 is returned as 400. unknown_fields: a mutation names fields the schema does not have. read_resource_limit: a read over its resource limit. A read through an alternate key that is still being filled, after the node's 10 second wait, is key_filling (Retry-After says 1 second on a whole-request refusal; an item of a /v1/read list carries the code only).",
-        "403": "permission_denied. Status 401 is returned as 403. A submit member's change to a record another node created, refused by this node before it is sent, is not_record_creator.",
-        "404": "not_found, also for an unknown route. A schema name that no schema on this node has is schema_absent.",
-        "409": "conflict. no_cloud_account: a share call with no cloud account. expected_state_mismatch: a proposal whose expected record state this node's replica does not have. cas_conflict: a write condition did not hold. version_mismatch: the app declares another app API version than this node serves. invalid_share_configuration: the share configuration is refused.",
-        "413": "too_large. field_value_too_large: a record over the record cap.",
-        "500": "internal. message is replaced with \"internal error\".",
-        "503": "busy. Status 423 and 429 are returned as 503. upgrading: a write refused while a prepare-stop hold is set. birth_pending: a write or schema declaration on a joined database before its birth arrived. schema_blocked, write_resource_limit, compaction_behind, share_configuration_unconfirmed, uds_worker_queue_full (owner socket). Each carries Retry-After when retrying can help.",
-        "507": "storage_full. The status stays 507."
-    })
+    let mut by_status: BTreeMap<u16, Vec<&str>> = BTreeMap::new();
+    for wire in ErrorCode::ALL {
+        if let Some(code) = ErrorCode::from_wire(wire) {
+            by_status.entry(code.http_status()).or_default().push(wire);
+        }
+    }
+    let statuses = by_status
+        .into_iter()
+        .map(|(status, codes)| {
+            let text = format!("{}. {}", codes.join(", "), status_note(status));
+            (
+                status.to_string(),
+                Value::String(text.trim_end().to_owned()),
+            )
+        })
+        .collect();
+    Value::Object(statuses)
+}
+
+fn status_note(status: u16) -> &'static str {
+    match status {
+        400 => "unknown_fields: a request or mutation names fields its type does not have. read_resource_limit: a read over its resource limit. key_filling: a read through an alternate key that is still being filled, after the node's 10 second wait (Retry-After on a whole-request refusal; an item of a /v1/read list carries the code only). invalid_share_configuration: the share configuration is refused.",
+        402 => "payment_required: the cloud account must pay before this call.",
+        403 => "not_record_creator: a submit member's change to a record another node created, refused by this node before it is sent.",
+        404 => "not_found, also for an unknown route. schema_absent: a schema name that no schema on this node has.",
+        409 => "no_cloud_account: a share call with no cloud account. expected_state_mismatch: a proposal whose expected record state this node's replica does not have. cas_conflict: a write condition did not hold. version_mismatch: the app declares another app API version than this node serves.",
+        413 => "field_value_too_large: a record over the record cap.",
+        500 => "message is replaced with \"internal error\".",
+        503 => "upgrading: a write refused while a prepare-stop hold is set. birth_pending: a write or schema declaration on a joined database before its birth arrived. share_configuration_unconfirmed: the share configuration or a signed grant is not confirmed yet. uds_worker_queue_full: owner socket only. Each carries Retry-After.",
+        _ => "",
+    }
 }

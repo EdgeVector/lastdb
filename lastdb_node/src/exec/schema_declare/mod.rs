@@ -89,20 +89,26 @@ pub(in crate::exec) async fn declare(
 ) -> Result<AppDeclareSchemaReply, Error> {
     let retention = request.retention.as_ref().map(manifest_retention);
     if let Some(ret) = retention {
-        ret.ttl().map_err(|e| HostError::new(400, e))?;
+        ret.ttl()
+            .map_err(|e| HostError::new(lastdb_api::ErrorCode::InvalidRequest, e))?;
     }
     let schema = schema_types::DeclarativeSchemaDefinition::from_declared(request.schema)
         .map(DeclarativeSchemaDefinition::from)
-        .map_err(|e| HostError::new(400, format!("invalid /api/apps/declare-schema body: {e}")))?;
+        .map_err(|e| {
+            HostError::new(
+                lastdb_api::ErrorCode::InvalidRequest,
+                format!("invalid /api/apps/declare-schema body: {e}"),
+            )
+        })?;
     let d = normalize_proposal("app_id", &request.app_id, schema, retention)
-        .map_err(|e| HostError::new(400, e))?;
+        .map_err(|e| HostError::new(lastdb_api::ErrorCode::InvalidRequest, e))?;
     let caller = calling_app_id(caller);
     if let Some(app) = caller
         .as_deref()
         .filter(|app| *app != d.namespace && d.retention.is_some())
     {
         return Err(HostError::new(
-            403,
+            lastdb_api::ErrorCode::PermissionDenied,
             format!(
                 "app '{app}' may not configure retention on namespace '{}'",
                 d.namespace
@@ -121,8 +127,8 @@ async fn dispatch_declare(
 ) -> Result<lastdb_api::AppDeclareSchemaReply, HostError> {
     let _admitted = crate::prepare_stop::admit().ok_or_else(HostError::upgrading)?;
     fold_db::schema::require_logical_layout(&d.catalog_schema.schema_type)
-        .map_err(|e| HostError::new(400, e.to_string()))?;
-    let conflict = |e| HostError::new(409, e);
+        .map_err(|e| HostError::new(lastdb_api::ErrorCode::InvalidRequest, e.to_string()))?;
+    let conflict = |e| HostError::new(lastdb_api::ErrorCode::Conflict, e);
     let layout = validate_manifest_retention(d.retention, &d.catalog_schema).map_err(conflict)?;
     let records = host.records()?;
     let mgr = records.schema_manager();
@@ -149,7 +155,7 @@ async fn declare_locked(
     layout: Option<ManifestRetentionLayout>,
     user_hash: &str,
 ) -> Result<lastdb_api::AppDeclareSchemaReply, HostError> {
-    let conflict = |e| HostError::new(409, e);
+    let conflict = |e| HostError::new(lastdb_api::ErrorCode::Conflict, e);
     let loaded = load_owned(host, d, caller, layout.as_ref()).await?;
     let def_id = crate::log_sync::schema_id(&loaded.schema).map_err(conflict)?;
     let retention = finish_retention(
@@ -162,7 +168,7 @@ async fn declare_locked(
     .await
     .map_err(|e| {
         HostError::new(
-            409,
+            lastdb_api::ErrorCode::Conflict,
             format!("schema declared and bound, but its retention step failed: {e}"),
         )
     })?;
@@ -209,7 +215,7 @@ async fn load_owned(
         Some(lay) => Some(
             check_retention(host, d, runtime, lay.ttl_seconds, lay.range_keyed)
                 .await
-                .map_err(|e| HostError::new(409, e))?,
+                .map_err(|e| HostError::new(lastdb_api::ErrorCode::Conflict, e))?,
         ),
         None => None,
     };
@@ -223,14 +229,14 @@ async fn load_owned(
         }
         MergeOutcome::New(schema) | MergeOutcome::Update(schema) => *schema,
     };
-    let conflict = |e: String| HostError::new(409, e);
+    let conflict = |e: String| HostError::new(lastdb_api::ErrorCode::Conflict, e);
     schema.validate().map_err(|e| conflict(e.to_string()))?;
     schema.validate_owned_schema().map_err(conflict)?;
     host.records()?
         .schema_manager()
         .load_schema_internal(schema.clone())
         .await
-        .map_err(|e| HostError::new(409, e.to_string()))?;
+        .map_err(|e| HostError::new(lastdb_api::ErrorCode::Conflict, e.to_string()))?;
     crate::log_sync::wake_loop(&host.active_database_id());
     Ok(LoadedSchema {
         schema,

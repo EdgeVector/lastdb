@@ -19,8 +19,8 @@ APP, OTHER = "contract-sample", "contract-other"
 MAILBOX_OTHER = "contract-mailbox"
 ITEM, ENTRY, LISTED, ABSENT = (f"{APP}/{name}" for name in ("Item", "Entry", "Listed", "Absent"))
 THING = f"{OTHER}/Thing"
-HASH = {"primary": {"kind": "hash"}, "alternates": {}}
-HASH_RANGE = {"primary": {"kind": "hash_range", "range_type": "String"}, "alternates": {}}
+HASH = {"primary": {"kind": "hash"}}
+HASH_RANGE = {"primary": {"kind": "hash_range", "range_type": "String"}}
 LISTED_PER_ROUND = 25
 CASES = {}
 

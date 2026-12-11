@@ -26,7 +26,7 @@ SCHEMA = "memproof/Note"
 
 def place(node, database):
     schema = v1.contract.declared_schema(
-        SCHEMA, "Hash", {"primary": {"kind": "hash"}, "alternates": {}}, dict.fromkeys(("id", "note"), "String"),
+        SCHEMA, "Hash", {"primary": {"kind": "hash"}}, dict.fromkeys(("id", "note"), "String"),
         {f: f"members proof {f}" for f in ("id", "note")})
     node.call(f"/api/databases/{database}/apps/declare-schema", {"app_id": "memproof", "schema": schema})
     v1.write_items(node, [v1.create_item(SCHEMA, {"hash": f"k{n}"}, {"id": f"k{n}", "note": database[:8]}, database=database)

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use fold_db::access::AccessContext;
 use lastdb_api::{
-    ConstTrue, MailboxEnvironment, MailboxFetchReply, MailboxFetchRequest, MailboxKind,
+    ConstTrue, ErrorCode, MailboxEnvironment, MailboxFetchReply, MailboxFetchRequest, MailboxKind,
     MailboxRegisterVoucherReply, MailboxRegisterVoucherRequest, MailboxRequest, MailboxUploadReply,
     MailboxUploadRequest,
 };
@@ -69,7 +69,9 @@ fn check_paid_app_budget(
     });
     let key = (home.to_path_buf(), app_id.to_owned());
     if !map.contains_key(&key) && map.len() >= lastdb_api::limits::MAX_REGISTERED_APPS {
-        return Err(HostError::new(429, "mailbox upload is rate limited").with_retry_after(60));
+        return Err(
+            HostError::new(ErrorCode::Busy, "mailbox upload is rate limited").with_retry_after(60),
+        );
     }
     let win = map.entry(key).or_default();
     match quota {
@@ -79,17 +81,19 @@ fn check_paid_app_budget(
                 || used_bytes.saturating_add(bytes) > MAX_PAID_UPLOAD_BYTES_PER_HOUR
             {
                 return Err(
-                    HostError::new(429, "mailbox upload is rate limited").with_retry_after(60)
+                    HostError::new(ErrorCode::Busy, "mailbox upload is rate limited")
+                        .with_retry_after(60),
                 );
             }
             win.uploads.push_back((now, bytes));
         }
         PaidQuota::Voucher => {
             if win.vouchers.len() >= MAX_PAID_VOUCHERS_PER_HOUR {
-                return Err(
-                    HostError::new(429, "mailbox voucher registration is rate limited")
-                        .with_retry_after(60),
-                );
+                return Err(HostError::new(
+                    ErrorCode::Busy,
+                    "mailbox voucher registration is rate limited",
+                )
+                .with_retry_after(60));
             }
             win.vouchers.push_back(now);
         }
@@ -113,13 +117,16 @@ async fn run(req: &UdsRequest, host: &Host) -> Result<UdsResponse, HostError> {
     if let Some(app) = &app {
         if !app.extensions.contains("mailbox") {
             return Err(HostError::new(
-                403,
+                ErrorCode::PermissionDenied,
                 "the app did not declare the extension mailbox",
             ));
         }
     }
     if !crate::mailbox::enabled_for_home(&host.home) {
-        return Err(HostError::new(403, "mailbox is disabled for this home"));
+        return Err(HostError::new(
+            ErrorCode::PermissionDenied,
+            "mailbox is disabled for this home",
+        ));
     }
     let calling_app_id = app.as_ref().map(|a| a.app.as_str());
     let scope_id = calling_app_id.unwrap_or("owner");
@@ -127,16 +134,30 @@ async fn run(req: &UdsRequest, host: &Host) -> Result<UdsResponse, HostError> {
         .map_err(|error| bad(format!("invalid mailbox request: {error}")))?;
     use super::mailbox_crypto as crypto;
     Ok(match request {
-        MailboxRequest::Identity(_) => ok(&crypto::identity(host)?),
-        MailboxRequest::Sign(request) => ok(&crypto::sign(&request, scope_id, host)?),
-        MailboxRequest::Verify(request) => ok(&crypto::verify(&request, scope_id)?),
-        MailboxRequest::Seal(request) => ok(&crypto::seal(&request, scope_id)?),
-        MailboxRequest::Open(request) => ok(&crypto::open(&request, scope_id, host)?),
-        MailboxRequest::RegisterVoucher(request) => {
-            ok(&register(&request, calling_app_id, host).await?)
+        MailboxRequest::Identity(_) => {
+            ok::<lastdb_api::route::MailboxRoute>(crypto::identity(host)?)
         }
-        MailboxRequest::Upload(request) => ok(&upload(&request, calling_app_id, host).await?),
-        MailboxRequest::Fetch(request) => ok(&fetch(&request, host).await?),
+        MailboxRequest::Sign(request) => {
+            ok::<lastdb_api::route::MailboxRoute>(crypto::sign(&request, scope_id, host)?)
+        }
+        MailboxRequest::Verify(request) => {
+            ok::<lastdb_api::route::MailboxRoute>(crypto::verify(&request, scope_id)?)
+        }
+        MailboxRequest::Seal(request) => {
+            ok::<lastdb_api::route::MailboxRoute>(crypto::seal(&request, scope_id)?)
+        }
+        MailboxRequest::Open(request) => {
+            ok::<lastdb_api::route::MailboxRoute>(crypto::open(&request, scope_id, host)?)
+        }
+        MailboxRequest::RegisterVoucher(request) => {
+            ok::<lastdb_api::route::MailboxRoute>(register(&request, calling_app_id, host).await?)
+        }
+        MailboxRequest::Upload(request) => {
+            ok::<lastdb_api::route::MailboxRoute>(upload(&request, calling_app_id, host).await?)
+        }
+        MailboxRequest::Fetch(request) => {
+            ok::<lastdb_api::route::MailboxRoute>(fetch(&request, host).await?)
+        }
     })
 }
 
@@ -196,8 +217,13 @@ fn request_environment(
 
 fn client(requested: Option<MailboxEnvironment>, host: &Host) -> Result<MailboxClient, HostError> {
     let creds = crate::cloud::load_verified_cloud_credentials(&host.home)
-        .map_err(|_| HostError::new(503, "cloud credentials unavailable"))?
-        .ok_or_else(|| HostError::new(403, "mailbox upload requires a connected paid account"))?;
+        .map_err(|_| HostError::new(ErrorCode::Busy, "cloud credentials unavailable"))?
+        .ok_or_else(|| {
+            HostError::new(
+                ErrorCode::PermissionDenied,
+                "mailbox upload requires a connected paid account",
+            )
+        })?;
     if requested.is_some_and(|env| node_environment(env) != creds.env) {
         return Err(bad(
             "mailbox environment does not match the connected account",
@@ -253,13 +279,13 @@ async fn upload(
 }
 
 pub(super) fn refuse(error: MailboxError) -> HostError {
-    let status = match error {
-        MailboxError::WriteOnce => 409,
-        MailboxError::PaymentRequired | MailboxError::CrossAccount => 403,
-        MailboxError::SizeExceeded => 413,
-        MailboxError::Transport | MailboxError::RateLimited => 503,
-        MailboxError::Status(code) if code >= 500 => 503,
-        _ => 400,
+    let code = match error {
+        MailboxError::WriteOnce => ErrorCode::Conflict,
+        MailboxError::PaymentRequired | MailboxError::CrossAccount => ErrorCode::PermissionDenied,
+        MailboxError::SizeExceeded => ErrorCode::TooLarge,
+        MailboxError::Transport | MailboxError::RateLimited => ErrorCode::Busy,
+        MailboxError::Status(status) if status >= 500 => ErrorCode::Busy,
+        _ => ErrorCode::InvalidRequest,
     };
-    HostError::new(status, error.to_string())
+    HostError::new(code, error.to_string())
 }

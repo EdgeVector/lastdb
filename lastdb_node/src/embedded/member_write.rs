@@ -11,7 +11,9 @@ use std::collections::HashMap;
 use fold_db::fold_db_core::FoldDB;
 use fold_db::record_replacement::RecordTarget;
 use fold_db::schema::types::{CasExpectation, Mutation, MutationType};
-use serde_json::json;
+use mutation_log::{
+    ExpectAbsent, ExpectRevision, ProposalChange, ProposalDocument, ProposalKey, ProposalKind,
+};
 
 use super::social;
 
@@ -54,25 +56,46 @@ pub(super) async fn propose(
                 .into(),
         );
     }
-    let (mutation_type, expected) = match (&mutation.mutation_type, &mutation.expected) {
-        (MutationType::Create, _) => ("create", json!({ "type": "absent" })),
-        (MutationType::Replace, CasExpectation::Revision { revision }) => (
-            "replace",
-            json!({ "type": "revision", "revision": revision }),
-        ),
-        (MutationType::Delete, CasExpectation::Revision { revision }) => (
-            "delete",
-            json!({ "type": "revision", "revision": revision }),
-        ),
+    let record = || {
+        mutation
+            .record_fields
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect()
+    };
+    let revision = |revision: &String| ExpectRevision::Revision {
+        revision: revision.clone(),
+    };
+    let change = match (&mutation.mutation_type, &mutation.expected) {
+        (MutationType::Create, _) => ProposalChange::Create {
+            expected: ExpectAbsent::Absent,
+            record: record(),
+        },
+        (MutationType::Replace, CasExpectation::Revision { revision: at }) => {
+            ProposalChange::Replace {
+                expected: revision(at),
+                record: record(),
+            }
+        }
+        (MutationType::Delete, CasExpectation::Revision { revision: at }) => {
+            ProposalChange::Delete {
+                expected: revision(at),
+            }
+        }
         _ => return Err("a replace or a delete names the revision it expects".into()),
     };
-    let mut document = json!({
-        "type": "mutation", "schema": mutation.schema_name, "key_value": mutation.key_value,
-        "mutation_type": mutation_type, "expected": expected,
-    });
-    if mutation_type != "delete" {
-        document["record"] = json!(mutation.record_fields);
-    }
+    let Some(hash) = mutation.key_value.hash.clone() else {
+        return Err("a proposal names the hash of its key".into());
+    };
+    let document = ProposalDocument {
+        kind: ProposalKind::Mutation,
+        schema: mutation.schema_name.clone(),
+        key_value: ProposalKey {
+            hash,
+            range: mutation.key_value.range.clone(),
+        },
+        change,
+    };
     let bytes =
         serde_json::to_vec(&document).map_err(|_| "cannot encode the proposal".to_owned())?;
     let id = id_of(host, database)?;

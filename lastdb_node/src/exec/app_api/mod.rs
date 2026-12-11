@@ -4,7 +4,7 @@ use fold_db::schema::types::field::HashRangeFilter;
 use lastdb_api::KeyInput;
 
 use super::calling_app::active_app;
-use super::reply::{content_free, json_ok, status_reason, HostError};
+use super::reply::{json_ok, HostError};
 use super::schema_routes::resolve_schema_name;
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::UdsResponse;
@@ -35,7 +35,7 @@ pub(in crate::exec) use read::read_route;
 pub(in crate::exec) use write::write_route;
 
 fn bad(message: impl Into<String>) -> HostError {
-    HostError::new(400, message)
+    HostError::new(lastdb_api::ErrorCode::InvalidRequest, message)
 }
 
 /// The filter of one primary key. The hash names the record group and must not be empty.
@@ -66,62 +66,35 @@ const _: () = {
 /// index, reason and detail are dropped. The other fields belong to a refusal the caller
 /// can act on.
 pub(in crate::exec) fn error_envelope(error: &HostError) -> lastdb_api::ErrorEnvelope {
-    let status = lastdb_api::normalize_status(error.status);
-    if status == 500 {
+    if error.code == lastdb_api::ErrorCode::Internal {
         return lastdb_api::Error::new(lastdb_api::ErrorCode::Internal, "internal error").into();
     }
-    let code = error
-        .code
-        .and_then(lastdb_api::ErrorCode::from_wire)
-        .unwrap_or_else(|| lastdb_api::ErrorCode::for_status(status));
-    let reason = error.reason.and_then(|r| match r {
-        "exists" => Some(lastdb_api::ErrorReason::Exists),
-        "absent" => Some(lastdb_api::ErrorReason::Absent),
-        "revision" => Some(lastdb_api::ErrorReason::Revision),
-        _ => None,
-    });
+    error_envelope_raw(error).into()
+}
+
+/// The reply of a refusal: the error envelope at the status of its code, with `Retry-After`.
+pub(in crate::exec) fn fail(error: &HostError) -> UdsResponse {
+    super::reply::error_reply_with_retry(error_envelope_raw(error), error.retry_after_secs())
+}
+
+/// The contract error of a refusal before the 500 rule; `error_reply_with_retry` applies it
+/// and logs the cause.
+fn error_envelope_raw(error: &HostError) -> lastdb_api::Error {
     lastdb_api::Error {
-        code,
+        code: error.code,
         message: error.message.clone(),
         index: error.index,
-        reason,
+        reason: error.reason,
         detail: error.detail.clone(),
     }
-    .into()
 }
 
-pub(in crate::exec) fn fail(error: &HostError) -> UdsResponse {
-    let status = lastdb_api::normalize_status(error.status);
-    if status == 500 {
-        tracing::error!(target: "lastdb_node::exec", status = error.status, "app api error: {}", error.message);
-    }
-    respond_error(status, &error_envelope(error), error.retry_after)
-}
-
-/// One error envelope at a normalized status, with `Retry-After` when the refusal is retryable.
-fn respond_error(
-    status: u16,
-    envelope: &lastdb_api::ErrorEnvelope,
-    retry_after: Option<u64>,
-) -> UdsResponse {
-    serde_json::to_vec(envelope).map_or_else(
-        |_| content_free(500, "Internal Server Error"),
-        |body| {
-            let response = UdsResponse::new(status, status_reason(status), body)
-                .with_header("Content-Type", "application/json");
-            match retry_after {
-                Some(seconds) => response.with_header(
-                    lastdb_api::limits::headers::RETRY_AFTER,
-                    seconds.to_string(),
-                ),
-                None => response,
-            }
-        },
-    )
-}
-
-fn ok<T: serde::Serialize>(body: &T) -> UdsResponse {
-    json_ok(body)
+/// The 200 reply of app API route `R`: an action reply converts into the route's reply union.
+fn ok<R: lastdb_api::Route>(body: impl Into<R::Reply>) -> UdsResponse
+where
+    R::Reply: serde::Serialize,
+{
+    json_ok(&body.into())
 }
 
 /// On the app socket an app reads a schema only when its grant allows that schema.
@@ -129,7 +102,7 @@ fn ok<T: serde::Serialize>(body: &T) -> UdsResponse {
 fn require_read(schema: &str) -> Result<(), HostError> {
     match active_app() {
         Some(app) if !app.read.allows(schema) => Err(HostError::new(
-            403,
+            lastdb_api::ErrorCode::PermissionDenied,
             format!("the app {} did not declare that it reads {schema}", app.app),
         )),
         _ => Ok(()),
@@ -145,7 +118,7 @@ fn require_exact_name(host: &Host, name: &str) -> Result<(), HostError> {
     }
     match resolve_schema_name(host, name) {
         Ok(Some(found)) if found == name => Ok(()),
-        Err(error) if error.status >= 500 => Err(error),
+        Err(error) if error.status() >= 500 => Err(error),
         _ => Err(HostError::schema_absent(format!(
             "no schema is named {name}"
         ))),
@@ -157,7 +130,7 @@ fn require_exact_name(host: &Host, name: &str) -> Result<(), HostError> {
 fn require_write(schema: &str) -> Result<(), HostError> {
     match active_app() {
         Some(app) if !app.write.allows(schema) => Err(HostError::new(
-            403,
+            lastdb_api::ErrorCode::PermissionDenied,
             format!(
                 "the app {} did not declare that it writes {schema}",
                 app.app
@@ -171,7 +144,7 @@ fn require_write(schema: &str) -> Result<(), HostError> {
 fn require_extension(name: &str) -> Result<(), HostError> {
     match active_app() {
         Some(app) if !app.extensions.contains(name) => Err(HostError::new(
-            403,
+            lastdb_api::ErrorCode::PermissionDenied,
             format!("the app {} did not declare the extension {name}", app.app),
         )),
         _ => Ok(()),
