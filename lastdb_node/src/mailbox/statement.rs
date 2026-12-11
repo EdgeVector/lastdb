@@ -43,7 +43,7 @@ impl StatementBody for AppStatement {
 impl StandaloneBody for AppStatement {}
 
 /// Why a statement or an app envelope was refused.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum StatementError {
     /// The payload or object is over its cap.
     TooLarge(&'static str),
@@ -152,6 +152,7 @@ pub(crate) fn verify(
 
 /// The purpose of a statement, read before it is verified, so a caller that accepts
 /// several purposes knows which one to verify.
+#[cfg(feature = "embedded")]
 pub(crate) fn purpose_of(bytes: &[u8]) -> Result<String, StatementError> {
     let signed: Signed<AppStatement> = serde_json::from_slice(bytes)
         .map_err(|_| StatementError::Invalid("invalid mailbox statement"))?;
@@ -200,7 +201,7 @@ pub(crate) fn open(
     if wrapped
         .get("app")
         .and_then(Value::as_str)
-        .is_some_and(crate::pairing::is_reserved_namespace)
+        .is_some_and(super::is_reserved_namespace)
     {
         return Err(StatementError::Forbidden(
             "core pairing mailbox cannot be opened through the app API",

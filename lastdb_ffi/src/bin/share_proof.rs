@@ -46,6 +46,15 @@ fn err(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
+struct Pair {
+    owner: Node,
+    friend: Node,
+    friends: String,
+    owner_key: String,
+    owner_encryption: String,
+    friend_key: String,
+}
+
 fn prove() -> Result<(), String> {
     let root = std::env::temp_dir().join(format!("lastdb-share-proof-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -54,60 +63,56 @@ fn prove() -> Result<(), String> {
     let relay = format!("http://{}", start_relay(&root.join("relay"))?);
     let owner = Node::open(path(&root, "owner"), Some(relay.clone())).map_err(err)?;
     let friend = Node::open(path(&root, "friend"), Some(relay)).map_err(err)?;
-    let friends = owner.create_database("Friends", SETUP).map_err(err)?;
-    put(&owner, &friends.id, "social/Post", POST, None, &post())?;
-    let owner_key = owner.mailbox_identity().map_err(err)?;
-    let friend_key = friend.mailbox_identity().map_err(err)?;
+    let friends = owner.create_database("Friends", SETUP).map_err(err)?.id;
+    put(&owner, &friends, "social/Post", POST, None, &post())?;
+    let owner_identity = owner.mailbox_identity().map_err(err)?;
+    let friend_key = friend.mailbox_identity().map_err(err)?.node_key;
+    let pair = Pair {
+        owner,
+        friend,
+        friends,
+        owner_key: owner_identity.node_key,
+        owner_encryption: owner_identity.encryption_key,
+        friend_key,
+    };
+    let (invite_id, secret) = invite(&pair)?;
+    respond(&pair, &invite_id, &secret)?;
+    join(&pair)?;
+    comment(&pair)?;
+    drop(pair);
+    let _ = std::fs::remove_dir_all(&root);
+    println!(
+        "share_proof: invite, acceptance, 7-day submit grant, join, comment accepted, owner delete"
+    );
+    Ok(())
+}
 
-    // Contact-first: each phone holds the other's node key. Both compute addr(n).
-    let slot0 = owner
-        .contact_address(&friend_key.node_key, 0)
-        .map_err(err)?;
-    if friend
-        .contact_address(&owner_key.node_key, 0)
-        .map_err(err)?
-        != slot0
-    {
+/// Contact-first: each phone holds the other's node key, and both compute addr(n). The
+/// owner seals the invite at slot 0; the slot is write-once.
+fn invite(pair: &Pair) -> Result<(String, String), String> {
+    let (owner, friend) = (&pair.owner, &pair.friend);
+    let slot0 = owner.contact_address(&pair.friend_key, 0).map_err(err)?;
+    if friend.contact_address(&pair.owner_key, 0).map_err(err)? != slot0 {
         return Err("the two contacts computed different addresses".into());
     }
-    if owner
-        .contact_address(&friend_key.node_key, 1)
-        .map_err(err)?
-        == slot0
-    {
+    if owner.contact_address(&pair.friend_key, 1).map_err(err)? == slot0 {
         return Err("two slots share one address".into());
     }
-
     let secret = hex(&Sha256::digest(format!("secret-{}", std::process::id())));
     let invite_id = hex(&Sha256::digest(format!("invite-{secret}")));
     let now = now_ms();
     let invite = json!({
-        "version": 1, "inviteId": invite_id, "databaseId": friends.id, "relay": "loopback",
+        "version": 1, "inviteId": invite_id, "databaseId": pair.friends, "relay": "loopback",
         "role": "submit", "issuedAt": now, "expiresAt": now + WEEK_MS,
-        "inviter": owner_key.node_key, "encryptionKey": owner_key.encryption_key,
+        "inviter": pair.owner_key, "encryptionKey": pair.owner_encryption,
         "secret": secret, "slot": 0,
-    });
-    let sealed = owner
-        .mailbox_seal(
-            APP,
-            INVITE,
-            &invite.to_string(),
-            &friend_key.node_key,
-            &slot0,
-        )
-        .map_err(err)?;
+    })
+    .to_string();
+    let seal = || owner.mailbox_seal(APP, INVITE, &invite, &pair.friend_key, &slot0);
+    let sealed = seal().map_err(err)?;
     owner.mailbox_put(sealed.clone()).map_err(err)?;
-    owner.mailbox_put(sealed.clone()).map_err(err)?;
-    let other = owner
-        .mailbox_seal(
-            APP,
-            INVITE,
-            &invite.to_string(),
-            &friend_key.node_key,
-            &slot0,
-        )
-        .map_err(err)?;
-    match owner.mailbox_put(other) {
+    owner.mailbox_put(sealed).map_err(err)?;
+    match owner.mailbox_put(seal().map_err(err)?) {
         Err(error) if error.to_string().contains("already_exists") => {}
         _ => return Err("a second object at one address was not refused".into()),
     }
@@ -125,57 +130,60 @@ fn prove() -> Result<(), String> {
     }
     let opened = friend.mailbox_open(APP, fetched).map_err(err)?;
     let payload: Value = serde_json::from_str(&opened.payload_json).map_err(err)?;
-    if opened.signer != owner_key.node_key
+    if opened.signer != pair.owner_key
         || opened.purpose != INVITE
         || opened.address != slot0
-        || payload["databaseId"] != friends.id.as_str()
+        || payload["databaseId"] != pair.friends.as_str()
         || payload["expiresAt"].as_u64() != Some(now + WEEK_MS)
     {
         return Err("the opened invite does not match what was sealed".into());
     }
+    let acceptance =
+        json!({"version": 1, "inviteId": invite_id, "invitee": pair.friend_key}).to_string();
     let response = response_address(&secret);
-    let acceptance = json!({"version": 1, "inviteId": invite_id, "invitee": friend_key.node_key});
     let sealed = friend
-        .mailbox_seal(
-            APP,
-            ACCEPT,
-            &acceptance.to_string(),
-            &owner_key.node_key,
-            &response,
-        )
+        .mailbox_seal(APP, ACCEPT, &acceptance, &pair.owner_key, &response)
         .map_err(err)?;
     friend.mailbox_put(sealed).map_err(err)?;
+    Ok((invite_id, secret))
+}
 
-    // The owner opens the acceptance, grants 7 days, and returns join material.
+/// The owner opens the acceptance, grants `submit` for 7 days, and returns the read link
+/// as join material at the next slot.
+fn respond(pair: &Pair, invite_id: &str, secret: &str) -> Result<(), String> {
+    let owner = &pair.owner;
+    let now = now_ms();
     let fetched = owner
-        .mailbox_get(&response)
+        .mailbox_get(&response_address(secret))
         .map_err(err)?
         .ok_or("the acceptance was not at the response address")?;
     let accepted = owner.mailbox_open(APP, fetched).map_err(err)?;
-    if accepted.signer != friend_key.node_key || accepted.purpose != ACCEPT {
+    if accepted.signer != pair.friend_key || accepted.purpose != ACCEPT {
         return Err("the acceptance was not signed by the invitee".into());
     }
     let grant = owner
-        .grant(&friends.id, &accepted.signer, "submit", WEEK_MS)
+        .grant(&pair.friends, &accepted.signer, "submit", WEEK_MS)
         .map_err(err)?;
     let end = grant.until_ms.saturating_sub(now);
     if grant.role != "submit" || !(WEEK_MS - 60_000..=WEEK_MS + 60_000).contains(&end) {
         return Err(format!(
-            "the grant ends {end} ms after the invite, not 7 days"
+            "the grant ends {end} ms after the acceptance, not 7 days"
         ));
     }
-    let link = owner.share_link(&friends.id).map_err(err)?;
-    let slot1 = owner
-        .contact_address(&friend_key.node_key, 1)
-        .map_err(err)?;
-    let join = json!({"version": 1, "inviteId": invite_id, "link": link});
+    let link = owner.share_link(&pair.friends).map_err(err)?;
+    let slot1 = owner.contact_address(&pair.friend_key, 1).map_err(err)?;
+    let join = json!({"version": 1, "inviteId": invite_id, "link": link}).to_string();
     let sealed = owner
-        .mailbox_seal(APP, JOIN, &join.to_string(), &friend_key.node_key, &slot1)
+        .mailbox_seal(APP, JOIN, &join, &pair.friend_key, &slot1)
         .map_err(err)?;
     owner.mailbox_put(sealed).map_err(err)?;
-    drain(&owner)?;
+    drain(owner)
+}
 
-    // The friend joins Friends and reads the owner's post.
+/// The friend opens the join material, adds Friends, and reads the owner's post.
+fn join(pair: &Pair) -> Result<(), String> {
+    let friend = &pair.friend;
+    let slot1 = friend.contact_address(&pair.owner_key, 1).map_err(err)?;
     let fetched = friend
         .mailbox_get(&slot1)
         .map_err(err)?
@@ -188,77 +196,70 @@ fn prove() -> Result<(), String> {
     let added = friend
         .accept_link(link, "Friends-from-owner")
         .map_err(err)?;
-    if added.id != friends.id {
+    if added.id != pair.friends {
         return Err("the link named another database".into());
     }
-    until(&friend, "the friend read the owner's post", || {
+    until(friend, "the friend read the owner's post", || {
         Ok(friend
-            .get_record(&friends.id, "social/Post", POST, None)
+            .get_record(&pair.friends, "social/Post", POST, None)
             .ok()
             .flatten()
             .is_some())
     })?;
-    let role = friend.database_role(&friends.id).map_err(err)?;
+    let role = friend.database_role(&pair.friends).map_err(err)?;
     if role.as_deref() != Some("submit") {
         return Err(format!("the friend holds {role:?}, not submit"));
     }
+    Ok(())
+}
 
-    // The friend comments; the owner's node accepts it; the owner deletes it.
-    let comment = json!({"target": format!("social/Post:{POST}"), "author_id": friend_key.node_key,
-        "social_comment_text": "nice", "created_at": "2026-12-11T10:00:00Z"});
+/// The friend comments; the owner's node accepts it; the friend may not change the
+/// owner's post; the owner deletes the comment, and the friend sees it gone.
+fn comment(pair: &Pair) -> Result<(), String> {
+    let (owner, friend, friends) = (&pair.owner, &pair.friend, &pair.friends);
+    let hash = format!("social/Post:{POST}");
+    let read = |node: &Node| {
+        node.get_record(friends, "social/Comment", &hash, Some("c1".into()))
+            .map_err(err)
+            .map(|record| record.is_some())
+    };
+    let comment = json!({
+        "target": {"database": friends, "schema": "social/Post", "key": POST},
+        "author_id": pair.friend_key, "social_comment_text": "nice",
+        "created_at": "2026-12-11T10:00:00Z",
+    });
     let pending = put(
-        &friend,
-        &friends.id,
+        friend,
+        friends,
         "social/Comment",
-        POST,
+        &hash,
         Some("c1"),
         &comment,
     )?;
     if !pending.starts_with("pending:") {
         return Err("a member's comment was not a proposal".into());
     }
-    let mut both = || {
+    until(friend, "the owner accepted the friend's comment", || {
         owner.sync_tick().map_err(err)?;
-        Ok(owner
-            .get_record(&friends.id, "social/Comment", POST, Some("c1".into()))
-            .map_err(err)?
-            .is_some())
-    };
-    until(
-        &friend,
-        "the owner accepted the friend's comment",
-        &mut both,
-    )?;
-    drain(&owner)?;
-    until(&friend, "the friend read its accepted comment", || {
-        Ok(friend
-            .get_record(&friends.id, "social/Comment", POST, Some("c1".into()))
-            .map_err(err)?
-            .is_some())
+        read(owner)
     })?;
-    if put(&friend, &friends.id, "social/Post", POST, None, &post()).is_ok() {
+    drain(owner)?;
+    until(friend, "the friend read its accepted comment", || {
+        read(friend)
+    })?;
+    if put(friend, friends, "social/Post", POST, None, &post()).is_ok() {
         return Err("a member changed a record it did not create".into());
     }
     if !owner
-        .delete_record(&friends.id, "social/Comment", POST, Some("c1".into()))
+        .delete_record(friends, "social/Comment", &hash, Some("c1".into()))
         .map_err(err)?
     {
         return Err("the owner's delete found no comment".into());
     }
-    drain(&owner)?;
-    until(&friend, "the friend saw the owner's delete", || {
-        Ok(friend
-            .get_record(&friends.id, "social/Comment", POST, Some("c1".into()))
-            .map_err(err)?
-            .is_none())
-    })?;
-    drop(friend);
-    drop(owner);
-    let _ = std::fs::remove_dir_all(&root);
-    println!(
-        "share_proof: invite, acceptance, 7-day submit grant, join, comment accepted, owner delete"
-    );
-    Ok(())
+    drain(owner)?;
+    until(friend, "the friend saw the owner's delete", || {
+        read(friend).map(|present| !present)
+    })
 }
 
 fn post() -> Value {
