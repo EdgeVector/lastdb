@@ -22,17 +22,25 @@ import type { JsonValue, NodeVersion } from './types.js';
 
 /** One schema entry from `GET /api/schemas`, `GET /api/schema/<name>`, or `databases.schemas`. */
 export interface LoadedSchema {
+  /** The schema name. */
   name: string;
+  /** The schema's identity hash, or `null` if the node sent none. */
   identityHash: string | null;
+  /** The descriptive name the owning app gave the schema, or `null`. */
   descriptiveName: string | null;
+  /** The id of the app that owns the schema, or `null`. */
   ownerAppId: string | null;
+  /** The names of the schema's fields. */
   fields: string[];
 }
 
 /** Descriptor used to resolve an app-owned loaded schema from `listSchemas()`. */
 export interface SchemaDescriptor {
+  /** The id of the app that owns the schema. */
   ownerAppId: string;
+  /** The descriptive name the owning app gave the schema. */
   descriptiveName: string;
+  /** The field names the schema must have, when given. */
   fields?: readonly string[];
 }
 

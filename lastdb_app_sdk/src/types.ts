@@ -36,20 +36,32 @@ export interface ConnectOptions<DatabaseId extends string | undefined = undefine
 
 /** The node's answer to `GET /api/version`. */
 export interface NodeVersion {
+  /** The node's request-grammar version. */
   apiVersion: number;
+  /** The node's build string, or `null` if it reports none. */
   build: string | null;
+  /** Named features the node reports as on or off. */
   capabilities: Record<string, boolean>;
+  /** The names of the app API extensions (`/v1/x/<name>`) the node serves. */
   extensions?: string[];
+  /** The node's instance id, or `null` if it reports none. */
   instanceId: string | null;
+  /** The oldest request-grammar version the node still serves. */
   minSupportedApiVersion?: number | null;
+  /** The app API version the node serves. */
   appApiVersion?: number | null;
+  /** The oldest app API version the node still serves. */
   minSupportedAppApiVersion?: number | null;
+  /** The outbox format version the node writes now. */
   currentOutboxFormatVersion?: number | null;
+  /** The oldest outbox format version the node still reads. */
   minSupportedOutboxFormatVersion?: number | null;
 }
 
 /** What became of a write that waits for a node that may decide it. */
 export interface WriteStatus {
+  /** The id of the write, as sent with it. */
   mutationId: string;
+  /** `pending` while undecided, `published` or `not_accepted` once decided (both final), `unknown` if this node signed no waiting write under that id. */
   status: 'pending' | 'published' | 'not_accepted' | 'unknown';
 }

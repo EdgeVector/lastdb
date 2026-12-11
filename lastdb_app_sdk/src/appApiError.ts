@@ -7,8 +7,11 @@ import type { ErrorReason } from './appApi.generated.js';
 import { LastDbError } from './errors.js';
 import { isObject } from './responseParsers.js';
 
+/** The node refused an app API call. Carries the HTTP status and the error object's `code`, `message`, `index`, `reason`. */
 export class AppApiError extends LastDbError {
+  /** The HTTP status of the reply. */
   readonly status: number;
+  /** The error `code`, such as `busy` or `permission_denied`. Empty when the node sent none. */
   readonly code: string;
   /** Zero-based position when the refusal concerns one item in the list. */
   readonly index?: number;
@@ -17,6 +20,7 @@ export class AppApiError extends LastDbError {
   /** Seconds from the `Retry-After` response header when the node sent one. */
   readonly retryAfter?: number;
 
+  /** Builds the error from the parts of a refused reply. */
   constructor(
     status: number,
     code: string,

@@ -108,6 +108,12 @@ manifest probe against an isolated node before publishing. See the
 types. Both speak the [same app API](app-api.md). To exercise sharing, see
 the [multi-node Org recipe](../lastdb_app_sdk/README.md#run-a-local-org).
 
+Generated references, built from source, are on the docs site: the
+[HTTP app API reference](https://lastdb.com/docs/api) (every endpoint, request
+and reply shape, error, and the auth header) and the
+[TypeScript SDK reference](https://lastdb.com/docs/sdk) (every exported
+function, class, and type).
+
 ### Install a local checkout before publishing
 
 To exercise the full managed installer pipeline (staging, `prepare`, schema

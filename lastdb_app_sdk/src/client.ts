@@ -133,17 +133,22 @@ export async function connect<DatabaseId extends string | undefined = undefined>
 
 /** Behavior switches for {@link LastDbClient} (set via `ConnectOptions` or `ownerClient`). */
 export interface LastDbClientOptions<DatabaseId extends string | undefined = undefined> {
+  /** The database ID or local alias this client reads and writes. Omit for the default database. */
   databaseId?: DatabaseId;
+  /** Set when the caller chose the socket path, rather than the SDK discovering it. */
   hasExplicitSocketPath?: boolean;
+  /** Set when the caller chose the app id explicitly. */
   hasExplicitAppId?: boolean;
 }
 
 /** A connected LastDB app client. Construct via {@link connect} or `ownerClient`. */
 export class LastDbClient<DatabaseId extends string | undefined = undefined> {
+  /** The database this client is scoped to, or `undefined` for the default database. */
   readonly databaseId: DatabaseId;
   private readonly context: ClientContext;
 
   constructor(
+    /** The app id this client acts as. */
     readonly appId: string,
     private readonly baseTransport: Transport,
     options: LastDbClientOptions<DatabaseId> = {},

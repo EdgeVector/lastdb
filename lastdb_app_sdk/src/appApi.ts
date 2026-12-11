@@ -19,6 +19,7 @@ export {
 
 /** Reply from `POST /api/apps/register`. `app` is the app id. There is no expiry. */
 export interface AppRegistration {
+  /** The app id the node registered. */
   app: string;
 }
 
