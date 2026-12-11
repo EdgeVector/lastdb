@@ -71,7 +71,7 @@ fn calling_app_id(header: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn manifest_retention(retention: DatabasesRetention) -> ManifestRetention {
+fn manifest_retention(retention: &DatabasesRetention) -> ManifestRetention {
     ManifestRetention {
         ttl_days: retention.ttl_days,
         ttl_seconds: retention.ttl_seconds,
@@ -87,7 +87,7 @@ pub(in crate::exec) async fn declare(
     ctx: &AccessContext,
     host: &Host,
 ) -> Result<AppDeclareSchemaReply, Error> {
-    let retention = request.retention.map(manifest_retention);
+    let retention = request.retention.as_ref().map(manifest_retention);
     if let Some(ret) = retention {
         ret.ttl().map_err(|e| HostError::new(400, e))?;
     }

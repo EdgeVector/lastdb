@@ -185,7 +185,7 @@ fn wanted() -> Result<BTreeSet<Key>, String> {
         let Ok(plan) = InstallPlan::load(&current.join("source"), &app) else {
             continue;
         };
-        for follower in plan.background {
+        for follower in plan.install.background {
             keys.insert(Key {
                 app: app.clone(),
                 sha: receipt.sha.clone(),

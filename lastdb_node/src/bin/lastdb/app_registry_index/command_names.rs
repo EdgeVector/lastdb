@@ -118,7 +118,7 @@ fn installed_version(root: &Path, name: &str) -> Option<PathBuf> {
 fn add_listed(dir: &Path, app: &str, names: &mut HashSet<String>) -> Result<(), String> {
     let plan = InstallPlan::load(&dir.join("source"), app)
         .map_err(|error| format!("cannot read commands for installed app '{app}': {error}"))?;
-    for link in plan.links {
+    for link in plan.install.links {
         names.insert(link.command.to_ascii_lowercase());
     }
     Ok(())

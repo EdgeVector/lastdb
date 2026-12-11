@@ -118,7 +118,7 @@ fn database_row(status: DatabaseSyncStatus) -> StatusCloudSyncDatabase {
         },
         snapshot: status.snapshot.map(snapshot_row),
         cleanup: status.cleanup.map(reclaim_row),
-        usage: status.usage.map(usage_row),
+        usage: status.usage.as_ref().map(usage_row),
         catch_up: status.catch_up.map(catch_up_row),
         last_turn_error: status.last_turn_error,
     }
@@ -145,7 +145,7 @@ fn catch_up_row(catch_up: CatchUpStatus) -> StatusCatchUp {
     }
 }
 
-fn usage_row(usage: CloudUsage) -> StatusCloudUsage {
+fn usage_row(usage: &CloudUsage) -> StatusCloudUsage {
     StatusCloudUsage {
         entries: usage.entries,
         entry_bytes: usage.entry_bytes,

@@ -124,11 +124,6 @@ fn ok<T: serde::Serialize>(body: &T) -> UdsResponse {
     json_ok(body)
 }
 
-/// A refusal in the app API's one error shape, for the app socket itself.
-pub(in crate::exec) fn refuse(status: u16, message: &str) -> UdsResponse {
-    fail(&HostError::new(status, message))
-}
-
 /// On the app socket an app reads a schema only when its grant allows that schema.
 /// `"*"` allows every schema. The owner socket carries no app and is not limited.
 fn require_read(schema: &str) -> Result<(), HostError> {

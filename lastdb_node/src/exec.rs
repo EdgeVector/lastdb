@@ -267,7 +267,7 @@ pub(in crate::exec) async fn store_route(
 
     if matched.is::<ListSchemasRoute>() || matched.is::<DatabaseListSchemasRoute>() {
         return call!(route_body::list_schemas_query(req), |request| {
-            schema_routes::list_schemas(request, ctx, host)
+            schema_routes::list_schemas(&request, ctx, host)
         });
     }
     if matched.is::<GetSchemaRoute>() || matched.is::<DatabaseGetSchemaRoute>() {

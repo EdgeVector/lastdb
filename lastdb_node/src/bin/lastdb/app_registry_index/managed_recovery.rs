@@ -89,7 +89,8 @@ fn deactivate_active_app(
     }
     let source = root.join("current/source");
     if let Ok(plan) = InstallPlan::load(&source, app) {
-        let commands: BTreeSet<String> = plan.links.into_iter().map(|l| l.command).collect();
+        let commands: BTreeSet<String> =
+            plan.install.links.into_iter().map(|l| l.command).collect();
         super::remove::files::unlink_commands(app, root, &commands)?;
     }
     fs::write(

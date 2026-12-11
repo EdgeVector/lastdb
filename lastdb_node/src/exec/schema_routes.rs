@@ -40,13 +40,13 @@ fn list_row(schema: &Schema, state: SchemaState, full: bool) -> SchemaListRow {
         record_keys: definition.record_keys,
         file_required: false,
         fields: definition.fields,
-        field_classifications: Default::default(),
-        field_descriptions: Default::default(),
-        field_interest_categories: Default::default(),
-        field_types: Default::default(),
-        field_hashes: Default::default(),
-        field_versions: Default::default(),
-        field_declarations: Default::default(),
+        field_classifications: std::collections::HashMap::default(),
+        field_descriptions: std::collections::HashMap::default(),
+        field_interest_categories: std::collections::HashMap::default(),
+        field_types: std::collections::HashMap::default(),
+        field_hashes: std::collections::HashMap::default(),
+        field_versions: std::collections::HashMap::default(),
+        field_declarations: std::collections::HashMap::default(),
         identity_hash: definition.identity_hash,
         identity_hash_algo_version: None,
         owner_app_id: definition.owner_app_id,
@@ -74,7 +74,7 @@ fn list_row(schema: &Schema, state: SchemaState, full: bool) -> SchemaListRow {
 
 /// `GET /api/schemas`: the schemas that are not blocked, in the database the request runs in.
 pub(in crate::exec) fn list_schemas(
-    query: ListSchemasQuery,
+    query: &ListSchemasQuery,
     ctx: &AccessContext,
     host: &Host,
 ) -> Result<SchemasListReply, Error> {

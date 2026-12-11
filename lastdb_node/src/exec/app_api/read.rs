@@ -287,9 +287,10 @@ fn keys_page(page: QueryPage) -> Result<ReadKeysPage, HostError> {
 
 /// The records of a page and each record's metadata, which `file_place` reads.
 /// The fields move out of the page: they are the bulk of a reply.
-fn records_page(
-    page: QueryPage,
-) -> Result<(Vec<Record>, Vec<Option<RecordMetadata>>, Option<String>), HostError> {
+/// The records of a page, each record's metadata, and the next cursor.
+type RecordsPage = (Vec<Record>, Vec<Option<RecordMetadata>>, Option<String>);
+
+fn records_page(page: QueryPage) -> Result<RecordsPage, HostError> {
     let next = next_cursor(&page)?;
     let mut records = Vec::with_capacity(page.rows.len());
     let mut metadata = Vec::with_capacity(page.rows.len());
@@ -301,7 +302,7 @@ fn records_page(
                 revision: String::new(),
                 created_by: None,
                 updated_by: None,
-                fields: Default::default(),
+                fields: std::collections::HashMap::default(),
                 metadata: None,
             });
         let meta = found.metadata;

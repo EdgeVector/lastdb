@@ -13,8 +13,8 @@ use crate::host::Host;
 
 mod format;
 
+pub(in crate::exec) use format::QueryPage;
 use format::{alternate_keys, alternate_page, cursor_page, key_rows, record_rows, sort_rows};
-pub(in crate::exec) use format::{QueryPage, QueryRow};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(in crate::exec) enum QueryResponseFormat {
