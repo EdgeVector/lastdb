@@ -29,6 +29,7 @@ import shutil
 import time
 from record_runs import require  # noqa: E402
 import upgrade_proof  # noqa: E402
+import home_copy_members_proof  # noqa: E402
 import v1_records as v1  # noqa: E402
 from stable_place import expand_manifest_schema  # noqa: E402
 
