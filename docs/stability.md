@@ -29,7 +29,9 @@ On the stable channel:
   over the old home's cloud backup with
   `lastdb backup snapshot --erase-old-backup --wait`. This erases the old
   backup on the relay and cannot be undone, so keep the old home folder until a
-  restore of the new backup works for you.
+  restore of the new backup works for you. Other databases you own get a new id
+  in the copy; `lastdb home copy --erase-old-backup` erases their old copies (see
+  [other owned databases](home-format-change.md#other-owned-databases-and-the-cloud)).
 - **The recovery phrase restores your backup.** You need the recovery phrase to
   restore a home from LastDB Cloud. Without it the backup cannot be read. Keep it
   somewhere safe and outside the machine. LastDB cannot recover it for you.

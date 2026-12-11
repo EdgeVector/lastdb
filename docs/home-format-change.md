@@ -216,10 +216,23 @@ The steps above handle the default database. Every other owned database has a ne
   sure the database is backed up before you rely on a restore.
 - **Record the new ids.** A restore needs the id of each non-default database (`lastdb backup restore ... --database <id>`).
   Use the new ids from the `copy` report, not the old ones.
-- **The old backup is not erased.** `--erase-old-backup` only replaces a copy under the same database id, which is
-  the default database. An old non-default database keeps its copy on the relay under its old id. LastDB has no
-  command that erases it, and the new home cannot (it does not hold that database's key). That copy is unused and
-  stays until a command for it exists. We have not measured whether it counts against your storage; if it matters
-  to you, [open an issue](https://github.com/EdgeVector/lastdb/issues/new/choose) and name the database.
+- **Erase the old copies.** `--erase-old-backup` on `lastdb home copy` erases the LastDB Cloud copy of each other
+  database under its old id. The new home cannot do this (the copy has a new id), so the old node does it, and it
+  does it last: after every database is copied and compared record by record. Run it while the old node still runs:
+
+  ```bash
+  "$BIN/lastdb" home copy --source-socket "$SRC" --target-socket "$DST" --files-dir "$FILES" \
+    --erase-old-backup --report "$HOME/home-copy-report.json"
+  ```
+
+  The program prints `ERASED` for each old copy it erased and `KEPT` for each one it did not. `--report` lists
+  both (`erased_old_databases`, `kept_old_databases`). An erased database stops syncing on the old node, so it
+  cannot be read there any more. The erase cannot be undone; the copy on the new home is the one that remains.
+- **A shared database keeps its old copy.** If you copied a database that has members with `--accept-new-id`, its
+  old copy is kept, because the members still read it. Remove it after they have moved to the new database.
+- **Old nodes and relays.** The old node must be a build that has this erase; an older one refuses with
+  `the source node is too old`. The relay must serve relay protocol revision 9; an older relay refuses and the old
+  copy stays. In both cases the copy itself is complete, and the old copy stays until you run the erase with a
+  newer build.
 
 Homes with no cloud connection can follow every step above.

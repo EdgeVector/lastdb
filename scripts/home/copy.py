@@ -11,6 +11,10 @@ publisher (its row names a publisher) keeps its data with that publisher: it is 
 that joins it again, never copied. A new database gets a new id (an id cannot be chosen), so an owned
 database that has members (a grant in force, or public read) is refused unless `--accept-new-id` is
 set: its members follow it by id and would lose it. If any owned database fails, the program names it and exits 1.
+With `--erase-old-backup` (copy only), once every database is copied and compared record by record, the source node
+erases the LastDB Cloud copy of each other owned database under its old id and stops syncing it. A database with
+members is kept (they read that copy) and named. The default database keeps its id: erase its old copy with
+`lastdb backup snapshot --erase-old-backup` on the new home.
 The source is never written. Both nodes are named by their
 owner sockets and each runs its own build, so no build reads another format. Records whose inline file
 carries no `data` (older source builds) are refused unless `--skip-inline` is set.
@@ -262,6 +266,37 @@ def copy_database(args, src, dst, sdb, ddb, label, files, report):
     return moved, problems
 
 
+def erase_old_copies(args, src, dst, units, report):
+    """After the copy: verify every database record by record, then have the source node erase the relay copy of each
+    other owned database under its old id. Members keep their copy. Returns the problems."""
+    check = argparse.Namespace(**{**vars(args), "mode": "verify"})
+    problems = []
+    for label, sdb, ddb, name in units:
+        problems += copy_database(check, src, dst, sdb, ddb, label, None, {"schemas": {}})[1]
+    if problems:
+        print("NOT ERASED: the copy did not verify, so no old backup was erased", flush=True)
+        return problems
+    report["erased_old_databases"], report["kept_old_databases"] = [], []
+    for name, ids in report["database_ids"].items():
+        if ids["members"]:
+            report["kept_old_databases"].append({"name": name, "id": ids["source"], "reason": "members"})
+            print(f"KEPT: the old cloud copy of database {name} ({ids['source']}) stays, because its members still read it", flush=True)
+            continue
+        try:
+            call(src, "/api/backup/snapshot", {"database": ids["source"], "erase_relay_copy": True})
+            report["erased_old_databases"].append({"name": name, "id": ids["source"]})
+            print(f"ERASED: the old cloud copy of database {name} ({ids['source']})", flush=True)
+        except RuntimeError as error:
+            text = str(error)
+            if "no relay is configured" in text:
+                print(f"NOTHING TO ERASE: database {name} has no cloud copy", flush=True)
+            elif "unknown field" in text:
+                problems.append(f"{name}: the source node is too old to erase a cloud copy; run the source on a build that does, then erase by hand")
+            else:
+                problems.append(f"{name}: the old cloud copy was not erased: {text}")
+    return problems
+
+
 def run(args):
     if args.mode == "precheck":
         return precheck(args.source_socket)
@@ -313,6 +348,8 @@ def run(args):
             failed.append(f"{name}: {error}")
             print(f"FAILED database {name}: {error}", flush=True)
     problems += [f"database {f}" for f in failed]
+    if args.erase_old_backup and not problems:
+        problems += erase_old_copies(args, src, dst, units, report)
     report.update(records_total=sum(s["source"] for s in report["schemas"].values()), records_copied=moved,
                   seconds=round(time.monotonic() - started, 2), problems=problems)
     if moved:
@@ -334,10 +371,14 @@ def main():
     parser.add_argument("--skip-inline", action="store_true")
     parser.add_argument("--accept-new-id", action="store_true",
                         help="copy owned databases that have members, which get a new id (members must be given the new database)")
+    parser.add_argument("--erase-old-backup", action="store_true",
+                        help="copy only: after the copy verifies, erase the old cloud copy of each other owned database (not one with members)")
     parser.add_argument("--report")
     args = parser.parse_args()
     if args.mode != "precheck" and (not args.target_socket or os.path.realpath(args.source_socket) == os.path.realpath(args.target_socket)):
         sys.exit("name a target socket other than the source")
+    if args.erase_old_backup and args.mode != "copy":
+        sys.exit("--erase-old-backup applies to copy")
     if args.mode == "copy" and not args.files_dir:
         sys.exit("copy needs --files-dir: a lasting folder for the bytes of records' files")
     sys.exit(run(args))
