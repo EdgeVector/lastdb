@@ -1,7 +1,7 @@
 //! Declarative schema definition, catalog identity hashing, and wire codec.
 
 use crate::{
-    compute_field_hash, refuses_identity_downgrade, FieldValueType,
+    compute_field_hash, refuses_identity_downgrade, DeclarativeSchemaType, FieldValueType,
     IdentityRecompute::{self, Recomputed, RefusedDowngrade},
     OwnedDeclaration, IDENTITY_HASH_ALGO_VERSION as BIN_VER,
 };

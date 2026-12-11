@@ -27,6 +27,9 @@ macro_rules! tagged_union {
     ) => {
         #[doc = $doc]
         $(#[$meta])*
+        // Wire unions hold one request or reply each; boxing a variant would only add an
+        // allocation and change every construction site.
+        #[allow(clippy::large_enum_variant)]
         pub enum $name {
             $( $variant($ty), )+
         }

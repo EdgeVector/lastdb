@@ -346,6 +346,7 @@ pub struct BackupReclaimReport {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
+#[allow(clippy::large_enum_variant)] // one reply per call; boxing only adds an allocation
 pub enum BackupReport {
     Snapshot(BackupSnapshotReport),
     Reclaim(BackupReclaimReport),

@@ -155,6 +155,8 @@ pub(in crate::exec) async fn node_route(
     ctx: &AccessContext,
     host: &Host,
 ) -> UdsResponse {
+    // lint:fn-size-ok one flat dispatch arm per owner route of lastdb_api::ROUTES; splitting it
+    // would only scatter the table.
     use route_body::{json, no_body, optional_json};
 
     if matched.is::<VersionRoute>() {

@@ -93,10 +93,9 @@ impl ErrorCode {
     #[must_use]
     pub const fn for_status(status: u16) -> Self {
         match normalize_status(status) {
-            400 => Self::InvalidRequest,
             403 => Self::PermissionDenied,
             404 => Self::NotFound,
-            405 => Self::InvalidRequest,
+            400 | 405 => Self::InvalidRequest,
             409 => Self::Conflict,
             413 => Self::TooLarge,
             503 => Self::Busy,

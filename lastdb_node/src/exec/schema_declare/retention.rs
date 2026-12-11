@@ -1,5 +1,6 @@
 //! Manifest retention validation, pre-apply safety checks, and policy application.
 
+use fold_db::db_operations::SchemaStore;
 use fold_db::schema::types::{DeclarativeSchemaDefinition, FieldValueType, SchemaType};
 use fold_db::schema::{
     ManifestRetention, ManifestRetentionPlan, ManifestRetentionStatus, RetentionSource,
@@ -134,6 +135,40 @@ pub(super) async fn check_retention(
     Ok((plan, may_expire))
 }
 
+/// The declaration names no retention: report a manifest TTL still in force, or nothing.
+async fn still_running(
+    schemas: &SchemaStore,
+    d: &Proposal,
+    anchor: &str,
+) -> Result<Option<AppDeclareRetention>, String> {
+    let policy = match schemas.get_schema_retention_policy(anchor).await {
+        Ok(p) => p,
+        Err(SchemaError::NotFound(_)) => None,
+        Err(e) => return Err(format!("reading the retention policy of {anchor}: {e}")),
+    };
+    let Some(m_ttl) = policy
+        .as_ref()
+        .and_then(SchemaRetentionPolicy::manifest_ttl_seconds)
+    else {
+        return Ok(None);
+    };
+    let warn = format!(
+        "this manifest no longer declares a retention for {}, but a manifest TTL of {m_ttl}s is still running. Removing the key does not clear the policy. Clear it via POST /api/db/schema-retention with {{\"action\":\"clear\",\"schema\":\"{anchor}\"}}",
+        d.local_schema_id
+    );
+    Ok(Some(AppDeclareRetention::StillRunning(
+        AppDeclareRetentionStillRunning {
+            declared: ConstFalse,
+            status: RetentionStillRunning,
+            ttl_seconds: m_ttl,
+            anchor: anchor.to_owned(),
+            notes: Vec::new(),
+            warnings: vec![warn],
+            blocked: NullValue,
+        },
+    )))
+}
+
 pub(super) async fn finish_retention(
     host: &Host,
     d: &Proposal,
@@ -144,32 +179,7 @@ pub(super) async fn finish_retention(
     let records = host.records()?;
     let schemas = records.db_ops().schemas();
     let Some((mut lay, &(ref plan, may_expire))) = layout.zip(checked) else {
-        let policy = match schemas.get_schema_retention_policy(anchor).await {
-            Ok(p) => p,
-            Err(SchemaError::NotFound(_)) => None,
-            Err(e) => return Err(format!("reading the retention policy of {anchor}: {e}")),
-        };
-        let Some(m_ttl) = policy
-            .as_ref()
-            .and_then(SchemaRetentionPolicy::manifest_ttl_seconds)
-        else {
-            return Ok(None);
-        };
-        let warn = format!(
-            "this manifest no longer declares a retention for {}, but a manifest TTL of {m_ttl}s is still running. Removing the key does not clear the policy. Clear it via POST /api/db/schema-retention with {{\"action\":\"clear\",\"schema\":\"{anchor}\"}}",
-            d.local_schema_id
-        );
-        return Ok(Some(AppDeclareRetention::StillRunning(
-            AppDeclareRetentionStillRunning {
-                declared: ConstFalse,
-                status: RetentionStillRunning,
-                ttl_seconds: m_ttl,
-                anchor: anchor.to_owned(),
-                notes: Vec::new(),
-                warnings: vec![warn],
-                blocked: NullValue,
-            },
-        )));
+        return still_running(schemas, d, anchor).await;
     };
     let ttl = lay.ttl_seconds;
     let (confirmed, binding) = (

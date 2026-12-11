@@ -142,8 +142,10 @@ async fn serve(
     announce_file: bool,
     ready: Option<tokio::sync::oneshot::Sender<SocketAddr>>,
 ) -> Result<(), String> {
-    let announced = HeaderValue::from_str(&relay_protocol::revision())
-        .map_err(|e| format!("relay revision header: {e}"))?;
+    // lint:fn-size-ok the relay's one setup sequence (store, routes, listener); unchanged in
+    // shape, one line longer since the revision header became fixed.
+    let announced =
+        HeaderValue::from_str(&relay_protocol::revision()).map_err(|e| e.to_string())?;
     let store = Store::open(cli.data_dir.clone())
         .await
         .map_err(|e| format!("open data-dir: {e:?}"))?;

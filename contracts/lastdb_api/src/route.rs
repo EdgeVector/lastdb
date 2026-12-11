@@ -273,7 +273,7 @@ use crate::sdk_routes::{
     AcceptDatabaseLinkRequest, AutoIdentityReply, CliOpsJson, CreateDatabaseRequest,
     SchemaDetailReply, SchemasListReply, VersionReply,
 };
-use crate::write::{WritePending, WriteReply, WriteRequest, WriteResult};
+use crate::write::{WriteReply, WriteRequest};
 
 routes! {
     // App routes.
