@@ -100,11 +100,12 @@ fn prepare(
         }
         return Err(format!("app '{app}' is inactive and cannot be started"));
     }
-    let (declares_app_bind, declares_databases, has_access) =
+    let (declares_app_bind, declares_databases, declares_dependency_data, has_access) =
         if let Some(access) = launch.receipt.listing.access.as_ref() {
             (
                 access.extensions.iter().any(|ext| ext == "app_bind"),
                 access.extensions.iter().any(|ext| ext == "databases"),
+                access.extensions.iter().any(|ext| ext == "dependency_data"),
                 true,
             )
         } else {
@@ -113,7 +114,7 @@ fn prepare(
                     "app '{app}' declares no LastDB access and cannot bind a database"
                 ));
             }
-            (false, false, false)
+            (false, false, false, false)
         };
     let app_id = launch.receipt.app_id.clone();
     let ctx = if has_access {
@@ -139,6 +140,11 @@ fn prepare(
         apps_root: &apps_root,
         app_data: &ctx.paths.data_dir,
         dependency_apps: &ctx.dependency_apps,
+        dependency_data: if declares_dependency_data {
+            ctx.dependency_data.as_slice()
+        } else {
+            &[]
+        },
         extra_sockets: &ctx.extra_sockets,
         launcher_socket_dir: launcher_session.as_ref().map(|(_, dir)| dir.as_path()),
         allow_app_bind_children: declares_app_bind,
@@ -209,6 +215,8 @@ pub(crate) struct AppPaths {
 pub(crate) struct AppSandboxContext {
     pub(crate) paths: AppPaths,
     pub(crate) dependency_apps: Vec<String>,
+    /// The bound data folder of each dependency in `dependency_apps`.
+    pub(crate) dependency_data: Vec<PathBuf>,
     pub(crate) extra_sockets: Vec<PathBuf>,
     pub(crate) bound_sockets_env: Option<String>,
 }
@@ -257,6 +265,7 @@ pub(crate) fn resolve_sandbox_context(
         return Ok(AppSandboxContext {
             paths,
             dependency_apps: Vec::new(),
+            dependency_data: Vec::new(),
             extra_sockets: Vec::new(),
             bound_sockets_env: None,
         });
@@ -270,6 +279,7 @@ pub(crate) fn resolve_sandbox_context(
         },
     );
     let mut dependency_apps = Vec::new();
+    let mut dependency_data = Vec::new();
     let mut extra_sockets = Vec::new();
     for dep_id in dependency_state::restricted_dependency_closure(app)? {
         if dep_id == app_id {
@@ -278,6 +288,7 @@ pub(crate) fn resolve_sandbox_context(
         dependency_apps.push(dep_id.clone());
         match try_bind(home, &dep_id, database) {
             Ok(dep_paths) => {
+                dependency_data.push(dep_paths.data_dir.clone());
                 bound_map.insert(
                     dep_id,
                     BoundReply {
@@ -298,6 +309,7 @@ pub(crate) fn resolve_sandbox_context(
     Ok(AppSandboxContext {
         paths,
         dependency_apps,
+        dependency_data,
         extra_sockets,
         bound_sockets_env: Some(bound_sockets_env),
     })
@@ -310,6 +322,7 @@ pub(crate) fn unbound_sandbox_context(
     Ok(AppSandboxContext {
         paths: unbound_paths(app)?,
         dependency_apps: Vec::new(),
+        dependency_data: Vec::new(),
         extra_sockets: Vec::new(),
         bound_sockets_env: None,
     })

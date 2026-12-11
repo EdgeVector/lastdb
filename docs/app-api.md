@@ -391,11 +391,18 @@ goes into the listing, under the publisher signature:
 - `read` and `write` are independent. A schema on `write` alone cannot be read.
   `"*"` on one side does not grant the other side.
 - An extension is a plain name with no version. `"*"` is not an extension value.
+- A launcher extension is declared in `extensions` too. The node serves no
+  route for it; it changes how `lastdb` launches the app on this machine.
+  The one launcher extension is `dependency_data`: inside the app's sandbox,
+  each declared dependency may read and write its own bound data folder, so
+  the app can run that dependency's command. Without it the sandbox denies a
+  dependency's data folder, as it does for every other app. Declaring the
+  dependency alone does not grant this.
 - `"*"` in `read` or `write` is allowed at every app API version. Publish copies
   it into the listing as `"*"`.
 - Install displays `access` alongside the install steps and highlights
   high-privilege grants (`"*"` schema wildcards and the `app_bind`,
-  `databases`, and `mailbox` extensions). Changes limited to the app's own
+  `databases`, `mailbox`, and `dependency_data` extensions). Changes limited to the app's own
   `<app_id>/*` schemas do not re-prompt when install steps are unchanged,
   whereas widening `access` — adding an extension, expanding `read` or `write`
   to `"*"`, or adding a cross-namespace schema outside `<app_id>/*` — requires
@@ -1167,7 +1174,8 @@ directly.
   binary can execute), along with other apps' `/tmp/lastdb-app-*` and
   `/tmp/lastdb-launched-*` sockets, `<apps root>/private-lists.json` (and
   `private-lists.lock`), sibling `<apps root>/<other>/data` folders (unless the
-  app declares `app_bind`), writes under `<apps root>` outside approved writable
+  app declares `app_bind`, or, for the bound data folder of a declared
+  dependency, `dependency_data`), writes under `<apps root>` outside approved writable
   directories (`<app_data>`, staging `source` during `prepare`, `last-steps.log`),
   and writes to user persistence locations (`~/Library/LaunchAgents`,
   `~/Library/Application Support`, `~/.local/bin`,

@@ -7,6 +7,9 @@ pub use lastdb_cloud_api::registry::{InterfaceAccess as Access, InterfaceSchemaS
 /// The app API extensions this build can grant to a listed app.
 pub use lastdb_api::version::EXTENSIONS as KNOWN_EXTENSIONS;
 
+/// The launcher extensions this build can grant to a listed app.
+pub use lastdb_api::version::LAUNCHER_EXTENSIONS;
+
 /// The access value that means every schema, in place of a name list or a map.
 ///
 /// Allowed on `read` and `write` at every app API version.
@@ -52,7 +55,7 @@ pub fn unknown_extensions(access: &Access) -> Vec<&str> {
         .extensions
         .iter()
         .map(String::as_str)
-        .filter(|name| !KNOWN_EXTENSIONS.contains(name))
+        .filter(|name| !KNOWN_EXTENSIONS.contains(name) && !LAUNCHER_EXTENSIONS.contains(name))
         .collect()
 }
 
