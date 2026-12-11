@@ -301,7 +301,7 @@ pub fn validate(body: &Value) -> Result<(), Rejected> {
     let Some(spec) = map.get("event").and_then(Value::as_str).and_then(spec) else {
         return reject("event is not allowed");
     };
-    if !map.get("ts_ms").is_some_and(|v| v.as_u64().is_some()) {
+    if map.get("ts_ms").and_then(Value::as_u64).is_none() {
         return reject("ts_ms is not an unsigned integer");
     }
     if !map
@@ -320,12 +320,9 @@ pub fn validate(body: &Value) -> Result<(), Rejected> {
             return reject(format!("{key} is outside its list"));
         }
     }
-    if !map
-        .get("os_major")
-        .and_then(Value::as_u64)
-        .is_some_and(|n| n < 1000)
-    {
-        return reject("os_major is not a small integer");
+    match map.get("os_major").and_then(Value::as_u64) {
+        Some(n) if n < 1000 => {}
+        _ => return reject("os_major is not a small integer"),
     }
     match map.get("props") {
         None => Ok(()),
