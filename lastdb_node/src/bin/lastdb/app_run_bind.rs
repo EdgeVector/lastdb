@@ -205,7 +205,7 @@ pub(super) fn try_bind_via_launcher(
     }
     let reply = client
         .call::<lastdb_api::route::AppBindRoute>(&request)
-        .map_err(|error| bind_error(error, false))?;
+        .map_err(|error| bind_error(&error, false))?;
     Ok(AppPaths {
         socket: PathBuf::from(reply.socket),
         data_dir: PathBuf::from(reply.data_dir),

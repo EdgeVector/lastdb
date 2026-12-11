@@ -356,25 +356,6 @@ def same_grant_leaves_the_file(node):
     print("App grants: the same grant leaves app-grants.json byte for byte, with the same modification time, and a changed grant rewrites it", flush=True)
 
 
-def app_ops_client(node):
-    """App-socket X-LastDB-Client is kept in /api/ops, and missing X-LastDB-App falls back to it."""
-    sock = Path(node.socket).with_name("apps.sock")
-    read_body = {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}}]}
-    status, raw, _, _, _ = send_unix_request(
-        sock, "POST", "/v1/read", read_body,
-        {"Content-Type": "application/json", "X-LastDB-App": "opsproof", "X-LastDB-Client": "papercut"})
-    require(status == 200 and json.loads(raw)["results"][0]["records"], f"app client read failed: {status} {raw!r}")
-    status, _, _, _, _ = send_unix_request(
-        sock, "POST", "/v1/read", read_body, {"Content-Type": "application/json", "X-LastDB-Client": "papercut-only"})
-    require(status == 403, f"expected 403 without X-LastDB-App: {status}")
-    ops = node.call("/api/ops")[0]
-    calls, schemas = ops.get("calls") or [], ops.get("schemas") or []
-    require(any(r.get("caller") == "opsproof" and r.get("client") == "papercut" and r.get("call") == "/v1/read" for r in calls), f"missing app client call row: {calls!r}")
-    require(any(r.get("caller") == "opsproof" and r.get("client") == "papercut" and r.get("schema") == BY_ID for r in schemas), f"missing app client schema row: {schemas!r}")
-    require(any(r.get("caller") == "papercut-only" and r.get("client") == "papercut-only" and r.get("call") == "/v1/read" for r in calls), f"missing client fallback call row: {calls!r}")
-    print("App ops attribution: X-LastDB-Client is recorded for app-socket callers", flush=True)
-
-
 def exercise(node):
     extension_names(node)
     system_seed(node, definition(BY_ID, "Hash", FIELDS, field_keys=MARK_BUCKET))
@@ -389,7 +370,7 @@ def exercise(node):
     record_app_api_queue.parallel_reads(node)
     record_app_api_owner_file.exercise(node)
     record_ops.check(node)
-    app_ops_client(node)
+    record_ops.app_client(node)
 
 
 def named_database(node, database):

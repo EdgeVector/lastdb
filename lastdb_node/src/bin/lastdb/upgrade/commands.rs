@@ -92,7 +92,7 @@ pub(super) fn emit(json: bool, outcome: &Outcome) -> Result<(), String> {
             "{}",
             serde_json::to_string(&OutcomeJson {
                 exit_code: outcome.code,
-                result: &outcome.result,
+                result: outcome.result,
                 message: &outcome.message,
             })
             .unwrap_or_default()

@@ -377,7 +377,7 @@ fn try_bind(home: &Path, app: &str, database: Option<&str>) -> Result<AppPaths, 
     };
     let reply = client
         .call::<lastdb_api::route::AppsBindRoute>(&request)
-        .map_err(|error| bind_error(error, database.is_none()))?;
+        .map_err(|error| bind_error(&error, database.is_none()))?;
     Ok(AppPaths {
         socket: PathBuf::from(reply.socket),
         data_dir: PathBuf::from(reply.data_dir),
@@ -386,9 +386,9 @@ fn try_bind(home: &Path, app: &str, database: Option<&str>) -> Result<AppPaths, 
 }
 
 /// The kind of a bind refusal: a missing route, an app with no grant, or a failure.
-pub(super) fn bind_error(error: lastdb_api::Error, unscoped: bool) -> BindError {
+pub(super) fn bind_error(error: &lastdb_api::Error, unscoped: bool) -> BindError {
     use lastdb_api::ErrorCode;
-    let message = uds_client::describe(&error);
+    let message = uds_client::describe(error);
     match error.code {
         ErrorCode::NotFound => BindError::Unsupported(message),
         ErrorCode::InvalidRequest if unscoped && error.message.contains("database") => {

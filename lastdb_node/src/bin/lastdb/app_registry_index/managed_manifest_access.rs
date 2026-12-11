@@ -21,8 +21,7 @@ pub(crate) fn check_manifest(source: &Path, entry: &ListEntry) -> Result<(), Str
         return Err("source manifest declares access absent from the signed listing".into());
     };
     check_access_equals(&manifest.access, signed_access)?;
-    let declared =
-        Dependencies::Ranges(manifest.dependencies.clone()).requirements(&entry.app_id)?;
+    let declared = Dependencies::Ranges(manifest.dependencies).requirements(&entry.app_id)?;
     if declared != entry.dependency_requirements()? {
         return Err("source manifest dependency ranges differ from the signed listing".into());
     }

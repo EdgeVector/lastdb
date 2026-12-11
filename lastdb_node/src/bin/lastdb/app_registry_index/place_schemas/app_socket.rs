@@ -11,8 +11,9 @@ use lastdb_api::route::{
     ListSchemasRoute,
 };
 use lastdb_api::{
-    AppDeclareSchemaRequest, DatabaseSelector, DatabasesDeclareRequest, DatabasesReply,
-    DatabasesRequest, DatabasesSchemasRequest, ListSchemasQuery, SchemaFieldKey, SchemasListReply,
+    ActionDeclareSchema, ActionSchemas, AppDeclareSchemaRequest, DatabaseSelector,
+    DatabasesDeclareRequest, DatabasesReply, DatabasesRequest, DatabasesSchemasRequest,
+    ListSchemasQuery, SchemaFieldKey, SchemasListReply,
 };
 
 use super::manifest::refused;
@@ -84,7 +85,7 @@ fn owner_node_definitions(
 
 fn app_node_definitions(socket: &Path, database: Option<&str>) -> Result<Held, String> {
     let request = DatabasesRequest::Schemas(DatabasesSchemasRequest {
-        action: Default::default(),
+        action: ActionSchemas,
         database: database.map(|db| DatabaseSelector(db.to_owned())),
         include_full: None,
         include_definition_ids: Some(true),
@@ -153,7 +154,7 @@ pub(super) fn post_one(
         }
         SocketMode::App(socket) => {
             let request = DatabasesRequest::DeclareSchema(DatabasesDeclareRequest {
-                action: Default::default(),
+                action: ActionDeclareSchema,
                 database: database.map(|db| DatabaseSelector(db.to_owned())),
                 schema,
                 intent: None,

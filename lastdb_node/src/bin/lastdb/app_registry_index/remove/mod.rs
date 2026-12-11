@@ -102,7 +102,7 @@ pub(crate) fn remove(
         covered
             .iter()
             .map(|(sha, steps)| StepsRun {
-                sha: sha.to_string(),
+                sha: sha.clone(),
                 steps: steps.iter().map(ToString::to_string).collect(),
             })
             .collect(),

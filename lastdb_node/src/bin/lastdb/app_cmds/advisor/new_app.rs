@@ -126,7 +126,7 @@ fn manifest(app_id: &str) -> AppManifest {
                     allow_absent: None,
                     range_type: None,
                 },
-                alternates: EmptyObject::default(),
+                alternates: EmptyObject,
             },
             file_required: false,
             fields: fields.iter().map(|(name, _)| (*name).to_owned()).collect(),
