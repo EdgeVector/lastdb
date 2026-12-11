@@ -60,7 +60,7 @@ This preserves the full workload and one confirmation pass when required.
 Use the CI summary and run link in the PR. Do not commit a duplicate report or receipt.
 The required `generated-evidence` check keeps raw output outside Git.
 
-Use the PR process for builds and benchmarks. Do not run them on Tom's machine.
+Use the PR process for builds and benchmarks. Benchmarks run only on GitHub-hosted runners, not on developer machines.
 Lightweight source, syntax, and format checks can run locally. Tests remain retired.
 
 ## Recipes
@@ -208,7 +208,7 @@ Cloud stays off because the generated home has no cloud configuration.
 Each measured PR update, merge group, and main push also uses the short resource recipe.
 Nightly runs use the larger resource recipe. Documentation-only PRs still skip measurements.
 The resource run uses the same verified programs and new generated homes after the speed run.
-It adds no build. It requires a GitHub-hosted runner and cannot run on Tom's machine.
+It adds no build. It requires a GitHub-hosted runner and does not run on developer machines.
 
 | Resource recipe | Standard | Nightly |
 |---|---:|---:|
@@ -413,7 +413,7 @@ The absolute disk-size limit uses one pass and fails `benchmark-complete` throug
 
 ### Absolute response-time limits
 
-Tom set fixed response-time limits on 2026-11-25. A slow absolute level never shows up as a change
+Fixed response-time limits apply (set 2026-11-25). A slow absolute level never shows up as a change
 against the base, so the relative comparison alone let write latency drift for weeks.
 `limits.py` holds one table. Each limit applies to the candidate's median across pairs, except
 `update/128` p95. That gate normalizes a same-run runner slowdown as

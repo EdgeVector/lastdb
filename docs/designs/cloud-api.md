@@ -4,7 +4,7 @@ Status: archived design note (2026-11-19). Not the live contract; the live relay
 wire contract is defined in `contracts/relay_protocol` and generated to
 `contracts/snapshots/lastdb-cloud-relay.openapi.json` (behavior in `docs/designs/relay-protocol.md`).
 
-Tom (2026-11-19): action-based interface. Node Ed25519 key is identity.
+Decided 2026-11-19: action-based interface. Node Ed25519 key is identity.
 Every change carries a **writer signature**. Cloud/relay stays blind to
 contents.
 

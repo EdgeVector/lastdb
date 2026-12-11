@@ -1,13 +1,12 @@
 # Design and plan: a device that fell behind catches up at startup
 
-Date: 2026-11-29, updated 2026-11-30. Author: Claude, for Tom. Status: approved by Tom on
+Date: 2026-11-29, updated 2026-11-30. Status: approved on
 2026-11-29; built and on `main` (section 9 names the pull request of each step). What is not
 proven is said where it applies (sections 3a, 3b and 8).
 
 Related: `unified-sharing.md` (section 3, "Cleanup is only a new snapshot", and the open item of
 stage 4, which this closes), `personal-database-signed-log.md`, `shared-databases.md`,
-`relay-protocol.md`, `../home-format.md`. Decision record:
-`decision-2026-11-29-lastdb-behind-device-catches-up-at-startup-soft-restart`.
+`relay-protocol.md`, `../home-format.md`.
 
 Sections 1 and 2 describe the state before this work (`main` at `5ad4cc75f`). The code is in
 `lastdb_node/src/log_sync/personal/catch_up.rs` and `catch_up/`, `startup.rs`,
@@ -174,7 +173,7 @@ stream put back. It does not hold yet what the device's own entries after `P` wr
 entries the relay holds (`P+1` to the confirmed position) and the unsent ones. A request served
 then would not find a write that this device made and LastDB acknowledged.
 
-The rule (Tom, 2026-11-30): requests are accepted once the database is caught up. An
+The rule (2026-11-30): requests are accepted once the database is caught up. An
 acknowledged write is not missing from a read while the relay can be reached.
 
 - The start reads back and applies until the store holds every own entry
@@ -306,7 +305,7 @@ mark is gone.
 | `log-sync/<db>/*` (device ID, usage counters, snapshot and cleanup records), `registry.json`, `identity.key` | Untouched |
 | Schemas, records and file blobs | In the snapshot; later changes arrive as entries |
 
-## 7. Decisions (Tom, 2026-11-29)
+## 7. Decisions (2026-11-29)
 
 | Question | Decision |
 |---|---|

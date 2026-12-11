@@ -1,10 +1,10 @@
 # Design: one sharing path for personal, share and org
 
-Date: 2026-11-28, updated 2026-11-30. Author: Claude, for Tom. Status: accepted; every stage of section 7 is built. What comes next is `one-database-type.md`.
+Date: 2026-11-28, updated 2026-11-30. Status: accepted; every stage of section 7 is built. What comes next is `one-database-type.md`.
 Related: `shared-databases.md` (shared databases as built), `signed-log-on-local-machinery.md`
 and `personal-database-signed-log.md` (the personal database as built), `relay-protocol.md`
-(the relay). Write leases are retired (design `design-lastdb-cloud-definitive`,
-decision D9). Tom, 2026-12-03: direct versus proposal writes are decided by grants
+(the relay). Write leases are retired (decision D9 of the LastDB
+Cloud design). Since 2026-12-03, direct versus proposal writes are decided by grants
 only (`write` = direct on own stream, `submit` = proposal); no birth policy, no
 database kinds.
 
@@ -45,7 +45,7 @@ Two keys seal content:
 
 ## 3. One path for every database
 
-**Rule (Tom, 2026-11-29): every database runs the personal database's code.** A shared or org
+**Rule (2026-11-29): every database runs the personal database's code.** A shared or org
 database has no sync, storage, snapshot or cleanup path of its own. Where the personal code assumes
 a single writer key, that check is widened in place; it is never copied into a second path.
 
@@ -66,7 +66,7 @@ These are the personal database's mechanisms as built. Every database uses them.
    names it in a signed entry. The snapshot covers every stream it names. In a shared database
    that is every stream: the owner's devices and every member's.
 
-**Cleanup is only a new snapshot (Tom, 2026-11-29; decisions C1 and C2 of 2026-11-02).** When the
+**Cleanup is only a new snapshot (2026-11-29; decisions C1 and C2 of 2026-11-02).** When the
 relay accepts a new snapshot, it deletes:
 
 - the previous snapshot;
@@ -83,7 +83,7 @@ already wrote takes the snapshot in the same home and keeps its own stream: it c
 node starts, before it serves (`catch-up-at-startup.md`).
 
 There is one snapshot per database, from the owner, for owner devices and members alike
-(`decision-2026-11-29-unified-sharing-stage-3-4-choices`). Proposals in it stay sealed to the
+(decided 2026-11-29). Proposals in it stay sealed to the
 owner's node key, so members cannot open them.
 
 Grant, `heads` and `relays` entries are covered and deleted like any other entry: the snapshot holds
@@ -123,7 +123,7 @@ What stays the same: the wire format of an entry, `AcceptEntry`, grants, proposa
 their statuses, the relay API, and the app API. What an entry holds changes: a shared write
 carries the personal payload, cites only the entries the store keeps (birth, the grant
 it relies on, the proposal it decides), and a proposal names the stamp of the record it expects,
-not an entry hash. No shared database is in use, so there is no migration (Tom, 2026-11-28).
+not an entry hash. No shared database is in use, so there is no migration (decided 2026-11-28).
 
 The full history goes away. The node keeps, as signed-log rows in the store: the birth, every
 grant, each undecided proposal, each decision, and the latest `relays` and `heads`. Grants only add:
@@ -144,8 +144,8 @@ Every reader receives every stream, because the owner's decision on a proposal c
 proposal, and a node holds an entry until it has every entry it cites. A proposal is sealed to
 the owner, so other members learn only that it exists, when, and its size.
 
-Hiding a proposal stream from other members entirely was tried in #1955 and dropped (Tom,
-2026-11-28): members then stall on the owner's decision. It would need nodes to accept an owner
+Hiding a proposal stream from other members entirely was tried in #1955 and dropped
+(2026-11-28): members then stall on the owner's decision. It would need nodes to accept an owner
 entry that cites a proposal they cannot hold, on the owner's signature alone. That is a change to
 `AcceptEntry`, and is not planned.
 
@@ -155,7 +155,7 @@ takes effect at the owner's next decision.
 ## 6. What org needs beyond share
 
 1. **Many members.** This already works. A grant is one entry per member.
-2. **An owner, who is the only moderator** (Tom, 2026-11-28). An org has an owner, as every
+2. **An owner, who is the only moderator** (decided 2026-11-28). An org has an owner, as every
    database does: the node whose key signed its birth. The owner's devices decide every
    proposal, as in a share. Proposals wait while every owner device is offline, so an org's
    owner should keep one device that is usually on. Permissions can widen later. One way, if
@@ -163,7 +163,7 @@ takes effect at the owner's next decision.
    the owner and to each moderator (one content key, wrapped for each), and `AcceptEntry`
    counting a decision signed by a current moderator. That changes the entry format and `AcceptEntry`, so it would be a stage of
    its own.
-3. **Removing a member.** There is no revoke (Tom, 2026-11-28). Every grant has a grant end
+3. **Removing a member.** There is no revoke (decided 2026-11-28). Every grant has a grant end
    (`until_ms`) at most one period ahead, and owner devices renew it while its renew-until is
    ahead. Removing a member sets renew-until to now: renewal stops, and access ends at the
    current grant end; a later grant can only add. LastDB Cloud refuses every new read and write by that
@@ -195,7 +195,7 @@ changes the home copies records into a fresh home and updates `../home-format.md
 3. `created_by` the same on every node. Done in #1989: the first write since the last delete,
    kept in a `signed-replay-created` row (see `home-format.md`).
 4. Snapshot and cleanup for shared databases, as in section 3, step 5:
-   - the reference relay (#1991) and LastDB Cloud (lastdb-infra #1035, #1036) accept a snapshot that
+   - the reference relay (#1991) and LastDB Cloud (hosted service, not in this repository) accept a snapshot that
      covers every named stream. Done;
    - the owner publishes the one snapshot, from its own snapshot device, and the owner's turn
      runs the personal sweep after it. Done;

@@ -1,6 +1,6 @@
 # Design: shared databases
 
-Status: approved by Tom, 2026-11-22; updated for unified sharing stage 2.4 (2026-11-29) and the catch-up at startup (2026-11-30). Describes the code in `lastdb_node/src/log_sync` and `mutation_log`.
+Status: approved 2026-11-22; updated for unified sharing stage 2.4 (2026-11-29) and the catch-up at startup (2026-11-30). Describes the code in `lastdb_node/src/log_sync` and `mutation_log`.
 Related: `unified-sharing.md` (one path for every database), `signed-log-on-local-machinery.md` (the engine every database runs), `relay-protocol.md` (the relay), `cloud-api.md` (the wire format).
 
 ## Principles
@@ -31,7 +31,7 @@ Related: `unified-sharing.md` (one path for every database), `signed-log-on-loca
 | `submit` | Propose on the member's own stream. | A create, and a change to a record the member created. |
 | `write` | Sign direct entries on the member's own stream; put blobs. | Not via proposal: the member publishes directly. |
 
-Tom, 2026-12-03: direct versus proposal writes are decided by grants only
+Since 2026-12-03, direct versus proposal writes are decided by grants only
 (`write` = direct on own stream, `submit` = proposal); no birth policy, no
 database kinds. Readers and the publisher discover every write-grant member's
 direct stream. `any` carries `read` only.
@@ -93,7 +93,7 @@ A device that is behind what the relay kept after the owner's snapshot (`log.rea
 
 ## What is not built
 
-- There is no `lease` entry kind. There is no revoke either: grants only add, and a grant ends only when its `until_ms` passes (Tom, 2026-11-28). Member direct writes are grant-driven (`write`), not a separate database kind (Tom, 2026-12-03).
+- There is no `lease` entry kind. There is no revoke either: grants only add, and a grant ends only when its `until_ms` passes (since 2026-11-28). Member direct writes are grant-driven (`write`), not a separate database kind (since 2026-12-03).
 
 ## Files (built)
 

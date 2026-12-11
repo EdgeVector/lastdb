@@ -1,8 +1,8 @@
 # Design: the signed log on the previous local machinery
 
-Date: 2026-11-22. Author: Claude, for Tom. Status: approved. Steps 1 to 6 are built: step 1 earlier, steps 2 and 3 (outgoing and incoming, the order rule) together in one change, because neither can be proven without the other, step 4 (the snapshot as the checkpoint), step 5 (the move of an existing home), and step 6 (the relay drops what a snapshot covers). Sections 9, 10, 11 and 14 say what was built and what was deferred.
+Date: 2026-11-22. Status: approved. Steps 1 to 6 are built: step 1 earlier, steps 2 and 3 (outgoing and incoming, the order rule) together in one change, because neither can be proven without the other, step 4 (the snapshot as the checkpoint), step 5 (the move of an existing home), and step 6 (the relay drops what a snapshot covers). Sections 9, 10, 11 and 14 say what was built and what was deferred.
 
-Basis: Tom, 2026-11-22: "Can we reuse as much of the old machineries as possible? ... logs can be in any form. And then just reuse the current snapshot ... The only major change is the cloud portion", and "keep the database format as much as you can, especially the snapshot. All of that should be exactly the same."
+Basis (2026-11-22): reuse as much of the existing machinery as possible. The logs can take any form; the current snapshot is reused, and the only major change is the cloud portion. The database format stays as it is as far as possible, and the snapshot stays exactly the same.
 
 Read from lastdb main `fb90abaf` and from `d06054159`, the build the primary ran. Claims marked (inferred) were not checked in code. Section 9 follows the code as built.
 
@@ -140,14 +140,14 @@ Steps 1 to 5 are required before the primary moves. Step 6 can wait.
 ## 7. Differences to accept, and risks
 
 1. **Order is a hybrid time, not the cloud-capped time.** Section 4a. A fast clock is no longer capped by the cloud.
-2. **The relay holds the only copy of old entries.** If it lost them after a trim, the snapshot still restores the state. The relay keeps one snapshot, the newest (Tom, 2026-11-24, section 16): if its files were damaged on the provider, the local database is the only other copy until the next snapshot. A device that has not read the entries a trim dropped cannot read them from the relay any more; it is told so and restores into a new home (section 14).
+2. **The relay holds the only copy of old entries.** If it lost them after a trim, the snapshot still restores the state. The relay keeps one snapshot, the newest (since 2026-11-24, section 16): if its files were damaged on the provider, the local database is the only other copy until the next snapshot. A device that has not read the entries a trim dropped cannot read them from the relay any more; it is told so and restores into a new home (section 14).
 3. **One signed entry per write.** A bulk import would make many entries. The move does not, because it publishes the existing files as the first snapshot.
 4. **The primary's home.** #1843 refuses a home whose personal database id is not derived from the recovery phrase. The move maps the registry onto the derived id while the store files stay as they are (inferred that they do not embed the id). So the primary can move in place by a snapshot of its existing files, without copying every record through the write call.
 5. **LastDB Cloud.** The relay needs the stream listing, and the trim call (section 14). Its file routes use presigned uploads. Section 13 says what is proven against the deployed DEV relay.
 
 ## 8. Decisions
 
-Tom approved the plan on 2026-11-22 ("All right, it's approved. Let's do it."), after it was put to him as: keep the cloud log as designed, keep the disk storage as it is, join them in one thin layer.
+The plan was approved on 2026-11-22 as: keep the cloud log as designed, keep the disk storage as it is, join them in one thin layer.
 
 Settled by the code check after that, within the plan: the hybrid order of section 4a, and no per-entry row for a personal database.
 
@@ -291,7 +291,7 @@ The spool keeps one small file for each accepted write in `ids/`, named by the m
 
 They are now kept for the newest 10,000 writes (`IDS_KEPT`) and for every entry the relay has not acknowledged, and the directory is trimmed every 2,500 acknowledged entries and at open. No format changes: a record is still a file with the same name and content. A client that retries a write older than the newest 10,000 accepted writes is taken to make a new write: it is applied, entered into the spool and signed again with the same body, which is the meaning of a retry that arrives that late. The old record would only have saved one duplicate entry. The scale step of `personal_database_proof.py` asserts that the directory stays below the bound.
 
-**26 November 2026: the write path no longer reads them.** The spool is the cloud log: it exists only to send this device's signed stream to the cloud, and the local node does not read its own entries back for a check (Tom, brain `decision-2026-11-26-local-node-never-reopens-its-own-mutation-log`). Only logs from other devices are opened. Every captured id is new by construction: an app write, an erase, an incorporated proposal and a replayed saved record each get a fresh UUIDv4 from the node, and a schema put or drop names its author millisecond, which the author clock puts above every earlier entry of the stream. Entries of other devices are applied under `replay_accepted` and never enter the local spool. So `accepted_mutation_seen` and its store read are gone; the format check, the repeat check inside one batch and the comparison with the queued writes stay, all in memory. The id records are still written and trimmed as above.
+**26 November 2026: the write path no longer reads them.** The spool is the cloud log: it exists only to send this device's signed stream to the cloud, and the local node does not read its own entries back for a check (decided 2026-11-26). Only logs from other devices are opened. Every captured id is new by construction: an app write, an erase, an incorporated proposal and a replayed saved record each get a fresh UUIDv4 from the node, and a schema put or drop names its author millisecond, which the author clock puts above every earlier entry of the stream. Entries of other devices are applied under `replay_accepted` and never enter the local spool. So `accepted_mutation_seen` and its store read are gone; the format check, the repeat check inside one batch and the comparison with the queued writes stay, all in memory. The id records are still written and trimmed as above.
 
 ### The move of the owner's home
 
@@ -377,7 +377,7 @@ Not proven against it, because the relay's process, request log and disk are not
 
 ## 14. What was built for step 6: the relay drops what a snapshot covers
 
-Basis: Tom, 2026-11-22: reuse the previous accepted machinery. The build before signed log (`d06054159`) already kept a covered log prefix and dropped it later, and this step keeps its shape and removes its separate state.
+Basis (2026-11-22): reuse the previous accepted machinery. The build before signed log (`d06054159`) already kept a covered log prefix and dropped it later, and this step keeps its shape and removes its separate state.
 
 ### What is reused, and what is not
 
@@ -392,7 +392,7 @@ Basis: Tom, 2026-11-22: reuse the previous accepted machinery. The build before 
 
 ### The rule
 
-- **When.** After the node has published a snapshot. A snapshot entry is `n`, and the node calls `log.trim` naming entry `n`. The relay therefore keeps one snapshot, with every entry after its positions (Tom, 2026-11-24: "just keep the latest one"; it was the two newest until then). A snapshot that finds nothing changed calls nothing. A call that fails is logged and is not an error of the snapshot: nothing was lost, and the next snapshot asks again with a newer entry.
+- **When.** After the node has published a snapshot. A snapshot entry is `n`, and the node calls `log.trim` naming entry `n`. The relay therefore keeps one snapshot, with every entry after its positions (since 2026-11-24; it was the two newest until then). A snapshot that finds nothing changed calls nothing. A call that fails is logged and is not an error of the snapshot: nothing was lost, and the next snapshot asks again with a newer entry.
 - **What one snapshot costs.** A restore uses the newest snapshot, and there is no older one to fall back to. A device that has not read up to the positions of a snapshot when it is named is behind the trim. It takes the newest snapshot in the same home when its node starts and keeps its own stream (`catch-up-at-startup.md`; until 2026-11-29 it restored into a new home). It had the time between two snapshots to catch up before.
 - **Who.** Only the owner's node key. The personal database only: every entry that would go must be a sealed `data` or `schema` entry (or a `snapshot` entry on the snapshot stream), else the call stops with 403 `namespace`. A shared database is never trimmed, because its members read the publisher's streams from the start.
 - **What the relay checks.** The named entry is stored, is a `snapshot` entry of the publisher on that stream, and its signature verifies. For each stream in `through`, the entry stored at the position hashes to the `entry_hash` the snapshot names, and the relay holds at least that many entries. Otherwise the call fails (400 `through`) and drops nothing from that stream.
@@ -463,7 +463,7 @@ A snapshot of a large home uploads tens of megabytes. Inside the turn, no entry 
 
 ## 16. The cloud matches the local store: one snapshot, and a sweep
 
-Basis: Tom, 2026-11-24: "You don't have to keep 2 new ones, just keep the latest one and make sure there's a way to reclaim the previous snapshots too." "Make sure that my cloud storage matches my local storage. There can be temporary disagreements [...] we're uploading a new snapshot and keeping the old snapshot until the new one has been verified." "Add that as a CI step so that we can make sure that the cloud doesn't grow beyond what the local has."
+Basis (2026-11-24): keep only the latest snapshot, with a way to reclaim the previous ones. Cloud storage matches local storage, with temporary disagreement allowed only while a new snapshot uploads and the old one is kept until the new one is verified. A CI step checks that the cloud does not grow beyond what the local database holds.
 
 ### The problem, measured
 

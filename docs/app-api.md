@@ -60,7 +60,7 @@ POST /v1/read
 { "reads": [
     { "schema": "notes/Note", "key": { "hash": "n1" } },
     { "schema": "notes/Tag",  "range": { "hash": "work" }, "limit": 100, "keys_only": true },
-    { "schema": "notes/Note", "via": "by_author", "range": { "hash": "tom" } },
+    { "schema": "notes/Note", "via": "by_author", "range": { "hash": "ana" } },
     { "database": "work", "schema": "notes/Note", "key": { "hash": "n1" } },
     { "schema": "notes/Note", "keys_only": true, "limit": 100 }
 ] }
@@ -88,7 +88,7 @@ POST /v1/read
 - `keys_only` returns keys without records. An app can list the keys of a schema
   a page at a time. There is no filter on a field value.
 - A `keys_only` read with neither `key` nor `range` lists the primary keys of the
-  schema's records (Tom, 2026-11-17). A page holds 100 keys unless `limit` says
+  schema's records. A page holds 100 keys unless `limit` says
   otherwise, and at most 1000. Follow `next_cursor` until it is null for all of
   them. It takes no `via`, no `file`, and no `file_dir`. An app that keeps
   something derived from a schema uses it to build and to rebuild.
@@ -1133,7 +1133,7 @@ directly.
   does not drop the grant. Remove does.
 - `post_install` is the step that runs after activation. The receipt does not
   record what those steps started. An app can declare an `uninstall` step list
-  in `lastdb-app.json`, in the same form as `post_install` (Tom, 2026-12-04).
+  in `lastdb-app.json`, in the same form as `post_install`.
   When a retained version that was not installed with `--inactive` has
   `post_install` steps, remove runs the `uninstall` list of the newest such
   version once, before it drops the grant or deletes a command link or a
@@ -1146,15 +1146,15 @@ directly.
 - Without an `uninstall` list, remove refuses such an app. The error names
   each version and the step's argv, and the app stays installed. The owner can
   state that those steps' services are stopped with `lastdb app remove <app>
-  --post-install-stopped` (Tom, 2026-12-02). The command does not check the
+  --post-install-stopped`. The command does not check the
   statement, and it does not guess a stop command or run `uninstall`. With the
   flag the removal is the same as for any other app. The result carries
   `post_install_stopped` and `post_install_steps_covered`, the sha and the
   step argv of each version the statement covered. An `--inactive` install did
   not run `post_install`, so those steps do not block removal. `prepare` runs
   inside the source tree and is not treated as a service step.
-- The declaration exists to record which app uses which schema (Tom,
-  2026-11-17). The node serves an app only the schemas it declared, so the
+- The declaration exists to record which app uses which schema. The
+  node serves an app only the schemas it declared, so the
   record stays true. On macOS, unless the process already runs inside an outer
   Seatbelt profile (`sandbox_check`) or `LASTDB_DISABLE_APP_SANDBOX=1` is set,
   `lastdb` always wraps launches and lifecycle steps (`prepare`, `probe`,
