@@ -108,3 +108,11 @@ pub fn describe(e: &reqwest::Error, url_hint: &str) -> String {
     };
     format!("{what}.{tail} {advice}")
 }
+
+/// A `map_err` closure: `"<what> failed: <describe>"`, for a request to `url`.
+pub fn context<'a>(
+    what: &'a str,
+    url: &'a impl AsRef<str>,
+) -> impl FnOnce(reqwest::Error) -> String + 'a {
+    move |e| format!("{what} failed: {}", describe(&e, url.as_ref()))
+}

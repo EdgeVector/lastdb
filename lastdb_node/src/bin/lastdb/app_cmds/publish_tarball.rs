@@ -5,6 +5,7 @@ use super::publish_credentials::{self, RegistryTarget};
 use app_identity_crypto::{canonicalize, sign, sign_tarball, PublisherDelegation, SigningKey};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use lastdb_node::cloud_backup_client::build_shared_http_client;
+use lastdb_node::net_error;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -68,12 +69,7 @@ async fn post_tarball(
         .json(req)
         .send()
         .await
-        .map_err(|e| {
-            format!(
-                "registry tarball upload failed: {}",
-                lastdb_node::net_error::describe(&e, endpoint.as_str())
-            )
-        })?;
+        .map_err(net_error::context("registry tarball upload", &endpoint))?;
     if resp.status().is_redirection() || resp.url() != &endpoint {
         return Err("registry tarball upload request redirected unexpectedly".into());
     }
