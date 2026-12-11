@@ -119,9 +119,8 @@ type Event = (&'static str, Vec<(&'static str, Value)>);
 
 /// The event a command reports when it begins. Only a funnel start has one.
 pub(crate) fn start_event(cmd: Option<&Command>) -> Option<Event> {
-    let backup = match cmd? {
-        Command::Backup(b) | Command::Cloud(CloudCommand::Backup(b)) => b,
-        _ => return None,
+    let (Command::Backup(backup) | Command::Cloud(CloudCommand::Backup(backup))) = cmd? else {
+        return None;
     };
     matches!(backup, BackupCommand::Connect(_)).then(|| ("cloud_signup_started", vec![]))
 }
