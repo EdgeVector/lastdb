@@ -72,7 +72,107 @@ pub fn spawn(host: Arc<Host>, shutdown: Arc<AtomicBool>) -> tokio::task::JoinHan
 pub async fn sync_once(host: &Arc<Host>) {
     let mut retries = Retries::default();
     let mut cached = BTreeMap::new();
-    one_turn(host, &mut cached, &mut retries).await;
+    one_turn(host, &mut cached, &mut retries, &BTreeSet::new()).await;
+}
+
+/// The longest an embedded node skips the turn of a database whose relay version did not move.
+/// A full turn after this renews grants and reads the inbox even when nothing changed.
+const UNCHANGED_SKIP: Duration = Duration::from_secs(5 * 60);
+
+/// What an embedded node keeps between its sync turns for `log.changed`.
+#[derive(Default)]
+pub struct Versions {
+    /// The relay revision each relay URL announced on the last turn.
+    revisions: BTreeMap<String, u32>,
+    /// The relay version of each database before its last clean turn, and when that turn ran.
+    seen: BTreeMap<String, (String, Instant)>,
+}
+
+/// One sync turn like [`sync_once`], for an embedded node that keeps `versions` between turns.
+/// Where the relay serves `log.changed`, one request asks the version of every database, and a
+/// database whose version did not move since its last clean turn, with no local work, skips its
+/// turn for up to [`UNCHANGED_SKIP`]. A relay that does not serve it gets the normal turn for
+/// every database.
+///
+/// Returns the databases whose turn ran: the ones that may have changed.
+pub async fn sync_changed(host: &Arc<Host>, versions: &mut Versions) -> Vec<String> {
+    let mut retries = Retries::default();
+    let mut cached = BTreeMap::new();
+    let observed = observe_versions(host, &mut cached, versions).await;
+    let now = Instant::now();
+    let skip: BTreeSet<String> = host
+        .databases
+        .all()
+        .into_iter()
+        .filter(|database| {
+            let Some(Some(version)) = observed.get(&database.id) else {
+                return false;
+            };
+            versions.seen.get(&database.id).is_some_and(|(seen, at)| {
+                seen == version && now.duration_since(*at) < UNCHANGED_SKIP
+            }) && !super::personal::pending(host, database)
+        })
+        .map(|database| database.id.clone())
+        .collect();
+    let ran = one_turn(host, &mut cached, &mut retries, &skip).await;
+    for (base, client) in &cached {
+        if let Some(revision) = client.announced_revision() {
+            versions.revisions.insert(base.clone(), revision);
+        }
+    }
+    for id in &ran {
+        match observed.get(id) {
+            Some(Some(version)) => {
+                versions.seen.insert(id.clone(), (version.clone(), now));
+            }
+            _ => {
+                versions.seen.remove(id);
+            }
+        }
+    }
+    ran
+}
+
+/// The relay version of each serving database, from one `log.changed` request for each relay
+/// URL that announced the feature on an earlier turn (at most 64 databases each). A database
+/// with no answer is absent; one the relay gave no version is `None`.
+async fn observe_versions(
+    host: &Arc<Host>,
+    cached: &mut BTreeMap<String, RelayClient>,
+    versions: &Versions,
+) -> BTreeMap<String, Option<String>> {
+    let mut by_base: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for database in host.databases.all() {
+        if !host.databases.is_serving(&database)
+            || mutation_log::DatabaseId::from_hex(&database.id).is_err()
+        {
+            continue;
+        }
+        let Some(base) = super::database_relay_url_by_id(host, &database.id) else {
+            continue;
+        };
+        let served = versions.revisions.get(&base).is_some_and(|revision| {
+            relay_protocol::supports(Some(*revision), relay_protocol::Feature::ChangedDatabases)
+        });
+        if served {
+            by_base.entry(base).or_default().push(database.id.clone());
+        }
+    }
+    let mut observed = BTreeMap::new();
+    for (base, ids) in by_base {
+        let Ok(client) = client_for_base(host, cached, &base) else {
+            continue;
+        };
+        for chunk in ids.chunks(relay_protocol::MAX_CHANGED_DATABASES) {
+            match client.changed(chunk).await {
+                Ok(answer) => observed.extend(answer),
+                Err(err) => {
+                    tracing::debug!(target: "lastdbd::log_sync", %base, %err, "log.changed failed; every database runs its turn");
+                }
+            }
+        }
+    }
+    observed
 }
 
 /// Resolves once the stop flag or a soft-restart request is set.
@@ -209,7 +309,7 @@ async fn run_turn_and_pause(
     }
     host.cloud_sync.clear_turn_error();
     retries.begin_round(host);
-    one_turn(host, cached, retries).await;
+    one_turn(host, cached, retries, &BTreeSet::new()).await;
     if !crate::soft_restart::requested() {
         wake::pause_unless_wake(&host.home, retries.pause()).await;
     }
@@ -248,18 +348,25 @@ fn database_is_owned(host: &Host, database_id: &str) -> bool {
 
 /// One turn of every open database that has a resolved relay URL, the default database first.
 /// Uncaptured personal databases on accountless nodes resolve no relay URL and are skipped.
+/// `skip` names databases whose turn does not run (the daemon passes none). Returns the
+/// databases whose turn ran clean.
 async fn one_turn(
     host: &Arc<Host>,
     cached: &mut BTreeMap<String, RelayClient>,
     retries: &mut Retries,
-) {
+    skip: &BTreeSet<String>,
+) -> Vec<String> {
+    let mut ran = Vec::new();
     open_waiting_databases(host, retries).await;
     let home_base = host.relay_base_url();
     let mut databases = host.databases.all();
     databases.sort_by_key(|database| database.id != host.owned.default_id());
     for database in databases {
         if crate::soft_restart::requested() {
-            return;
+            return ran;
+        }
+        if skip.contains(&database.id) {
+            continue;
         }
         let base = super::database_relay_url_by_id(host, &database.id);
         retries.select_database(&database.id, base.as_deref());
@@ -286,11 +393,15 @@ async fn one_turn(
             }
         };
         let fast_proof = retry::fast_proof_relay(&base);
-        run_database_turn(host, client, database, retries, fast_proof, owned).await;
+        let id = database.id.clone();
+        if run_database_turn(host, client, database, retries, fast_proof, owned).await {
+            ran.push(id);
+        }
     }
     if let Some(revision) = announced_revision(host, cached) {
         host.cloud_sync.record_relay_revision(revision);
     }
+    ran
 }
 
 fn client_for_base<'a>(
@@ -327,7 +438,7 @@ async fn run_database_turn(
     retries: &mut Retries,
     fast_proof: bool,
     owned: bool,
-) {
+) -> bool {
     let one = Seen::before(host, database);
     let id = one.database.id.as_str();
     let turn = Box::pin(super::personal::turn(host, client, &one.database)).await;
@@ -336,7 +447,7 @@ async fn run_database_turn(
         retries.hold(id);
         tracing::warn!(target: "lastdbd::log_sync", %id, %reason, "sync paused for this database");
         host.cloud_sync.record_turn(id, Some(reason), owned);
-        return;
+        return false;
     }
     match turn {
         Ok(outcome) => {
@@ -356,6 +467,7 @@ async fn run_database_turn(
             };
             retries.poll_after(id, &plan);
             host.cloud_sync.record_turn(id, None, owned);
+            true
         }
         Err(err) => {
             if let Some(status) = permanent {
@@ -384,6 +496,7 @@ async fn run_database_turn(
             }
             host.cloud_sync
                 .record_turn(id, Some(super::personal::normalize_error(&err)), owned);
+            false
         }
     }
 }

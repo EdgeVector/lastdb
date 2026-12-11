@@ -110,6 +110,7 @@ POST /relay/v1/blob/get
 POST /relay/v1/blob/list
 POST /relay/v1/blob/drop
 POST /relay/v1/database/reset
+POST /relay/v1/log/changed
 ```
 
 Batching/caps match cloud-api. **Every** relay request is signed
@@ -706,6 +707,30 @@ only as the first step of a first snapshot.
   repeats the same request.
 - The answer is `{done, entries_deleted, blobs_deleted, released_bytes}`.
 
+### `log.changed`
+
+Revision 10 (`Feature::ChangedDatabases`). `POST /relay/v1/log/changed` with
+`{database_id, databases}` answers one version for each of up to `MAX_CHANGED_DATABASES`
+(64) databases in one signed request, so a node that holds several databases (a phone with
+Family and Friends) asks once which of them moved instead of running a turn for each.
+
+- The form is `LogChangedRequest::check`: `databases` is 1 to 64 distinct 64-hex ids and
+  starts with `database_id`, which the signed header names. Otherwise **400**
+  `invalid_request` naming `databases`.
+- Each database is gated like `log.read`: a database the caller may not read, or one the
+  relay does not hold, gets no `version`, and the request still answers 200, so one database
+  never fails the others and the answer does not tell the two cases apart.
+- `version` is `relay_protocol::database_version` of every stream head the relay holds for
+  the database: SHA-256 over sorted `<writer>:<device>:<head_seq>:<head_hash>` lines. It
+  changes when any stream gains an entry, and only then. Both relays call the same function.
+- The answer is `{databases: [{database_id, version?}]}` in request order.
+- Only the embedded node uses it (`log_sync::sync_changed`, FFI `Node::sync_changed`), and
+  only on a relay that announced revision 10 on an earlier turn. A database skips its turn
+  when its version equals the version before its last clean turn, it has no local work, and
+  that turn ran less than five minutes ago; the full turn after five minutes renews grants
+  and reads the inbox. A failed `log.changed` (an older relay, 404, a network error) skips
+  nothing. The daemon loop does not use it and is unchanged.
+
 ## v3 map
 
 | v3 | Relay |
@@ -844,8 +869,8 @@ made required, a changed type or a removed route is a breaking change and needs 
   - `contracts/relay_protocol` defines request signing and verification (`sign_request_headers`,
     `verify_request`), protocol caps (`MAX_BATCH`, `LIST_PAGE`, `PLATFORM_PAYLOAD_MAX_BYTES`,
     `BATCH_BYTES`, `CURSOR_MAX_LEN`, `MAX_SEGMENT_BYTES`, `MAX_DROP_HEADS`, `MAX_DROP_DIGESTS`,
-    `MAX_MEMBER_FUTURE_SKEW_MS`, `CHECKSUM_SHA256_HEADER`), canonical `error_fields`, request validators (`LogReadRequest::check`,
-    `LogStreamsRequest::check`, `LogTrimRequest::check`, `BlobPutRequest::check`,
+    `MAX_MEMBER_FUTURE_SKEW_MS`, `MAX_CHANGED_DATABASES`, `CHECKSUM_SHA256_HEADER`), `database_version`, canonical `error_fields`, request validators (`LogReadRequest::check`,
+    `LogStreamsRequest::check`, `LogChangedRequest::check`, `LogTrimRequest::check`, `BlobPutRequest::check`,
     `BlobGetRequest::check`, `BlobListRequest::check`, `BlobDropRequest::check`,
     `SegmentAppend::check`), NDJSON segment framing (`encode_segment`, `decode_segment`),
     `SnapshotManifest`, presigned URL/header validation (`presigned`), and cleanup rules

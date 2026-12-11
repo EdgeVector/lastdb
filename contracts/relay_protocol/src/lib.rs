@@ -71,7 +71,8 @@ pub const PROTOCOL: &str = "1";
 /// Revision 8 raises `blob.drop` `heads` from 32 to 1024, enforces `MAX_MEMBER_FUTURE_SKEW_MS`
 /// on member `data` entries, and exposes `x-relay-limits` in the generated OpenAPI document.
 /// Revision 9 adds `database.reset`: the publisher erases a personal database with no tombstone.
-pub const REVISION: u32 = 9;
+/// Revision 10 adds `log.changed`: one version for each of up to 64 databases in one request.
+pub const REVISION: u32 = 10;
 
 /// The revision as a relay announces it and the OpenAPI document names it:
 /// `<PROTOCOL>.<REVISION>`, for example `1.1`.
@@ -113,14 +114,17 @@ pub enum Feature {
     ExpandedDropHeads,
     /// `database.reset`: the publisher erases a personal database with no tombstone.
     DatabaseReset,
+    /// `log.changed`: one version for each of up to 64 databases.
+    ChangedDatabases,
 }
 
 impl Feature {
     /// Every feature, oldest first. A node reports each one for its relay.
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 4] = [
         Self::WriterQualifiedStreams,
         Self::ExpandedDropHeads,
         Self::DatabaseReset,
+        Self::ChangedDatabases,
     ];
 
     /// The revision that first serves the feature.
@@ -130,6 +134,7 @@ impl Feature {
             Self::WriterQualifiedStreams => 3,
             Self::ExpandedDropHeads => 8,
             Self::DatabaseReset => 9,
+            Self::ChangedDatabases => 10,
         }
     }
 
@@ -140,6 +145,7 @@ impl Feature {
             Self::WriterQualifiedStreams => "writer_qualified_streams",
             Self::ExpandedDropHeads => "expanded_drop_heads",
             Self::DatabaseReset => "database_reset",
+            Self::ChangedDatabases => "changed_databases",
         }
     }
 }
@@ -216,11 +222,13 @@ pub enum Route {
     BlobDrop,
     /// Erase a personal database with no tombstone (publisher only).
     DatabaseReset,
+    /// One version for each of up to 64 databases the caller reads.
+    LogChanged,
 }
 
 impl Route {
     /// Every route, in the order the OpenAPI document lists them.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::LogAppend,
         Self::LogRead,
         Self::LogStreams,
@@ -230,6 +238,7 @@ impl Route {
         Self::BlobList,
         Self::BlobDrop,
         Self::DatabaseReset,
+        Self::LogChanged,
     ];
 
     /// The path, which is also the path the signature covers.
@@ -245,6 +254,7 @@ impl Route {
             Self::BlobList => "/relay/v1/blob/list",
             Self::BlobDrop => "/relay/v1/blob/drop",
             Self::DatabaseReset => "/relay/v1/database/reset",
+            Self::LogChanged => "/relay/v1/log/changed",
         }
     }
 
@@ -262,7 +272,7 @@ impl Route {
                 &[400, 401, 403, 404, 409, 426, 429, 500]
             }
             Self::LogRead => &[400, 401, 403, 404, 410, 426, 429, 500],
-            Self::LogStreams | Self::BlobList => &[400, 401, 403, 426, 429, 500],
+            Self::LogStreams | Self::BlobList | Self::LogChanged => &[400, 401, 403, 426, 429, 500],
             Self::LogTrim | Self::BlobGet => &[400, 401, 403, 404, 426, 429, 500],
             Self::DatabaseReset => &[400, 401, 403, 409, 426, 429, 500],
         }
@@ -310,6 +320,10 @@ endpoint!(
 endpoint!(
     /// `log.streams`.
     LogStreams, LogStreams, LogStreamsRequest, LogStreamsAnswer
+);
+endpoint!(
+    /// `log.changed`.
+    LogChanged, LogChanged, LogChangedRequest, LogChangedAnswer
 );
 endpoint!(
     /// `log.trim`.

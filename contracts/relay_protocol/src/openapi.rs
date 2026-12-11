@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 
 use crate::{
     answer_headers, headers, revision, BlobDrop, BlobGet, BlobList, BlobPut, DatabaseReset,
-    Endpoint, ErrorAnswer, LogAppend, LogRead, LogStreams, LogTrim, PROTOCOL,
+    Endpoint, ErrorAnswer, LogAppend, LogChanged, LogRead, LogStreams, LogTrim, PROTOCOL,
 };
 
 /// Every request and answer type, so one schema run collects them all as named definitions.
@@ -22,6 +22,7 @@ struct Contract {
     blob_list: (crate::BlobListRequest, crate::BlobListAnswer),
     blob_drop: (crate::BlobDropRequest, crate::BlobDropAnswer),
     database_reset: (crate::DatabaseResetRequest, crate::DatabaseResetAnswer),
+    log_changed: (crate::LogChangedRequest, crate::LogChangedAnswer),
     snapshot_manifest: crate::SnapshotManifest,
     error: ErrorAnswer,
 }
@@ -67,6 +68,10 @@ pub fn document() -> Value {
             "databaseReset",
             "Erase a personal database with no tombstone (publisher only).",
         ),
+        operation::<LogChanged>(
+            "logChanged",
+            "One version for each of up to 64 databases the caller reads.",
+        ),
     ] {
         paths.insert(path, item);
     }
@@ -81,6 +86,7 @@ pub fn document() -> Value {
             "list_page": crate::LIST_PAGE,
             "max_batch": crate::MAX_BATCH,
             "max_drop_digests": crate::MAX_DROP_DIGESTS,
+            "max_changed_databases": crate::MAX_CHANGED_DATABASES,
             "max_drop_heads": crate::MAX_DROP_HEADS,
             "max_member_future_skew_ms": crate::MAX_MEMBER_FUTURE_SKEW_MS,
         },

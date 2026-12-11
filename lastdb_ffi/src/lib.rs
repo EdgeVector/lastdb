@@ -83,6 +83,17 @@ impl Node {
         self.inner.sync_tick().map_err(FfiError::node)
     }
 
+    /// One sync turn that skips the databases the relay reports unchanged, and returns the ids of
+    /// the databases whose turn ran: the ones whose records may have changed. A relay that does
+    /// not serve `log.changed` runs and returns every database.
+    ///
+    /// # Errors
+    ///
+    /// The node is closed, or catch-up could not reopen the store.
+    pub fn sync_changed(&self) -> Result<Vec<String>, FfiError> {
+        self.inner.sync_changed().map_err(FfiError::node)
+    }
+
     /// Store `body` at `key` in the app namespace `{namespace}/Item`.
     ///
     /// # Errors

@@ -2,7 +2,8 @@
 
 use crate::{
     error_fields, is_hex64, BlobGetRequest, BlobListRequest, BlobPutRequest, BlobPutStage,
-    LogReadRequest, LogStreamsRequest, LogTrimRequest, Refusal, CURSOR_MAX_LEN, MAX_BATCH,
+    LogChangedRequest, LogReadRequest, LogStreamsRequest, LogTrimRequest, Refusal, CURSOR_MAX_LEN,
+    MAX_BATCH, MAX_CHANGED_DATABASES,
 };
 
 impl LogReadRequest {
@@ -83,6 +84,31 @@ impl LogStreamsRequest {
         }
         if self.writer_key.as_deref().is_some_and(|k| !is_hex64(k)) {
             return Err(Refusal::invalid(error_fields::WRITER_KEY));
+        }
+        Ok(())
+    }
+}
+
+impl LogChangedRequest {
+    /// Validate `database_id` and `databases`.
+    ///
+    /// # Errors
+    ///
+    /// Returns 400 `invalid_request` naming `database_id` or `databases`.
+    pub fn check(&self) -> Result<(), Refusal> {
+        if !is_hex64(&self.database_id) {
+            return Err(Refusal::invalid(error_fields::DATABASE_ID));
+        }
+        if self.databases.is_empty()
+            || self.databases.len() > MAX_CHANGED_DATABASES
+            || self.databases[0] != self.database_id
+            || !self.databases.iter().all(|id| is_hex64(id))
+        {
+            return Err(Refusal::invalid(error_fields::DATABASES));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        if !self.databases.iter().all(|id| seen.insert(id.as_str())) {
+            return Err(Refusal::invalid(error_fields::DATABASES));
         }
         Ok(())
     }

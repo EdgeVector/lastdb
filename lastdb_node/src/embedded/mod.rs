@@ -57,6 +57,8 @@ pub struct Node {
     #[cfg(feature = "embedded")]
     relay_url: Option<String>,
     host: RwLock<Option<Arc<Host>>>,
+    /// What [`Self::sync_changed`] keeps between turns.
+    versions: std::sync::Mutex<crate::log_sync::Versions>,
     _lock: HomeLock,
 }
 
@@ -132,6 +134,7 @@ impl Node {
             #[cfg(feature = "embedded")]
             relay_url,
             host: RwLock::new(Some(host)),
+            versions: std::sync::Mutex::default(),
             _lock: lock,
         })
     }
@@ -181,6 +184,38 @@ impl Node {
             return self.catch_up_in_process();
         }
         Ok(())
+    }
+
+    /// One sync turn that skips the databases the relay reports unchanged (`log.changed`), and
+    /// returns the ids of the databases whose turn ran: the ones that may have changed. On a
+    /// relay that does not serve `log.changed` every database runs and is returned. An embedded
+    /// build that fell behind catches up in this process before returning.
+    ///
+    /// # Errors
+    ///
+    /// The node is closed, or catch-up could not reopen the store.
+    pub fn sync_changed(&self) -> Result<Vec<String>, String> {
+        let mut versions =
+            std::mem::take(&mut *self.versions.lock().unwrap_or_else(PoisonError::into_inner));
+        let ran = self.with_host(|host| {
+            let host = Arc::clone(host);
+            run_on_worker(&self.rt, async move {
+                let ran = crate::log_sync::sync_changed(&host, &mut versions).await;
+                Ok((ran, versions))
+            })
+        });
+        let ran = match ran {
+            Ok((ran, kept)) => {
+                *self.versions.lock().unwrap_or_else(PoisonError::into_inner) = kept;
+                ran
+            }
+            Err(err) => return Err(err),
+        };
+        #[cfg(feature = "embedded")]
+        if crate::in_process::requested(&self.home) {
+            self.catch_up_in_process()?;
+        }
+        Ok(ran)
     }
 
     /// Write `body` at `key` in the app namespace. The record lives in the
