@@ -1076,6 +1076,17 @@
               "string",
               "null"
             ]
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UsageLink"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Anonymous usage link, sent only when this home has usage counts on (docs/privacy.md).\nLastDB Cloud passes it to Stripe as metadata, never stores it in the account, and uses\nit for the one event `cloud_subscription_active`."
           }
         },
         "type": "object"
@@ -1752,6 +1763,46 @@
           "tarball_sha256",
           "size",
           "status"
+        ],
+        "type": "object"
+      },
+      "UsageLink": {
+        "description": "The fields of a usage event envelope that LastDB Cloud cannot know itself.\nEvery value is checked against the `usage_events` allowlist; none is free text.",
+        "properties": {
+          "arch": {
+            "description": "`arm64` or `x86_64`.",
+            "type": "string"
+          },
+          "channel": {
+            "description": "`stable`, `nightly` or `dev`.",
+            "type": "string"
+          },
+          "install_id": {
+            "description": "The random install id (UUID v4) of this home's usage counts.",
+            "type": "string"
+          },
+          "os": {
+            "description": "`macos` or `linux`.",
+            "type": "string"
+          },
+          "os_major": {
+            "description": "Major OS version.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "description": "LastDB version of the node.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "install_id",
+          "version",
+          "channel",
+          "os",
+          "os_major",
+          "arch"
         ],
         "type": "object"
       },

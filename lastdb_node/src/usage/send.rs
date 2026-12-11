@@ -76,6 +76,20 @@ fn now_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
 }
 
+/// The envelope fields of this process, for the checkout request (see [`super::checkout_link`]).
+pub(super) fn link(install_id: String) -> lastdb_cloud_api::auth::UsageLink {
+    let version = crate::version::build_version();
+    let (os, os_major) = os_info();
+    lastdb_cloud_api::auth::UsageLink {
+        install_id,
+        version: version.to_owned(),
+        channel: channel(version).to_owned(),
+        os: os.to_owned(),
+        os_major,
+        arch: arch().to_owned(),
+    }
+}
+
 fn post(base: &str, install_id: &str, event: &str, props: &[(String, Value)]) -> Option<()> {
     let version = crate::version::build_version();
     let (os, os_major) = os_info();

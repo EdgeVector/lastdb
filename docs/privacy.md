@@ -81,8 +81,9 @@ developers get stuck. It never holds your data.
   values from a fixed list (for example `nodes: "2"` or `audience: "private"`).
 - **The install id:** a random UUID made on first use and stored in
   `<home>/telemetry/install-id`. It is not made from your keys, recovery phrase,
-  user name, host name or paths, and it is not linked to a LastDB Cloud account.
-  `lastdb telemetry reset-id` makes a new one.
+  user name, host name or paths, and LastDB Cloud does not store it with your
+  account. There is one exception, described under "The one event the server
+  sends". `lastdb telemetry reset-id` makes a new one.
 - **What it never holds:** your IP address (LastDB Cloud drops it and does not
   forward it), host or user names, paths, emails, account ids, node or identity
   keys, database ids, app ids, schema names, record contents or counts, exact
@@ -98,7 +99,8 @@ developers get stuck. It never holds your data.
   - Developer tools: `dev_init`, `dev_up`, `dev_install`, `dev_check_ok`,
     `dev_check_failed`.
   - LastDB Cloud: `cloud_signup_started`, `cloud_account_created`,
-    `cloud_checkout_started`, `backup_snapshot_done`, `restore_done`.
+    `cloud_checkout_started`, `cloud_subscription_active` (sent by the server, see
+    below), `backup_snapshot_done`, `restore_done`.
   - Apps: `app_publish_dry_run`, `app_publish`, `app_install`, `app_upgrade`,
     `app_uninstall`.
   - Sharing: `share_link_created`, `share_joined`, `device_paired`.
@@ -107,6 +109,20 @@ developers get stuck. It never holds your data.
     `network` or `auth`, never the error text).
   - Once a day: `daily_active` (buckets such as the number of apps "2-5", and
     whether LastDB Cloud is set up).
+- **The one event the server sends:** `cloud_subscription_active` is sent by
+  LastDB Cloud, not by your machine, when your paid subscription becomes active.
+  So that it can be counted with the earlier steps of the same install, `lastdb
+  cloud payment checkout` sends your install id and the version, channel, OS and
+  CPU fields of one event along with the checkout request. This happens only when
+  usage counts are on for that home. LastDB Cloud hands these values to Stripe as
+  metadata on the subscription. It does not write them to your account or payment
+  record, and it does not log them. When the subscription turns active, it reads
+  them back and sends the one event, with the same allowlist and the same
+  forwarding as above: no IP address and no person profile. The event holds no
+  account id, email or payment detail. The install id is only joined to your
+  subscription inside Stripe's record of that subscription. If usage counts are
+  off, nothing is sent with the checkout and no event is sent. Run `lastdb
+  telemetry reset-id` before checkout if you want this event to carry a new id.
 - **Turn off:**
   - `lastdb telemetry usage off` (and `lastdb telemetry usage on` to undo it).
   - `LASTDB_TELEMETRY=off` (also turns off crash reports).
