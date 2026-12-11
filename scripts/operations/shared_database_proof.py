@@ -347,9 +347,10 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     print(f"self restarts: {OUTCOMES['self_restarts']}", flush=True)
     if not relay.deployed:
         OUTCOMES["upgrade_hold"] = prove_upgrade_hold(pub, pub2, keyed, relay, wait)
-    OUTCOMES["cleanup"] = prove_cleaned(relay, pub, (pub, a, b, d), {"circles": pub.db, "keyed": keyed}, cli)
-    OUTCOMES.update(prove_table(pub, pub2, a, c, wait, relay))
     OUTCOMES["share_cli"] = prove_share_cli(pub, a, wait)
+    OUTCOMES["cleanup"] = prove_cleaned(relay, pub, (pub, a, b, d),
+                                        {"circles": pub.db, "keyed": keyed, "share-cli": OUTCOMES["share_cli"]["database"]}, cli)
+    OUTCOMES.update(prove_table(pub, pub2, a, c, wait, relay))
 
 
 def main():

@@ -1,4 +1,4 @@
-"""Step 15: share a database with the `lastdb share` commands alone, and end a member's access.
+"""Step 8b (before the relay cleanup, which sweeps its database too): share a database with the `lastdb share` commands alone, and end a member's access.
 
 The publisher makes a database, a link and a grant; the member accepts the link; the
 publisher lists the members and removes one. Every sharing call is the `lastdb` CLI on the
@@ -115,5 +115,5 @@ def prove_share_cli(pub, member, wait):
     member.db = keep_db
     print(f"15. share CLI: link, accept, grant (submit), members, remove; access ended at "
           f"{removed['access_ends_at']} and was not renewed", flush=True)
-    return {"database": database[:12], "first_end_ms": first_end, "access_ends_at": removed["access_ends_at"],
+    return {"database": database, "first_end_ms": first_end, "access_ends_at": removed["access_ends_at"],
             "renewal_stopped": True, "member_left": True}
