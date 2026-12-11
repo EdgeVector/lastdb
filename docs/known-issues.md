@@ -32,16 +32,6 @@ differ from stable's.
 
 ## Local development
 
-### `lastdb dev up --preset org --env dev` can stop when the second member accepts a shared database
-
-**Symptom:** the org preset against LastDB Cloud DEV stops at the database
-accept step with `POST /v1/x/databases returned HTTP 404` and a message that the
-database is not open on this node.
-
-**Workaround:** Use the default single-node preset (`lastdb dev up`) for app
-development. If you need the org preset, open an issue with your
-`lastdb --version` and the full output.
-
 ### `lastdb dev status --json` can report `database: null` for a single-node session
 
 The top-level `database` field is `null` when the session has one node. Read the
