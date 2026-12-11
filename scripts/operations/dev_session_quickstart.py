@@ -90,7 +90,10 @@ def json_bytes(value):
 
 
 def sign_entry(listing, publisher, source_override=None, sha_override=None, version_override=None):
-    entry = {key: value for key, value in listing.items() if key != "description"}
+    # The publisher signs the listing without its description and without the empty key and
+    # signature fields a dry run prints.
+    entry = {key: value for key, value in listing.items()
+             if key not in ("description", "publisher_key", "publisher_sig")}
     for key, val in (("source", source_override), ("sha", sha_override), ("app_version", version_override)):
         if val:
             entry[key] = val

@@ -141,6 +141,8 @@ def install_local_app(apps_root, app_id, extensions, script_text, access=None, s
     manifest = {
         "app_id": app_id, "version": "1.0.0", "app_api_version": contract.APP_API_VERSION,
         "source": f"https://github.com/example/{app_id}.git",
+        "metadata": {"display_name": app_id, "description": "App of the record home binding proof."},
+        "access": {"read": [], "write": [], "extensions": []},
         "install": {
             "links": [{"source": f"bin/{app_id}", "command": app_id}],
             "probe": [{"argv": ["true"]}],
