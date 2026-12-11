@@ -190,7 +190,7 @@ pub async fn catch_up_at_start(host: &Arc<crate::host::Host>) {
     let failures = personal::catch_up_at_start(host).await;
     personal::settle_replacing_at_start(host, &failures).await;
 }
-pub use spawn::{spawn, sync_changed, sync_once, Versions};
+pub use spawn::{note_write, spawn, sync_changed, sync_once, Versions};
 
 /// Ask the embedded catch-up to run for `database_id`. The shipping daemon
 /// does not call this: a device that fell behind re-execs instead.

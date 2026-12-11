@@ -177,6 +177,7 @@ async fn put(host: &crate::host::Host, write: SocialWrite<'_>) -> Result<String,
         .write_mutations_receipt(vec![mutation])
         .await
         .map_err(|error| error.to_string())?;
+    crate::log_sync::note_write(&host.home, write.database);
     let found = read_live(&store, write.schema, &key).await?;
     found
         .map(|record| record.revision)
@@ -245,6 +246,7 @@ async fn delete(
         .write_mutations_receipt(vec![mutation])
         .await
         .map_err(|error| error.to_string())?;
+    crate::log_sync::note_write(&host.home, database);
     Ok(true)
 }
 
