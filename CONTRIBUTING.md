@@ -101,3 +101,14 @@ Titles that start with `fix` or the `bug` label go under Fixes. Titles that star
 
 By contributing, you agree that your contributions are licensed under the
 [Apache License 2.0](LICENSE).
+
+## Questions and support
+
+Ask questions in [GitHub Discussions, Q&A](https://github.com/EdgeVector/lastdb/discussions/categories/q-a).
+Start with "How to get help", which lists what to include. Report bugs with an
+[issue](https://github.com/EdgeVector/lastdb/issues/new/choose). Report security problems as
+[SECURITY.md](SECURITY.md) describes.
+
+We reply to every question and issue within 2 working days. Working days are Monday to Friday. A
+reply may be a request for more detail or a pointer to the docs; it is not a promise to fix the
+problem in that time.
