@@ -91,7 +91,7 @@ fn prove() -> Result<(), String> {
 /// Contact-first: each phone holds the other's node key, and both compute addr(n). The
 /// owner seals the invite at slot 0; the slot is write-once.
 fn invite(pair: &Pair) -> Result<(String, String), String> {
-    let (owner, friend) = (&pair.owner, &pair.friend);
+    let (owner, friend): (&Node, &Node) = (&pair.owner, &pair.friend);
     let slot0 = owner.contact_address(&pair.friend_key, 0).map_err(err)?;
     if friend.contact_address(&pair.owner_key, 0).map_err(err)? != slot0 {
         return Err("the two contacts computed different addresses".into());
@@ -152,7 +152,7 @@ fn invite(pair: &Pair) -> Result<(String, String), String> {
 /// The owner opens the acceptance, grants `submit` for 7 days, and returns the read link
 /// as join material at the next slot.
 fn respond(pair: &Pair, invite_id: &str, secret: &str) -> Result<(), String> {
-    let owner = &pair.owner;
+    let owner: &Node = &pair.owner;
     let now = now_ms();
     let fetched = owner
         .mailbox_get(&response_address(secret))
@@ -183,7 +183,7 @@ fn respond(pair: &Pair, invite_id: &str, secret: &str) -> Result<(), String> {
 
 /// The friend opens the join material, adds Friends, and reads the owner's post.
 fn join(pair: &Pair) -> Result<(), String> {
-    let friend = &pair.friend;
+    let friend: &Node = &pair.friend;
     let slot1 = friend.contact_address(&pair.owner_key, 1).map_err(err)?;
     let fetched = friend
         .mailbox_get(&slot1)
@@ -217,7 +217,8 @@ fn join(pair: &Pair) -> Result<(), String> {
 /// The friend comments; the owner's node accepts it; the friend may not change the
 /// owner's post; the owner deletes the comment, and the friend sees it gone.
 fn comment(pair: &Pair) -> Result<(), String> {
-    let (owner, friend, friends) = (&pair.owner, &pair.friend, &pair.friends);
+    let (owner, friend, friends): (&Node, &Node, &String) =
+        (&pair.owner, &pair.friend, &pair.friends);
     let hash = format!("social/Post:{POST}");
     let read = |node: &Node| {
         node.get_record(friends, "social/Comment", &hash, Some("c1".into()))
