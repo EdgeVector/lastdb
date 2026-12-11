@@ -4,7 +4,8 @@
 Install from the public Homebrew tap, run `lastdb setup`, then follow the commands of
 docs/develop-app.md as written: create the starter, install its dependencies, start a dev
 session, install the app, run the round trip, run `dev check`, and run the publish dry run
-against a Git checkout with an HTTPS origin. Each step asserts its real output.
+against a Git checkout with an HTTPS origin, then the documented publish check against PROD,
+which must stop at the `account` stage (no account is created and nothing is sent). Each step asserts its real output.
 Stdlib only. Run it on a runner that has Homebrew, Python 3 and Bun and no LastDB.
 """
 import argparse
@@ -52,6 +53,13 @@ def guide_commands(heading, index=0):
     blocks = re.findall(r"^[ \t]*```sh\n(.*?)^[ \t]*```$", section, re.M | re.S)
     lines = re.sub(r"\\\n\s*", " ", "\n".join(re.sub(r"^[ \t]+", "", b, flags=re.M) for b in blocks[index:index + 1]))
     return [line for line in lines.splitlines() if line.strip()]
+
+
+def guide_line(heading, needle):
+    """The one command line of a heading's sh blocks that holds `needle`."""
+    found = [line for index in range(8) for line in guide_commands(heading, index) if needle in line]
+    require(len(found) == 1, f"the guide has {len(found)} commands with {needle!r}, expected one")
+    return found[0]
 
 
 def install_and_setup(expected_version):
@@ -113,6 +121,27 @@ def check_and_preview(source):
     require(result["listing"].get("app_id") == APP or APP in json.dumps(result["listing"]),
             "the dry run listing does not name the app")
     step("app publish --dry-run", f"ok: true, listing names commit {head[:12]}")
+    check_prod_publish(source)
+
+
+def check_prod_publish(source):
+    """The documented `app publish --check`, aimed at PROD from a home that has no account.
+
+    No account is made and nothing is sent. Every local stage passes. The `account` stage is
+    the first and only failure: that is the gate an outside developer meets before signing up.
+    """
+    line = guide_line("## Publish a release", "app publish --manifest lastdb-app.json --channel next --check") + " --env prod"
+    out = run(["bash", "-eu", "-o", "pipefail", "-c", line], cwd=source, expected=1)
+    report = json.loads(out)
+    stages = {check["name"]: check for check in report["checks"]}
+    failed = sorted(name for name, check in stages.items() if check["status"] == "fail")
+    require(report.get("ok") is False and report.get("sent") is False and failed == ["account"],
+            f"the PROD publish check should stop only at `account`; failed: {failed}: {out[:1500]}")
+    passed = sorted(name for name, check in stages.items() if check["status"] == "pass")
+    for name in ("registry_target", "publisher_key", "signature", "source_tarball"):
+        require(name in passed, f"the PROD publish check did not pass `{name}`: {out[:1500]}")
+    step("app publish --check --env prod", f"passed {', '.join(passed)}; stopped at account: "
+         f"{stages['account']['detail'][:120]}")
 
 
 def main():
