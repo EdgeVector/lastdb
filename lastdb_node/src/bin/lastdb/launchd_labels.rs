@@ -14,6 +14,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(crate) const DAEMON_BASE: &str = "com.edgevector.lastdbd";
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) const REGISTRY_BASE: &str = "com.edgevector.lastdb-app-registry";
 
 static REPLACE: AtomicBool = AtomicBool::new(false);
@@ -87,6 +88,7 @@ pub(crate) fn label_for(base: &str, home: &Path) -> String {
 }
 
 /// The part of `label` after `base` (empty for the unsuffixed label).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn suffix_after(base: &str, label: &str) -> String {
     label.strip_prefix(base).unwrap_or_default().to_owned()
 }
