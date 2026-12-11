@@ -257,17 +257,17 @@ class NodeHttpTransport implements Transport {
 
     return new Promise((resolve, reject) => {
       let settled = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
+      const clock: { deadline?: ReturnType<typeof setTimeout> } = {};
       const finish = (value: { status: number; retryAfter?: number; buf: Buffer }): void => {
         if (settled) return;
         settled = true;
-        if (timer !== undefined) clearTimeout(timer);
+        clearTimeout(clock.deadline);
         resolve(value);
       };
       const fail = (err: Error): void => {
         if (settled) return;
         settled = true;
-        if (timer !== undefined) clearTimeout(timer);
+        clearTimeout(clock.deadline);
         reject(
           err instanceof TransportError
             ? err
@@ -315,8 +315,8 @@ class NodeHttpTransport implements Transport {
         req.destroy();
         req.socket?.unref();
       };
-      timer = setTimeout(expire, timeoutMs);
-      if (settled) clearTimeout(timer);
+      clock.deadline = setTimeout(expire, timeoutMs);
+      if (settled) clearTimeout(clock.deadline);
       req.on('timeout', expire);
       req.on('error', fail);
       if (payload !== undefined) req.write(payload);
