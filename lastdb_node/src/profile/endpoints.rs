@@ -186,6 +186,13 @@ impl Environment {
         })
     }
 
+    /// The environment the process was told to use (`LASTDB_ENV`, `--env`, or a pinned home),
+    /// or `None` when nothing set one.
+    #[must_use]
+    pub fn from_env_or_pinned() -> Option<Self> {
+        Self::explicit_from_env().or_else(|| HOME_ENV.get().copied())
+    }
+
     #[must_use]
     pub fn from_env_or_prod() -> Self {
         Self::explicit_from_env()

@@ -8,11 +8,13 @@
 mod daily;
 mod send;
 
+use crate::profile::endpoints::Environment;
 use serde_json::Value;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 pub use daily::{daily_active, mark_today, spawn_daily_loop};
@@ -146,6 +148,33 @@ pub fn reset_install_id(home: &Path) -> Result<String, String> {
     Ok(id)
 }
 
+static ENV_HINT: OnceLock<Environment> = OnceLock::new();
+
+/// Name the LastDB Cloud environment a command was asked to use (`--env`, `--dev`) before
+/// the home holds credentials for it, so the first events of a sign-up go to that environment.
+pub fn hint_environment(env: Environment) {
+    let _ = ENV_HINT.set(env);
+}
+
+/// The environment an event belongs to, the one the rest of the CLI uses for Cloud calls:
+/// `LASTDB_ENV`, then `--env`, then the home's saved Cloud credentials, then prod.
+fn environment(home: &Path) -> Environment {
+    if let Some(env) = Environment::explicit_from_env() {
+        return env;
+    }
+    ENV_HINT
+        .get()
+        .copied()
+        .or_else(Environment::from_env_or_pinned)
+        .or_else(
+            || match crate::cloud::load_verified_cloud_credentials(home) {
+                Ok(Some(creds)) => Some(creds.env),
+                _ => None,
+            },
+        )
+        .unwrap_or(Environment::Prod)
+}
+
 /// Send one event, only when usage is on and the home exists. Returns at once.
 /// Call [`finish`] before the process exits.
 pub fn emit(home: &Path, event: &str, props: &[(&str, Value)]) {
@@ -155,7 +184,7 @@ pub fn emit(home: &Path, event: &str, props: &[(&str, Value)]) {
     let Ok(id) = install_id(home) else {
         return;
     };
-    send::spawn(id, event.to_owned(), props_owned(props));
+    send::spawn(environment(home), id, event.to_owned(), props_owned(props));
 }
 
 /// The anonymous link LastDB Cloud needs to send `cloud_subscription_active` with this home's

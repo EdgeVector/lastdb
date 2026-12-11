@@ -1,6 +1,7 @@
 //! The detached send. One thread per event, a 2 s cap, no retry, no logging.
 
 use super::SEND_TIMEOUT;
+use crate::profile::endpoints::{cloud_api_url_for, Environment};
 use serde_json::Value;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Mutex;
@@ -12,15 +13,14 @@ static PENDING: Mutex<Vec<(Instant, Receiver<()>)>> = Mutex::new(Vec::new());
 /// `http://localhost:<port>`. Any other value is ignored.
 const LOOPBACK_ENV: &str = "LASTDB_USAGE_BASE_URL";
 
-fn base_url() -> Option<String> {
+fn base_url(env: Environment) -> Option<String> {
     if let Ok(raw) = std::env::var(LOOPBACK_ENV) {
         let url = reqwest::Url::parse(raw.trim()).ok()?;
         let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
         return (url.scheme() == "http" && local)
             .then(|| raw.trim().trim_end_matches('/').to_owned());
     }
-    let env = crate::profile::endpoints::Environment::from_env_or_prod();
-    let url = crate::profile::endpoints::cloud_api_url_for(env);
+    let url = cloud_api_url_for(env);
     (!url.is_empty()).then(|| url.trim_end_matches('/').to_owned())
 }
 
@@ -125,8 +125,13 @@ fn post(base: &str, install_id: &str, event: &str, props: &[(String, Value)]) ->
     })
 }
 
-pub(super) fn spawn(install_id: String, event: String, props: Vec<(String, Value)>) {
-    let Some(base) = base_url() else {
+pub(super) fn spawn(
+    env: Environment,
+    install_id: String,
+    event: String,
+    props: Vec<(String, Value)>,
+) {
+    let Some(base) = base_url(env) else {
         return;
     };
     let (tx, rx) = mpsc::channel();

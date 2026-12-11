@@ -7,8 +7,33 @@ use super::cli_defs::{
     ShareCommand,
 };
 use super::pair_cmds::PairCommand;
+use lastdb_node::profile::endpoints::Environment;
 use serde_json::{json, Value};
 use std::path::Path;
+
+/// Tell the usage sender which Cloud environment the command was asked to use, so events
+/// sent before the home holds credentials (`cloud_signup_started`) go to that environment.
+pub(crate) fn hint_environment(cmd: Option<&Command>) {
+    let flag = match cmd {
+        Some(
+            Command::Backup(BackupCommand::Connect(a))
+            | Command::Cloud(CloudCommand::Backup(BackupCommand::Connect(a))),
+        ) => a.dev.then_some("dev").or(a.env.as_deref()),
+        Some(
+            Command::Backup(BackupCommand::Restore(a))
+            | Command::Cloud(CloudCommand::Backup(BackupCommand::Restore(a))),
+        ) => a.env.as_deref(),
+        Some(Command::App(AppCommand::Publish(a))) => a.env.as_deref(),
+        _ => None,
+    };
+    hint_environment_flag(flag);
+}
+
+pub(crate) fn hint_environment_flag(flag: Option<&str>) {
+    if let Some(env) = flag.and_then(|f| Environment::try_from_str(f).ok()) {
+        lastdb_node::usage::hint_environment(env);
+    }
+}
 
 /// The fixed command word for `command_failed`.
 pub(crate) fn command_word(cmd: Option<&Command>) -> &'static str {
