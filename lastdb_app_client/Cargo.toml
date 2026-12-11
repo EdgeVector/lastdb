@@ -7,7 +7,9 @@ edition.workspace = true
 publish = ["crates-io"]
 repository = "https://github.com/EdgeVector/lastdb"
 readme = "README.md"
-include = ["/LICENSE", "/README.md", "/src/**", "/examples/**"]
+# `contract/` is the copy of the two OpenAPI snapshots that build.rs reads outside the workspace.
+# It is not committed: the release copies it in before `cargo package` (see README.md).
+include = ["/LICENSE", "/README.md", "/build.rs", "/build/**", "/contract/**", "/src/**", "/examples/**"]
 license = "Apache-2.0"
 description = "Blocking Rust client for the LastDB app API over the node's Unix socket. Every request, reply and error is a type of the lastdb_api contract. The Rust twin of @lastdb/app-sdk."
 
@@ -16,6 +18,10 @@ description = "Blocking Rust client for the LastDB app API over the node's Unix 
 # the workspace and the version when the crate is published.
 lastdb_api = { path = "../contracts/lastdb_api", version = "1.0.0" }
 serde = { workspace = true }
+serde_json = { workspace = true }
+
+# build.rs generates the client from the OpenAPI snapshots.
+[build-dependencies]
 serde_json = { workspace = true }
 
 [lints]

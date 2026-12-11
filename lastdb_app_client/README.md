@@ -5,12 +5,21 @@ It reads and writes records, binds app capability sockets, follows changes,
 operates on named databases, and executes app-scoped mailbox actions through the
 LastDB app socket.
 
-The client is generated from the contract. `scripts/ci/rust_sdk_gen.py` reads the two OpenAPI
+The client is generated from the contract at build time. `build.rs` reads the two OpenAPI
 documents of the [`lastdb_api`](https://docs.rs/lastdb_api) contract crate and writes
-`src/generated.rs`: one method for each route of the app socket and the owner socket, and one
+`$OUT_DIR/generated.rs`: one method for each route of the app socket and the owner socket, and one
 for each action of `/v1/x/databases` and `/v1/x/mailbox` (`databases_create_action`,
 `mailbox_sign_action`, ...). The TypeScript SDK `@lastdb/app-sdk` has the same methods. The only
 hand-written code is `src/http.rs`, which moves the bytes of one request over the socket.
+
+The generated client is not committed. Inside the LastDB workspace `build.rs` reads
+`contracts/snapshots/lastdb-app-api.openapi.json` and `lastdb-owner-api.openapi.json`. A
+packaged crate has no workspace, so before `cargo package` or `cargo publish`
+`scripts/release/sdk_contract_copy.sh` copies both files into `lastdb_app_client/contract/`
+(ignored by Git, included in the package), and the command takes `--allow-dirty`, because
+Cargo counts an ignored file in the package as a change.
+
+The generator (`build/*.rs`) needs only `serde_json`; it runs no other program.
 
 Every request and reply is a type of `lastdb_api`, re-exported at the crate root and as
 `lastdb_app_client::lastdb_api`. Every method sends the headers its route declares, returns a

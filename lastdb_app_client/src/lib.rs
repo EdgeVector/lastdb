@@ -1,9 +1,9 @@
 //! A blocking client for the LastDB API over the node's Unix socket. The Rust twin of
 //! `@lastdb/app-sdk`.
 //!
-//! The client is generated from the contract: `scripts/ci/rust_sdk_gen.py` reads the OpenAPI
-//! documents of `contracts/lastdb_api` and writes `generated.rs`, with one method for each route
-//! of the app socket and the owner socket and one for each action of `/v1/x/databases` and
+//! The client is generated from the contract at build time: `build.rs` reads the app and owner
+//! OpenAPI documents of `contracts/lastdb_api` and writes `$OUT_DIR/generated.rs`, with one
+//! method for each route of the app socket and the owner socket and one for each action of `/v1/x/databases` and
 //! `/v1/x/mailbox` (`databases_create_action`, `mailbox_sign_action`, ...). The TypeScript SDK
 //! has the same methods. Every request and reply is a type of [`lastdb_api`], re-exported here.
 //! The only hand-written code is the transport (`http.rs`), which moves the bytes.
@@ -23,7 +23,14 @@
 //!
 //! Calls block. A tokio app runs each call in `spawn_blocking`; `Client` is `Clone` and cheap.
 
-mod generated;
+/// The client: one method for each route of the app socket and the owner socket, and one for
+/// each action of an action route (`<route>_<action>_action`). Every method sends the headers
+/// its route declares, parses the reply as the route's contract type, returns each refusal as
+/// an [`ApiError`] with its [`ErrorCode`], sends a retryable refusal again after `Retry-After`,
+/// and splits a list over its declared limit into several calls.
+mod generated {
+    include!(concat!(env!("OUT_DIR"), "/generated.rs"));
+}
 mod http;
 
 pub use generated::*;

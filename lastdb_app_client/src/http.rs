@@ -1,6 +1,6 @@
 //! The one hand-written part of the client: move the bytes of one HTTP/1.1 request over the
 //! node's Unix socket and return the status, the headers and the body. Everything else, from
-//! the routes to the retries, is generated from the contract (`generated.rs`).
+//! the routes to the retries, is generated from the contract by `build.rs`.
 //!
 //! The request says `Connection: close`, so the reply ends where the node closes the socket.
 

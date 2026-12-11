@@ -2590,11 +2590,19 @@
       },
       "MailboxKind": {
         "description": "Encrypted mailbox object kind.",
-        "enum": [
-          "mailbox",
-          "deliver"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "mailbox"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "deliver",
+            "description": "A delivery object, on the wire `deliver`.",
+            "type": "string"
+          }
+        ]
       },
       "MailboxOpenReply": {
         "additionalProperties": false,

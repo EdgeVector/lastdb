@@ -10,7 +10,9 @@
    a client agree on one version.
 3. The generated app and owner documents carry `API_VERSION` as `info.version`, and the
    request telemetry labels (`lastdb_node/src/host/ops/scan.rs`) come from `ROUTES`.
-4. The derived files (`api_surface.py`, the SDK bindings and their call table) are current.
+4. The socket surface snapshot is current, and both SDKs have one method set and one version.
+   The SDK clients and the Python script contract module are generated from the snapshots at
+   build time and are not committed, so there is nothing generated to compare.
 
 A summary table goes to `$GITHUB_STEP_SUMMARY`.
 """
@@ -249,12 +251,7 @@ def main() -> int:
     print("\n=== App and owner documents ===", flush=True)
     docs_ok = check_documents(args.generated_dir)
     surface_ok = run_gate([sys.executable, "scripts/lints/api_surface.py", "--check"], "Socket surface")
-    sdk_ok = all([
-        run_gate([sys.executable, "scripts/ci/ts_sdk_gen.py", "--check"], "Generated TypeScript SDK"),
-        run_gate([sys.executable, "scripts/ci/rust_sdk_gen.py", "--check"], "Generated Rust SDK"),
-        run_gate([sys.executable, "scripts/ci/python_contract.py", "--check"], "Python script contract module"),
-        run_gate([sys.executable, "scripts/lints/sdk_interface.py"], "SDK method sets and versions"),
-    ])
+    sdk_ok = run_gate([sys.executable, "scripts/lints/sdk_interface.py"], "SDK method sets and versions")
 
     rows = [
         (label, filename, deltas[filename], "match" if matched.get(filename) else "MISMATCH")
@@ -263,7 +260,7 @@ def main() -> int:
     rows.append(("LastDB Socket Surface", SURFACE_SNAPSHOT, deltas[SURFACE_SNAPSHOT],
                  "current" if surface_ok else "FAIL"))
     rows.append(("App and owner documents", "info.version + route labels", "n/a", "pass" if docs_ok else "FAIL"))
-    rows.append(("SDK bindings", "TS types + Python module + call table", "n/a", "pass" if sdk_ok else "FAIL"))
+    rows.append(("SDK interface", "method sets + versions", "n/a", "pass" if sdk_ok else "FAIL"))
     write_summary(rows, version_note, version_ok)
     ok = orphans_ok and all(matched.values()) and version_ok and docs_ok and surface_ok and sdk_ok
     return 0 if ok else 1

@@ -17,6 +17,10 @@ on:
       - 'scripts/harness.py'
       - 'scripts/release/nightly_*.py'
       - 'scripts/release/packaged_sdks.py'
+      - 'scripts/release/sdk_contract_copy.sh'
+      - 'contracts/snapshots/lastdb-owner-api.openapi.json'
+      - 'scripts/ci/sdk_model.py'
+      - 'scripts/ci/ts_sdk_gen.py'
       - 'contracts/lastdb_api/**'
       # The smoke test runs the app contract conformance check on the shipped bundle.
       - 'scripts/operations/app_contract_*.py'

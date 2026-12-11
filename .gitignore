@@ -52,3 +52,8 @@
 *.stdout
 *.stderr
 # End generated operational output.
+
+# Generated from contracts/snapshots at build time; never committed.
+/lastdb_app_sdk/src/*.generated.ts
+/lastdb_app_client/contract/
+/scripts/lib/lastdb_contract_generated.py

@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
-"""Check that both app SDKs are the generated clients and speak one version.
+"""Check that both app SDKs are generated clients with one method set and speak one version.
 
-Both SDKs are generated from the OpenAPI snapshots (scripts/ci/ts_sdk_gen.py and
-scripts/ci/rust_sdk_gen.py, through scripts/ci/sdk_model.py). The check fails when:
+Neither generated client is committed: `npm run generate` (scripts/ci/ts_sdk_gen.py) writes the
+TypeScript client and `lastdb_app_client/build.rs` generates the Rust client at build time.
+Both derive their methods from the two OpenAPI snapshots through the same model
+(scripts/ci/sdk_model.py and its Rust port in lastdb_app_client/build/). The check fails when:
 
-  * a source file of an SDK is neither generated nor one of the allowed hand-written files
-    (the transport and the entry file);
-  * a generated client lacks a method of the model, or defines a public method the model does
-    not name (the TypeScript client is `class LastDbClient`, the Rust client `impl Client`);
+  * a committed source file of an SDK is not one of its allowed hand-written files (the
+    transport and the entry file);
+  * the model gives two methods one name, or a TypeScript method and a Rust method differ in
+    name by more than case (`databasesCreateAction` / `databases_create_action`);
   * the SDKs differ in version (`package.json` and `lastdb_app_client/Cargo.toml`), or the app
     scaffold pins differ from each other or run ahead of the workspace SDK version.
-
-Whether the generated files are current is the `--check` of each generator.
 """
 
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -22,57 +23,46 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import sdk_model  # noqa: E402
 
-# Client methods that are not routes: version checks and builders.
-TS_HELPERS = {"constructor", "withAppId", "checkVersion"}
-RUST_HELPERS = {"connect", "at", "with_app_id", "with_timeout", "with_retry", "socket", "app_id",
-                "check_version"}
-
 SDKS = [
     {
         "name": "TypeScript",
         "dir": "lastdb_app_sdk/src",
-        "glob": "*.ts",
         "hand": {"transport.ts", "index.ts"},
-        "client": "lastdb_app_sdk/src/client.generated.ts",
-        "block": r"^export class LastDbClient\b.*?^}",
-        "method": r"^  (?!private\b)(?:async\s+)?([A-Za-z_]\w*)\s*[<(]",
-        "helpers": TS_HELPERS,
-        "index": 0,
         "version": ("lastdb_app_sdk/package.json", r'^\s*"version":\s*"([^"]+)"'),
     },
     {
         "name": "Rust",
         "dir": "lastdb_app_client/src",
-        "glob": "*.rs",
         "hand": {"http.rs", "lib.rs"},
-        "client": "lastdb_app_client/src/generated.rs",
-        "block": r"^impl Client \{.*?^}",
-        "method": r"^    pub fn ([a-z_]\w*)\s*[<(]",
-        "helpers": RUST_HELPERS,
-        "index": 1,
         "version": ("lastdb_app_client/Cargo.toml", r'^version\s*=\s*"([^"]+)"'),
     },
 ]
 
 
-def check(sdk, wanted):
+def committed(directory):
+    listed = subprocess.run(["git", "ls-files", "--", directory], cwd=ROOT, capture_output=True,
+                            text=True, check=True)
+    return [Path(line) for line in listed.stdout.splitlines() if line]
+
+
+def hand_written_errors(sdk):
     errors = []
-    for path in sorted((ROOT / sdk["dir"]).glob(sdk["glob"])):
-        if path.name not in sdk["hand"] and ".generated." not in path.name and path.name != "generated.rs":
-            errors.append(f"{sdk['name']}: {path.relative_to(ROOT)} is hand-written; only "
-                          + ", ".join(sorted(sdk["hand"])) + " may be")
-    client = ROOT / sdk["client"]
-    if not client.is_file():
-        return errors + [f"{sdk['name']}: {sdk['client']} is missing"]
-    block = re.search(sdk["block"], client.read_text(), re.M | re.S)
-    if block is None:
-        return errors + [f"{sdk['name']}: {sdk['client']} has no client class"]
-    defined = set(re.findall(sdk["method"], block[0], re.M))
-    names = {pair[sdk["index"]] for pair in wanted}
-    for name in sorted(names - defined):
-        errors.append(f"{sdk['name']}: the client has no method {name}")
-    for name in sorted(defined - names - sdk["helpers"]):
-        errors.append(f"{sdk['name']}: the client method {name} is not a route of the contract")
+    for path in committed(sdk["dir"]):
+        if path.name not in sdk["hand"]:
+            errors.append(f"{sdk['name']}: {path} is committed; only " + ", ".join(sorted(sdk["hand"]))
+                          + " may be (the client is generated at build time)")
+    return errors
+
+
+def method_errors(wanted):
+    errors = []
+    for index, label in ((0, "TypeScript"), (1, "Rust")):
+        names = [pair[index] for pair in wanted]
+        for name in sorted({n for n in names if names.count(n) > 1}):
+            errors.append(f"{label}: two methods are named {name}")
+    for ts, rust in wanted:
+        if ts.lower() != rust.replace("_", ""):
+            errors.append(f"the TypeScript method {ts} and the Rust method {rust} differ")
     return errors
 
 
@@ -154,9 +144,9 @@ def version_errors():
 def main():
     model = sdk_model.build(*sdk_model.load())
     wanted = sdk_model.method_names(model)
-    errors = version_errors()
+    errors = version_errors() + method_errors(wanted)
     for sdk in SDKS:
-        errors += check(sdk, wanted)
+        errors += hand_written_errors(sdk)
     if errors:
         for error in errors:
             print(f"sdk-interface: FAIL {error}", file=sys.stderr)

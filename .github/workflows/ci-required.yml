@@ -85,10 +85,6 @@ jobs:
             args+=(--base "$BASE_SHA")
           fi
           python3 scripts/ci/app_listing_gap.py "${args[@]}"
-      - name: Generated app SDKs are current
-        run: |
-          python3 scripts/ci/ts_sdk_gen.py --check
-          python3 scripts/ci/rust_sdk_gen.py --check
       - name: App SDKs have every contract method
         run: python3 scripts/lints/sdk_interface.py
       - name: cargo fmt --check

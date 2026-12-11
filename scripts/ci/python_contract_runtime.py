@@ -6,8 +6,8 @@ and read replies that `check_reply` has validated. Every refusal is an
 ErrorEnvelope `{error: {code, message, ...}}`; `call` raises it as `ApiError`.
 
 This file is the runtime template that scripts/ci/python_contract.py copies
-into scripts/lib/lastdb_contract.py after the generated data. Edit the
-template and regenerate; never edit the generated module.
+into scripts/lib/lastdb_contract_generated.py after the generated data.
+Scripts import it as `lastdb_contract`, which regenerates it when stale.
 """
 
 import json

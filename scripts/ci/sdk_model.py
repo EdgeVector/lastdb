@@ -1,8 +1,10 @@
-"""The SDK model both SDK generators read: one list of calls from the two OpenAPI snapshots.
+"""The SDK model of the two OpenAPI snapshots: one list of calls.
 
-`scripts/ci/ts_sdk_gen.py` and `scripts/ci/rust_sdk_gen.py` build the TypeScript and the Rust
-client from this model, so the two method lists are the same by construction. Every fact comes
-from the snapshots, which `contracts/lastdb_api` generates:
+`scripts/ci/ts_sdk_gen.py` builds the TypeScript client from this model. The Rust client is
+generated at build time by `lastdb_app_client/build.rs`, whose model (`lastdb_app_client/build/`)
+is the Rust port of this file: both derive every method name from the same operationIds with
+the same word split, so `scripts/lints/sdk_interface.py` checks both method sets here. Every
+fact comes from the snapshots, which `contracts/lastdb_api` generates:
 
   operations     `paths`: method, path, operationId, request and reply schema
                  (`x-lastdb-request`, `x-lastdb-reply`), success statuses, path and query
@@ -334,20 +336,11 @@ def method_names(model):
     return out
 
 
-def check_outputs(tag, outputs, write, out=None):
-    """Write the outputs (under `out` instead of the repository when given), or compare them
-    with the files on disk. Returns an exit code."""
-    if write:
-        for rel, text in outputs.items():
-            path = (Path(out) if out else ROOT) / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
-            print(f"{tag}: wrote {rel}")
-        return 0
-    stale = [rel for rel, text in outputs.items()
-             if not (ROOT / rel).is_file() or (ROOT / rel).read_text(encoding="utf-8") != text]
-    if stale:
-        print(f"{tag}: FAIL {', '.join(stale)} out of date; run: python3 scripts/ci/{tag}.py --write")
-        return 1
-    print(f"{tag}: OK files={len(outputs)}")
+def write_outputs(tag, outputs, out=None):
+    """Write the outputs under the repository, or under `out` when given. Returns an exit code."""
+    for rel, text in outputs.items():
+        path = (Path(out) if out else ROOT) / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        print(f"{tag}: wrote {rel}")
     return 0

@@ -83,9 +83,16 @@ Sync stays on the relay: `log.streams` head listing, then `log.read`.
 
 The hosted upload and public read service belongs to the hosted LastDB Cloud service (not in this repository).
 
-## Synchronizing Snapshots & SDK Bindings
+## Synchronizing Snapshots
 
-Use the single helper script to update all 6 snapshots and all generated TS/Rust SDK bindings in order:
+The snapshots are the reviewed contract and stay committed. Nothing generated from them is
+committed: the TypeScript SDK (`npm run generate` in `lastdb_app_sdk`, run by `build`,
+`typecheck`, `lint` and `prepack`), the Rust SDK (`lastdb_app_client/build.rs`, at every cargo
+build) and the Python script contract module (`scripts/lib/lastdb_contract.py` generates
+`lastdb_contract_generated.py` on import when it is stale) are all generated from the snapshots
+at build time.
+
+Use the single helper script to update all 6 snapshots (and the socket surface snapshot):
 
 ```bash
 # Preferred (no local Cargo build — downloads from CI run):

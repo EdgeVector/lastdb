@@ -1,0 +1,386 @@
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::thread::sleep;
+use std::time::Duration;
+
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+
+use crate::http;
+
+@@REEXPORTS@@
+
+/// The api version this client is generated for (`info.version` of the OpenAPI documents).
+pub const GENERATED_API_VERSION: u32 = @@API_VERSION@@;
+
+const _: () = assert!(
+    lastdb_api::API_VERSION == GENERATED_API_VERSION,
+    "the lastdb_api crate is not the contract version of the OpenAPI snapshots this client was generated from"
+);
+const _: () = assert!(
+    lastdb_api::APP_API_VERSION == @@APP_API_VERSION@@,
+    "the lastdb_api crate is not the contract version of the OpenAPI snapshots this client was generated from"
+);
+
+/// `x-lastdb-socket`: how a client finds the node's socket and the app id it acts as.
+pub const SOCKET_RULE: lastdb_api::SocketRule = lastdb_api::SocketRule {
+@@SOCKET@@
+};
+
+/// The result of a call.
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// `x-lastdb-retryable`: the codes of a refusal made before the node changed anything, which
+/// the same request can pass later.
+pub const RETRYABLE_CODES: &[ErrorCode] = &[
+@@RETRYABLE@@
+];
+
+fn variable(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+fn user_home() -> Option<PathBuf> {
+    variable("HOME").map(PathBuf::from)
+}
+
+fn expand_home(path: &str) -> PathBuf {
+    if path == "~" {
+        return user_home().unwrap_or_else(|| PathBuf::from(path));
+    }
+    if let (Some(rest), Some(home)) = (path.strip_prefix("~/"), user_home()) {
+        return home.join(rest);
+    }
+    PathBuf::from(path)
+}
+
+/// The socket path: `LASTDB_SOCKET_PATH` when set, else the owner socket in `LASTDB_HOME`, else
+/// in `~/.lastdb` ([`SOCKET_RULE`]).
+///
+/// # Errors
+/// [`Error::NoSocket`] when no variable names a socket and `HOME` is not set.
+pub fn socket_path() -> Result<PathBuf> {
+    if let Some(path) = variable(SOCKET_RULE.path_env) {
+        return Ok(expand_home(&path));
+    }
+    if let Some(home) = variable(SOCKET_RULE.home_env) {
+        return Ok(expand_home(&home).join(SOCKET_RULE.owner_socket));
+    }
+    let home = user_home().ok_or_else(|| {
+        Error::NoSocket(format!(
+            "set {}: neither {} nor HOME is set",
+            SOCKET_RULE.path_env, SOCKET_RULE.home_env
+        ))
+    })?;
+    Ok(home.join(SOCKET_RULE.default_home).join(SOCKET_RULE.owner_socket))
+}
+
+/// The app id the launcher set (`LASTDB_APP`), trimmed, when set and not empty.
+#[must_use]
+pub fn app_id() -> Option<String> {
+    variable(SOCKET_RULE.app_env)
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+/// A refusal of the node: the contract error of one `ErrorEnvelope`, the HTTP status and the
+/// `Retry-After` header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiError {
+    /// The HTTP status. 200 for a failed item of a read list.
+    pub status: u16,
+    /// The refusal as the node sent it.
+    pub error: lastdb_api::Error,
+    /// Seconds from the `Retry-After` header, when the node sent one.
+    pub retry_after: Option<u64>,
+}
+
+impl ApiError {
+    /// The refusal of one failed item of a read list (status 200, no `Retry-After`).
+    #[must_use]
+    pub fn item(envelope: &ErrorEnvelope) -> Self {
+        Self {
+            status: 200,
+            error: envelope.error.clone(),
+            retry_after: None,
+        }
+    }
+
+    /// The refusal code.
+    #[must_use]
+    pub fn code(&self) -> ErrorCode {
+        self.error.code
+    }
+
+    /// The same request can pass later ([`RETRYABLE_CODES`]).
+    #[must_use]
+    pub fn retryable(&self) -> bool {
+        RETRYABLE_CODES.contains(&self.error.code)
+    }
+
+@@CODE_METHODS@@
+}
+
+impl fmt::Display for ApiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "LastDB {} {}: {}",
+            self.status,
+            self.error.code.as_str(),
+            self.error.message
+        )
+    }
+}
+
+/// Everything that can go wrong in a call.
+#[derive(Debug)]
+pub enum Error {
+    /// No socket path could be found, or nothing is at the path.
+    NoSocket(String),
+    /// The connection failed, timed out, or broke. Never sent again: a write's outcome is
+    /// unknown.
+    Transport(String),
+    /// The call was refused before it was sent.
+    Request(String),
+    /// The node refused the request.
+    Api(Box<ApiError>),
+    /// The node answered with a status or a body that is not the route's contract type.
+    Unexpected(String),
+    /// A list split over its limit failed in one part. The parts before it are committed;
+    /// `completed` counts their items.
+    Split { completed: usize, error: Box<Self> },
+    /// The node speaks another version than this client.
+    VersionMismatch {
+        field: &'static str,
+        client: u32,
+        node: u32,
+        build: String,
+    },
+}
+
+impl Error {
+    /// The node's refusal, also inside a failed part of a split list.
+    #[must_use]
+    pub fn api(&self) -> Option<&ApiError> {
+        match self {
+            Self::Api(error) => Some(error.as_ref()),
+            Self::Split { error, .. } => error.api(),
+            _ => None,
+        }
+    }
+
+    /// The refusal code, when the node refused.
+    #[must_use]
+    pub fn code(&self) -> Option<ErrorCode> {
+        self.api().map(ApiError::code)
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoSocket(message) => write!(f, "no LastDB socket: {message}"),
+            Self::Transport(message) => write!(f, "LastDB transport: {message}"),
+            Self::Request(message) => write!(f, "LastDB request refused by the client: {message}"),
+            Self::Api(error) => write!(f, "{error}"),
+            Self::Unexpected(message) => write!(f, "unexpected LastDB reply: {message}"),
+            Self::Split { completed, error } => {
+                write!(f, "a split list failed after {completed} items: {error}")
+            }
+            Self::VersionMismatch {
+                field,
+                client,
+                node,
+                build,
+            } => write!(
+                f,
+                "the node (build {build}) speaks {field} {node}; this client speaks {client}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// `x-lastdb-retry`: how often and how long a retryable refusal is sent again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Retry {
+    /// Runs in all, the first one included. 1 sends once.
+    pub attempts: u32,
+    /// The wait before the second run when the node sent no `Retry-After`; it doubles on each
+    /// run, up to eight times.
+    pub first_delay: Duration,
+    /// The longest `Retry-After` obeyed.
+    pub max_wait: Duration,
+}
+
+impl Retry {
+    /// The contract's retry policy.
+    pub const DEFAULT: Self = Self {
+        attempts: @@RETRY_ATTEMPTS@@,
+        first_delay: Duration::from_millis(@@RETRY_DELAY_MS@@),
+        max_wait: Duration::from_secs(@@RETRY_MAX_WAIT@@),
+    };
+
+    /// Send once; never again.
+    pub const NONE: Self = Self {
+        attempts: 1,
+        ..Self::DEFAULT
+    };
+
+    fn wait(self, run: u32, retry_after: Option<u64>) -> Duration {
+        retry_after.map_or_else(
+            || {
+                self.first_delay
+                    .saturating_mul(1u32 << run.saturating_sub(1).min(3))
+            },
+            |seconds| Duration::from_secs(seconds).min(self.max_wait),
+        )
+    }
+}
+
+impl Default for Retry {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// Options of one call. A route that does not read a header refuses its option.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CallOptions {
+@@CALLER_FIELDS@@
+    /// How long one socket read or write of this call may wait.
+    pub timeout: Option<Duration>,
+    /// The retry policy of this call.
+    pub retry: Option<Retry>,
+}
+
+impl CallOptions {
+    /// No option.
+    pub const NONE: Self = Self {
+@@CALLER_NONE@@
+        timeout: None,
+        retry: None,
+    };
+
+    fn caller(&self, header: CallerHeader) -> Option<&str> {
+        match header {
+@@CALLER_MATCH@@
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CallerHeader {
+@@CALLER_VARIANTS@@
+}
+
+const CALLER_HEADERS: &[CallerHeader] = &[@@CALLER_LIST@@];
+
+#[derive(Debug, Clone, Copy)]
+enum Source {
+    ClientName,
+    AppId,
+    ProcessId,
+    Caller(CallerHeader),
+}
+
+struct Header {
+    name: &'static str,
+    required: bool,
+    source: Source,
+}
+
+struct RouteFacts {
+    id: &'static str,
+    method: &'static str,
+    statuses: &'static [u16],
+    headers: &'static [Header],
+}
+
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn body<T: Serialize>(request: &T) -> Result<Vec<u8>> {
+    serde_json::to_vec(request).map_err(|error| Error::Request(format!("the request body: {error}")))
+}
+
+fn snippet(body: &[u8]) -> String {
+    String::from_utf8_lossy(body).chars().take(300).collect()
+}
+
+fn parse<T: DeserializeOwned>(route: &RouteFacts, reply: &http::Response) -> Result<T> {
+    if !route.statuses.contains(&reply.status) {
+        return Err(Error::Unexpected(format!(
+            "{} answered status {}, which the contract does not name",
+            route.id, reply.status
+        )));
+    }
+    serde_json::from_slice(&reply.body).map_err(|error| {
+        Error::Unexpected(format!(
+            "{} (HTTP {}) is not the contract type: {error}: {}",
+            route.id,
+            reply.status,
+            snippet(&reply.body)
+        ))
+    })
+}
+
+/// The joined reply of a split list, as the route's reply type.
+fn retype<A: Serialize, B: DeserializeOwned>(route: &RouteFacts, joined: &A) -> Result<B> {
+    let bytes = body(joined)?;
+    serde_json::from_slice(&bytes).map_err(|error| {
+        Error::Unexpected(format!("{}: the joined reply: {error}", route.id))
+    })
+}
+
+fn refusal(route: &RouteFacts, reply: &http::Response) -> Result<ApiError> {
+    let envelope: ErrorEnvelope = serde_json::from_slice(&reply.body).map_err(|error| {
+        Error::Unexpected(format!(
+            "{} answered HTTP {} with a body that is not an ErrorEnvelope: {error}: {}",
+            route.id,
+            reply.status,
+            snippet(&reply.body)
+        ))
+    })?;
+    let retry_after = reply
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("retry-after"))
+        .and_then(|(_, value)| value.trim().parse::<u64>().ok());
+    Ok(ApiError {
+        status: reply.status,
+        error: envelope.error,
+        retry_after,
+    })
+}
+
+fn encode_path(segment: &str) -> String {
+    let mut out = String::with_capacity(segment.len());
+    for byte in segment.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+fn with_query(path: &str, query: &[(&str, String)]) -> String {
+    if query.is_empty() {
+        return path.to_owned();
+    }
+    let pairs: Vec<String> = query
+        .iter()
+        .map(|(name, value)| format!("{name}={}", encode_path(value)))
+        .collect();
+    format!("{path}?{}", pairs.join("&"))
+}
+
+fn split_error(completed: usize, error: Error) -> Error {
+    Error::Split {
+        completed,
+        error: Box::new(error),
+    }
+}

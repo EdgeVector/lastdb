@@ -707,11 +707,11 @@ Send the same call again after the wait.
 
 ## The SDKs
 
-Both app SDKs are generated from the two OpenAPI documents of `contracts/lastdb_api`:
-`@lastdb/app-sdk` by `scripts/ci/ts_sdk_gen.py` and the Rust crate `lastdb_app_client` by
-`scripts/ci/rust_sdk_gen.py`. The only hand-written code in each is the transport function that
-moves the bytes of one request over the Unix socket (`src/transport.ts`, `src/http.rs`). CI runs
-both generators with `--check`.
+Both app SDKs are generated at build time from the two OpenAPI documents of
+`contracts/lastdb_api`: `@lastdb/app-sdk` by `scripts/ci/ts_sdk_gen.py` (`npm run generate`) and
+the Rust crate `lastdb_app_client` by its `build.rs`. The generated code is not committed. The
+only hand-written code in each is the transport function that moves the bytes of one request
+over the Unix socket (`src/transport.ts`, `src/http.rs`).
 
 The documents carry everything a client needs, as OpenAPI extensions:
 

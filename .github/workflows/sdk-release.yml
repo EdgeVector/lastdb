@@ -26,13 +26,14 @@ on:
       - 'LICENSE'
       - 'scripts/ci/sdk_model.py'
       - 'scripts/ci/ts_sdk_gen.py'
-      - 'scripts/ci/rust_sdk_gen.py'
       - 'scripts/lints/sdk_interface.py'
       - 'scripts/release/sdk_package_check.py'
       - 'scripts/release/nightly_package.py'
       - 'scripts/release/nightly_probe.py'
       - 'scripts/release/packaged_sdks.py'
+      - 'scripts/release/sdk_contract_copy.sh'
       - 'contracts/snapshots/lastdb-app-api.openapi.json'
+      - 'contracts/snapshots/lastdb-owner-api.openapi.json'
       - 'contracts/lastdb_api/**'
       - '.github/workflows/sdk-release.yml'
   push:
@@ -80,18 +81,15 @@ jobs:
         run: |
           node --version
           npm --version
-      - name: Contract types and SDK interface checks
-        run: |
-          set -euo pipefail
-          python3 scripts/ci/ts_sdk_gen.py --check
-          python3 scripts/ci/rust_sdk_gen.py --check
-          python3 scripts/lints/sdk_interface.py
+      - name: SDK interface check
+        run: python3 scripts/lints/sdk_interface.py
       - name: npm ci
         working-directory: lastdb_app_sdk
         run: npm ci --no-audit --no-fund
       - name: npm audit
         working-directory: lastdb_app_sdk
         run: npm audit --audit-level=moderate
+      # Each script runs `npm run generate` first: the client is generated from the snapshots.
       - name: Typecheck, lint, build
         working-directory: lastdb_app_sdk
         run: |
@@ -160,10 +158,14 @@ jobs:
               print(f"version={version}", file=output)
               print(f"api_version={api_version}", file=output)
           PY
+      - name: Copy the OpenAPI snapshots into lastdb_app_client
+        run: scripts/release/sdk_contract_copy.sh
       # One command packages both crates in dependency order: cargo verifies the client
-      # against the packaged lastdb_api before either is on crates.io.
+      # against the packaged lastdb_api before either is on crates.io. The client's build.rs
+      # generates the client from the copied snapshots. --allow-dirty: the copy is ignored by
+      # Git and Cargo counts an ignored file in the package as a change.
       - name: Package and build lastdb_api, then lastdb_app_client
-        run: cargo package --locked --registry crates-io -p lastdb_api -p lastdb_app_client
+        run: cargo package --locked --allow-dirty --registry crates-io -p lastdb_api -p lastdb_app_client
 
   publish:
     name: Publish to npm
@@ -382,7 +384,9 @@ jobs:
           CRATE_VERSION: ${{ needs.check-rust.outputs.version }}
         run: |
           set -euo pipefail
-          cargo publish --locked --registry crates-io -p lastdb_app_client
+          scripts/release/sdk_contract_copy.sh
+          # The copy is ignored by Git; Cargo counts an ignored file in the package as a change.
+          cargo publish --locked --allow-dirty --registry crates-io -p lastdb_app_client
           verified=false
           for attempt in 1 2 3 4 5 6; do
             if cargo info --registry crates-io "lastdb_app_client@$CRATE_VERSION"; then

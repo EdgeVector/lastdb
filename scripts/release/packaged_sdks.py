@@ -121,6 +121,7 @@ def packaged_sdks(node, work, log):
     the candidate daemon as a registered app. Returns the check names."""
     sdk = REPO / "lastdb_app_sdk"
     _run(["npm", "ci", "--no-audit", "--no-fund"], sdk, log)
+    # `build` generates the client from the OpenAPI snapshots first (`npm run generate`).
     _run(["npm", "run", "build"], sdk, log)
     _run(["npm", "pack", "--ignore-scripts", "--pack-destination", work], sdk, log)
     tarballs = sorted(work.glob("lastdb-app-sdk-*.tgz"))
@@ -130,9 +131,12 @@ def packaged_sdks(node, work, log):
     target = work / "cargo-target"
     # One invocation packages lastdb_api, then lastdb_app_client, which depends on it by version:
     # cargo resolves that version to the package it just made, not to crates.io. The consumer
-    # build below compiles both packages, so the packaging itself skips verification.
+    # build below compiles both packages, so the packaging itself skips verification. The client
+    # crate's build.rs generates the client from the snapshot copy in lastdb_app_client/contract/;
+    # the copy is ignored by Git, which Cargo counts as a change, hence --allow-dirty.
+    _run([REPO / "scripts" / "release" / "sdk_contract_copy.sh"], REPO, log)
     _run(["cargo", "package", "-p", "lastdb_api", "-p", "lastdb_app_client", "--no-verify",
-          "--target-dir", target], REPO, log)
+          "--allow-dirty", "--target-dir", target], REPO, log)
     packages = target / "package"
     crates = work / "crates"
     crates.mkdir()
