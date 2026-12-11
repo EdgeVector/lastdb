@@ -51,6 +51,14 @@ fn props(home: &Path) -> Vec<(&'static str, Value)> {
     ]
 }
 
+/// Count today as done without sending. `lastdb setup` calls this: its own events already
+/// report the day, and the `lastdb` programs it starts must not send a `daily_active`.
+pub fn mark_today(home: &Path) {
+    if super::private_dir(home).is_ok() {
+        let _ = super::write_private(&dir(home).join(DAY_FILE), &format!("{}\n", today()));
+    }
+}
+
 /// Send `daily_active` if none went out today for this home.
 pub fn daily_active(home: &Path) {
     if !home.is_dir() || !resolve(home).enabled {

@@ -94,7 +94,7 @@ def setup_ready(host, base):
 
 
 def step_on(endpoint, base):
-    say("1. setup sends setup_started and setup_done, then one daily_active")
+    say("1. setup sends setup_started and setup_done, then one daily_active on a new day")
     host = counted_host(endpoint, {})
     try:
         done = setup_ready(host, base)
@@ -109,10 +109,13 @@ def step_on(endpoint, base):
         id_file = host.home / "telemetry" / "install-id"
         require(id_file.read_text().strip() == install_id, "install-id file differs from the sent id")
         require(id_file.stat().st_mode & 0o777 == 0o600, "install-id is not mode 0600")
+        require(host.lastdb(base, "status", "--json").returncode == 0, "lastdb status failed")
+        require(events(endpoint, base) == [], "a command on the day of setup sent daily_active")
+        (host.home / "telemetry" / "last-daily").write_text("0\n")  # the next day
         for _ in range(2):
             require(host.lastdb(base, "status", "--json").returncode == 0, "lastdb status failed")
         later = [e["event"] for e in events(endpoint, base)]
-        require(later == ["daily_active"], f"two later commands sent {later}")
+        require(later == ["daily_active"], f"two commands on a new day sent {later}")
         status = json.loads(host.lastdb(base, "telemetry", "status", "--json").stdout)["usage"]
         require(status == {"enabled": True, "source": "default", "install_id": install_id}, f"status {status}")
         require(events(endpoint, base) == [], "telemetry status sent an event")

@@ -15,7 +15,7 @@ use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub use daily::{daily_active, spawn_daily_loop};
+pub use daily::{daily_active, mark_today, spawn_daily_loop};
 pub use send::finish;
 
 /// Total time one event may take, connect to answer.

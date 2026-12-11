@@ -109,6 +109,7 @@ pub(crate) fn setup_finished(home: &Path, ok: bool, stage: &str, first_install: 
 pub(crate) fn setup_started(home: &Path) {
     let state = lastdb_node::usage::resolve(home);
     if state.enabled {
+        lastdb_node::usage::mark_today(home);
         lastdb_node::usage::emit_creating_home(home, "setup_started", &[]);
     } else if matches!(state.source, "ci" | "do_not_track" | "env") {
         let _ = lastdb_node::usage::set_enabled(home, false);
