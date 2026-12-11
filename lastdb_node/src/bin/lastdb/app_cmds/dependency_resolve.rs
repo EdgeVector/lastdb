@@ -76,7 +76,7 @@ pub(super) fn resolve(
             .and_then(|rows| rows.iter().find(|row| row.entry.channel == target_channel))
             .ok_or_else(|| {
                 missing.insert(app.clone());
-                super::app_not_found_error(app, &target_channel)
+                super::app_not_found_error(app, target_channel)
             })?;
         if let Some(prior) = installed.get(app) {
             if !opts.revoked_installed.contains(app)
