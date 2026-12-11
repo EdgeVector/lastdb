@@ -360,7 +360,7 @@ The snapshot then stops. The report is the one in the status (`state` `blocked`,
 
 ## 13. What is proven against the LastDB Cloud DEV relay
 
-Job `deployed_relay` of `log-sync-proofs.yml` runs `personal_database_proof.py --relay-url` against the deployed DEV relay. The URL is the `cloud_relay_url` input, the variable `CLOUD_RELAY_URL`, or runtime DEV config (`LASTDB_DEV_ENVIRONMENTS_JSON` / `~/.config/lastdb/dev-environments.json`). It runs on pushes, on the daily run and on dispatch, and on a pull request only when the PR changes the proof, its node helpers, the blob transfer or the workflow.
+LastDB's own CI no longer calls the DEV relay (CI points down the layers only, 2026-12-11). LastDB Cloud's `deploy.yml` proves DEV after each deploy: its relay proof, and `dev-core-sharing-proof.yml`, which runs this repository's `scripts/operations/daily_dev_recovery_sharing.py` at the release's source against the DEV relay. The list below records what the retired `deployed_relay` job of `log-sync-proofs.yml` proved.
 
 **A fresh identity needs no account.** The relay checks a request by its node-key signature alone. The first `birth` entry of a database names its publisher, and the relay associates storage with the publisher's node key. In DEV no subscription is required. `lastdb admin backup init` makes a seed offline, so every run has a new node key, a new personal database id and a fresh identity, and restores nothing of an earlier run. No API key, account or secret is used. (In PROD the relay refuses a publisher with no active subscription.)
 

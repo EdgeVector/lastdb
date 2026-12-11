@@ -1,9 +1,11 @@
 name: Log sync proofs
 
 # Full recovery, grant-renewal, large-transfer and fault matrices use reference_relay.
-# Pull requests and pushes never call a deployed relay. The daily workflow enables one
-# small, owned-scope DEV journey: publish a snapshot, add a receiver after the sweep,
-# verify its snapshot plus tail and one accepted proposal, then snapshot, sweep and verify cleanup.
+# No job calls a deployed relay or checks out an app repository: CI points down the layers
+# only (Tom, 2026-12-11). LastDB Cloud's deploy.yml checks DEV after each deploy, and it runs
+# scripts/operations/daily_dev_recovery_sharing.py from this source against DEV. The People
+# repository proves the Org developer preset (scripts/operations/dev_org_session.py and the
+# shared-list example) with its own checkout on a released LastDB.
 
 # log-sync-proofs-complete is the merge gate. Every CI proof uses generated data and
 # real LastDB nodes; the reference relay keeps all synthetic volume and injected faults local.
@@ -13,30 +15,6 @@ on:
     # A branch push is covered by its pull request: one run for a commit, and one gate result.
     branches: [main]
   workflow_dispatch:
-    inputs:
-      dev_org_preset:
-        description: "Run lastdb dev up --env dev --preset org once on LastDB Cloud DEV (own DEV accounts, deleted after)"
-        type: boolean
-        default: false
-      people_ref:
-        description: "People ref for that run. Empty uses the revision pinned in scripts/dev/session.py"
-        type: string
-        default: ""
-  workflow_call:
-    inputs:
-      run_deployed_relay:
-        description: "Enable the single bounded DEV recovery and sharing journey on the daily workflow"
-        type: boolean
-        default: false
-      cloud_relay_url:
-        description: "Optional DEV relay origin for the bounded daily journey (no credentials)"
-        required: false
-        type: string
-        default: ""
-    secrets:
-      LASTDB_DEV_ENVIRONMENTS_JSON:
-        description: "Runtime DEV endpoints JSON for the scheduled daily recovery check on main"
-        required: false
 
 permissions:
   contents: read
@@ -58,7 +36,6 @@ jobs:
     timeout-minutes: 5
     outputs:
       run: ${{ steps.scope.outputs.run }}
-      deployed: ${{ steps.scope.outputs.deployed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -70,7 +47,6 @@ jobs:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
-          DEPLOYED_RELAY: ${{ inputs.run_deployed_relay && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         run: |
           set -euo pipefail
           # A change to this workflow itself runs the reference proofs.
@@ -78,7 +54,7 @@ jobs:
           workflow_path="${workflow_path%@*}"
           # The source files the proofs depend on. Workflow self-changes are selected below.
           proofs='^(Cargo\.(toml|lock)|\.cargo/config\.toml|rust-toolchain\.toml)$|^(scripts/dev/|scripts/home/|lastdb_node/src/bin/lastdb/home\.rs$|docs/home-format-change\.md$|lastdb_app_client/|lastdb_app_sdk/|scripts/operations/app_client_proof\.py$|scripts/operations/app_dependencies_install[^/]*\.py$|scripts/operations/ts_sdk_proof\.(py|mjs)$|docs/develop-app\.md$|examples/|scripts/operations/example_apps_proof\.py$|scripts/operations/dev_(org|session)_[a-z_]*\.py$|contracts/|relay_transfer/|reference_relay/|relay_probe/|shared_record/|app_identity_crypto/|cloud_backup_protocol/|vendor/laststore/|scripts/relay_proofs/|scripts/operations/personal_[^/]*$|scripts/operations/(shared_database_proof|shared_proof_[^/]*|proof_catch_up_trail|macos_soft_restart_proof|grant_renewal_proof|personal_database_proof|daily_dev_recovery_sharing|personal_proof_[^/]*|existing_home_proof|home_copy|home_copy_proof|home_copy_members_proof|upgrade_proof|upgrade_cross_format|upgrade_format_proof|marked_field_proof|key_change_proof|record_runs|record_ops|record_app_api_calls)\.py$|scripts/release/(stable_place|launchd_labels|node_updater_host|node_updater_cleanup)\.py$|schema_service/crates/(core|schema_types)/|lastdb_node/src/exec\.rs$|lastdb_node/src/exec/(backup_routes|reply|wire|schema_routes|key_states|alternate_index_route|app_data|app_bindings(_ext)?|mutation|uds_server|legacy_owner_socket|calling_app|prepare_stop_routes|schema_declare/[^/]*)\.rs$|lastdb_node/src/exec/query/|fold_db/crates/core/src/fold_db_core/(mod\.rs$|key_fill\.rs$|file_paths\.rs$|query/)|lastdb_node/src/exec/app_api/|scripts/(harness|v1_records)\.py$|scripts/benchmarks/node\.py$|fold_db/crates/model/|fold_db/crates/observability/|fold_db/crates/core/Cargo\.toml$|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup|storage/disk_cleanup)/|fold_db/crates/core/src/(db_operations/mod|db_operations/schema_store|db_operations/record_store|db_operations/snapshot|storage/mod|storage/format|storage/local_file_ref|storage/error)(\.rs$|/)|fold_db/crates/core/src/(access|crypto|lib|platform|resident)\.rs$|lastdb_node/(Cargo\.toml|build\.rs|environments\.json)$|lastdb_node/src/log_sync/|lastdb_node/src/database_author/|lastdb_node/src/lastdb_uds/|lastdb_node/src/cloud_backup_client/|lastdb_node/src/share_invitation/|lastdb_node/src/(lib|version|main|net_error|shutdown|soft_restart|prepare_stop|snapshot_move|accepted_body|database_author|personal_seal|owner_seal|personal_identity|database_birth|author_identity|device_identity)\.rs$|lastdb_node/src/(cloud|host|jobs|mailbox|offline_home|pairing|pairing_stores|profile|share_link)(\.rs$|/)|lastdb_node/src/exec/database_(received|routes|share|owned|write_status)\.rs$|lastdb_node/src/bin/lastdb\.rs$|lastdb_node/src/bin/lastdb/(admin_cmds|cli_defs|cli_errors|cloud_cmds|snapshot_line|usage_line|share_cmds|dev|app_databases|app_run(_bind)?|uds_client|v1_records|record_get_cmds|mutate_cmds|status_lines|ops_cmds|alternate_index_cmd|pair_cmds)(\.rs$|/)|lastdb_node/src/bin/lastdb/(app_sandbox(_paths)?|identity_cmds|launchd_labels|mailbox_cmds|origin_app|setup|telemetry_cmds)(\.rs$|/)|lastdb_node/src/bin/log_sync_relay_timeout_probe\.rs$|lastdb_node/src/bin/lastdb/upgrade/|lastdb_node/src/exec/admin_routes\.rs$|lastdb_node/src/bin/lastdb/(app_cmds(\.rs$|/)|app_registry_index/))|lastdb_node/src/usage(\.rs$|/)|lastdb_node/src/bin/lastdb/usage_ping\.rs$|lastdb_node/src/bin/lastdb_cli\.rs$|lastdb_node/src/bin/lastdbd_main\.rs$|lastdb_node/src/embedded/|lastdb_node/src/in_process\.rs$'
-          # Dispatch and the daily call run the reference proofs without a path filter.
+          # Dispatch runs the reference proofs without a path filter.
           run=true
           base=""
           if [[ "$EVENT" == pull_request ]]; then
@@ -99,13 +75,8 @@ jobs:
               fi
             fi
           fi
-          deployed=false
-          if [[ "$run" == true && "$DEPLOYED_RELAY" == true ]]; then
-            deployed=true
-          fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
-          echo "deployed=$deployed" >> "$GITHUB_OUTPUT"
-          echo "proofs run: $run; deployed relay proof runs: $deployed (event $EVENT)" >> "$GITHUB_STEP_SUMMARY"
+          echo "proofs run: $run (event $EVENT)" >> "$GITHUB_STEP_SUMMARY"
 
   relay_probe:
     name: relay probe (reference_relay)
@@ -300,15 +271,6 @@ jobs:
           set -euo pipefail
           cargo build --locked -p reference_relay --bin reference_relay
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
-      - name: Get the People developer preset
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: EdgeVector/people
-          ref: e132d96cfd2ec32da150b1189e83756755ed69b5
-          path: people-preset
-          persist-credentials: false
-      - name: Run the developer Org, offline publication and resume
-        run: python3 scripts/operations/dev_org_session.py "$PWD/target/debug/lastdb" "$PWD/people-preset"
       - name: Publisher, two writers and a reader on real nodes
         run: |
           set -euo pipefail
@@ -755,108 +717,6 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-  daily_dev_recovery_sharing:
-    name: bounded daily recovery and sharing in DEV
-    needs: scope
-    if: ${{ needs.scope.outputs.deployed == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    env:
-      CARGO_BUILD_JOBS: "2"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
-      CLOUD_RELAY_INPUT: ${{ inputs.cloud_relay_url || vars.CLOUD_RELAY_URL }}
-      LASTDB_DEV_ENVIRONMENTS_JSON: ${{ secrets.LASTDB_DEV_ENVIRONMENTS_JSON }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-rust
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: log-sync-shared-nodes
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build LastDB nodes
-        run: cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
-      - name: Choose the deployed DEV relay
-        run: |
-          set -euo pipefail
-          url="${CLOUD_RELAY_INPUT:-}"
-          if [[ -z "$url" ]]; then
-            if [[ -z "${LASTDB_DEV_ENVIRONMENTS_JSON:-}" ]]; then
-              echo "Missing CLOUD_RELAY_INPUT and LASTDB_DEV_ENVIRONMENTS_JSON" >&2
-              exit 1
-            fi
-            url="$(jq -er '(.environments.dev // .).cloud_api' <<<"$LASTDB_DEV_ENVIRONMENTS_JSON")"
-          fi
-          url="${url%/}"
-          echo "::add-mask::$url"
-          echo "RELAY_URL=$url" >> "$GITHUB_ENV"
-      - name: Snapshot catch-up, shared proposal and bounded cleanup
-        run: |
-          set -euo pipefail
-          OUT="${RUNNER_TEMP}/daily-dev-recovery-sharing"
-          mkdir -p "$OUT"
-          python3 scripts/operations/daily_dev_recovery_sharing.py \
-            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
-            --relay-url "$RELAY_URL" --revision "$GITHUB_SHA" --output "$OUT" \
-            --metrics-prefix "$RUNNER_TEMP/relay-http-metrics"
-      - name: Publish the bounded DEV result and request totals
-        if: always()
-        run: |
-          {
-            echo "## Bounded daily recovery and sharing in DEV"
-            echo "Source: $GITHUB_SHA"
-            if [[ -n "${RELAY_URL:-}" ]]; then
-              echo "Relay: configured DEV relay"
-            else
-              echo "Relay: not chosen (the step failed before it chose a relay)"
-            fi
-            if [[ -f "${RUNNER_TEMP}/daily-dev-recovery-sharing/summary.json" ]]; then
-              echo '```json'
-              cat "${RUNNER_TEMP}/daily-dev-recovery-sharing/summary.json"
-              echo '```'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
-        with:
-          name: daily-dev-recovery-sharing-${{ github.sha }}
-          path: ${{ runner.temp }}/daily-dev-recovery-sharing/summary.json
-          retention-days: 7
-          if-no-files-found: warn
-
-  dev_org_preset:
-    name: org preset on LastDB Cloud DEV
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.dev_org_preset }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    env:
-      CARGO_BUILD_JOBS: "2"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
-      LASTDB_DEV_ENVIRONMENTS_JSON: ${{ secrets.LASTDB_DEV_ENVIRONMENTS_JSON }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-rust
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: log-sync-shared-nodes
-          save-if: false
-      - name: Build LastDB nodes
-        run: cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
-      - name: Get People
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: EdgeVector/people
-          ref: ${{ inputs.people_ref || 'e132d96cfd2ec32da150b1189e83756755ed69b5' }}
-          path: people-preset
-          persist-credentials: false
-      - name: Run the org preset on LastDB Cloud DEV
-        run: python3 scripts/operations/dev_org_session.py org-dev "$PWD/target/debug/lastdb" "$PWD/people-preset"
-
   log_sync_relay_timeout:
     name: log_sync relay timeout on hung peer
     needs: scope
@@ -986,19 +846,13 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.3.10'
-      - name: Get the People developer preset for the shared-list example
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: EdgeVector/people
-          ref: bb3a01458775ad4dffea9e2a5ff0cfd564fc8dbe
-          path: people-preset
-          persist-credentials: false
       - name: Run the example apps with lastdb dev, dev check and a publish dry run
         run: |
           set -euo pipefail
           {
             echo "## Example apps"
-            python3 scripts/operations/example_apps_proof.py --cli "$PWD/target/debug/lastdb" --people-source "$PWD/people-preset"
+            # No People checkout: the shared list on the Org preset is proven in People's CI.
+            python3 scripts/operations/example_apps_proof.py --cli "$PWD/target/debug/lastdb"
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build the CLI with the ephemeral local catalog key pinned
         id: local_catalog_build
@@ -1064,7 +918,7 @@ jobs:
     # so the required check is cancelled rather than failed. A skipped check would pass.
     # On a live run the job still starts, and a failed or cancelled proof fails the step.
     name: log-sync-proofs-complete
-    needs: [scope, relay_probe, blob_stream, shared_nodes, alternate_keys, grant_renewal, app_client, personal_nodes, existing_home, upgrade, daily_dev_recovery_sharing, log_sync_relay_timeout, macos_service, dev_session]
+    needs: [scope, relay_probe, blob_stream, shared_nodes, alternate_keys, grant_renewal, app_client, personal_nodes, existing_home, upgrade, log_sync_relay_timeout, macos_service, dev_session]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1078,11 +932,8 @@ jobs:
           # In scope a proof must succeed. Out of scope it must not have run at all.
           jq -e '
             (.scope.outputs.run == "true") as $run
-            | (.scope.outputs.deployed == "true") as $deployed
             | .scope.result == "success"
               and (del(.scope) | to_entries | all(
-                .value.result == (if $run and .key != "daily_dev_recovery_sharing" then "success"
-                                  elif $deployed and .key == "daily_dev_recovery_sharing" then "success"
-                                  else "skipped" end)))
+                .value.result == (if $run then "success" else "skipped" end)))
           ' <<< "$NEEDS" > /dev/null || { echo "::error::A proof in scope did not pass, or the scope job failed."; exit 1; }
           echo "Every proof in scope passed." >> "$GITHUB_STEP_SUMMARY"
