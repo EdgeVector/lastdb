@@ -60,8 +60,8 @@ This preserves the full workload and one confirmation pass when required.
 Use the CI summary and run link in the PR. Do not commit a duplicate report or receipt.
 The required `generated-evidence` check keeps raw output outside Git.
 
-Use the PR process for builds and benchmarks. Benchmarks run only on GitHub-hosted runners, not on developer machines.
-Lightweight source, syntax, and format checks can run locally. Tests remain retired.
+Benchmarks run only on GitHub-hosted runners, through the PR process, not on developer machines.
+Builds, format checks and source lints can run locally; see CONTRIBUTING.md. The repository has no test suite.
 
 ## Recipes
 
@@ -320,7 +320,7 @@ Invalid measurements, an unstable checkpoint, and failed uploads also block `ben
 The absolute limit fails even when the base also exceeds 1.5×. This states current excess, not PR causation.
 
 The result stays under `disk-budget/` in the independent disk job’s verified artifact, including logical reports and every settled-size sample.
-This pass checks a generated data shape. It does not read the primary, copy its data, or measure transient disk peaks.
+This pass checks a generated data shape. It does not read a real LastDB home, copy its data, or measure transient disk peaks.
 Do not compare these ratios with a different workload.
 
 The resource-growth disk fields describe database storage. Other home files and the whole home stay in their own columns.
