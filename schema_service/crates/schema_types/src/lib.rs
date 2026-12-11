@@ -269,8 +269,10 @@ pub mod record_keys {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub range_type: Option<FieldValueType>,
         /// The key of a marked field, which LastDB computes from the record
-        /// (see `field_keys`). `None` for the primary key. It is never read
-        /// from or written to JSON.
+        /// (see `field_keys`). `None` for the primary key, and for a named key
+        /// in bytes stored before named keys were removed: those are dropped
+        /// when read ([`RecordKeys::drop_named`]). It is never read from or
+        /// written to JSON.
         #[serde(skip)]
         pub fields: Option<crate::typed_key::ComputedKey>,
     }
@@ -313,13 +315,12 @@ pub mod record_keys {
     pub struct RecordKeys {
         pub primary: RecordKeyDefinition,
         /// In memory, the key of each marked field under the field's name.
-        /// On the wire it is always the empty object: a schema names no key.
-        /// Input may omit it; a nonempty object is refused.
-        #[serde(
-            default,
-            serialize_with = "no_named_keys",
-            deserialize_with = "refuse_named_keys"
-        )]
+        /// Written as the empty object: a schema names no key. Read as a map,
+        /// because bytes stored before named keys were removed (a stored
+        /// schema, a schema in a database's log or a snapshot) can name some;
+        /// [`RecordKeys::drop_named`] drops them. A declaration arrives as
+        /// `lastdb_api::DatabasesSchema`, which names no key.
+        #[serde(default, serialize_with = "no_named_keys")]
         pub alternates: BTreeMap<String, RecordKeyDefinition>,
     }
 
@@ -328,14 +329,6 @@ pub mod record_keys {
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         lastdb_api::EmptyObject.serialize(serializer)
-    }
-
-    fn refuse_named_keys<'de, D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<BTreeMap<String, RecordKeyDefinition>, D::Error> {
-        lastdb_api::EmptyObject::deserialize(deserializer)
-            .map_err(|_| serde::de::Error::custom(NAMED_KEYS_REMOVED))?;
-        Ok(BTreeMap::new())
     }
 
     impl RecordKeys {
@@ -370,6 +363,13 @@ pub mod record_keys {
                 return Err(KEYS_IMMUTABLE);
             }
             Ok(())
+        }
+
+        /// Drop the named keys of bytes written before they were removed (a
+        /// stored schema, a schema in a database's log or a snapshot). No key
+        /// and no entry is kept for them.
+        pub fn drop_named(&mut self) {
+            self.alternates.retain(|_, key| key.fields.is_some());
         }
     }
 }

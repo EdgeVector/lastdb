@@ -64,6 +64,30 @@ fn prepare_target(
     }
     let env_override = parse_catalog_env(src.env.as_deref())?;
     let target_env = env_override.unwrap_or_else(Environment::from_env_or_prod);
+    // A receipt from an older CLI can hold a retired `lastsecrets://` index or an
+    // account-only private locator: upgrade from this app's own saved locator.
+    let cur_trimmed = cur.index.trim();
+    let migrated = if src.index.is_none()
+        && (cur_trimmed.starts_with("lastsecrets://")
+            || registry::private_lists::is_account_only_locator(cur_trimmed))
+    {
+        let saved = registry::private_lists::saved_locator_for_app(
+            target_env,
+            &cur.listing.publisher_account,
+            Some(app),
+        )?;
+        if cur_trimmed.starts_with("lastsecrets://") {
+            Some(saved.ok_or_else(|| {
+                format!(
+                    "saved private registry index is no longer supported; run 'lastdb app show {app} --save'"
+                )
+            })?)
+        } else {
+            saved.filter(|loc| loc != cur_trimmed)
+        }
+    } else {
+        None
+    };
     let ch = src.channel.as_deref().unwrap_or(&cur.channel).to_owned();
     let stamp = root.join(disk_format::layout::MANAGED_LAST_CHECKED_FILE);
     if polling
@@ -79,7 +103,7 @@ fn prepare_target(
     }
     let default_public =
         lastdb_node::profile::endpoints::registry_index_url_for(target_env).trim_end_matches('/');
-    let index = src.index.clone().or_else(|| {
+    let index = src.index.clone().or(migrated).or_else(|| {
         if cur.trust == "local-checkout" {
             return None;
         }

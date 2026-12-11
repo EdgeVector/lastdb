@@ -27,6 +27,7 @@ fn versions_section() -> Value {
     json!({
         "home_format": versions::HOME_FORMAT,
         "record_node_bytes": ascii_or_hex(versions::RECORD_NODE_BYTES),
+        "retired_shared_node_bytes": ascii_or_hex(versions::RETIRED_SHARED_NODE_BYTES),
         "record_profile": versions::RECORD_PROFILE,
         "key_format_value": ascii_or_hex(versions::KEY_FORMAT_VALUE),
         "record_value_version": versions::RECORD_VALUE_VERSION,

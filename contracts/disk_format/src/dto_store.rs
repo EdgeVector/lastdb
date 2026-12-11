@@ -78,6 +78,16 @@ impl TryFrom<String> for StreamId {
     }
 }
 
+/// Legacy field value accepted on read and never written back to disk.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DroppedOnRead;
+
+impl<'de> Deserialize<'de> for DroppedOnRead {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        serde::de::IgnoredAny::deserialize(d).map(|_| Self)
+    }
+}
+
 /// Primary or alternate record key (`hash` / `range`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -256,6 +266,10 @@ pub struct StoredRecordRow {
     pub key: KeyValueRow,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub fields: BTreeMap<String, Value>,
+    /// Legacy pre-marked-field alternate map accepted on read and omitted on write.
+    #[serde(default, rename = "alternates", skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<Value>"))]
+    pub old_alternates: DroppedOnRead,
     pub stamp: StampRow,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<RecordMetadataRow>,

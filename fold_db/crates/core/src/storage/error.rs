@@ -39,6 +39,8 @@ pub enum StorageError {
     StorageFull { detail: String },
     #[error("Encryption error: {0}")]
     EncryptionError(String),
+    #[error("retired format: {0}")]
+    RetiredFormat(&'static str),
 }
 
 impl StorageError {

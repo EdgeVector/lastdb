@@ -174,7 +174,12 @@ pub(crate) fn move_in(store: &Path) -> Result<(), String> {
 /// Drop any pre-replacement local file reference sidecars so reads and future snapshots use the
 /// snapshot's own sealed CAS bytes rather than stale device-local references.
 fn clear_local_file_refs(store: &Path) -> std::io::Result<()> {
-    remove(&store.join(disk_format::layout::LOCAL_FILE_REFS_FILE))?;
+    for name in [
+        disk_format::layout::LOCAL_FILE_REFS_FILE,
+        disk_format::layout::LEGACY_LOCAL_FILE_REFS_FILE,
+    ] {
+        remove(&store.join(name))?;
+    }
     for entry in std::fs::read_dir(store)? {
         let entry = entry?;
         let name = entry.file_name();

@@ -28,8 +28,11 @@ pub struct SnapshotFileEntry {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SnapshotManifest {
-    /// Format version; always [`MANIFEST_VERSION`].
-    pub version: u32,
+    /// Format version. Writers always name [`MANIFEST_VERSION`]; manifests stored by earlier
+    /// nodes omit it and read as that version. Their bytes are kept as stored, since a snapshot
+    /// entry names the manifest by digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<u32>,
     /// Unique identifier for this upload. Two manifests of equal files still differ by it.
     pub upload_id: String,
     /// Listed files, ascending by path.
@@ -52,11 +55,8 @@ impl SnapshotManifest {
     ///
     /// Returns a descriptive message when the manifest violates any structural invariant.
     pub fn validate_structure(&self) -> Result<(), String> {
-        if self.version != MANIFEST_VERSION {
-            return Err(format!(
-                "unsupported snapshot manifest version {}",
-                self.version
-            ));
+        if let Some(version) = self.version.filter(|&v| v != MANIFEST_VERSION) {
+            return Err(format!("unsupported snapshot manifest version {version}"));
         }
         validate_entries_structure(&self.files)
     }

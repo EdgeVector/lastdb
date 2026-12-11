@@ -89,7 +89,7 @@ pub(super) fn snapshot_budget(
     main_frontier: u64,
 ) -> StorageResult<Option<u64>> {
     let key = run_node::local_refs_key(content_key);
-    let catalog = load_catalog(node, &key)?;
+    let (catalog, _) = load_catalog(node, &key)?;
     let mut bytes = 1u64 << 20;
     let mut found = false;
     for entry in catalog
@@ -116,7 +116,7 @@ pub(super) fn snapshot_rows(
     mut accept: impl FnMut(String, Vec<u8>) -> StorageResult<()>,
 ) -> StorageResult<()> {
     let key = run_node::local_refs_key(content_key);
-    for (path, entry) in load_catalog(node, &key)?.files {
+    for (path, entry) in load_catalog(node, &key)?.0.files {
         if !entry.is_live_at(main_frontier) {
             continue;
         }
@@ -218,11 +218,13 @@ pub(crate) fn reconcile_on_open(runtime: &PackRuntime, main_frontier: u64) -> St
     let _guard = catalog_lock(runtime)?;
     let node = node_dir(runtime)?;
     sweep_temp_files(&node);
-    let mut catalog = load_catalog(&node, runtime.local_file_refs.key())?;
-    if reconcile_entries(&mut catalog, main_frontier, main_frontier) {
-        runtime.local_file_refs.write_and_cache(&node, catalog)?;
+    let (mut catalog, had_legacy) = load_catalog(&node, runtime.local_file_refs.key())?;
+    if reconcile_entries(&mut catalog, main_frontier, main_frontier) || had_legacy {
+        runtime
+            .local_file_refs
+            .write_and_cache(&node, catalog, had_legacy)?;
     } else {
-        runtime.local_file_refs.store_cache(catalog);
+        runtime.local_file_refs.store_cache(catalog, false);
     }
     Ok(())
 }
@@ -239,15 +241,17 @@ pub(crate) fn stage_for_commit(
     }
     let _guard = catalog_lock(runtime)?;
     let node = node_dir(runtime)?;
-    let mut catalog = runtime.local_file_refs.load_for_write(&node)?;
-    if catalog.files.is_empty() && !plan.has_additions() {
+    let (mut catalog, had_legacy) = runtime.local_file_refs.load_for_write(&node)?;
+    if catalog.files.is_empty() && !had_legacy && !plan.has_additions() {
         return Ok(false);
     }
     let min_active = runtime.min_active_main_frontier(before_main_frontier);
-    let reconciled = reconcile_entries(&mut catalog, before_main_frontier, min_active);
+    let reconciled = had_legacy | reconcile_entries(&mut catalog, before_main_frontier, min_active);
     let (applied, has_removals) = apply_plan_ops(&mut catalog, before_main_frontier, plan)?;
     if reconciled || applied {
-        runtime.local_file_refs.write_and_cache(&node, catalog)?;
+        runtime
+            .local_file_refs
+            .write_and_cache(&node, catalog, had_legacy)?;
     }
     Ok(has_removals)
 }
@@ -261,7 +265,7 @@ pub(crate) fn prune_if_empty(runtime: &PackRuntime, main_frontier: u64) {
     let Ok(node) = node_dir(runtime) else {
         return;
     };
-    let Ok(catalog) = runtime.local_file_refs.load_for_write(&node) else {
+    let Ok((catalog, had_legacy)) = runtime.local_file_refs.load_for_write(&node) else {
         return;
     };
     let min_active = runtime.min_active_main_frontier(main_frontier);
@@ -274,7 +278,7 @@ pub(crate) fn prune_if_empty(runtime: &PackRuntime, main_frontier: u64) {
     }
     if let Err(error) = runtime
         .local_file_refs
-        .write_and_cache(&node, empty_catalog())
+        .write_and_cache(&node, empty_catalog(), had_legacy)
     {
         tracing::warn!(%error, "could not prune empty local file reference catalog");
     }

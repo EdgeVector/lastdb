@@ -11,7 +11,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::dto_store::{FileMarkerRow, KeyValueRow, StreamId};
+use crate::dto_store::{DroppedOnRead, FileMarkerRow, KeyValueRow, StreamId};
 use crate::versions::MAX_ORDERING_MS;
 
 const NANOS_PER_MILLI: u64 = 1_000_000;
@@ -189,6 +189,10 @@ pub struct AcceptedBodyRow<'a> {
     pub key: Option<Cow<'a, KeyValueRow>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fields: Option<Cow<'a, BTreeMap<String, Value>>>,
+    /// Legacy pre-marked-field alternate map accepted on read and omitted on write.
+    #[serde(default, rename = "alternates", skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<Value>"))]
+    pub old_alternates: DroppedOnRead,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<AcceptedFileSectionRow<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]

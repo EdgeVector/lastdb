@@ -11,9 +11,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// A schema definition in its stored form (`lastdb_api::SchemaDefinition` on the
 /// wire). A declaration arrives as `lastdb_api::DatabasesSchema` and becomes this
-/// type through [`DeclarativeSchemaDefinition::from_declared`].
+/// type through [`DeclarativeSchemaDefinition::from_declared`]. Not closed: stored
+/// bytes of any format-16 release must still read, and a field this build does not
+/// know is not written back.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(remote = "Self", deny_unknown_fields)]
+#[serde(remote = "Self")]
 pub struct DeclarativeSchemaDefinition {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

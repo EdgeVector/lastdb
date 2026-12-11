@@ -52,9 +52,14 @@ fn deps_to_disk(deps: &Dependencies) -> ManagedDependenciesFile {
     ManagedDependenciesFile::Ranges(map.clone())
 }
 
+/// A receipt from an older CLI lists app ids without versions: each id at any version.
 fn deps_from_disk(deps: ManagedDependenciesFile) -> Dependencies {
-    let ManagedDependenciesFile::Ranges(map) = deps;
-    Dependencies::Ranges(map)
+    match deps {
+        ManagedDependenciesFile::Ranges(map) => Dependencies::Ranges(map),
+        ManagedDependenciesFile::Legacy(ids) => {
+            Dependencies::Ranges(ids.into_iter().map(|id| (id, "*".to_owned())).collect())
+        }
+    }
 }
 
 fn delegation_to_disk(delegation: &PublisherDelegation) -> ManagedPublisherDelegationFile {
@@ -234,7 +239,7 @@ pub(super) fn persist_receipt_index(resolution: &super::Resolution) -> Result<St
         return super::private_lists::save_for_app(
             env,
             &resolution.entry.publisher_account,
-            &resolution.entry.app_id,
+            Some(&resolution.entry.app_id),
             prefix,
         );
     }

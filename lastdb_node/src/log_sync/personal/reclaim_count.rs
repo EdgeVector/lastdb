@@ -14,7 +14,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use disk_format::dto_sync::ReclaimNamedFile as SavedCount;
+use disk_format::dto_sync::{
+    ReclaimNamedFile as SavedCount, ReclaimNamedStoredFile as StoredCount,
+};
 
 use super::snapshot_state::file_of;
 use super::Ctx;
@@ -26,9 +28,12 @@ const NAMED: &str = disk_format::layout::LOG_SYNC_RECLAIM_NAMED_FILE;
 const LIMIT: usize = 1024 * 1024;
 
 fn decode_stored(bytes: &[u8]) -> Result<(BTreeMap<String, u64>, u64, u64), String> {
-    let saved: SavedCount = serde_json::from_slice(bytes)
+    let parsed: StoredCount = serde_json::from_slice(bytes)
         .map_err(|_| "the record of named drops is invalid".to_owned())?;
-    Ok((saved.named, saved.files, saved.bytes))
+    Ok(match parsed {
+        StoredCount::Current(saved) => (saved.named, saved.files, saved.bytes),
+        StoredCount::Legacy(named) => (named, 0, 0),
+    })
 }
 
 /// The digests whose release is not counted yet, and what this sweep counted so far.

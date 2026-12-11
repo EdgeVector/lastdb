@@ -42,6 +42,9 @@ pub(crate) fn preflight_home(home: &Path) -> Result<(), String> {
         .join(disk_format::layout::DATABASE_DATA_DIR)
         .join(fold_db::storage::disk_pack::NODE_MARKER)
         .exists()
+        || home
+            .join(disk_format::layout::RETIRED_RECEIVED_DATABASES_DIR)
+            .exists()
     {
         return Err("unsupported home layout: start a fresh home and copy the data once".into());
     }
@@ -160,6 +163,7 @@ pub(crate) fn write(home: &Path, registry: &RegistryFile) -> Result<(), WriteErr
                 id: row.id.clone(),
                 name: row.name.clone(),
                 read_key: row.read_key.clone(),
+                spec: None,
                 relay: row.relay.clone(),
             })
             .collect(),

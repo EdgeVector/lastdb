@@ -29,14 +29,14 @@ def prepare(node, cli, output):
     require(read_value(node, None) == "v3", "personal key one changed before named databases")
     refuse(node, {"name": "personal"}, "invalid database name")
     # A database has no kind: a create that names one is refused, whatever it names.
-    refuse(node, {"name": "notes", "kind": "personal"}, "unknown field kind")
-    refuse(node, {"name": "notes", "kind": "shareable"}, "unknown field kind")
+    refuse(node, {"name": "notes", "kind": "personal"}, "unknown field `kind`")
+    refuse(node, {"name": "notes", "kind": "shareable"}, "unknown field `kind`")
     # A node keeps no sharing spec: a create takes none, and no route binds one.
-    refuse(node, {"name": "notes", "spec": {"name": "notes", "version": 1}}, "unknown field spec")
-    refuse(node, {"name": "social", "spec": None}, "unknown field spec")
+    refuse(node, {"name": "notes", "spec": {"name": "notes", "version": 1}}, "unknown field `spec`")
+    refuse(node, {"name": "social", "spec": None}, "unknown field `spec`")
     # `sharingMode` is an unknown member of a create, whatever its value.
-    refuse(node, {"name": "draft", "sharingMode": "filtered"}, "invalid database name")
-    refuse(node, {"name": "draft", "sharingMode": "whole_database"}, "invalid database name")
+    refuse(node, {"name": "draft", "sharingMode": "filtered"}, "unknown field `sharingMode`")
+    refuse(node, {"name": "draft", "sharingMode": "whole_database"}, "unknown field `sharingMode`")
     notes = create(node, "notes")
     family = create(node, "family")
     alpha = create(node, "alpha")

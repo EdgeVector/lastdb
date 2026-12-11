@@ -138,14 +138,18 @@ pub struct Page {
     pub items: Vec<Entry>,
 }
 
-/// Whether the home already captured its writes: it has the folder of sealed spool files.
+/// Whether the home already captured its writes: it has the folder of sealed spool files, or the
+/// spool folder of an older build (which the open then refuses with its upgrade step).
 pub fn has_spool(data_dir: &Path) -> StorageResult<bool> {
     let run = data_dir.join(crate::storage::disk_pack::RUN_DIR);
-    match run.join(disk::FILES_DIR).symlink_metadata() {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error.into()),
+    for name in [disk::FILES_DIR, disk::OLD_DIR] {
+        match run.join(name).symlink_metadata() {
+            Ok(_) => return Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
     }
+    Ok(false)
 }
 
 pub(in crate::storage) fn storage(error: Error) -> StorageError {

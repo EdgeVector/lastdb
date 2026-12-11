@@ -26,6 +26,7 @@ struct DiskFormatSchemas {
     reclaim_last_file: dto_sync::ReclaimLastFile,
     reclaim_due_file: dto_sync::ReclaimDueFile,
     reclaim_named_file: dto_sync::ReclaimNamedFile,
+    reclaim_named_stored_file: dto_sync::ReclaimNamedStoredFile,
     cloud_usage_file: dto_sync::CloudUsageFile,
     birth_material_file: dto_sync::BirthMaterialFile,
     snapshot_last_file: dto_sync::SnapshotLastFile,

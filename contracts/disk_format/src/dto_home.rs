@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// Read-key source in `<home>/databases/registry.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +31,9 @@ pub struct RegistryEntryFile {
     #[serde(default)]
     pub name: Option<String>,
     pub read_key: RegistryReadKeyFile,
+    /// Legacy pre-format-16 field accepted on read and omitted on write.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec: Option<Value>,
     #[serde(default)]
     pub relay: Option<String>,
 }
@@ -126,12 +130,15 @@ pub struct ManagedAccessFile {
     pub extensions: Vec<String>,
 }
 
-/// Dependency declaration stored inside [`ManagedListingFile`]: app ids mapped to
-/// npm-compatible version ranges.
+/// Dependency declaration stored inside [`ManagedListingFile`]. Receipts written by
+/// older CLIs hold the app-id list form; it is read as each id at any version and
+/// never written: writers store only the range map.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(untagged)]
 pub enum ManagedDependenciesFile {
+    /// Historical app ids without version requirements. Read only.
+    Legacy(Vec<String>),
     /// App ids mapped to npm-compatible version ranges.
     Ranges(BTreeMap<String, String>),
 }

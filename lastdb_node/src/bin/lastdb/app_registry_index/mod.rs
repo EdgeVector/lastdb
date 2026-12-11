@@ -104,7 +104,13 @@ pub(crate) fn strip_interface_suffix<'a>(
     channel: &str,
     api: u32,
 ) -> Option<&'a str> {
-    index.strip_suffix(&format!("/{channel}/api/{api}/releases.signed.json"))
+    let signed_suffix = format!("/{channel}/api/{api}/releases.signed.json");
+    if let Some(base) = index.strip_suffix(&signed_suffix) {
+        return Some(base);
+    }
+    // Receipts from older CLIs name the unsigned list URL.
+    let legacy_suffix = format!("/{channel}/api/{api}.json");
+    index.strip_suffix(&legacy_suffix)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -188,6 +194,12 @@ impl IndexLocation {
                 base,
                 locator: Some(locator),
             });
+        }
+        if raw.starts_with("lastsecrets://") {
+            return Err(
+                "registry index location does not accept a lastsecrets locator; run 'lastdb app show <app> --save' to save a private list locator"
+                    .into(),
+            );
         }
         if raw.starts_with("http://") || raw.starts_with("https://") {
             return Ok(Self::Url {

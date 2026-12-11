@@ -320,7 +320,14 @@ impl<'a> Scope<'a> {
         &mut self,
         receipt: &ManagedAppReceiptFile,
     ) -> Result<Option<&'static str>, String> {
-        let mut reason = self.include(Some(&receipt.index), &receipt.channel, false)?;
+        // A receipt from an older CLI can hold the retired `lastsecrets://` index: it is
+        // read through this app's saved native locator instead.
+        let retired = receipt.index.trim().starts_with("lastsecrets://");
+        let mut reason = if retired {
+            None
+        } else {
+            self.include(Some(&receipt.index), &receipt.channel, false)?
+        };
         if !is_private_receipt(receipt) {
             return Ok(reason);
         }
@@ -330,10 +337,15 @@ impl<'a> Scope<'a> {
         let Ok(native) = registry::private_lists::saved_locator_for_app(
             target,
             &receipt.listing.publisher_account,
-            &receipt.app_id,
+            Some(&receipt.app_id),
         ) else {
             return Ok(Some("the saved owner-locator metadata could not be read"));
         };
+        if retired && native.is_none() {
+            return Ok(Some(
+                "the retired LastSecrets locator has no saved native owner locator",
+            ));
+        }
         if let Some(native) = native {
             reason = self
                 .include(Some(&native), &receipt.channel, false)?

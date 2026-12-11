@@ -9,7 +9,9 @@ use crate::schema::types::{
 use crate::schema::SchemaError;
 use crate::storage::format::metadata::{ReplayStamp, SavedReplayFields};
 use lastdb_model::record_replacement::RecordTarget;
-use lastdb_model::record_value::{InlineFile, InlineWrite, RecordMeta, StoredRecord};
+use lastdb_model::record_value::{
+    DroppedOnRead, InlineFile, InlineWrite, RecordMeta, StoredRecord,
+};
 use std::collections::HashMap;
 
 /// Whether the record holds an external file after `mutation` applies on top of `live`.
@@ -47,6 +49,7 @@ pub(super) fn saved_from_mutation(
         .or_else(|| Some(writer.clone()));
     Ok(SavedReplayFields {
         fields,
+        old_alternates: DroppedOnRead,
         writer,
         created_by,
         meta: replacement_metadata(mutation),
@@ -66,6 +69,7 @@ pub(super) fn saved_from_live(
         .unwrap_or_else(|| fallback_writer.to_owned());
     SavedReplayFields {
         fields: live.fields.clone(),
+        old_alternates: DroppedOnRead,
         writer,
         created_by: live.created_by.clone(),
         meta: live

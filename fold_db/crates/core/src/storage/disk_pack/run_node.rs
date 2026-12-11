@@ -4,6 +4,7 @@ use super::{
     cas_delete, kv, map, native_routing, physical, NativeReadView, PackNamespacedStore,
     PackRuntime, StorageError, StorageResult,
 };
+use crate::storage::current_keys::{JOURNAL_RETIRED, META_PFX};
 use crate::storage::disk_backup::accepted::Log;
 use crate::storage::disk_cleanup::CleanupJob;
 use crate::storage::format::metadata::{
@@ -12,10 +13,12 @@ use crate::storage::format::metadata::{
 use crate::storage::format::{
     CAS_KEY_LABEL, CREATION_INTENT, CURRENT_KEY_FORMAT_KEY, CURRENT_KEY_FORMAT_VALUE,
     HOME_KEY_LABEL, LOCAL_DIR, MAIN_NAMESPACE, METADATA_NAMESPACE, NODE_MARKER, RECORDS_COLLECTION,
-    RECORD_NODE_BYTES, RECORD_PROFILE, STAGED_NODE_MARKER,
+    RECORD_NODE_BYTES, RECORD_PROFILE, RETIRED_SHARED_DIR, RETIRED_SHARED_NODE_BYTES,
+    STAGED_NODE_MARKER,
 };
 use crate::storage::{content_key_proof, local_file_ref};
 use lastdb_model::field_key_codec::current_key_format;
+use lastdb_model::kind_partition::exact_prefix_bounds;
 use laststore::disk_run::home::{HomeMutation, ReadBudget, RunHome, RunRead, LOCK};
 use laststore::space::SpacePolicy;
 use std::fs::{self, DirBuilder, File, Metadata, OpenOptions};
@@ -93,6 +96,34 @@ fn bad_admission(text: &str) -> StorageError {
     StorageError::invalid(format!("node range admission: {text}"))
 }
 
+fn refuse_shared_home(root: &Path, marker: &[u8]) -> StorageResult<()> {
+    let has_shared_dir =
+        fs::symlink_metadata(root.join(RETIRED_SHARED_DIR)).is_ok_and(|meta| meta.is_dir());
+    if marker == RETIRED_SHARED_NODE_BYTES || has_shared_dir {
+        return Err(StorageError::RetiredFormat(
+            "the dedicated shared home format is retired",
+        ));
+    }
+    Ok(())
+}
+
+fn refuse_journal(main: &mut RunRead) -> StorageResult<()> {
+    let prefixes = META_PFX.iter().map(|&prefix| (METADATA_NAMESPACE, prefix));
+    for (namespace, prefix) in
+        prefixes.chain([(MAIN_NAMESPACE, disk_format::kv::RETIRED_ADE_PREFIX)])
+    {
+        let (_, end) = exact_prefix_bounds(prefix);
+        let collection = native_routing::collection_for_namespace(namespace);
+        let mut range = main
+            .administrative_range(collection, prefix.as_bytes(), end.as_bytes())
+            .map_err(map)?;
+        if !range.next_page(1).map_err(map)?.records.is_empty() {
+            return Err(StorageError::RetiredFormat(JOURNAL_RETIRED));
+        }
+    }
+    Ok(())
+}
+
 fn read_stopped_node_profile(root: &Path) -> StorageResult<u16> {
     let marker = open_nofollow_read(&root.join(NODE_MARKER))?;
     if !marker.metadata()?.is_file() {
@@ -100,6 +131,7 @@ fn read_stopped_node_profile(root: &Path) -> StorageResult<u16> {
     }
     let mut bytes = Vec::new();
     marker.take(129).read_to_end(&mut bytes)?;
+    refuse_shared_home(root, &bytes)?;
     (bytes.as_slice() == RECORD_NODE_BYTES)
         .then_some(RECORD_PROFILE)
         .ok_or_else(|| bad_admission("the node range format is unsupported"))
@@ -139,7 +171,7 @@ pub(in crate::storage) fn admit_stopped_home(root: &Path, key: &[u8; 32]) -> Sto
         .as_deref()
         .ok_or_else(|| bad_admission("the account proof is absent"))?;
     content_key_proof::verify(key, stored_proof)?;
-    Ok(version)
+    refuse_journal(&mut main).map(|()| version)
 }
 
 pub(in crate::storage) fn home_key(node_key: &[u8; 32]) -> zeroize::Zeroizing<[u8; 32]> {

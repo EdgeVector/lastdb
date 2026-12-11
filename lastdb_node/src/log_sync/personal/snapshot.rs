@@ -362,7 +362,7 @@ async fn publish_cut(
     require_covers_latest(ctx, client, &streams, &through).await?;
     ensure_birth(ctx, client, &streams).await?;
     let list = Manifest {
-        version: relay_protocol::MANIFEST_VERSION,
+        version: Some(relay_protocol::MANIFEST_VERSION),
         upload_id: uuid::Uuid::new_v4().to_string(),
         files,
     };

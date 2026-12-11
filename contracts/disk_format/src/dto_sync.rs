@@ -118,6 +118,16 @@ pub struct ReclaimNamedFile {
     pub bytes: u64,
 }
 
+/// Accepted on-disk grammar for `<home>/log-sync/<id>/reclaim-named.json`,
+/// covering both the current struct form and legacy bare digest-to-length maps.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(untagged)]
+pub enum ReclaimNamedStoredFile {
+    Current(ReclaimNamedFile),
+    Legacy(BTreeMap<String, u64>),
+}
+
 /// Cumulative usage totals embedded in `<home>/log-sync/<id>/cloud-usage.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -187,12 +197,13 @@ pub struct SnapshotFileEntryFile {
 }
 
 /// Snapshot manifest object embedded in `<home>/log-sync/<id>/snapshot-last.json`.
-/// Mirrors `relay_protocol::SnapshotManifest`.
+/// Mirrors `relay_protocol::SnapshotManifest` (`version` omitted on v1 manifests, `upload_id` required).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SnapshotManifestFile {
-    pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<u32>,
     pub upload_id: String,
     pub files: Vec<SnapshotFileEntryFile>,
 }

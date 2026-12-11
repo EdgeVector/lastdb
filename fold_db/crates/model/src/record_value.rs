@@ -13,7 +13,9 @@ use std::collections::BTreeMap;
 
 pub use crate::portable_mutation::record_replacement::RecordMetadata as RecordMeta;
 pub use crate::portable_mutation::Stamp as RecordStamp;
-pub use disk_format::dto_store::{FileMarkerRow as FileMarker, InlineFileRow as InlineFile};
+pub use disk_format::dto_store::{
+    DroppedOnRead, FileMarkerRow as FileMarker, InlineFileRow as InlineFile,
+};
 
 pub const RECORD_VALUE_VERSION: u8 = disk_format::versions::RECORD_VALUE_VERSION;
 pub const MAX_RECORD_BYTES: usize = disk_format::versions::MAX_RECORD_BYTES;
@@ -203,6 +205,7 @@ impl StoredRecord {
             v,
             key,
             fields,
+            old_alternates: DroppedOnRead,
             stamp,
             meta,
             file,
@@ -217,6 +220,7 @@ impl StoredRecord {
             v,
             key,
             fields,
+            old_alternates: _,
             stamp,
             meta,
             file,

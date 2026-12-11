@@ -1,8 +1,8 @@
 //! Mode-0600 store of owner private registry list prefixes, keyed by
-//! `<env>:<account>:<app_id>`.
+//! `<env>:<account>` (legacy) and `<env>:<account>:<app_id>` (per-app).
 //!
-//! Install receipts and CLI output record the non-secret
-//! `private:<env>:<account>:<app_id>` locator instead of persisting raw
+//! Install receipts and CLI output record non-secret `private:<env>:<account>` or
+//! `private:<env>:<account>:<app_id>` locators instead of persisting raw
 //! `/v1/lists/private/<32-hex>` URLs.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,10 +37,26 @@ fn valid_owner_account(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
-type PrivateListKey = (Environment, String, String);
+type PrivateListKey = (Environment, String, Option<String>);
 
-fn format_locator(env: Environment, account: &str, app_id: &str) -> String {
-    format!("private:{env}:{account}:{app_id}")
+fn format_locator(env: Environment, account: &str, app_id: Option<&str>) -> String {
+    match app_id {
+        Some(app) => format!("private:{env}:{account}:{app}"),
+        None => format!("private:{env}:{account}"),
+    }
+}
+
+#[must_use]
+pub(crate) fn is_account_only_locator(raw: &str) -> bool {
+    let Some(rest) = raw.strip_prefix("private:") else {
+        return false;
+    };
+    let Some((env_raw, account)) = rest.split_once(':') else {
+        return false;
+    };
+    !account.contains(':')
+        && Environment::try_from_str(env_raw).is_ok()
+        && valid_owner_account(account)
 }
 
 #[must_use]
@@ -93,7 +109,7 @@ fn load_map() -> Result<BTreeMap<PrivateListKey, String>, String> {
     let mut map = BTreeMap::new();
     for (key, prefix) in parsed.lists {
         let mut parts = key.split(':');
-        let (Some(env_raw), Some(account), Some(app_id), None) =
+        let (Some(env_raw), Some(account), app_id, None) =
             (parts.next(), parts.next(), parts.next(), parts.next())
         else {
             return Err("invalid key in saved private registry lists file".into());
@@ -101,12 +117,12 @@ fn load_map() -> Result<BTreeMap<PrivateListKey, String>, String> {
         let env = Environment::try_from_str(env_raw)
             .map_err(|_| "invalid environment in saved private registry lists file".to_owned())?;
         if !valid_owner_account(account)
-            || !super::valid_app_id(app_id)
+            || app_id.is_some_and(|app| !super::valid_app_id(app))
             || !valid_private_prefix(&prefix)
         {
             return Err("invalid entry in saved private registry lists file".into());
         }
-        map.insert((env, account.to_owned(), app_id.to_owned()), prefix);
+        map.insert((env, account.to_owned(), app_id.map(str::to_owned)), prefix);
     }
     Ok(map)
 }
@@ -114,13 +130,13 @@ fn load_map() -> Result<BTreeMap<PrivateListKey, String>, String> {
 pub(crate) fn save_for_app(
     env: Environment,
     account: &str,
-    app_id: &str,
+    app_id: Option<&str>,
     prefix: &str,
 ) -> Result<String, String> {
     if !valid_owner_account(account) {
         return Err("invalid registry owner account identifier".into());
     }
-    if !super::valid_app_id(app_id) {
+    if app_id.is_some_and(|app| !super::valid_app_id(app)) {
         return Err("invalid app_id for private registry list".into());
     }
     if !valid_private_prefix(prefix) {
@@ -128,19 +144,26 @@ pub(crate) fn save_for_app(
     }
     let _lock = lock_store()?;
     let mut map = load_map()?;
-    map.insert(
-        (env, account.to_owned(), app_id.to_owned()),
-        prefix.to_owned(),
-    );
-    let lists = map
-        .into_iter()
-        .map(|((entry_env, entry_account, entry_app), entry_prefix)| {
-            (
-                format!("{entry_env}:{entry_account}:{entry_app}"),
-                entry_prefix,
-            )
-        })
-        .collect();
+    if let Some(app) = app_id {
+        map.insert(
+            (env, account.to_owned(), Some(app.to_owned())),
+            prefix.to_owned(),
+        );
+        // Preserve any earlier account-level entry so existing legacy receipts
+        // for a sibling app are never clobbered.
+        map.entry((env, account.to_owned(), None))
+            .or_insert_with(|| prefix.to_owned());
+    } else {
+        map.insert((env, account.to_owned(), None), prefix.to_owned());
+    }
+    let mut lists = BTreeMap::new();
+    for ((entry_env, entry_account, entry_app), entry_prefix) in map {
+        let key = match entry_app {
+            Some(app) => format!("{entry_env}:{entry_account}:{app}"),
+            None => format!("{entry_env}:{entry_account}"),
+        };
+        lists.insert(key, entry_prefix);
+    }
     let encoded = serde_json::to_vec_pretty(&StoredPrivateLists {
         version: disk_format::versions::PRIVATE_LISTS_VERSION,
         lists,
@@ -174,10 +197,17 @@ pub(super) fn resolve_locator(
         return Err(SYNTAX.into());
     }
     if let Some(app) = app_id {
-        if let Some(prefix) = map.get(&(env, account.to_owned(), app.to_owned())) {
+        if let Some(prefix) = map.get(&(env, account.to_owned(), Some(app.to_owned()))) {
             return Ok((
                 env,
-                format_locator(env, account, app),
+                format_locator(env, account, Some(app)),
+                checked_private_index_url(env, prefix)?,
+            ));
+        }
+        if let Some(prefix) = map.get(&(env, account.to_owned(), None)) {
+            return Ok((
+                env,
+                format_locator(env, account, None),
                 checked_private_index_url(env, prefix)?,
             ));
         }
@@ -193,10 +223,19 @@ fn resolve_for_account(
     env: Environment,
     account: &str,
 ) -> Result<(Environment, String, String), String> {
+    if let Some(prefix) = map.get(&(env, account.to_owned(), None)) {
+        return Ok((
+            env,
+            format_locator(env, account, None),
+            checked_private_index_url(env, prefix)?,
+        ));
+    }
     let mut by_prefix: BTreeMap<&str, &str> = BTreeMap::new();
     for ((e, acc, app), prefix) in map {
         if *e == env && acc == account {
-            by_prefix.entry(prefix.as_str()).or_insert(app.as_str());
+            if let Some(app_id) = app.as_deref() {
+                by_prefix.entry(prefix.as_str()).or_insert(app_id);
+            }
         }
     }
     let entries: Vec<(&str, &str)> = by_prefix.into_iter().collect();
@@ -206,13 +245,13 @@ fn resolve_for_account(
         )),
         [(prefix, app_id)] => Ok((
             env,
-            format_locator(env, account, app_id),
+            format_locator(env, account, Some(app_id)),
             checked_private_index_url(env, prefix)?,
         )),
         many => {
             let mut choices: Vec<String> = many
                 .iter()
-                .map(|(_, app_id)| format_locator(env, account, app_id))
+                .map(|(_, app_id)| format_locator(env, account, Some(app_id)))
                 .collect();
             choices.sort();
             Err(format!(
@@ -227,28 +266,35 @@ fn resolve_for_env(
     map: &BTreeMap<PrivateListKey, String>,
     env: Environment,
 ) -> Result<(Environment, String, String), String> {
-    let mut by_prefix: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
+    let mut by_prefix: BTreeMap<&str, (&str, Option<&str>)> = BTreeMap::new();
     for ((e, account, app), prefix) in map {
-        if *e == env {
-            by_prefix
-                .entry(prefix.as_str())
-                .or_insert((account.as_str(), app.as_str()));
+        if *e != env {
+            continue;
         }
+        let candidate = (account.as_str(), app.as_deref());
+        by_prefix
+            .entry(prefix.as_str())
+            .and_modify(|existing| {
+                if existing.1.is_none() && candidate.1.is_some() {
+                    *existing = candidate;
+                }
+            })
+            .or_insert(candidate);
     }
-    let entries: Vec<(&str, (&str, &str))> = by_prefix.into_iter().collect();
+    let entries: Vec<(&str, (&str, Option<&str>))> = by_prefix.into_iter().collect();
     match entries.as_slice() {
         [] => Err(format!(
             "no saved private registry list for {env} — run 'lastdb app show <app> --env {env} --save' or 'lastdb app publish' first"
         )),
         [(prefix, (account, app))] => Ok((
             env,
-            format_locator(env, account, app),
+            format_locator(env, account, *app),
             checked_private_index_url(env, prefix)?,
         )),
         many => {
             let mut choices: Vec<String> = many
                 .iter()
-                .map(|(_, (account, app))| format_locator(env, account, app))
+                .map(|(_, (account, app))| format_locator(env, account, *app))
                 .collect();
             choices.sort();
             Err(format!(
@@ -262,14 +308,20 @@ fn resolve_for_env(
 pub(crate) fn saved_locator_for_app(
     env: Environment,
     account: &str,
-    app_id: &str,
+    app_id: Option<&str>,
 ) -> Result<Option<String>, String> {
-    if !valid_owner_account(account) || !super::valid_app_id(app_id) {
+    if !valid_owner_account(account) || app_id.is_some_and(|app| !super::valid_app_id(app)) {
         return Ok(None);
     }
-    Ok(load_map()?
-        .contains_key(&(env, account.to_owned(), app_id.to_owned()))
-        .then(|| format_locator(env, account, app_id)))
+    let map = load_map()?;
+    if let Some(app) = app_id {
+        if map.contains_key(&(env, account.to_owned(), Some(app.to_owned()))) {
+            return Ok(Some(format_locator(env, account, Some(app))));
+        }
+    }
+    Ok(map
+        .contains_key(&(env, account.to_owned(), None))
+        .then(|| format_locator(env, account, None)))
 }
 
 pub(crate) fn saved_locators_for_env(
@@ -284,12 +336,17 @@ pub(crate) fn saved_locators_for_env(
         if want_pref && pref.is_none() {
             continue;
         }
-        for ((entry_env, account, app_id), prefix) in &map {
-            if *entry_env != env || (pref == Some(account.as_str())) != want_pref {
-                continue;
-            }
-            if seen_prefixes.insert(prefix.as_str()) {
-                locators.push(format_locator(env, account, app_id));
+        for want_app in [true, false] {
+            for ((entry_env, account, app_id), prefix) in &map {
+                if *entry_env != env
+                    || (pref == Some(account.as_str())) != want_pref
+                    || app_id.is_some() != want_app
+                {
+                    continue;
+                }
+                if seen_prefixes.insert(prefix.as_str()) {
+                    locators.push(format_locator(env, account, app_id.as_deref()));
+                }
             }
         }
     }
@@ -300,6 +357,11 @@ pub(crate) fn saved_locators_for_env(
 #[must_use]
 pub(crate) fn redact_locator(raw: &str) -> String {
     let trimmed = raw.trim();
+    for scheme in ["lastdb-private://", "lastsecrets://"] {
+        if trimmed.starts_with(scheme) {
+            return format!("{scheme}[redacted]");
+        }
+    }
     let is_http = trimmed.starts_with("https://") || trimmed.starts_with("http://");
     let Some(pos) = raw.find("/private/") else {
         return raw.to_owned();

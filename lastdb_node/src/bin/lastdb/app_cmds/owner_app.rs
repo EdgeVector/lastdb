@@ -65,7 +65,7 @@ pub(super) fn record_published_location(
         .filter(|p| registry::private_lists::valid_private_prefix(p))
         .ok_or("registry owner metadata missing valid 32-hex private_prefix")?;
     if let Some(env) = reg_env {
-        let locator = registry::private_lists::save_for_app(env, account, app_id, prefix)?;
+        let locator = registry::private_lists::save_for_app(env, account, Some(app_id), prefix)?;
         out.index = Some(locator.clone());
         return Ok(Some(format!(
             "Saved private list locator {locator} (run 'lastdb app show {app_id}' to view the private list URL)"
@@ -150,7 +150,7 @@ fn build_summary(
             index = Some(registry::private_lists::save_for_app(
                 env,
                 &meta.account,
-                app_id,
+                Some(app_id),
                 prefix,
             )?);
             saved = true;

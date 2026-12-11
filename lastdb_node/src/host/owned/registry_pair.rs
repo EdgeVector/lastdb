@@ -53,6 +53,7 @@ fn entry_wire(row: Entry) -> RegistryEntryFile {
         id: row.id,
         name: row.name,
         read_key: row.read_key,
+        spec: None,
         relay: row.relay,
     }
 }
