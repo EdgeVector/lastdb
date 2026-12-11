@@ -1,12 +1,11 @@
 # Contract: LastDB updates itself
 
-Date: 2026-11-27. Author: Claude, for Tom. Status: approved by Tom on 2026-11-27
-(brain `decision-2026-11-27-lastdb-updates-itself-rev3-approved`). The full design and its
-reasons are brain `design-lastdb-upgrade-20261127` (revision 3). This file is milestone M0:
+Date: 2026-11-27. Status: approved on 2026-11-27 (revision 3 of the design). This file is
+milestone M0:
 the formats and interfaces that the later milestones build against.
 
-**Built through M7 (2026-11-28).** Every section below is built as written. Tom's primary
-runs on `lastdb upgrade` with `auto = "apply"` on nightly since 2026-11-28 (lastdb #1944,
+**Built through M7 (2026-11-28).** Every section below is built as written. The maintainers'
+primary node runs on `lastdb upgrade` with `auto = "apply"` on nightly since 2026-11-28 (lastdb #1944,
 #1948, #1950, #1951, #1952 and #1953 fixed what the first real runs found). A change is
 proven by running it, not by waiting for the window: widen `window` for one run, start the
 update check, and read `lastdb upgrade --status` and `<home>/upgrade/history.jsonl`.
@@ -34,7 +33,7 @@ update check, and read `lastdb upgrade --status` and `<home>/upgrade/history.jso
   - prod: the app registry bucket's base URL for prod + `/v1/node` (the host of `registry_index` in `lastdb_node/environments.json`)
   - dev: loaded at runtime from `LASTDB_DEV_ENVIRONMENTS_JSON`, `LASTDB_DEV_ENVIRONMENTS_FILE`, or `~/.config/lastdb/dev-environments.json`. DEV URLs and node release keys must differ from PROD. A deployment that deliberately shares the PROD registry list signing key must explicitly set `registry_list_key_shared_with_prod: true`; this exception applies only to that exact registry key, never a node release key or URL.
 - `channel`: `stable` or `nightly`.
-- `target`: `aarch64-apple-darwin`, the one release target (Tom, 2026-11-29). Each list covers one
+- `target`: `aarch64-apple-darwin`, the one release target (since 2026-11-29). Each list covers one
   target and validates on its own. Releases before 2026-11-29 also carried Linux archives; no
   Linux list is written any more.
 - Objects are public-read, `Content-Type: application/json`, `Cache-Control: max-age=60`.
@@ -257,7 +256,7 @@ flush receipt, switch, verify, soak, keep or roll back) are as in the design, se
 Their order is part of this contract: no step that changes the running service comes
 before the drain, and nothing in a download runs before its hashes and signature pass.
 
-The installed apps are part of verify (step `apps`, Tom 2026-11-30). Before the drain,
+The installed apps are part of verify (step `apps`, since 2026-11-30). Before the drain,
 on the old build, the upgrade reads through every alternate key that the manifest of each
 installed app marks (`via`, a limit of 1, keys only, on the app socket under the app's
 id) and runs each app's own probe. It writes nothing. After the new build verifies, each
@@ -306,7 +305,7 @@ node refuses is `red`.
 - macOS binaries: `codesign --force --options runtime --timestamp --sign "Developer ID
   Application: ..."`, then `xcrun notarytool submit --wait` on a zip of the pair. Both
   channels.
-- Apple silicon only (Tom, 2026-11-29): both channels build, smoke test and publish only
+- Apple silicon only (since 2026-11-29): both channels build, smoke test and publish only
   `aarch64-apple-darwin`. The stable smoke test (`scripts/release/stable_plan.py smoke`)
   runs that signed, notarized bundle on a macOS arm64 runner. Linux archives are no longer
   built.

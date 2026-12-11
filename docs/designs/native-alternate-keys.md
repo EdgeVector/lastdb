@@ -1,16 +1,15 @@
 # Design and plan: native alternate keys, computed by LastDB from fields
 
-Date: 2026-11-30. Author: Claude, for Tom. Status: approved by Tom on 2026-11-30 ("Let's go with
-native, LastDB computing keys from fields"), with the answers of section 8. Every step of the plan
+Date: 2026-11-30. Status: approved on 2026-11-30 (native keys, computed by LastDB from
+fields), with the answers of section 8. Every step of the plan
 is built; step 4, the removal of the app-sent form and the sidecar, is this PR (#2064). Section 9
 holds the status of each step. Sections 1 to 8 are the design as it was decided; where they speak
 of the app-sent form or the sidecar as still present, section 7 says what was removed.
 
 Related: `../app-api.md` (the write call), `../home-format.md`,
-`one-database-type.md`. Decision record:
-`decision-2026-11-30-lastdb-alternate-keys-native-computed-from-fields`. It withdraws the storage
-half of `decision-2026-11-28-lastdb-alternate-keys-in-local-sidecar` and supersedes the draft
-`design-lastdb-alternate-keys-from-fields-20261128`.
+`one-database-type.md`. This design withdraws the storage half of the 2026-11-28 decision to
+keep alternate keys in a local sidecar, and supersedes the draft of 2026-11-28 for alternate
+keys from fields.
 
 Statements about today's code come from reading `main` at `ddcd09f14`. They were not measured.
 
@@ -40,8 +39,8 @@ records by status, goals by parent.
 | Storage and cloud | The entries | Nothing | The entries |
 
 The sidecar's cost showed on 2026-11-30: lastdb #2043 removed the native index before any app
-had moved to the sidecar, and the next nightly broke `brain list`, `papercut list` and
-`loom goal list` on the primary. Nothing in the sidecar builds a key until an app asks, so a
+had moved to the sidecar, and the next nightly broke the list commands of several installed
+apps (`brain list`, `papercut list`) on the primary. Nothing in the sidecar builds a key until an app asks, so a
 caller cannot be routed to it without the caller's help.
 
 Native as it was built had four costs beyond storage, and all four come from the app computing
@@ -56,9 +55,8 @@ With LastDB computing the key from fields, none of the four remains.
 
 ## 3. Declaring a key: a mark on a field
 
-There are no key names. A field is marked, and a read names the field (Tom, 2026-11-30: "we
-don't even need to name the alternate key name ... the alternate keys should just be kind of
-features on the schema's field, like this field is an alternate key").
+There are no key names. A field is marked, and a read names the field: an alternate key
+needs no name of its own; it is a property of the schema's field.
 
 The mark sits where a field's type and its other properties sit. In the field-object form of an
 app manifest it is a property of the field:
@@ -88,8 +86,8 @@ marks are the map `field_keys`, one entry for each marked field:
   recent list). There is no value to match: a read names the field and gives no hash.
 - One key for each field. A field is an alternate key or sorted, not both. A schema has at most
   16 keys. (Named keys, which once counted too, are removed: section 7.)
-- **Each part is ordered by its field's type** (Tom, 2026-11-30: "ordered by typed range, the
-  fields are already typed (or should be)"). A number orders numerically, a time by the instant
+- **Each part is ordered by its field's type**, because the fields are already typed (decided
+  2026-11-30). A number orders numerically, a time by the instant
   whatever offset it is written with, a date by the day, text by text, a boolean false before
   true. Parts compare left to right. LastDB already orders primary range keys by type; the same
   encoding is used, part by part, so there is one definition of typed order.
@@ -199,22 +197,21 @@ already holds.
 - The four keys declared by hand in the sidecar for `papercuts/Defect` on 2026-11-30 went with the
   sidecar; papercuts 0.4.0 marks its fields.
 
-## 8. Decisions (Tom, 2026-11-30)
+## 8. Decisions (2026-11-30)
 
-First round: "ordered by typed range, the fields are already typed (or should be). All else go
-with recommendation".
+First round: order by typed range, because the fields are already typed; everything else as
+recommended.
 
 | | Question | Decision |
 |---|---|---|
-| A | Order within a key: by the text of the joined parts, or by typed range | **By typed range.** Each part is ordered by its field's type (section 3). The recommendation was text order; Tom chose typed |
+| A | Order within a key: by the text of the joined parts, or by typed range | **By typed range.** Each part is ordered by its field's type (section 3). The recommendation was text order; typed order was chosen |
 | B | A read through a key that is being filled | It waits, up to a limit, then is refused with a retryable answer. The limit is set from a measurement (section 10) |
 | C | Retire the sidecar completely, so there are no device-only keys | Yes |
 | D | While apps move one at a time, both forms exist | Yes, until plan step 4 removes the app-sent form (done, section 7) |
 | E | A write that still sends `alternates` for a key LastDB computes | Refused |
 
-Second round, on how a key is declared: "we don't even need to name the alternate key name ...
-the alternate keys should just be kind of features on the schema's field, like this field is an
-alternate key." Tom then approved these five as put to him:
+Second round, on how a key is declared: an alternate key needs no name; it is a property of the
+schema's field. These five decisions were approved:
 
 | | Decision |
 |---|---|
@@ -235,7 +232,7 @@ registry app on the build and reads through every key each app declares).
 | 0 | **Restore the native index** that #2043 removed. Add `lastdb admin alternate-keys check` and `rebuild`: report, and repair, entries that do not match the records. Run them on the primary for the records written while it had no index | The three kinds of damage (a record with no entry, a stale entry, an entry with no record) are reported, reads are refused, the rebuild clears them, reads are exact. On the primary: the check before and after, then every app's list command | Done (#2053, #2054). The run on the primary is not part of this document. The CI proof that made the damage with a pinned old nightly (`alternate_index_proof.py`) went with the named keys: that nightly knew no marked field |
 | 1 | **A field marked as an alternate key or as sorted, computed on write, ordered by type.** LastDB computes the key of a marked field on every write, replay and accepted proposal, in the transaction, and orders each part by its field's type. The named keys of `record_keys.alternates` work as today | A fresh schema with marked fields, including a number part, a time part, a newest-first part and a text part that contains `#`: writes send no values; reads, whole-part prefixes, typed bounds, counts and pages are exact and in typed order; a field change moves the entry; a delete removes it; two devices and a restored device hold the same entries; a proposal carries none | Done (#2057) |
 | 2 | **Change a key on a schema with records.** Add, change and remove; the fill; reads wait during a fill; the fill resumes after a stop; another device fills when it applies the update. A schema moves from app-sent keys to computed keys by the same path | A schema with thousands of records gains a key, changes one, loses one; reads are exact after each; a read during the fill waits and then answers; the time of a fill is printed | Done (#2058, #2059). One node: `key_change_proof.py`. Several devices and snapshots: part `keys` of the personal database proof, with the notes below |
-| 3 | **The apps move, one at a time:** papercuts first (its keys fit as they are), then brain, Loom, routines, last-corp, lastseek. Each marks its fields in its schema, stops sending values, is published, and is installed on the primary | Each app's own checks; the installed-apps gate; on the primary, each app's list commands before and after | Done: papercuts 0.4.0, routines 0.3.0, loom 0.3.0, lastcorp 0.2.0, brain 0.11.0, lastseek 0.3.2. Kanban and situations are switched off on the owner's machine and their source still uses named keys, so they cannot be installed on a build after step 4 until they are moved to marked fields |
+| 3 | **The apps move, one at a time:** the first-party apps, starting with the one whose keys fit as they are. Each marks its fields in its schema, stops sending values, is published, and is installed on the primary | Each app's own checks; the installed-apps gate; on the primary, each app's list commands before and after | Done for the installed first-party apps. An app whose source still uses named keys cannot be installed on a build after step 4 until it is moved to marked fields |
 | 4 | **Remove the app-sent form and the sidecar** (section 7). Documents | No route, field or folder of either is left; the catch-up proofs pass without the lookups wait | Done in this PR (#2064) |
 
 How step 2 is built:
@@ -287,9 +284,9 @@ is removed from the node while an installed app still uses it.
 
 ## 10. Not known yet
 
-- Whether every installed app's keys can be written as whole typed fields. Papercuts: yes.
-  An app whose key holds a time as text in its own format needs that field typed as a time. Brain's `recent`, `by_status` and `by_design`, Loom's, last-corp's, lastseek's and
-  routines' keys are not checked.
+- Whether every installed app's keys can be written as whole typed fields. Some are
+  checked, others are not. An app whose key holds a time as text in its own format needs that
+  field typed as a time.
 - Decided, no longer open: a schema that marks a field stays the same schema for the schema
   service and the app registry (section 3, and decision 4 of section 8).
 - How long a fill takes on the primary's largest schema. The wait of question B is 10 seconds

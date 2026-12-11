@@ -56,7 +56,7 @@ removing a member is not renewing. At any moment a
 grantee holds the strongest role among its grants still in force: the grant
 index is the union of the grant entries, and their order does not matter. No
 entry ends, shortens or narrows a grant, and the owner cannot end one early
-(`design-lastdb-cloud-definitive`, decision D10). A grant entry keeps a
+(decision D10 of the LastDB Cloud design). A grant entry keeps a
 retired list's `u16` count in its signed bytes, always zero, and an entry with
 the role `revoked` does not decode: a relay refuses it.
 
@@ -146,7 +146,7 @@ Bad, replayed, weak-key, out-of-skew, or missing signature headers → **401** `
 
 ### Relay-side access gating (from grant entries)
 
-Tom, 2026-12-03: direct versus proposal writes are decided by grants only
+Since 2026-12-03, direct versus proposal writes are decided by grants only
 (`write` = direct on the member's own stream, `submit` = proposal); no birth
 policy, no database kinds. Readers and the publisher discover every write-grant
 member's direct stream with `log.streams`. Members with `write` append sealed
@@ -365,8 +365,8 @@ A personal database's node sends the entries of its device stream as **segments*
 bytes of a run of consecutive entries live in one blob, and the relay keeps one small
 item that names the blob. The entries are the same signed entries, one per write, signed
 when the write commits; only where their bytes are stored changes. A segment keeps entry
-bytes out of the relay's log index and keeps large writes in the blob store. Tom approved it on
-2026-11-25 (`design-lastdb-relay-log-segments-20261125`). The publisher may send
+bytes out of the relay's log index and keeps large writes in the blob store. This was approved on
+2026-11-25. The publisher may send
 segments on any stream of its own. The node sends the sealed data entries of its own direct
 stream as segments, in a personal database and in a shared one. Grants, proposals and decisions
 have their own entry kinds and need per-entry admission, so they stay inline.
@@ -512,7 +512,7 @@ the entry is appended).
 
 ### No `lease` kind
 
-There is no `lease` entry (design `design-lastdb-cloud-definitive`, decision D9).
+There is no `lease` entry (decision D9 of the LastDB Cloud design).
 An entry whose `kind` is `lease` does not decode as a `mutation_log::SignedEntry`,
 so a relay or a node that decodes entries refuses it (`log.append` answers 400
 for the batch). Direct member writes follow publisher-signed `write` grants
@@ -771,8 +771,8 @@ to the same 6 MB, so CI sees what the hosted relay contract requires.
   "Large files").
 
 Until 2026-11-25 the LastDB Cloud relay refused any request body over 350,000 bytes. No
-platform set that number. Once brain text moved into ~44 KB entries, every full
-`log.append` was refused and personal sync stopped. Tom: "Don't set arbitrary limits."
+platform set that number. Once app text moved into ~44 KB entries, every full
+`log.append` was refused and personal sync stopped. The rule since then: no arbitrary limits.
 
 ## Defaults
 

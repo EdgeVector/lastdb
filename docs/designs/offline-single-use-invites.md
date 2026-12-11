@@ -2,7 +2,7 @@
 
 Date: 2026-12-04. Status: **superseded; do not implement**.
 
-Tom withdrew the offline invitation direction to preserve the protections
+The offline invitation direction was withdrawn to preserve the protections
 against an untrusted cloud relay and keep ordinary publisher-signed grants.
 The replacement is [publisher-online invitations](publisher-online-invites.md),
 which retains one-click sharing in People and VectorPlace.

@@ -1,11 +1,11 @@
 # Design and plan: acceptance rules for proposals
 
-Date: 2026-11-30. Author: Claude, for Tom. Status: the three layers (section 3) are agreed.
-Tom's decisions of 2026-11-30 are in the box below. Sections 5 to 7 describe later work that is
+Date: 2026-11-30. Status: the three layers (section 3) are agreed.
+The decisions of 2026-11-30 are in the box below. Sections 5 to 7 describe later work that is
 **not approved for building**.
 
-> **Decided (Tom, 2026-11-30).**
-> - "Let's do layers 1 and 2 for now. I think the rules that we have are okay." Layer 1 and
+> **Decided (2026-11-30).**
+> - Only layers 1 and 2 for now; the existing rules stay. Layer 1 and
 >   layer 2 stay as they are today. Layer 2 keeps its one fixed rule (section 2, step 3); it gets
 >   no per-schema choices now. Layer 3 waits.
 > - The grant stays as it is. LastDB Cloud reads only layer 1 of it.
@@ -16,18 +16,16 @@ Tom's decisions of 2026-11-30 are in the box below. Sections 5 to 7 describe lat
 Related: `one-database-type.md` (one type of database, one grant contract), `unified-sharing.md`
 section 5 (moderation), `shared-databases.md`, `cloud-api.md` ("Proposals are sealed to the
 owner"). Earlier decisions this builds on: members only propose and the owner accepts
-(`decision-2026-11-22-lastdb-sharing-members-propose-publisher-accepts`), write leases and
-member direct writes are retired (D9 of `design-lastdb-cloud-definitive`), standard comments are
-protected by their original author (`decision-2026-11-14-lastdb-standard-comments-author-owned`).
+(2026-11-22), write leases and member direct writes are retired (decision D9 of the LastDB Cloud
+design), standard comments are protected by their original author (2026-11-14).
 
 The description of today is from `main` at `c50819327`. It was read, not run.
 
 ## 1. The question
 
-Tom, 2026-11-30: "How do the mutations from other, like non-publisher mutations, get applied?
-Because they're sealed to the publisher ... give me a design for how to do that within the
-whole framework of being agnostic and allowing the apps to have as much control over that as
-possible."
+How do mutations from members other than the publisher get applied, given that they are sealed
+to the publisher? This design answers that within a framework that stays agnostic and gives the
+apps as much control over it as possible.
 
 ## 2. How it works today
 
@@ -54,13 +52,12 @@ but not edit the title", or "hold new posts until I approve them".
 
 ## 3. Three layers
 
-Tom, 2026-11-30: "Can we think of this in terms of layers? The first layer is just whether or not
-someone can write a proposal or write to the DB itself ... The second layer is when ... the
-publisher is working through the proposals ... that's where you get the 'can you update' or 'can
-you insert someone else's' kind of rule ... LastDB Cloud will never have to know about the second
-layer." And: "The third layer is any app-specific guidance, so we apply them in layers. LastDB Cloud
-has the first layer. LastDB applies the first and second layers, just in case LastDB Cloud is
-untrustworthy, and then applies the third layer as well after it has gone through the first two."
+The rules are applied in layers. The first layer is whether someone may write a proposal or write
+to the database directly. The second layer applies when the publisher works through the
+proposals: it holds rules such as whether a member may update, or insert into, someone else's
+record. LastDB Cloud never needs to know about the second layer. The third layer is any
+app-specific guidance. LastDB Cloud applies the first layer. LastDB applies the first and second
+layers, in case LastDB Cloud is untrustworthy, and then applies the third layer after the first two.
 
 | | Layer 1: access to the log | Layer 2: the record rule | Layer 3: the app's guidance |
 |---|---|---|---|
@@ -95,16 +92,15 @@ What layer 1 holds today, exactly (`mutation_log/src/admission.rs`):
 **One place where the layers are mixed today.** The difference between `submit` and `write` is
 partly a layer-2 matter. At layer 1 the only difference is attaching files. "A `write` member may
 change any record, a `submit` member only its own" is a layer-2 question, yet it is carried in
-the layer-1 grant. **Decided (Tom, 2026-11-30): the grant stays as it is.** "You can keep the
-grant as it is now, and LastDB Cloud just reads layer 1 of that grant, so it doesn't matter." A relay
+the layer-1 grant. **Decided (2026-11-30): the grant stays as it is.** LastDB Cloud reads
+only layer 1 of the grant, so the mix does not matter there. A relay
 reads from a grant only what layer 1 needs (may read, may propose, may attach files). Layer 2
 reads the same role as one of its inputs.
 
 ## 3a. Every device applies the same checks (built, #2041)
 
-Tom, 2026-11-30: "Maybe every single device should know every single rule and just selectively
-only apply the ones. LastDB Cloud only applies layer 1, but all the devices apply the other ones, so
-they all stay ... synced."
+Every device knows every rule and applies the ones that concern it. LastDB Cloud applies only
+layer 1; every device applies the other layers too, so all devices stay in step.
 
 | | Holds the grants | Applies layer 1 | Applies layer 2 |
 |---|---|---|---|
@@ -283,7 +279,7 @@ program deciding. The cost is that an owner device with that app must be running
 
 ## 7. Later, not approved: layer 3, a program in the database
 
-Tom's idea: the app pushes a small piece of code into the database, and the database runs it to
+The idea: the app pushes a small piece of code into the database, and the database runs it to
 decide each proposal.
 
 It fits this design as one more form of layer 3, one more value of the rule: `decide: program`, naming a program stored in
@@ -308,7 +304,7 @@ The table of section 5 is shaped so this can be added without changing what is a
 - The statuses a proposer sees.
 - A database with no rule set.
 
-## 9. Questions for Tom (for the later work of sections 5 to 7; open)
+## 9. Open questions (for the later work of sections 5 to 7; open)
 
 | | Question | Recommendation |
 |---|---|---|

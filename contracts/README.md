@@ -22,7 +22,7 @@ normative wire or disk specification.
 
 ## App contract: shape and behavior
 
-The app contract is the only thing LastDB and an installed app share (Tom, 2026-12-07). LastDB
+The app contract is the only thing LastDB and an installed app share. LastDB
 keeps it; an app proves itself against it in its own repository. LastDB CI installs and runs no
 registry app.
 
@@ -66,7 +66,7 @@ overwrite); vouchers are bound exclusively to their registered `m/<address>`. Pu
 `~/.config/lastdb/dev-environments.json`).
 Sync stays on the relay: `log.streams` head listing, then `log.read`.
 
-The hosted upload and public read service belongs in private `EdgeVector/lastdb-infra`.
+The hosted upload and public read service belongs to the hosted LastDB Cloud service (not in this repository).
 
 ## Synchronizing Snapshots & SDK Bindings
 
@@ -93,8 +93,9 @@ also run their optional `schema` feature checks, and `relay_protocol` runs
 - No filesystem, network, process, thread, clock, environment, randomness, or global static calls.
 - `schemars` (feature `schema`) and `url` (feature `presigned` on `relay_protocol`) must stay `optional = true` and off in `[features].default`.
 
-## Downstream Submodule Note (`EdgeVector/lastdb-infra`)
+## Downstream Submodule Note
 
-`EdgeVector/lastdb-infra` consumes `relay_protocol` and `mutation_log` through its `fold/`
-submodule, using `../fold/contracts/relay_protocol` and `../fold/contracts/mutation_log`
-from `cloud_service/Cargo.toml`. Sync stays on the relay. There is no gossip crate to add.
+A downstream repository that pins this repository as a git submodule can consume
+`relay_protocol` and `mutation_log` as path dependencies on `contracts/relay_protocol` and
+`contracts/mutation_log` inside the submodule. Pin only commits that are reachable from `main`.
+Sync stays on the relay. There is no gossip crate to add.

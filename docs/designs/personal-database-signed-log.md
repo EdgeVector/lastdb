@@ -1,6 +1,6 @@
 # Design: a personal database on the signed log (backup and multi-device)
 
-Date: 2026-11-22. Author: Claude, for Tom. Status: built on the spool and the store's replay (section 13; `signed-log-on-local-machinery.md` has the details) ("Yes, build it", then "I think you probably have the right idea ... go ahead and start building it", Tom, 2026-11-22).
+Date: 2026-11-22. Status: approved for building on 2026-11-22; built on the spool and the store's replay (section 13; `signed-log-on-local-machinery.md` has the details).
 
 ## 1. The idea
 
