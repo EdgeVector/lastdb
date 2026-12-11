@@ -54,12 +54,13 @@ fn check_flags(args: &UpgradeArgs) -> Result<(), String> {
         args.rollback,
         args.clear_rejected.is_some(),
         args.pair.is_some(),
+        args.set_auto.is_some() || args.set_window.is_some(),
     ];
     let named = args.target_version.is_some() || args.channel.is_some();
     if verbs.iter().filter(|v| **v).count() > 1
         || (verbs.iter().any(|v| *v) && (named || args.check))
     {
-        return Err("choose one of --status, --auto, --rollback, --clear-rejected and --pair; --check and --version or --channel go together".into());
+        return Err("choose one of --status, --auto, --rollback, --clear-rejected, --pair and --set-auto with --set-window; --check and --version or --channel go together".into());
     }
     if args.target_version.is_some() && args.channel.is_some() {
         return Err("--version and --channel cannot be used together".into());
@@ -111,6 +112,19 @@ fn dispatch(paths: &Paths, args: &UpgradeArgs) -> Result<Outcome, String> {
         Err(LockError::Other(e)) => return Err(e),
     };
     let env = Environment::for_upgrade()?;
+    if args.set_auto.is_some() || args.set_window.is_some() {
+        if let Some(mode) = &args.set_auto {
+            cfg.auto = mode.clone();
+        }
+        if let Some(window) = &args.set_window {
+            cfg.window = window.clone();
+        }
+        cfg.save(paths)?;
+        return Ok(Outcome::upgraded(format!(
+            "Automatic upgrades: {}, window {}.",
+            cfg.auto, cfg.window
+        )));
+    }
     if let Some(version) = &args.clear_rejected {
         let cleared = state::clear_rejected(paths, version)?;
         return Ok(Outcome::upgraded(if cleared {

@@ -146,6 +146,20 @@ fn first_sentence(text: &str) -> String {
     line[..cut].trim().to_owned()
 }
 
+/// True while another process holds the upgrade lock: an upgrade, soak or rollback is
+/// running now. The history gets its line only when the attempt ends. This never creates
+/// the lock file.
+fn upgrade_running(paths: &Paths) -> bool {
+    let path = paths.dir().join(disk_format::layout::UPGRADE_LOCK_FILE);
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    matches!(
+        file.try_lock_shared(),
+        Err(std::fs::TryLockError::WouldBlock)
+    )
+}
+
 /// The full `--status` report.
 pub(super) fn report(paths: &Paths, cfg: &Config, configured: bool) -> Value {
     let running = running_of(paths);
@@ -177,6 +191,7 @@ pub(super) fn report(paths: &Paths, cfg: &Config, configured: bool) -> Value {
         "list_seq": list.as_ref().map(|l| l.seq),
         "list_generated_at": list.as_ref().map(|l| l.generated_at.clone()),
         "available": available,
+        "upgrade_running": upgrade_running(paths),
         "last_attempt": state::last_history(paths),
         "rejected": rejected,
         "summary": status_line(&paths.home),
@@ -224,6 +239,9 @@ pub(super) fn print_report(v: &Value) {
             }
         ),
         None => println!("Available: nothing newer in the last verified list"),
+    }
+    if v["upgrade_running"].as_bool() == Some(true) {
+        println!("Upgrade in progress now (installing, soaking or rolling back); the last attempt below is an earlier one.");
     }
     match v["last_attempt"].as_object() {
         Some(l) => println!(

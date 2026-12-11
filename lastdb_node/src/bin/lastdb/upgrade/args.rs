@@ -33,6 +33,12 @@ pub(crate) struct UpgradeArgs {
     /// release only inside the configured window.
     #[arg(long)]
     pub auto: bool,
+    /// Set automatic upgrades to off, check (record releases only) or apply, and keep the setting.
+    #[arg(long, value_parser = ["off", "check", "apply"], value_name = "MODE")]
+    pub set_auto: Option<String>,
+    /// Set the local-time window for automatic installs, for example 02:00-05:00.
+    #[arg(long, value_name = "HH:MM-HH:MM")]
+    pub set_window: Option<String>,
     /// Remove a version from the rejected list.
     #[arg(long, value_name = "VERSION")]
     pub clear_rejected: Option<String>,
