@@ -63,6 +63,11 @@ no account.
 
 ## Diagnosing
 
+If the subscription lapses, new uploads stop after a 3-day grace period that
+follows the paid period. Your existing backups are kept, restore keeps working,
+and LastDB Cloud never deletes your data because of a lapse. Run
+`lastdb cloud payment checkout` to resume uploads.
+
 ### The daemon error log has little text
 
 Lines in the daemon's error log (`lastdbd.err.log`, under
