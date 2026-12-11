@@ -198,7 +198,12 @@ def precheck(src):
 
 def members_of(sock, row):
     """Who follows an owned database by its id: the keys with a grant in force, and 'any' for public read."""
-    reply = call(sock, "/v1/x/databases", {"action": "grants", "database": row["id"]})
+    try:
+        reply = call(sock, "/v1/x/databases", {"action": "grants", "database": row["id"]})
+    except RuntimeError as error:
+        if "no_cloud_account" in str(error):  # a node with no cloud account cannot share: nobody follows its databases
+            return []
+        raise
     found = [m["nodeKey"] for m in reply.get("members") or []]
     return found + (["any"] if reply.get("any") else [])
 
