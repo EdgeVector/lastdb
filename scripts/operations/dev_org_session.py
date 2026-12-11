@@ -126,9 +126,33 @@ def exercise_dev(cli):
         raise RuntimeError("down --delete left the session directory")
 
 
+def exercise_org_dev(cli, source):
+    """The org preset on the LastDB Cloud DEV relay: every member accepts and holds its role, then deletion."""
+    def dev(*args, **options):
+        return subprocess.run([cli, "dev", *args], text=True, check=True, **options)
+
+    directory = None
+    try:
+        dev("up", "--env", "dev", "--preset", "org", "--people-source", source)
+        status = json.loads(dev("status", "--json", stdout=subprocess.PIPE).stdout)
+        directory = Path(status["directory"])
+        nodes = status["nodes"]
+        if status["relay"]["kind"] != "cloud-dev" or not status["database"] or len(nodes) < 2:
+            raise RuntimeError(f"the org is not on LastDB Cloud DEV: {status['relay']} {len(nodes)} nodes")
+        if any(not node["ready"] or not node["account"] for node in nodes):
+            raise RuntimeError("an org node is not ready or has no DEV account")
+        print(f"The org preset ran on LastDB Cloud DEV with {len(nodes)} nodes, each with its own DEV account.")
+    finally:
+        dev("down", "--delete")
+    if directory and directory.exists():
+        raise RuntimeError("down --delete left the session directory")
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "dev":
         exercise_dev(sys.argv[2])
+    elif sys.argv[1] == "org-dev":
+        exercise_org_dev(sys.argv[2], sys.argv[3])
     elif sys.argv[1] == "app":
         print(json.dumps(participant(*sys.argv[2:])))
     else:
