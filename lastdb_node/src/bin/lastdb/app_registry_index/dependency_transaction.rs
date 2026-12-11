@@ -19,10 +19,6 @@ pub(crate) struct Prepared {
     pub inactive: bool,
     pub prior: Option<ManagedReceipt>,
     pub instructions: Value,
-    /// The install steps, the access, or the active state differ from the
-    /// installed receipt (or nothing is installed). Only an app the person
-    /// named needs `--accept-install` for this; a dependency does not.
-    pub install_changed: bool,
     /// This exact release was rolled back after a failed check. It is held
     /// until a newer release or an explicit `--accept-install`.
     pub held_source: bool,
@@ -75,7 +71,6 @@ pub(crate) fn prepare(
         inactive,
         prior,
         instructions: Value::Null,
-        install_changed: false,
         held_source: false,
         install_hash: String::new(),
         stage,
@@ -90,15 +85,6 @@ pub(crate) fn prepare(
     // Validate its declared relative path now, and its resulting file after
     // the approved prepare steps in managed::stage_version.
     let hash = plan.consent_hash()?;
-    prepared.install_changed = prepared.prior.as_ref().is_none_or(|prior| {
-        prior.consent_hash != hash
-            || prior.inactive != inactive
-            || super::access_widened(
-                prior.listing.access.as_ref(),
-                prepared.row.entry.access.as_ref(),
-                &prepared.row.entry.app_id,
-            )
-    });
     prepared.held_source =
         fs::read_to_string(root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE))
             .is_ok_and(|sha| sha.trim() == prepared.row.entry.sha);
@@ -107,8 +93,8 @@ pub(crate) fn prepare(
     Ok(prepared)
 }
 
-/// The resolved plan, printed when an app the person named needs
-/// `--accept-install`. Dependencies never wait for approval.
+/// The resolved plan, printed when the first install of an app the person
+/// named needs `--accept-install`. Upgrades and dependencies never wait.
 pub(crate) fn plan_document(
     prepared: &[Prepared],
     selected: &[Resolution],
@@ -184,9 +170,9 @@ fn write_journal(originals: &[Original]) -> Result<(), String> {
     fs::rename(tmp, path).map_err(str_err)
 }
 
-/// `accept_install` says, per app, whether its install steps run without a
-/// matching installed receipt: true for every dependency, and for a named
-/// app only after `--accept-install` or the interactive yes.
+/// `accept_install` says, per app, whether its install steps may run: true
+/// for every dependency and installed app, and for the first install of a
+/// named app only after `--accept-install` or the interactive yes.
 pub(crate) fn activate_all(
     prepared: &[Prepared],
     home: &Path,

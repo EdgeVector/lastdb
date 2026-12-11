@@ -84,8 +84,7 @@ pub fn install(
             verify_or_restore(&root, home, c)?;
         }
         return Err(
-            "source held after rollback; a newer source or explicit install consent is required"
-                .into(),
+            "source held after rollback; wait for a newer release, or retry it with `lastdb app install <app> --accept-install`".into(),
         );
     }
     super::check_publisher(prior.as_ref(), resolution, accept_publisher)?;
@@ -209,16 +208,10 @@ pub(super) fn stage_version(
     {
         return Err("install manifest changed since the plan was resolved".into());
     }
-    if prior.is_none_or(|r| {
-        r.consent_hash != hash
-            || r.inactive != opts.inactive
-            || super::access_widened(
-                r.listing.access.as_ref(),
-                entry.access.as_ref(),
-                &entry.app_id,
-            )
-    }) && !opts.accept_install
-    {
+    // Only a first install waits for the person. An installed app upgrades,
+    // and changes its install steps, access and followers, on its own
+    // (Tom, 2026-12-11).
+    if prior.is_none() && !opts.accept_install {
         print_install_consent(
             &plan,
             &entry.app_id,

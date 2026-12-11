@@ -178,6 +178,7 @@ def fresh_install(operation):
     removed = op.install(ORG, "--accept-install", "--accept-dependency-plan", "0" * 64, succeeds=False)
     refused(removed, "unexpected argument")
     op.unchanged(before, "the removed dependency-plan flag changed active apps")
+    refused(op.install(ORG, "--accept-install", action="upgrade", succeeds=False), "unexpected argument")
     # One command, no approval step: the named app's --accept-install is the
     # only consent, and both missing dependencies install with it.
     op.install(ORG, "--accept-install")

@@ -3,10 +3,10 @@
 //! An app lists them in `install.background` of `lastdb-app.json`:
 //! `[{"command": "lastseek", "args": ["follow"]}]`. `command` names one of the
 //! app's own `links`. The list is part of the install plan, so it is part of
-//! the install hash: the owner accepts it with the app they install, and a
-//! change asks again for that app. A dependency's followers install and change
-//! without a question (Tom, 2026-12-11, so LastSeek keeps its indexes current
-//! on its own).
+//! the install hash: the owner accepts it with the first install of an app
+//! they name. A dependency's followers, and every change to an installed
+//! app's followers, apply without a question (Tom, 2026-12-11, so LastSeek
+//! keeps its indexes current on its own).
 //!
 //! `lastdbd` starts `lastdb app supervise` and starts it again if it exits
 //! (`lastdb_node::jobs::app_followers`). The supervisor reads the installed

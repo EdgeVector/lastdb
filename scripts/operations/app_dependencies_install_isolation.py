@@ -158,7 +158,6 @@ def catalog_entry_isolation(op):
     poll = op.app(
         "upgrade",
         "--all",
-        "--accept-install",
         "--env",
         "prod",
         "--channel",

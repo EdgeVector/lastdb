@@ -46,7 +46,9 @@ Upgrade this parent first, then the dependency. Remove legacy support only in a
 later deliberate compatibility change. Native installation resolves transitive
 dependencies, retains installed versions satisfying every constraint, and
 installs or changes any transitive dependency automatically, with no approval
-step (`--exclude-app <app>` refuses an app anywhere in the closure). Unresolved
+step (`--exclude-app <app>` refuses an app anywhere in the closure). An
+upgrade of an installed app, including from the background updater, also
+applies automatically when its install steps or access change. Unresolved
 conflicts fail before activation; do not bypass them by editing receipts.
 
 Sources: [npm node-semver range rules](https://github.com/npm/node-semver#ranges),

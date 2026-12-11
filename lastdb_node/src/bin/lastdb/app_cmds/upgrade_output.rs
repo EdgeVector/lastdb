@@ -24,7 +24,6 @@ pub(crate) enum UpgradeOutcome {
         revocation: Option<registry::SignedAppRevocation>,
         unsatisfied_dependency: Option<String>,
     },
-    Pending(Value),
     ErrorState {
         app: String,
         state: &'static str,
@@ -40,20 +39,6 @@ fn redact_receipt(receipt: &host::ManagedReceipt) -> host::ManagedReceipt {
 
 fn short_sha(sha: &str) -> String {
     sha.chars().take(8).collect()
-}
-
-fn format_pending_human(doc: &Value) -> String {
-    let app = doc.get("app").and_then(Value::as_str).unwrap_or("app");
-    let state = doc
-        .get("state")
-        .and_then(Value::as_str)
-        .unwrap_or("pending");
-    match state {
-        "needs_install_consent" => {
-            format!("{app}: install consent required (repeat with --accept-install)")
-        }
-        _ => format!("{app}: {state}"),
-    }
 }
 
 impl UpgradeOutcome {
@@ -96,7 +81,6 @@ impl UpgradeOutcome {
                 revocation.as_ref(),
                 unsatisfied_dependency.as_deref(),
             ),
-            Self::Pending(doc) => doc.clone(),
             Self::ErrorState { app, state, error } => {
                 json!({"app": app, "state": state, "error": error})
             }
@@ -131,7 +115,6 @@ impl UpgradeOutcome {
                 let sha = short_sha(&receipt.sha);
                 format!("deactivated {app} ({} {sha})", receipt.version)
             }
-            Self::Pending(doc) => format_pending_human(doc),
             Self::ErrorState { app, state, error } => format!("{app}: {state}: {error}"),
         }
     }
@@ -172,14 +155,6 @@ pub(super) fn push_group_error(
             error: registry::private_lists::redact_locator(error),
         });
         return false;
-    }
-    if let Some(mut pending) = super::super::dependency_install::pending_error(error) {
-        pending["app"] = json!(apps[0]);
-        if apps.len() > 1 {
-            pending["apps"] = json!(apps);
-        }
-        results.push(UpgradeOutcome::Pending(pending));
-        return true;
     }
     let blocked = error.contains("--accept-install")
         || error.contains(super::super::INCOMPATIBLE_APP_NEEDLE);

@@ -355,7 +355,7 @@ readback across the handoff. Run CI builds and product operations on the
 hosted Mac.
 
 The rehearsal exercises the real CLI, local publish checks, a signed
-archive, install, widened-access approval, a failed upgrade, rollback,
+archive, a first install with approval, an automatic widened-access upgrade, a failed upgrade, rollback,
 and removal with data preserved. It uses disposable signing keys and a
 local catalog. The signed listing stands in for the hosted publication
 step. The CI summary records the simulated roles and their observed
