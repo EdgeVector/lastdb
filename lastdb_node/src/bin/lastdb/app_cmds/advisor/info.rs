@@ -53,8 +53,8 @@ pub(crate) fn info(args: &AppInfoArgs) -> Result<(), String> {
         .find(|row| row.app_id == args.app_id)
         .ok_or_else(|| {
             format!(
-                "app '{}' is not listed on {env_name}/{}",
-                args.app_id, args.registry.channel
+                "{} on {env_name}",
+                crate::app_cmds::app_not_found_error(&args.app_id, &args.registry.channel)
             )
         })?;
     let rank = match client.load_rank() {

@@ -161,7 +161,7 @@ fn main() {
     lastdb_node::usage::finish();
     if let Err(error) = result {
         eprintln!("error: {error}");
-        std::process::exit(1);
+        std::process::exit(app_cmds::exit_status_for(&error));
     }
 }
 

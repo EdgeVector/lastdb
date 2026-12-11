@@ -267,7 +267,7 @@ fn record_upgraded_group(
 
 /// The resolver's answer when the selected registry lists no release of an app
 /// (`dependency_resolve.rs`).
-const UNLISTED_ERROR: &str = "no eligible signed release of";
+const UNLISTED_ERROR: &str = super::APP_NOT_FOUND_PREFIX;
 /// Added by `Scope::explain` (`catalog_candidates.rs`) when the app's catalogue could
 /// not be read. That is an outage, not an app the registry stopped listing.
 const CATALOGUE_UNAVAILABLE: &str = "' is unavailable: ";

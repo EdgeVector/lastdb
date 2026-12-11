@@ -1,5 +1,6 @@
 //! Developer signing-key guard, publish API-key resolution, and registry HTTP transport.
 
+use super::registry_not_found::app_not_found;
 use app_identity_crypto::SigningKey;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use lastdb_node::cloud_backup_client::build_shared_http_client;
@@ -316,6 +317,12 @@ pub(super) async fn read_registry_json(
     .await
     .map_err(|e| format!("failed to read registry response: {e}"))?;
     if !status.is_success() {
+        if let Some(app) = app_not_found(status.as_u16(), &bytes, endpoint) {
+            return Err(format!(
+                "{}{app}' is registered to this account ({action}, HTTP 404)",
+                super::APP_NOT_FOUND_PREFIX
+            ));
+        }
         let error = format_registry_error(action, status.as_u16(), &bytes, key_source);
         if let Some((url, api_key, payload)) =
             publish.filter(|_| stale_publisher_key_response(status.as_u16(), &bytes))

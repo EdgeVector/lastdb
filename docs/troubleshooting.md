@@ -128,7 +128,7 @@ lastdb app install <app> --accept-install   # approves it
 |---|---|
 | `review install instructions and repeat with --accept-install` | Normal. Without a terminal, an install prints its plan and waits. Read it, then repeat with `--accept-install`. |
 | `review the plan and repeat with --accept-dependency-plan <hash>` | The install changes another app. Read the plan, then pass the printed hash. |
-| `no eligible signed release of '<app>' in the selected registry` | The registry lists no release of that app for your channel and environment. Check the name with `lastdb app list`, and add `--channel next` or `--env dev` if that is where it was published. |
+| `No app named '<app>' in the registry (channel <channel>)` | The registry lists no release of that app for your channel and environment. The command exits with status 3, so a script can tell this from a network or registry failure (status 1). Check the name with `lastdb app list`, and add `--channel next` or `--env dev` if that is where it was published. |
 | `publisher key of '<app>' changed from <old> to <new>; to accept the new key, run: lastdb app upgrade <app> --accept-publisher <new>` | See below. |
 | `--accept-publisher takes exactly one app` | Name one app. `--accept-publisher` does not work with several apps or with `--all`. |
 | `--accept-publisher <key> is not the publisher key of the listing of '<app>', which is <key2>; nothing was changed` | The key you passed is not the listing's current key. Copy `<key2>` from the message. |

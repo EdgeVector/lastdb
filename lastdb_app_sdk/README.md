@@ -159,8 +159,7 @@ with the status of its command.
   (publishing to the registry) needs a paid DEV account, which `lastdb dev` does not make. `down --delete` removes the
   homes, which holds the only copy of each node key, so the accounts cannot be used again. LastDB Cloud DEV offers no
   account deletion route, so the relay data expires on the relay's own retention.
-  `--env dev --preset org` starts, but People's `db accept` then answers 404 (this database is not open on this node)
-  on the accepting node, so a second node's read through DEV is not yet proven.
+  `--env dev --preset org` starts an org of four nodes, each with its own DEV account.
 - `lastdb dev down --delete` stops the session and removes its directory: the node homes,
   the relay and the app state, which are all it created. It refuses a directory that is not a
   session directory of this working directory, or one that holds files no session recorded.

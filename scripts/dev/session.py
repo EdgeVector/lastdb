@@ -60,7 +60,7 @@ def ready_node(home):
         return False
 
 
-PEOPLE_PRESET_REVISION = "bb3a01458775ad4dffea9e2a5ff0cfd564fc8dbe"
+PEOPLE_PRESET_REVISION = "e132d96cfd2ec32da150b1189e83756755ed69b5"
 
 
 def people_source(directory, explicit):

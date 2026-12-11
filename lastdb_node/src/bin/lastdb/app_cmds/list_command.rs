@@ -68,7 +68,8 @@ fn find_catalog_for_app(
         let (_, _, api, _, min_api) = registry::running_node(home)?;
         (min_api, api)
     };
-    Err(missing_app_error(app_id, range, false))
+    let channel = src.channel.as_deref().unwrap_or(registry::DEFAULT_CHANNEL);
+    Err(missing_app_error(app_id, channel, range, false))
 }
 
 pub(super) fn catalog_release(
@@ -89,7 +90,12 @@ pub(super) fn catalog_release(
             if cat.has_incompatible_app(app_id) {
                 incompatible_app_error(app_id)
             } else {
-                missing_app_error(app_id, cat.range, explicit)
+                missing_app_error(
+                    app_id,
+                    src.channel.as_deref().unwrap_or(registry::DEFAULT_CHANNEL),
+                    cat.range,
+                    explicit,
+                )
             }
         })?;
     Ok((cat, e))
