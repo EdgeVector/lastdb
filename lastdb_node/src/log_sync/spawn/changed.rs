@@ -18,8 +18,10 @@ const UNCHANGED_SKIP: Duration = Duration::from_secs(5 * 60);
 pub struct Versions {
     /// The relay revision each relay URL announced on the last turn.
     revisions: BTreeMap<String, u32>,
-    /// The relay version of each database before its last clean turn, and when that turn ran.
-    seen: BTreeMap<String, (String, Instant)>,
+    /// The relay's answer for each database before its last clean turn, and when that turn ran.
+    /// No version (a database the caller may not read yet, such as a new empty one) is an answer
+    /// too: the same answer twice is no change.
+    seen: BTreeMap<String, (Option<String>, Instant)>,
 }
 
 /// The databases of each home that this process wrote since that home's last turn began.
@@ -62,7 +64,7 @@ pub async fn sync_changed(host: &Arc<Host>, versions: &mut Versions) -> Vec<Stri
         .all()
         .into_iter()
         .filter(|database| {
-            let Some(Some(version)) = observed.get(&database.id) else {
+            let Some(version) = observed.get(&database.id) else {
                 return false;
             };
             !written.contains(&database.id)
@@ -81,7 +83,7 @@ pub async fn sync_changed(host: &Arc<Host>, versions: &mut Versions) -> Vec<Stri
     }
     for id in &ran {
         match observed.get(id) {
-            Some(Some(version)) => {
+            Some(version) => {
                 versions.seen.insert(id.clone(), (version.clone(), now));
             }
             _ => {
