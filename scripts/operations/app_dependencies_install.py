@@ -168,15 +168,6 @@ def refused(result, text):
     require(text in result.stdout + result.stderr, f"missing refusal {text}: {result.stdout} {result.stderr}")
 
 
-def install_with_plan(op, app, *flags):
-    proposal = op.install(app, "--accept-install", *flags, succeeds=False)
-    refused(proposal, "--accept-install alone never approves")
-    doc = json.loads(proposal.stdout)
-    plan = doc.get("accept_dependency_plan")
-    require(doc.get("state") == "needs_dependency_approval" and isinstance(plan, str) and len(plan) == 64, f"no plan for {app}")
-    return op.install(app, "--accept-install", "--accept-dependency-plan", plan, *flags)
-
-
 def fresh_install(operation):
     op = operation
     leaf = op.release(LEAF, "1.2.0")
@@ -185,7 +176,14 @@ def fresh_install(operation):
     newer = op.release(PEOPLE, "1.1.0", {LEAF: "~1.2.0"})
     op.release(ORG, "1.0.0", {PEOPLE: "^1.0.15"})
     op.catalog_entries()
-    install_with_plan(op, ORG)
+    before = op.snapshot()
+    removed = op.install(ORG, "--accept-install", "--accept-dependency-plan", "0" * 64, succeeds=False)
+    refused(removed, "unexpected argument")
+    op.unchanged(before, "the removed dependency-plan flag changed active apps")
+    refused(op.install(ORG, "--accept-install", action="upgrade", succeeds=False), "unexpected argument")
+    # One command, no approval step: the named app's --accept-install is the
+    # only consent, and both missing dependencies install with it.
+    op.install(ORG, "--accept-install")
     op.run_app(ORG, "1.0.0")
     op.run_app(PEOPLE, "1.1.0")
     op.run_app(LEAF, "1.2.0")
@@ -200,39 +198,34 @@ def fresh_install(operation):
     op.run_app(ORG, "1.0.1")
     require(op.receipt(ORG)["listing"]["dependencies"] == {PEOPLE: "^1.0.15"},
             "the receipt lost the signed dependency range")
-    print("Signed CLI install required exact plan approval for brand-new transitive dependencies and kept compatible installed People.")
+    print("Signed CLI install added brand-new transitive dependencies automatically with no approval step and kept compatible installed People.")
 
 
-def approval(operation):
+def automatic_dependency_upgrade(operation):
     op = operation
     old = op.release(PEOPLE, "1.0.0")
     op.catalog_entries([old])
     op.install(PEOPLE, "--accept-install")
     op.release(PEOPLE, "1.0.15")
+    op.release(PEOPLE, "1.0.16")
     op.release(ORG, "1.0.0", {PEOPLE: "^1.0.15"})
     op.catalog_entries()
     before = op.snapshot()
-    proposal = op.install(ORG, "--accept-install", succeeds=False)
-    refused(proposal, "--accept-install alone never approves")
-    document = json.loads(proposal.stdout)
-    require(document["state"] == "needs_dependency_approval", "no structured dependency proposal")
-    plan = document["accept_dependency_plan"]
-    require(len(plan) == 64 and document["plan"]["plan_hash"] == plan, "missing exact approval hash")
-    op.unchanged(before, "a proposed dependency upgrade changed active apps")
-    wrong = op.install(ORG, "--accept-install", "--accept-dependency-plan", "0" * 64, succeeds=False)
-    refused(wrong, "does not match")
-    op.unchanged(before, "a wrong approval hash changed active apps")
-    op.release(PEOPLE, "1.0.16")
-    op.catalog_entries()
-    stale = op.install(ORG, "--accept-install", "--accept-dependency-plan", plan, succeeds=False)
-    refused(stale, "does not match")
-    op.unchanged(before, "a stale approval authorized a different signed release")
-    proposal = op.install(ORG, "--accept-install", succeeds=False)
-    plan = json.loads(proposal.stdout)["accept_dependency_plan"]
-    op.install(ORG, "--accept-install", "--accept-dependency-plan", plan)
+    # Without a terminal, the named app's own install steps still wait for
+    # --accept-install. The pending plan marks People as an automatic dependency.
+    pending = op.install(ORG, succeeds=False)
+    document = json.loads(pending.stdout)
+    require(document["state"] == "needs_install_consent", f"unexpected pending state: {pending.stdout}")
+    require("accept_dependency_plan" not in document and "plan_hash" not in document["plan"],
+            "the pending install still carries a dependency-plan approval hash")
+    changes = {row["app"]: row for row in document["plan"]["changes"]}
+    require(changes[PEOPLE]["dependency"] and not changes[ORG]["dependency"],
+            "the plan did not mark People as a dependency of the named Org")
+    op.unchanged(before, "a pending install changed active apps")
+    op.install(ORG, "--accept-install")
     op.run_app(PEOPLE, "1.0.16")
     op.run_app(ORG, "1.0.0")
-    print("An out-of-range installed People remained active until its exact dependency plan was approved; generic consent, a wrong hash and a stale plan did not bypass it.")
+    print("An out-of-range installed People upgraded automatically to the highest compatible release with the named Org; only Org's own install steps needed --accept-install.")
 
 
 def refusals_and_recovery(operation):
@@ -255,15 +248,19 @@ def refusals_and_recovery(operation):
     op.release(PEOPLE, "2.0.0")
     op.release(ORG, "1.0.1", {PEOPLE: "^2.0.0"}, fail=True)
     op.catalog_entries()
-    polling = op.app("upgrade", "--all", "--accept-install", "--env", "prod", "--channel", "next",
+    # The background updater runs `lastdb app upgrade --all` with no consent
+    # flag. It applies the dependency change on its own, and the failed probe
+    # recovers every app.
+    polling = op.app("upgrade", "--all", "--env", "prod", "--channel", "next",
                      "--index", str(op.index), "--json", succeeds=False,
                      extra_env={"LASTDB_APP_REGISTRY_POLL": "1"})
-    require(any(row.get("state") == "needs_dependency_approval" for row in json.loads(polling.stdout)),
-            "the background updater did not report the blocked dependency plan")
-    op.unchanged(before, "the background updater changed an unapproved dependency plan")
-    pending = op.install(ORG, "--accept-install", succeeds=False)
-    plan = json.loads(pending.stdout)["accept_dependency_plan"]
-    failure = op.install(ORG, "--accept-install", "--accept-dependency-plan", plan, succeeds=False)
+    rows = json.loads(polling.stdout)
+    require(not any(str(row.get("state", "")).startswith("needs_") for row in rows),
+            f"the background updater waited for approval: {polling.stdout}")
+    require(any("executable recovery: completed" in str(row.get("error", "")) for row in rows),
+            f"the background updater did not attempt the dependency change: {polling.stdout}")
+    op.unchanged(before, "the background updater's failed activation did not restore earlier apps")
+    failure = op.install(ORG, "--accept-install", succeeds=False)
     refused(failure, "executable recovery: completed")
     refused(failure, "schema, data and service effects")
     op.unchanged(before, "failed activation did not restore earlier app receipts and command links")
@@ -274,7 +271,7 @@ def refusals_and_recovery(operation):
     op.run_app(PEOPLE, "1.0.0")
     op.app("remove", PEOPLE, "--json")
     require(not (op.apps / PEOPLE / "current").exists(), "unreferenced People was not removable")
-    print("Conflicts, cycles and the background updater changed no active apps; removal and rollback preserved reverse constraints; failed activation recovered working commands and receipts.")
+    print("Conflicts and cycles changed no active apps; the background updater applied a dependency change with no approval and recovered it when activation failed; removal and rollback preserved reverse constraints.")
 
 
 def upgrade_dependency_parent(operation):
@@ -283,28 +280,20 @@ def upgrade_dependency_parent(operation):
     op.release(child, "1.0.0")
     op.release(parent, "1.0.0", {child: "^1.0.0"})
     op.catalog_entries()
-    install_with_plan(op, parent)
+    op.install(parent, "--accept-install")
     op.run_app(parent, "1.0.0")
     op.run_app(child, "1.0.0")
-    before = op.snapshot()
     op.release(child, "2.0.0")
     op.release(parent, "2.0.0", {child: "^2.0.0"})
     op.release(root, "1.0.0", {parent: ">=1.0.0", child: "^2.0.0"})
     op.catalog_entries()
     # Parent 1 already satisfies >=1, but its child range conflicts with the
     # requested root. Resolve through Parent 2 instead of a false conflict.
-    pending = op.install(root, "--accept-install", succeeds=False)
-    document = json.loads(pending.stdout)
-    require(document["state"] == "needs_dependency_approval", "parent upgrades did not require approval")
-    changes = {row["app"]: row for row in document["plan"]["changes"]}
-    require(all(changes[app]["to"] == "2.0.0" and changes[app]["dependency"] for app in (parent, child)),
-            "the plan did not select the compatible parent and child upgrades")
-    op.unchanged(before, "parent backtracking changed an unapproved dependency plan")
-    op.install(root, "--accept-install", "--accept-dependency-plan", document["accept_dependency_plan"])
+    op.install(root, "--accept-install")
     op.run_app(parent, "2.0.0")
     op.run_app(child, "2.0.0")
     op.run_app(root, "1.0.0")
-    print("The resolver upgraded an already-range-compatible parent to satisfy the full child graph, proposed both dependency upgrades and activated them only after exact plan approval.")
+    print("The resolver upgraded an already-range-compatible parent to satisfy the full child graph and activated both dependency upgrades with no approval step.")
 
 
 def default_registry_isolation(op):
@@ -313,7 +302,7 @@ def default_registry_isolation(op):
     op.release(base, "1.0.0")
     op.release(legacy, "1.0.0", {base: "^1.0.0"})
     op.catalog_entries()
-    install_with_plan(op, legacy)
+    op.install(legacy, "--accept-install")
     # Metadata only: represent a previously installed app whose private index
     # predates account locators. The value names no secret and is never resolved.
     receipt = op.receipt(legacy)
@@ -378,7 +367,7 @@ def main():
     # macOS needs space for the socket's atomic .tmp sibling, inside the
     # HOME-based dev session path. Keep both the root and scenario names short.
     with tempfile.TemporaryDirectory(prefix="d-", dir="/tmp") as temporary:
-        scenarios = (("f", (fresh_install,)), ("u", (approval, refusals_and_recovery)),
+        scenarios = (("f", (fresh_install,)), ("u", (automatic_dependency_upgrade, refusals_and_recovery)),
                      ("p", (upgrade_dependency_parent,)), ("d", (default_registry_isolation,)),
                      ("i", (catalog_entry_isolation,)))
         for name, actions in scenarios:

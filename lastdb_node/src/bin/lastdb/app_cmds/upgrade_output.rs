@@ -4,7 +4,6 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-use super::super::{PendingApproval, PendingState};
 use super::status_table::{print_status_table, StatusLine, StatusListings};
 use crate::app_registry_index::{self as registry, managed as host, managed::ReceiptExt};
 
@@ -22,7 +21,6 @@ enum UpgradeRow<'a> {
         #[serde(skip_serializing_if = "Option::is_none")]
         unsatisfied_dependency: Option<&'a str>,
     },
-    Pending(&'a PendingApproval),
     Error {
         app: &'a str,
         error: &'a str,
@@ -69,7 +67,6 @@ pub(crate) enum UpgradeOutcome {
         revocation: Option<registry::SignedAppRevocation>,
         unsatisfied_dependency: Option<String>,
     },
-    Pending(PendingApproval),
     ErrorState {
         app: String,
         state: &'static str,
@@ -79,32 +76,6 @@ pub(crate) enum UpgradeOutcome {
 
 fn short_sha(sha: &str) -> String {
     sha.chars().take(8).collect()
-}
-
-fn format_pending_human(doc: &PendingApproval) -> String {
-    let app = doc.app.as_deref().unwrap_or("app");
-    let hash = doc.accept_dependency_plan.as_deref();
-    match doc.state {
-        PendingState::NeedsDependencyApproval => match hash {
-            Some(plan) => {
-                format!("{app}: dependency approval required (repeat with --accept-dependency-plan {plan})")
-            }
-            None => format!("{app}: dependency approval required"),
-        },
-        PendingState::NeedsInstallConsent => {
-            format!("{app}: install consent required (repeat with --accept-install)")
-        }
-        PendingState::DependencyPlanChanged => match hash {
-            Some(plan) => {
-                format!(
-                    "{app}: dependency plan changed (repeat with --accept-dependency-plan {plan})"
-                )
-            }
-            None => {
-                format!("{app}: dependency plan changed (repeat without --accept-dependency-plan)")
-            }
-        },
-    }
 }
 
 impl UpgradeOutcome {
@@ -146,7 +117,6 @@ impl UpgradeOutcome {
                 state: "deactivated",
                 unsatisfied_dependency: unsatisfied_dependency.as_deref(),
             },
-            Self::Pending(doc) => UpgradeRow::Pending(doc),
             Self::ErrorState { app, state, error } => UpgradeRow::Error { app, error, state },
         }
     }
@@ -179,7 +149,6 @@ impl UpgradeOutcome {
                 let sha = short_sha(&receipt.sha);
                 format!("deactivated {app} ({} {sha})", receipt.version)
             }
-            Self::Pending(doc) => format_pending_human(doc),
             Self::ErrorState { app, state, error } => format!("{app}: {state}: {error}"),
         }
     }
@@ -200,17 +169,8 @@ pub(super) fn push_group_error(
         });
         return false;
     }
-    if let Some(mut pending) = super::super::dependency_install::pending_error(error) {
-        pending.app = Some(apps[0].to_owned());
-        if apps.len() > 1 {
-            pending.apps = apps.iter().map(|app| (*app).to_owned()).collect();
-        }
-        results.push(UpgradeOutcome::Pending(pending));
-        return true;
-    }
-    let blocked = error.contains("--accept-dependency-plan")
-        || error.contains("--accept-install")
-        || error.contains(super::super::INCOMPATIBLE_APP_NEEDLE);
+    let blocked =
+        error.contains("--accept-install") || error.contains(super::super::INCOMPATIBLE_APP_NEEDLE);
     let state = if blocked { "blocked" } else { "red" };
     let redacted = registry::private_lists::redact_locator(error);
     for app in apps {

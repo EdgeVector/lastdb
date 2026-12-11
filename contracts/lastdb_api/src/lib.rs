@@ -157,7 +157,6 @@ pub use types::{
 pub use unions::ActionRequest;
 pub use version::{
     API_VERSION, APP_API_VERSION, CAPABILITIES, CAPABILITIES_JSON, EXTENSIONS, EXTENSIONS_JSON,
-    LAUNCHER_EXTENSIONS,
 };
 pub use write::{
     FileLink, FilePatch, WriteCreate, WriteDelete, WriteItem, WriteOp, WritePending, WriteReplace,

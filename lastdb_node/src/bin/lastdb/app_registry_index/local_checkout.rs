@@ -64,7 +64,7 @@ pub(crate) fn install(
             managed::verify_or_restore(&root, home, c)?;
         }
         return Err(
-            "source held after rollback; a newer source or explicit install consent is required"
+            "source held after rollback; use a newer checkout, or retry it with --accept-install"
                 .into(),
         );
     }
@@ -121,18 +121,11 @@ fn stage_and_activate(
     let res = (|| -> Result<ManagedAppReceiptFile, String> {
         fs::create_dir_all(&stage).map_err(str_err)?;
         scan::stage_checkout_tree(checkout_dir, &stage, &entry.sha, tree_sha256)?;
-        let accepted = resolve_consent(
-            &stage,
-            entry,
-            prior,
-            opts.accept_install,
-            opts.inactive,
-            opts.json,
-        )?;
+        let accepted = resolve_consent(&stage, entry, prior, opts.accept_install, opts.json)?;
         let stage_opts = StageOptions {
             accept_install: accepted,
             inactive: opts.inactive,
-            expected_consent_hash: None,
+            expected_install_hash: None,
             allow_local_checkout: true,
         };
         let new = managed::stage_version(resolution, &stage, home, prior, stage_opts)?;
@@ -161,26 +154,16 @@ fn resolve_consent(
     entry: &super::ListEntry,
     prior: Option<&ManagedAppReceiptFile>,
     accept_install: bool,
-    inactive: bool,
     json: bool,
 ) -> Result<bool, String> {
     if accept_install {
         return Ok(true);
     }
-    let plan = InstallPlan::load(&stage.join("source"), &entry.app_id)?;
-    let hash = plan.consent_hash()?;
-    let needs = prior.is_none_or(|r| {
-        r.consent_hash != hash
-            || r.inactive != inactive
-            || super::access_widened(
-                r.entry().access.as_ref(),
-                entry.access.as_ref(),
-                &entry.app_id,
-            )
-    });
-    if !needs {
-        return Ok(false);
+    // Only a first install asks; an installed app changes on its own.
+    if prior.is_some() {
+        return Ok(true);
     }
+    let plan = InstallPlan::load(&stage.join("source"), &entry.app_id)?;
     let polling = std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() == Ok("1");
     if json || polling || !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         return Ok(false);

@@ -127,19 +127,18 @@ def reserve_app_links(host, folder, index):
     links = change.get("install", {}).get("links")
     require(isinstance(links, list) and links and all(isinstance(link, dict)
             and isinstance(link.get("command"), str) for link in links), "the sample app command links are malformed")
-    plan_hash = plan.get("plan_hash")
-    require(isinstance(plan_hash, str) and re.fullmatch(r"[0-9a-f]{64}", plan_hash),
-            "the native install plan has no valid consent hash")
+    require("plan_hash" not in plan and "accept_dependency_plan" not in pending,
+            "the native install plan still carries a dependency-plan approval hash")
     host.reserve_links([link["command"] for link in links])
-    return entry, links, plan_hash
+    return entry, links
 
 
 def install_app(host, folder):
     """The sample app from the signed local registry. Returns the count of fields its manifest marks as keys."""
     index = publish_sample_app(host, folder, APP, APP_VERSION, ORIGIN, APP_SCHEMA, APP_KEY)
-    entry, links, plan_hash = reserve_app_links(host, folder, index)
-    done = host.lastdb(folder, *install_command(APP, index, "--accept-install", "--accept-dependency-plan",
-                                                 plan_hash), timeout=600)
+    entry, links = reserve_app_links(host, folder, index)
+    # --accept-install is the only consent; no dependency plan is approved.
+    done = host.lastdb(folder, *install_command(APP, index, "--accept-install"), timeout=600)
     require(done.returncode == 0, f"lastdb app install {APP} exited {done.returncode}")
     current = host.apps / APP / "current"
     require(current.resolve(strict=True).name.startswith(entry["sha"] + "-"),

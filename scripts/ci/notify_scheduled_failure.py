@@ -20,7 +20,6 @@ LABEL = "scheduled-failure"
 MARKER = "lastdb-scheduled-failure"
 WORKFLOWS = {
     "bench.yml": "LastDB benchmarks",
-    "cloud-backup-daily.yml": "Daily cloud recovery check",
     "codeql.yml": "CodeQL",
     "nightly-release.yml": "Nightly LastDB release",
     "node-rollout.yml": "Node release rollout",

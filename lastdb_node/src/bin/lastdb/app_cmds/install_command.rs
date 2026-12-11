@@ -14,7 +14,6 @@ pub(super) fn run(home: &Path, action: AppCommand) -> Result<(), String> {
             exclude_app,
             accept_install,
             accept_publisher,
-            accept_dependency_plan,
             inactive,
             json,
             ..
@@ -30,12 +29,7 @@ pub(super) fn run(home: &Path, action: AppCommand) -> Result<(), String> {
                 );
             }
             pin_app_env(home, source.env.as_deref())?;
-            let accept = (
-                accept_install,
-                accept_publisher.as_deref(),
-                accept_dependency_plan.as_deref(),
-                json,
-            );
+            let accept = (accept_install, accept_publisher.as_deref(), json);
             dependency_install::install_command(
                 home,
                 accept,
@@ -49,18 +43,17 @@ pub(super) fn run(home: &Path, action: AppCommand) -> Result<(), String> {
             app_ids,
             all,
             exclude_app,
-            accept_install,
             accept_publisher,
-            accept_dependency_plan,
             source,
             json,
             ..
         } => {
             pin_app_env(home, source.env.as_deref())?;
             let consent = dependency_install::Consent {
-                install: accept_install,
+                // An installed app upgrades on its own; only a first install
+                // or a held release takes --accept-install (`app install`).
+                install: false,
                 publisher: accept_publisher.as_deref(),
-                dependency_plan: accept_dependency_plan.as_deref(),
                 json,
                 report: true,
                 excluded: &exclude_app,

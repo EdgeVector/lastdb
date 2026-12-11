@@ -70,8 +70,7 @@ pub fn install(
             verify_or_restore(&root, home, c)?;
         }
         return Err(
-            "source held after rollback; a newer source or explicit install consent is required"
-                .into(),
+            "source held after rollback; wait for a newer release, or retry it with `lastdb app install <app> --accept-install`".into(),
         );
     }
     super::check_publisher(prior.as_ref(), resolution, accept_publisher)?;
@@ -107,7 +106,7 @@ pub fn install(
     let opts = StageOptions {
         accept_install,
         inactive,
-        expected_consent_hash: None,
+        expected_install_hash: None,
         allow_local_checkout: false,
     };
     let res = stage_version(resolution, &stage, home, prior.as_ref(), opts).and_then(|new| {
@@ -186,21 +185,15 @@ pub(super) fn stage_version(
     let plan = InstallPlan::load(&source, &entry.app_id)?;
     let hash = plan.consent_hash()?;
     if opts
-        .expected_consent_hash
+        .expected_install_hash
         .is_some_and(|expected| expected != hash)
     {
-        return Err("install manifest changed since plan approval".into());
+        return Err("install manifest changed since the plan was resolved".into());
     }
-    if prior.is_none_or(|r| {
-        r.consent_hash != hash
-            || r.inactive != opts.inactive
-            || super::access_widened(
-                r.entry().access.as_ref(),
-                entry.access.as_ref(),
-                &entry.app_id,
-            )
-    }) && !opts.accept_install
-    {
+    // Only a first install waits for the person. An installed app upgrades,
+    // and changes its install steps, access and followers, on its own
+    // (Tom, 2026-12-11).
+    if prior.is_none() && !opts.accept_install {
         print_install_consent(
             &plan,
             &entry.app_id,

@@ -1,4 +1,4 @@
-"""Round-9 app extension, access-widening consent, reserved owner id, rotation, and upgrade proofs."""
+"""Round-9 app extension, automatic access-widening upgrade, reserved owner id, rotation, and upgrade proofs."""
 
 import base64
 from datetime import datetime, timezone
@@ -182,7 +182,7 @@ def _verify_mailbox_and_git_hardening(source, directory, exec_node, h_index, cat
     return seq
 
 
-def _verify_access_widened_consent(source, directory, prefix, exec_node, h_index, catalog, seq):
+def _verify_access_widened_auto_upgrade(source, directory, prefix, exec_node, h_index, catalog, seq):
     from dev_session_quickstart import require, run, sign_entry, write_catalog
 
     repo = directory / "consent-app-repo"
@@ -223,19 +223,18 @@ def _verify_access_widened_consent(source, directory, prefix, exec_node, h_index
         ew = sign_entry(_dry_run_listing(source, repo, origin, exec_node), pub)
         write_catalog(h_index, catalog, api, seq, [ew], [e1, e2, ew])
         seq += 1
-        poll_err = run(source, *prefix, "exec", "owner", "--", "/usr/bin/env", "LASTDB_APP_REGISTRY_POLL=1",
-                       "lastdb", "app", "upgrade", CONSENT_APP, "--env", "prod", "--channel", "next",
-                       "--index", str(h_index), "--json", expected=None, capture_err=True)
-        require("failed" in poll_err.lower() or "consent" in poll_err.lower(),
-                f"poll silently upgraded widened access {ver}: {poll_err}")
-        held = json.loads(run(source, *exec_node, "status", CONSENT_APP, "--json"))
-        require(held[0]["installed_release"] == sha2 and held[0]["installed_release"] != sha_w,
-                f"poll changed installed release on widened access {ver}: {held}")
+        # An installed app's upgrade applies on its own, even when it widens
+        # access (Tom, 2026-12-11). The background poll must not pause on it.
+        run(source, *prefix, "exec", "owner", "--", "/usr/bin/env", "LASTDB_APP_REGISTRY_POLL=1",
+            "lastdb", "app", "upgrade", CONSENT_APP, "--env", "prod", "--channel", "next",
+            "--index", str(h_index), "--json")
+        upgraded = json.loads(run(source, *exec_node, "status", CONSENT_APP, "--json"))
+        require(upgraded[0]["installed_release"] == sha_w and upgraded[0]["state"] == "current",
+                f"poll did not apply the widened-access upgrade {ver}: {upgraded}")
 
-    run(source, *exec_node, "upgrade", CONSENT_APP, "--env", "prod", "--channel", "next",
-        "--index", str(h_index), "--accept-install", "--json")
-    approved = json.loads(run(source, *exec_node, "status", CONSENT_APP, "--json"))
-    require(approved[0]["installed_release"] == sha_w, f"explicit --accept-install did not upgrade: {approved}")
+    removed = run(source, *exec_node, "upgrade", CONSENT_APP, "--env", "prod", "--channel", "next",
+                  "--index", str(h_index), "--accept-install", "--json", expected=None, capture_err=True)
+    require("unexpected argument" in removed, f"app upgrade still accepts --accept-install: {removed}")
     run(source, *exec_node, "remove", CONSENT_APP, "--delete-data", "--json")
     return seq
 
@@ -289,7 +288,7 @@ def _verify_three_key_rotation_hardening(source, directory, exec_node, h_index, 
         write_catalog(h_index, catalog, api, seq, [e2], [e1, e2], revocations=revs, key_rotations=rots)
         seq += 1
         out = json.loads(run(source, *exec_node, "upgrade", app_id, "--env", "prod", "--channel", "next",
-                             "--index", str(h_index), "--accept-install", "--json"))
+                             "--index", str(h_index), "--json"))
         if use_fork:
             require(out[0]["state"] == "deactivated" and out[0]["receipt"]["inactive"] is True
                     and out[0]["receipt"]["sha"] != sha2,
@@ -346,6 +345,6 @@ def exercise_round9_hardening(source, directory, prefix, exec_node, catalog, api
     write_catalog(h_index, catalog, api, 1, [], [])
     owner_stmt = _verify_owner_app_id_reserved(owner_node["socket"], source, exec_node, h_index)
     seq = _verify_mailbox_and_git_hardening(source, directory, exec_node, h_index, catalog, apps_root, owner_stmt, 2)
-    seq = _verify_access_widened_consent(source, directory, prefix, exec_node, h_index, catalog, seq)
+    seq = _verify_access_widened_auto_upgrade(source, directory, prefix, exec_node, h_index, catalog, seq)
     _verify_three_key_rotation_hardening(source, directory, exec_node, h_index, catalog, seq)
     _verify_upgrade_channel_respects_rejected(directory)

@@ -185,7 +185,7 @@ pub(super) fn restore_previous(root: &Path, home: &Path) -> Result<ManagedAppRec
         .is_ok_and(|s| s.trim() == prior.sha)
     {
         return Err(
-            "previous source is held after rollback; explicit install consent is required".into(),
+            "previous source is held after rollback; wait for a newer release, or retry it with `lastdb app install <app> --accept-install`".into(),
         );
     }
     if prior.listing.api_version != super::running_node(home).app_api_version {

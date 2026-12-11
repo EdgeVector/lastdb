@@ -39,8 +39,6 @@ pub(crate) struct SandboxSpec<'a> {
     pub(crate) dependency_apps: &'a [String],
     /// Bound data folder of each declared dependency.
     pub(crate) dependency_data: &'a [PathBuf],
-    /// True when the app declares the `dependency_data` launcher extension.
-    pub(crate) allow_dependency_data: bool,
     pub(crate) extra_sockets: &'a [PathBuf],
     pub(crate) launcher_socket_dir: Option<&'a Path>,
     pub(crate) allow_app_bind_children: bool,

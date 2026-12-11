@@ -232,7 +232,7 @@ def exercise_missing_access_and_bad_archives(source, exec_node, index, catalog, 
                       tarballs=sign_tarball_meta(publisher, bad_sha, bad_gz))
         seq += 1
         err = run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next",
-                  "--index", str(index), "--accept-install", "--json", expected=None, capture_err=True)
+                  "--index", str(index), "--json", expected=None, capture_err=True)
         require(needle in err.lower(), f"archive case {bad_ver} ({needle}) was not rejected: {err}")
     return seq
 
@@ -266,20 +266,20 @@ def exercise_security_controls(source, directory, prefix, exec_node, index, cata
     tar_file.unlink(missing_ok=True)
     write_catalog(index, catalog, api, seq, [entry2_git], [entry1, entry2_git], tarballs=tar_meta2)
     seq += 1
-    missing_err = run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json", expected=None, capture_err=True)
+    missing_err = run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--json", expected=None, capture_err=True)
     require("missing" in missing_err.lower(), f"missing signed tarball did not fail closed: {missing_err}")
 
     tampered = bytearray(gz2)
     tampered[-1] ^= 0xFF
     tar_file.write_bytes(bytes(tampered))
-    sha_err = run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json", expected=None, capture_err=True)
+    sha_err = run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--json", expected=None, capture_err=True)
     require("sha-256 mismatch" in sha_err.lower(), f"tampered tarball did not fail closed: {sha_err}")
 
     tar_file.write_bytes(gz2)
     entry2_nogit = sign_entry(listing2, publisher, source_override=NOGIT_ORIGIN)
     write_catalog(index, catalog, api, seq, [entry2_nogit], [entry1, entry2_nogit], tarballs=tar_meta2)
     seq += 1
-    run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json")
+    run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--json")
     probe_args = ["run", APP, APP, "sandbox-probe", str(owner_home), str(apps_root), str(os_home)]
     require(run(source, *exec_node, *probe_args) == "SANDBOX_OK", "sandbox probe failed")
     spoofed = run(source, *prefix, "exec", "owner", "--", "/usr/bin/env", "LASTDB_IN_APP_SANDBOX=1", "lastdb", "app", *probe_args)
@@ -307,7 +307,7 @@ def exercise_security_controls(source, directory, prefix, exec_node, index, cata
     fut_err = run(source, *exec_node, "install", "future-rot-app", "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json", expected=None, capture_err=True)
     require("newer registry format" in fut_err.lower(), f"future rotation app was not quarantined: {fut_err}")
 
-    upg3 = json.loads(run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json"))
+    upg3 = json.loads(run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--json"))
     require(upg3[0]["state"] == "current" and upg3[0]["receipt"]["sha"] == rev3, f"K1->K2 rotation with K1 revoked did not upgrade cleanly: {upg3}")
     require(run(source, *exec_node, "run", APP, APP, "roundtrip", "Hello LastDB") == TITLE, "K2 release roundtrip failed")
 
@@ -315,13 +315,13 @@ def exercise_security_controls(source, directory, prefix, exec_node, index, cata
     other_pub = Ed25519PrivateKey.generate()
     write_catalog(index, catalog, api, seq, [entry3_k2], [entry3_k2], tarballs=tar_meta23, revocations=[sign_revocation_entry(other_pub, api, "version", "0.2.0")])
     seq += 1
-    run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json")
+    run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--json")
 
     # Legitimate K2 self-revocation deactivates app, blocks launch, and persists across seq omitting revocations.
     real_rev_k2 = sign_revocation_entry(publisher2, api, "publisher_key", encode(publisher2.public_key().public_bytes_raw()))
     write_catalog(index, catalog, api, seq, [entry3_k2], [entry3_k2], tarballs=tar_meta23, revocations=[real_rev_k2])
     seq += 1
-    deact = json.loads(run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json"))
+    deact = json.loads(run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--json"))
     require(deact[0]["state"] == "deactivated" and deact[0]["receipt"]["inactive"] is True, f"not deactivated: {deact}")
     run_err = run(source, *exec_node, "run", APP, APP, "roundtrip", "Hello", expected=None, capture_err=True)
     require("deactivated" in run_err, f"deactivated app was allowed to run: {run_err}")

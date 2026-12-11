@@ -122,13 +122,11 @@ lastdb setup --app lastsecrets --non-interactive --json
 Selecting an app authorizes its signed listing's install steps. Each app declares
 its own requirements and checks. The result includes the selected app's exact
 revision. On failure the exit status is nonzero and `error.stage` and
-`error.detail` explain where setup stopped. If the app requires installing or
-changing any transitive dependency, setup exits nonzero with
-`state: "needs_dependency_approval"`, the resolved `plan`, and an
-`accept_dependency_plan` hash; review the plan and repeat with
-`lastdb setup --app <id> --accept-dependency-plan <hash>` (pass
-`--exclude-app <app>` to refuse an app anywhere in the closure). A running
-database can be reused.
+`error.detail` explain where setup stopped. Setup installs or upgrades every
+transitive dependency the app requires automatically, with no approval step
+(pass `--exclude-app <app>` to refuse an app anywhere in the closure; a
+conflict fails with an error and changes nothing). A running database can be
+reused.
 
 Interactive `lastdb setup` shows your 24-word recovery phrase and asks you to confirm it. The phrase is the only way to restore your LastDB Cloud backup on a new machine. `lastdb identity recovery-phrase` shows it again.
 
@@ -280,7 +278,7 @@ Use `lastdb --help` to see the commands in the installed release.
 | `write` | Send a contract `WriteRequest` (an absolute file path, or stdin) and print the reply. |
 | `app` | Browse the signed registry and install, upgrade, inspect, or remove apps. |
 | `cloud` | Connect to LastDB Cloud, manage snapshots/reclaim/restore, billing, and developer keys (`backup` alias kept). |
-| `share` | Export or verify contacts, create and accept share links, and grant, list or end members' access (`contact\|verify-contact\|link\|accept\|grant\|members\|remove`). |
+| `share` | Export or verify contacts, create open share links, and accept links (`contact\|verify-contact\|link\|accept`). |
 | `db` | Create and list databases on this node. |
 | `upgrade` | Safely upgrade the installed LastDB release with verification and automatic rollback. |
 | `service` | Install, restart, or take over the macOS LaunchAgent service for `lastdbd`. |
@@ -374,15 +372,18 @@ and require presence without a minimum version. Indexer opt-ins are declared
 separately with `indexers`; they do not become installation dependencies.
 
 `lastdb app install org --channel next` resolves transitive dependencies
-before Org. A compatible installed People stays in place. Whenever any
-transitive dependency must be newly installed or changed, the installer
-displays the exact versions and asks for approval. In an unattended command
-(including `lastdb setup --app <id>`), it returns
-`state: "needs_dependency_approval"` with the `plan` and its
-`accept_dependency_plan` hash; repeat with `--accept-dependency-plan <hash>` as
-well as any required `--accept-install`. `--accept-install` alone never approves
-installing or changing a dependency. Pass `--exclude-app <app>` (repeatable) to
-refuse an app anywhere in the selected dependency closure. Declining leaves the
+before Org. A compatible installed People stays in place. Any transitive
+dependency that must be newly installed or changed is installed or changed
+automatically in the same transaction, with no approval step; the installer
+prints the versions it selects. `--accept-install` (or the interactive yes)
+covers the install steps of an app you name on its first install. An upgrade
+of an installed app (`lastdb app upgrade`, `--all`, and the background
+updater) applies automatically, even when its install steps, access or
+background followers change; `lastdb app upgrade` has no `--accept-install`.
+A release that was rolled back after a failed check stays held until a newer
+release or `lastdb app install <app> --accept-install`. Pass `--exclude-app <app>`
+(repeatable) to refuse an app anywhere in the selected dependency closure. A
+conflict, a cycle or an excluded app fails before activation and leaves the
 app set unchanged. Other installed apps' requirements are checked before an
 upgrade, rollback or removal. Implicit downgrades and channel or publisher
 changes are refused. Before publishing, `lastdb app install --from-checkout <dir>`

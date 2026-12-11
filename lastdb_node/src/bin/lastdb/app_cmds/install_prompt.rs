@@ -1,4 +1,5 @@
-//! Interactive TTY approval prompt for app installs and dependency plans.
+//! Interactive TTY prompt for the install steps of the apps a person named.
+//! Dependencies in the same plan are listed, and install without a question.
 
 use std::collections::BTreeSet;
 use std::io::{self, Write};
@@ -8,16 +9,14 @@ use crate::app_registry_index::dependency_transaction::{self as transaction, Dep
 pub(super) fn confirm(
     document: &DependencyPlan,
     prepared: &[transaction::Prepared],
-    roots: &BTreeSet<String>,
-    needs_install: bool,
-    needs_dependency_plan: bool,
+    dependencies: &BTreeSet<String>,
 ) -> Result<bool, String> {
     eprintln!("Proposed app changes:");
     for p in prepared {
-        let role = if roots.contains(&p.row.entry.app_id) {
-            ""
+        let role = if dependencies.contains(&p.row.entry.app_id) {
+            " (dependency, installs automatically)"
         } else {
-            " (dependency)"
+            ""
         };
         let from = p
             .prior
@@ -31,20 +30,11 @@ pub(super) fn confirm(
         print_access(p.row.entry.access.as_ref());
         crate::app_registry_index::managed_manifest::print_install_steps(&p.instructions);
     }
-    if needs_install || needs_dependency_plan {
-        eprintln!(
-            "Install instructions: {}",
-            serde_json::to_string_pretty(document).map_err(|e| e.to_string())?
-        );
-    }
-    eprint!(
-        "{} [y/N] ",
-        if needs_dependency_plan {
-            "Install or upgrade these dependencies and apply this plan?"
-        } else {
-            "Install these apps with these instructions?"
-        }
+    eprintln!(
+        "Install instructions: {}",
+        serde_json::to_string_pretty(document).map_err(|e| e.to_string())?
     );
+    eprint!("Install these apps with these instructions? [y/N] ");
     io::stderr().flush().map_err(|e| e.to_string())?;
     let mut answer = String::new();
     io::stdin()
@@ -84,9 +74,6 @@ fn high_privilege_extension_note(ext: &str) -> Option<&'static str> {
             Some("grants database creation, schema placement, and whole-database sharing")
         }
         "mailbox" => Some("grants node-signed statements and encrypted cloud mailbox transport"),
-        "dependency_data" => Some(
-            "lets the app read and write each declared dependency's data folder inside its sandbox",
-        ),
         _ => None,
     }
 }

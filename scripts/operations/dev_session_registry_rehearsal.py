@@ -89,18 +89,21 @@ def app_command(recipient, *args, expected=0):
     return run(recipient, *on_node("recipient", "app", *args), expected=expected)
 
 
-def approve(recipient, index, verb, sha, previous=None):
-    args = [verb, APP, "--channel", "stable", "--index", str(index), "--json"]
+def approve(recipient, index, sha):
+    """A first install pauses for the person, then installs with --accept-install."""
+    args = ["install", APP, "--channel", "stable", "--index", str(index), "--json"]
     wait = json.loads(app_command(recipient, *args, expected=None))
-    if verb == "upgrade":
-        require(len(wait) == 1, "the upgrade produced more than one approval result")
-        wait = wait[0]
     changes = wait["plan"]["changes"]
     require(wait["state"] == "needs_install_consent" and len(changes) == 1
-            and changes[0]["sha"] == sha, f"{verb} did not pause for consent to the intended release")
-    if previous:
-        require(active_revision(recipient) == previous, "the pending plan changed the active revision")
+            and changes[0]["sha"] == sha, "install did not pause for consent to the intended release")
     app_command(recipient, *args, "--accept-install")
+
+
+def auto_upgrade(recipient, index, sha):
+    """An installed app's upgrade applies on its own, even when its install steps change."""
+    rows = json.loads(app_command(recipient, "upgrade", APP, "--channel", "stable", "--index", str(index), "--json"))
+    require(len(rows) == 1 and rows[0]["state"] == "current" and rows[0]["receipt"]["sha"] == sha,
+            f"the upgrade did not apply automatically: {rows}")
 
 
 def active_revision(recipient):
@@ -157,7 +160,7 @@ def rehearsal(directory, catalog):
         stable = ([], {})
         first = publish(source, index, catalog, publisher, first_sha, "stable", stable)
         require(next_catalog[1] == stable[1], "stable promotion changed the published archive")
-        approve(recipient, index, "install", first_sha)
+        approve(recipient, index, first_sha)
         require(active_revision(recipient) == first_sha, "recipient installed another revision")
         discover(recipient, first, first_skill)
         require(app_command(recipient, "run", APP, APP, "roundtrip", NOTE) == NOTE, "note roundtrip failed")
@@ -170,14 +173,14 @@ def rehearsal(directory, catalog):
         next_sha, next_skill = prepare_release(source, "0.1.1", ["changes"])
         second = publish(source, index, catalog, publisher, next_sha, "stable", stable)
         require(active_revision(recipient) == first_sha, "publication alone changed the installed revision")
-        approve(recipient, index, "upgrade", next_sha, previous=first_sha)
-        require(active_revision(recipient) == next_sha, "the approved update did not activate")
+        auto_upgrade(recipient, index, next_sha)
+        require(active_revision(recipient) == next_sha, "the automatic update did not activate")
         discover(recipient, second, next_skill)
 
         bad_sha, _ = prepare_release(source, "0.1.2", ["changes"], bad_prepare=True)
         publish(source, index, catalog, publisher, bad_sha, "stable", stable)
         failed = json.loads(app_command(recipient, "upgrade", APP, "--channel", "stable", "--index", str(index),
-                                        "--accept-install", "--json", expected=None))
+                                        "--json", expected=None))
         require(len(failed) == 1 and failed[0]["state"] == "red"
                 and "install step /usr/bin/false exited" in failed[0]["error"],
                 "the intentionally broken release did not reach its failing install step")
@@ -199,5 +202,5 @@ def rehearsal(directory, catalog):
 
     print("Publisher: generated app, wrote and read a note, verified local archive and refused credential-free publishing.")
     print(f"Registrar: signed the same archive and commit {first_sha} in next and stable with disposable keys.")
-    print("Recipient: approved install, discovered and used the signed skill, and approved widened access on upgrade.")
+    print("Recipient: approved the first install, discovered and used the signed skill, and the upgrade with widened access applied automatically.")
     print("Recovery: a failed upgrade left the prior release and note intact; rollback restored its skill and removal preserved the note.")

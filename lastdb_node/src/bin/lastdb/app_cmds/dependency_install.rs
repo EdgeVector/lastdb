@@ -1,4 +1,6 @@
 //! One dependency-aware path for requested installs and registry upgrades.
+//! Dependencies install, upgrade and change automatically; no person approves
+//! a dependency plan (Tom, 2026-12-11). Resolver refusals still fail.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -6,7 +8,7 @@ use std::path::Path;
 use app_identity_crypto::DependencyRequirements;
 
 use super::{
-    catalog_candidates, dependency_consent, install_policy::InstallPolicy, print_pretty_json,
+    catalog_candidates, install_consent, install_policy::InstallPolicy, print_pretty_json,
     CatalogSource,
 };
 use crate::app_registry_index::{
@@ -18,7 +20,6 @@ use crate::app_registry_index::{
 pub(super) struct Consent<'a> {
     pub install: bool,
     pub publisher: Option<&'a str>,
-    pub dependency_plan: Option<&'a str>,
     pub json: bool,
     pub report: bool,
     pub excluded: &'a [String],
@@ -125,24 +126,23 @@ fn run_plan(
     if !req.consent.json && std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() != Ok("1") {
         print_access_preview(&prepared);
     }
-    let approval_roots = poll_approval_roots(&roots, &prepared, &installed)?;
-    let (document, hash) = transaction::plan_document(
+    let dependencies = dependency_ids(&roots, &prepared, &selected)?;
+    let document = transaction::plan_document(
         &prepared,
         &selected,
         &installed,
-        &approval_roots,
+        &dependencies,
         &policy.excluded,
-    )?;
-    let accepted =
-        dependency_consent::approve(&document, &hash, &prepared, &approval_roots, &req.consent)?;
+    );
+    let accepted = install_consent::approve(&document, &prepared, &dependencies, &req.consent)?;
     if !host::same_installed_state(&dependency_state::installed_quiet()?, &installed) {
-        return Err(
-            "installed app state changed after resolution; resolve and approve the new plan".into(),
-        );
+        return Err("installed app state changed after resolution; repeat the command".into());
     }
     catalog_candidates::revalidate(home, req.source, &selected)?;
     policy.check_selected(&selected)?;
-    let mut results = transaction::activate_all(&prepared, home, accepted)?;
+    let mut results = transaction::activate_all(&prepared, home, &|p: &transaction::Prepared| {
+        accepted || !install_consent::needs_acceptance(p, &dependencies)
+    })?;
     for p in &prepared {
         if let Some(prior) = &p.prior {
             if prior.sha != p.row.entry.sha
@@ -193,43 +193,26 @@ fn print_access_preview(prepared: &[transaction::Prepared]) {
     }
 }
 
-fn poll_approval_roots(
+/// Apps in this plan only because another selected app requires them, or
+/// that another selected app requires. They install without any approval.
+fn dependency_ids(
     roots: &BTreeSet<String>,
     prepared: &[transaction::Prepared],
-    installed: &BTreeMap<String, host::ManagedAppReceiptFile>,
+    selected: &[crate::app_registry_index::Resolution],
 ) -> Result<BTreeSet<String>, String> {
-    let mut approval_roots = roots.clone();
-    if std::env::var("LASTDB_APP_REGISTRY_POLL").as_deref() != Ok("1") {
-        return Ok(approval_roots);
-    }
-    for p in prepared {
-        let app = &p.row.entry.app_id;
-        if approval_roots.contains(app) && breaks_prior_dependent(&p.row.entry, installed)? {
-            approval_roots.remove(app);
-        }
-    }
-    Ok(approval_roots)
-}
-
-fn breaks_prior_dependent(
-    entry: &crate::app_registry_index::ListEntry,
-    installed: &BTreeMap<String, host::ManagedAppReceiptFile>,
-) -> Result<bool, String> {
-    for (parent, receipt) in installed {
-        if parent == &entry.app_id {
-            continue;
-        }
-        if let Some(range) = receipt
-            .entry()
-            .dependency_requirements()?
-            .get(&entry.app_id)
-        {
-            if !app_identity_crypto::npm_satisfies(&entry.app_version, range)? {
-                return Ok(true);
+    let mut ids: BTreeSet<String> = prepared
+        .iter()
+        .map(|p| p.row.entry.app_id.clone())
+        .filter(|app| !roots.contains(app))
+        .collect();
+    for row in selected {
+        for dep in row.entry.dependency_requirements()?.keys() {
+            if dep != &row.entry.app_id {
+                ids.insert(dep.clone());
             }
         }
     }
-    Ok(false)
+    Ok(ids)
 }
 
 type PreparedSet = (Vec<transaction::Prepared>, Vec<host::ManagedAppReceiptFile>);
@@ -301,7 +284,7 @@ fn prepare_selected(
 
 pub(super) fn install_command(
     home: &Path,
-    (accept_install, publisher, dependency_plan, json): (bool, Option<&str>, Option<&str>, bool),
+    (accept_install, publisher, json): (bool, Option<&str>, bool),
     inactive: bool,
     ids: &[String],
     source: &CatalogSource,
@@ -310,7 +293,6 @@ pub(super) fn install_command(
     let consent = Consent {
         install: accept_install,
         publisher,
-        dependency_plan,
         json,
         report: true,
         excluded,
@@ -324,8 +306,4 @@ pub(super) fn install_command(
             .collect::<Vec<_>>(),
     );
     host::install_poll(home)
-}
-
-pub(super) fn pending_error(error: &str) -> Option<dependency_consent::PendingApproval> {
-    dependency_consent::pending_error(error)
 }

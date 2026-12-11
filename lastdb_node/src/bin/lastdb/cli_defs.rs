@@ -108,12 +108,7 @@ pub(super) enum Command {
     /// Enable, disable, or inspect opt-in crash reports and the anonymous usage counts.
     #[command(subcommand)]
     Telemetry(crate::telemetry_cmds::TelemetryCommand),
-    /// Share a database: make a link, accept one, and grant, list or end members' access.
-    ///
-    /// The owner makes a link with `share link`. The other person runs
-    /// `share accept` to receive the database. The owner then gives that
-    /// person a role with `share grant`, lists who has access with
-    /// `share members`, and ends access with `share remove`.
+    /// Export or verify contacts, and make or accept database links.
     #[command(subcommand)]
     Share(ShareCommand),
     /// Create and list the databases of this node.
@@ -244,50 +239,5 @@ pub(crate) enum ShareCommand {
     Link {
         /// Database id or name.
         database: String,
-    },
-    /// Give one node a role on a database you own (read, submit or write).
-    ///
-    /// The member is a node key (64 hex characters) or a contact file made by
-    /// `share contact`. The node renews the grant each day until `--days` have
-    /// passed, then access ends. Run it again to change the role or extend the time.
-    Grant {
-        /// Database id or name.
-        database: String,
-        /// Member node key, or the path of its contact file.
-        #[arg(long)]
-        member: String,
-        /// `read` reads; `submit` proposes writes the owner decides; `write` writes directly.
-        #[arg(long, default_value = "read", value_parser = ["read", "submit", "write"])]
-        role: String,
-        /// How many days the node keeps renewing the grant (1 to 366, default 30).
-        #[arg(long)]
-        days: Option<u64>,
-        /// Length of one grant period in seconds (default one day). For CI proofs.
-        #[arg(long, hide = true)]
-        period_seconds: Option<u64>,
-        /// Print the node's reply as JSON.
-        #[arg(long)]
-        json: bool,
-    },
-    /// List the members of a database you own, with role, access end and renewal.
-    Members {
-        /// Database id or name.
-        database: String,
-        /// Print the node's reply as JSON.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Stop renewing a member's grant. Access ends when the current grant ends.
-    ///
-    /// LastDB cannot end a grant earlier. The command prints the time access ends.
-    Remove {
-        /// Database id or name.
-        database: String,
-        /// Member node key, or the path of its contact file.
-        #[arg(long)]
-        member: String,
-        /// Print the result as JSON.
-        #[arg(long)]
-        json: bool,
     },
 }

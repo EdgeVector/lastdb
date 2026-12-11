@@ -282,7 +282,7 @@ pub(super) fn upgrade_apps(
     if polling {
         host::trim_poll_logs();
     }
-    if polling && (consent.publisher.is_some() || consent.dependency_plan.is_some()) {
+    if polling && consent.publisher.is_some() {
         return Err("the registry poll never accepts a changed publisher key".into());
     }
     one_app_for_publisher(consent.publisher, names.len())?;

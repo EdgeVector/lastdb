@@ -2,7 +2,8 @@
 
 For every example: `lastdb dev up`, `lastdb dev install`, the app's own round trip, `lastdb dev check`
 and `lastdb app publish --dry-run` on a clean git checkout of the example. The shared list also needs
-a People checkout for the `org` preset (`--people-source`).
+a People checkout for the `org` preset (`--people-source`). Without it the shared list is skipped: LastDB's
+CI checks out no app repository, and the People repository runs this script with its own checkout.
 """
 
 import argparse
@@ -117,7 +118,8 @@ def shared_list(base, people):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, required=True)
-    parser.add_argument("--people-source", type=Path, required=True)
+    parser.add_argument("--people-source", type=Path,
+                        help="People checkout for the shared list on the org preset; without it the shared list is skipped")
     args = parser.parse_args()
     cli = args.cli.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="ldb-", dir="/tmp") as temporary:
@@ -127,7 +129,11 @@ def main():
         (home / ".local/bin/lastdb").symlink_to(cli)
         os.environ.update(HOME=str(home), GIT_CONFIG_GLOBAL=str(home / ".gitconfig"), GIT_CONFIG_NOSYSTEM="1",
                           PATH=str(cli.parent) + os.pathsep + os.environ["PATH"])
-        results = [notes_with_files(base), shared_list(base, args.people_source.resolve(strict=True))]
+        results = [notes_with_files(base)]
+        if args.people_source:
+            results.append(shared_list(base, args.people_source.resolve(strict=True)))
+        else:
+            results.append("shared-list: skipped (no --people-source); People's CI runs it with its own checkout")
     print("\n".join(results))
 
 

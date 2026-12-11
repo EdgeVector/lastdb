@@ -14,31 +14,15 @@ use super::managed_manifest::{self, InstallPlan};
 pub(crate) use super::managed_manifest_access::check_manifest;
 use super::{str_err, AccessDiff, ListEntry, Resolution};
 
-// The plan hash is SHA-256 over the canonical (RFC 8785, sorted keys) JSON of a
-// `DependencyPlan` with no `plan_hash`. The owner approves that hash with
-// `--accept-dependency-plan`, so these types must serialize to exactly the keys and values
-// the approval was shown. Canonicalization sorts keys, so field order does not change the
-// hash; the fields are still declared in sorted key order so the printed document lists keys
-// in the same order as the hashed form.
-
-/// The dependency plan an install or upgrade shows for approval.
+/// The resolved plan, printed when the first install of an app the person
+/// named needs `--accept-install`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DependencyPlan {
     pub changes: Vec<PlanChange>,
     pub excluded_apps: BTreeSet<String>,
     pub installed: BTreeMap<String, PlanInstalled>,
-    /// The hash of the rest of the plan; absent only while the hash is computed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub plan_hash: Option<String>,
     pub selected: Vec<PlanSelected>,
-}
-
-impl DependencyPlan {
-    /// True when the plan installs or changes an app that no root selected.
-    pub(crate) fn has_dependency_changes(&self) -> bool {
-        self.changes.iter().any(|change| change.dependency)
-    }
 }
 
 /// One app the plan installs or upgrades.
@@ -72,7 +56,6 @@ pub(crate) struct PlanSelected {
 #[serde(deny_unknown_fields)]
 pub(crate) struct PlanInstalled {
     pub channel: String,
-    pub consent_hash: String,
     pub inactive: bool,
     pub index_hash: String,
     pub listing: ListEntry,
@@ -87,8 +70,10 @@ pub(crate) struct Prepared {
     pub inactive: bool,
     pub prior: Option<ManagedAppReceiptFile>,
     pub instructions: InstallPlan,
-    pub consent_needed: bool,
-    consent_hash: String,
+    /// This exact release was rolled back after a failed check. It is held
+    /// until a newer release or an explicit `--accept-install`.
+    pub held_source: bool,
+    install_hash: String,
     stage: PathBuf,
     version: PathBuf,
 }
@@ -150,8 +135,8 @@ pub(crate) fn prepare(
         inactive,
         prior,
         instructions: plan,
-        consent_needed: false,
-        consent_hash: String::new(),
+        held_source: false,
+        install_hash: String::new(),
         stage,
         version,
     };
@@ -160,28 +145,22 @@ pub(crate) fn prepare(
     // Validate its declared relative path now, and its resulting file after
     // the approved prepare steps in managed::stage_version.
     let hash = plan.consent_hash()?;
-    prepared.consent_needed =
-        prepared.prior.as_ref().is_none_or(|prior| {
-            prior.consent_hash != hash
-                || prior.inactive != inactive
-                || super::access_widened(
-                    prior.entry().access.as_ref(),
-                    prepared.row.entry.access.as_ref(),
-                    &prepared.row.entry.app_id,
-                )
-        }) || fs::read_to_string(root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE))
+    prepared.held_source =
+        fs::read_to_string(root.join(disk_format::layout::MANAGED_REJECTED_SOURCE_FILE))
             .is_ok_and(|sha| sha.trim() == prepared.row.entry.sha);
-    prepared.consent_hash = hash;
+    prepared.install_hash = hash;
     Ok(prepared)
 }
 
+/// The resolved plan, printed when the first install of an app the person
+/// named needs `--accept-install`. Upgrades and dependencies never wait.
 pub(crate) fn plan_document(
     prepared: &[Prepared],
     selected: &[Resolution],
     installed: &BTreeMap<String, ManagedAppReceiptFile>,
-    roots: &BTreeSet<String>,
+    dependencies: &BTreeSet<String>,
     excluded: &BTreeSet<String>,
-) -> Result<(DependencyPlan, String), String> {
+) -> DependencyPlan {
     let changes = prepared
         .iter()
         .map(|p| PlanChange {
@@ -191,7 +170,7 @@ pub(crate) fn plan_document(
             ),
             app: p.row.entry.app_id.clone(),
             channel: p.row.entry.channel.clone(),
-            dependency: !roots.contains(&p.row.entry.app_id),
+            dependency: dependencies.contains(&p.row.entry.app_id),
             from: p.prior.as_ref().map(|r| r.version.clone()),
             inactive: p.inactive,
             install: p.instructions.clone(),
@@ -201,7 +180,7 @@ pub(crate) fn plan_document(
             to: p.row.entry.app_version.clone(),
         })
         .collect();
-    let mut plan = DependencyPlan {
+    DependencyPlan {
         changes,
         excluded_apps: excluded.clone(),
         installed: installed
@@ -209,7 +188,6 @@ pub(crate) fn plan_document(
             .map(|(app, r)| {
                 let row = PlanInstalled {
                     channel: r.channel.clone(),
-                    consent_hash: r.consent_hash.clone(),
                     inactive: r.inactive,
                     index_hash: index_hash(&r.index),
                     listing: r.entry(),
@@ -221,7 +199,6 @@ pub(crate) fn plan_document(
                 (app.clone(), row)
             })
             .collect(),
-        plan_hash: None,
         selected: selected
             .iter()
             .map(|r| PlanSelected {
@@ -230,12 +207,7 @@ pub(crate) fn plan_document(
                 trust: r.trust.clone(),
             })
             .collect(),
-    };
-    let canonical = serde_json::to_value(&plan).map_err(str_err)?;
-    let bytes = app_identity_crypto::canonicalize(&canonical).map_err(str_err)?;
-    let hash = format!("{:x}", Sha256::digest(bytes));
-    plan.plan_hash = Some(hash.clone());
-    Ok((plan, hash))
+    }
 }
 
 fn index_hash(index: &str) -> String {
@@ -264,16 +236,19 @@ fn write_journal(originals: &[Original]) -> Result<(), String> {
     fs::rename(tmp, path).map_err(str_err)
 }
 
+/// `accept_install` says, per app, whether its install steps may run: true
+/// for every dependency and installed app, and for the first install of a
+/// named app only after `--accept-install` or the interactive yes.
 pub(crate) fn activate_all(
     prepared: &[Prepared],
     home: &Path,
-    accept_install: bool,
+    accept_install: &dyn Fn(&Prepared) -> bool,
 ) -> Result<Vec<ManagedAppReceiptFile>, String> {
     let originals = snapshot(prepared)?;
     write_journal(&originals)?;
     let mut installed = Vec::new();
     for p in prepared {
-        match activate_one(p, home, accept_install) {
+        match activate_one(p, home, accept_install(p)) {
             Ok(receipt) => installed.push(receipt),
             Err(error) => {
                 let restored = recover(home);
@@ -336,7 +311,7 @@ fn activate_one(
         managed::StageOptions {
             accept_install,
             inactive: p.inactive,
-            expected_consent_hash: Some(&p.consent_hash),
+            expected_install_hash: Some(&p.install_hash),
             allow_local_checkout: false,
         },
     )?;

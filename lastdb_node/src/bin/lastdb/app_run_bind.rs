@@ -127,16 +127,8 @@ pub(super) fn lookup_bound_env(home: &Path, app_id: &str) -> Option<AppPaths> {
     if let Some(entry) = existing_bound_map().remove(app_id) {
         let (socket, data_dir) = (PathBuf::from(entry.socket), PathBuf::from(entry.data_dir));
         if app_sandbox::is_external_socket(home, &socket) && socket.exists() {
-            let same_app = std::env::var("LASTDB_APP").as_deref() == Ok(app_id)
-                || std::env::var("LASTDB_APP_ID").as_deref() == Ok(app_id);
-            let data_dir = if !same_app && app_sandbox::caller_is_sandboxed() {
-                std::env::var_os("TMPDIR")
-                    .map(PathBuf::from)
-                    .filter(|p| p.is_absolute())
-                    .map_or_else(|| data_dir, |tmp| tmp.join("bound-deps").join(app_id))
-            } else {
-                data_dir
-            };
+            // A declared dependency runs as itself with its own data folder; the
+            // caller's sandbox allows it.
             return Some(AppPaths {
                 socket,
                 data_dir,
