@@ -1,5 +1,9 @@
 """Run each example app in `examples/` the way its README says, with the real CLI, on isolated nodes.
 
+Each example pins `@lastdb/app-sdk`. When npm does not serve that version yet (the pull request that
+raises the SDK, and main until the SDK release publishes it), the example installs the SDK of this
+checkout, packed at the same version, so the proof covers the SDK the examples are written against.
+
 For every example: `lastdb dev up`, `lastdb dev install`, the app's own round trip, `lastdb dev check`
 and `lastdb app publish --dry-run` on a clean git checkout of the example. The shared list also needs
 a People checkout for the `org` preset (`--people-source`). Without it the shared list is skipped: LastDB's
@@ -7,6 +11,7 @@ CI checks out no app repository, and the People repository runs this script with
 """
 
 import argparse
+import functools
 import json
 import os
 from pathlib import Path
@@ -15,6 +20,8 @@ import subprocess
 import tempfile
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
+SDK = EXAMPLES.parent / "lastdb_app_sdk"
+SDK_NAME = "@lastdb/app-sdk"
 ORIGIN = "https://github.com/example/{}.git"
 
 
@@ -30,10 +37,38 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
+@functools.cache
+def sdk_tarball(base, pin):
+    """None when npm serves `pin`. Otherwise the SDK of this checkout packed into `base`; its version must be `pin`."""
+    published = subprocess.run(["npm", "view", f"{SDK_NAME}@{pin}", "version"], text=True,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
+    if published.returncode == 0 and published.stdout.strip() == pin:
+        return None
+    local = json.loads((SDK / "package.json").read_text())["version"]
+    require(local == pin, f"the examples pin {SDK_NAME} {pin}, npm does not serve it, and this checkout's SDK is {local}")
+    run(SDK, "npm", "ci", "--no-audit", "--no-fund")
+    packed = run(SDK, "npm", "pack", "--pack-destination", str(base))[0].splitlines()[-1]
+    print(f"{SDK_NAME} {pin} is not on npm yet: the examples install the SDK of this checkout", flush=True)
+    return base / packed
+
+
+def use_unpublished_sdk(base, source):
+    """Point the example at the packed SDK of this checkout when npm does not serve its pin, and lock it."""
+    package = json.loads((source / "package.json").read_text())
+    tarball = sdk_tarball(base, package["dependencies"][SDK_NAME])
+    if tarball is None:
+        return
+    package["dependencies"][SDK_NAME] = f"file:{tarball}"
+    (source / "package.json").write_text(json.dumps(package, indent=2) + "\n")
+    (source / "bun.lock").unlink()
+    run(source, "bun", "install")
+
+
 def checkout(base, name):
     """A clean git checkout of one example, with the HTTPS origin that publishing needs."""
     source = base / name
     shutil.copytree(EXAMPLES / name, source, ignore=shutil.ignore_patterns("node_modules"))
+    use_unpublished_sdk(base, source)
     run(source, "git", "init", "-q")
     run(source, "git", "remote", "add", "origin", ORIGIN.format(manifest_id(source)))
     run(source, "git", "add", ".")

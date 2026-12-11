@@ -3,6 +3,9 @@ name: Linux install proof
 # Proves the documented Linux path (docs/install-linux.md): install `lastdb` and
 # `lastdbd` from source with cargo, then run the developer quickstart of
 # docs/develop-app.md against them. Linux has no published release yet.
+# The scaffold pins @lastdb/app-sdk. Until npm serves that version (the pull request
+# that raises the SDK, and main until the SDK release publishes it), the quickstart
+# installs the SDK of this checkout, packed at the same version.
 on:
   pull_request:
     paths:
@@ -11,6 +14,7 @@ on:
       - 'docs/develop-app.md'
       - 'scripts/dev/**'
       - 'lastdb_node/**'
+      - 'lastdb_app_sdk/**'
   push:
     branches: [main]
     paths:
@@ -68,7 +72,20 @@ jobs:
           cd "$RUNNER_TEMP"
           lastdb dev init notes-demo
           cd notes-demo
-          bun install
+          pin=$(jq -r '.dependencies["@lastdb/app-sdk"]' package.json)
+          if [ "$(npm view "@lastdb/app-sdk@$pin" version 2>/dev/null)" = "$pin" ]; then
+            bun install
+          else
+            local_version=$(jq -r .version "$GITHUB_WORKSPACE/lastdb_app_sdk/package.json")
+            if [ "$local_version" != "$pin" ]; then
+              echo "::error::the scaffold pins @lastdb/app-sdk $pin, npm does not serve it, and this checkout's SDK is $local_version"
+              exit 1
+            fi
+            echo "::notice::@lastdb/app-sdk $pin is not on npm yet; the quickstart installs the SDK of this checkout"
+            (cd "$GITHUB_WORKSPACE/lastdb_app_sdk" && npm ci --no-audit --no-fund \
+              && npm pack --pack-destination "$RUNNER_TEMP" >"$RUNNER_TEMP/sdk-pack.out")
+            bun add "file:$RUNNER_TEMP/$(tail -n 1 "$RUNNER_TEMP/sdk-pack.out")"
+          fi
           lastdb dev up
           lastdb dev install owner .
           lastdb dev exec --as-app notes-demo owner -- ./bin/notes-demo roundtrip 'Hello LastDB' | tee "$RUNNER_TEMP/roundtrip.out"
