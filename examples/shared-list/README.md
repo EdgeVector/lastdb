@@ -46,10 +46,9 @@ reader, and the reader's `add` fails with `refused (403 permission_denied)`.
 The owner receives the writer's Butter. `done <item-id>` marks an item done, and
 `list --state done` reads those through the alternate key.
 
-Outside `lastdb dev`, an app mints a share link with the `share_link` action of
-`db.databases(...)` and a recipient accepts it with `accept`. See the
-[app API](../../docs/app-api.md) and the
-[SDK guide](../../lastdb_app_sdk/README.md#set-up-sharing-with-people).
+This example does not mint share links or accept them. To share a database
+outside `lastdb dev`, follow [Share a database](https://lastdb.com/docs/sharing)
+and the [SDK sharing guide](../../lastdb_app_sdk/README.md#set-up-sharing-with-people).
 
 Check the manifest and the publish listing, then clean up:
 
