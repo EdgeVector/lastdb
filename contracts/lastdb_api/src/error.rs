@@ -418,7 +418,7 @@ pub struct Error {
     /// The structured body of this refusal, when the node builds one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "ErrorDetail"))]
-    pub detail: Option<ErrorDetail>,
+    pub detail: Option<Box<ErrorDetail>>,
 }
 
 impl Error {

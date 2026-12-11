@@ -67,7 +67,7 @@ pub(in crate::exec) const fn http_status(code: ErrorCode) -> u16 {
 fn retry_after(error: &Error) -> Option<u64> {
     match error.code {
         ErrorCode::Upgrading => {
-            let ms = match &error.detail {
+            let ms = match error.detail.as_deref() {
                 Some(ErrorDetail::Upgrading(detail)) => detail.retry_after_ms,
                 _ => crate::prepare_stop::RETRY_AFTER_MS,
             };

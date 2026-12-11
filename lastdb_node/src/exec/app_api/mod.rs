@@ -85,7 +85,7 @@ pub(in crate::exec) fn error_envelope(error: &HostError) -> lastdb_api::ErrorEnv
         message: error.message.clone(),
         index: error.index,
         reason,
-        detail: error.detail.as_deref().cloned(),
+        detail: error.detail.clone(),
     }
     .into()
 }
