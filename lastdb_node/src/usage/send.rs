@@ -2,7 +2,7 @@
 
 use super::SEND_TIMEOUT;
 use serde_json::Value;
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -95,6 +95,7 @@ fn post(base: &str, install_id: &str, event: &str, props: &[(String, Value)]) ->
         .build()
         .ok()?;
     rt.block_on(async {
+        // trace-egress: public — anonymous usage event; no account, no node key, no trace headers.
         let client = reqwest::Client::builder()
             .timeout(SEND_TIMEOUT)
             .user_agent(concat!("lastdb/", env!("CARGO_PKG_VERSION")))
@@ -114,7 +115,7 @@ pub(super) fn spawn(install_id: String, event: String, props: Vec<(String, Value
     let Some(base) = base_url() else {
         return;
     };
-    let (tx, rx) = channel();
+    let (tx, rx) = mpsc::channel();
     let started = Instant::now();
     let spawned = std::thread::Builder::new()
         .name("usage-ping".into())
