@@ -10,6 +10,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use lastdb_ffi::{Node, RecordWrite};
 use serde_json::{json, Value};
@@ -47,8 +48,8 @@ fn err(error: impl std::fmt::Display) -> String {
 }
 
 struct Pair {
-    owner: Node,
-    friend: Node,
+    owner: Arc<Node>,
+    friend: Arc<Node>,
     friends: String,
     owner_key: String,
     owner_encryption: String,
