@@ -43,9 +43,16 @@ export function send(
   }
   return new Promise((resolve, reject) => {
     let settled = false;
+    // Bun does not always emit `error` after `req.destroy()` on a unix-socket timeout, so the
+    // deadline itself rejects the promise.
+    const deadline = setTimeout(() => {
+      fail(new Error(`${method} ${path} timed out after ${timeoutMs} ms`));
+      req.destroy();
+    }, timeoutMs);
     const fail = (error: Error): void => {
       if (settled) return;
       settled = true;
+      clearTimeout(deadline);
       reject(error);
     };
     const req = httpRequest(
@@ -60,6 +67,7 @@ export function send(
         res.on('end', () => {
           if (settled) return;
           settled = true;
+          clearTimeout(deadline);
           resolve({ status: res.statusCode ?? 0, headers: flatten(res.headers), body: Buffer.concat(chunks) });
         });
       },
