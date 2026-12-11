@@ -24,7 +24,7 @@ pub(crate) struct SetupArgs {
     #[arg(long)]
     json: bool,
     #[command(flatten)]
-    source: CatalogSource,
+    pub(crate) source: CatalogSource,
 }
 
 fn setup_app(
