@@ -89,6 +89,10 @@ impl Node {
     /// # Errors
     ///
     /// The object is not for this node or this app, or its statement does not verify.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI lifts the bytes of a Swift Data as Vec<u8>"
+    )]
     pub fn mailbox_open(&self, app: &str, object: Vec<u8>) -> Result<OpenedMailbox, FfiError> {
         self.inner
             .mailbox_open(app, &object)
@@ -107,6 +111,10 @@ impl Node {
     /// # Errors
     ///
     /// The address holds other bytes, or the relay refused.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI lifts the bytes of a Swift Data as Vec<u8>"
+    )]
     pub fn mailbox_put(&self, object: Vec<u8>) -> Result<(), FfiError> {
         self.inner.mailbox_put(&object).map_err(FfiError::node)
     }
