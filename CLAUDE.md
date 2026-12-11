@@ -29,6 +29,9 @@ Older data moves by a copy into a fresh home. Source work does not authorize a p
 
 This rule supersedes the local build commands and coordination rules below.
 
+This rule applies to agents on the maintainer's machine. Outside contributors can build and run
+Clippy locally, as [CONTRIBUTING.md](CONTRIBUTING.md) describes.
+
 - Do not run benchmarks on local developer machines.
 - Do not run local builds, `cargo check`, or `cargo clippy` for LastDB.
 - Make the code changes, then open or update the PR. Use GitHub Actions for builds and benchmarks.

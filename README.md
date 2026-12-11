@@ -14,7 +14,8 @@ Apps declare schemas and read and write records by key through the app API.
 - **Install:** [Install on an Apple Silicon Mac](#install-on-an-apple-silicon-mac)
 - **Build an app:** [the app developer guide](docs/develop-app.md) takes a new app from `lastdb dev init` to a published release.
 - **App API:** [docs/app-api.md](docs/app-api.md), with the OpenAPI contract in `contracts/snapshots/lastdb-app-api.openapi.json`.
-- **SDKs:** TypeScript [`@lastdb/app-sdk`](lastdb_app_sdk/README.md) and Rust [`lastdb_app_client`](lastdb_app_client/src/lib.rs).
+- **Contribute:** [CONTRIBUTING.md](CONTRIBUTING.md) covers prerequisites, building, the CI checks and pull requests.
+- **SDKs:** TypeScript [`@lastdb/app-sdk`](lastdb_app_sdk/README.md) and Rust [`lastdb_app_client`](lastdb_app_client/README.md).
 
 ## What you can do with LastDB
 
@@ -204,9 +205,11 @@ payloads as a record file (or an inline file up to 64 KiB).
 
 ## Build
 
+[CONTRIBUTING.md](CONTRIBUTING.md) lists the prerequisites and the checks CI runs.
+
 ```bash
 cargo build --workspace
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --lib --bins --locked -- -D warnings
 cargo fmt --all
 ```
 
