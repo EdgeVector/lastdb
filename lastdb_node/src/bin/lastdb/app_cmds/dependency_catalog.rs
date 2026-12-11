@@ -3,7 +3,6 @@
 use crate::app_registry_index::managed::ReceiptExt;
 use std::path::Path;
 
-use app_identity_crypto::DependencyDeclaration;
 use lastdb_node::profile::endpoints::Environment;
 
 use super::{load_catalog, Catalog, CatalogSource, Scope};

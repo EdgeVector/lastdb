@@ -37,3 +37,8 @@ bench = false
 name = "live_proof"
 path = "examples/live_proof.rs"
 test = false
+
+# serde is used by the client that build.rs generates into OUT_DIR, which cargo-machete
+# does not read.
+[package.metadata.cargo-machete]
+ignored = ["serde"]

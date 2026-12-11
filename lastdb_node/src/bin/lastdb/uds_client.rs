@@ -214,16 +214,6 @@ impl Client {
     }
 }
 
-/// Call route `R` on the socket at `socket` with the default deadline.
-pub(crate) fn call<R>(socket: &Path, request: &R::Request) -> Result<R::Reply, Error>
-where
-    R: Route,
-    R::Request: Serialize,
-    R::Reply: DeserializeOwned,
-{
-    Client::at(socket).call::<R>(request)
-}
-
 /// One `/v1/read` item. An item error is the `Err` value; the `Ok` value is a records page or
 /// a keys page.
 pub(crate) fn read_one(client: &Client, item: ReadItem) -> Result<ReadResult, Error> {

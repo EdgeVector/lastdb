@@ -7,8 +7,8 @@ use lastdb_api::local::{
     AppAudience, AppInstall, AppManifest, AppMetadata, AppSkill, InstallLink, InstallStep,
 };
 use lastdb_api::{
-    DatabasesSchema, DeclaredSchemaType, SchemaFieldValueType, SchemaRecordKeyDefinition,
-    SchemaRecordKeyKind, SchemaRecordKeys,
+    DatabasesSchema, DeclaredSchemaType, EmptyObject, SchemaFieldValueType,
+    SchemaRecordKeyDefinition, SchemaRecordKeyKind, SchemaRecordKeys,
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -104,7 +104,7 @@ fn manifest(app_id: &str) -> AppManifest {
             uninstall: Vec::new(),
             probe: vec![step(vec![format!("./{launcher}"), "--version".into()], 10)],
             links: vec![InstallLink {
-                source: launcher.clone(),
+                source: launcher,
                 command: app_id.to_owned(),
             }],
             requires: Vec::new(),
@@ -126,7 +126,7 @@ fn manifest(app_id: &str) -> AppManifest {
                     allow_absent: None,
                     range_type: None,
                 },
-                alternates: Default::default(),
+                alternates: EmptyObject::default(),
             },
             file_required: false,
             fields: fields.iter().map(|(name, _)| (*name).to_owned()).collect(),

@@ -8,6 +8,8 @@ use super::status_table::{print_status_table, StatusLine, StatusListings};
 use crate::app_registry_index::{self as registry, managed as host, managed::ReceiptExt};
 
 /// One row of `lastdb app upgrade --json`.
+// One row per app, serialized at once; boxing the receipt only adds an allocation.
+#[allow(clippy::large_enum_variant)]
 #[derive(Serialize)]
 #[serde(untagged)]
 enum UpgradeRow<'a> {
@@ -29,6 +31,8 @@ enum UpgradeRow<'a> {
 }
 
 /// One row of `lastdb app status --json`.
+// One row per app, serialized at once; boxing the receipt only adds an allocation.
+#[allow(clippy::large_enum_variant)]
 #[derive(Serialize)]
 #[serde(untagged)]
 enum StatusRow {

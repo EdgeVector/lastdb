@@ -15,9 +15,8 @@ use std::time::Duration;
 /// without `description` and without the publisher key and signature.
 pub(super) fn publish_statement(payload: &PublishAppRequest) -> Result<Vec<u8>, String> {
     let value = serde_json::to_value(payload).map_err(|e| e.to_string())?;
-    let mut stmt = match value {
-        serde_json::Value::Object(map) => map,
-        _ => return Err("invalid publish payload".into()),
+    let serde_json::Value::Object(mut stmt) = value else {
+        return Err("invalid publish payload".into());
     };
     stmt.remove("description");
     stmt.remove("publisher_key");
