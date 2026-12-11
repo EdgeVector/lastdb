@@ -30,8 +30,7 @@ RUST_MIN_STACK = "16777216"
 # aes 0.8 and polyval 0.6 (under aes-gcm 0.10) build the ARMv8 AES and PMULL
 # backends only with these cfgs; without them an Apple M-series build runs the
 # constant-time software cipher. Every run index and data block a read opens is
-# AES-256-GCM, so that software cipher was most of a write's CPU (brain
-# `closeout-20261126-lastdb-write-cost-is-software-aes`). With the cfgs the
+# AES-256-GCM, so that software cipher was most of a write's CPU. With the cfgs the
 # crates detect the CPU features at run time and fall back to software where
 # they are absent. The output bytes are the same AES-256-GCM.
 # x86_64 needs nothing: those crates detect AES-NI and CLMUL at run time.
