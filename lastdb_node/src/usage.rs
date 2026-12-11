@@ -150,16 +150,27 @@ pub fn reset_install_id(home: &Path) -> Result<String, String> {
 
 static ENV_HINT: OnceLock<Environment> = OnceLock::new();
 
+/// Reads the Cloud environment from a home's saved credentials. The cloud layer
+/// installs this; usage stays below that layer and does not call it directly.
+static CREDS_ENV: OnceLock<fn(&Path) -> Option<Environment>> = OnceLock::new();
+
 /// Name the LastDB Cloud environment this process's events belong to. The first call wins.
 /// The CLI passes `--env`/`--dev` first, then the home's saved Cloud credentials.
 pub fn hint_environment(env: Environment) {
     let _ = ENV_HINT.set(env);
 }
 
+/// Install how a home's saved Cloud credentials name an environment.
+/// The cloud layer calls this before events are sent. A second call is ignored.
+/// Without it, events use `LASTDB_ENV`, the command hint, the pinned home, or prod.
+pub fn set_credentials_env_resolver(resolver: fn(&Path) -> Option<Environment>) {
+    let _ = CREDS_ENV.set(resolver);
+}
+
 /// The environment an event belongs to, the one the rest of the CLI uses for Cloud calls:
 /// `LASTDB_ENV`, then a hint from `--env` or the home's saved Cloud credentials
-/// (see [`hint_environment`]), then prod.
-fn environment() -> Environment {
+/// (see [`hint_environment`]), then the credential resolver, then prod.
+fn environment(home: &Path) -> Environment {
     if let Some(env) = Environment::explicit_from_env() {
         return env;
     }
@@ -167,6 +178,7 @@ fn environment() -> Environment {
         .get()
         .copied()
         .or_else(Environment::from_env_or_pinned)
+        .or_else(|| CREDS_ENV.get().and_then(|resolve| resolve(home)))
         .unwrap_or(Environment::Prod)
 }
 
@@ -179,7 +191,7 @@ pub fn emit(home: &Path, event: &str, props: &[(&str, Value)]) {
     let Ok(id) = install_id(home) else {
         return;
     };
-    send::spawn(environment(), id, event.to_owned(), props_owned(props));
+    send::spawn(environment(home), id, event.to_owned(), props_owned(props));
 }
 
 /// The anonymous link LastDB Cloud needs to send `cloud_subscription_active` with this home's

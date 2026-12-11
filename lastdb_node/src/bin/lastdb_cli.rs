@@ -128,6 +128,8 @@ fn telemetry_home_from_args() -> Option<std::path::PathBuf> {
 }
 
 fn main() {
+    // Before any event. The daemon installs the same resolver when it pins the home.
+    lastdb_node::cloud::install_usage_credentials_resolver();
     observability::set_service_name("lastdb");
     let telemetry_home = telemetry_home_from_args();
     let _sentry =
