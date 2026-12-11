@@ -161,8 +161,8 @@ machine from a random id kept in the home; the id is not sent.
 
 The service setup installs an hourly check (`lastdb upgrade --auto`). On macOS it
 runs from a user job (see the next section); on Linux it is the systemd user timer
-`lastdb-upgrade.timer`. To stop the check, put `auto = "off"` in
-`<home>/upgrade/config.toml`; the check then returns before any network call. You
+`lastdb-upgrade.timer`. To stop the check, run `lastdb upgrade --set-auto off`
+(or put `auto = "off"` in `<home>/upgrade/config.toml`); the check then returns before any network call. You
 can also remove the job or timer. A manual `lastdb upgrade` always fetches the list.
 
 ## App registry and app updates

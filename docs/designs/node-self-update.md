@@ -199,6 +199,8 @@ stop_timeout_secs = 600
 rss_limit_mb = 16384
 ```
 
+`lastdb upgrade --set-auto off|check|apply` and `--set-window HH:MM-HH:MM` write `auto` and `window`.
+
 `history.jsonl` fields: `started_at`, `finished_at`, `from`, `to`, `trigger`
 (`manual` | `auto` | `withdrawn`), `result` (`upgraded` | `refused` | `rolled-back` |
 `needs-human`), `step`, `detail`. No record content, keys of user data, or secrets.
