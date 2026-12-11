@@ -51,6 +51,15 @@ pub const EXTENSIONS: &[&str] = &["app_bind", "changes", "databases", "mailbox"]
 /// Pre-encoded JSON extension array advertised by `/health` and `/api/version`.
 pub const EXTENSIONS_JSON: &str = r#"["app_bind","changes","databases","mailbox"]"#;
 
+/// Launcher extensions an app may declare in `access.extensions`.
+///
+/// They change how the app launcher runs the app on this machine. The node
+/// serves no `/v1/x/` route for them, so they are not in [`EXTENSIONS`].
+/// `dependency_data`: inside the app's sandbox, each declared dependency may
+/// read and write its own data folder, so the app can run that dependency's
+/// command (Tom, 2026-12-11).
+pub const LAUNCHER_EXTENSIONS: &[&str] = &["dependency_data"];
+
 /// Environment variables set by the LastDB app launcher (`x-lastdb-launcher-environment`).
 pub const LAUNCHER_ENVIRONMENT: &[(&str, &str)] = &[
     ("LASTDB_HOME", "Selected node home directory. Location only; app permissions still use the capability socket."),

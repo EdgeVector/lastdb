@@ -293,6 +293,16 @@ fn append_apps_rules(
             quote(&dep_root.join("versions"))?
         ));
     }
+    // A dependency's command runs inside this app's sandbox. With the
+    // `dependency_data` launcher extension it may use its own data folder.
+    let allowed = spec.allow_dependency_data;
+    for data in spec.dependency_data.iter().filter(|_| allowed) {
+        let data = canonical_path(data);
+        rules.push(format!(
+            "(allow file-read* file-write* (subpath {}))",
+            quote(&data)?
+        ));
+    }
     append_apps_writable_and_sibling_rules(rules, spec, home, apps_root, app_data)
 }
 
