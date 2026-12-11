@@ -70,9 +70,9 @@ In `app.ts`, replace the `db.write` call with a write that includes `note_id`,
 
 ```ts
 const title = 'My first note';
-const write = await db.write([
-  { schema, op: 'create', key, record: { note_id: id, note_text: text, note_title: title } },
-]);
+const write = await db.write({
+  mutations: [{ schema, op: 'create', key, record: { note_id: id, note_text: text, note_title: title } }],
+});
 ```
 
 Extend the readback check and print the title and text from the returned

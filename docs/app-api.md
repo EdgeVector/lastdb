@@ -682,9 +682,10 @@ Sending a call again:
 - Do not send a write again after a timeout or a broken connection (the outcome
   is unknown: read the records), after a `conflict`, or after another 4xx code.
   `key_filling` is the one 400 to read again.
-- The Rust crate `lastdb_app_client` does this in `retry_busy`,
-  `retry_key_filling`, `read_many` and `write_many`; `write_many` splits a list of
-  mutations into batches, and a split list is not atomic.
+- Both SDKs do this in every generated method: a refusal whose code the contract marks
+  retryable (`x-lastdb-retryable` on `ErrorCode`) is sent again after `Retry-After`, up to the
+  `x-lastdb-retry` policy, and a read list over 64 items or a write list over 1024 is split
+  into several calls (`x-lastdb-batch-limit`). A split list is not atomic.
 
 A local sharing call has two connection-related refusals. An app does not guess
 which one it saw.
@@ -704,45 +705,50 @@ and `publication_status` answer 503 `busy` with `Retry-After` and the message
 `this database must publish its first snapshot before signing authority entries`.
 Send the same call again after the wait.
 
-## The Rust client
+## The SDKs
 
-`lastdb_app_client` 1.0.0 is a blocking client over the Unix socket. It defines no
-wire type: every request, reply and error is a type of the `lastdb_api` crate
-(1.0.0), re-exported at the crate root for the types an app uses every day and
-in full as `lastdb_app_client::lastdb_api`.
+Both app SDKs are generated from the two OpenAPI documents of `contracts/lastdb_api`:
+`@lastdb/app-sdk` by `scripts/ci/ts_sdk_gen.py` and the Rust crate `lastdb_app_client` by
+`scripts/ci/rust_sdk_gen.py`. The only hand-written code in each is the transport function that
+moves the bytes of one request over the Unix socket (`src/transport.ts`, `src/http.rs`). CI runs
+both generators with `--check`.
+
+The documents carry everything a client needs, as OpenAPI extensions:
+
+- each header parameter of an operation, with `required` and `x-lastdb-header-source`
+  (`client_name`, `app_id`, `process_id`, or `caller` for a header the caller passes, such as
+  `Idempotency-Key`);
+- `x-lastdb-request` and `x-lastdb-reply`, the request and reply schema of the operation;
+- `x-lastdb-action-requests` and `x-lastdb-action-replies` on `/v1/x/databases` and
+  `/v1/x/mailbox`, the request and reply schema of each action;
+- `x-lastdb-batch-limit` on `/v1/read` and `/v1/write`: the list field, the reply field, the
+  limit, and the count the joined reply adds up (`written`);
+- `x-lastdb-retryable` and `x-lastdb-retry` on the `ErrorCode` schema: the codes to send again
+  and the policy (attempts, first delay, longest `Retry-After` obeyed);
+- `x-lastdb-socket` on each document: the socket rule (`LASTDB_SOCKET_PATH`, else
+  `owner.sock` in `LASTDB_HOME`, else in `~/.lastdb`) and the app id variable `LASTDB_APP`.
+
+Each SDK has one method for each operation (TypeScript: the operation id; Rust: its snake_case
+form) and one for each action (`databasesCreateAction` / `databases_create_action`). A method
+takes the path parameters, the request, and call options (`Idempotency-Key` where the route
+reads it, a timeout, a retry policy). A refusal is a typed error with its `ErrorCode`; a reply
+of another shape is a contract mismatch.
 
 ```rust
-use lastdb_app_client::{items, Client, FieldValues, ReadItem, ReadResultExt, WriteItem};
+use lastdb_app_client::{CallOptions, Client, ReadRequest};
 
 let client = Client::connect("my-app")?;
 client.check_version()?;
-let record = FieldValues(serde_json::from_str(r#"{"title":"hi"}"#)?);
-client.write(&[WriteItem::Create(items::create("my/Note", items::key("n1"), record))], None)?;
-let page = client
-    .read(&[ReadItem::ByKey(items::by_key("my/Note", items::key("n1")))])?
-    .remove(0)
-    .into_records()?;
+let reply = client.read(&ReadRequest { reads }, &CallOptions::NONE)?;
 ```
 
-- `items` builds read and write items with every option left out: `key`,
-  `key_range`, `by_key`, `by_range`, `key_list`, `create`, `replace`, `delete`.
-  Set an option with struct update syntax.
-- `Client::read(&[ReadItem])` returns one `ReadResult` per read;
-  `Client::write(&[WriteItem], idempotency_key)` returns a `WriteReply`
-  (`WriteResult` or `WritePending`).
-- `Client::app_bind` and `Client::changes` take and return the extension types.
-- `Client::databases<A: DatabasesAction>(&A, idempotency_key)` sends one action
-  struct and returns the reply type the contract gives that action.
-  `Client::mailbox<A: MailboxAction>(&A)` does the same for `/v1/x/mailbox`. Named
-  helpers (`list_databases`, `list_schemas`, `grant_member`, `write_status`, ...)
-  send one action each.
-- `Client::version()` returns the `VersionReply`. `Client::check_version()`
-  refuses a node whose `api_version` is not this crate's `API_VERSION`.
-- A refusal is `Error::Api(ApiError { status, error, retry_after })`, where
-  `error` is the contract `lastdb_api::Error` as the node sent it, and a failed
-  write condition is `Error::Conflict(ApiError)`. A node of another
-  `api_version` is `Error::VersionMismatch`. A body of another shape is
-  `Error::Unexpected`.
+```ts
+import { connect } from '@lastdb/app-sdk';
+
+const db = connect({ appId: 'my-app' });
+await db.checkVersion();
+const { results } = await db.read({ reads });
+```
 
 ## Access declaration
 

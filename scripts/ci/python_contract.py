@@ -181,7 +181,8 @@ def contract(documents):
     return {
         "API_VERSION": int(versions["app"]),
         "APP_API_VERSION": documents["app"].get("x-lastdb-app-api-version"),
-        "OWNER_SOCKET_FILE": documents["owner"].get("x-lastdb-socket"),
+        "OWNER_SOCKET_FILE": (documents["owner"].get("x-lastdb-socket") or {}).get("owner_socket"),
+        "APP_SOCKET_FILE": (documents["owner"].get("x-lastdb-socket") or {}).get("app_socket"),
         "ROUTES": routes,
         "SCHEMAS": schemas,
     }

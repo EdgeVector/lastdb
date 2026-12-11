@@ -24,7 +24,9 @@ on:
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
       - 'LICENSE'
-      - 'scripts/lints/app_api_types.py'
+      - 'scripts/ci/sdk_model.py'
+      - 'scripts/ci/ts_sdk_gen.py'
+      - 'scripts/ci/rust_sdk_gen.py'
       - 'scripts/lints/sdk_interface.py'
       - 'scripts/release/sdk_package_check.py'
       - 'scripts/release/nightly_package.py'
@@ -80,7 +82,8 @@ jobs:
       - name: Contract types and SDK interface checks
         run: |
           set -euo pipefail
-          python3 scripts/lints/app_api_types.py --check
+          python3 scripts/ci/ts_sdk_gen.py --check
+          python3 scripts/ci/rust_sdk_gen.py --check
           python3 scripts/lints/sdk_interface.py
       - name: npm ci
         working-directory: lastdb_app_sdk

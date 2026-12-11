@@ -12,7 +12,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::limits::headers::{IDEMPOTENCY_KEY, X_LASTDB_APP, X_LASTDB_CONSUMER_PID};
+use crate::limits::headers::{
+    IDEMPOTENCY_KEY, X_LASTDB_APP, X_LASTDB_CLIENT, X_LASTDB_CONSUMER_PID, X_LASTDB_LAUNCHER_DIR,
+    X_LASTDB_REGISTER_ONLY,
+};
+use crate::limits::{MAX_MUTATIONS, READS_PER_REQUEST};
 
 /// HTTP method of a route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -72,6 +76,98 @@ pub trait Route {
     type Reply;
 }
 
+/// Where a client takes the value of a request header from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HeaderSource {
+    /// The client's own label.
+    ClientName,
+    /// The app id the client acts as (see [`crate::limits::sockets::SOCKET_RULE`]).
+    AppId,
+    /// The id of the calling process.
+    ProcessId,
+    /// The caller passes the value with the one call.
+    Caller,
+}
+
+impl HeaderSource {
+    /// The name the OpenAPI documents use (`x-lastdb-header-source`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ClientName => "client_name",
+            Self::AppId => "app_id",
+            Self::ProcessId => "process_id",
+            Self::Caller => "caller",
+        }
+    }
+}
+
+/// One request header a route reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RouteHeader {
+    pub name: &'static str,
+    /// The node refuses the request without it.
+    pub required: bool,
+    pub source: HeaderSource,
+}
+
+/// `X-LastDB-Client`, read by every route for `GET /api/ops`.
+pub const CLIENT_HEADER: RouteHeader = RouteHeader {
+    name: X_LASTDB_CLIENT,
+    required: false,
+    source: HeaderSource::ClientName,
+};
+
+/// `X-LastDB-App`. The app socket requires it on every route (the `app` security scheme);
+/// a bound capability socket and the owner socket do not.
+pub const APP_HEADER: RouteHeader = RouteHeader {
+    name: X_LASTDB_APP,
+    required: false,
+    source: HeaderSource::AppId,
+};
+
+/// `Idempotency-Key`, a retry key the caller chooses.
+pub const IDEMPOTENCY_HEADER: RouteHeader = RouteHeader {
+    name: IDEMPOTENCY_KEY,
+    required: false,
+    source: HeaderSource::Caller,
+};
+
+/// `X-LastDB-Consumer-Pid`, the process that keeps a bound socket alive.
+pub const CONSUMER_PID_HEADER: RouteHeader = RouteHeader {
+    name: X_LASTDB_CONSUMER_PID,
+    required: false,
+    source: HeaderSource::ProcessId,
+};
+
+/// `X-LastDB-Launcher-Dir`, the launcher directory an app bind registers.
+pub const LAUNCHER_DIR_HEADER: RouteHeader = RouteHeader {
+    name: X_LASTDB_LAUNCHER_DIR,
+    required: false,
+    source: HeaderSource::Caller,
+};
+
+/// `X-LastDB-Register-Only`: `1` registers the launcher directory without binding.
+pub const REGISTER_ONLY_HEADER: RouteHeader = RouteHeader {
+    name: X_LASTDB_REGISTER_ONLY,
+    required: false,
+    source: HeaderSource::Caller,
+};
+
+/// The list field of a route's request that holds at most `limit` items, and the list field of
+/// its reply that answers them in order. A client splits a longer list into calls of at most
+/// `limit` items and joins the reply lists in order. Each call commits on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct BatchLimit {
+    pub field: &'static str,
+    pub reply_field: &'static str,
+    pub limit: usize,
+    /// The name of the limit constant in [`crate::limits`].
+    pub constant: &'static str,
+    /// An integer field of the reply that counts the items; a client adds the parts.
+    pub sum_field: Option<&'static str>,
+}
+
 /// One success response of a route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RouteResponse {
@@ -97,8 +193,10 @@ pub struct RouteInfo {
     pub reply: &'static str,
     /// Every success response. Every error, at every status, is an `ErrorEnvelope`.
     pub responses: &'static [RouteResponse],
-    /// Request headers this route reads beside `X-LastDB-Client`.
-    pub headers: &'static [&'static str],
+    /// Every request header this route reads, `X-LastDB-Client` first.
+    pub headers: &'static [RouteHeader],
+    /// The list limit of the request, when it carries one list of items.
+    pub batch: Option<BatchLimit>,
 }
 
 /// Query parameters of `GET /api/schemas`.
@@ -159,6 +257,27 @@ macro_rules! route_responses {
     };
 }
 
+macro_rules! route_batch {
+    (@sum) => {
+        None
+    };
+    (@sum $sum:literal) => {
+        Some($sum)
+    };
+    () => {
+        None
+    };
+    ($field:literal => $reply:literal max $limit:ident $(sum $sum:literal)?) => {
+        Some(BatchLimit {
+            field: $field,
+            reply_field: $reply,
+            limit: $limit,
+            constant: stringify!($limit),
+            sum_field: route_batch!(@sum $($sum)?),
+        })
+    };
+}
+
 macro_rules! route_request_name {
     (None, $req:ident) => {
         ""
@@ -194,6 +313,7 @@ macro_rules! routes {
         $marker:ident: $surface:ident $method:ident $path:literal, $id:literal,
         $body:ident($req:ident) => $reply:ident $([$($status:literal $ok:ident),+])?,
         headers [$($header:expr),*],
+        $(batch $bfield:literal => $breply:literal max $blimit:ident $(sum $bsum:literal)?,)?
         $summary:literal;
     )+) => {
         $(
@@ -216,7 +336,8 @@ macro_rules! routes {
                     request: route_request_name!($body, $req),
                     reply: stringify!($reply),
                     responses: route_responses!($reply; $($($status $ok),+)?),
-                    headers: &[$($header),*],
+                    headers: &[CLIENT_HEADER, $($header),*],
+                    batch: route_batch!($($bfield => $breply max $blimit $(sum $bsum)?)?),
                 };
                 type Request = $req;
                 type Reply = $reply;
@@ -273,33 +394,35 @@ use crate::sdk_routes::{
     AcceptDatabaseLinkRequest, AutoIdentityReply, CliOpsJson, CreateDatabaseRequest,
     SchemaDetailReply, SchemasListReply, VersionReply,
 };
-use crate::write::{WriteReply, WriteRequest};
+use crate::write::{WritePending, WriteReply, WriteRequest, WriteResult};
 
 routes! {
     // App routes.
     ReadRoute: App Post "/v1/read", "read",
         Json(ReadRequest) => ReadReply,
-        headers [],
+        headers [APP_HEADER],
+        batch "reads" => "results" max READS_PER_REQUEST,
         "Read records or keys. Each item returns its own result or its own error.";
     WriteRoute: App Post "/v1/write", "write",
         Json(WriteRequest) => WriteReply ["200" WriteResult, "202" WritePending],
-        headers [IDEMPOTENCY_KEY],
+        headers [APP_HEADER, IDEMPOTENCY_HEADER],
+        batch "mutations" => "revisions" max MAX_MUTATIONS sum "written",
         "Apply conditional mutations (200, applied), or propose one (202, pending).";
     AppBindRoute: App Post "/v1/x/app_bind", "appBind",
         Json(AppBindExtensionRequest) => AppBindExtensionReply,
-        headers [X_LASTDB_CONSUMER_PID],
+        headers [APP_HEADER, CONSUMER_PID_HEADER],
         "Bind a capability socket for an already-registered app. Requires the app_bind extension.";
     ChangesRoute: App Post "/v1/x/changes", "changes",
         Json(ChangesRequest) => ChangesReply,
-        headers [],
+        headers [APP_HEADER],
         "Read the numbered list of changed record keys.";
     DatabasesRoute: App Post "/v1/x/databases", "databases",
         Json(DatabasesRequest) => DatabasesReply,
-        headers [IDEMPOTENCY_KEY],
+        headers [APP_HEADER, IDEMPOTENCY_HEADER],
         "Database administration and schema metadata, one action per call.";
     MailboxRoute: App Post "/v1/x/mailbox", "mailbox",
         Json(MailboxRequest) => MailboxReply,
-        headers [],
+        headers [APP_HEADER],
         "App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension.";
 
     // Owner routes: node.
@@ -313,7 +436,7 @@ routes! {
         "Protocol version, build, capabilities, and extensions.";
     AppsBindRoute: Owner Post "/api/apps/bind", "appsBind",
         Json(AppBindRequest) => AppBindReply,
-        headers [X_LASTDB_CONSUMER_PID],
+        headers [CONSUMER_PID_HEADER, LAUNCHER_DIR_HEADER, REGISTER_ONLY_HEADER],
         "Bind an installed app socket to a target database.";
     AppsRegisterRoute: Owner Post "/api/apps/register", "appsRegister",
         Json(AppRegisterRequest) => AppRegisterReply,
@@ -367,7 +490,7 @@ routes! {
         "List registered databases on this node.";
     DatabasesCreateRoute: Owner Post "/api/databases", "databasesCreate",
         Json(CreateDatabaseRequest) => DatabasesDatabaseReply,
-        headers [IDEMPOTENCY_KEY],
+        headers [IDEMPOTENCY_HEADER],
         "Create or join an owned database.";
     DatabasesAcceptRoute: Owner Post "/api/databases/accept", "databasesAccept",
         Json(AcceptDatabaseLinkRequest) => DatabasesDatabaseReply,
@@ -393,7 +516,7 @@ routes! {
         "Read one schema and its alternate-key fill states.";
     AppsDeclareSchemaRoute: Owner Post "/api/apps/declare-schema", "appsDeclareSchema",
         Json(AppDeclareSchemaRequest) => AppDeclareSchemaReply,
-        headers [X_LASTDB_APP],
+        headers [APP_HEADER],
         "Declare an app-owned schema.";
     SeedSystemSchemaRoute: Owner Post "/api/schemas/seed-system", "seedSystemSchema",
         Json(SeedSystemSchemaRequest) => SeedSystemSchemaReply,
@@ -455,7 +578,7 @@ routes! {
         "Read one schema and its alternate-key fill states.";
     DatabaseAppsDeclareSchemaRoute: Owner Post "/api/databases/{database}/apps/declare-schema", "databaseAppsDeclareSchema",
         Json(AppDeclareSchemaRequest) => AppDeclareSchemaReply,
-        headers [X_LASTDB_APP],
+        headers [APP_HEADER],
         "Declare an app-owned schema.";
     DatabaseSeedSystemSchemaRoute: Owner Post "/api/databases/{database}/schemas/seed-system", "databaseSeedSystemSchema",
         Json(SeedSystemSchemaRequest) => SeedSystemSchemaReply,

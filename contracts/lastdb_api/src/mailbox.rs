@@ -381,7 +381,7 @@ impl schemars::JsonSchema for MailboxReply {
 }
 
 action_replies! {
-    /// `(action, reply schema name)` for every mailbox action.
+    /// `(action, request schema name, reply schema name)` for every mailbox action.
     pub const MAILBOX_ACTION_REPLIES;
     MailboxIdentityRequest = "identity" => MailboxIdentityReply,
     MailboxSignRequest = "sign" => MailboxSignReply,

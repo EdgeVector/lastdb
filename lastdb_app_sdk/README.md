@@ -3,18 +3,26 @@
 The runtime SDK for LastDB apps. A dependency-free TypeScript client over a
 node's Unix socket.
 
-Everything on the wire comes from one contract, `contracts/lastdb_api`, through its two
+The whole client is generated from one contract, `contracts/lastdb_api`, through its two
 OpenAPI documents (`contracts/snapshots/lastdb-app-api.openapi.json` and
-`contracts/snapshots/lastdb-owner-api.openapi.json`). `src/contract.generated.ts` holds every
-request and reply type, the route table `ROUTES` (method, path, request, reply per operation
-id), the reply type of each `databases` and `mailbox` action (`ActionReplies`), the versions
-and the limits. `src/contract.schemas.generated.ts` holds the schemas as data: the client checks
-every request before it is sent and every reply when it arrives, and every object is closed.
-Regenerate both with `python3 scripts/lints/app_api_types.py --write`; CI runs `--check`.
+`contracts/snapshots/lastdb-owner-api.openapi.json`). `scripts/ci/ts_sdk_gen.py` writes:
+
+- `src/contract.generated.ts`: every request and reply type, the versions and the limits;
+- `src/contract.schemas.generated.ts`: the schemas as data, which the client checks every
+  request and every reply against (every object is closed);
+- `src/client.generated.ts`: `LastDbClient` with one method for each route and one for each
+  action of `/v1/x/databases` and `/v1/x/mailbox`, the headers each route declares, one error
+  class for each refusal code, the retry policy, the read and write list limits, and the socket
+  rule.
+
+The only hand-written code is `src/transport.ts`, which moves the bytes of one request over the
+socket, and `src/index.ts`. Regenerate with `python3 scripts/ci/ts_sdk_gen.py --write`; CI runs
+`--check`. The Rust client `lastdb_app_client` is generated from the same documents and has the
+same methods.
 
 There is one protocol version. `LASTDB_API_VERSION` and `LASTDB_APP_API_VERSION` must equal the
-node's `api_version` and `app_api_version` exactly; `connect()` checks both and throws
-`VersionMismatchError` otherwise. There is no supported range.
+node's `api_version` and `app_api_version` exactly; `checkVersion()` checks both and throws
+`NodeVersionError` otherwise. There is no supported range.
 
 ## Install
 
@@ -54,38 +62,31 @@ warnings; it never blocks on them.
 import { connect } from '@lastdb/app-sdk';
 
 // Uses socketPath when passed, else LASTDB_SOCKET_PATH, else owner.sock inside
-// LASTDB_HOME (default ~/.lastdb).
-const db = await connect({ appId: 'my-app' });
+// LASTDB_HOME (default ~/.lastdb). The app id defaults to LASTDB_APP.
+const db = connect({ appId: 'my-app' });
+await db.checkVersion();
 
-await db.write([
-  {
-    schema: 'my-app/Concept',
-    op: 'create',
-    key: { hash: 'c1' },
-    record: { id: 'c1', title: 'hello' },
-  },
-]);
+await db.write({
+  mutations: [
+    {
+      schema: 'my-app/Concept',
+      op: 'create',
+      key: { hash: 'c1' },
+      record: { id: 'c1', title: 'hello' },
+    },
+  ],
+});
 
-const [page] = await db.read([
-  { schema: 'my-app/Concept', key: { hash: 'c1' } },
-]);
+const { results: [page] } = await db.read({
+  reads: [{ schema: 'my-app/Concept', key: { hash: 'c1' } }],
+});
 if (page !== undefined && 'records' in page) {
   console.log(page.records[0]);
 }
 ```
 
-For synchronous setup when the caller has already resolved `socketPath`, use
-`ownerClient`:
-
-```ts
-import { ownerClient } from '@lastdb/app-sdk';
-
-const db = ownerClient({
-  appId: 'my-app',
-  socketPath: '/Users/me/.lastdb/owner.sock',
-});
-await db.checkVersion();
-```
+`connect()` throws a `TransportError` when no socket is at the path; `new LastDbClient(options)`
+checks nothing until the first call.
 
 ## Run a local org
 
@@ -166,26 +167,25 @@ with the status of its command.
 
 ## Named databases
 
-`listDatabases()` sends the `databases` action `list`: every database of the node, one
+`databasesListAction({ action: 'list' })` returns every database of the node, one
 `DatabasesListItem` each. A row says what this node's key may do there (`may`), the role the
 grants give it (`role`), and whether a call that names no database reaches it (`default`).
-`createDatabase({ name, databaseId? })` sends the action `create` and returns the new row.
-`databaseId` joins a database that another device of the same owner created; its writes answer
-503 `birth_pending` until the birth arrives from the relay. `select(id)` returns a new client
-whose schema and database helpers use that database. `read`, `write`, and `changes` do not copy
-it: name the database with the `database` field on each item, or omit it for the default database.
+`databasesCreateAction({ action: 'create', name, database_id? })` creates or joins a database.
+`database_id` joins a database that another device of the same owner created; its writes answer
+503 `birth_pending` until the birth arrives from the relay (the client sends them again). Name
+the database with the `database` field of each read, write and action, or omit it for the
+default database.
 
 ```ts
-const root = await connect({ appId: 'photos' });
-const created = await root.createDatabase({ name: 'photo-drafts' });
-const [album] = await root.read([
-  { database: created.id, schema: 'photos/Album', key: { hash: 'vacation' } },
-]);
+const root = connect({ appId: 'photos' });
+const { database } = await root.databasesCreateAction({ action: 'create', name: 'photo-drafts' });
+const { results: [album] } = await root.read({
+  reads: [{ database: database.id, schema: 'photos/Album', key: { hash: 'vacation' } }],
+});
 ```
 
-The schema helpers (`listSchemas()`, `getSchema(name)`, `resolveSchema(descriptor)`) send the
-action `schemas` and return `SchemaListRow` values. On an app socket that action works under
-schema read grants without the `databases` extension.
+`databasesSchemasAction({ action: 'schemas' })` lists the schemas. On an app socket that action
+works under schema read grants without the `databases` extension.
 
 ## Set up sharing with People
 
@@ -201,92 +201,102 @@ refused with `AppApiError` 403 `permission_denied`. A change the record rule of 
 would not accept is refused at once with `not_record_creator` (403) or
 `expected_state_mismatch` (409).
 
-Pass `idempotencyKey` (a lowercase UUID) to name the proposal. `getWriteStatus(mutationId)` on
-a client selected to that database returns a `DatabasesStatusReply` whose `status` is
-`pending`, `published`, `not_accepted`, or `unknown`.
+Pass `idempotencyKey` (a lowercase UUID) in the call options to name the proposal.
+`databasesWriteStatusAction({ action: 'write_status', database, mutation_id })` returns a
+`DatabasesStatusReply` whose `status` is `pending`, `published`, `not_accepted`, or `unknown`.
 
 ```ts
 import { randomUUID } from 'node:crypto';
 
 const idempotencyKey = randomUUID();
-const answer = await recipient.write([{
-  database: albumDatabaseId,
-  schema: 'social/Comment',
-  op: 'create',
-  key: { hash: 'photo-7', range: idempotencyKey },
-  record: { social_comment_text: 'Great photo', created_at: new Date().toISOString() },
-}], { idempotencyKey });
+const answer = await recipient.write({
+  mutations: [{
+    database: albumDatabaseId,
+    schema: 'social/Comment',
+    op: 'create',
+    key: { hash: 'photo-7', range: idempotencyKey },
+    record: { social_comment_text: 'Great photo', created_at: new Date().toISOString() },
+  }],
+}, { idempotencyKey });
 if (answer.status === 'pending') {
-  const { status } = await recipient.select(albumDatabaseId).getWriteStatus(answer.mutation_id);
+  const { status } = await recipient.databasesWriteStatusAction({
+    action: 'write_status',
+    database: albumDatabaseId,
+    mutation_id: answer.mutation_id,
+  });
   console.log(`The write waits: ${status}`);
 }
 ```
 
 ## Client calls
 
-- `read(reads)`, `write(mutations, { idempotencyKey? })`, `changes(request)`,
-  `appBind(request)`, `databases(request, { timeoutMs?, idempotencyKey? })` and
-  `mailbox(request)`: the app API. `databases` and `mailbox` return the reply type of the
-  action they send (`ActionReplies`).
-- `listSchemas()`, `getSchema(name)`, `resolveSchema(descriptor)`, `listDatabases()`,
-  `createDatabase(input)`, `getWriteStatus(mutationId)`: `databases` actions.
-- `version()`, `checkVersion()`, `autoIdentity()`: owner-socket routes (`version` is also
-  served on bound capability sockets).
-- `call(operationId, request, params)`: any route of `ROUTES`, typed by `RouteTypes`. A route
-  under `/api/databases/{database}/` takes `{ database }` as `params`.
+Every method is generated. A method takes the route's path parameters first, then its request
+(the contract request type), then `CallOptions` (`idempotencyKey` where the route reads
+`Idempotency-Key`, `timeoutMs`, `retry`). An option the route does not read is refused.
+
+- The app API: `read`, `write`, `changes`, `appBind`, `databases` and `mailbox`.
+- One method for each action: `databases<Action>Action` (`databasesListAction`,
+  `databasesCreateAction`, `databasesGrantAction`, ...) and `mailbox<Action>Action`
+  (`mailboxSignAction`, `mailboxSealAction`, ...). Each returns the reply type of its action.
+- The owner socket routes, named by their operation id: `version`, `status`, `listSchemas`,
+  `getSchema(name)`, `databasesCreate`, `databaseListSchemas(database)`, ...
+- `checkVersion()` and `withAppId(appId)`.
 
 An app started by the LastDB launcher runs on the app socket. The launcher sets
-`LASTDB_SOCKET_PATH` to that socket and `LASTDB_APP` to the app id. App API calls send
-`LASTDB_APP` (or the client's `appId` on an app socket) as `X-LastDB-App`, unless
-`withAppId(appId)` overrides it, an explicit bound capability socket was given with another
-`appId`, or `defaultHeaders` already carries `X-LastDB-App`. On the owner socket the header is
-omitted unless one of those sets it.
+`LASTDB_SOCKET_PATH` to that socket and `LASTDB_APP` to the app id. A route that declares
+`X-LastDB-App` sends the client's app id: `options.appId`, else `LASTDB_APP`. `appId: null` or
+`''`, and `withAppId(null)` or `withAppId('')`, send none.
 
 A read names `schema` and one of `key` (`KeyInput`, `hash` required), `range`, or neither for a
-key list (`keys_only`). A read that matches none of these forms is refused before it is sent.
-A result is a records page, a keys page, or an `ErrorEnvelope`: a per-item error is returned,
-not thrown. A write item is `WriteCreate`, `WriteReplace` or `WriteDelete`, chosen by `op`.
+key list (`keys_only`). A result is a records page, a keys page, or an `ErrorEnvelope`: a
+per-item error is returned, not thrown; `apiError(200, result.error)` gives its typed error. A
+write item is `WriteCreate`, `WriteReplace` or `WriteDelete`, chosen by `op`.
 
-The limits are exported as `APP_API_READS_PER_REQUEST`, `APP_API_MUTATIONS_PER_REQUEST`,
-`APP_API_READ_PAGE_DEFAULT`, `APP_API_READ_PAGE_CAP`, `APP_API_CHANGES_PAGE_DEFAULT`,
-`APP_API_CHANGES_PAGE_CAP`, `APP_API_CHANGES_KEPT`, `APP_API_MANIFEST_ACCESS_ENTRIES` and
-`APP_API_MAX_BODY_BYTES`. Every value of a closed string enum is exported as
-`<Name>Values`, for example `ErrorCodeValues`.
-
-`src/interface.ts` lists each app API call and the function that makes it;
-`scripts/lints/sdk_interface.py` fails in CI when a call has no function.
+A read list over `APP_API_READS_PER_REQUEST` or a write list over
+`APP_API_MUTATIONS_PER_REQUEST` is sent as several calls, in order, and the replies are joined.
+Such a list is not atomic: when a part fails, the client throws a `SplitCallError` whose
+`completed` counts the items committed before that part and whose `cause` is the failure.
+The other limits are exported as `APP_API_READ_PAGE_DEFAULT`, `APP_API_READ_PAGE_CAP`,
+`APP_API_CHANGES_PAGE_DEFAULT`, `APP_API_CHANGES_PAGE_CAP`, `APP_API_CHANGES_KEPT`,
+`APP_API_MANIFEST_ACCESS_ENTRIES` and `APP_API_MAX_BODY_BYTES`. Every value of a closed string
+enum is exported as `<Name>Values`, for example `ErrorCodeValues`.
 
 ## Errors
 
-- `AppApiError`: the node refused. Every refusal is an `ErrorEnvelope`; the error carries
-  `.status`, `.code` (`ErrorCode`), `.message`, and when the node sent them `.index`,
-  `.reason` (`exists`, `absent`, `revision`), `.detail` (`ErrorDetail`) and `.retryAfter`.
-- `UnexpectedResponseError`: a request or a reply that does not match the contract.
-- `VersionMismatchError`: the node speaks another `api_version` or `app_api_version`.
-- `TransportError`: no socket, a timeout, or a reply that is not JSON.
+- `AppApiError`: the node refused. Each code has its own subclass (`ConflictError`,
+  `SchemaAbsentError`, `BusyError`, ...). The error carries `.status`, `.code`, `.error` (the
+  contract `Error`: `message`, and when the node sent them `index`, `reason` and `detail`),
+  `.retryAfter` and `.retryable`.
+- `ContractMismatchError`: a request or a reply that does not match the contract.
+- `NodeVersionError`: the node speaks another `api_version` or `app_api_version`.
+- `TransportError`: no socket, a timeout, or a broken connection.
+- `SplitCallError`: one part of a split list failed.
 
-`isKeyFilling(failure)` is true for `key_filling` (an alternate key still being filled; read
-again). `isSchemaAbsent(failure)` is true for `schema_absent` (install or declare the schema).
-`isBusy(failure)` is true for `busy`, `upgrading` and `birth_pending` (`BUSY_CODES`): the same
-call can succeed a little later; wait for `retryAfter` when it is sent. Each takes a thrown
-`AppApiError` or one failed `read()` item. Never send a write again after a timeout or a
-`conflict`.
+A retryable refusal (`RETRYABLE_CODES`: `busy`, `upgrading`, `birth_pending`, `key_filling`,
+...) is sent again after `Retry-After`, or after a doubling delay, up to `RETRY_POLICY.attempts`
+runs. Pass `retry: NO_RETRY` to send once. A transport failure is never sent again: a write's
+outcome is then unknown.
 
 ```ts
-const [page] = await db.read([{ schema: 'notes/Note', key: { hash: 'n1' } }]);
-if (page !== undefined && 'records' in page) {
-  const current = page.records[0];
-  if (current !== undefined && current.key.hash !== null) {
-    const saved = await db.write([
-      {
+import { ConflictError } from '@lastdb/app-sdk';
+
+const { results: [page] } = await db.read({ reads: [{ schema: 'notes/Note', key: { hash: 'n1' } }] });
+const current = page !== undefined && 'records' in page ? page.records[0] : undefined;
+if (current !== undefined && current.key.hash !== null) {
+  try {
+    const saved = await db.write({
+      mutations: [{
         schema: 'notes/Note',
         op: 'replace',
         key: { hash: current.key.hash },
         revision: current.revision,
         record: { ...current.record, title: 'updated' },
-      },
-    ]);
+      }],
+    });
     if (saved.status === 'applied') console.log(saved.written, saved.revisions);
+  } catch (error) {
+    if (!(error instanceof ConflictError)) throw error;
+    console.log(`changed meanwhile: ${error.error.reason}`);
   }
 }
 ```

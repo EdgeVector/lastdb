@@ -39,19 +39,19 @@ const [command, first, second, third] = positionals;
 if (values.version) {
   console.log(`${appId} ${manifest.version}`);
 } else if (command === 'roundtrip') {
-  await roundtrip(await open());
+  await roundtrip(open());
 } else if (command === 'add' && first !== undefined && second !== undefined) {
   const file = values.file === undefined ? undefined : { path: values.file, name: basename(values.file) };
-  const [key] = await addNotes(await open(), [{ notebook: first, title: second, tag: values.tag, file }]);
+  const [key] = await addNotes(open(), [{ notebook: first, title: second, tag: values.tag, file }]);
   console.log(`${key?.hash}/${key?.range}`);
 } else if (command === 'list' && first !== undefined) {
-  show(await listNotebook(await open(), first));
+  show(await listNotebook(open(), first));
 } else if (command === 'tagged' && first !== undefined) {
-  show(await listTagged(await open(), first));
+  show(await listTagged(open(), first));
 } else if (command === 'keys') {
-  for (const key of await listKeys(await open())) console.log(`${key.hash}/${key.range}`);
+  for (const key of await listKeys(open())) console.log(`${key.hash}/${key.range}`);
 } else if (command === 'download' && first !== undefined && second !== undefined && third !== undefined) {
-  console.log(await download(await open(), { hash: first, range: second }, third));
+  console.log(await download(open(), { hash: first, range: second }, third));
 } else {
   console.error(USAGE);
   process.exitCode = 2;

@@ -15,7 +15,7 @@ This script derives one committed file from those sources:
 `--write` regenerates it. `--check` fails when it is out of date, when `EXTENSIONS_JSON` does
 not name exactly the `/v1/x/<name>` routes, or when an app behavior names a `since` above
 `APP_API_VERSION`. The SDKs take their routes and versions from the generated contract
-bindings (`scripts/lints/app_api_types.py`), not from this file.
+clients (`scripts/ci/ts_sdk_gen.py`, `scripts/ci/rust_sdk_gen.py`), not from this file.
 
 There is one version and no supported range. The version rule (any change to a snapshot
 changes `API_VERSION` in the same change) is `scripts/ci/check_contracts.py`.

@@ -78,6 +78,8 @@ pub use error::{
     ErrorDetailUpgrading, ErrorDetailWriteResourceLimit, ErrorEnvelope, ErrorReason,
     RuleRefusalCode, ShareConfigurationCode, WriteLimitCode,
 };
+pub use error::{RETRY_ATTEMPTS, RETRY_FIRST_DELAY_MS, RETRY_MAX_WAIT_SECS};
+pub use limits::sockets::{SocketRule, SOCKET_RULE};
 pub use local::{
     AppAudience, AppInstall, AppManifest, AppMetadata, AppRun, AppSkill, BackgroundCommand,
     InstallLink, InstallStep, LaunchEnvironment,
@@ -134,6 +136,7 @@ pub use route::{
     BackupSnapshotQuery, Body, DeleteLedgerQuery, ListSchemasQuery, Method, NoRequest, Route,
     RouteInfo, RouteResponse, Surface, ROUTES,
 };
+pub use route::{BatchLimit, HeaderSource, RouteHeader};
 pub use schema_def::{
     AlternateKeyFill, AppDeclareRetention, AppDeclareRetentionApplied,
     AppDeclareRetentionStillRunning, DatabasesSchema, DeclaredSchemaType, RetentionChange,

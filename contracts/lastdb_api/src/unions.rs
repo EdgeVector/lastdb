@@ -108,8 +108,9 @@ pub trait ActionRequest {
 }
 
 /// Implement [`ActionRequest`] for each request type and define a table of
-/// `(action, reply schema name)` pairs. The OpenAPI generator publishes the
-/// table, so a client maps each action to its reply type without a hand-kept list.
+/// `(action, request schema name, reply schema name)` rows. The OpenAPI generator
+/// publishes the table, so a client maps each action to its request and reply types
+/// without a hand-kept list.
 macro_rules! action_replies {
     (
         $(#[$meta:meta])*
@@ -124,7 +125,8 @@ macro_rules! action_replies {
         )+
 
         $(#[$meta])*
-        pub const $table: &[(&str, &str)] = &[$( ($lit, stringify!($reply)) ),+];
+        pub const $table: &[(&str, &str, &str)] =
+            &[$( ($lit, stringify!($req), stringify!($reply)) ),+];
     };
 }
 

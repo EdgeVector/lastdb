@@ -1,9 +1,7 @@
-//! Live parity checks for `app_bind` child sockets, `mailbox` actions + canonical base64,
-//! `grant_member_with_idempotency_key`, and `publication_status`.
+//! Live parity checks for `app_bind` child sockets, the mailbox actions, the `Idempotency-Key`
+//! of the databases actions, and `publication_status`.
 
 use std::ffi::OsString;
-use std::io::{Read as _, Write as _};
-use std::os::unix::net::UnixListener;
 use std::path::Path;
 
 use lastdb_app_client::lastdb_api::databases_req::{
@@ -20,12 +18,12 @@ use lastdb_app_client::lastdb_api::{
     MailboxSignRequest, MailboxVerifyRequest, Role,
 };
 use lastdb_app_client::{
-    decode_base64, encode_base64, AppBindExtensionReply, AppBindExtensionRequest, Client, Error,
-    ReadResultExt, API_VERSION,
+    AppBindExtensionRequest, CallOptions, Client, Error, GENERATED_API_VERSION,
 };
 use serde_json::json;
 
-use super::{check, get, text};
+use super::extras::{reply, Spy};
+use super::{check, first, get, records, text};
 
 struct UnsetAppEnv {
     lastdb_app: Option<OsString>,
@@ -49,57 +47,44 @@ impl Drop for UnsetAppEnv {
     }
 }
 
+/// The generated `app_bind` sends the route's `X-LastDB-Consumer-Pid` header.
 fn verify_consumer_pid_header(req: &AppBindExtensionRequest) -> Result<bool, String> {
-    let pid = std::process::id();
-    let sock_path = std::env::temp_dir().join(format!("lastdb-pid-spy-{pid}.sock"));
-    let _ = std::fs::remove_file(&sock_path);
-    let listener = UnixListener::bind(&sock_path).map_err(|e| format!("bind pid spy: {e}"))?;
-    let server = std::thread::spawn(move || -> Result<String, String> {
-        let (mut stream, _) = listener.accept().map_err(|e| format!("accept: {e}"))?;
-        let mut buf = [0_u8; 2048];
-        let mut raw = Vec::new();
-        loop {
-            let n = stream.read(&mut buf).map_err(|e| format!("read: {e}"))?;
-            if n == 0 {
-                break;
-            }
-            raw.extend_from_slice(&buf[..n]);
-            if raw.windows(4).any(|w| w == b"\r\n\r\n") {
-                break;
+    let body = r#"{"socket":"/tmp/spy-sock","data_dir":"/tmp/spy-data"}"#;
+    let spy = Spy::start("pid-spy", vec![reply("200 OK", "", body)])?;
+    let answered = Client::at(&spy.path, "pid-spy").app_bind(req, &CallOptions::NONE);
+    let seen = spy.finish()?;
+    answered.map_err(|e| text(&e))?;
+    let needle = format!("x-lastdb-consumer-pid: {}\r\n", std::process::id());
+    Ok(seen
+        .first()
+        .is_some_and(|raw| raw.to_ascii_lowercase().contains(&needle)))
+}
+
+/// Standard base64 with padding, for the mailbox plaintext.
+fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (at, byte)| {
+            n | (u32::from(*byte) << (16 - 8 * at))
+        });
+        for at in 0..4 {
+            if at <= chunk.len() {
+                out.push(char::from(TABLE[((n >> (18 - 6 * at)) & 63) as usize]));
+            } else {
+                out.push('=');
             }
         }
-        let body = r#"{"socket":"/tmp/spy-sock","data_dir":"/tmp/spy-data"}"#;
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-            body.len()
-        );
-        stream
-            .write_all(resp.as_bytes())
-            .map_err(|e| format!("write: {e}"))?;
-        Ok(String::from_utf8_lossy(&raw).into_owned())
-    });
-    let client_res = Client::at(&sock_path, "pid-spy").app_bind(req);
-    let _ = std::fs::remove_file(&sock_path);
-    client_res.map_err(|e| text(&e))?;
-    let raw_req = server
-        .join()
-        .map_err(|_| "pid spy thread panicked".to_owned())??;
-    let needle = format!("x-lastdb-consumer-pid: {pid}\r\n");
-    Ok(raw_req.to_ascii_lowercase().contains(&needle))
+    }
+    out
 }
 
 fn read_n_ten(client: &Client) -> Result<bool, String> {
-    let page = client
-        .read(&[get("a")])
-        .map_err(|e| text(&e))?
-        .remove(0)
-        .into_records()
-        .map_err(|e| text(&e))?;
+    let page = records(first(client, vec![get("a")])?).map_err(|e| text(&e))?;
     Ok(page.records.len() == 1 && page.records[0].record.0["n"] == 10)
 }
 
 pub fn child_bind_and_mailbox() -> Result<(), String> {
-    check_base64()?;
     let parent = Client::connect("parent-proof").map_err(|e| text(&e))?;
     let req = AppBindExtensionRequest {
         app: "clientproof-child".into(),
@@ -114,7 +99,9 @@ pub fn child_bind_and_mailbox() -> Result<(), String> {
         "the contract app_bind request round-trips through JSON",
     )?;
 
-    let bound = parent.app_bind(&req).map_err(|e| text(&e))?;
+    let bound = parent
+        .app_bind(&req, &CallOptions::NONE)
+        .map_err(|e| text(&e))?;
     let reply_rt: AppBindExtensionReply = serde_json::from_str(
         &serde_json::to_string(&bound).map_err(|e| format!("serialize the app_bind reply: {e}"))?,
     )
@@ -127,26 +114,26 @@ pub fn child_bind_and_mailbox() -> Result<(), String> {
 
     let bound_path = Path::new(&bound.socket);
     let wrong = Client::at(bound_path, "wrong-app");
-    let mismatch = wrong.read(&[get("a")]);
+    let mismatch = super::read(&wrong, vec![get("a")]);
     let cleared_shared = Client::at(parent.socket(), "clientproof-parent").with_app_id("");
-    let unattributed_shared = cleared_shared.read(&[get("a")]);
+    let unattributed_shared = super::read(&cleared_shared, vec![get("a")]);
     check(
-        matches!(&mismatch, Err(Error::Api(err)) if err.status == 403)
-            && matches!(&unattributed_shared, Err(Error::Api(err)) if err.status == 403),
+        refused_403(&mismatch) && refused_403(&unattributed_shared),
         "bound socket refuses inherited parent LASTDB_APP and with_app_id(\"\") omits header on apps.sock",
     )?;
 
     let child = Client::at(bound_path, "child-proof").with_app_id("clientproof-child");
     let ver = child.check_version().map_err(|e| text(&e))?;
     check(
-        ver.api_version == API_VERSION,
+        ver.api_version == GENERATED_API_VERSION,
         "with_app_id connects to child app_bind socket and answers /api/version",
     )?;
     let cleared_bound = Client::at(bound_path, "worker-label").with_app_id("");
     let (uninherited_bound_ok, shared_fallback_ok) = {
         let _unset = UnsetAppEnv::enter();
         let uninherited_bound = Client::at(bound_path, "worker-label");
-        let shared_fallback = Client::at(parent.socket(), "clientproof-child");
+        let shared_fallback =
+            Client::at(parent.socket(), "worker-label").with_app_id("clientproof-child");
         (
             read_n_ten(&uninherited_bound)?,
             read_n_ten(&shared_fallback)?,
@@ -157,54 +144,46 @@ pub fn child_bind_and_mailbox() -> Result<(), String> {
             && read_n_ten(&cleared_bound)?
             && uninherited_bound_ok
             && shared_fallback_ok,
-        "child bound socket reads with explicit app id, with_app_id(\"\"), and uninherited worker label",
+        "the bound socket reads with an explicit app id, with with_app_id(\"\") and with no LASTDB_APP; apps.sock reads with with_app_id",
     )?;
     check_mailbox(&parent, &child)
 }
 
-fn check_base64() -> Result<(), String> {
-    for sample in [
-        b"".as_slice(),
-        b"a".as_slice(),
-        b"ab".as_slice(),
-        b"abc".as_slice(),
-        b"canonical-mailbox-payload".as_slice(),
-    ] {
-        let encoded = encode_base64(sample);
-        let decoded = decode_base64(&encoded).map_err(|e| text(&e))?;
-        if decoded != sample {
-            return Err("base64 round-trip mismatch".into());
-        }
-    }
-    let bad = ["YQo", "YR==", "Y===", "YQ=A"];
-    check(
-        bad.iter().all(|raw| decode_base64(raw).is_err()),
-        "encode_base64/decode_base64 round-trip and reject non-canonical padding or trailing bits",
-    )
+fn refused_403<T>(answer: &Result<T, Error>) -> bool {
+    answer
+        .as_ref()
+        .err()
+        .and_then(Error::api)
+        .is_some_and(|err| err.status == 403)
 }
 
 fn check_mailbox(parent: &Client, child: &Client) -> Result<(), String> {
     let id = child
-        .mailbox(&MailboxIdentityRequest::default())
+        .mailbox_identity_action(&MailboxIdentityRequest::default(), &CallOptions::NONE)
         .map_err(|e| text(&e))?;
     check(
         id.encryption_key.len() == 64 && id.node_key.len() == 64,
         "mailbox identity returns the typed identity reply",
     )?;
     let signed = child
-        .mailbox(&MailboxSignRequest {
-            action: MailboxActionSign,
-            purpose: "proof.greeting".into(),
-            payload: json!({ "msg": "hello" }),
-        })
+        .mailbox_sign_action(
+            &MailboxSignRequest {
+                action: MailboxActionSign,
+                purpose: "proof.greeting".into(),
+                payload: json!({ "msg": "hello" }),
+            },
+            &CallOptions::NONE,
+        )
         .map_err(|e| text(&e))?;
     let verify = MailboxVerifyRequest {
         action: MailboxActionVerify,
         purpose: "proof.greeting".into(),
         statement: signed.statement,
     };
-    let verified = child.mailbox(&verify).map_err(|e| text(&e))?;
-    let cross_verify = parent.mailbox(&verify);
+    let verified = child
+        .mailbox_verify_action(&verify, &CallOptions::NONE)
+        .map_err(|e| text(&e))?;
+    let cross_verify = parent.mailbox_verify_action(&verify, &CallOptions::NONE);
     check(
         verified.payload == json!({ "msg": "hello" }) && cross_verify.is_err(),
         "mailbox sign + verify succeeds in-app and refuses cross-app verification",
@@ -218,36 +197,48 @@ fn check_mailbox(parent: &Client, child: &Client) -> Result<(), String> {
     };
     let secret_bytes = b"top-secret-mailbox-bytes";
     let sealed = child
-        .mailbox(&MailboxSealRequest {
-            action: MailboxActionSeal,
-            header: header.clone(),
-            recipient_key: id.encryption_key,
-            plaintext: encode_base64(secret_bytes),
-        })
+        .mailbox_seal_action(
+            &MailboxSealRequest {
+                action: MailboxActionSeal,
+                header: header.clone(),
+                recipient_key: id.encryption_key,
+                plaintext: base64(secret_bytes),
+            },
+            &CallOptions::NONE,
+        )
         .map_err(|e| text(&e))?;
     let opened = child
-        .mailbox(&MailboxOpenRequest {
-            action: MailboxActionOpen,
-            object: sealed.object,
-        })
+        .mailbox_open_action(
+            &MailboxOpenRequest {
+                action: MailboxActionOpen,
+                object: sealed.object,
+            },
+            &CallOptions::NONE,
+        )
         .map_err(|e| text(&e))?;
-    let plain = decode_base64(&opened.plaintext).map_err(|e| text(&e))?;
     check(
-        plain == secret_bytes && opened.header == header,
+        opened.plaintext == base64(secret_bytes) && opened.header == header,
         "mailbox seal + open round-trips canonical base64 and the header",
     )
+}
+
+fn idempotent(key: &str) -> CallOptions {
+    CallOptions {
+        idempotency_key: Some(key.to_owned()),
+        ..CallOptions::NONE
+    }
 }
 
 pub fn grants_and_publication() -> Result<(), String> {
     let client = Client::connect("grants-proof").map_err(|e| text(&e))?;
     let created = client
-        .create_database(
+        .databases_create_action(
             &DatabasesCreateRequest {
                 action: ActionCreate,
                 name: "parity-shared".into(),
                 database_id: None,
             },
-            Some("rust-db-idem-1"),
+            &idempotent("rust-db-idem-1"),
         )
         .map_err(|e| text(&e))?;
     let db_id = created.database.id;
@@ -260,39 +251,43 @@ pub fn grants_and_publication() -> Result<(), String> {
         until_ms: None,
         renew_until_ms: None,
     };
-    let first = client
-        .grant_member_with_idempotency_key(&grant_req, Some("rust-grant-idem-1"))
+    let key = idempotent("rust-grant-idem-1");
+    let granted = client
+        .databases_grant_action(&grant_req, &key)
         .map_err(|e| text(&e))?;
-    let retry = client
-        .grant_member_with_idempotency_key(&grant_req, Some("rust-grant-idem-1"))
+    let again = client
+        .databases_grant_action(&grant_req, &key)
         .map_err(|e| text(&e))?;
     check(
-        retry == first && first.ok && first.writer_seq >= 1,
-        "grant_member_with_idempotency_key returns identical acknowledgement on retry",
+        again == granted && granted.ok && granted.writer_seq >= 1,
+        "the grant action returns the identical acknowledgement for a repeated Idempotency-Key",
     )?;
     let mut different = grant_req;
     different.role = Role::Submit;
-    let conflict = client.grant_member_with_idempotency_key(&different, Some("rust-grant-idem-1"));
+    let conflict = client.databases_grant_action(&different, &key);
     check(
         conflict
             .as_ref()
             .err()
             .and_then(Error::api)
             .is_some_and(|err| err.status == 409),
-        "grant_member_with_idempotency_key rejects changed parameters under same key with 409",
+        "the grant action refuses changed parameters under the same Idempotency-Key with 409",
     )?;
     let status = client
-        .publication_status(&DatabasesPublicationStatusRequest {
-            action: ActionPublicationStatus,
-            database: Some(DatabaseSelector(db_id)),
-            entry_hash: first.entry_hash.clone(),
-            writer_seq: first.writer_seq,
-        })
+        .databases_publication_status_action(
+            &DatabasesPublicationStatusRequest {
+                action: ActionPublicationStatus,
+                database: Some(DatabaseSelector(db_id)),
+                entry_hash: granted.entry_hash.clone(),
+                writer_seq: granted.writer_seq,
+            },
+            &CallOptions::NONE,
+        )
         .map_err(|e| text(&e))?;
     check(
         status.ok
-            && status.entry_hash == first.entry_hash
+            && status.entry_hash == granted.entry_hash
             && status.status == Some(GrantPublicationState::Pending),
-        "Client::publication_status reports pending status for an offline-authored grant",
+        "the publication_status action reports pending status for an offline-authored grant",
     )
 }

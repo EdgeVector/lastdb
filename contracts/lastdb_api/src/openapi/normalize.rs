@@ -1,5 +1,5 @@
 //! Normalize `schemars 1.x` output into the strict JSON Schema subset enforced by
-//! `scripts/lints/app_api_types.py` and `scripts/operations/app_api_schema.py`.
+//! `scripts/ci/sdk_model.py` (the generated SDKs) and `scripts/operations/app_api_schema.py`.
 
 use serde_json::{json, Map, Value};
 

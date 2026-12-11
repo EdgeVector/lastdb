@@ -1,290 +1,72 @@
 /**
- * HTTP/1.1 JSON transport over the node's Unix-domain socket.
- *
- * `lastdbd` serves its route table (`lastdb_uds::uds_router::route`) on
- * `owner.sock`. Node's built-in `http` client reaches that socket through
- * the `socketPath` request option.
+ * The one hand-written part of the SDK: move the bytes of one HTTP/1.1 request over the node's
+ * Unix socket and return the status, the headers and the body. Everything else, from the
+ * route table to the retries, is generated from the contract (`client.generated.ts`).
  */
 
-import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 
-import { OWNER_SOCKET_FILE_NAME } from './contract.generated.js';
-import { TransportError } from './errors.js';
+/** One reply: the HTTP status, the headers (lowercase names) and the raw body. */
+export interface Reply {
+  readonly status: number;
+  readonly headers: { readonly [name: string]: string };
+  readonly body: Buffer;
+}
 
-const LASTDB_SOCKET_PATH_ENV = 'LASTDB_SOCKET_PATH';
+function flatten(headers: IncomingMessage['headers']): { [name: string]: string } {
+  const out: { [name: string]: string } = {};
+  for (const [name, value] of Object.entries(headers)) {
+    if (value !== undefined) out[name.toLowerCase()] = Array.isArray(value) ? value.join(', ') : value;
+  }
+  return out;
+}
 
 /**
- * Per-request correlation-ID header read by the node's request-ops telemetry.
- * Minted fresh per request unless supplied per-call or via `defaultHeaders`.
+ * Send one request to the socket at `socketPath` and read the whole reply. A connection
+ * failure, a timeout, or a reply cut off before its end rejects with an `Error`.
  */
-export const REQUEST_ID_HEADER = 'x-lastdb-request-id';
-
-/** A parsed HTTP response: status + the parsed JSON body (or `null`). */
-export interface RawResponse {
-  /** The HTTP status. */
-  status: number;
-  /** The parsed JSON body, or `null` when the body is empty. */
-  body: unknown;
-  /** Seconds from the `Retry-After` response header when sent as a non-negative integer. */
-  retryAfter?: number;
-}
-
-/** Options for one transport request. */
-export interface TransportSendOptions {
-  /** Headers for this request. They win over the transport's default headers. */
-  headers?: Record<string, string>;
-  /** The request body, sent as JSON. */
-  body?: unknown;
-  /** Override this transport's timeout for one request. */
-  timeoutMs?: number;
-}
-
-/** The transport contract the client depends on. */
-export interface Transport {
-  /** A short description of where this transport points (for diagnostics). */
-  readonly target: string;
-  /** Perform one request and return the parsed JSON response. */
-  send(method: 'GET' | 'POST', path: string, options?: TransportSendOptions): Promise<RawResponse>;
-}
-
-/** Per-request options for the Unix-domain socket transport. */
-export interface TransportOptions {
-  /** Per-request timeout in milliseconds (defaults to 30_000). */
-  timeoutMs?: number;
-}
-
-const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
-
-/** Build a {@link Transport} that speaks HTTP over a Unix-domain socket. */
-export function udsTransport(
+export function send(
   socketPath: string,
-  defaultHeaders: Record<string, string> = {},
-  options: TransportOptions = {},
-): Transport {
-  return new NodeHttpTransport(socketPath, `unix:${socketPath}`, defaultHeaders, options);
-}
-
-function expandTilde(p: string): string {
-  if (p === '~') return homedir();
-  if (p.startsWith('~/')) return join(homedir(), p.slice(2));
-  return p;
-}
-
-function resolveSocketPath(env: NodeJS.ProcessEnv): string | null {
-  const lastdbExplicit = env[LASTDB_SOCKET_PATH_ENV];
-  if (lastdbExplicit && lastdbExplicit.length > 0) {
-    return expandTilde(lastdbExplicit);
+  method: 'GET' | 'POST',
+  path: string,
+  headers: { readonly [name: string]: string },
+  body: Uint8Array | undefined,
+  timeoutMs: number,
+): Promise<Reply> {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return Promise.reject(new Error(`timeoutMs must be a positive number, got ${String(timeoutMs)}`));
   }
-  const lastdbHome = env.LASTDB_HOME;
-  const home =
-    lastdbHome && lastdbHome.length > 0
-      ? expandTilde(lastdbHome)
-      : homedir()
-        ? join(homedir(), '.lastdb')
-        : null;
-  if (home === null) return null;
-  return join(home, OWNER_SOCKET_FILE_NAME);
-}
-
-/**
- * Open the discovered socket: `LASTDB_SOCKET_PATH`, else the owner socket in
- * `<LASTDB_HOME or ~/.lastdb>`.
- */
-export function openDiscoveredSocket(options: {
-  defaultHeaders?: Record<string, string>;
-  timeoutMs?: number;
-  env?: NodeJS.ProcessEnv;
-}): Transport {
-  const { defaultHeaders = {}, timeoutMs } = options;
-  const resolved = resolveSocketPath(options.env ?? process.env);
-  if (resolved === null || !existsSync(resolved)) {
-    throw new TransportError(
-      `no LastDB socket at ${resolved ?? '(unresolved path)'}; set LASTDB_SOCKET_PATH or pass socketPath`,
-      'connect',
+  const sent: { [name: string]: string } = { accept: 'application/json', ...headers };
+  if (body !== undefined) {
+    sent['content-type'] = 'application/json';
+    sent['content-length'] = String(body.byteLength);
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const fail = (error: Error): void => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
+    const req = httpRequest(
+      { socketPath, method, path, headers: sent, timeout: timeoutMs },
+      (res: IncomingMessage) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('error', fail);
+        res.on('close', () => {
+          if (!res.complete) fail(new Error(`the reply from ${socketPath}${path} closed before its end`));
+        });
+        res.on('end', () => {
+          if (settled) return;
+          settled = true;
+          resolve({ status: res.statusCode ?? 0, headers: flatten(res.headers), body: Buffer.concat(chunks) });
+        });
+      },
     );
-  }
-  return udsTransport(resolved, defaultHeaders, { timeoutMs });
-}
-
-/** Case-insensitively merge request header layers (later layers override earlier ones). */
-function mergeHeaders(
-  ...layers: Array<Record<string, string> | undefined>
-): Record<string, string> {
-  const merged: Record<string, string> = {};
-  const keyByLower = new Map<string, string>();
-  for (const layer of layers) {
-    if (!layer) continue;
-    for (const [key, value] of Object.entries(layer)) {
-      const lower = key.toLowerCase();
-      const prior = keyByLower.get(lower);
-      if (prior !== undefined && prior !== key) {
-        delete merged[prior];
-      }
-      keyByLower.set(lower, key);
-      merged[key] = value;
-    }
-  }
-  return merged;
-}
-
-function hasHeader(headers: Record<string, string>, lowerName: string): boolean {
-  return Object.keys(headers).some((k) => k.toLowerCase() === lowerName);
-}
-
-function parseRetryAfter(header: string | string[] | undefined): number | undefined {
-  const raw = Array.isArray(header) ? header[0] : header;
-  if (raw === undefined) return undefined;
-  const trimmed = raw.trim();
-  if (!/^\d+$/.test(trimmed)) return undefined;
-  const seconds = Number(trimmed);
-  return Number.isSafeInteger(seconds) ? seconds : undefined;
-}
-
-/** Return a transport sharing the same target and timeout with `lowerName` removed from `defaultHeaders`. */
-export function withoutDefaultHeader(transport: Transport, lowerName: string): Transport {
-  return transport instanceof NodeHttpTransport ? transport.withoutHeader(lowerName) : transport;
-}
-
-class NodeHttpTransport implements Transport {
-  private readonly timeoutMs: number;
-
-  constructor(
-    private readonly socketPath: string,
-    readonly target: string,
-    private readonly defaultHeaders: Record<string, string> = {},
-    options: TransportOptions = {},
-  ) {
-    this.timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
-    if (!Number.isFinite(this.timeoutMs) || this.timeoutMs <= 0) {
-      throw new TransportError(
-        `transport timeoutMs must be a positive finite number, got ${String(options.timeoutMs)}`,
-        'protocol',
-      );
-    }
-  }
-
-  withoutHeader(lowerName: string): NodeHttpTransport {
-    if (!hasHeader(this.defaultHeaders, lowerName)) return this;
-    const filtered: Record<string, string> = {};
-    for (const [key, value] of Object.entries(this.defaultHeaders)) {
-      if (key.toLowerCase() !== lowerName) filtered[key] = value;
-    }
-    return new NodeHttpTransport(this.socketPath, this.target, filtered, {
-      timeoutMs: this.timeoutMs,
-    });
-  }
-
-  async send(
-    method: 'GET' | 'POST',
-    path: string,
-    options: TransportSendOptions = {},
-  ): Promise<RawResponse> {
-    const { status, retryAfter, buf } = await this.execute(
-      method,
-      path,
-      'application/json',
-      options,
-    );
-    const meta = retryAfter !== undefined ? { retryAfter } : {};
-    if (buf.byteLength === 0) return { status, ...meta, body: null };
-    const text = buf.toString('utf8');
-    try {
-      return { status, ...meta, body: JSON.parse(text) };
-    } catch {
-      throw new TransportError(
-        `non-JSON response (${status}) from ${this.target}${path}: ${text.slice(0, 200)}`,
-        'protocol',
-        { status },
-      );
-    }
-  }
-
-  private execute(
-    method: 'GET' | 'POST',
-    path: string,
-    defaultAccept: string,
-    options: TransportSendOptions,
-  ): Promise<{ status: number; retryAfter?: number; buf: Buffer }> {
-    const timeoutMs = options.timeoutMs ?? this.timeoutMs;
-    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-      return Promise.reject(
-        new TransportError(
-          `request timeoutMs must be a positive finite number, got ${String(timeoutMs)}`,
-          'protocol',
-        ),
-      );
-    }
-    const headers = mergeHeaders({ accept: defaultAccept }, this.defaultHeaders, options.headers);
-    if (!hasHeader(headers, REQUEST_ID_HEADER)) {
-      headers[REQUEST_ID_HEADER] = randomUUID();
-    }
-    const payload = encodeRequestBody(options.body, headers);
-
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      const finish = (value: { status: number; retryAfter?: number; buf: Buffer }): void => {
-        if (settled) return;
-        settled = true;
-        resolve(value);
-      };
-      const fail = (err: Error): void => {
-        if (settled) return;
-        settled = true;
-        reject(
-          err instanceof TransportError
-            ? err
-            : new TransportError(`request to ${this.target}${path} failed: ${err.message}`, 'connect'),
-        );
-      };
-      const req = httpRequest(
-        { socketPath: this.socketPath, method, path, headers, timeout: timeoutMs },
-        (res: IncomingMessage) => {
-          const chunks: Buffer[] = [];
-          const retryAfter = parseRetryAfter(res.headers['retry-after']);
-          res.on('data', (chunk: Buffer) => chunks.push(chunk));
-          res.on('error', fail);
-          res.on('close', () => {
-            if (!settled && !res.complete) {
-              fail(
-                new TransportError(
-                  `response from ${this.target}${path} closed before completion`,
-                  'connect',
-                ),
-              );
-            }
-          });
-          res.on('end', () => {
-            finish({
-              status: res.statusCode ?? 0,
-              ...(retryAfter !== undefined ? { retryAfter } : {}),
-              buf: Buffer.concat(chunks),
-            });
-          });
-        },
-      );
-      req.on('timeout', () => {
-        req.destroy(
-          new TransportError(
-            `request to ${this.target}${path} timed out after ${timeoutMs}ms`,
-            'timeout',
-          ),
-        );
-      });
-      req.on('error', fail);
-      if (payload !== undefined) req.write(payload);
-      req.end();
-    });
-  }
-}
-
-function encodeRequestBody(body: unknown, headers: Record<string, string>): Buffer | undefined {
-  if (body === undefined) return undefined;
-  const buf = Buffer.from(JSON.stringify(body), 'utf8');
-  headers['content-type'] = 'application/json';
-  headers['content-length'] = String(buf.byteLength);
-  return buf;
+    req.on('timeout', () => req.destroy(new Error(`${method} ${path} timed out after ${timeoutMs} ms`)));
+    req.on('error', fail);
+    if (body !== undefined) req.write(body);
+    req.end();
+  });
 }

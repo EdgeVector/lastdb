@@ -48,8 +48,7 @@ try {
     console.error(USAGE);
     process.exitCode = 2;
   } else {
-    const { db: pending, database } = target();
-    const db = await pending;
+    const { db, database } = target();
     if (command === 'whoami') console.log(await whoAmI(db, database));
     if (command === 'declare') console.log(`declared ${await declare(db, database)}`);
     if (command === 'add' && argument !== undefined) console.log(await addItem(db, database, argument));
@@ -61,6 +60,6 @@ try {
   }
 } catch (error) {
   // A person who may only read gets code permission_denied from the node.
-  console.error(error instanceof AppApiError ? `refused (${error.status} ${error.code}): ${error.message}` : String(error));
+  console.error(error instanceof AppApiError ? `refused (${error.status} ${error.code}): ${error.error.message}` : String(error));
   process.exitCode = 1;
 }

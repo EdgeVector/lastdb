@@ -88,7 +88,35 @@ error_codes! {
     UdsWorkerQueueFull = "uds_worker_queue_full",
 }
 
+/// Runs in all, the first one included, of a call a client sends again after a retryable refusal.
+pub const RETRY_ATTEMPTS: u32 = 4;
+/// The wait before the second run when the node sent no `Retry-After`. It doubles on each run,
+/// up to eight times this value.
+pub const RETRY_FIRST_DELAY_MS: u64 = 50;
+/// The longest `Retry-After` a client obeys.
+pub const RETRY_MAX_WAIT_SECS: u64 = 10;
+
 impl ErrorCode {
+    /// True when the node refused before it changed anything and the same request can succeed
+    /// after `Retry-After` with no other action: a busy, upgrading or still-starting node, a
+    /// key that is still being filled, or a resource limit that clears by itself. A client
+    /// sends the same request again, up to [`RETRY_ATTEMPTS`] runs in all. A transport failure
+    /// (a timeout leaves a write's outcome unknown) is never sent again.
+    #[must_use]
+    pub const fn retryable(self) -> bool {
+        matches!(
+            self,
+            Self::Busy
+                | Self::Upgrading
+                | Self::BirthPending
+                | Self::KeyFilling
+                | Self::SchemaBlocked
+                | Self::WriteResourceLimit
+                | Self::CompactionBehind
+                | Self::UdsWorkerQueueFull
+        )
+    }
+
     /// Default code for a normalized HTTP status when no more specific code applies.
     #[must_use]
     pub const fn for_status(status: u16) -> Self {
@@ -111,10 +139,21 @@ impl schemars::JsonSchema for ErrorCode {
     }
 
     fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let retryable: Vec<&str> = Self::ALL
+            .iter()
+            .copied()
+            .filter(|code| Self::from_wire(code).is_some_and(Self::retryable))
+            .collect();
         schemars::json_schema!({
             "type": "string",
             "enum": Self::ALL,
-            "description": "Machine-readable refusal code. version_mismatch: the app declares another app API version than this node serves."
+            "description": "Machine-readable refusal code. version_mismatch: the app declares another app API version than this node serves.",
+            "x-lastdb-retryable": retryable,
+            "x-lastdb-retry": {
+                "attempts": RETRY_ATTEMPTS,
+                "first_delay_ms": RETRY_FIRST_DELAY_MS,
+                "max_wait_secs": RETRY_MAX_WAIT_SECS
+            }
         })
     }
 }

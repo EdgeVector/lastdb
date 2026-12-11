@@ -306,7 +306,7 @@ tagged_union! {
 }
 
 action_replies! {
-    /// `(action, reply schema name)` for every databases action.
+    /// `(action, request schema name, reply schema name)` for every databases action.
     pub const DATABASES_ACTION_REPLIES;
     DatabasesListRequest = "list" => DatabasesListReply,
     DatabasesCreateRequest = "create" => DatabasesDatabaseReply,

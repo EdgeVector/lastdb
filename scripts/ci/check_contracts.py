@@ -250,9 +250,10 @@ def main() -> int:
     docs_ok = check_documents(args.generated_dir)
     surface_ok = run_gate([sys.executable, "scripts/lints/api_surface.py", "--check"], "Socket surface")
     sdk_ok = all([
-        run_gate([sys.executable, "scripts/lints/app_api_types.py", "--check"], "TypeScript SDK types"),
+        run_gate([sys.executable, "scripts/ci/ts_sdk_gen.py", "--check"], "Generated TypeScript SDK"),
+        run_gate([sys.executable, "scripts/ci/rust_sdk_gen.py", "--check"], "Generated Rust SDK"),
         run_gate([sys.executable, "scripts/ci/python_contract.py", "--check"], "Python script contract module"),
-        run_gate([sys.executable, "scripts/lints/sdk_interface.py"], "SDK interface call table"),
+        run_gate([sys.executable, "scripts/lints/sdk_interface.py"], "SDK method sets and versions"),
     ])
 
     rows = [

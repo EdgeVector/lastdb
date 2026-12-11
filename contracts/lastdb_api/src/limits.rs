@@ -14,6 +14,10 @@ pub mod headers {
     pub const IDEMPOTENCY_KEY: &str = "Idempotency-Key";
     /// Seconds to wait before retrying a retryable refusal (`503` or `400 key_filling`).
     pub const RETRY_AFTER: &str = "Retry-After";
+    /// Optional on `POST /api/apps/bind`: the launcher directory name to register for the app.
+    pub const X_LASTDB_LAUNCHER_DIR: &str = "X-LastDB-Launcher-Dir";
+    /// Optional on `POST /api/apps/bind`: `1` registers the launcher directory without binding.
+    pub const X_LASTDB_REGISTER_ONLY: &str = "X-LastDB-Register-Only";
 }
 
 /// Socket filenames created under a LastDB home directory.
@@ -22,6 +26,37 @@ pub mod sockets {
     pub const OWNER_SOCKET_FILE_NAME: &str = "owner.sock";
     /// Installed-app Unix socket serving only `/v1/*`.
     pub const APP_SOCKET_FILE_NAME: &str = "apps.sock";
+
+    /// How a client finds the node's socket and the app id it acts as.
+    ///
+    /// 1. `path_env` (`LASTDB_SOCKET_PATH`) when set and not empty. The launcher sets it to
+    ///    the app's capability socket for a launched app.
+    /// 2. Else `<home>/owner_socket`, where `<home>` is `home_env` (`LASTDB_HOME`) when set and
+    ///    not empty, else `default_home` under the user's home directory (`HOME`).
+    ///
+    /// A leading `~/` in either variable is the user's home directory. The app id a client
+    /// sends as `X-LastDB-App` is the caller's choice, else `app_env` (`LASTDB_APP`) when set
+    /// and not empty. A request on `app_socket` without an app id is refused by the node.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct SocketRule {
+        pub path_env: &'static str,
+        pub home_env: &'static str,
+        /// Path of the default home relative to the user's home directory.
+        pub default_home: &'static str,
+        pub owner_socket: &'static str,
+        pub app_socket: &'static str,
+        pub app_env: &'static str,
+    }
+
+    /// The one socket rule of every client.
+    pub const SOCKET_RULE: SocketRule = SocketRule {
+        path_env: "LASTDB_SOCKET_PATH",
+        home_env: "LASTDB_HOME",
+        default_home: ".lastdb",
+        owner_socket: OWNER_SOCKET_FILE_NAME,
+        app_socket: APP_SOCKET_FILE_NAME,
+        app_env: "LASTDB_APP",
+    };
 }
 
 /// Canonical route paths on the Unix sockets.

@@ -5,13 +5,19 @@ It reads and writes records, binds app capability sockets, follows changes,
 operates on named databases, and executes app-scoped mailbox actions through the
 LastDB app socket.
 
-This crate defines no wire type. Every request, reply and error is a type of the
-[`lastdb_api`](https://docs.rs/lastdb_api) contract crate, which it re-exports as
-`lastdb_app_client::lastdb_api` (and, for the everyday types, at the crate root).
-Every call goes through a route marker of `lastdb_api::route` (`ReadRoute`,
-`WriteRoute`, `ChangesRoute`, ...). Every refusal, at every HTTP status, is the
-contract's `ErrorEnvelope`, surfaced as `Error::Api` or `Error::Conflict` with a
-closed `ErrorCode`.
+The client is generated from the contract. `scripts/ci/rust_sdk_gen.py` reads the two OpenAPI
+documents of the [`lastdb_api`](https://docs.rs/lastdb_api) contract crate and writes
+`src/generated.rs`: one method for each route of the app socket and the owner socket, and one
+for each action of `/v1/x/databases` and `/v1/x/mailbox` (`databases_create_action`,
+`mailbox_sign_action`, ...). The TypeScript SDK `@lastdb/app-sdk` has the same methods. The only
+hand-written code is `src/http.rs`, which moves the bytes of one request over the socket.
+
+Every request and reply is a type of `lastdb_api`, re-exported at the crate root and as
+`lastdb_app_client::lastdb_api`. Every method sends the headers its route declares, returns a
+refusal as `Error::Api` with its `ErrorCode`, sends a retryable refusal (`RETRYABLE_CODES`) again
+after `Retry-After` (`Retry`), and splits a read list over 64 items or a write list over 1024
+into several calls. A split list is not atomic: `Error::Split` counts the items committed before
+the part that failed.
 
 The node and the client speak one `API_VERSION`: `Client::check_version` refuses
 any other. An app declares `"app_api_version": 2` (`APP_API_VERSION`) in
@@ -23,27 +29,46 @@ Add a released version to your Cargo dependencies and commit the app's
 `LASTDB_SOCKET_PATH`, the client uses `<LASTDB_HOME or ~/.lastdb>/owner.sock`.
 
 ```rust
-use lastdb_app_client::{items, Client, FieldValues, ReadItem, ReadResultExt, WriteItem};
+use lastdb_app_client::lastdb_api::write::OpCreate;
+use lastdb_app_client::lastdb_api::{KeyInput, ReadByKey, SchemaName, WriteCreate};
+use lastdb_app_client::{CallOptions, Client, FieldValues, ReadItem, ReadRequest, WriteItem, WriteRequest};
 
 let client = Client::connect("my-app")?;
+let key = KeyInput { hash: "n1".into(), range: None };
 let record = FieldValues(serde_json::from_str(r#"{"text":"hi"}"#)?);
 client.write(
-    &[WriteItem::Create(items::create("my/Note", items::key("n1"), record))],
-    None,
+    &WriteRequest {
+        mutations: vec![WriteItem::Create(WriteCreate {
+            database: None,
+            schema: SchemaName("my/Note".into()),
+            op: OpCreate,
+            key: key.clone(),
+            record,
+            file: None,
+            inline_file: None,
+        })],
+    },
+    &CallOptions::NONE,
 )?;
-let page = client
-    .read(&[ReadItem::ByKey(items::by_key("my/Note", items::key("n1")))])?
-    .remove(0)
-    .into_records()?;
+let reply = client.read(
+    &ReadRequest {
+        reads: vec![ReadItem::ByKey(ReadByKey {
+            database: None,
+            schema: SchemaName("my/Note".into()),
+            key,
+            via: None,
+            limit: None,
+            cursor: None,
+            keys_only: None,
+            file: None,
+            file_dir: None,
+        })],
+    },
+    &CallOptions::NONE,
+)?;
 ```
 
-`items` builds read and write items with every option left out; set an option
-with struct update syntax (`ReadByRange { via: Some("state".into()), ..items::by_range(..) }`).
-
-Databases and mailbox actions are the contract's action structs. `Client::databases`
-and `Client::mailbox` send one and return the reply type the contract gives that
-action; named helpers such as `Client::list_databases`, `Client::list_schemas` and
-`Client::grant_member` send one action each.
+A route that reads `Idempotency-Key` takes it in `CallOptions { idempotency_key: Some(..), ..CallOptions::NONE }`.
 
 When an app granted the `app_bind` extension binds a capability socket for a
 registered child app (`Client::app_bind`), pass `with_app_id` (either the child
@@ -51,18 +76,19 @@ app's ID or `""` to omit `X-LastDB-App` and use the bound socket's grant) if
 the calling process inherited `LASTDB_APP` from the parent app:
 
 ```rust
-let bound = client.app_bind(&lastdb_app_client::AppBindExtensionRequest {
-    app: "child-app".into(),
-    ..Default::default()
-})?;
+let bound = client.app_bind(
+    &lastdb_app_client::AppBindExtensionRequest {
+        app: "child-app".into(),
+        ..Default::default()
+    },
+    &lastdb_app_client::CallOptions::NONE,
+)?;
 let child = lastdb_app_client::Client::at(std::path::Path::new(&bound.socket), "child-worker")
     .with_app_id("");
 ```
 
-In a fresh worker process where `LASTDB_APP` is unset, `Client::at(&bound_sock, "child-worker")`
-omits `X-LastDB-App` on bound capability sockets while still sending
-`client_name` as `X-LastDB-Client` (on the shared `apps.sock` it sends
-`client_name` as `X-LastDB-App` too).
+`X-LastDB-App` is the client's app id: `LASTDB_APP`, or `with_app_id`. A client with none
+sends no `X-LastDB-App`; `client_name` is always sent as `X-LastDB-Client`.
 
 Your app's manifest declares which schemas and extensions it can use. See the
 [SDK API documentation](https://docs.rs/lastdb_app_client) for more examples,

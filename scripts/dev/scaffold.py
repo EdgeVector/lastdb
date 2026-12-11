@@ -21,17 +21,17 @@ if (command === '--version') {
     throw new Error(`Run as ${appId} through lastdb dev exec or install it from the registry.`);
   }
 
-  const db = await connect({ appId, socketPath });
+  const db = connect({ appId, socketPath });
   const id = randomUUID();
   const key = { hash: id };
-  const write = await db.write([
-    { schema, op: 'create', key, record: { note_id: id, note_text: text } },
-  ]);
+  const write = await db.write({
+    mutations: [{ schema, op: 'create', key, record: { note_id: id, note_text: text } }],
+  });
   if (write.status !== 'applied') {
     throw new Error(`Expected a local write to apply, received ${write.status}.`);
   }
 
-  const [result] = await db.read([{ schema, key }]);
+  const { results: [result] } = await db.read({ reads: [{ schema, key }] });
   if (result && 'error' in result) {
     throw new Error(`${result.error.code}: ${result.error.message}`);
   }

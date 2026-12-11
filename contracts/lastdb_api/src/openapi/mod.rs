@@ -51,6 +51,21 @@ fn launcher_environment() -> Map<String, Value> {
         .unwrap_or_default()
 }
 
+/// `x-lastdb-socket`: how a client finds the socket and its app id, from
+/// [`crate::limits::sockets::SOCKET_RULE`].
+fn socket_rule() -> Value {
+    let rule = crate::limits::sockets::SOCKET_RULE;
+    json!({
+        "description": "The socket path is path_env when set and not empty. Else it is <home>/owner_socket, where <home> is home_env when set and not empty, else default_home under the user's home directory. A leading ~/ in either variable is the user's home directory. The app id sent as X-LastDB-App is the caller's choice, else app_env when set and not empty.",
+        "path_env": rule.path_env,
+        "home_env": rule.home_env,
+        "default_home": rule.default_home,
+        "owner_socket": rule.owner_socket,
+        "app_socket": rule.app_socket,
+        "app_env": rule.app_env
+    })
+}
+
 fn app_extra_schemas(generator: &mut SchemaGenerator) {
     let _ = generator.subschema_for::<crate::ManifestAccess>();
     let _ = generator.subschema_for::<crate::ListingAccess>();
@@ -84,6 +99,7 @@ pub fn app_api_document() -> Value {
             "manifest_access_entries": MANIFEST_ACCESS_ENTRIES
         },
         "x-lastdb-launcher-environment": launcher_environment(),
+        "x-lastdb-socket": socket_rule(),
         "x-lastdb-app-manifest": { "$ref": "#/components/schemas/AppManifest" },
         "security": [{}, { "app": [] }],
         "paths": paths::paths(Surface::App),

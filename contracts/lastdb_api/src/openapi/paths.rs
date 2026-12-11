@@ -6,8 +6,9 @@ use serde_json::{json, Map, Value};
 
 use crate::limits::headers::{
     IDEMPOTENCY_KEY, RETRY_AFTER, X_LASTDB_APP, X_LASTDB_CLIENT, X_LASTDB_CONSUMER_PID,
+    X_LASTDB_LAUNCHER_DIR, X_LASTDB_REGISTER_ONLY,
 };
-use crate::route::{Body, Method, RouteInfo, Surface, ROUTES};
+use crate::route::{Body, Method, RouteHeader, RouteInfo, Surface, ROUTES};
 
 /// Error statuses an app route answers with. Every one carries an `ErrorEnvelope`.
 const APP_ERROR_STATUSES: &[&str] = &["400", "403", "404", "409", "413", "500", "503", "507"];
@@ -73,18 +74,23 @@ fn header_description(operation_id: &str, header: &str) -> &'static str {
         ("databases", IDEMPOTENCY_KEY) => "Optional retry key (1 to 128 visible ASCII bytes): create derives a deterministic database id and birth; grant durably binds exact parameters and returns the original acknowledgement on retry.",
         (_, IDEMPOTENCY_KEY) => "Optional retry key (1 to 128 visible ASCII bytes; not with databaseId).",
         (_, X_LASTDB_CONSUMER_PID) => "Optional positive process ID (> 1) of the process consuming the bound socket so the daemon retains the binding while that process or process group remains alive.",
-        (_, X_LASTDB_APP) => "Optional calling app attribution. When present and different from app_id, cross-namespace retention and field_keys limits apply.",
+        ("appsDeclareSchema" | "databaseAppsDeclareSchema", X_LASTDB_APP) => "Optional calling app attribution. When present and different from app_id, cross-namespace retention and field_keys limits apply.",
+        (_, X_LASTDB_APP) => "The app id. Required on the app socket; a bound capability socket and the owner socket do not need it.",
+        (_, X_LASTDB_CLIENT) => "Optional client label reported by GET /api/ops.",
+        (_, X_LASTDB_LAUNCHER_DIR) => "Optional launcher directory name to register for the app. Requires the app_bind extension.",
+        (_, X_LASTDB_REGISTER_ONLY) => "Optional. 1 registers the launcher directory without binding a socket.",
         _ => "",
     }
 }
 
-fn header_param(name: &str, description: &str) -> Value {
+fn header_param(operation_id: &str, header: &RouteHeader) -> Value {
     json!({
-        "name": name,
+        "name": header.name,
         "in": "header",
-        "required": false,
-        "description": description,
-        "schema": { "type": "string" }
+        "required": header.required,
+        "description": header_description(operation_id, header.name),
+        "schema": { "type": "string" },
+        "x-lastdb-header-source": header.source.as_str()
     })
 }
 
@@ -143,31 +149,32 @@ fn schema_ref(name: &str) -> Value {
     json!({ "$ref": format!("#/components/schemas/{name}") })
 }
 
-fn action_replies(operation_id: &str) -> Option<Value> {
+/// `x-lastdb-action-requests` and `x-lastdb-action-replies` of an action route: the request
+/// and the reply schema of each action.
+fn action_tables(operation_id: &str) -> Option<(Value, Value)> {
     let table = match operation_id {
         "databases" => crate::DATABASES_ACTION_REPLIES,
         "mailbox" => crate::MAILBOX_ACTION_REPLIES,
         _ => return None,
     };
-    let map: Map<String, Value> = table
+    let requests: Map<String, Value> = table
         .iter()
-        .map(|(action, reply)| ((*action).to_owned(), schema_ref(reply)))
+        .map(|(action, request, _)| ((*action).to_owned(), schema_ref(request)))
         .collect();
-    Some(Value::Object(map))
+    let replies: Map<String, Value> = table
+        .iter()
+        .map(|(action, _, reply)| ((*action).to_owned(), schema_ref(reply)))
+        .collect();
+    Some((Value::Object(requests), Value::Object(replies)))
 }
 
 fn operation(route: &RouteInfo) -> Value {
-    let mut params = vec![header_param(
-        X_LASTDB_CLIENT,
-        "Optional client label reported by GET /api/ops.",
-    )];
+    let mut params: Vec<Value> = route
+        .headers
+        .iter()
+        .map(|header| header_param(route.operation_id, header))
+        .collect();
     params.extend(path_params(route.path));
-    params.extend(
-        route
-            .headers
-            .iter()
-            .map(|header| header_param(header, header_description(route.operation_id, header))),
-    );
     params.extend(query_params(route));
 
     let mut responses = Map::new();
@@ -214,7 +221,26 @@ fn operation(route: &RouteInfo) -> Value {
         );
     }
     op.insert("responses".to_owned(), Value::Object(responses));
-    if let Some(replies) = action_replies(route.operation_id) {
+    // The Rust types of the route: the request type (also of a query) and the reply type,
+    // which for a route with several success statuses is the union of their bodies.
+    if !route.request.is_empty() {
+        op.insert("x-lastdb-request".to_owned(), json!(route.request));
+    }
+    op.insert("x-lastdb-reply".to_owned(), json!(route.reply));
+    if let Some(batch) = route.batch {
+        op.insert(
+            "x-lastdb-batch-limit".to_owned(),
+            json!({
+                "field": batch.field,
+                "reply_field": batch.reply_field,
+                "limit": batch.limit,
+                "constant": batch.constant,
+                "sum_field": batch.sum_field
+            }),
+        );
+    }
+    if let Some((requests, replies)) = action_tables(route.operation_id) {
+        op.insert("x-lastdb-action-requests".to_owned(), requests);
         op.insert("x-lastdb-action-replies".to_owned(), replies);
     }
     Value::Object(op)

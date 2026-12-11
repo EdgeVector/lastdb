@@ -13,7 +13,9 @@
 /scripts/ci/check_contracts.py @shiba4life @iceh6
 /scripts/ci/sync_contracts.py @shiba4life @iceh6
 /scripts/lints/api_surface.py @shiba4life @iceh6
-/scripts/lints/app_api_types.py @shiba4life @iceh6
+/scripts/ci/sdk_model.py @shiba4life @iceh6
+/scripts/ci/ts_sdk_gen.py @shiba4life @iceh6
+/scripts/ci/rust_sdk_gen.py @shiba4life @iceh6
 /scripts/lints/contract_use.py @shiba4life @iceh6
 /scripts/lints/docs_contract.py @shiba4life @iceh6
 /scripts/lints/contracts_purity.py @shiba4life @iceh6
@@ -23,6 +25,6 @@
 /scripts/lib/lastdb_contract.py @shiba4life @iceh6
 /lastdb_app_sdk/src/contract.generated.ts @shiba4life @iceh6
 /lastdb_app_sdk/src/contract.schemas.generated.ts @shiba4life @iceh6
-/lastdb_app_sdk/src/interface.ts @shiba4life @iceh6
+/lastdb_app_sdk/src/client.generated.ts @shiba4life @iceh6
 /lastdb_app_client/src/lib.rs @shiba4life @iceh6
-/lastdb_app_client/src/interface.rs @shiba4life @iceh6
+/lastdb_app_client/src/generated.rs @shiba4life @iceh6
