@@ -7,6 +7,7 @@ use std::time::Duration;
 use app_identity_crypto::{key_id, verifying_key_from_base64, VerifyingKey};
 
 mod access_diff;
+pub(crate) mod background;
 mod command_names;
 pub(crate) mod dependency_state;
 pub(crate) mod dependency_transaction;

@@ -291,6 +291,7 @@ fn print_install_steps(install: &Value) {
             }
         }
     }
+    crate::app_registry_index::background::print_background(install);
     if let Some(links) = install.get("links").and_then(Value::as_array) {
         let shown: Vec<String> = links
             .iter()

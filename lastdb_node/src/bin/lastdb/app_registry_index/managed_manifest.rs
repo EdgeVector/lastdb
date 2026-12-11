@@ -53,6 +53,8 @@ pub(super) struct InstallPlan {
     pub links: Vec<InstallLink>,
     #[serde(default)]
     pub requires: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub background: Vec<super::background::BackgroundCommand>,
 }
 
 fn relative(path: &str) -> Result<PathBuf, String> {
@@ -134,6 +136,7 @@ impl InstallPlan {
                 return Err("invalid install step or timeout (1..600 seconds)".into());
             }
         }
+        super::background::validate(&plan.background, &commands)?;
         if !plan.requires.iter().all(|a| super::valid_app_id(a)) {
             return Err("invalid required app".into());
         }

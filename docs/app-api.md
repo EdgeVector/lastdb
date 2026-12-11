@@ -1160,6 +1160,23 @@ directly.
   step argv of each version the statement covered. An `--inactive` install did
   not run `post_install`, so those steps do not block removal. `prepare` runs
   inside the source tree and is not treated as a service step.
+- An app can declare background followers in `install.background`:
+  `[{"command": "<one of the app's link commands>", "args": [...]}]`,
+  at most 4, each with at most 32 arguments. A non-empty list is part of the
+  install consent; an empty list is not serialized, so existing consent hashes
+  stay the same. `lastdbd` keeps one `lastdb app supervise` process (from the
+  same program folder) running in its own process group. Every 5 seconds the
+  supervisor reads the installed receipts and runs each follower of every
+  active app as `lastdb app run <app> <command> <args>`, so a follower gets the
+  same sandbox, dependencies and app socket as any launch, and the socket lives
+  as long as the follower. A follower that exits starts again after 1 second,
+  doubling to 5 minutes (at once after a run of 10 minutes or more). A new
+  installed version replaces it; remove or `--inactive` stops it. When the node
+  stops, the process group gets SIGTERM, then SIGKILL after 3 seconds. Output
+  goes to `<home>/logs/app-followers/` (`supervisor.log` and
+  `<app>.<command>.log`). A `lastdb` older than this change rejects a manifest
+  with `background`, so publish such a version only after a LastDB release
+  that knows the field.
 - The declaration exists to record which app uses which schema. The
   node serves an app only the schemas it declared, so the
   record stays true. On macOS, unless the process already runs inside an outer
