@@ -19,6 +19,10 @@ const SHARED_SUBMIT_IDLE_BASE: Duration = Duration::from_secs(30);
 const SHARED_SUBMIT_IDLE_MAX: Duration = Duration::from_secs(60);
 
 const TRANSIENT_MAX: Duration = Duration::from_secs(60);
+/// A database that waits for its birth or grant asks again after 2, 4, 8, 16 s and then every
+/// 30 s, so a share that is not granted yet (or no longer) costs the relay about two requests
+/// a minute instead of thirty.
+const WAITING_MAX: Duration = Duration::from_secs(30);
 const FORBIDDEN_BASE: Duration = Duration::from_secs(15);
 const FORBIDDEN_MAX: Duration = Duration::from_secs(300);
 const PERMANENT_BASE: Duration = Duration::from_secs(30);
@@ -169,8 +173,12 @@ impl Retries {
     }
 
     pub(super) fn back_off_waiting(&mut self, id: &str) {
-        self.blocked
-            .insert(id.to_owned(), Until::Retry(Instant::now() + RETRY_BASE));
+        self.schedule(id, RETRY_BASE, WAITING_MAX);
+    }
+
+    /// The database opened: the next refusal starts its backoff from the base again.
+    pub(super) fn settled(&mut self, id: &str) {
+        self.streaks.remove(id);
     }
 
     pub(super) fn back_off_transient(&mut self, id: &str) -> Duration {
