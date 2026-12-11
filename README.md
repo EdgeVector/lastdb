@@ -69,7 +69,7 @@ Explore each layer in the [interactive system guide](https://lastdb.com/explore/
 - `lastdb upgrade` never changes a home in place across a home format change.
   It refuses that release and keeps your current build and data.
   What stable promises, and what it does not: [docs/stability.md](docs/stability.md).
-- Check [known issues](docs/known-issues.md) and [troubleshooting](docs/troubleshooting.md) when something goes wrong.
+- Check [known issues](docs/known-issues.md) and [troubleshooting](docs/troubleshooting.md) when something goes wrong. [lastdb.com/docs/support](https://lastdb.com/docs/support) says what to attach to a bug report.
 - Ask questions in [GitHub Discussions Q&A](https://github.com/EdgeVector/lastdb/discussions/categories/q-a) (we reply within 2 working days) and share what you build in [Show and tell](https://github.com/EdgeVector/lastdb/discussions/categories/show-and-tell); report bugs and developer friction in [GitHub issues](https://github.com/EdgeVector/lastdb/issues/new/choose).
   Report security problems as [SECURITY.md](SECURITY.md) describes.
 
@@ -140,25 +140,15 @@ LastDB keeps the newest 250,000 entries and no state for a reader. When `gap` is
 
 The app API is defined in `contracts/lastdb_api` (`contracts/snapshots/lastdb-app-api.openapi.json`).
 
-## Telemetry and crash reporting (opt-in)
+## Telemetry and crash reporting
 
-Error and panic reporting to Sentry is **off by default**. Unless you explicitly
-opt in, `lastdb` and `lastdbd` do not initialize a Sentry client and send zero
-telemetry or crash traffic.
+LastDB sends **anonymous usage counts** by default and **crash reports only if you opt in**.
+[`docs/privacy.md`](docs/privacy.md) lists everything that leaves your machine.
 
-- **Manage persistently for a home:** run `lastdb telemetry on`, `lastdb telemetry off`, or `lastdb telemetry status` (manages `${LASTDB_HOME:-$HOME/.lastdb}/telemetry-opt-in`; run `lastdb service restart` so `lastdbd` picks up the change).
-- **Override per command or session:** set `LASTDB_TELEMETRY=1` (`1`, `true`, `yes`, `on`) or `LASTDB_TELEMETRY=0` (takes precedence over the marker file).
+- **Anonymous usage counts (on by default).** Small events such as `setup_done` or `app_install`, with a random install id, the LastDB version and channel, the OS and the CPU architecture. They never hold record data, keys, paths, names, IP addresses or error text. Turn them off with `lastdb telemetry usage off`, `LASTDB_TELEMETRY=off` or `DO_NOT_TRACK=1`. They are off automatically when `CI` is set, and always off in `lastdb dev` throwaway nodes. The first command in a home that sees `CI`, `DO_NOT_TRACK=1` or `LASTDB_TELEMETRY=off` records the off switch in that home, so the daemon stays off too. Events from a home connected to the DEV cloud go to DEV, not production. Check with `lastdb telemetry status`.
+- **Crash and error reports to Sentry (opt-in, off by default).** Unless you opt in, `lastdb` and `lastdbd` do not create a Sentry client. Manage it with `lastdb telemetry on|off|status` (a marker file at `${LASTDB_HOME:-$HOME/.lastdb}/telemetry-opt-in`; run `lastdb service restart` afterwards) or set `LASTDB_TELEMETRY=1` or `0` for one command or session. `DO_NOT_TRACK=1` keeps both off.
 
-When opted in, outbound events pass a double allowlist (`fold_db/crates/observability`)
-and include **only**: the compile-time git release SHA, `environment=user`, OS name,
-binary name (`lastdb` or `lastdbd`), sanitized `fault_code` and callsite location
-(`module::file:line`), optional numeric HTTP `status_code`, code-only stack frames
-restricted to LastDB crate prefixes (without absolute paths, local variables, or
-source lines), and for panics only compile-time string literals.
-
-**Never sent:** record data, keys, schema names, file contents or paths, usernames,
-hostnames, credentials, breadcrumbs, environment variables, or free-form error text.
-See [`SECURITY.md`](SECURITY.md#telemetry-and-crash-reporting) for details, and [`docs/privacy.md`](docs/privacy.md) for everything that leaves your machine. `DO_NOT_TRACK=1` also keeps reporting off.
+When crash reports are on, an event holds only the release SHA, `environment=user`, OS name, binary name, a sanitized error code and source location, an HTTP status code if any, and code-only stack frames from LastDB crates. It never holds record data, keys, schema names, file contents or paths, user or host names, credentials or free-form error text. See [`SECURITY.md`](SECURITY.md#telemetry-and-crash-reporting).
 
 ## Layout
 
