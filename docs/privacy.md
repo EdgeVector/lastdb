@@ -16,7 +16,55 @@ LastDB has no usage analytics and no product tracking. The SDKs
 | Release check and node upgrade | `lastdb upgrade` | On once the service is set up | Fetch the signed release list; install new node versions | Set `auto = "off"` (see below). A manual `lastdb upgrade` always fetches. |
 | App registry reads and app updates | `lastdb app ...` | On when you run it | Find, install and update apps | Do not run `lastdb app`. On macOS, unload the updater job (see below). |
 | Source and download hosts of an app | `lastdb app` commands | When you use them | Fetch app manifests and release archives from GitHub | Do not install apps from those sources |
-| LastDB Cloud account, backup, sharing relay | `lastdbd`, `lastdb cloud ...` | Only after you sign in or enable it | Your own sync and sharing | Not covered by this page |
+| LastDB Cloud account, backup, sharing relay | `lastdbd`, `lastdb cloud ...` | Nothing is sent before you sign in, except the cases in "Before you sign in" | Your own sync and sharing | Not covered by this page |
+
+## Before you sign in to LastDB Cloud
+
+On a fresh install where you ran `lastdb setup` and never signed in to LastDB
+Cloud, the node sends nothing to any LastDB Cloud service (account API, sync
+relay or mailbox). The sync loop has no relay address, so it only waits. The one
+EdgeVector-run server it does reach is the release bucket: setup and the hourly
+update check fetch the signed release list (see "Release check and node
+upgrade"). That request is a plain `GET` with no account and no node key, so
+the bucket sees your IP address, the channel and your platform. If you run
+`lastdb app` commands, the app registry bucket and GitHub are contacted as
+described below.
+
+What decides this:
+
+- **Sync relay.** `lastdbd` starts its sync loop at boot, but the loop only
+  sends when a relay address exists. The address comes from the `LASTDB_RELAY_URL`
+  environment variable or from saved LastDB Cloud credentials in the home
+  (`lastdb_node/src/cloud.rs:110-120`). With neither, the loop sleeps and makes no
+  request (`lastdb_node/src/log_sync/spawn.rs:125-137`). The catch-up at start
+  skips every database that has no relay address
+  (`lastdb_node/src/log_sync/personal/startup.rs:209`).
+- **Account and environment.** At start the daemon only reads the saved
+  credentials file to pick an environment; with no file it returns at once
+  (`lastdb_node/src/cloud/enrollment.rs:117-121`). Registering a device happens
+  only in `lastdb cloud setup` and `lastdb cloud restore`.
+- **Fresh `lastdb setup`.** Starting the service copies the binaries from the
+  unpacked release and writes the service job. The one network call is the
+  release-list fetch described above, made to record which release you
+  installed (`lastdb_node/src/bin/lastdb/upgrade/service_cmds.rs:77-78`). If it
+  fails, setup carries on. `lastdb setup --app <name>` also reads the app
+  registry.
+- **Update job.** The setup also installs the hourly update check (macOS job or
+  Linux timer). On macOS the same job runs `lastdb app upgrade --all` every 15
+  minutes; with no apps installed that command makes no request
+  (`lastdb_node/src/bin/lastdb/app_cmds/lifecycle.rs:297-299`).
+
+Cases where traffic to LastDB Cloud can happen without your own account:
+
+- **Joined shared database.** If you join a database from a share link, the node
+  syncs that database with the LastDB Cloud address of the link's environment
+  (`lastdb_node/src/log_sync/mod.rs:88-106`). Its signed headers carry the node
+  key.
+- **Mailbox.** `lastdb pair` commands and an app that declares the `mailbox`
+  extension can read a pairing or app object from the public mailbox host
+  without an account (`lastdb_node/src/pairing/transfer.rs:250-258`,
+  `lastdb_node/src/exec/app_api/mailbox.rs:110,132`). Only those commands send
+  it, and the node does not poll it. Uploading needs a signed-in paid account.
 
 ## Crash and error reports (opt-in)
 
@@ -85,6 +133,4 @@ to LastDB Cloud because that is their purpose.
 ## Not determined from source
 
 - Whether any release build is compiled without the Sentry feature.
-- Whether the daemon makes requests to LastDB Cloud before you sign in. The
-  cloud and relay code paths were not audited for this page.
 - What LastDB Cloud, the registry bucket and Sentry log on their side.
