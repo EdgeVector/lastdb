@@ -92,6 +92,9 @@ developers get stuck. It never holds your data.
   outside that allowlist.
 - **Where it goes:** LastDB Cloud, which forwards the event to PostHog without
   the IP address and without a person profile.
+  The event goes to the LastDB Cloud environment this home uses (the one you
+  chose with `--env` or `LASTDB_ENV`, or the one the home is signed up to), so a
+  DEV account never sends events to production.
 - **How it is sent:** in the background with a 2 second limit. It never delays or
   fails a command, and it is never retried.
 - **Events:**

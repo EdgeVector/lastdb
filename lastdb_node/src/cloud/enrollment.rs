@@ -113,8 +113,26 @@ pub fn account_from_phrase(phrase: &str) -> Result<AccountId, String> {
     AccountId::try_from(hash).map_err(|_| "invalid recovery account".into())
 }
 
+#[cfg(not(any(feature = "embedded", target_os = "ios")))]
+fn credentials_environment(home: &Path) -> Option<Environment> {
+    load_verified_cloud_credentials(home)
+        .ok()
+        .flatten()
+        .map(|creds| creds.env)
+}
+
+/// Let usage events read the Cloud environment from saved credentials.
+/// An embedded node has no usage sender, so this is a no-op there.
+pub fn install_usage_credentials_resolver() {
+    #[cfg(not(any(feature = "embedded", target_os = "ios")))]
+    crate::usage::set_credentials_env_resolver(credentials_environment);
+}
+
 /// Pin the process environment from the home's verified LastDB Cloud credentials.
+/// Also installs the usage-event credential resolver. `lastdbd` calls this before
+/// its daily usage loop, which sends events for the life of the process.
 pub fn pin_environment_from_home(home: &Path) {
+    install_usage_credentials_resolver();
     let verified = match load_verified_cloud_credentials(home) {
         Ok(Some(c)) => c,
         Ok(None) => return,
