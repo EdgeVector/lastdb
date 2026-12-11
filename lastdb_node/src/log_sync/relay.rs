@@ -1,5 +1,6 @@
 //! HTTP client for `/relay/v1/log/*`, speaking the types of [`relay_protocol`].
 
+mod changed;
 mod http;
 mod http_metrics;
 mod reset;
@@ -15,8 +16,8 @@ use std::time::{Duration, Instant};
 use app_identity_crypto::SigningKey;
 use mutation_log::{DatabaseId, DeviceId, SignedEntry};
 use relay_protocol::{
-    LogAppend, LogAppendAnswer, LogAppendRequest, LogChanged, LogChangedRequest, LogStreams,
-    LogStreamsRequest, LogTrim, LogTrimRequest,
+    LogAppend, LogAppendAnswer, LogAppendRequest, LogStreams, LogStreamsRequest, LogTrim,
+    LogTrimRequest,
 };
 
 /// Bound a hung peer so the sync loop can return and re-push the log.
@@ -310,35 +311,6 @@ impl RelayClient {
         } else {
             self.streams(database_id, publisher).await
         }
-    }
-
-    /// `log.changed` for `database_ids` (at most 64): each database the relay answered, with its
-    /// version, or `None` when the relay gave none. A database the answer does not name, or names
-    /// twice, is left out.
-    pub(super) async fn changed(
-        &self,
-        database_ids: &[String],
-    ) -> Result<std::collections::BTreeMap<String, Option<String>>, String> {
-        let Some(first) = database_ids.first() else {
-            return Ok(std::collections::BTreeMap::new());
-        };
-        let request = LogChangedRequest {
-            database_id: first.clone(),
-            databases: database_ids.to_vec(),
-        };
-        let answer = self.call::<LogChanged>(&request).await?;
-        let mut versions = std::collections::BTreeMap::new();
-        for item in answer.databases {
-            if database_ids.contains(&item.database_id)
-                && item
-                    .version
-                    .as_deref()
-                    .is_none_or(|version| mutation_log::EntryHash::from_hex(version).is_ok())
-            {
-                versions.insert(item.database_id, item.version);
-            }
-        }
-        Ok(versions)
     }
 
     async fn streams_for(
