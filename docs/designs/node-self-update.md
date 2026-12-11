@@ -142,6 +142,8 @@ Changes:
 - **advance** (`node-rollout.yml`, hourly): for each active stable entry below 100,
   set 50 when `started_at` is at least 24 hours old and 100 when at least 48 hours old.
   `started_at` stays the publish time. A withdrawn entry is never changed.
+  A manual dispatch may pass `full_version` to take that one active stable entry to 100
+  at once; the owner uses it to skip the wait for one release.
 - **withdraw** (`node-withdraw.yml`, dispatch only, inputs `channel`, `version`,
   `reason`): set `status`, `withdrawn_reason`, `withdrawn_at`. Withdrawal is never undone;
   a fixed build is a new version.

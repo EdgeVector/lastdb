@@ -2,10 +2,17 @@ name: Node release rollout
 
 # Hourly: raise the rollout percentage of active stable entries (10 -> 50 after 24 hours,
 # -> 100 after 48 hours). It writes only when a percentage changes.
+# A manual dispatch with full_version also takes that one stable version to 100 at once.
 on:
   schedule:
     - cron: '23 * * * *'
   workflow_dispatch:
+    inputs:
+      full_version:
+        description: 'Optional: a listed active stable version (X.Y.Z) to take to 100% now'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -44,8 +51,17 @@ jobs:
         env:
           ENV_NAME: ${{ matrix.env }}
           LASTDB_DEV_ENVIRONMENTS_JSON: ${{ matrix.env == 'dev' && secrets.LASTDB_DEV_ENVIRONMENTS_JSON || '' }}
+          FULL_VERSION: ${{ inputs.full_version || '' }}
         run: |
           set -euo pipefail
+          if [ -n "$FULL_VERSION" ]; then
+            if ! [[ "$FULL_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "full_version must be X.Y.Z, got: $FULL_VERSION" >&2
+              exit 1
+            fi
+            echo "pending=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           pending="$(python3 scripts/release/node_rollout_pending.py --env "$ENV_NAME")"
           echo "pending=$pending" >> "$GITHUB_OUTPUT"
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
@@ -58,7 +74,12 @@ jobs:
         env:
           ENV_NAME: ${{ matrix.env }}
           LASTDB_DEV_ENVIRONMENTS_JSON: ${{ matrix.env == 'dev' && secrets.LASTDB_DEV_ENVIRONMENTS_JSON || '' }}
-        run: python3 scripts/release/node_list.py advance --env "$ENV_NAME"
+          FULL_VERSION: ${{ inputs.full_version || '' }}
+        run: |
+          set -euo pipefail
+          args=(advance --env "$ENV_NAME")
+          if [ -n "$FULL_VERSION" ]; then args+=(--full "$FULL_VERSION"); fi
+          python3 scripts/release/node_list.py "${args[@]}"
 
   notify:
     name: Notify on failure
