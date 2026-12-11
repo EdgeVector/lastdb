@@ -28,7 +28,9 @@ export const REQUEST_ID_HEADER = 'x-lastdb-request-id';
 
 /** A parsed HTTP response: status + the parsed JSON body (or `null`). */
 export interface RawResponse {
+  /** The HTTP status. */
   status: number;
+  /** The parsed JSON body, or `null` when the body is empty. */
   body: unknown;
   /** Seconds from the `Retry-After` response header when sent as a non-negative integer. */
   retryAfter?: number;
@@ -36,6 +38,7 @@ export interface RawResponse {
 
 /** A binary HTTP response from routes that stream `application/octet-stream`. */
 export interface BinaryResponse {
+  /** The HTTP status. */
   status: number;
   /** Lowercase response headers. */
   headers: Record<string, string>;
@@ -45,8 +48,11 @@ export interface BinaryResponse {
   errorBody: unknown;
 }
 
+/** Options for one transport request. */
 export interface TransportSendOptions {
+  /** Headers for this request. They win over the transport's default headers. */
   headers?: Record<string, string>;
+  /** The request body, sent as JSON. */
   body?: unknown;
   /** Override this transport's timeout for one request. */
   timeoutMs?: number;

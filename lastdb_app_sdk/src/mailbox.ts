@@ -2,13 +2,22 @@ import { executeAppMailbox } from './appApi.js';
 import type { ClientContext } from './databases.js';
 import type { JsonValue } from './types.js';
 
+/** The header of a sealed mailbox object. */
 export interface MailboxHeader {
+  /** The header version. Always 1. */
   version: 1;
+  /** The object kind. Always `mailbox`. */
   kind: 'mailbox';
+  /** The mailbox address the object is for. */
   address: string;
+  /** When the object was issued, in milliseconds since the epoch, as a string. */
   issued_at_ms: string;
 }
 
+/**
+ * One mailbox call, chosen by `action`: `identity`, `sign`, `verify`, `seal`, `open`,
+ * `register_voucher`, `upload` or `fetch`. Sent to `POST /v1/x/mailbox`.
+ */
 export type MailboxRequest =
   | { action: 'identity' }
   | { action: 'sign'; purpose: string; payload: JsonValue }
@@ -21,6 +30,7 @@ export type MailboxRequest =
 
 /** Action-specific result fields. Binary object/statement/plaintext fields are standard base64. */
 export interface MailboxReply {
+  /** Always `true` on success. */
   ok: true;
   [field: string]: JsonValue;
 }

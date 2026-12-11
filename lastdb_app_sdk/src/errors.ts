@@ -16,11 +16,17 @@ export class LastDbError extends Error {
   }
 }
 
+/**
+ * Why a request produced no reply: `timeout` (no answer in time), `connect` (the socket
+ * could not be reached or failed), or `protocol` (the request or the reply was invalid).
+ */
 export type TransportErrorKind = 'timeout' | 'protocol' | 'connect';
 
 /** A network/transport failure (socket error, connection refused, timeout, etc.). */
 export class TransportError extends LastDbError {
+  /** Why the request failed. */
   readonly kind: TransportErrorKind;
+  /** The HTTP status, when the failure came with one. */
   readonly status?: number;
 
   constructor(
@@ -38,7 +44,9 @@ export class TransportError extends LastDbError {
 export class UnexpectedResponseError extends LastDbError {
   constructor(
     message: string,
+    /** The HTTP status the node sent. */
     readonly status: number,
+    /** The parsed response body. */
     readonly body: unknown,
   ) {
     super(message);
@@ -52,10 +60,13 @@ export type PermissionCategory =
   | 'write_denied'
   | 'unknown';
 
+/** The node refused the call because the app or key lacks permission (`403`). */
 export class PermissionDeniedError extends LastDbError {
+  /** The kind of denial, worked out from the reason text. */
   readonly category: PermissionCategory;
 
   constructor(
+    /** The node's reason text. */
     readonly reason: string,
     category?: PermissionCategory,
   ) {
@@ -84,13 +95,16 @@ export function classifyPermissionReason(reason: string): PermissionCategory {
   return 'unknown';
 }
 
+/** Why a call needed credentials: the session ran out (`session_expired`) or another failure (`auth_failed`). */
 export type AuthenticationRequiredReason = 'session_expired' | 'auth_failed';
 
 /** Credential failure (`401`). */
 export class AuthenticationRequiredError extends LastDbError {
   constructor(
+    /** Why authentication failed. */
     readonly reason: AuthenticationRequiredReason,
     message: string,
+    /** The parsed response body, or `null`. */
     readonly body: unknown = null,
   ) {
     super(message);
@@ -100,9 +114,12 @@ export class AuthenticationRequiredError extends LastDbError {
 /** Request shape, target lookup, conflict, or payload-size rejection (`400`/`404`/`409`/`413`). */
 export class RequestRejectedError extends LastDbError {
   constructor(
+    /** The node's error kind or code, such as `invalid_request` or `not_found`. */
     readonly kind: string,
     message: string,
+    /** The parsed response body, or `null`. */
     readonly body: unknown = null,
+    /** The HTTP status: 400, 404, 409 or 413. */
     readonly status: number = 400,
   ) {
     super(message);
@@ -114,10 +131,15 @@ export type NodeTooOldReason = 'api_version_below_required' | 'unknown_key';
 
 /** The facts {@link NodeTooOldError} carries for a one-line remedy. */
 export interface NodeTooOldDetail {
+  /** Which check failed. */
   reason: NodeTooOldReason;
+  /** The `api_version` the client needs. */
   required?: number;
+  /** The `api_version` the node reported, or `null` if it reported none. */
   reported: number | null;
+  /** The node's build string, when it reported one. */
   build: string | null;
+  /** The label of the app or client that needed the newer node. */
   app?: string;
 }
 
@@ -144,6 +166,7 @@ export function nodeTooOldMessage(detail: NodeTooOldDetail): string {
 /** The node is older than this client needs. Subclasses {@link RequestRejectedError}. */
 export class NodeTooOldError extends RequestRejectedError {
   constructor(
+    /** The facts behind the message. */
     readonly detail: NodeTooOldDetail,
     body: unknown = null,
   ) {
@@ -153,22 +176,32 @@ export class NodeTooOldError extends RequestRejectedError {
 
 /** The detail fields the node carries on a `409 {error:"cas_conflict"}` body. */
 export interface CasConflictDetail {
+  /** The schema of the record. */
   schema?: string;
+  /** The key of the record. */
   key?: string;
+  /** The state the caller expected. */
   expected?: string;
+  /** The state the record had, or `null` if it has none. */
   actual?: string | null;
+  /** The node's message. */
   message?: string;
 }
 
 /** A compare-and-set (CAS) precondition did not hold (`409 {error:"cas_conflict"}`). */
 export class CasConflictError extends LastDbError {
+  /** The schema of the record, or `null` if the node did not say. */
   readonly schema: string | null;
+  /** The key of the record, or `null` if the node did not say. */
   readonly key: string | null;
+  /** The state the caller expected, or `null`. */
   readonly expected: string | null;
+  /** The state the record had, or `null`. */
   readonly actual: string | null;
 
   constructor(
     detail: CasConflictDetail = {},
+    /** The parsed response body, or `null`. */
     readonly body: unknown = null,
   ) {
     super(detail.message ?? casConflictMessage(detail));

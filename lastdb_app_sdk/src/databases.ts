@@ -101,32 +101,50 @@ const UUID_SIMPLE = /^[0-9a-fA-F]{32}$/;
  * admission function, from the birth and the grants the database holds.
  */
 export interface DatabasePermissions {
+  /** The key may read records. */
   read: boolean;
+  /** The key may write records directly on its own stream. */
   write: boolean;
+  /** The key may propose a change for the publisher to decide. */
   propose: boolean;
+  /** The key may attach files to records. */
   attach_files: boolean;
+  /** The key may sign grants and member removals. */
   grant: boolean;
+  /** The key holds the `snapshot` permission. */
   snapshot: boolean;
+  /** The key holds the `cleanup` permission. */
   cleanup: boolean;
 }
 
+/** The result of one upload attempt: the relay accepted it (`confirmed`), refused it with HTTP 401 or 403 (`refused`), or it was not confirmed and will be retried (`unconfirmed`). */
 export type PublishOutcome = 'confirmed' | 'refused' | 'unconfirmed';
 
+/** The last time this process tried to upload a received database's log. */
 export interface PublishAttempt {
+  /** When the attempt happened, as RFC 3339 UTC with second precision. */
   at: string;
+  /** How the attempt ended. */
   outcome: PublishOutcome;
+  /** The relay's HTTP status, a string if the attempt stopped before an answer (such as `no_credentials`), or `null`. */
   status: number | string | null;
 }
 
+/** The upload state of a received database. */
 export interface ReceivedPublish {
+  /** How many signed entries the relay has not acknowledged yet, or `null` until this process has counted them. */
   pending: number | null;
+  /** The last upload attempt, or `null` if this process has made none. */
   lastAttempt: PublishAttempt | null;
 }
 
 /** One row from `GET /api/databases`: one database of this node. */
 export interface ListedDatabase {
+  /** The database id. */
   id: string;
+  /** The local name of the database, or `null` if it has none. */
   name: string | null;
+  /** `ready` when this node holds the signed birth of the database, `restoring` otherwise. */
   state: string;
   /** True for the one database a call reaches when it names none. */
   default?: boolean;
@@ -134,8 +152,11 @@ export interface ListedDatabase {
   may?: DatabasePermissions;
   /** The role the grants give this node's key, when they give one. */
   role?: 'read' | 'submit' | 'write';
+  /** Upload state. Present for a received database only. */
   publish?: ReceivedPublish;
+  /** The publisher of the database, when the node reports one. */
   publisher?: string;
+  /** The snapshot field the node reports for the database, or `null`. */
   snapshot?: string | null;
 }
 
