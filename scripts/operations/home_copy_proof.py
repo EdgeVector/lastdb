@@ -41,12 +41,13 @@ SMALL, PER_SMALL, BIG = 106, 130, 6200
 WORDS = "alpha record note design decision papercut sync relay snapshot key schema owner device cloud".split()
 
 
-def declare(node, app, name, fields, marks=None, hash_range=False):
+def declare(node, app, name, fields, marks=None, hash_range=False, database=None):
     body = {"name": name, "schema_type": "HashRange" if hash_range else "Hash",
             "record_keys": {"primary": {"kind": "hash_range", "range_type": "String"} if hash_range else {"kind": "hash"},
                             "alternates": {}},
             "fields": {f: {"type": "String", "description": f"home copy {f}"} | (marks or {}).get(f, {}) for f in fields}}
-    node.call("/api/apps/declare-schema", {"app_id": app, "schema": expand_manifest_schema(body)})
+    path = "/api/apps/declare-schema" if database is None else f"/api/databases/{database}/apps/declare-schema"
+    node.call(path, {"app_id": app, "schema": expand_manifest_schema(body)})
 
 
 def text(rng, size):
@@ -87,6 +88,69 @@ def seed(node, files, small=SMALL, per_small=PER_SMALL, big=BIG, nfiles=20):
     return total + big + nfiles
 
 
+EXTRA = "extra-owned"
+EXTRA_COUNTS = {"copyextra/Item": 300, "copyextra/Ranged": 40, "copyextra/Doc": 3}
+
+
+def seed_extra(node, media):
+    """A second owned database with three schemas (hash, hash+range, files), apart from the default one."""
+    db = node.call("/api/databases", {"name": EXTRA})[0]["database"]["id"]
+    marks = {"tag": {"alternate_key": True}}
+    declare(node, "copyextra", "Item", ["id", "title", "tag"], marks, database=db)
+    declare(node, "copyextra", "Ranged", ["id", "title", "tag"], marks, hash_range=True, database=db)
+    declare(node, "copyextra", "Doc", ["id", "tag"], database=db)
+    n_item, n_ranged, n_doc = (EXTRA_COUNTS[k] for k in ("copyextra/Item", "copyextra/Ranged", "copyextra/Doc"))
+    for i in range(0, n_item, 100):
+        v1.write_items(node, [v1.create_item("copyextra/Item", {"hash": f"e{n:04d}"},
+                                             {"id": f"e{n}", "title": f"extra title {n}", "tag": f"t{n % 5}"}, database=db)
+                              for n in range(i, min(i + 100, n_item))])
+    v1.write_items(node, [v1.create_item("copyextra/Ranged", {"hash": f"h{n:03d}", "range": f"r{n % 4}"},
+                                         {"id": f"h{n}", "title": f"ranged {n}", "tag": "x"}, database=db)
+                          for n in range(n_ranged)])
+    for n in range(n_doc):
+        path = media / f"extra-{n}.bin"
+        path.write_bytes(os.urandom(2_000 + n))
+        v1.write_items(node, [v1.create_item("copyextra/Doc", {"hash": f"x{n}"}, {"id": f"x{n}", "tag": "f"}, database=db,
+                                             file={"path": str(path), "name": f"extra{n}.bin",
+                                                   "media_type": "application/octet-stream"})])
+    return sum(EXTRA_COUNTS.values())
+
+
+def database_by_name(node, name):
+    rows = [d for d in node.call("/api/databases")[0]["databases"] if d.get("name") == name]
+    require(len(rows) == 1 and not rows[0].get("default") and not rows[0].get("publisher"),
+            f"{node} does not hold exactly one owned non-default database named {name}: {rows!r}")
+    return rows[0]["id"]
+
+
+def schemas_in(node, database):
+    path = f"/api/databases/{database}/schemas?include_full=true&include_definitions=true&include_definition_ids=true"
+    return {r["name"]: r.get("field_keys") for r in node.call(path)[0]["schemas"] if r["name"].startswith("copyextra/")}
+
+
+def check_extra(source, target):
+    """The target holds the same owned database: same schemas, same record counts, same sample values, and nothing leaked."""
+    sdb, tdb = database_by_name(source, EXTRA), database_by_name(target, EXTRA)
+    a, b = schemas_in(source, sdb), schemas_in(target, tdb)
+    require(set(a) == set(EXTRA_COUNTS) and a == b, f"the target database has other schemas: {a!r} vs {b!r}")
+    default_names = {r["name"] for r in target.call("/api/schemas")[0]["schemas"]}
+    require(not default_names & set(EXTRA_COUNTS), "the extra database's schemas leaked into the default database of the target")
+    seen = {}
+    for schema, expected in EXTRA_COUNTS.items():
+        keys = v1.read_items(target, [v1.key_list(schema, limit=1000, database=tdb)])[0]["keys"]
+        source_keys = v1.read_items(source, [v1.key_list(schema, limit=1000, database=sdb)])[0]["keys"]
+        require(len(keys) == expected == len(source_keys), f"{schema}: target {len(keys)}, source {len(source_keys)}, expected {expected}")
+        sample = [{"hash": k["hash"], **({"range": k["range"]} if k.get("range") else {})} for k in keys[:: max(1, expected // 8)]]
+        rows_a = v1.read_items(source, [v1.point(schema, k, database=sdb) for k in sample])
+        rows_b = v1.read_items(target, [v1.point(schema, k, database=tdb) for k in sample])
+        for k, ra, rb in zip(sample, rows_a, rows_b):
+            require(len(ra["records"]) == len(rb["records"]) == 1 and ra["records"][0]["record"] == rb["records"][0]["record"],
+                    f"{schema} {k}: the sample record differs")
+            require(bool(ra["records"][0].get("file")) == bool(rb["records"][0].get("file")), f"{schema} {k}: the file differs")
+        seen[schema] = f"{len(keys)} keys, {len(sample)} samples equal"
+    return seen
+
+
 def copy(cli, source, target, mode, files, report):
     command = [cli, "home", mode, "--source-socket", str(source.socket),
                "--target-socket", str(target.socket), "--files-dir", str(files), "--report", str(report)]
@@ -119,16 +183,21 @@ def main():
         source.start()
         require(source.api_version == 50, f"the source is API {source.api_version}, not the owner's 50")
         records = seed(source, media)
+        extra = seed_extra(source, media)
+        records += extra
         print(f"1. the source ({previous['version']}, API {source.api_version}) holds {records} records", flush=True)
         target.start()
         first = copy(args.cli, source, target, "copy", files, work / "copy.json")
         require(first["records_copied"] == records, f"copied {first['records_copied']} of {records}")
         check = copy(args.cli, source, target, "verify", files, work / "verify.json")
+        extra_seen = check_extra(source, target)
+        print(f"1b. the second owned database {EXTRA!r} on the target equals the source: {json.dumps(extra_seen)}", flush=True)
         again = copy(args.cli, source, target, "copy", files, work / "again.json")
         require(again["records_copied"] == 0, "a second copy wrote records")
         target.stop()
         target.start()
         copy(args.cli, source, target, "verify", files, work / "verify2.json")
+        check_extra(source, target)
     finally:
         try:
             target.close()
@@ -136,7 +205,8 @@ def main():
             source.close()
     line = (f"Home copy from {previous['version']} (API {first['source_api']}) to the build under test "
             f"(API {first['target_api']}): {records} records in {len(first['schemas'])} schemas, copied in "
-            f"{first['seconds']} s ({first.get('records_per_second')} records/s). Verify equal, second copy wrote "
+            f"{first['seconds']} s ({first.get('records_per_second')} records/s), including the owned database {EXTRA!r} "
+            f"({extra} records, schemas and sample values equal). Verify equal, second copy wrote "
             f"nothing, equal after a restart ({check['seconds']} s to verify).\n")
     print(line, flush=True)
     cloud = cloud_first_start(args, previous, work)
