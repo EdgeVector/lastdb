@@ -38,9 +38,9 @@ pub fn note_write(home: &Path, database_id: &str) {
 /// The databases of `home` written since the last call, and clear them.
 fn take_written(home: &Path) -> BTreeSet<String> {
     let mut written = WRITTEN.lock().unwrap_or_else(PoisonError::into_inner);
-    let mine: Vec<_> = written.iter().filter(|(h, _)| h == home).cloned().collect();
-    mine.into_iter()
-        .filter_map(|entry| written.take(&entry).map(|(_, id)| id))
+    written
+        .extract_if(.., |(h, _)| h == home)
+        .map(|(_, id)| id)
         .collect()
 }
 
