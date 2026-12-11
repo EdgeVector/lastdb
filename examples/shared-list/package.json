@@ -1,0 +1,9 @@
+{
+  "name": "example-shared-list",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@lastdb/app-sdk": "0.29.1"
+  }
+}

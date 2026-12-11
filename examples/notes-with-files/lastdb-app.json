@@ -1,0 +1,49 @@
+{
+  "app_id": "example-notes-files",
+  "version": "0.1.0",
+  "audience": "public",
+  "metadata": {
+    "display_name": "Example: notes with files",
+    "description": "Notes grouped by notebook, each with an optional attached file."
+  },
+  "dependencies": {},
+  "access": {
+    "read": ["example-notes-files/Note"],
+    "write": ["example-notes-files/Note"],
+    "extensions": []
+  },
+  "schemas": [
+    {
+      "name": "Note",
+      "purpose_statement": "A note that belongs to a notebook and may carry one attached file.",
+      "schema_type": "HashRange",
+      "record_keys": {
+        "primary": { "kind": "hash_range", "range_type": "String" }
+      },
+      "fields": {
+        "notebook_id": {
+          "type": "String",
+          "description": "Notebook that holds the note. This is the hash of the key."
+        },
+        "note_id": {
+          "type": "String",
+          "description": "Time-ordered identifier of the note. This is the range of the key."
+        },
+        "note_title": {
+          "type": "String",
+          "description": "Short title of the note."
+        },
+        "note_tag": {
+          "type": "String",
+          "description": "Label that finds every note that carries it, in any notebook.",
+          "alternate_key": true
+        }
+      }
+    }
+  ],
+  "install": {
+    "prepare": [{ "argv": ["bun", "install", "--frozen-lockfile"], "timeout_s": 300 }],
+    "links": [{ "source": "bin/example-notes-files", "command": "example-notes-files" }],
+    "probe": [{ "argv": ["./bin/example-notes-files", "--version"], "timeout_s": 10 }]
+  }
+}

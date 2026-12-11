@@ -114,6 +114,15 @@ and reply shape, error, and the auth header) and the
 [TypeScript SDK reference](https://lastdb.com/docs/sdk) (every exported
 function, class, and type).
 
+### Example apps
+
+The [`examples/`](../examples/README.md) folder has two complete apps beyond the
+starter. [Notes with files](../examples/notes-with-files/README.md) attaches a
+file to a record and uses a HashRange key, an alternate key, and batch reads
+and writes. [Shared list](../examples/shared-list/README.md) puts one list in a
+database shared by an owner, a writer and a reader. CI runs both with
+`lastdb dev up`, `lastdb dev install`, `lastdb dev check` and a publish dry run.
+
 ### Install a local checkout before publishing
 
 To exercise the full managed installer pipeline (staging, `prepare`, schema

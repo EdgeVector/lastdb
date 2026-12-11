@@ -1,0 +1,15 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "example-shared-list",
+      "dependencies": {
+        "@lastdb/app-sdk": "0.29.1",
+      },
+    },
+  },
+  "packages": {
+    "@lastdb/app-sdk": ["@lastdb/app-sdk@0.29.1", "", {}, "sha512-FdzzfGE8FB0j1Q63LBGaHoK5lIsi3thZxq6l/k5mwDJlvY1pmFaOa3zCpbYEcxk1x6O3bYwTVXMyN6r/ijnLtQ=="],
+  }
+}
