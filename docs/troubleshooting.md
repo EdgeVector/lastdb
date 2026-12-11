@@ -170,6 +170,8 @@ daemon. `lastdb ops` names the busiest callers.
 
 ## Still stuck
 
+For account, billing, data or privacy questions, email support@lastdb.com.
+
 Open an [issue](https://github.com/EdgeVector/lastdb/issues/new/choose) and
 include `lastdb --version`, the `Channel:` line of `lastdb upgrade --status`,
 the failing command, and its exact output.
