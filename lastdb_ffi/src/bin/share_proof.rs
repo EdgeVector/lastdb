@@ -186,7 +186,7 @@ fn prove() -> Result<(), String> {
         .as_str()
         .ok_or("the join material has no link")?;
     let added = friend
-        .accept_link(link, "Friends of the owner")
+        .accept_link(link, "Friends-from-owner")
         .map_err(err)?;
     if added.id != friends.id {
         return Err("the link named another database".into());
