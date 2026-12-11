@@ -30,6 +30,7 @@ import time
 from record_runs import require  # noqa: E402
 import upgrade_proof  # noqa: E402
 import home_copy_members_proof  # noqa: E402
+from previous_build import PreviousBuildNode  # noqa: E402
 import v1_records as v1  # noqa: E402
 
 # The pinned source build (TAG below) reads the cloud API URL only under its older key name.
@@ -172,7 +173,7 @@ def main():
     print(f"source build {previous['version']} at {previous['source_git_oid']}", flush=True)
     for name in ("source", "target"):
         (args.output / name).mkdir(parents=True)
-    source = Node(previous["daemon"], previous["version"], args.output / "source")
+    source = PreviousBuildNode(previous["daemon"], previous["version"], args.output / "source")
     source.version_marker = previous["version"]
     target = Node(Path(args.daemon), args.revision, args.output / "target")
     files = work / "files"
