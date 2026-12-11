@@ -30,6 +30,10 @@ concurrency:
   group: nightly-lastdb-${{ github.event.pull_request.number || 'publication' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# CI homes must not count as installs. The home also records this (docs/privacy.md).
+env:
+  LASTDB_TELEMETRY: "off"
+
 jobs:
   plan:
     if: >-

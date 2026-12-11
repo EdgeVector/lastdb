@@ -26,6 +26,10 @@ concurrency:
   group: stable-first-hour-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# CI homes must not count as installs. The home also records this (docs/privacy.md).
+env:
+  LASTDB_TELEMETRY: "off"
+
 jobs:
   first-hour:
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}

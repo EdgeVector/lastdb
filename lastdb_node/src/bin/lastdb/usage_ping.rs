@@ -138,6 +138,7 @@ pub(crate) fn setup_started(home: &Path) {
         lastdb_node::usage::mark_today(home);
         lastdb_node::usage::emit_creating_home(home, "setup_started", &[]);
     } else if matches!(state.source, "ci" | "do_not_track" | "env") {
+        // Setup is always run on purpose, so it records the choice even over an old setting.
         let _ = lastdb_node::usage::set_enabled(home, false);
     }
 }

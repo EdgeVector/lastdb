@@ -26,6 +26,10 @@ concurrency:
   group: app-contract-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 
+# CI homes must not count as installs. The home also records this (docs/privacy.md).
+env:
+  LASTDB_TELEMETRY: "off"
+
 jobs:
   conformance:
     name: Every promised behavior on one real node

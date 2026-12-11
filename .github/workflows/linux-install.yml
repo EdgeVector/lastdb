@@ -25,6 +25,10 @@ concurrency:
   group: linux-install-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
+# CI homes must not count as installs. The home also records this (docs/privacy.md).
+env:
+  LASTDB_TELEMETRY: "off"
+
 jobs:
   install:
     name: install and quickstart (${{ matrix.arch }})
