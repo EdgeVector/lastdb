@@ -195,7 +195,9 @@ See [`SECURITY.md`](SECURITY.md#telemetry-and-crash-reporting) for details, and 
 | LastDB Mini (`lastdb` + `lastdbd`) | `lastdb_node` | Homebrew `edgevector/lastdb/lastdb` via [`.github/workflows/stable-release.yml`](.github/workflows/stable-release.yml) → `EdgeVector/homebrew-lastdb` |
 
 Releases: nightly GitHub prereleases from `.github/workflows/nightly-release.yml`. There is no DMG
-or desktop-app channel.
+or desktop-app channel. A nightly is named `0.1.0-nightly.<date>.g<commit>`; that `0.1.0` is a fixed
+placeholder, not a version. Stable releases carry the real version (for example `0.23.102`), shown
+by `brew info edgevector/lastdb/lastdb` and `lastdb --version`.
 
 ## Record size limit
 
@@ -457,7 +459,9 @@ Use [People](https://github.com/EdgeVector/people) to share a named database wit
 contacts and circles. TypeScript apps use `peopleClient` from
 [`@lastdb/people-client`](https://github.com/EdgeVector/people/tree/main/client),
 which ships with People, to create a share, seal or accept an invitation, and
-get its stable database ID. Use `@lastdb/app-sdk`'s data client to work with
+get its stable database ID. It is not published to npm: import it from the
+installed People app or pin People's Git commit, as its
+[README](https://github.com/EdgeVector/people/tree/main/client#readme) describes. Use `@lastdb/app-sdk`'s data client to work with
 the records.
 [App SDK sharing guide](lastdb_app_sdk/README.md#set-up-sharing-with-people)
 
