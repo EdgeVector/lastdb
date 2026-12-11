@@ -7,9 +7,11 @@ import json
 from pathlib import Path
 import re
 import socket
+import sys
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from v1_records import contract  # noqa: E402
 from dev_session_security import sign_revocation_entry, sign_rotation_entry
 
