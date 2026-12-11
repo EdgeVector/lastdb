@@ -136,6 +136,18 @@ impl Node {
         Ok(crate::device_identity::device_id(self.home())?.to_string())
     }
 
+    /// This node's public key, 64 lowercase hex characters: the key that signs
+    /// its log entries and that a Reaction range names.
+    ///
+    /// # Errors
+    ///
+    /// The node is closed.
+    pub fn node_key(&self) -> Result<String, String> {
+        self.with_host(|host| {
+            Ok(mutation_log::NodeKey::from_bytes(host.keypair.public_key_bytes()).to_hex())
+        })
+    }
+
     /// True when an open database still has spool entries the relay has not
     /// acked. The proof uses this. It is not part of the phone API.
     ///

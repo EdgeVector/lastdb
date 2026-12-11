@@ -86,6 +86,27 @@ impl Node {
         })
     }
 
+    /// Delete the live record at this key, the owner's delete. Returns false
+    /// when the key holds no live record. A record a member's proposal wrote
+    /// is deleted the same way: the owner decides what its database keeps.
+    ///
+    /// # Errors
+    ///
+    /// The schema was not declared for this database, the record changed
+    /// during the delete, or the write was refused.
+    pub fn delete_record(
+        &self,
+        database: &str,
+        schema: &str,
+        hash: &str,
+        range: Option<&str>,
+    ) -> Result<bool, String> {
+        self.with_host(|host| {
+            self.runtime()
+                .block_on(delete(host, database, schema, hash, range))
+        })
+    }
+
     /// Primary keys of `schema`, up to 4096. This is the key list, not a
     /// field filter.
     ///
@@ -193,6 +214,38 @@ async fn get(
     let store = opened(host, database, schema).await?;
     let key = address(&store, schema, hash, range).await?;
     read_live(&store, schema, &key).await
+}
+
+async fn delete(
+    host: &crate::host::Host,
+    database: &str,
+    schema: &str,
+    hash: &str,
+    range: Option<&str>,
+) -> Result<bool, String> {
+    let store = opened(host, database, schema).await?;
+    let key = address(&store, schema, hash, range).await?;
+    let Some(live) = read_live(&store, schema, &key).await? else {
+        return Ok(false);
+    };
+    let mutation = Mutation::with_uuid(
+        uuid::Uuid::new_v4().to_string(),
+        RecordTarget {
+            schema: schema.to_owned(),
+            key,
+        },
+        HashMap::new(),
+        MutationType::Delete,
+        CasExpectation::Revision {
+            revision: live.revision,
+        },
+    );
+    store
+        .mutation_manager()
+        .write_mutations_receipt(vec![mutation])
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(true)
 }
 
 async fn list(
