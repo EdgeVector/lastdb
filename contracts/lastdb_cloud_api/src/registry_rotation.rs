@@ -14,11 +14,9 @@ pub const APP_KEY_ROTATION_KIND: &str = "lastdb:app-key-rotation:v1";
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AppKeyRotationStatement {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<String>,
+    pub kind: String,
     pub app_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub old_publisher_key: Option<String>,
+    pub old_publisher_key: String,
     pub new_publisher_key: String,
 }
 

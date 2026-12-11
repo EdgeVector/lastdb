@@ -20,8 +20,6 @@ use lastdb_model::record_value::MAX_RECORD_BYTES;
 
 pub const HOME_FORMAT: u32 = disk_format::versions::HOME_FORMAT;
 pub const RECORD_NODE_BYTES: &[u8] = disk_format::versions::RECORD_NODE_BYTES;
-pub const RETIRED_SHARED_NODE_BYTES: &[u8] = disk_format::versions::RETIRED_SHARED_NODE_BYTES;
-pub const RETIRED_SHARED_DIR: &str = disk_format::layout::RETIRED_SHARED_DIR;
 pub(in crate::storage) const RECORD_PROFILE: u16 = disk_format::versions::RECORD_PROFILE;
 
 pub const NODE_MARKER: &str = disk_format::layout::NODE_MARKER;
@@ -260,8 +258,6 @@ pub(crate) mod current_keys {
     use lastdb_model::field_key_id::{is_canonical_field_key_id, ALTERNATE_ENTRY_PREFIX};
     use lastdb_model::record_space::RECORD_PREFIX;
 
-    pub(in crate::storage) const JOURNAL_RETIRED: &str = "a portable journal key is retired";
-    pub(in crate::storage) const META_PFX: &[&str] = disk_format::kv::RETIRED_META_PREFIXES;
     const FAMILIES: &[&str] = disk_format::kv::RECORD_FAMILIES;
 
     pub(crate) mod families {
@@ -289,14 +285,6 @@ pub(crate) mod current_keys {
     }
 
     pub(crate) fn validate(namespace: &str, key: &[u8]) -> StorageResult<()> {
-        let is_journal = std::str::from_utf8(key).is_ok_and(|text| match namespace {
-            super::METADATA_NAMESPACE => META_PFX.iter().any(|prefix| text.starts_with(prefix)),
-            super::MAIN_NAMESPACE => text.starts_with(disk_format::kv::RETIRED_ADE_PREFIX),
-            _ => false,
-        });
-        if is_journal {
-            return Err(StorageError::RetiredFormat(JOURNAL_RETIRED));
-        }
         if namespace != super::MAIN_NAMESPACE {
             return Ok(());
         }

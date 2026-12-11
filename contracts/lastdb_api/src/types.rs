@@ -1,4 +1,4 @@
-//! Shared wire primitive types and JSON Schema nullable helper.
+//! Shared wire primitive types and the JSON Schema nullable helper.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -33,6 +33,20 @@ impl<T: schemars::JsonSchema> schemars::JsonSchema for Nullable<T> {
         };
         schemars::Schema::try_from(value).expect("valid nullable schema")
     }
+}
+
+/// Serde `deserialize_with` helper for an optional nullable field (`Option<Option<T>>`):
+/// an absent field stays `None` through `#[serde(default)]`, and a present field, `null`
+/// included, becomes `Some`.
+///
+/// # Errors
+/// Propagates the inner type's deserialization error.
+pub(crate) fn present<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
 }
 
 /// 1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the default database. An unknown identifier is not_found and its message is "database is not registered on this node". Every database can be read where this node's key may read. /v1/write does what the grants of the database let this node's key do: applied (200) for a key that may write directly, pending (202) for one that may propose, permission_denied for one that may do neither. /v1/x/changes serves every database of the node.
@@ -104,14 +118,15 @@ impl schemars::JsonSchema for DatabaseSelector {
     }
 }
 
-/// Primary or alternate key on a request. hash and range may be omitted. A null field is accepted. A keyed read requires a non-empty hash.
+/// Primary or alternate key on a request. hash is required and must not be empty. range is present exactly when the schema's key has a range; the node checks that against the schema.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct KeyInput {
+    #[cfg_attr(feature = "schema", schemars(extend("minLength" = 1)))]
+    pub hash: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hash: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub range: Option<String>,
 }
 

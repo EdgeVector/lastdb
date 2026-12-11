@@ -17,9 +17,9 @@
 //! It may not remove or rename a route or field, change a type, make an optional request field
 //! required, narrow the values a field accepts, or change what an existing field means. Answer
 //! types accept fields they do not know; request types refuse them, as a relay does. Each change
-//! raises [`REVISION`], which a relay announces on every answer; a node uses an addition that not
-//! every relay serves only where [`supports`] says the relay does. A breaking change is protocol 2,
-//! under `/relay/v2/`.
+//! raises [`REVISION`], which a relay announces on every answer. A node speaks only the current
+//! revision and keeps no path for an older relay. A breaking change is protocol 2, under
+//! `/relay/v2/`.
 //!
 //! Signed log entries are defined in `contracts/mutation_log` (`mutation_log::SignedEntry`) and
 //! included in the generated OpenAPI document under feature `schema`. There is no `lease` kind:
@@ -55,23 +55,10 @@ pub use segment::*;
 /// The protocol version every request names in [`headers::PROTOCOL`].
 pub const PROTOCOL: &str = "1";
 
-/// The contract revision within [`PROTOCOL`]. It rises by one with each change to the contract
-/// (each is an addition: a route, an optional request field, an answer field, an error status),
-/// and CI refuses a change to the generated contract that does not raise it. A relay names the
-/// revision it serves on every answer in [`answer_headers::REVISION`] as [`revision`]; a node
-/// uses an addition only where [`supports`] says the relay serves it.
-///
-/// Revision 3 adds publisher-wide stream listings and writer-qualified snapshot positions.
-/// Revision 4 types `SignedEntry` in the generated OpenAPI document, tightens header patterns,
-/// and omits the never-sent `unknown` error sentinel from the schema.
-/// Revision 5 added member publishing under a birth-signed multi-writer policy (retired in 7).
-/// Revision 6 exposes `SnapshotManifest` and `SnapshotFileEntry` in the generated OpenAPI document.
-/// Revision 7 retires birth-signed database policy: direct versus proposal writes follow grants
-/// only (`write` = direct on the member's stream, `submit` = proposal).
-/// Revision 8 raises `blob.drop` `heads` from 32 to 1024, enforces `MAX_MEMBER_FUTURE_SKEW_MS`
-/// on member `data` entries, and exposes `x-relay-limits` in the generated OpenAPI document.
-/// Revision 9 adds `database.reset`: the publisher erases a personal database with no tombstone.
-/// Revision 10 adds `log.changed`: one version for each of up to 64 databases in one request.
+/// The contract revision within [`PROTOCOL`]. CI refuses a change to the generated contract
+/// that does not raise it. A relay names the revision it serves on every answer in
+/// [`answer_headers::REVISION`] as [`revision`]. A node speaks only this revision and does not
+/// negotiate: every route and field of the contract is used against every relay.
 pub const REVISION: u32 = 10;
 
 /// The revision as a relay announces it and the OpenAPI document names it:
@@ -95,66 +82,8 @@ pub fn parse_revision(value: &str) -> Option<u32> {
 
 /// The answer headers. A relay sends them on every answer of a route, a refusal included.
 pub mod answer_headers {
-    /// The contract revision the relay serves, as [`crate::revision`] writes it. A relay from
-    /// before revision 1 does not send it; a node reads its absence as revision 0.
+    /// The contract revision the relay serves, as [`crate::revision`] writes it.
     pub const REVISION: &str = "X-LastDB-Relay-Revision";
-}
-
-/// An addition to the contract that a node uses only on a relay that serves it, named once here
-/// with the revision it arrived in. A node never chooses on the relay's name or `User-Agent`;
-/// it asks [`supports`]. When the relay is too old, the node leaves out an optional field or holds
-/// that one operation with a status that says the relay must be upgraded, and keeps no older
-/// fallback path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Feature {
-    /// The publisher can list and fence stream positions by writer and device.
-    WriterQualifiedStreams,
-    /// `blob.drop` accepts up to [`MAX_DROP_HEADS`] (1024) fenced stream heads instead of
-    /// [`LEGACY_MAX_DROP_HEADS`] (32).
-    ExpandedDropHeads,
-    /// `database.reset`: the publisher erases a personal database with no tombstone.
-    DatabaseReset,
-    /// `log.changed`: one version for each of up to 64 databases.
-    ChangedDatabases,
-}
-
-impl Feature {
-    /// Every feature, oldest first. A node reports each one for its relay.
-    pub const ALL: [Self; 4] = [
-        Self::WriterQualifiedStreams,
-        Self::ExpandedDropHeads,
-        Self::DatabaseReset,
-        Self::ChangedDatabases,
-    ];
-
-    /// The revision that first serves the feature.
-    #[must_use]
-    pub const fn since(self) -> u32 {
-        match self {
-            Self::WriterQualifiedStreams => 3,
-            Self::ExpandedDropHeads => 8,
-            Self::DatabaseReset => 9,
-            Self::ChangedDatabases => 10,
-        }
-    }
-
-    /// The name a status message uses for the feature.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::WriterQualifiedStreams => "writer_qualified_streams",
-            Self::ExpandedDropHeads => "expanded_drop_heads",
-            Self::DatabaseReset => "database_reset",
-            Self::ChangedDatabases => "changed_databases",
-        }
-    }
-}
-
-/// Whether a relay that announced `revision` (`None`: it announced none, revision 0) serves
-/// `feature`.
-#[must_use]
-pub fn supports(revision: Option<u32>, feature: Feature) -> bool {
-    revision.unwrap_or(0) >= feature.since()
 }
 
 /// The request headers. Every request carries all of them: the relay checks the signature over

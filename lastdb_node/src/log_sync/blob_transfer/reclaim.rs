@@ -11,9 +11,6 @@ use crate::log_sync::relay::{CallError, RelayClient};
 
 /// The most digests one `blob.drop` names.
 pub(in crate::log_sync) const DROP_BATCH: usize = relay_protocol::MAX_DROP_DIGESTS;
-/// The most stream heads one `blob.drop` names on revision 8+ relays.
-const DROP_HEADS: usize = relay_protocol::MAX_DROP_HEADS;
-
 /// A stream and the sequence number of its head, as a `blob.drop` names it.
 pub(in crate::log_sync) type HeadAt = relay_protocol::StreamPosition;
 
@@ -34,19 +31,6 @@ fn heads_moved(error: &CallError) -> bool {
 const MAX_LISTED_BLOBS: usize = 1_000_000;
 
 impl RelayClient {
-    /// Maximum fenced stream heads accepted by `blob.drop` on this relay's announced revision:
-    /// 1024 on revision 8+, and 32 on older (`1.7` and earlier) relays.
-    pub(in crate::log_sync) fn max_drop_heads(&self) -> usize {
-        if relay_protocol::supports(
-            self.announced_revision(),
-            relay_protocol::Feature::ExpandedDropHeads,
-        ) {
-            DROP_HEADS
-        } else {
-            relay_protocol::LEGACY_MAX_DROP_HEADS
-        }
-    }
-
     /// Every committed blob of the database on the relay, all pages: digest to length.
     pub(in crate::log_sync) async fn blob_list(
         &self,

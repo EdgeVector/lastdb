@@ -28,17 +28,11 @@ use types::{id_ok, spool_cap, State};
 
 /// The folder of sealed files, beside the main home's runs.
 pub(in crate::storage) const FILES_DIR: &str = disk_format::layout::ACCEPTED_FILES_DIR;
-/// The spool folder of builds before the spool moved into the store.
-pub(in crate::storage) const OLD_DIR: &str = disk_format::layout::RETIRED_ACCEPTED_DIR;
 pub(super) const MAX_PAGE: u32 = 90;
 /// Deletes in one commit of a reset, below the operation limit of a commit.
 const CLEAR_PART: usize = 8_192;
 /// Bytes of entries in one commit of a reset that puts a device's own entries back.
 const CLEAR_PART_BYTES: usize = 32 << 20;
-
-const OLD_SPOOL: &str = "this home holds the spool of an older build (data/disk-run/accepted-v1); \
-start that build until `lastdb status` shows every write acknowledged, stop it, move \
-data/disk-run/accepted-v1 to the Trash, then start this build";
 
 #[derive(Default)]
 struct Inner {
@@ -84,8 +78,7 @@ pub(in crate::storage) struct Log {
 }
 
 impl Log {
-    /// Open the spool of a captured home. Only a home that still has the spool folder of an
-    /// older build is refused; any other fault blocks the spool and is reported in its status.
+    /// Open the spool of a captured home. A fault blocks the spool and is reported in its status.
     pub(in crate::storage) fn open(
         physical: &V2Home,
         frontiers: Frontiers,
@@ -93,9 +86,6 @@ impl Log {
         initializing: bool,
     ) -> StorageResult<Self> {
         let home = physical.path();
-        if home.join(OLD_DIR).symlink_metadata().is_ok() {
-            return Err(crate::storage::error::StorageError::invalid(OLD_SPOOL));
-        }
         let dir = home.join(FILES_DIR);
         let mut inner = Inner::default();
         if inner

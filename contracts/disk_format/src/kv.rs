@@ -23,10 +23,6 @@ pub const ACCEPTED_ENTRIES_COLLECTION: &str = "accepted_entries";
 pub const ACCEPTED_STATE_COLLECTION: &str = "accepted_state";
 /// Fixed key inside [`ACCEPTED_STATE_COLLECTION`].
 pub const ACCEPTED_STATE_KEY: &str = "state";
-/// Legacy spool collection cleared on reset/restore.
-pub const LEGACY_ACCEPTED_IDS_COLLECTION: &str = "accepted_ids";
-/// Legacy spool collection cleared on reset/restore.
-pub const LEGACY_ACCEPTED_ID_ORDER_COLLECTION: &str = "accepted_id_order";
 
 /// Map a logical namespace name to its physical `disk-run` collection name.
 #[must_use]
@@ -54,8 +50,6 @@ pub const INLINE_FILE_FAMILY: &str = "fi";
 pub const DELETE_AUDIT_FAMILY: &str = "dellog";
 /// Fixed key in `records` holding `versions::KEY_FORMAT_VALUE`.
 pub const CURRENT_KEY_FORMAT_KEY: &str = "layout:keys";
-/// Retired prefix refused on open/validation in `records`.
-pub const RETIRED_ADE_PREFIX: &str = "ade:";
 
 // --- `cas_blobs` (`disk-cas`) prefixes ---
 
@@ -108,20 +102,6 @@ pub const SIGNED_LOG_SHARE_MINE_PREFIX: &str = "share/mine/";
 pub const AUTHOR_CLOCK_PREFIX: &str = "mutation_author_clock:";
 pub const CHANGES_PREFIX: &str = "changes:";
 pub const LOCAL_AUTHOR_KEY: &str = "portable-local-author";
-
-/// Retired metadata prefixes refused on open/validation.
-pub const RETIRED_META_PREFIXES: &[&str] = &[
-    "portable-entry:",
-    "portable-inbox:",
-    "portable-inbox-index:",
-    "portable-progress:",
-    "portable-schema:",
-    "portable-schema-versions:",
-    "portable-replay-state",
-    "portable-restore-owner",
-    "portable-last-applied-peer",
-    "native-shared-schema-scope",
-];
 
 // --- `schema_states` prefixes & bounds ---
 

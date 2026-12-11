@@ -111,23 +111,11 @@ pub(crate) fn inspect_v2_rotations(
             return Err("invalid registry list: key_rotation must be an object".into());
         };
         match serde_json::from_value::<SignedAppKeyRotation>(raw.clone()) {
-            Ok(rot)
-                if rot
-                    .statement
-                    .kind
-                    .as_deref()
-                    .is_none_or(|k| k == APP_KEY_ROTATION_KIND) =>
-            {
+            Ok(rot) if rot.statement.kind == APP_KEY_ROTATION_KIND => {
                 verify_key_rotation(&rot)?;
                 verified.push(rot);
             }
-            Ok(rot)
-                if rot
-                    .statement
-                    .kind
-                    .as_deref()
-                    .is_some_and(|k| k.starts_with("lastdb:app-key-rotation:v")) =>
-            {
+            Ok(rot) if rot.statement.kind.starts_with("lastdb:app-key-rotation:v") => {
                 future.push(verify_future_rotation(
                     rot_obj,
                     "newer key rotation statement version",
@@ -136,7 +124,7 @@ pub(crate) fn inspect_v2_rotations(
             Ok(rot) => {
                 return Err(format!(
                     "unsupported key rotation statement kind '{}'",
-                    rot.statement.kind.unwrap_or_default()
+                    rot.statement.kind
                 ));
             }
             Err(de_err) => {
@@ -175,22 +163,14 @@ fn verify_future_rotation(
     {
         return Err(invalid());
     }
-    if let Some(stmt_old) = stmt.get("old_publisher_key").filter(|v| !v.is_null()) {
-        if stmt_old.as_str() != Some(old_key) {
-            return Err(invalid());
-        }
+    if str_field(stmt, "old_publisher_key", detail)? != old_key {
+        return Err(invalid());
     }
-    let stmt_kind = match stmt.get("kind").filter(|v| !v.is_null()) {
-        Some(val) => {
-            let k = val.as_str().ok_or_else(invalid)?;
-            if !k.starts_with("lastdb:app-key-rotation:v") {
-                return Err(invalid());
-            }
-            Some(k)
-        }
-        None => None,
-    };
-    let has_future_delta = stmt_kind.is_some_and(|k| k != APP_KEY_ROTATION_KIND)
+    let stmt_kind = str_field(stmt, "kind", detail)?;
+    if !stmt_kind.starts_with("lastdb:app-key-rotation:v") {
+        return Err(invalid());
+    }
+    let has_future_delta = stmt_kind != APP_KEY_ROTATION_KIND
         || rot_obj
             .keys()
             .any(|k| !KNOWN_ENVELOPE_FIELDS.contains(&k.as_str()))

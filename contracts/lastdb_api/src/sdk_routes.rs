@@ -1,13 +1,20 @@
-//! Typed wire DTOs for the 6 SDK `/api/*` routes and CLI JSON outputs (`lastdb status --json`, `lastdb ops --json`).
+//! Types of the SDK `/api/*` routes and of the CLI JSON outputs (`lastdb status --json`,
+//! `lastdb ops --json`).
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+
+use crate::owner_admin::StatusDatabasesSummary;
+use crate::owner_status::StatusCloudSync;
+use crate::schema_def::{SchemaAlternateKeyState, SchemaListRow, SchemaWithState};
+#[cfg(feature = "schema")]
+use crate::types::Nullable;
 
 /// `GET /api/version` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct VersionReply {
     pub ok: bool,
     pub api_version: u32,
@@ -15,16 +22,14 @@ pub struct VersionReply {
     pub capabilities: BTreeMap<String, bool>,
     pub extensions: Vec<String>,
     pub instance_id: String,
-    pub min_supported_api_version: u32,
+    /// The one app API version this node binds.
     pub app_api_version: u32,
-    pub min_supported_app_api_version: u32,
-    pub current_outbox_format_version: u32,
-    pub min_supported_outbox_format_version: u32,
 }
 
 /// `GET /api/system/auto-identity` reply body (raw JSON, no `ok` envelope).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct AutoIdentityReply {
     pub user_id: String,
     pub user_hash: String,
@@ -34,34 +39,30 @@ pub struct AutoIdentityReply {
 /// `GET /api/schemas` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct SchemasListReply {
     pub ok: bool,
     pub user_hash: String,
-    pub schemas: Vec<Value>,
+    pub schemas: Vec<SchemaListRow>,
     pub count: usize,
-    #[serde(default)]
     pub ready: bool,
-    #[serde(default)]
     pub counts_included: bool,
-    #[serde(default)]
     pub full_included: bool,
-    #[serde(default)]
     pub identity_algo_version: u32,
-    #[serde(default)]
     pub newer_identity_algo_count: usize,
-    #[serde(default)]
     pub newer_identity_algo_schemas: Vec<String>,
 }
 
 /// `GET /api/schema/{name}` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct SchemaDetailReply {
     pub ok: bool,
     pub user_hash: String,
-    pub schema: Value,
-    #[serde(default)]
-    pub key_states: BTreeMap<String, Value>,
+    pub schema: SchemaWithState,
+    /// The state of each alternate key, by marked field name. Empty when the schema has none.
+    pub key_states: BTreeMap<String, SchemaAlternateKeyState>,
 }
 
 /// `POST /api/databases` request body.
@@ -75,6 +76,7 @@ pub struct CreateDatabaseRequest {
         default,
         skip_serializing_if = "Option::is_none"
     )]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub database_id: Option<String>,
 }
 
@@ -85,57 +87,88 @@ pub struct CreateDatabaseRequest {
 pub struct AcceptDatabaseLinkRequest {
     pub link: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub name: Option<String>,
 }
 
 /// `lastdb status --json` output shape.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct CliStatusJson {
     pub home: String,
     pub socket: String,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub relay_url: Option<String>,
     pub app_socket: String,
     pub running: bool,
     pub daemon_status: String,
     pub daemon_pid_alive: bool,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub health_error: Option<String>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub daemon_build: Option<String>,
     pub cli_build: String,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub build_agreement: Option<String>,
-    pub cloud_sync: Option<Value>,
-    pub warm_set: Option<Value>,
+    /// `status.cloud_sync` of the daemon; null when it is not running.
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<StatusCloudSync>"))]
+    pub cloud_sync: Option<StatusCloudSync>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<CliWarmSet>"))]
+    pub warm_set: Option<CliWarmSet>,
     pub notes: Vec<String>,
-    pub databases: Option<Value>,
-    #[serde(default)]
+    /// `status.databases` of the daemon; null when it is not running.
+    #[cfg_attr(
+        feature = "schema",
+        schemars(with = "Nullable<StatusDatabasesSummary>")
+    )]
+    pub databases: Option<StatusDatabasesSummary>,
     pub telemetry_enabled: bool,
     pub upgrade: String,
+}
+
+/// The warm set counters of `lastdb status --json`, from `native_disk` of `/api/db/native-status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CliWarmSet {
+    pub records: u64,
+    pub used_bytes: u64,
+    pub limit_bytes: u64,
+    pub hits: u64,
+    pub misses: u64,
+    pub purged: u64,
 }
 
 /// One row of `calls` in `GET /api/ops` and `lastdb ops --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct OpsCallRow {
     pub caller: String,
-    #[serde(default)]
+    /// The X-LastDB-Client name; null when the caller sent none.
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub client: Option<String>,
     pub call: String,
     pub count: u64,
     pub items: u64,
     pub total_ns: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub mean_ns: Option<u64>,
     pub slowest_ns: u64,
-    #[serde(default)]
+    /// Refused calls by error code.
     pub refused: BTreeMap<String, u64>,
 }
 
 /// One row of `schemas` in `GET /api/ops` and `lastdb ops --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct OpsSchemaRow {
     pub caller: String,
-    #[serde(default)]
+    /// The X-LastDB-Client name; null when the caller sent none.
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub client: Option<String>,
     pub schema: String,
     pub op: String,
@@ -146,6 +179,7 @@ pub struct OpsSchemaRow {
 /// One phase row inside [`OpsWritePhases`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct OpsWritePhaseRow {
     pub phase: String,
     pub total_ns: u64,
@@ -155,6 +189,7 @@ pub struct OpsWritePhaseRow {
 /// Write phase timing summary in `GET /api/ops` and `lastdb ops --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct OpsWritePhases {
     pub writes: u64,
     pub phases: Vec<OpsWritePhaseRow>,
@@ -163,6 +198,7 @@ pub struct OpsWritePhases {
 /// Live `GET /api/ops` and `lastdb ops --json` output shape.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct CliOpsJson {
     pub ok: bool,
     pub user_hash: String,
@@ -170,18 +206,52 @@ pub struct CliOpsJson {
     pub calls: Vec<OpsCallRow>,
     pub schemas: Vec<OpsSchemaRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "OpsWritePhases"))]
     pub write_phases: Option<OpsWritePhases>,
 }
 
-/// Historical `lastdb ops --since <window> --json` output shape.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// What the history lines of a `lastdb ops --since` window cover.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CliOpsWindow {
+    pub since_secs: u64,
+    /// Unix seconds of the oldest line; null when the window holds no line.
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub from_ts: Option<u64>,
+    /// Unix seconds of the window end; null when the window holds no line.
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub to_ts: Option<u64>,
+    pub lines: u64,
+    /// The count of daemon runs the lines come from.
+    pub daemons: u64,
+    pub builds: Vec<String>,
+    pub skipped_lines: u64,
+    pub skipped_files: u64,
+}
+
+/// Commit log flushes summed over a `lastdb ops --since` window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CliOpsCommitLog {
+    pub flushes: u64,
+    pub flush_micros: u64,
+    pub mean_flush_micros: u64,
+    pub max_memory_commits: u64,
+    pub max_memory_bytes: u64,
+}
+
+/// Historical `lastdb ops --since <window> --json` output shape.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct CliOpsSinceJson {
-    pub window: Value,
+    pub window: CliOpsWindow,
     pub calls: Vec<OpsCallRow>,
     pub schemas: Vec<OpsSchemaRow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub write_phases: Option<OpsWritePhases>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub commit_log: Option<Value>,
+    pub write_phases: OpsWritePhases,
+    /// Null when no line of the window carries commit log counters.
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<CliOpsCommitLog>"))]
+    pub commit_log: Option<CliOpsCommitLog>,
 }

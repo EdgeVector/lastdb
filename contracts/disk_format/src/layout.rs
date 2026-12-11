@@ -1,4 +1,4 @@
-//! Canonical LastDB home directory filenames, Unix permission modes, retired paths,
+//! Canonical LastDB home directory filenames, Unix permission modes,
 //! and the single canonical snapshot file whitelist.
 
 use crate::binary::{CURRENT_FILE, RUNS_DIR, RUN_HOME_MARKER, RUN_SUFFIX};
@@ -128,21 +128,9 @@ pub const UPGRADE_SETUP_PENDING_FILE: &str = "setup-pending";
 pub const UPGRADE_LIST_CACHE_DIR: &str = "list-cache";
 /// Saved pre-adopt service job definition (`<home>/upgrade/job-definition.before-adopt`).
 pub const UPGRADE_BEFORE_ADOPT_FILE: &str = "job-definition.before-adopt";
-/// Retired legacy preview mailbox invites directory (`<home>/mailbox-invites`); kept for disk-format manifest compatibility.
-pub const MAILBOX_INVITES_DIR: &str = "mailbox-invites";
-/// Retired legacy preview mailbox requests directory (`<home>/mailbox-requests`); kept for disk-format manifest compatibility.
-pub const MAILBOX_REQUESTS_DIR: &str = "mailbox-requests";
-/// Retired legacy preview mailbox joins directory (`<home>/mailbox-joins`); kept for disk-format manifest compatibility.
-pub const MAILBOX_JOINS_DIR: &str = "mailbox-joins";
 /// Opt-out marker (`<home>/mailbox-disabled`). A regular file turns mailbox off.
 /// Missing means on. Not part of a snapshot.
 pub const MAILBOX_DISABLED_FILE: &str = "mailbox-disabled";
-/// Retired legacy preview grant sidecar suffix (`<address>.grant`); kept for disk-format manifest compatibility.
-pub const MAILBOX_GRANT_SUFFIX: &str = ".grant";
-/// Retired legacy preview join sidecar suffix (`<address>.join`); kept for disk-format manifest compatibility.
-pub const MAILBOX_JOIN_SUFFIX: &str = ".join";
-/// Retired legacy preview upload-URL sidecar suffix (`<address>.upload`); kept for disk-format manifest compatibility.
-pub const MAILBOX_UPLOAD_SUFFIX: &str = ".upload";
 
 // --- Managed apps root & registry cache entries (`<apps_root>/...`, `<state>/...`) ---
 
@@ -194,8 +182,6 @@ pub const CAS_DIR: &str = "disk-cas";
 pub const LOCAL_DIR: &str = "local";
 /// Encrypted local-file-reference catalog (`0o600`, excluded from snapshots).
 pub const LOCAL_FILE_REFS_FILE: &str = "local-file-refs.enc";
-/// Legacy plaintext local-file-reference catalog migrated/deleted on open.
-pub const LEGACY_LOCAL_FILE_REFS_FILE: &str = "local-file-refs.json";
 /// Per-run-home exclusive flock file (`disk-run/LOCK`, `disk-cas/LOCK`).
 pub const LOCK_FILE: &str = "LOCK";
 /// Spooled accepted-file sidecar directory (`disk-run/accepted-files`).
@@ -205,11 +191,6 @@ pub const ACCEPTED_FILES_DIR: &str = "accepted-files";
 pub const PREARM_READY_FILE: &str = ".signed-initial-snapshot";
 pub const PREARM_STAGING_FILE: &str = ".signed-initial-snapshot-staging";
 pub const PREARM_SOURCE_FRONTIER_FILE: &str = "source-frontier";
-
-/// Retired paths refused on open/preflight.
-pub const RETIRED_SHARED_DIR: &str = "disk-private";
-pub const RETIRED_ACCEPTED_DIR: &str = "accepted-v1";
-pub const RETIRED_RECEIVED_DATABASES_DIR: &str = "received-databases";
 
 // --- Single canonical snapshot file whitelist ---
 

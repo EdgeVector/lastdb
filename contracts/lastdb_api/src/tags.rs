@@ -238,7 +238,112 @@ impl schemars::JsonSchema for ConstTrue {
     }
 }
 
-/// Define a zero-sized string literal tag type whose schema is `{"const": $lit}` (or `{"type": "string", "enum": [$lit]}`).
+/// Boolean constant `false` (emits `{"type": "boolean", "const": false}`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ConstFalse;
+
+impl Serialize for ConstFalse {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_bool(false)
+    }
+}
+
+impl<'de> Deserialize<'de> for ConstFalse {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        if bool::deserialize(d)? {
+            Err(serde::de::Error::custom("expected false"))
+        } else {
+            Ok(Self)
+        }
+    }
+}
+
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for ConstFalse {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ConstFalse".into()
+    }
+
+    fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "boolean", "const": false })
+    }
+}
+
+/// JSON `null` and nothing else. Used for a reply field the node always sends as null.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NullValue;
+
+impl Serialize for NullValue {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_unit()
+    }
+}
+
+impl<'de> Deserialize<'de> for NullValue {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        <()>::deserialize(d).map(|()| Self)
+    }
+}
+
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for NullValue {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "NullValue".into()
+    }
+
+    fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "null" })
+    }
+}
+
+/// The empty JSON object `{}` and nothing else.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EmptyObject;
+
+impl Serialize for EmptyObject {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        s.serialize_map(Some(0))?.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for EmptyObject {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let map = serde_json::Map::<String, serde_json::Value>::deserialize(d)?;
+        if map.is_empty() {
+            Ok(Self)
+        } else {
+            Err(serde::de::Error::custom("expected an empty object"))
+        }
+    }
+}
+
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for EmptyObject {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "EmptyObject".into()
+    }
+
+    fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "object", "maxProperties": 0, "additionalProperties": false })
+    }
+}
+
+/// Define a zero-sized literal tag type. `const`: a string whose schema is `{"const": $lit}`.
+/// `enum`: a string whose schema is `{"type": "string", "enum": [$lit]}`. `int`: an unsigned
+/// integer whose schema is `{"type": "integer", "const": $lit}`.
 #[macro_export]
 macro_rules! define_literal_tag {
     (const $name:ident = $lit:literal) => {
@@ -253,7 +358,7 @@ macro_rules! define_literal_tag {
 
         impl<'de> serde::Deserialize<'de> for $name {
             fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-                let s = String::deserialize(d)?;
+                let s = <String as serde::Deserialize>::deserialize(d)?;
                 if s == $lit {
                     Ok(Self)
                 } else {
@@ -277,6 +382,41 @@ macro_rules! define_literal_tag {
             }
         }
     };
+    (int $name:ident = $lit:literal) => {
+        #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+        pub struct $name;
+
+        impl serde::Serialize for $name {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                s.serialize_u64($lit)
+            }
+        }
+
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                if <u64 as serde::Deserialize>::deserialize(d)? == $lit {
+                    Ok(Self)
+                } else {
+                    Err(serde::de::Error::custom(concat!("expected ", $lit)))
+                }
+            }
+        }
+
+        #[cfg(feature = "schema")]
+        impl schemars::JsonSchema for $name {
+            fn inline_schema() -> bool {
+                true
+            }
+
+            fn schema_name() -> std::borrow::Cow<'static, str> {
+                stringify!($name).into()
+            }
+
+            fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                schemars::json_schema!({ "type": "integer", "const": $lit })
+            }
+        }
+    };
     (enum $name:ident = $lit:literal) => {
         #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
         pub struct $name;
@@ -289,7 +429,7 @@ macro_rules! define_literal_tag {
 
         impl<'de> serde::Deserialize<'de> for $name {
             fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-                let s = String::deserialize(d)?;
+                let s = <String as serde::Deserialize>::deserialize(d)?;
                 if s == $lit {
                     Ok(Self)
                 } else {

@@ -107,7 +107,7 @@ where
     let revision_pattern = format!("^{PROTOCOL}\\.[0-9]+$");
     let announced = json!({
         (answer_headers::REVISION): {
-            "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+            "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
             "required": true,
             "schema": { "type": "string", "pattern": revision_pattern }
         }

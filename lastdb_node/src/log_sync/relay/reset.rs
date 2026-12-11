@@ -1,6 +1,6 @@
 //! `database.reset`: the publisher erases what the relay holds of a personal database.
 
-use relay_protocol::{DatabaseReset, DatabaseResetRequest, Feature, StreamPosition};
+use relay_protocol::{DatabaseReset, DatabaseResetRequest, StreamPosition};
 
 use super::{RelayClient, StreamHead};
 
@@ -18,14 +18,6 @@ impl RelayClient {
         publisher_hex: &str,
         streams: &[StreamHead],
     ) -> Result<(), String> {
-        let announced = self.announced_revision();
-        if !relay_protocol::supports(announced, Feature::DatabaseReset) {
-            return Err(format!(
-                "the relay does not erase a database yet (it serves relay protocol revision {}, and the erase needs {}); the old backup is unchanged",
-                announced.map_or_else(|| "unknown".to_owned(), |rev| rev.to_string()),
-                Feature::DatabaseReset.since()
-            ));
-        }
         if let Some(other) = streams.iter().find(|s| s.writer != publisher_hex) {
             return Err(format!(
                 "the relay holds a stream of another key ({}) in this database; only a personal database that no one else writes can be erased",

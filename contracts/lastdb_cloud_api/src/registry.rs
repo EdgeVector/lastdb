@@ -106,20 +106,18 @@ pub struct InterfaceAccess {
     pub extensions: Vec<String>,
 }
 
-/// Dependency declaration, retaining the exact historical signature shape.
+/// Dependency declaration: app ids mapped to npm-compatible version ranges.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(untagged)]
 pub enum Dependencies {
-    /// Historical app ids without version requirements.
-    Legacy(Vec<String>),
     /// App ids mapped to npm-compatible version ranges.
     Ranges(BTreeMap<String, String>),
 }
 
 impl Default for Dependencies {
     fn default() -> Self {
-        Self::Legacy(Vec::new())
+        Self::Ranges(BTreeMap::new())
     }
 }
 

@@ -1,4 +1,4 @@
-//! Canonical `POST /v1/write` request, file attachment, and reply DTOs.
+//! `POST /v1/write` request, file attachment, and reply types.
 
 use serde::{Deserialize, Serialize};
 
@@ -174,14 +174,14 @@ pub struct WriteDelete {
     pub revision: String,
 }
 
-/// One mutation: a create, a replace, or a delete. The node refuses a list that breaks those shapes with HTTP 400 and sets error.index. A condition that does not hold is HTTP 409. reason is exists, absent, or revision.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(untagged)]
-pub enum WriteItem {
-    Create(WriteCreate),
-    Replace(WriteReplace),
-    Delete(WriteDelete),
+crate::unions::tagged_union! {
+    /// One mutation, selected by op: a create, a replace, or a delete. The node refuses a list that breaks those shapes with HTTP 400 and sets error.index. A condition that does not hold is HTTP 409. reason is exists, absent, or revision.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum WriteItem by "op" {
+        Create(WriteCreate) = "create",
+        Replace(WriteReplace) = "replace",
+        Delete(WriteDelete) = "delete",
+    }
 }
 
 /// Every mutation names the same database. The list commits all or nothing. An empty list is HTTP 400.
@@ -217,4 +217,13 @@ pub struct WriteResult {
     /// The new revision of each mutation, in request order.
     #[cfg_attr(feature = "schema", schemars(extend("minItems" = 1)))]
     pub revisions: Vec<String>,
+}
+
+/// `POST /v1/write` success reply: 200 applied or 202 pending.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(untagged)]
+pub enum WriteReply {
+    Applied(WriteResult),
+    Pending(WritePending),
 }

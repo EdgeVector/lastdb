@@ -286,7 +286,7 @@ async fn pass(
         settle_not_due(ctx, counter).await?;
         return Ok(Pass::NotDue);
     }
-    let limit = client.max_drop_heads();
+    let limit = relay_protocol::MAX_DROP_HEADS;
     let heads = other_heads(ctx, &streams, fence_members);
     if heads.len() > limit {
         return Ok(Pass::TooManyStreams(head.writer_seq, limit));

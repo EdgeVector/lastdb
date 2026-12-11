@@ -17,45 +17,23 @@ pub(crate) struct CloudSyncStatus {
     pub(crate) snapshot: SnapshotStatus,
     /// What the relay held of the personal database after the last sweep of this node.
     pub(crate) reclaim: ReclaimStatus,
-    /// The contract revision of the relay this node syncs with, and which features it serves.
+    /// The contract revision of the relay this node syncs with.
     pub(crate) relay: RelayStatus,
 }
 
-/// The object `cloud_sync.relay` of `/api/status`: what the relay this node syncs with named on
-/// its last answer of a sync turn. Both fields are empty until the relay answered.
+/// The object `cloud_sync.relay` of `/api/status`: the contract revision the relay this node
+/// syncs with named on its last answer of a sync turn. Empty until the relay named one.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct RelayStatus {
-    /// The contract revision within protocol `relay_protocol::PROTOCOL` (2 for `1.2`); 0 for a
-    /// relay from before revisions, which names none.
+    /// The contract revision within protocol `relay_protocol::PROTOCOL` (2 for `1.2`).
     pub(crate) revision: Option<u32>,
-    /// Each `relay_protocol::Feature`, and whether this relay serves it.
-    pub(crate) features: Vec<FeatureStatus>,
-}
-
-/// One feature of [`RelayStatus`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct FeatureStatus {
-    pub(crate) name: &'static str,
-    /// The revision that first serves it.
-    pub(crate) since: u32,
-    /// `relay_protocol::supports` for the relay's revision.
-    pub(crate) supported: bool,
 }
 
 impl RelayStatus {
     /// The status of a relay that named `revision`.
     pub(super) fn of(revision: u32) -> Self {
-        let features = relay_protocol::Feature::ALL
-            .into_iter()
-            .map(|feature| FeatureStatus {
-                name: feature.name(),
-                since: feature.since(),
-                supported: relay_protocol::supports(Some(revision), feature),
-            })
-            .collect();
         Self {
             revision: Some(revision),
-            features,
         }
     }
 }

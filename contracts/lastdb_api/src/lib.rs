@@ -1,9 +1,24 @@
-//! Canonical LastDB Unix-socket API contract.
+//! The LastDB wire format.
 //!
-//! This crate is pure data and pure validation: no filesystem, network, clock,
-//! randomness, or runtime dependencies. `lastdb_node` binds its Unix-socket handlers
-//! to these types and constants, and the `lastdb-api-openapi` binary (feature `schema`)
-//! emits `contracts/snapshots/lastdb-app-api.openapi.json`.
+//! This crate is the only definition of the LastDB wire format: every route of the app
+//! socket and the owner socket, every request and reply body, the one error envelope, the
+//! app manifest, and the environment the launcher gives an app.
+//!
+//! - Every server handler, the CLI and both SDKs use these types. There are no shadow
+//!   types: a component that needs a body shape imports it from here, and does not
+//!   restate it with its own struct or with `serde_json::Value`.
+//! - Every request and reply object is closed (`deny_unknown_fields`). The only open JSON
+//!   is record field values ([`FieldValues`]) and app-chosen mailbox payloads.
+//! - [`route::ROUTES`] lists every route. Each route is a marker type that implements
+//!   [`Route`] with its method, path, request type and reply type.
+//! - Any change to a type here changes the generated OpenAPI documents and bumps
+//!   [`API_VERSION`] in the same change. A node and a client agree on one version; there
+//!   is no supported range and no compatibility shape.
+//!
+//! The crate is pure data and pure validation: no filesystem, network, clock, randomness
+//! or runtime dependencies. With feature `schema`, the `lastdb-api-openapi` binary emits
+//! `contracts/snapshots/lastdb-app-api.openapi.json` and (`--owner`)
+//! `contracts/snapshots/lastdb-owner-api.openapi.json`.
 
 pub mod access;
 pub mod app_bind;
@@ -13,16 +28,22 @@ pub mod databases_reply;
 pub mod databases_req;
 pub mod error;
 pub mod limits;
+pub mod local;
 pub mod mailbox;
 #[cfg(feature = "schema")]
 pub mod openapi;
 pub mod owner;
 pub mod owner_admin;
+pub mod owner_db;
+pub mod owner_status;
 pub mod range;
 pub mod read;
+pub mod route;
+pub mod schema_def;
 pub mod sdk_routes;
 pub mod tags;
 pub mod types;
+pub mod unions;
 pub mod version;
 pub mod write;
 
@@ -34,55 +55,110 @@ pub use app_bind::{AppBindExtensionReply, AppBindExtensionRequest};
 pub use behaviors::{AppBehavior, APP_BEHAVIORS};
 pub use changes::{ChangeEntry, ChangesReply, ChangesRequest};
 pub use databases_reply::{
-    DatabasesBootstrapRelayReply, DatabasesDatabaseReply, DatabasesDeclareReply,
-    DatabasesGrantMember, DatabasesGrantReply, DatabasesGrantsReply, DatabasesHead,
-    DatabasesHeadsReply, DatabasesListItem, DatabasesListReply, DatabasesMay, DatabasesPublish,
-    DatabasesPublishAttempt, DatabasesRelaysReply, DatabasesReply, DatabasesSchemasReply,
-    DatabasesShareLinkReply, DatabasesStatusReply,
+    DatabaseRowState, DatabasesBootstrapRelayReply, DatabasesDatabaseReply, DatabasesGrantMember,
+    DatabasesGrantReply, DatabasesGrantsReply, DatabasesHead, DatabasesHeadsReply,
+    DatabasesListItem, DatabasesListReply, DatabasesMay, DatabasesPublish, DatabasesPublishAttempt,
+    DatabasesRelaysReply, DatabasesReply, DatabasesShareLinkReply, DatabasesStatusReply,
+    GrantPublicationState, PendingWriteState,
 };
 pub use databases_req::{
     DatabasesAcceptLinkRequest, DatabasesBootstrapRelayRequest, DatabasesCreateRequest,
     DatabasesDeclareRequest, DatabasesGrantRequest, DatabasesGrantsRequest, DatabasesHeadsRequest,
     DatabasesListRequest, DatabasesPublicationStatusRequest, DatabasesRelaysRequest,
-    DatabasesRemoveMemberRequest, DatabasesRequest, DatabasesRetention, DatabasesSchema,
-    DatabasesSchemasRequest, DatabasesShareLinkRequest, DatabasesWriteStatusRequest,
+    DatabasesRemoveMemberRequest, DatabasesRequest, DatabasesRetention, DatabasesSchemasRequest,
+    DatabasesShareLinkRequest, DatabasesWriteStatusRequest, IntentCatalogSync,
+    DATABASES_ACTION_REPLIES,
 };
-pub use error::{normalize_status, Error, ErrorCode, ErrorEnvelope, ErrorReason};
-pub use mailbox::{MailboxReply, MailboxRequest};
+pub use error::{
+    normalize_status, Error, ErrorCode, ErrorDetail, ErrorDetailBirthPending,
+    ErrorDetailCasConflict, ErrorDetailFieldValueTooLarge, ErrorDetailQueueFull,
+    ErrorDetailReadResourceLimit, ErrorDetailRuleRefusal, ErrorDetailSchemaBlocked,
+    ErrorDetailShareConfiguration, ErrorDetailStorageFull, ErrorDetailUnknownFields,
+    ErrorDetailUpgrading, ErrorDetailWriteResourceLimit, ErrorEnvelope, ErrorReason,
+    RuleRefusalCode, ShareConfigurationCode, WriteLimitCode,
+};
+pub use local::{
+    AppAudience, AppInstall, AppManifest, AppMetadata, AppRun, AppSkill, BackgroundCommand,
+    InstallLink, InstallStep, LaunchEnvironment,
+};
+pub use mailbox::{
+    MailboxEnvironment, MailboxFetchReply, MailboxFetchRequest, MailboxHeader,
+    MailboxIdentityReply, MailboxIdentityRequest, MailboxKind, MailboxOpenReply,
+    MailboxOpenRequest, MailboxRegisterVoucherReply, MailboxRegisterVoucherRequest, MailboxReply,
+    MailboxRequest, MailboxSealReply, MailboxSealRequest, MailboxSignReply, MailboxSignRequest,
+    MailboxUploadReply, MailboxUploadRequest, MailboxVerifyReply, MailboxVerifyRequest,
+    MAILBOX_ACTION_REPLIES,
+};
 pub use owner::{
     AppBindReply, AppBindRequest, AppDeclareSchemaReply, AppDeclareSchemaRequest,
     AppRegisterAccess, AppRegisterNameList, AppRegisterReply, AppRegisterRequest,
     AppUnregisterReply, AppUnregisterRequest, BootIdentityReply, DropSchemaReply,
-    DropSchemaRequest, HealthErrorReply, HealthOkReply, PrepareStopCancelReply, PrepareStopReply,
-    PrepareStopRequest, SeedSystemSchemaReply, SeedSystemSchemaRequest,
+    DropSchemaRequest, HealthOkReply, PrepareStopCancelReply, PrepareStopReply, PrepareStopRequest,
+    SeedSystemSchemaReply, SeedSystemSchemaRequest,
 };
 pub use owner_admin::{
     AdminShedReply, AlternateIndexBody, BackupSnapshotGetReply, BackupSnapshotPostReply,
     BackupSnapshotRequest, BuildInfo, CloudWakeReply, DatabaseWriteStatusRequest,
-    DbAlternateIndexReply, DbAlternateIndexRequest, DbCleanupReply, DbCleanupRequest,
-    DbDeleteLedgerReply, DbFlushReply, DbNativeStatusReply, DbNativeStatusRequest,
-    DbSchemaRetentionPartitionsReply, DbSchemaRetentionPolicyReply, DbSchemaRetentionReply,
-    DbSchemaRetentionRequest, DbSchemasReply, DeleteLedgerBody, EnvelopeOkReply, NodeStatusBody,
-    ShedOutcome, StatusDatabasesSummary, StatusReply,
+    DbAlternateIndexAction, DbAlternateIndexReply, DbAlternateIndexRequest, DbCleanupReply,
+    DbCleanupRequest, DbDeleteLedgerReply, DbFlushReply, DbNativeStatusReply,
+    DbNativeStatusRequest, DbSchemaRetentionAction, DbSchemaRetentionPartitionsReply,
+    DbSchemaRetentionPolicyReply, DbSchemaRetentionReply, DbSchemaRetentionRequest, DbSchemasReply,
+    DeleteLedgerBody, EnvelopeOkReply, NodeStatusBody, ShedOutcome, StatusDatabasesSummary,
+    StatusReply,
+};
+pub use owner_db::{
+    BackupReclaimReport, BackupReport, BackupSnapshotReport, DbAlternateIndexSchema,
+    DbAlternateIndexWork, DbAlternateIndexWorkPhase, DbCasDeleteRecovery,
+    DbCasDeleteRecoveryOutcome, DbCleanupBoundary, DbCleanupHome, DbCleanupPhase, DbCleanupStatus,
+    DbCoreWarmBytes, DbDeleteLedgerEntry, DbLogicalInventory, DbNativeDisk, DbNativeFlush,
+    DbRetentionPolicy, DbRetentionSource, DbRunHomeDiagnostics, DbSchemaStorage,
+    DbSchemaStorageReport, DbStorageDiagnostics,
+};
+pub use owner_status::{
+    ClosedDatabaseState, StatusBlockedUpload, StatusCatchUp, StatusCatchUpPhase,
+    StatusClosedDatabaseRow, StatusCloudSync, StatusCloudSyncDatabase, StatusCloudUsage,
+    StatusCommitLog, StatusDatabaseRow, StatusDownloadSync, StatusOpenDatabaseRow, StatusReclaim,
+    StatusRelay, StatusRelayFeature, StatusSnapshot, StatusSnapshotState, StatusSpool,
+    StatusUdsPool, StatusUnavailableDatabase, StatusUploadSync,
 };
 pub use range::{
     Range, RangeAll, RangeBounds, RangeFieldFrom, RangeFieldPrefix, RangeFieldUntil, RangePrefix,
-    RangeSorted, RawRangeSelector,
+    RangeSorted,
 };
 pub use read::{
     FileInfo, InlineFileInfo, ReadByKey, ReadByRange, ReadItem, ReadKeyList, ReadKeysPage,
-    ReadRecordsPage, ReadReply, ReadRequest, ReadResult, ReadWithoutKey, Record,
+    ReadRecordsPage, ReadReply, ReadRequest, ReadResult, Record,
+};
+pub use route::{
+    BackupSnapshotQuery, Body, DeleteLedgerQuery, ListSchemasQuery, Method, NoRequest, Route,
+    RouteInfo, RouteResponse, Surface, ROUTES,
+};
+pub use schema_def::{
+    AlternateKeyFill, AppDeclareRetention, AppDeclareRetentionApplied,
+    AppDeclareRetentionStillRunning, DatabasesSchema, DeclaredSchemaType, RetentionChange,
+    RetentionStatus, SchemaAlternateKeyMark, SchemaAlternateKeyState, SchemaDefinition,
+    SchemaFieldKey, SchemaFieldOrder, SchemaFieldValueType, SchemaListRow, SchemaOrderBy,
+    SchemaOrderPart, SchemaOrderedField, SchemaRecordKeyDefinition, SchemaRecordKeyKind,
+    SchemaRecordKeys, SchemaState, SchemaType, SchemaWithState,
 };
 pub use sdk_routes::{
-    AcceptDatabaseLinkRequest, AutoIdentityReply, CliOpsJson, CliOpsSinceJson, CliStatusJson,
-    CreateDatabaseRequest, OpsCallRow, OpsSchemaRow, OpsWritePhaseRow, OpsWritePhases,
-    SchemaDetailReply, SchemasListReply, VersionReply,
+    AcceptDatabaseLinkRequest, AutoIdentityReply, CliOpsCommitLog, CliOpsJson, CliOpsSinceJson,
+    CliOpsWindow, CliStatusJson, CliWarmSet, CreateDatabaseRequest, OpsCallRow, OpsSchemaRow,
+    OpsWritePhaseRow, OpsWritePhases, SchemaDetailReply, SchemasListReply, VersionReply,
 };
-pub use tags::{AnyRole, DeclareResolution, PublishOutcome, PublishStatus, Role};
+pub use tags::{
+    AnyRole, ConstFalse, ConstTrue, DeclareResolution, EmptyObject, NullValue, OnlyFalse, OnlyTrue,
+    PublishOutcome, PublishStatus, Role,
+};
 pub use types::{
     DatabaseName, DatabaseSelector, FieldValues, Key, KeyInput, OrderValue, SchemaName,
 };
+pub use unions::ActionRequest;
+pub use version::{
+    API_VERSION, APP_API_VERSION, CAPABILITIES, CAPABILITIES_JSON, EXTENSIONS, EXTENSIONS_JSON,
+    LAUNCHER_EXTENSIONS,
+};
 pub use write::{
     FileLink, FilePatch, WriteCreate, WriteDelete, WriteItem, WriteOp, WritePending, WriteReplace,
-    WriteRequest, WriteResult,
+    WriteReply, WriteRequest, WriteResult,
 };

@@ -6,10 +6,6 @@ pub const HOME_FORMAT: u32 = 16;
 /// Exact contents of `<id>/data/laststore-pack-node-v1` for [`HOME_FORMAT`].
 pub const RECORD_NODE_BYTES: &[u8] = b"format=16\nhome=disk-run\ncas=disk-cas\n";
 
-/// Retired shared-store marker refused on open.
-pub const RETIRED_SHARED_NODE_BYTES: &[u8] =
-    b"format=15\nhome=disk-run\ncas=disk-cas\nscope=shared\n";
-
 /// Compile-time guard tying `RECORD_NODE_BYTES` to `HOME_FORMAT`.
 const _: () = {
     const PREFIX: &[u8] = b"format=";

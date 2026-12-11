@@ -68,8 +68,6 @@ fn operation_key(scope: &str) -> String {
 async fn lookup_stored(
     target: &chain_author::OwnedTarget,
     primary_key: &str,
-    app: Option<&str>,
-    operation: &str,
 ) -> Result<Option<Stored>, ChainError> {
     let manager = target.store.mutation_manager();
     if let Some(bytes) = manager
@@ -80,21 +78,6 @@ async fn lookup_stored(
         return serde_json::from_slice(&bytes)
             .map(Some)
             .map_err(|_| ChainError::Unconfirmed);
-    }
-    // Preserve recognition of non-colliding `{app}\0{operation}` retry identities committed
-    // before the `app:` prefix was introduced, while keeping `app == Some("owner")` isolated
-    // from owner-socket `"owner\0{operation}"` markers.
-    if let Some(id) = app.filter(|id| *id != "owner") {
-        let legacy_key = operation_key(&format!("{id}\0{operation}"));
-        if let Some(bytes) = manager
-            .signed_log_row(&legacy_key)
-            .await
-            .map_err(|_| ChainError::Unconfirmed)?
-        {
-            return serde_json::from_slice(&bytes)
-                .map(Some)
-                .map_err(|_| ChainError::Unconfirmed);
-        }
     }
     Ok(None)
 }
@@ -126,7 +109,7 @@ pub(crate) async fn grant(
         None => format!("owner\0{operation}"),
     };
     let key = operation_key(&scope);
-    if let Some(stored) = lookup_stored(&target, &key, app, operation).await? {
+    if let Some(stored) = lookup_stored(&target, &key).await? {
         if stored.request_hash != request_hash {
             return Err(ChainError::Conflict(
                 "Idempotency-Key was used with different grant parameters",

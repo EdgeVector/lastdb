@@ -1,39 +1,36 @@
-//! OpenAPI path, header parameter, security scheme, and response definitions for the App API.
+//! Build OpenAPI `paths` from [`crate::route::ROUTES`], plus the shared security scheme and
+//! error response. Only prose lives here; every method, path, header, body and schema name
+//! comes from the route table.
 
 use serde_json::{json, Map, Value};
 
-use crate::limits::{headers, routes};
+use crate::limits::headers::{
+    IDEMPOTENCY_KEY, RETRY_AFTER, X_LASTDB_APP, X_LASTDB_CLIENT, X_LASTDB_CONSUMER_PID,
+};
+use crate::route::{Body, Method, RouteInfo, Surface, ROUTES};
 
-const ERROR_STATUSES: &[&str] = &["400", "403", "404", "409", "413", "500", "503", "507"];
-
-struct OpSpec<'a> {
-    operation_id: &'a str,
-    summary: &'a str,
-    parameters: Vec<Value>,
-    req_schema: &'a str,
-    ok_description: &'a str,
-    ok_schema: &'a str,
-    extra_success: Option<(&'a str, &'a str, &'a str)>,
-}
+/// Error statuses an app route answers with. Every one carries an `ErrorEnvelope`.
+const APP_ERROR_STATUSES: &[&str] = &["400", "403", "404", "409", "413", "500", "503", "507"];
 
 pub(super) fn security_schemes() -> Value {
     json!({
         "app": {
             "type": "apiKey",
             "in": "header",
-            "name": headers::X_LASTDB_APP,
+            "name": X_LASTDB_APP,
             "description": "Required on the app socket. The value is the app id. An app id the node has no grant for is permission_denied. The owner socket does not require this header. The root security list allows either socket."
         }
     })
 }
 
+/// The one error response of every route.
 pub(super) fn responses() -> Value {
     json!({
         "Error": {
-            "description": "Whole-request refusal. Status 422 is returned as 400, 401 as 403, and 423 and 429 as 503. Status 500 replaces message with \"internal error\". Status 507 stays 507 and its code is internal.",
+            "description": "Every refusal, at every status (404 and 405 included). Status 422 is returned as 400, 401 as 403, and 423 and 429 as 503. Status 500 replaces message with \"internal error\".",
             "headers": {
-                (headers::RETRY_AFTER): {
-                    "description": "Seconds to wait before retrying a retryable refusal (503 busy/upgrading/birth_pending, or 400 key_filling on a whole-request refusal).",
+                (RETRY_AFTER): {
+                    "description": "Seconds to wait before retrying a retryable refusal (503, or 400 key_filling on a whole-request refusal).",
                     "required": false,
                     "schema": { "type": "integer", "minimum": 0 }
                 }
@@ -47,90 +44,43 @@ pub(super) fn responses() -> Value {
     })
 }
 
-pub(super) fn app_paths() -> Map<String, Value> {
-    let mut paths = Map::new();
-    paths.insert(routes::V1_X_MAILBOX.to_owned(), post_op(OpSpec {
-        operation_id: "mailbox",
-        summary: "App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension. No invitation or database semantics.",
-        parameters: Vec::new(), req_schema: "MailboxRequest",
-        ok_description: "The action result. Node private keys never leave the daemon.",
-        ok_schema: "MailboxReply", extra_success: None,
-    }));
-    paths.insert(
-        routes::V1_READ.to_owned(),
-        post_op(OpSpec {
-            operation_id: "read",
-            summary: "Read records or keys. Each item returns its own result or its own error.",
-            parameters: Vec::new(),
-            req_schema: "ReadRequest",
-            ok_description: "One result per read, in order. An item error is inside this body, not an HTTP error.",
-            ok_schema: "ReadReply",
-            extra_success: None,
-        }),
-    );
-    paths.insert(
-        routes::V1_WRITE.to_owned(),
-        post_op(OpSpec {
-            operation_id: "write",
-            summary: "Apply conditional mutations, or propose one. The call is the same for every database: the node does what the grants of the database let its key do. A key that may write directly commits the list, all or nothing (200, applied). A key that may only propose signs a proposal of one mutation (202, pending), and a node that may decide it publishes it or does not. A key that may do neither is refused (403). An Idempotency-Key header, a lowercase hyphenated UUID, names the proposal; without it the node makes the id.",
-            parameters: vec![idempotency_key_param(
-                "Optional lowercase hyphenated UUID naming a submitted proposal so retries return the same proposal.",
-            )],
-            req_schema: "WriteRequest",
-            ok_description: "The list is on disk. revisions follows request order.",
-            ok_schema: "WriteResult",
-            extra_success: Some((
-                "202",
-                "The node may only propose changes to this database. It signed the one mutation as a proposal and wrote no record. The write_status action of /v1/x/databases says what became of it. Before it signs, the node runs the record rule of the database on the proposal from its own store, and a change that a node that decides would not accept is refused at once and not sent: a replace or delete, by a key with the submit role, of a record another node created is 403 not_record_creator, and a change whose expected state the record does not have (a create of a record that exists, a revision the record is not at) is 409 expected_state_mismatch. Neither is retried as it is. A proposal that passes can still end not_accepted. A proposal carries one mutation and no file; a list or a file is 400.",
-                "WritePending",
-            )),
-        }),
-    );
-    paths.insert(
-        routes::V1_X_APP_BIND.to_owned(),
-        post_op(OpSpec {
-            operation_id: "app_bind",
-            summary: "Bind a capability socket for an already-registered app. Requires the app_bind extension. This extension has no version.",
-            parameters: vec![consumer_pid_param()],
-            req_schema: "AppBindExtensionRequest",
-            ok_description: "The bound socket path and scoped app data directory.",
-            ok_schema: "AppBindExtensionReply",
-            extra_success: None,
-        }),
-    );
-    paths.insert(
-        routes::V1_X_CHANGES.to_owned(),
-        post_op(OpSpec {
-            operation_id: "changes",
-            summary:
-                "Read the numbered list of changed record keys. This extension has no version.",
-            parameters: Vec::new(),
-            req_schema: "ChangesRequest",
-            ok_description: "A page of change entries, or a head with no entries.",
-            ok_schema: "ChangesReply",
-            extra_success: None,
-        }),
-    );
-    paths.insert(
-        routes::V1_X_DATABASES.to_owned(),
-        post_op(OpSpec {
-            operation_id: "databases",
-            summary: "Read schema metadata under schema read grants; database administration requires the databases extension. This extension has no version.",
-            parameters: vec![idempotency_key_param(
-                "Optional retry key (1 to 128 visible ASCII bytes): create derives a deterministic database id and birth; grant durably binds exact parameters and returns the original acknowledgement on retry.",
-            )],
-            req_schema: "DatabasesRequest",
-            ok_description: "The action's success JSON. Without the databases extension, schemas and identity aggregates contain only schemas allowed by the app's read grant.",
-            ok_schema: "DatabasesReply",
-            extra_success: None,
-        }),
-    );
-    paths
+/// Longer prose for an operation than the one-line route summary.
+fn summary(route: &RouteInfo) -> &'static str {
+    match route.operation_id {
+        "write" => "Apply conditional mutations, or propose one. The call is the same for every database: the node does what the grants of the database let its key do. A key that may write directly commits the list, all or nothing (200, applied). A key that may only propose signs a proposal of one mutation (202, pending), and a node that may decide it publishes it or does not. A key that may do neither is refused (403). An Idempotency-Key header, a lowercase hyphenated UUID, names the proposal; without it the node makes the id.",
+        "databases" => "Read schema metadata under schema read grants; database administration requires the databases extension. One closed request object per action; x-lastdb-action-replies names the reply type of each action.",
+        "mailbox" => "App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension. No invitation or database semantics. x-lastdb-action-replies names the reply type of each action.",
+        _ => route.summary,
+    }
 }
 
-fn idempotency_key_param(description: &str) -> Value {
+fn response_description(operation_id: &str, status: &str) -> &'static str {
+    match (operation_id, status) {
+        ("read", _) => "One result per read, in order. An item error is inside this body, not an HTTP error.",
+        ("write", "200") => "The list is on disk. revisions follows request order.",
+        ("write", _) => "The node may only propose changes to this database. It signed the one mutation as a proposal and wrote no record. The write_status action of /v1/x/databases says what became of it. Before it signs, the node runs the record rule of the database on the proposal from its own store, and a change that a node that decides would not accept is refused at once and not sent: a replace or delete, by a key with the submit role, of a record another node created is 403 not_record_creator, and a change whose expected state the record does not have (a create of a record that exists, a revision the record is not at) is 409 expected_state_mismatch. Neither is retried as it is. A proposal that passes can still end not_accepted. A proposal carries one mutation and no file; a list or a file is 400.",
+        ("appBind", _) => "The bound socket path and scoped app data directory.",
+        ("changes", _) => "A page of change entries, or a head with no entries.",
+        ("databases", _) => "The action's success JSON. Without the databases extension, schemas and identity aggregates contain only schemas allowed by the app's read grant.",
+        ("mailbox", _) => "The action result. Node private keys never leave the daemon.",
+        _ => "Success.",
+    }
+}
+
+fn header_description(operation_id: &str, header: &str) -> &'static str {
+    match (operation_id, header) {
+        ("write", IDEMPOTENCY_KEY) => "Optional lowercase hyphenated UUID naming a submitted proposal so retries return the same proposal.",
+        ("databases", IDEMPOTENCY_KEY) => "Optional retry key (1 to 128 visible ASCII bytes): create derives a deterministic database id and birth; grant durably binds exact parameters and returns the original acknowledgement on retry.",
+        (_, IDEMPOTENCY_KEY) => "Optional retry key (1 to 128 visible ASCII bytes; not with databaseId).",
+        (_, X_LASTDB_CONSUMER_PID) => "Optional positive process ID (> 1) of the process consuming the bound socket so the daemon retains the binding while that process or process group remains alive.",
+        (_, X_LASTDB_APP) => "Optional calling app attribution. When present and different from app_id, cross-namespace retention and field_keys limits apply.",
+        _ => "",
+    }
+}
+
+fn header_param(name: &str, description: &str) -> Value {
     json!({
-        "name": headers::IDEMPOTENCY_KEY,
+        "name": name,
         "in": "header",
         "required": false,
         "description": description,
@@ -138,79 +88,152 @@ fn idempotency_key_param(description: &str) -> Value {
     })
 }
 
-fn consumer_pid_param() -> Value {
-    json!({
-        "name": headers::X_LASTDB_CONSUMER_PID,
-        "in": "header",
-        "required": false,
-        "description": "Optional positive process ID (> 1) of the process consuming the bound socket so the daemon retains the binding while that process or process group remains alive.",
-        "schema": { "type": "string" }
-    })
+fn path_params(path: &str) -> Vec<Value> {
+    let mut params = Vec::new();
+    if path.contains("{database}") {
+        params.push(json!({
+            "name": "database",
+            "in": "path",
+            "required": true,
+            "description": "Database selector (64-hex database ID or alias, 1..=64 [A-Za-z0-9_-] bytes).",
+            "schema": { "type": "string" }
+        }));
+    }
+    if path.contains("{name}") {
+        params.push(json!({
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "URL-encoded schema name (single path segment, no slash).",
+            "schema": { "type": "string" }
+        }));
+    }
+    params
 }
 
-fn client_header_param() -> Value {
-    json!({
-        "name": headers::X_LASTDB_CLIENT,
-        "in": "header",
-        "required": false,
-        "description": "Optional client label reported by GET /api/ops.",
-        "schema": { "type": "string" }
-    })
-}
-
-fn post_op(spec: OpSpec<'_>) -> Value {
-    let mut responses = Map::new();
-    responses.insert(
-        "200".to_owned(),
-        json!({
-            "description": spec.ok_description,
-            "content": {
-                "application/json": {
-                    "schema": { "$ref": format!("#/components/schemas/{}", spec.ok_schema) }
-                }
-            }
-        }),
-    );
-    if let Some((status, description, schema)) = spec.extra_success {
-        responses.insert(
-            status.to_owned(),
+fn query_params(route: &RouteInfo) -> Vec<Value> {
+    let Some(schema) = crate::route::query_schema(route.operation_id) else {
+        return Vec::new();
+    };
+    let schema = schema.to_value();
+    let Some(props) = schema.get("properties").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    props
+        .iter()
+        .map(|(name, prop)| {
+            let mut prop = prop.clone();
+            let description = prop
+                .as_object_mut()
+                .and_then(|obj| obj.remove("description"))
+                .unwrap_or(Value::Null);
+            super::normalize::schema(&mut prop);
             json!({
+                "name": name,
+                "in": "query",
+                "required": false,
                 "description": description,
-                "content": {
-                    "application/json": {
-                        "schema": { "$ref": format!("#/components/schemas/{schema}") }
-                    }
-                }
+                "schema": prop
+            })
+        })
+        .collect()
+}
+
+fn schema_ref(name: &str) -> Value {
+    json!({ "$ref": format!("#/components/schemas/{name}") })
+}
+
+fn action_replies(operation_id: &str) -> Option<Value> {
+    let table = match operation_id {
+        "databases" => crate::DATABASES_ACTION_REPLIES,
+        "mailbox" => crate::MAILBOX_ACTION_REPLIES,
+        _ => return None,
+    };
+    let map: Map<String, Value> = table
+        .iter()
+        .map(|(action, reply)| ((*action).to_owned(), schema_ref(reply)))
+        .collect();
+    Some(Value::Object(map))
+}
+
+fn operation(route: &RouteInfo) -> Value {
+    let mut params = vec![header_param(
+        X_LASTDB_CLIENT,
+        "Optional client label reported by GET /api/ops.",
+    )];
+    params.extend(path_params(route.path));
+    params.extend(
+        route
+            .headers
+            .iter()
+            .map(|header| header_param(header, header_description(route.operation_id, header))),
+    );
+    params.extend(query_params(route));
+
+    let mut responses = Map::new();
+    for response in route.responses {
+        responses.insert(
+            response.status.to_owned(),
+            json!({
+                "description": response_description(route.operation_id, response.status),
+                "content": { "application/json": { "schema": schema_ref(response.schema) } }
             }),
         );
     }
-    for status in ERROR_STATUSES {
-        responses.insert(
-            (*status).to_owned(),
-            json!({ "$ref": "#/components/responses/Error" }),
+    let error = json!({ "$ref": "#/components/responses/Error" });
+    match route.surface {
+        Surface::App => {
+            for status in APP_ERROR_STATUSES {
+                responses.insert((*status).to_owned(), error.clone());
+            }
+        }
+        Surface::Owner => {
+            responses.insert("default".to_owned(), error);
+        }
+    }
+
+    let mut op = Map::new();
+    op.insert("operationId".to_owned(), json!(route.operation_id));
+    op.insert("summary".to_owned(), json!(summary(route)));
+    if route.surface == Surface::App {
+        op.insert("security".to_owned(), json!([{}, { "app": [] }]));
+    }
+    op.insert("parameters".to_owned(), Value::Array(params));
+    let body_required = match route.body {
+        Body::Json => Some(true),
+        Body::OptionalJson => Some(false),
+        Body::Query | Body::None => None,
+    };
+    if let Some(required) = body_required {
+        op.insert(
+            "requestBody".to_owned(),
+            json!({
+                "required": required,
+                "content": { "application/json": { "schema": schema_ref(route.request) } }
+            }),
         );
     }
-    let mut op = Map::new();
-    op.insert(
-        "operationId".to_owned(),
-        Value::String(spec.operation_id.to_owned()),
-    );
-    op.insert("summary".to_owned(), Value::String(spec.summary.to_owned()));
-    op.insert("security".to_owned(), json!([{}, { "app": [] }]));
-    let mut params = vec![client_header_param()];
-    params.extend(spec.parameters);
-    op.insert("parameters".to_owned(), Value::Array(params));
-    op.insert(
-        "requestBody".to_owned(),
-        json!({
-            "required": true,
-            "content": {
-                "application/json": {
-                    "schema": { "$ref": format!("#/components/schemas/{}", spec.req_schema) }
-                }
-            }
-        }),
-    );
     op.insert("responses".to_owned(), Value::Object(responses));
-    json!({ "post": Value::Object(op) })
+    if let Some(replies) = action_replies(route.operation_id) {
+        op.insert("x-lastdb-action-replies".to_owned(), replies);
+    }
+    Value::Object(op)
+}
+
+/// The `paths` object of one surface.
+pub(super) fn paths(surface: Surface) -> Map<String, Value> {
+    let mut paths = Map::new();
+    for route in ROUTES.iter().filter(|route| route.surface == surface) {
+        let method = match route.method {
+            Method::Get => "get",
+            Method::Post => "post",
+        };
+        let item = paths
+            .entry(route.path.to_owned())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if let Value::Object(item) = item {
+            item.insert(method.to_owned(), operation(route));
+        }
+    }
+    paths
 }

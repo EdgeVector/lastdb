@@ -1,11 +1,19 @@
-//! Canonical `POST /v1/x/databases` request DTOs (all 14 actions).
+//! `POST /v1/x/databases` requests (all 14 actions) and the reply type of each action.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 
+use crate::databases_reply::{
+    DatabasesBootstrapRelayReply, DatabasesDatabaseReply, DatabasesGrantReply,
+    DatabasesGrantsReply, DatabasesHeadsReply, DatabasesListReply, DatabasesRelaysReply,
+    DatabasesShareLinkReply, DatabasesStatusReply,
+};
 use crate::define_literal_tag;
+use crate::owner::AppDeclareSchemaReply;
+use crate::schema_def::DatabasesSchema;
+use crate::sdk_routes::SchemasListReply;
 use crate::tags::Role;
 use crate::types::DatabaseSelector;
+use crate::unions::{action_replies, tagged_union};
 
 define_literal_tag!(const ActionList = "list");
 define_literal_tag!(const ActionCreate = "create");
@@ -79,37 +87,7 @@ pub struct DatabasesRetention {
     pub confirm_expire_existing: Option<bool>,
 }
 
-/// The schema object the owner declare-schema route parses. name is required. Other fields are that object's fields.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DatabasesSchema {
-    pub name: String,
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-#[cfg(feature = "schema")]
-impl schemars::JsonSchema for DatabasesSchema {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "DatabasesSchema".into()
-    }
-
-    fn schema_id() -> std::borrow::Cow<'static, str> {
-        concat!(module_path!(), "::DatabasesSchema").into()
-    }
-
-    fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({
-            "type": "object",
-            "additionalProperties": true,
-            "required": ["name"],
-            "description": "The schema object the owner declare-schema route parses. name is required. Other fields are that object's fields.",
-            "properties": {
-                "name": { "type": "string" }
-            }
-        })
-    }
-}
-
+/// List the databases of this node: the default database, owned databases and received databases.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -147,6 +125,7 @@ pub struct DatabasesAcceptLinkRequest {
     pub name: Option<String>,
 }
 
+/// List the schemas of a database. The reply is the GET /api/schemas reply.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -305,23 +284,42 @@ pub struct DatabasesPublicationStatusRequest {
     pub writer_seq: u64,
 }
 
-/// One action. A field from another action is invalid_request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(untagged)]
-pub enum DatabasesRequest {
-    List(DatabasesListRequest),
-    Create(DatabasesCreateRequest),
-    Accept(DatabasesAcceptLinkRequest),
-    Schemas(DatabasesSchemasRequest),
-    DeclareSchema(DatabasesDeclareRequest),
-    Grant(DatabasesGrantRequest),
-    RemoveMember(DatabasesRemoveMemberRequest),
-    Grants(DatabasesGrantsRequest),
-    Heads(DatabasesHeadsRequest),
-    Relays(DatabasesRelaysRequest),
-    BootstrapRelay(DatabasesBootstrapRelayRequest),
-    ShareLink(DatabasesShareLinkRequest),
-    WriteStatus(DatabasesWriteStatusRequest),
-    PublicationStatus(DatabasesPublicationStatusRequest),
+tagged_union! {
+    /// One action, selected by action. A field from another action is invalid_request.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum DatabasesRequest by "action" {
+        List(DatabasesListRequest) = "list",
+        Create(DatabasesCreateRequest) = "create",
+        Accept(DatabasesAcceptLinkRequest) = "accept",
+        Schemas(DatabasesSchemasRequest) = "schemas",
+        DeclareSchema(DatabasesDeclareRequest) = "declare_schema",
+        Grant(DatabasesGrantRequest) = "grant",
+        RemoveMember(DatabasesRemoveMemberRequest) = "remove_member",
+        Grants(DatabasesGrantsRequest) = "grants",
+        Heads(DatabasesHeadsRequest) = "heads",
+        Relays(DatabasesRelaysRequest) = "relays",
+        BootstrapRelay(DatabasesBootstrapRelayRequest) = "bootstrap_relay",
+        ShareLink(DatabasesShareLinkRequest) = "share_link",
+        WriteStatus(DatabasesWriteStatusRequest) = "write_status",
+        PublicationStatus(DatabasesPublicationStatusRequest) = "publication_status",
+    }
+}
+
+action_replies! {
+    /// `(action, reply schema name)` for every databases action.
+    pub const DATABASES_ACTION_REPLIES;
+    DatabasesListRequest = "list" => DatabasesListReply,
+    DatabasesCreateRequest = "create" => DatabasesDatabaseReply,
+    DatabasesAcceptLinkRequest = "accept" => DatabasesDatabaseReply,
+    DatabasesSchemasRequest = "schemas" => SchemasListReply,
+    DatabasesDeclareRequest = "declare_schema" => AppDeclareSchemaReply,
+    DatabasesGrantRequest = "grant" => DatabasesGrantReply,
+    DatabasesRemoveMemberRequest = "remove_member" => DatabasesGrantReply,
+    DatabasesGrantsRequest = "grants" => DatabasesGrantsReply,
+    DatabasesHeadsRequest = "heads" => DatabasesHeadsReply,
+    DatabasesRelaysRequest = "relays" => DatabasesRelaysReply,
+    DatabasesBootstrapRelayRequest = "bootstrap_relay" => DatabasesBootstrapRelayReply,
+    DatabasesShareLinkRequest = "share_link" => DatabasesShareLinkReply,
+    DatabasesWriteStatusRequest = "write_status" => DatabasesStatusReply,
+    DatabasesPublicationStatusRequest = "publication_status" => DatabasesGrantReply,
 }

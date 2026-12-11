@@ -1,10 +1,10 @@
-//! Canonical `POST /v1/read` request, record, file, and reply DTOs.
+//! `POST /v1/read` request, record, file, and reply types.
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::ErrorEnvelope;
 use crate::range::Range;
-use crate::tags::{OnlyFalse, OnlyTrue};
+use crate::tags::OnlyTrue;
 #[cfg(feature = "schema")]
 use crate::types::Nullable;
 use crate::types::{DatabaseName, FieldValues, Key, KeyInput, SchemaName};
@@ -103,7 +103,7 @@ pub struct ReadByRange {
     pub file_dir: Option<String>,
 }
 
-/// Lists the primary keys of the schema. The node returns invalid_request on that item inside HTTP 200 when limit is 0. The page default is 100. A limit above 1000 is capped at 1000 and is not rejected. The cursor is a storage key. via, file, and file_dir are not properties of this form. The node also returns that item error when a key list sets them.
+/// Lists the primary keys of the schema. The node returns invalid_request on that item inside HTTP 200 when limit is 0. The page default is 100. A limit above 1000 is capped at 1000 and is not rejected. The cursor is a storage key. via, file, and file_dir are not properties of this form.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -124,50 +124,36 @@ pub struct ReadKeyList {
     pub cursor: Option<String>,
 }
 
-/// No key and no range, and keys_only is absent or false. The node accepts this shape and returns invalid_request on that item inside HTTP 200. A read of records still names a key or a range.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct ReadWithoutKey {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
-    pub database: Option<DatabaseName>,
-    pub schema: SchemaName,
-    /// Name of a field marked as an alternate key or as sorted. With no key and no range the node returns invalid_request on this item.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    pub via: Option<String>,
-    /// Page size. This form does not run a read.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "usize"))]
-    pub limit: Option<usize>,
-    /// Opaque token. This form does not run a read.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    pub cursor: Option<String>,
-    /// Must be false when present. Omit it for the same item error.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "OnlyFalse"))]
-    pub keys_only: Option<OnlyFalse>,
-    /// When set with no key and no range, the node returns invalid_request on this item.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "bool"))]
-    pub file: Option<bool>,
-    /// When set with no key and no range, the node returns invalid_request on this item. On a keyed read it is owner-socket only and requires file.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    pub file_dir: Option<String>,
-}
-
-/// One read. A key and a range together match none of these forms. The node still parses that combination and returns invalid_request on that item inside HTTP 200. A key list that also sets via, file, or file_dir does the same and also matches none of these forms. A keyed cursor is URL-safe base64 with no padding. A key-list cursor is a storage key. Both are opaque strings.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// One read: by one key, by a range, or a list of the schema's primary keys. A body that matches none of these forms (no key and no range without keys_only, a key and a range together, or a key list that sets via, file, or file_dir) is refused: the request is HTTP 400 invalid_request with index set to the read's position. A keyed cursor is URL-safe base64 with no padding. A key-list cursor is a storage key. Both are opaque strings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 pub enum ReadItem {
     ByKey(ReadByKey),
     ByRange(ReadByRange),
     KeyList(ReadKeyList),
-    WithoutKey(ReadWithoutKey),
+}
+
+impl<'de> Deserialize<'de> for ReadItem {
+    /// A read with `key` is a keyed read, a read with `range` is a range read, and any other
+    /// read is a key list. Each form is then parsed as a closed object.
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::Error as _;
+        let value = serde_json::Value::deserialize(d)?;
+        let Some(object) = value.as_object() else {
+            return Err(D::Error::custom("a read must be a JSON object"));
+        };
+        let (has_key, has_range) = (object.contains_key("key"), object.contains_key("range"));
+        let parsed = match (has_key, has_range) {
+            (true, true) => {
+                return Err(D::Error::custom("a read names a key or a range, not both"))
+            }
+            (true, false) => ReadByKey::deserialize(value).map(Self::ByKey),
+            (false, true) => ReadByRange::deserialize(value).map(Self::ByRange),
+            (false, false) => ReadKeyList::deserialize(value).map(Self::KeyList),
+        };
+        parsed.map_err(D::Error::custom)
+    }
 }
 
 /// `POST /v1/read` request body.
@@ -175,14 +161,15 @@ pub enum ReadItem {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ReadRequest {
-    /// At least one read and at most 64. An empty list or a longer list is HTTP 400.
+    /// At least one read and at most 64. An empty list, a longer list, or a read that matches no form is HTTP 400.
     #[cfg_attr(feature = "schema", schemars(extend("minItems" = 1, "maxItems" = 64)))]
     pub reads: Vec<ReadItem>,
 }
 
-/// Present when the record has a file. name and media_type are null when the marker has none. size is the byte length. local is the path on this device, or null when this device does not have the bytes. path is present only when the read set file to true: a string when this device has the file, null when LastDB holds the bytes and there is no folder to place them. On the app socket that folder is the grant's data folder. On the owner socket it is file_dir. Other properties are allowed.
+/// Present when the record has a file. name and media_type are null when the marker has none. size is the byte length. local is the path on this device, or null when this device does not have the bytes. path is present only when the read set file to true: a string when this device has the file, null when LastDB holds the bytes and there is no folder to place them. On the app socket that folder is the grant's data folder. On the owner socket it is file_dir.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct FileInfo {
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub name: Option<String>,
@@ -191,7 +178,11 @@ pub struct FileInfo {
     pub size: u64,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub local: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::types::present"
+    )]
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub path: Option<Option<String>>,
 }
