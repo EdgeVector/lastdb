@@ -49,6 +49,7 @@ from existing_home_proof import snapshots_on, write_after, write_before  # noqa:
 from personal_proof_nodes import ALPHA, MARK, Device, Relay, converged, create, delete, expect, replace, wait  # noqa: E402
 from personal_proof_status import swept  # noqa: E402
 from personal_proof_steps import gamma_view  # noqa: E402
+from previous_build import previous_build  # noqa: E402
 from record_runs import require  # noqa: E402
 import upgrade_cross_format  # noqa: E402
 from upgrade_stable import fetch_stable  # noqa: E402
@@ -365,7 +366,7 @@ def main():
     relay.start()
     old_args = argparse.Namespace(daemon=str(previous["daemon"]), cli=str(previous["cli"]),
                                   revision=previous["source_git_oid"])
-    old = Device("previous-build", old_args, args.output, relay)
+    old = previous_build(Device("previous-build", old_args, args.output, relay))
     old.node.version_marker = previous["version"]
     upgraded = Device("upgraded-home", args, args.output, relay)
     first = Device("restored-from-previous-snapshot", args, args.output, relay)

@@ -26,6 +26,11 @@ def reply_body(reply):
     return reply[0] if isinstance(reply, tuple) else reply
 
 
+def checked(node, operation, body):
+    """The reply checked against the contract, unless the node is a previous build that this contract does not bind."""
+    return contract.check_reply(operation, 200, body) if getattr(node, "contract_bound", True) else body
+
+
 def _item_error(path, index, item):
     error = item.get("error") if isinstance(item, dict) else None
     if error:
@@ -41,7 +46,7 @@ def read_items(node, items, *, strict=True):
     if not items:
         return []
     body = reply_body(node.call("/v1/read", contract.read_request(items)))
-    results = contract.check_reply("read", 200, body)["results"]
+    results = checked(node, "read", body)["results"]
     if len(results) != len(items):
         raise RuntimeError(f"/v1/read returned {len(results)} results for {len(items)} reads")
     if strict:
@@ -70,7 +75,7 @@ def write_items(node, mutations):
     if not mutations:
         return {"status": "applied", "written": 0, "revisions": []}
     body = reply_body(node.call("/v1/write", contract.write_request(mutations)))
-    contract.check_reply("write", 200, body)
+    checked(node, "write", body)
     if body.get("written") != len(mutations) or len(body.get("revisions") or []) != len(mutations):
         raise RuntimeError("a write did not report one revision for each mutation: " + repr(body))
     return body
