@@ -57,6 +57,11 @@ Apps declare schemas and read and write records by key through the app API.
 - **Keyed.** Read records by primary or alternate key, read a range under one
   hash, or list a schema's primary keys one page at a time. There is no filter
   on a field value.
+- **Registry.** Apps install and upgrade from the signed
+  [LastDB App Registry](https://lastdb.com/apps). It pins each app's publisher,
+  resolves the versions of the apps it depends on, and rolls an installed app
+  back when a release is revoked. Publishing to it is part of building an app
+  ([Publish an app](#publish-an-app)).
 
 Explore each layer in the [interactive system guide](https://lastdb.com/explore/#diagram).
 
