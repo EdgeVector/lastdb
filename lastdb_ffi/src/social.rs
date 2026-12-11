@@ -153,6 +153,29 @@ impl Node {
             .map_err(FfiError::node)
     }
 
+    /// Delete the live record at this key (the owner's delete). Returns false
+    /// when the key holds no live record.
+    ///
+    /// # Errors
+    ///
+    /// The schema is outside the setup, the record changed during the delete,
+    /// or the write was refused.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI lifts Option<String> and does not lift Option<&str>"
+    )]
+    pub fn delete_record(
+        &self,
+        database: &str,
+        schema: &str,
+        hash: &str,
+        range: Option<String>,
+    ) -> Result<bool, FfiError> {
+        self.inner
+            .delete_record(database, schema, hash, range.as_deref())
+            .map_err(FfiError::node)
+    }
+
     /// Primary keys of `schema`, up to 4096.
     ///
     /// # Errors
