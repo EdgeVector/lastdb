@@ -89,12 +89,20 @@ def cmd_advance(args):
             continue
         releases = json.loads(json.dumps(current["releases"]))
         moved = []
+        found = False
         for entry in releases:
             percent = entry["rollout"]["percent"]
             wanted = desired_rollout_percent(entry, moment)
+            if args.full and entry["version"] == args.full:
+                found = True
+                if entry["status"] != "active":
+                    raise ListError(f"{args.env} stable/{target}: {args.full} is {entry['status']}, not active")
+                wanted = 100
             if wanted > percent:
                 entry["rollout"]["percent"] = wanted
                 moved.append(f"{entry['version']} {percent}->{wanted}")
+        if args.full and not found:
+            raise ListError(f"{args.env} stable/{target}: {args.full} is not in the list")
         if not moved:
             print(f"{args.env} stable/{target}: no rollout change")
             continue
@@ -188,6 +196,8 @@ def main():
 
     advance = sub.add_parser("advance", help="advance the stable rollout percentages")
     common(advance)
+    advance.add_argument("--full", metavar="VERSION",
+                         help="also take this active stable version to 100%% now (manual dispatch)")
     advance.set_defaults(run=cmd_advance)
 
     withdraw = sub.add_parser("withdraw", help="withdraw one release; never undone")
