@@ -30,6 +30,8 @@ members = [
     "contracts/lastdb_cloud_api",
     # The LastDB Unix-socket API contract: versions, capabilities, extensions, limits, and DTOs. No I/O.
     "contracts/lastdb_api",
+    # The one allowlist of anonymous usage events: names, property keys, allowed values, validation. No I/O.
+    "contracts/usage_events",
     # The relay protocol: the one definition of every relay route, request, answer and error. No I/O.
     "contracts/relay_protocol",
     # Presigned blob uploads and downloads: the one uploader of the node and the relay probe.
