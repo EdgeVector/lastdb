@@ -172,7 +172,9 @@ fn run(cli: Cli) -> Result<(), String> {
     // The update job and the service run in the background: they are not a person using LastDB.
     let counted = !matches!(
         cli.command,
-        Some(Command::Telemetry(_) | Command::Upgrade(_) | Command::Service(_))
+        Some(
+            Command::Telemetry(_) | Command::Upgrade(_) | Command::Service(_) | Command::Setup(_)
+        )
     );
     let word = usage_ping::command_word(cli.command.as_ref());
     if let Some(home) = usage_home.as_deref().filter(|_| counted) {
