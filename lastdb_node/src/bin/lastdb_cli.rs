@@ -184,6 +184,22 @@ fn run(cli: Cli) -> Result<(), String> {
                 | Command::Home { .. }
         )
     );
+    if let Some(home) = usage_home
+        .as_deref()
+        .filter(|_| !matches!(cli.command, Some(Command::Telemetry(_))))
+    {
+        // A home made or used under `CI` or `DO_NOT_TRACK` keeps the opt-out for the daemon.
+        let creates = matches!(
+            cli.command,
+            Some(
+                Command::Upgrade(_)
+                    | Command::Service(_)
+                    | Command::Dev { .. }
+                    | Command::Home { .. }
+            )
+        );
+        lastdb_node::usage::record_env_opt_out(home, creates);
+    }
     usage_ping::hint_environment(usage_home.as_deref(), cli.command.as_ref());
     let word = usage_ping::command_word(cli.command.as_ref());
     if let Some(home) = usage_home.as_deref().filter(|_| counted) {

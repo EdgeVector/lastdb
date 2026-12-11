@@ -19,6 +19,10 @@ concurrency:
   group: upgrade-proof-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 
+# CI homes must not count as installs. The home also records this (docs/privacy.md).
+env:
+  LASTDB_TELEMETRY: "off"
+
 jobs:
   # `lastdb upgrade` checks the installed apps before it keeps a new build. A home with the
   # sample app installed upgrades to a build that refuses the app's reads through an alternate

@@ -104,6 +104,9 @@ fn write_private(path: &Path, text: &str) -> Result<(), String> {
 /// Returns the file error when the marker cannot be written or removed.
 pub fn set_enabled(home: &Path, on: bool) -> Result<(), String> {
     if on {
+        // The directory stays as the record that the user chose, so a later `CI` or
+        // `DO_NOT_TRACK` in some command's environment does not turn it off again.
+        private_dir(home)?;
         match fs::remove_file(dir(home).join(OFF_FILE)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
             _ => Ok(()),
@@ -111,6 +114,23 @@ pub fn set_enabled(home: &Path, on: bool) -> Result<(), String> {
     } else {
         write_private(&private_dir(home)?.join(OFF_FILE), "1\n")
     }
+}
+
+/// Make an opt-out in the environment (`CI`, `DO_NOT_TRACK`, `LASTDB_TELEMETRY=off`) last
+/// for the home. The daemon and the update job run from a service manager and never see
+/// that environment, so the home carries the choice. The daemon never writes it (a daemon
+/// start must not change a stopped home); it honors what a command recorded. It is recorded once, when the home has
+/// no telemetry directory yet; after that the home's own setting (`lastdb telemetry usage
+/// on|off`) decides. A home that does not exist is made only when `create` is set.
+pub fn record_env_opt_out(home: &Path, create: bool) {
+    let state = resolve(home);
+    if state.enabled || !matches!(state.source, "ci" | "do_not_track" | "env") {
+        return;
+    }
+    if dir(home).exists() || !(home.is_dir() || (create && private_home(home))) {
+        return;
+    }
+    let _ = set_enabled(home, false);
 }
 
 fn valid_id(text: &str) -> Option<String> {

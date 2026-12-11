@@ -19,6 +19,10 @@ concurrency:
 
 # Unsigned mutation-log DEV load and snapshot roundtrip are retired.
 # This workflow opts into live DEV functional checks on the accepted main branch.
+# CI homes must not count as installs. The home also records this (docs/privacy.md).
+env:
+  LASTDB_TELEMETRY: "off"
+
 jobs:
   log_sync_proofs:
     name: Log sync proofs
