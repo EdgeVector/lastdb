@@ -1,6 +1,6 @@
 name: CI required
 
-# Required merge gate on GitHub Actions (decision-2026-09-29-fold-venue-back-to-github).
+# Required merge gate on GitHub Actions.
 # GitHub owns the required gate; retired Forgejo workflows are absent from this tree.
 # mutation_log clippy checks --lib only. The gate runs fmt, clippy, lints, lastdb_app_sdk
 # typecheck, secret scan, cargo-deny, cargo-machete, builds, record home proof, device pairing proof, embedded node proof, app contract
