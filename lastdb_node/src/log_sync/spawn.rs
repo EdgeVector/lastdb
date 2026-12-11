@@ -5,7 +5,7 @@
 
 mod changed;
 mod retry;
-pub use changed::{sync_changed, Versions};
+pub use changed::{note_write, sync_changed, Versions};
 use retry::Retries;
 
 use std::collections::{BTreeMap, BTreeSet};
