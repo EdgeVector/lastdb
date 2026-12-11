@@ -1,0 +1,18 @@
+[package]
+name = "usage_events"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+autotests = false
+description = "The one allowlist of anonymous usage events: names, property keys, allowed values, and strict validation. No I/O."
+
+[dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
+
+[lib]
+test = false
+doctest = false
+bench = false
