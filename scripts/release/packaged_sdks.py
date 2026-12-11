@@ -46,10 +46,9 @@ console.log(`ok: the npm package wrote and read a record on build ${version.buil
 
 RUST_CONSUMER = """\
 use lastdb_app_client::lastdb_api::write::OpCreate;
-use lastdb_app_client::lastdb_api::{KeyInput, ReadByKey, SchemaName, WriteCreate};
+use lastdb_app_client::lastdb_api::{FieldValues, KeyInput, ReadByKey, SchemaName, WriteCreate};
 use lastdb_app_client::{
-    CallOptions, Client, FieldValues, ReadItem, ReadRequest, ReadResult, WriteItem, WriteReply,
-    WriteRequest,
+    CallOptions, Client, ReadItem, ReadRequest, ReadResult, WriteItem, WriteReply, WriteRequest,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

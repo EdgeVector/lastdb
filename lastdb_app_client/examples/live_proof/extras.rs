@@ -17,7 +17,7 @@ use lastdb_app_client::{
 };
 
 use super::{
-    applied, by_key, check, create, delete, first, get, item, key_list, new_record, read, records,
+    applied, by_key, check, create, delete, first, get, key_list, new_record, read, records,
     replacement, text, write, SCHEMA,
 };
 

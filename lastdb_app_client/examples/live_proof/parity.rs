@@ -12,7 +12,7 @@ use lastdb_app_client::lastdb_api::mailbox::{
     MailboxHeaderVersion,
 };
 use lastdb_app_client::lastdb_api::{
-    DatabaseSelector, DatabasesCreateRequest, DatabasesGrantRequest,
+    AppBindExtensionReply, DatabaseSelector, DatabasesCreateRequest, DatabasesGrantRequest,
     DatabasesPublicationStatusRequest, GrantPublicationState, MailboxHeader,
     MailboxIdentityRequest, MailboxKind, MailboxOpenRequest, MailboxSealRequest,
     MailboxSignRequest, MailboxVerifyRequest, Role,
