@@ -166,7 +166,7 @@ async fn accept(
     let entry = host
         .owned
         .accept(&creating, host, link, opened, Some(name))
-        .map_err(|error| error.status().1.to_owned())?;
+        .map_err(|error| error.status().1)?;
     drop(creating);
     match crate::log_sync::open_waiting(host, &entry.id).await {
         Waited::Open | Waited::Waits => {}
