@@ -1,8 +1,9 @@
 //! First use shares the updater's lock, staged binaries and service manager.
 use super::config::Config;
 use super::service_cmds::{install, install_update_check, link_cli, wait_ready};
-use super::state::{self, LockError, Paths, DEFAULT_LABEL};
+use super::state::{self, LockError, Paths};
 use super::{daemon, service};
+use crate::launchd_labels::{label_for, DAEMON_BASE};
 use std::fs;
 use std::path::Path;
 
@@ -26,7 +27,10 @@ pub(crate) fn ensure_service(home: &Path) -> Result<(&'static str, String), Stri
         "reused"
     } else {
         let (cfg, _) = Config::load(&paths)?;
-        let label = cfg.service_label.as_deref().unwrap_or(DEFAULT_LABEL);
+        let label = &cfg
+            .service_label
+            .clone()
+            .unwrap_or_else(|| label_for(DAEMON_BASE, &paths.home));
         let definition = service::definition_path(label)?;
         let defined = definition.symlink_metadata().is_ok();
         if defined {
@@ -65,7 +69,9 @@ pub(crate) fn ensure_service(home: &Path) -> Result<(&'static str, String), Stri
 }
 
 fn guard_fresh(paths: &Paths, label: &str) -> Result<(), String> {
-    if service::is_loaded(label)? {
+    if service::is_mac() {
+        crate::launchd_labels::enforce(label, &service::definition_path(label)?, &paths.home)?;
+    } else if service::is_loaded(label)? {
         return Err(format!(
             "a job named {label} is already loaded; inspect its definition and home"
         ));
@@ -101,9 +107,8 @@ fn guard_fresh(paths: &Paths, label: &str) -> Result<(), String> {
 fn resume(paths: &Paths, mut cfg: Config, pending: bool, healthy: bool) -> Result<(), String> {
     let label = cfg
         .service_label
-        .as_deref()
-        .unwrap_or(DEFAULT_LABEL)
-        .to_owned();
+        .clone()
+        .unwrap_or_else(|| label_for(DAEMON_BASE, &paths.home));
     let definition = service::definition_path(&label)?;
     if paths.link_version(&paths.current()).is_none() || !paths.current().join("lastdbd").is_file()
     {

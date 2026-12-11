@@ -28,6 +28,8 @@ mod dev;
 mod home;
 #[path = "lastdb/identity_cmds.rs"]
 mod identity_cmds;
+#[path = "lastdb/launchd_labels.rs"]
+mod launchd_labels;
 #[path = "lastdb/mutate_cmds.rs"]
 mod mutate_cmds;
 #[path = "lastdb/ops_cmds.rs"]

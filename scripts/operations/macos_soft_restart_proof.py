@@ -31,17 +31,20 @@ import time
 _OPS = Path(__file__).resolve().parent
 sys.path.insert(0, str(_OPS))
 sys.path.insert(0, str(_OPS.parent))
+sys.path.insert(0, str(_OPS.parent / "release"))
 
+from launchd_labels import DAEMON, REGISTRY, label_for  # noqa: E402
 from personal_proof_gate import Gate  # noqa: E402
 from personal_proof_nodes import ALPHA, Device, Relay, converged, create, expect, wait  # noqa: E402
 from personal_proof_status import swept  # noqa: E402
 from personal_proof_steps import single_and_batched_writes  # noqa: E402
 from record_runs import require  # noqa: E402
 
-LABEL = "com.edgevector.lastdbd"
+# Both names get the suffix of the device home once it is known (main).
+LABEL = DAEMON
 # The hourly update check that `service install` adds. The proof removes it at once: it must not
 # replace the build under test.
-UPDATE_CHECK = "com.edgevector.lastdb-app-registry"
+UPDATE_CHECK = REGISTRY
 RESTARTING = "lastdbd: restarting in place"
 SERVING = "lastdbd serving the owner socket"
 # What the daemon of the service needs, as the harness gives it to a daemon it starts itself.
@@ -260,6 +263,7 @@ def prove(relay, a, b, cli):
 
 
 def main():
+    global LABEL, UPDATE_CHECK
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--daemon", required=True)
     parser.add_argument("--cli", required=True)
@@ -278,6 +282,7 @@ def main():
     relay = Relay(Path(args.relay_bin), args.output)
     relay.start()
     a, b = (Device(name, args, args.output, relay) for name in ("device-a", "device-b"))
+    LABEL, UPDATE_CHECK = label_for(DAEMON, b.node.home), label_for(REGISTRY, b.node.home)
     failure = None
     try:
         report = prove(relay, a, b, Path(args.cli))

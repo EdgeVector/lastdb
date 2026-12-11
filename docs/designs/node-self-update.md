@@ -272,7 +272,12 @@ node refuses is `red`.
 - **macOS:** `~/Library/LaunchAgents/<service_label>.plist`, `ProgramArguments` =
   `[<home>/current/lastdbd]`, `EnvironmentVariables.LASTDB_HOME` = the home,
   `KeepAlive` true, `RunAtLoad` true, logs in `<home>/logs/`. Default label
-  `com.edgevector.lastdbd`.
+  `com.edgevector.lastdbd`, for the default home `~/.lastdb` only. Any other home gets
+  `<label>-<8 hex digits of the SHA-256 of its resolved path>` for the service and for the
+  update check, unless that home already runs a job under the plain label. Before it loads a
+  job, setup refuses a label that launchd holds for another plist or another home
+  (`--replace-existing-jobs` overrides). A home other than the default never repoints the
+  shared `~/.local/bin/lastdb` link while it points at a working build.
 - **Linux:** the CLI still writes `~/.config/systemd/user/lastdbd.service`
   (`ExecStart=<home>/current/lastdbd`, `Environment=LASTDB_HOME=<home>`, `Restart=always`),
   but no Linux release is built or listed since 2026-11-29, so nothing updates it.

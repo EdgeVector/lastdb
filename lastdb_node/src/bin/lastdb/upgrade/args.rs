@@ -58,6 +58,8 @@ pub(crate) enum ServiceCommand {
     Install {
         #[arg(long)]
         json: bool,
+        #[command(flatten)]
+        replace: crate::launchd_labels::ReplaceArgs,
     },
     /// Take over an existing job once: it runs `<home>/current/lastdbd` afterwards.
     /// This drains, stops the old daemon strictly, starts the new one and verifies it.

@@ -198,7 +198,12 @@ On macOS, installing an app also installs a user job
 (`com.edgevector.lastdb-app-registry`) that runs `lastdb app upgrade --all` every 15
 minutes and the node check above about hourly. To stop it:
 `launchctl bootout gui/$(id -u)/com.edgevector.lastdb-app-registry`. A later
-`lastdb app install` can install it again.
+`lastdb app install` can install it again. A home other than `~/.lastdb` (one you
+chose with `--data-dir`) gets its own job names, the same names with a dash and
+eight hex digits added (`launchctl list | grep lastdb` shows them), so set-up of a
+second home never replaces the jobs of the first. If a job name is already taken by
+another home, `lastdb setup` stops and names the job; `--replace-existing-jobs`
+replaces it.
 
 On Linux the source installs no app updater job.
 

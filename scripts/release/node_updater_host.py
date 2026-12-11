@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 
+from launchd_labels import label_for
 from node_updater_cleanup import OwnedCleanup
 
 LABEL = "com.edgevector.lastdbd"
@@ -210,7 +211,7 @@ class Host:
                     print(f"== {name}")
                     print("\n".join(path.read_text(errors="replace").splitlines()[-40:]))
             print("== home top level:", sorted(p.name for p in self.home.iterdir()) if self.home.is_dir() else "missing")
-            done = self.manager("/bin/launchctl", "print", f"gui/{os.getuid()}/{LABEL}")
+            done = self.manager("/bin/launchctl", "print", f"gui/{os.getuid()}/{label_for(LABEL, self.home)}")
             print(f"== launchctl print: exit {done.returncode}; raw environment output omitted")
         except Exception as error:
             print(f"diagnostics unavailable: {type(error).__name__}; original failure retained")
