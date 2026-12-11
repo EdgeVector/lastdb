@@ -18,7 +18,8 @@ pub struct Versions {
     /// The relay revision each relay URL announced on the last turn.
     revisions: BTreeMap<String, u32>,
     /// The relay version of each database before its last clean turn, when that turn ran, and
-    /// the spool head it ended at.
+    /// the spool head before it. The turn itself can move the head (it incorporates and uploads),
+    /// so the head is read with the version, before the turn.
     seen: BTreeMap<String, (String, Instant, u64)>,
 }
 
@@ -34,6 +35,12 @@ pub async fn sync_changed(host: &Arc<Host>, versions: &mut Versions) -> Vec<Stri
     let mut cached = BTreeMap::new();
     let observed = observe_versions(host, &mut cached, versions).await;
     let now = Instant::now();
+    let heads: BTreeMap<String, u64> = host
+        .databases
+        .all()
+        .into_iter()
+        .map(|database| (database.id.clone(), super::spool(&database).0))
+        .collect();
     let skip: BTreeSet<String> = host
         .databases
         .all()
@@ -44,15 +51,12 @@ pub async fn sync_changed(host: &Arc<Host>, versions: &mut Versions) -> Vec<Stri
             };
             // A local write since the last clean turn moves the spool head, so the turn runs
             // whatever else the pending check reports.
-            let (head, acked) = super::spool(database);
+            let head = heads.get(&database.id).copied().unwrap_or_default();
             versions
                 .seen
                 .get(&database.id)
-                .is_some_and(|(seen, at, ended)| {
-                    seen == version
-                        && now.duration_since(*at) < UNCHANGED_SKIP
-                        && head == *ended
-                        && acked == head
+                .is_some_and(|(seen, at, before)| {
+                    seen == version && now.duration_since(*at) < UNCHANGED_SKIP && head == *before
                 })
                 && !crate::log_sync::personal::pending(host, database)
         })
@@ -64,19 +68,15 @@ pub async fn sync_changed(host: &Arc<Host>, versions: &mut Versions) -> Vec<Stri
             versions.revisions.insert(base.clone(), revision);
         }
     }
-    for database in host.databases.all() {
-        if !ran.contains(&database.id) {
-            continue;
-        }
-        match observed.get(&database.id) {
-            Some(Some(version)) => {
-                let (head, _) = super::spool(&database);
+    for id in &ran {
+        match (observed.get(id), heads.get(id)) {
+            (Some(Some(version)), Some(head)) => {
                 versions
                     .seen
-                    .insert(database.id.clone(), (version.clone(), now, head));
+                    .insert(id.clone(), (version.clone(), now, *head));
             }
             _ => {
-                versions.seen.remove(&database.id);
+                versions.seen.remove(id);
             }
         }
     }
