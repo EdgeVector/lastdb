@@ -8,6 +8,7 @@ repository's source for that.
 Ask questions in [GitHub Discussions](https://github.com/EdgeVector/lastdb/discussions/categories/q-a)
 and report bugs in [GitHub issues](https://github.com/EdgeVector/lastdb/issues/new/choose).
 Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
+Everyone who takes part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Before you start
 
