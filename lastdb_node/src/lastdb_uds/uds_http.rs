@@ -1,6 +1,7 @@
 //! Minimal HTTP/1.1 framing and connection deadlines for the Unix-domain socket.
 
 use std::io::{self, BufRead, IoSlice, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
@@ -274,15 +275,93 @@ impl Read for DeadlineStream<'_> {
 
 impl Write for DeadlineStream<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.arm(|d| self.0.set_write_timeout(d))?;
-        self.0.write(buf)
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        // SO_SNDTIMEO is a best effort. macOS can reject it once the peer has
+        // closed, and a blocking write that ignores it does not return. Poll
+        // until the socket can take bytes, then one non-blocking write.
+        let _ = self.arm(|d| self.0.set_write_timeout(d));
+        write_some(self.0, self.1, |stream| stream.write(buf))
     }
     fn write_vectored(&mut self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
-        self.arm(|d| self.0.set_write_timeout(d))?;
-        self.0.write_vectored(bufs)
+        let _ = self.arm(|d| self.0.set_write_timeout(d));
+        if bufs.iter().all(|slice| slice.is_empty()) {
+            return Ok(0);
+        }
+        write_some(self.0, self.1, |stream| stream.write_vectored(bufs))
     }
     fn flush(&mut self) -> io::Result<()> {
         self.0.flush()
+    }
+}
+
+/// Write at least one byte before `deadline`, or return the deadline / socket error.
+fn write_some(
+    stream: &UnixStream,
+    deadline: Instant,
+    write: impl Fn(&UnixStream) -> io::Result<usize>,
+) -> io::Result<usize> {
+    loop {
+        wait_writable(stream, deadline)?;
+        stream.set_nonblocking(true)?;
+        let result = write(stream);
+        let _ = stream.set_nonblocking(false);
+        match result {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Err(e)
+                if e.kind() == io::ErrorKind::WouldBlock
+                    || e.kind() == io::ErrorKind::Interrupted =>
+            {
+                continue;
+            }
+            other => return other,
+        }
+    }
+}
+
+fn wait_writable(stream: &UnixStream, deadline: Instant) -> io::Result<()> {
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "uds: aggregate per-connection deadline exhausted",
+            ));
+        }
+        let mut pfd = libc::pollfd {
+            fd: stream.as_raw_fd(),
+            events: libc::POLLOUT,
+            revents: 0,
+        };
+        let ms = i32::try_from(left.as_millis()).unwrap_or(i32::MAX);
+        // SAFETY: `pfd` is one live `pollfd` on this stack frame, and `nfds` is 1.
+        let rc = unsafe { libc::poll(&raw mut pfd, 1, ms) };
+        if rc == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "uds: aggregate per-connection deadline exhausted",
+            ));
+        }
+        if rc < 0 {
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(err);
+        }
+        let revents = pfd.revents as i32;
+        if (revents & (libc::POLLOUT as i32)) != 0 {
+            return Ok(());
+        }
+        if (revents & ((libc::POLLERR as i32) | (libc::POLLHUP as i32) | (libc::POLLNVAL as i32)))
+            != 0
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "uds write socket closed",
+            ));
+        }
     }
 }
 

@@ -257,14 +257,17 @@ class NodeHttpTransport implements Transport {
 
     return new Promise((resolve, reject) => {
       let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
       const finish = (value: { status: number; retryAfter?: number; buf: Buffer }): void => {
         if (settled) return;
         settled = true;
+        if (timer !== undefined) clearTimeout(timer);
         resolve(value);
       };
       const fail = (err: Error): void => {
         if (settled) return;
         settled = true;
+        if (timer !== undefined) clearTimeout(timer);
         reject(
           err instanceof TransportError
             ? err
@@ -297,14 +300,24 @@ class NodeHttpTransport implements Transport {
           });
         },
       );
-      req.on('timeout', () => {
-        req.destroy(
+      // Settle here. `req.destroy(err)` is documented to emit `error`, and Node
+      // does, but Bun 1.3.10 does not emit `error` for a unix-socket request
+      // that never received a response. The promise used to stay pending and
+      // the process stayed alive for as long as the socket handle did. A hard
+      // timer covers a runtime whose `timeout` event does not arm.
+      const expire = (): void => {
+        fail(
           new TransportError(
             `request to ${this.target}${path} timed out after ${timeoutMs}ms`,
             'timeout',
           ),
         );
-      });
+        req.destroy();
+        req.socket?.unref();
+      };
+      timer = setTimeout(expire, timeoutMs);
+      if (settled) clearTimeout(timer);
+      req.on('timeout', expire);
       req.on('error', fail);
       if (payload !== undefined) req.write(payload);
       req.end();
