@@ -14,37 +14,12 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-#[path = "share_cmds/members.rs"]
-mod members;
-
 pub(super) fn run(data_dir: Option<PathBuf>, action: ShareCommand) -> Result<(), String> {
     match action {
         ShareCommand::Accept { link, name } => {
             post_accept(data_dir, &json!({ "link": link, "name": name }))
         }
         ShareCommand::Link { database } => mint_link(data_dir, &database),
-        ShareCommand::Grant {
-            database,
-            member,
-            role,
-            days,
-            period_seconds,
-            json,
-        } => members::grant(
-            data_dir,
-            &database,
-            &member,
-            &role,
-            days,
-            period_seconds,
-            json,
-        ),
-        ShareCommand::Members { database, json } => members::members(data_dir, &database, json),
-        ShareCommand::Remove {
-            database,
-            member,
-            json,
-        } => members::remove(data_dir, &database, &member, json),
         action => run_offline(data_dir, action),
     }
 }
