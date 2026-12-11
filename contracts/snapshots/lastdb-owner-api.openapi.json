@@ -423,6 +423,10 @@
             "description": "For the first snapshot of a copied home only: erase what the relay holds of the\ndatabase first (`database.reset`), then publish. The old relay copy is gone after it.",
             "type": "boolean"
           },
+          "erase_relay_copy": {
+            "description": "Erase what the relay holds of the named owned database, which is not the default one,\nand stop syncing it on this node (`lastdb home copy --erase-old-backup`). No snapshot is\ntaken: the reply has an empty nonce. A database with members is refused.",
+            "type": "boolean"
+          },
           "reclaim": {
             "type": "boolean"
           }
