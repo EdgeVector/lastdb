@@ -54,6 +54,10 @@ pub fn resolve(home: &Path) -> State {
     if std::env::var("CI").is_ok_and(|v| !v.is_empty()) {
         return off("ci");
     }
+    // A `lastdb dev` node and the commands run inside it use throwaway homes.
+    if std::env::var("LASTDB_DEV_ACTIVE").is_ok_and(|v| !v.is_empty()) {
+        return off("dev_session");
+    }
     if observability::do_not_track_set() {
         return off("do_not_track");
     }

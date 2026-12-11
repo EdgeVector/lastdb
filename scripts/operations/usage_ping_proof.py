@@ -7,10 +7,13 @@ server (the loopback-only LASTDB_USAGE_BASE_URL). It records every request.
   1. `lastdb setup` on a fresh home sends exactly `setup_started` then `setup_done`, one random
      UUID v4 install id on both, nothing else. Every body passes the allowlist check
      (`lastdb telemetry check-body`, the same `usage_events::validate` LastDB Cloud runs).
-  2. The first later command of the day sends one `daily_active`; the second sends nothing.
+  2. The developer path on that home (`dev init`, `dev up`, `dev install`, `dev check`, `app publish
+     --dry-run`, `dev down`) sends exactly dev_init, dev_up, dev_install, dev_check_ok and
+     app_publish_dry_run{ok:true}, all with the install id of setup, and no daily_active.
+  3. The first later command of the day sends one `daily_active`; the second sends nothing.
      `lastdb telemetry status` shows the state, its source and the same install id.
-  3. `lastdb telemetry usage off` stops events. `usage on` starts them again.
-  4. `DO_NOT_TRACK=1` and `CI=true` each send nothing, and `setup` under them records the off
+  4. `lastdb telemetry usage off` stops events. `usage on` starts them again.
+  5. `DO_NOT_TRACK=1` and `CI=true` each send nothing, and `setup` under them records the off
      switch in the home, so the service it starts stays off.
 """
 import argparse
@@ -23,6 +26,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
 from node_updater_host import Fail, Host, require, say  # noqa: E402
 
@@ -111,6 +115,9 @@ def step_on(endpoint, base):
         require(id_file.stat().st_mode & 0o777 == 0o600, "install-id is not mode 0600")
         require(host.lastdb(base, "status", "--json").returncode == 0, "lastdb status failed")
         require(events(endpoint, base) == [], "a command on the day of setup sent daily_active")
+        # The developer path on the same home: one event per step, the setup id, no daily_active.
+        from usage_ping_dev import dev_events  # noqa: E402
+        dev_events(host, base, endpoint, install_id, events)
         (host.home / "telemetry" / "last-daily").write_text("0\n")  # the next day
         for _ in range(2):
             require(host.lastdb(base, "status", "--json").returncode == 0, "lastdb status failed")

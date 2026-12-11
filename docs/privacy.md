@@ -111,6 +111,7 @@ developers get stuck. It never holds your data.
   - `lastdb telemetry usage off` (and `lastdb telemetry usage on` to undo it).
   - `LASTDB_TELEMETRY=off` (also turns off crash reports).
   - `DO_NOT_TRACK=1` (also turns off crash reports).
+  - It is always off in the throwaway nodes of `lastdb dev` and in commands run inside them. `lastdb dev` itself reports from your own home, with your install id and your settings.
   - It is always off when the `CI` variable is set. A `lastdb setup` that runs
     with any of these set also records the off switch in the home, so the
     service it starts stays off.
