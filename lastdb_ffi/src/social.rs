@@ -234,6 +234,15 @@ impl Node {
             .map_err(FfiError::node)
     }
 
+    /// This node's public key, 64 lowercase hex characters.
+    ///
+    /// # Errors
+    ///
+    /// The node is closed.
+    pub fn node_key(&self) -> Result<String, FfiError> {
+        self.inner.node_key().map_err(FfiError::node)
+    }
+
     /// This home's device id, 64 lowercase hex characters.
     ///
     /// # Errors
