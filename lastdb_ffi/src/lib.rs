@@ -12,6 +12,8 @@ use std::sync::Arc;
 #[cfg(feature = "embedded")]
 mod pairing;
 #[cfg(feature = "embedded")]
+mod share;
+#[cfg(feature = "embedded")]
 mod social;
 #[cfg(feature = "embedded")]
 pub use pairing::{

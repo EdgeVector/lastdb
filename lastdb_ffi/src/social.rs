@@ -291,7 +291,7 @@ impl Node {
     }
 }
 
-fn listed(row: lastdb_node::embedded::ListedDatabase) -> DatabaseInfo {
+pub(crate) fn listed(row: lastdb_node::embedded::ListedDatabase) -> DatabaseInfo {
     DatabaseInfo {
         id: row.id,
         name: row.name,

@@ -1,0 +1,251 @@
+//! Mailbox objects on the embedded node: contact addresses, seal, open, put, get.
+//!
+//! The app owns the invitation protocol (People's `last-social-mailbox-invites` spec):
+//! which purposes it signs, the slot counter, the read cursor. The node holds the key, so
+//! it computes the pairwise contact address, signs each statement with the node key,
+//! seals it to the other contact, and opens what was sealed to it. It never hands out
+//! the node's private key. Signing and sealing are the lines of the app API
+//! (`crate::mailbox::statement`).
+//!
+//! Transport: `m/<address>` objects are write-once. A loopback development relay stores
+//! them at `PUT|GET <relay>/m/<address>`. A hosted relay needs a LastDB Cloud account for
+//! a mailbox upload, which an embedded node does not hold yet, so put and get refuse it.
+
+use std::time::Duration;
+
+use encrypted_mailbox::{Hex32, Millis, ObjectAddress, ObjectHeader, ObjectKind, OBJECT_VERSION};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
+
+use super::Node;
+use crate::host::Host;
+use crate::mailbox::statement;
+
+/// The domain of the pairwise contact address (People's mailbox invite spec, version 1).
+const CONTACT_DOMAIN: &[u8] = b"lastdb-invite-contact-v1";
+const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// This node's mailbox identity.
+pub struct MailboxIdentity {
+    /// Ed25519 node key, lowercase hex.
+    pub node_key: String,
+    /// X25519 (Montgomery form of the node key), lowercase hex: what a sender seals to.
+    pub encryption_key: String,
+}
+
+/// A mailbox object this node opened and verified.
+pub struct OpenedMailbox {
+    /// The node key that signed the statement, lowercase hex.
+    pub signer: String,
+    pub purpose: String,
+    pub payload_json: String,
+    /// The address in the sealed header, lowercase hex.
+    pub address: String,
+}
+
+impl Node {
+    /// This node's node key and mailbox encryption key.
+    ///
+    /// # Errors
+    ///
+    /// The node is closed.
+    pub fn mailbox_identity(&self) -> Result<MailboxIdentity, String> {
+        self.with_host(|host| {
+            let key = signing_key(host);
+            let verifying = key.verifying_key();
+            Ok(MailboxIdentity {
+                node_key: app_identity_crypto::hex_lower(verifying.as_bytes()),
+                encryption_key: app_identity_crypto::hex_lower(
+                    &verifying.to_montgomery().to_bytes(),
+                ),
+            })
+        })
+    }
+
+    /// `addr(slot)` between this node and `contact_node_key`:
+    /// `SHA-256("lastdb-invite-contact-v1" ‖ 0x00 ‖ X25519(self, contact) ‖ u64_be(slot))`.
+    /// Both contacts compute the same address.
+    ///
+    /// # Errors
+    ///
+    /// The contact key is not an Ed25519 node key, or the shared secret is all zeros.
+    pub fn contact_address(&self, contact_node_key: &str, slot: u64) -> Result<String, String> {
+        self.with_host(|host| {
+            let contact = montgomery(contact_node_key)?;
+            let scalar = Zeroizing::new(signing_key(host).to_scalar_bytes());
+            let secret = x25519_dalek::StaticSecret::from(*scalar);
+            let shared = secret.diffie_hellman(&x25519_dalek::PublicKey::from(contact));
+            if !shared.was_contributory() {
+                return Err("the contact's key gives an all-zero shared secret".into());
+            }
+            let mut digest = Sha256::new();
+            digest.update(CONTACT_DOMAIN);
+            digest.update([0u8]);
+            digest.update(shared.as_bytes());
+            digest.update(slot.to_be_bytes());
+            Ok(app_identity_crypto::hex_lower(&digest.finalize()))
+        })
+    }
+
+    /// Sign `payload_json` as `purpose` for `app` with the node key, and seal it to
+    /// `recipient_node_key` at `address`. Returns the object bytes. Keep them: sealing
+    /// again makes different bytes, and a retry uploads the saved bytes.
+    ///
+    /// # Errors
+    ///
+    /// A key, the address, the purpose or the payload is invalid, or the object is over
+    /// its cap.
+    pub fn mailbox_seal(
+        &self,
+        app: &str,
+        purpose: &str,
+        payload_json: &str,
+        recipient_node_key: &str,
+        address: &str,
+    ) -> Result<Vec<u8>, String> {
+        let payload: Value = serde_json::from_str(payload_json)
+            .map_err(|_| "the payload is a JSON value".to_owned())?;
+        let recipient = Hex32::from_bytes(montgomery(recipient_node_key)?);
+        let address = ObjectAddress::parse(address).map_err(|_| "invalid mailbox address")?;
+        self.with_host(|host| {
+            let signed = statement::sign(&signing_key(host), app, purpose, &payload)
+                .map_err(|error| error.to_string())?;
+            let header = ObjectHeader {
+                version: OBJECT_VERSION,
+                kind: ObjectKind::Mailbox,
+                address,
+                issued_at_ms: Millis::from_u64(fold_db::clock::unix_millis()),
+            };
+            statement::seal(app, &header, &signed, &recipient).map_err(|error| error.to_string())
+        })
+    }
+
+    /// Open an object sealed to this node for `app`, and verify the statement inside.
+    ///
+    /// # Errors
+    ///
+    /// The object is not sealed to this node, belongs to another app, or its statement
+    /// does not verify.
+    pub fn mailbox_open(&self, app: &str, object: &[u8]) -> Result<OpenedMailbox, String> {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        self.with_host(|host| {
+            let scalar = Zeroizing::new(signing_key(host).to_scalar_bytes());
+            let (header, text) =
+                statement::open(app, object, &scalar).map_err(|error| error.to_string())?;
+            let signed = Zeroizing::new(
+                STANDARD
+                    .decode(text)
+                    .map_err(|_| "invalid app mailbox envelope".to_owned())?,
+            );
+            let purpose = statement::purpose_of(&signed).map_err(|error| error.to_string())?;
+            let (signer, payload) =
+                statement::verify(&signed, app, &purpose).map_err(|error| error.to_string())?;
+            Ok(OpenedMailbox {
+                signer,
+                purpose,
+                payload_json: payload.to_string(),
+                address: header.address.hex(),
+            })
+        })
+    }
+
+    /// Store `object` at the address in its header. Write-once: the same bytes again
+    /// succeed; other bytes at that address are refused with `already_exists`.
+    ///
+    /// # Errors
+    ///
+    /// The address holds other bytes, the relay refused, or this node has no loopback
+    /// development relay.
+    pub fn mailbox_put(&self, object: &[u8]) -> Result<(), String> {
+        let sealed =
+            encrypted_mailbox::split_object(object).map_err(|_| "invalid mailbox object")?;
+        if sealed.header.kind != ObjectKind::Mailbox
+            || object.len() > ObjectKind::Mailbox.max_bytes()
+        {
+            return Err("invalid mailbox object".into());
+        }
+        let url = self.with_host(|host| object_url(host, &sealed.header.address.hex()))?;
+        let body = object.to_vec();
+        self.runtime().block_on(async move {
+            let response = client()?
+                .put(url)
+                .body(body)
+                .send()
+                .await
+                .map_err(|_| "mailbox transport failed".to_owned())?;
+            match response.status().as_u16() {
+                200 | 201 | 204 => Ok(()),
+                409 | 412 => Err("already_exists".to_owned()),
+                code => Err(format!("mailbox request failed: {code}")),
+            }
+        })
+    }
+
+    /// The object at `address`, or none.
+    ///
+    /// # Errors
+    ///
+    /// The address is invalid, the relay refused, or this node has no loopback
+    /// development relay.
+    pub fn mailbox_get(&self, address: &str) -> Result<Option<Vec<u8>>, String> {
+        let address = ObjectAddress::parse(address).map_err(|_| "invalid mailbox address")?;
+        let url = self.with_host(|host| object_url(host, &address.hex()))?;
+        self.runtime().block_on(async move {
+            let response = client()?
+                .get(url)
+                .send()
+                .await
+                .map_err(|_| "mailbox transport failed".to_owned())?;
+            match response.status().as_u16() {
+                200 => {}
+                404 => return Ok(None),
+                code => return Err(format!("mailbox request failed: {code}")),
+            }
+            let bytes = response
+                .bytes()
+                .await
+                .map_err(|_| "mailbox transport failed".to_owned())?;
+            if bytes.len() > ObjectKind::Mailbox.max_bytes() {
+                return Err("mailbox object exceeds its size cap".into());
+            }
+            Ok(Some(bytes.to_vec()))
+        })
+    }
+}
+
+fn signing_key(host: &Host) -> app_identity_crypto::SigningKey {
+    let seed = Zeroizing::new(host.keypair.secret_key_bytes());
+    statement::signing_key(&seed)
+}
+
+/// The X25519 key of an Ed25519 node key (lowercase hex).
+fn montgomery(node_key: &str) -> Result<[u8; 32], String> {
+    let bytes = Hex32::from_hex(node_key)
+        .map_err(|_| "a node key is 64 lowercase hex characters".to_owned())?;
+    let verifying = app_identity_crypto::VerifyingKey::from_bytes(bytes.as_bytes())
+        .map_err(|_| "the node key is not an Ed25519 key".to_owned())?;
+    Ok(verifying.to_montgomery().to_bytes())
+}
+
+fn object_url(host: &Host, address: &str) -> Result<String, String> {
+    match host.relay_url_override.as_deref() {
+        Some(relay) if crate::cloud::is_loopback_http_url(relay) => {
+            Ok(format!("{}/m/{address}", relay.trim_end_matches('/')))
+        }
+        _ => Err(
+            "a mailbox object needs a LastDB Cloud account, which this node does not have; \
+                  only a loopback development relay stores mailbox objects for it"
+                .into(),
+        ),
+    }
+}
+
+fn client() -> Result<reqwest::Client, String> {
+    // trace-egress: public — loopback relay only; sealed objects carry no keys in headers.
+    reqwest::Client::builder()
+        .timeout(HTTP_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|error| format!("mailbox http client: {error}"))
+}

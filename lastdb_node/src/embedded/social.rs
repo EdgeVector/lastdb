@@ -17,6 +17,7 @@ use fold_db::schema::types::field::HashRangeFilter;
 use fold_db::schema::types::{CasExpectation, KeyValue, Mutation, MutationType};
 use serde_json::Value;
 
+use super::member_write::{self, Path};
 use super::setup;
 use super::social_file;
 use super::Node;
@@ -103,7 +104,7 @@ impl Node {
     ) -> Result<bool, String> {
         self.with_host(|host| {
             self.runtime()
-                .block_on(delete(host, database, schema, hash, range))
+                .block_on(member_write::delete(host, database, schema, hash, range))
         })
     }
 
@@ -171,6 +172,13 @@ async fn put(host: &crate::host::Host, write: SocialWrite<'_>) -> Result<String,
         }
     }
     let mut mutation = mutation(&store, write.schema, &key, write.record_json).await?;
+    match member_write::path(host, write.database, &store).await? {
+        Path::Commit(note) => mutation.log_note = note,
+        Path::Propose => {
+            let has_file = write.file.is_some() || write.inline.is_some();
+            return member_write::propose(host, write.database, &mutation, has_file).await;
+        }
+    }
     attach(&store, &mut mutation, &write)?;
     store
         .mutation_manager()
@@ -217,39 +225,6 @@ async fn get(
     read_live(&store, schema, &key).await
 }
 
-async fn delete(
-    host: &crate::host::Host,
-    database: &str,
-    schema: &str,
-    hash: &str,
-    range: Option<&str>,
-) -> Result<bool, String> {
-    let store = opened(host, database, schema).await?;
-    let key = address(&store, schema, hash, range).await?;
-    let Some(live) = read_live(&store, schema, &key).await? else {
-        return Ok(false);
-    };
-    let mutation = Mutation::with_uuid(
-        uuid::Uuid::new_v4().to_string(),
-        RecordTarget {
-            schema: schema.to_owned(),
-            key,
-        },
-        HashMap::new(),
-        MutationType::Delete,
-        CasExpectation::Revision {
-            revision: live.revision,
-        },
-    );
-    store
-        .mutation_manager()
-        .write_mutations_receipt(vec![mutation])
-        .await
-        .map_err(|error| error.to_string())?;
-    crate::log_sync::note_write(&host.home, database);
-    Ok(true)
-}
-
 async fn list(
     host: &crate::host::Host,
     database: &str,
@@ -282,7 +257,7 @@ async fn list(
     }
 }
 
-async fn opened(
+pub(super) async fn opened(
     host: &crate::host::Host,
     database: &str,
     schema: &str,
@@ -292,7 +267,7 @@ async fn opened(
     Ok(store)
 }
 
-async fn address(
+pub(super) async fn address(
     store: &FoldDB,
     schema: &str,
     hash: &str,
@@ -366,7 +341,7 @@ async fn mutation(
     ))
 }
 
-async fn read_live(
+pub(super) async fn read_live(
     store: &FoldDB,
     schema: &str,
     key: &KeyValue,

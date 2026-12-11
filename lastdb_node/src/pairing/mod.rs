@@ -43,11 +43,7 @@ pub use import::{
     cancel, commit, commit_for_host, poll, preview, CommitReport, HostCommit, Preview,
 };
 
-/// Core mailbox namespace. It cannot be an app id (`valid_app_id` rejects `:`).
-pub const NAMESPACE: &str = "lastdb:core:pairing";
-
-/// Prefix reserved for core mailbox objects. App open refuses every name under it.
-pub const RESERVED_PREFIX: &str = "lastdb:core:";
+pub use crate::mailbox::{is_reserved_namespace, NAMESPACE, RESERVED_PREFIX};
 
 pub const FLAG: &str = "LASTDB_PAIRING";
 
@@ -82,10 +78,6 @@ pub fn require_enabled() -> Result<(), String> {
     } else {
         Err(OFF.into())
     }
-}
-
-pub fn is_reserved_namespace(app: &str) -> bool {
-    app == NAMESPACE || app.starts_with(RESERVED_PREFIX)
 }
 
 fn map_mailbox(error: MailboxError) -> String {

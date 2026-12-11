@@ -1,0 +1,133 @@
+//! What a record write becomes on the embedded node, by what this node's key holds.
+//!
+//! The same question the app API's write call asks (`log_sync::write_path`): the owner
+//! writes directly; a member with a `write` grant commits and cites the grant; a member
+//! with a `submit` grant signs a proposal, and an owner device decides it (a comment or a
+//! reaction the member created is accepted by the record rule). The document of a proposal
+//! is the app API's (`exec::app_api::propose`): one mutation, no file.
+
+use std::collections::HashMap;
+
+use fold_db::fold_db_core::FoldDB;
+use fold_db::record_replacement::RecordTarget;
+use fold_db::schema::types::{CasExpectation, Mutation, MutationType};
+use serde_json::json;
+
+use super::social;
+
+use crate::host::Host;
+use crate::log_sync::WritePath;
+
+/// How this node commits a write in one database.
+pub(super) enum Path {
+    /// Commit in the store. The note, when present, cites the member's write grant.
+    Commit(Option<Vec<u8>>),
+    /// Sign a proposal for an owner device to decide.
+    Propose,
+}
+
+/// What `admit` lets this node do with a record write in `database`.
+pub(super) async fn path(host: &Host, database: &str, store: &FoldDB) -> Result<Path, String> {
+    let id = id_of(host, database)?;
+    match crate::log_sync::write_path(host, &id, store).await? {
+        WritePath::Direct => Ok(Path::Commit(None)),
+        WritePath::MemberDirect(grant) => grant
+            .encode()
+            .map(|note| Path::Commit(Some(note)))
+            .map_err(|_| "could not encode the write grant".to_owned()),
+        WritePath::Propose => Ok(Path::Propose),
+        WritePath::Neither => Err("this node holds no permission to write in this database".into()),
+    }
+}
+
+/// Sign `mutation` as a proposal to `database`. Returns `pending:<proposal id>`.
+pub(super) async fn propose(
+    host: &Host,
+    database: &str,
+    mutation: &Mutation,
+    has_file: bool,
+) -> Result<String, String> {
+    if has_file {
+        return Err(
+            "this node may only propose changes to this database, and a proposal \
+                    carries no file"
+                .into(),
+        );
+    }
+    let (mutation_type, expected) = match (&mutation.mutation_type, &mutation.expected) {
+        (MutationType::Create, _) => ("create", json!({ "type": "absent" })),
+        (MutationType::Replace, CasExpectation::Revision { revision }) => (
+            "replace",
+            json!({ "type": "revision", "revision": revision }),
+        ),
+        (MutationType::Delete, CasExpectation::Revision { revision }) => (
+            "delete",
+            json!({ "type": "revision", "revision": revision }),
+        ),
+        _ => return Err("a replace or a delete names the revision it expects".into()),
+    };
+    let mut document = json!({
+        "type": "mutation", "schema": mutation.schema_name, "key_value": mutation.key_value,
+        "mutation_type": mutation_type, "expected": expected,
+    });
+    if mutation_type != "delete" {
+        document["record"] = json!(mutation.record_fields);
+    }
+    let bytes =
+        serde_json::to_vec(&document).map_err(|_| "cannot encode the proposal".to_owned())?;
+    let id = id_of(host, database)?;
+    let proposal = uuid::Uuid::new_v4();
+    crate::log_sync::submit_share_write(host, &id, &proposal, &bytes)
+        .await
+        .map_err(|error| error.to_string())?;
+    crate::log_sync::note_write(&host.home, &id);
+    Ok(format!("pending:{proposal}"))
+}
+
+fn id_of(host: &Host, database: &str) -> Result<String, String> {
+    host.owned
+        .id_of(database)
+        .ok_or_else(|| format!("no database {database}"))
+}
+
+/// Delete the live record at this key: the owner's delete commits, a member's delete of
+/// a record it created is a proposal. Returns false when the key holds no live record.
+pub(super) async fn delete(
+    host: &Host,
+    database: &str,
+    schema: &str,
+    hash: &str,
+    range: Option<&str>,
+) -> Result<bool, String> {
+    let store = social::opened(host, database, schema).await?;
+    let key = social::address(&store, schema, hash, range).await?;
+    let Some(live) = social::read_live(&store, schema, &key).await? else {
+        return Ok(false);
+    };
+    let mut mutation = Mutation::with_uuid(
+        uuid::Uuid::new_v4().to_string(),
+        RecordTarget {
+            schema: schema.to_owned(),
+            key,
+        },
+        HashMap::new(),
+        MutationType::Delete,
+        CasExpectation::Revision {
+            revision: live.revision,
+        },
+    );
+    match path(host, database, &store).await? {
+        Path::Commit(note) => mutation.log_note = note,
+        Path::Propose => {
+            propose(host, database, &mutation, false).await?;
+            return Ok(true);
+        }
+    }
+    store
+        .mutation_manager()
+        .write_mutations_receipt(vec![mutation])
+        .await
+        .map_err(|error| error.to_string())?;
+    crate::log_sync::note_write(&host.home, database);
+    Ok(true)
+}

@@ -6,6 +6,7 @@
 
 mod http;
 mod seal;
+pub(crate) mod statement;
 mod transfer;
 
 use std::fmt;
@@ -28,6 +29,18 @@ use crate::profile::endpoints::{mailbox_origin_for, Environment};
 /// `yes` force it on. Any other non-empty value forces it off. Unset or blank
 /// leaves the home marker, which defaults to on.
 pub const MAILBOX_FLAG: &str = "LASTDB_MAILBOX";
+
+/// Core pairing mailbox namespace. It cannot be an app id (`valid_app_id` rejects `:`).
+pub const NAMESPACE: &str = "lastdb:core:pairing";
+
+/// Prefix reserved for core mailbox objects. App open refuses every name under it.
+pub const RESERVED_PREFIX: &str = "lastdb:core:";
+
+/// True for the core namespaces that no app may seal or open.
+#[must_use]
+pub fn is_reserved_namespace(app: &str) -> bool {
+    app == NAMESPACE || app.starts_with(RESERVED_PREFIX)
+}
 
 /// Whether this process allows mailbox operations.
 ///

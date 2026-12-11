@@ -17,6 +17,7 @@ mod grant_index;
 mod grant_load;
 mod handlers;
 mod heads;
+mod mailbox;
 mod presign;
 mod refusal;
 mod request_log;
@@ -47,6 +48,7 @@ use blob_api::{blob_get, blob_put};
 use blob_http::{blob_bytes, blob_upload};
 use blob_reclaim::{blob_drop, blob_list};
 use handlers::{log_append, log_changed, log_read, log_streams, AppState};
+use mailbox::{mailbox_get, mailbox_put, MAILBOX_PATH};
 use presign::{BLOB_BYTES_PATH, BLOB_UPLOAD_PATH};
 use reset::database_reset;
 use store::Store;
@@ -198,6 +200,7 @@ async fn serve(
         grants: Mutex::new(grants),
         trim_lock: Mutex::new(()),
         blob_lock: Mutex::new(()),
+        mailbox: Mutex::new(std::collections::HashMap::new()),
         max_blob_bytes: cli.max_blob_bytes,
         upload_bytes_per_second: cli.upload_bytes_per_second,
         upload_slow_connections: cli.upload_slow_connections,
@@ -246,6 +249,8 @@ async fn serve(
             &format!("{BLOB_BYTES_PATH}/{{database_id}}/{{sha256}}"),
             get(blob_bytes),
         )
+        // The mailbox host stand-in: write-once sealed objects; not protocol routes.
+        .route(MAILBOX_PATH, put(mailbox_put).get(mailbox_get))
         .layer(DefaultBodyLimit::max(PLATFORM_PAYLOAD_MAX_BYTES))
         .layer(middleware::from_fn_with_state(
             refusals,

@@ -144,3 +144,34 @@ daemon does not call this path, and pairing stays off unless
 The Linux proof is a second step of the `pairing_proof` job. A daemon
 exports. `pairing_ffi_proof` imports only through `lastdb_ffi`. It does
 not sleep.
+
+## Sharing
+
+A phone shares a database the way the desktop node does. Access is a publisher-signed
+chain grant with a grant end; the read link only carries the read key; there is no
+revoke. The FFI calls are the desktop node's own lines without the socket:
+
+- `grant(database, grantee_node_key, role, period_ms)`: `log_sync::chain_grant::grant`,
+  one period, no renewal. Last Social grants `submit` for 7 days.
+- `share_link(database)`: `share_link::issue`, with the desktop route's checks.
+- `accept_link(link, name)`: `owned.accept`, then the store opens.
+- `database_role(database)`: what the grants give this node now.
+- A record write asks `log_sync::write_path`: the owner commits; a `write` member commits
+  and cites its grant; a `submit` member signs a proposal, which an owner device decides
+  by the record rule (a member's own comment or reaction is accepted).
+
+The app owns the invitation protocol (People's `last-social-mailbox-invites` spec). The
+node holds the key, so it provides:
+
+- `mailbox_identity()`: node key (the contact code) and X25519 encryption key.
+- `contact_address(contact_node_key, slot)`: the pairwise `addr(n)`.
+- `mailbox_seal(app, purpose, payload_json, recipient_node_key, address)` and
+  `mailbox_open(app, object)`: sign with the node key under `lastdb-app-mailbox-v1` and seal
+  to the contact; open and verify. The lines are `mailbox::statement`, shared with the app
+  API's `POST /v1/x/mailbox`.
+- `mailbox_put(object)` and `mailbox_get(address)`: write-once `m/<address>`. Today only a
+  loopback development relay stores them for an embedded node (`reference_relay`'s
+  `PUT|GET /m/<address>` stand-in). A hosted mailbox upload needs a LastDB Cloud account,
+  which an embedded node does not hold yet, so put and get refuse a hosted relay.
+
+`share_proof` runs the whole exchange between two embedded nodes in `ci-required`.

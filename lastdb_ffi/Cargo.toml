@@ -14,13 +14,15 @@ default = []
 # Compiles out the Unix socket server in lastdb_node and turns on in-process catch-up.
 embedded = ["lastdb_node/embedded"]
 # In-process reference relay for CI proof binaries only (not linked by iOS/app builds).
-proofs = ["dep:reference_relay"]
+proofs = ["dep:reference_relay", "dep:serde_json", "dep:sha2"]
 # Host-only UniFFI CLI. The iOS job uses it to write Swift bindings.
 bindgen = ["uniffi/cli"]
 
 [dependencies]
 lastdb_node = { path = "../lastdb_node" }
 reference_relay = { path = "../reference_relay", optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt", "sync"] }
 uniffi = { version = "0.33.0", default-features = false, features = ["macro-scaffolding"] }
@@ -43,6 +45,13 @@ required-features = ["embedded", "proofs"]
 [[bin]]
 name = "social_proof"
 path = "src/bin/social_proof/main.rs"
+bench = false
+test = false
+required-features = ["embedded", "proofs"]
+
+[[bin]]
+name = "share_proof"
+path = "src/bin/share_proof.rs"
 bench = false
 test = false
 required-features = ["embedded", "proofs"]

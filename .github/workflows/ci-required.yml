@@ -459,11 +459,12 @@ jobs:
         with:
           shared-key: embedded
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build lastdb_ffi with the embedded and proofs features and prove catch-up and restore
+      - name: Build lastdb_ffi with the embedded and proofs features and prove catch-up, restore and sharing
         run: |
-          cargo build -p lastdb_ffi --features embedded,proofs --locked --bin embedded_proof --bin social_proof
+          cargo build -p lastdb_ffi --features embedded,proofs --locked --bin embedded_proof --bin social_proof --bin share_proof
           ./target/debug/embedded_proof
           ./target/debug/social_proof
+          ./target/debug/share_proof
 
   ci-required:
     name: ci-required
