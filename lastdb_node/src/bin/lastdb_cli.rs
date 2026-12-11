@@ -169,10 +169,18 @@ fn main() {
 /// goes out while the command works; `command_failed` follows a failure.
 fn run(cli: Cli) -> Result<(), String> {
     let usage_home = lastdb_node::host::resolve_home(cli.data_dir.clone()).ok();
-    // The update job and the service run in the background: they are not a person using LastDB.
+    // The update job and the service run in the background, and `dev` and `home` replace this
+    // process before a send could finish. None of them is a counted foreground command.
     let counted = !matches!(
         cli.command,
-        Some(Command::Telemetry(_) | Command::Upgrade(_) | Command::Service(_) | Command::Setup(_))
+        Some(
+            Command::Telemetry(_)
+                | Command::Upgrade(_)
+                | Command::Service(_)
+                | Command::Setup(_)
+                | Command::Dev { .. }
+                | Command::Home { .. }
+        )
     );
     let word = usage_ping::command_word(cli.command.as_ref());
     if let Some(home) = usage_home.as_deref().filter(|_| counted) {

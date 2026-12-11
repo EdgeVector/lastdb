@@ -143,6 +143,7 @@ fn app_event(app: &AppCommand, ok: bool) -> Option<Event> {
         }
         _ if !ok => return None,
         AppCommand::Install { .. } => ("app_install", vec![("source", json!("registry"))]),
+        AppCommand::DevInstall(a) if a.check_phase.is_some() => return None,
         AppCommand::DevInstall(_) => ("app_install", vec![("source", json!("dev"))]),
         AppCommand::Upgrade { .. } => ("app_upgrade", vec![]),
         AppCommand::Remove { .. } => ("app_uninstall", vec![]),
