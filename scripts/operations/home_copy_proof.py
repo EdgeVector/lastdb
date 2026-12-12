@@ -3,8 +3,8 @@
 
 The source is the owner's build, the published nightly `nightly-20261201-b2d0bf971` (home format 15,
 API 50). The target is the build under test. Both run at once on separate homes. `lastdb home` of the build under test (the
-user command, `scripts/home/copy.py` inside the signed CLI) reads the source and writes the target
-through the normal calls. The data has the size of the owner's home:
+user command) reads the source and writes the target through the `lastdb_api` contract
+types. The data has the size of the owner's home:
 108 schemas, about 20,000 records, the largest schema 6,200 records with long text, some files.
 Then `verify` compares the nodes, a second `copy` writes nothing, and the target restarts and reads equal.
 When that nightly speaks an API below this contract, those old-client writes are skipped: the strict
