@@ -1,4 +1,7 @@
-//! Compatibility tracking for quarantined v2 catalogue entries and resolution failure details.
+//! Compatibility tracking for catalogue resolution failure details.
+//!
+//! Closed contract decode leaves `Catalog.incompatible` empty; unknown fields refuse the
+//! whole list before this tracker runs. The incompatible hooks remain for callers.
 
 use std::collections::{BTreeMap, BTreeSet};
 

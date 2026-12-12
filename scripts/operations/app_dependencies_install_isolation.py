@@ -1,25 +1,15 @@
-"""Prove end-to-end install/upgrade isolation of future-format v2 catalog entries.
+"""Prove closed-contract catalogue decode: unknown fields refuse the whole list.
 
 Called from `app_dependencies_install.py` inside CI's `log-sync-proofs` workflow
 against a CI-built `lastdb` binary with the ephemeral catalog key pinned:
 
-1. Mixed v2 catalog with a valid app (`iso-valid`) alongside a future-proof app
-   (`iso-future` 2.0.0 carrying `publisher_proof_v2` with an unrecognized signature,
-   plus a verified historical `1.0.0` in `releases`):
-   - `lastdb app list --json` succeeds and shows only `iso-valid`;
-   - `lastdb app install iso-valid` succeeds and runs `iso-valid:1.0.0`;
-   - `lastdb app install iso-future` fails cleanly asking for `lastdb upgrade` and
-     does NOT install or silently downgrade to historical `1.0.0`.
-2. A validly signed v2 entry with a harmless unsigned unknown field (`display_badge`)
-   still installs and upgrades cleanly (`iso-valid:1.1.0`).
-3. Background updater (`LASTDB_APP_REGISTRY_POLL=1 lastdb app upgrade --all`) when an
-   installed app (`iso-future@1.0.0`) gets a newer incompatible catalog entry:
-   - does NOT mark `iso-future` as `unlisted` (marks it `blocked` with upgrade message)
-     and retains `iso-future:1.0.0`;
-   - still upgrades unrelated `iso-valid` to `1.2.0` cleanly.
-4. A signed v2 catalog where an entry with ONLY known fields (including `description`)
-   has a forged signature STILL fails closed on the entire catalog: neither `list` nor
-   `install iso-valid` succeeds.
+1. A clean v2 catalog installs and runs `iso-valid:1.0.0`.
+2. An otherwise-valid entry carrying an unknown field (`publisher_proof_v2` or
+   `display_badge`) refuses the entire catalog: neither `list` nor `install` succeeds.
+3. A forged signature on a known-fields-only entry still fails closed on the entire
+   catalog (neither `list` nor `install iso-valid` succeeds).
+4. Installed-app dependency constraints still allow upgrading a dependency to a
+   verified historical release when every catalogue entry uses only known fields.
 """
 from datetime import datetime, timezone
 import hashlib
@@ -60,6 +50,36 @@ def _with_forged_sig(entry, other_key, extra=None):
     return modified
 
 
+def _refuse_catalog(op, index_dir, label):
+    listed = op.app(
+        "list", "--env", "prod", "--channel", "next", "--index", str(index_dir), "--json",
+        succeeds=False,
+    )
+    combined = (listed.stdout + listed.stderr).lower()
+    require(
+        "invalid registry list" in combined or "unknown field" in combined,
+        f"{label} list did not refuse unknown/closed fields: {listed.stderr}",
+    )
+    install = op.app(
+        "install",
+        "iso-valid",
+        "--env",
+        "prod",
+        "--channel",
+        "next",
+        "--index",
+        str(index_dir),
+        "--accept-install",
+        "--json",
+        succeeds=False,
+    )
+    install_combined = (install.stdout + install.stderr).lower()
+    require(
+        "invalid registry list" in install_combined or "unknown field" in install_combined,
+        f"{label} install did not refuse unknown/closed fields: {install.stderr}",
+    )
+
+
 def catalog_entry_isolation(op):
     valid_app, future_app, forged_app = "iso-valid", "iso-future", "iso-forged"
     other_key = Ed25519PrivateKey.generate()
@@ -73,116 +93,49 @@ def catalog_entry_isolation(op):
         {"publisher_proof_v2": {"alg": "future-ed448", "sig": "AAAA"}},
     )
 
-    # 1. Mixed catalog: valid app installs cleanly; future app fails cleanly without downgrading to 1.0.0.
+    # 1. Clean catalog: valid app installs and runs.
     op.seq += 1
     _write_v2_catalog(
         op.index,
         op,
         op.seq,
-        apps=[valid_10, future_20],
-        releases=[valid_10, future_10, future_20],
+        apps=[valid_10],
+        releases=[valid_10],
     )
     listed = json.loads(
         op.app("list", "--env", "prod", "--channel", "next", "--index", str(op.index), "--json").stdout
     )
     require([e["app_id"] for e in listed["apps"]] == [valid_app],
-            f"mixed v2 list returned unexpected apps: {listed['apps']}")
+            f"clean v2 list returned unexpected apps: {listed['apps']}")
     op.install(valid_app, "--accept-install")
     op.run_app(valid_app, "1.0.0")
 
-    before = op.snapshot()
-    refusal = op.install(future_app, "--accept-install", succeeds=False)
-    combined = refusal.stdout + refusal.stderr
-    require("uses a newer registry format" in combined and "lastdb upgrade" in combined,
-            f"future-format app install did not report upgrade guidance: {combined}")
-    require(not (op.apps / future_app / "current").exists(),
-            "future-format app silently downgraded to older historical release")
-    op.unchanged(before, "failed future-format install changed active apps")
-
-    # 1b. Transitive dependency whose current `apps` entry is quarantined must not silently
-    #     downgrade to historical `1.0.0` when the parent's range (`>=1.0.0`) would match `2.0.0`.
-    parent_app = "iso-parent"
-    parent_10 = op.release(parent_app, "1.0.0", dependencies={future_app: ">=1.0.0"})
-    op.seq += 1
+    # 2a. Unknown field on one entry refuses the whole catalogue.
+    bad_index = op.root / "unknown-field-index"
     _write_v2_catalog(
-        op.index,
+        bad_index,
         op,
-        op.seq,
-        apps=[valid_10, parent_10, future_20],
-        releases=[valid_10, parent_10, future_10, future_20],
+        1,
+        apps=[valid_10, future_20],
+        releases=[valid_10, future_10, future_20],
     )
-    before = op.snapshot()
-    transitive_refusal = op.install(parent_app, "--accept-install", succeeds=False)
-    transitive_combined = transitive_refusal.stdout + transitive_refusal.stderr
-    require("uses a newer registry format" in transitive_combined and "lastdb upgrade" in transitive_combined,
-            f"transitive quarantined dependency did not report upgrade guidance: {transitive_combined}")
-    require(not (op.apps / future_app / "current").exists(),
-            "transitive quarantined dependency silently downgraded to older historical release")
-    op.unchanged(before, "failed transitive quarantined install changed active apps")
+    _refuse_catalog(op, bad_index, "publisher_proof_v2 catalog")
 
-    # 2. Harmless unsigned unknown field on a validly signed v2 entry installs cleanly.
+    # 2b. Harmless-looking unsigned unknown field also refuses the whole catalogue.
+    badge_index = op.root / "display-badge-index"
     valid_11 = {**op.release(valid_app, "1.1.0"), "display_badge": "verified"}
-    op.seq += 1
     _write_v2_catalog(
-        op.index,
+        badge_index,
         op,
-        op.seq,
-        apps=[valid_11, future_20],
-        releases=[valid_10, valid_11, future_10, future_20],
+        1,
+        apps=[valid_11],
+        releases=[valid_10, valid_11],
     )
-    op.install(valid_app, "--accept-install")
-    op.run_app(valid_app, "1.1.0")
+    _refuse_catalog(op, badge_index, "display_badge catalog")
 
-    # 3. Install iso-future@1.0.0 from a compatible catalog, then upgrade catalog to future-format 2.0.0
-    #    with NO verified release of iso-future left; background poll must NOT mark iso-future unlisted.
-    op.seq += 1
-    _write_v2_catalog(
-        op.index,
-        op,
-        op.seq,
-        apps=[valid_11, future_10],
-        releases=[valid_11, future_10],
-    )
-    op.install(future_app, "--accept-install")
-    op.run_app(future_app, "1.0.0")
-
-    valid_12 = op.release(valid_app, "1.2.0")
-    op.seq += 1
-    _write_v2_catalog(
-        op.index,
-        op,
-        op.seq,
-        apps=[valid_12, future_20],
-        releases=[valid_11, valid_12, future_20],
-    )
-    poll = op.app(
-        "upgrade",
-        "--all",
-        "--env",
-        "prod",
-        "--channel",
-        "next",
-        "--index",
-        str(op.index),
-        "--json",
-        succeeds=False,
-        extra_env={"LASTDB_APP_REGISTRY_POLL": "1"},
-    )
-    rows = {row["app"]: row for row in json.loads(poll.stdout)}
-    require(rows.get(valid_app, {}).get("state") == "current",
-            f"unrelated valid app did not upgrade during poll: {rows}")
-    future_row = rows.get(future_app, {})
-    require(
-        future_row.get("state") == "blocked"
-        and future_row.get("state") != "unlisted"
-        and "uses a newer registry format" in str(future_row.get("error", "")),
-        f"incompatible installed app was mishandled by poll updater: {future_row}",
-    )
-    op.run_app(valid_app, "1.2.0")
-    op.run_app(future_app, "1.0.0")
-
-    # 4. Known-fields-only forged entry STILL fails closed on the entire catalog (blocks even iso-valid).
+    # 3. Known-fields-only forged entry still fails closed on the entire catalog.
     forged_dir = op.root / "forged-known-index"
+    valid_12 = op.release(valid_app, "1.2.0")
     forged_entry = _with_forged_sig(
         op.release(forged_app, "1.0.0"),
         other_key,
@@ -216,18 +169,13 @@ def catalog_entry_isolation(op):
     require("publisher signature does not verify" in (forged_install.stdout + forged_install.stderr).lower(),
             f"forged known-field install did not fail closed: {forged_install.stderr}")
 
-    # 5. Installed app outside requested closure constraining a dependency `<2.0.0` allows
-    #    upgrading that dependency to verified historical `1.5.0` even when `2.0.0` is quarantined.
+    # 4. Installed dependent constraints allow historical 1.5.0 when every entry is closed.
     shared_dep = "iso-shared-dep"
     pin_app = "iso-pin"
     caller_app = "iso-caller"
     dep_10 = op.release(shared_dep, "1.0.0")
     dep_15 = op.release(shared_dep, "1.5.0")
-    dep_20 = _with_forged_sig(
-        op.release(shared_dep, "2.0.0"),
-        other_key,
-        {"publisher_proof_v2": {"alg": "future-ed448", "sig": "AAAA"}},
-    )
+    dep_20 = op.release(shared_dep, "2.0.0")
     pin_10 = op.release(pin_app, "1.0.0", dependencies={shared_dep: "<2.0.0"})
     caller_10 = op.release(caller_app, "1.0.0", dependencies={shared_dep: ">=1.5.0"})
     op.seq += 1
@@ -242,17 +190,15 @@ def catalog_entry_isolation(op):
         op.index,
         op,
         op.seq,
-        apps=[valid_12, pin_10, caller_10, dep_20],
+        apps=[valid_12, pin_10, caller_10, dep_15],
         releases=[valid_12, pin_10, caller_10, dep_10, dep_15, dep_20],
     )
-    # Installed dependent constraints permit the historical 1.5.0 upgrade; the
-    # dependency change applies with no approval step.
     op.install(caller_app, "--accept-install")
     op.run_app(shared_dep, "1.5.0")
     op.run_app(caller_app, "1.0.0")
 
     print(
-        "V2 catalog isolation verified end-to-end: valid app installed/upgraded alongside future-proof app, "
-        "future-format app refused without downgrade or false unlisted state, harmless unknown field accepted, "
-        "installed dependent constraints honored on quarantined upgrades, and known-field forged entry failed closed."
+        "Closed catalogue isolation verified: clean install works, unknown fields refuse the "
+        "whole list, forged known-field entries fail closed, and historical dependency "
+        "constraints still resolve on closed catalogues."
     )

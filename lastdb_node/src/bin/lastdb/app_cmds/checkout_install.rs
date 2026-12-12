@@ -89,6 +89,7 @@ fn build_resolution(
         dependencies,
         indexers,
         indexer,
+        description: None,
     };
     let resolution = registry::Resolution {
         entry,
