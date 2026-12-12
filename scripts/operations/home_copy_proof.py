@@ -54,7 +54,7 @@ def declare(node, app, name, fields, marks=None, hash_range=False, database=None
         name, "HashRange" if hash_range else "Hash", {"primary": primary},
         dict.fromkeys(fields, "String"), {f: f"home copy {f}" for f in fields}, marks)
     path = "/api/apps/declare-schema" if database is None else f"/api/databases/{database}/apps/declare-schema"
-    node.call(path, {"app_id": app, "schema": schema})
+    node.call(path, {"app_id": app, "schema": home_copy_strict.old_declare_form(node, schema)})
 
 
 def text(rng, size):
