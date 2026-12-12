@@ -9,24 +9,18 @@ use lastdb_api::{
     CreateDatabaseRequest, DatabaseRowState, DatabasesListItem, DatabasesListReply, DbCleanupPhase,
     DbCleanupReply, DbCleanupRequest, DbCleanupStatus, NodeStatusBody, StatusCloudSync,
 };
-use lastdb_node::lastdb_uds::{
-    admin_handler_timeout_override, valid_selector, DEFAULT_CLI_UDS_TIMEOUT_SECS,
-};
+use lastdb_node::lastdb_uds::{admin_handler_timeout_override, DEFAULT_CLI_UDS_TIMEOUT_SECS};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub(crate) struct DatabaseTarget {
     pub(crate) socket: PathBuf,
-    pub(crate) selector: Option<String>,
 }
 
 impl DatabaseTarget {
-    pub(crate) fn open(data_dir: Option<PathBuf>, selector: Option<&str>) -> Result<Self, String> {
+    pub(crate) fn open(data_dir: Option<PathBuf>) -> Result<Self, String> {
         let (_, socket) = resolve_client_home_and_socket(data_dir)?;
-        let selector = selector
-            .map(|value| resolve_database(&socket, value))
-            .transpose()?;
-        Ok(Self { socket, selector })
+        Ok(Self { socket })
     }
 
     /// A typed client of this target's owner socket.
@@ -42,43 +36,8 @@ fn fetch_databases(socket: &Path) -> Result<DatabasesListReply, String> {
         .map_err(|error| format!("database list: {}", describe(&error)))
 }
 
-fn resolve_database(socket: &Path, selector: &str) -> Result<String, String> {
-    if !valid_selector(selector) {
-        return Err("invalid database ID or name".into());
-    }
-    if selector == "personal" {
-        return Ok(selector.to_owned());
-    }
-    let rows = fetch_databases(socket)?.databases;
-    if let Some(db) = rows
-        .iter()
-        .find(|db| db.id == selector || db.name.as_deref() == Some(selector))
-    {
-        return resolved_row(selector, db);
-    }
-    if is_database_id(selector) {
-        return Ok(selector.to_owned());
-    }
-    Err("database is not registered on this node".into())
-}
-
-fn resolved_row(selector: &str, db: &DatabasesListItem) -> Result<String, String> {
-    if is_database_id(selector) {
-        return Ok(selector.to_owned());
-    }
-    if !is_database_id(&db.id) {
-        return Err("database is not registered on this node".into());
-    }
-    Ok(db.id.clone())
-}
-
-/// Local owned database ids are Hex32 (db verifying key).
-fn is_database_id(value: &str) -> bool {
-    mutation_log::DatabaseId::from_hex(value).is_ok()
-}
-
 pub(super) fn list_databases(data_dir: Option<PathBuf>, json_only: bool) -> Result<(), String> {
-    let target = DatabaseTarget::open(data_dir, None)?;
+    let target = DatabaseTarget::open(data_dir)?;
     let resp = fetch_databases(&target.socket)?;
     if json_only {
         println!(
@@ -101,7 +60,7 @@ pub(super) fn create_database(
     if !lastdb_node::profile::valid_database_name(name) {
         return Err("invalid database name".into());
     }
-    let target = DatabaseTarget::open(data_dir, None)?;
+    let target = DatabaseTarget::open(data_dir)?;
     let body = CreateDatabaseRequest {
         name: name.to_owned(),
         database_id: None,

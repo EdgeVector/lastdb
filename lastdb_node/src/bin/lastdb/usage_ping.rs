@@ -4,7 +4,6 @@
 
 use super::cli_defs::{
     AppCommand, BackupCommand, CloudAccountCommand, CloudCommand, CloudPaymentCommand, Command,
-    ShareCommand,
 };
 use super::pair_cmds::PairCommand;
 use lastdb_node::profile::endpoints::Environment;
@@ -212,11 +211,6 @@ pub(crate) fn outcome_event(cmd: Option<&Command>, ok: bool) -> Option<Event> {
         Command::Cloud(CloudCommand::Account(CloudAccountCommand::Payment(
             CloudPaymentCommand::Checkout { .. },
         ))) => Some(("cloud_checkout_started", vec![])),
-        Command::Share(ShareCommand::Link { .. }) => Some((
-            "share_link_created",
-            vec![("role", PropValue::from("read"))],
-        )),
-        Command::Share(ShareCommand::Accept { .. }) => Some(("share_joined", vec![])),
         Command::Pair(PairCommand::Qr { no_wait: false, .. } | PairCommand::Export { .. }) => {
             Some(("device_paired", vec![]))
         }

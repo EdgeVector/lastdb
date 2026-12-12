@@ -302,11 +302,11 @@ def run(args):
     _, owned, joined = split_databases(src)
     report["databases"] = ["(default)"] + [d.get("name") or d["id"] for d in owned]
     report["joined_databases"] = [{"id": d["id"], "name": d.get("name"), "publisher": d["publisher"],
-                                   "rejoin": f"lastdb share accept --link <link from the publisher> --name {d.get('name') or d['id']}"}
+                                   "rejoin": f"accept a new invitation to {d.get('name') or d['id']} from the publisher, in the app you share with"}
                                   for d in joined]
     for d in report["joined_databases"]:
         print(f"NOT COPIED: database {d['name'] or d['id']} is joined from {d['publisher']}; its data stays with the publisher. "
-              f"Ask them for a new link, then run: {d['rejoin']}", flush=True)
+              f"To join it again: {d['rejoin']}", flush=True)
     files = Path(args.files_dir) if args.files_dir else None
     if files:
         files.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -326,7 +326,7 @@ def run(args):
             report["database_ids"][name] = {"source": row["id"], "target": ddb, "members": followers}
             if followers and ddb:
                 print(f"NEW ID: database {name} has {len(followers)} member(s). Old id {row['id']}, new id {ddb}. After the swap, "
-                      f"grant each member again on the new database and send a new link: lastdb share link --database {name}", flush=True)
+                      f"share the new database with each member again from the app you share with; that grants them access and sends them a new invitation", flush=True)
         except Exception as error:  # a failed create is reported with the database's name
             failed.append(f"{name}: {error}")
             print(f"FAILED database {name}: {error}", flush=True)
