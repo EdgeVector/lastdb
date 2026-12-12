@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the packaged SDKs on the packaged daemon of one owned, generated, offline home.
 
-`npm pack` of `@lastdb/app-sdk` and `cargo package` of `openapi_emit`, `lastdb_api` and
+`npm pack` of `@lastdb/app-sdk` and `cargo package` of `lastdb_api` and
 `lastdb_app_client`, each used by a tiny consumer built from the packaged artifacts alone, which
 registers nothing itself but writes one record and reads it back as a registered app.
 """
@@ -128,19 +128,18 @@ def packaged_sdks(node, work, log):
         raise RuntimeError(f"npm pack made {len(tarballs)} tarballs")
 
     target = work / "cargo-target"
-    # One invocation packages openapi_emit, then lastdb_api (schema feature), then
-    # lastdb_app_client, which depends on lastdb_api by version: cargo resolves those versions
-    # to the packages it just made, not to crates.io. The consumer build below compiles the
-    # packages, so the packaging itself skips verification. The client crate's build.rs
-    # generates the client from the snapshot copy in lastdb_app_client/contract/; the copy is
-    # ignored by Git, which Cargo counts as a change, hence --allow-dirty.
+    # One invocation packages lastdb_api, then lastdb_app_client, which depends on
+    # lastdb_api by version: cargo resolves that version to the package it just made,
+    # not to crates.io. The consumer build below compiles the packages, so the packaging
+    # itself skips verification. The client crate's build.rs generates the client from
+    # the snapshot copy in lastdb_app_client/contract/; the copy is ignored by Git,
+    # which Cargo counts as a change, hence --allow-dirty.
     _run([REPO / "scripts" / "release" / "sdk_contract_copy.sh"], REPO, log)
-    _run(["cargo", "package", "-p", "openapi_emit", "-p", "lastdb_api", "-p", "lastdb_app_client",
+    _run(["cargo", "package", "-p", "lastdb_api", "-p", "lastdb_app_client",
           "--no-verify", "--allow-dirty", "--target-dir", target], REPO, log)
     packages = target / "package"
     crates = work / "crates"
     crates.mkdir()
-    emit = _unpack_crate(next(packages.glob("openapi_emit-*.crate")), crates)
     api = _unpack_crate(next(packages.glob("lastdb_api-*.crate")), crates)
     client = _unpack_crate(next(packages.glob("lastdb_app_client-*.crate")), crates)
 
@@ -161,8 +160,7 @@ def packaged_sdks(node, work, log):
     (rust / "Cargo.toml").write_text(
         '[package]\nname = "packaged-sdk-consumer"\nversion = "0.0.0"\nedition = "2021"\npublish = false\n\n'
         f'[dependencies]\nlastdb_app_client = {{ path = {json.dumps(str(client))} }}\nserde_json = "1"\n\n'
-        f'[patch.crates-io]\nlastdb_api = {{ path = {json.dumps(str(api))} }}\n'
-        f'openapi_emit = {{ path = {json.dumps(str(emit))} }}\n\n[workspace]\n')
+        f'[patch.crates-io]\nlastdb_api = {{ path = {json.dumps(str(api))} }}\n\n[workspace]\n')
     (rust / "src" / "main.rs").write_text(RUST_CONSUMER)
     _run(["cargo", "build", "--quiet", "--target-dir", target], rust, log)
 

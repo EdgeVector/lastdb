@@ -7,8 +7,8 @@
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let document = match args.as_slice() {
-        [] => lastdb_api::openapi::app_api_document(),
-        [flag] if flag == "--owner" => lastdb_api::openapi::owner_api_document(),
+        [] => lastdb_api_openapi::openapi::app_api_document(),
+        [flag] if flag == "--owner" => lastdb_api_openapi::openapi::owner_api_document(),
         _ => {
             eprintln!("usage: lastdb-api-openapi [--owner]");
             std::process::exit(2);

@@ -19,7 +19,7 @@ pub mod upgrade;
 
 /// Register every CLI output type in the owner OpenAPI document.
 #[cfg(feature = "schema")]
-pub(crate) fn register_schemas(generator: &mut schemars::SchemaGenerator) {
+pub fn register_schemas(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<crate::CliStatusJson>();
     let _ = generator.subschema_for::<crate::CliOpsSinceJson>();
     app::register_schemas(generator);

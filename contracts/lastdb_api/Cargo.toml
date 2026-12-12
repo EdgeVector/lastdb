@@ -9,29 +9,18 @@ autotests = false
 description = "The only definition of the LastDB wire format: every app-socket and owner-socket route, request, reply and error, the app manifest, and the launch environment. No I/O."
 
 [dependencies]
-openapi_emit = { path = "../openapi_emit", version = "0.1.0", optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { version = "1.0", optional = true }
 
 [features]
-# JSON Schema derives and OpenAPI / surface snapshot generation. Runtime callers leave it off.
-schema = ["dep:schemars", "dep:openapi_emit"]
+# JSON Schema derives. Runtime callers leave it off. OpenAPI emission is the unpublished `lastdb_api_openapi` crate.
+schema = ["dep:schemars"]
 
 [lints]
 workspace = true
 
 [lib]
-test = false
-doctest = false
-bench = false
-
-# Emits contracts/snapshots/lastdb-app-api.openapi.json (default) and
-# contracts/snapshots/lastdb-owner-api.openapi.json (--owner) from the Rust contract types.
-[[bin]]
-name = "lastdb-api-openapi"
-path = "src/bin/lastdb_api_openapi.rs"
-required-features = ["schema"]
 test = false
 doctest = false
 bench = false

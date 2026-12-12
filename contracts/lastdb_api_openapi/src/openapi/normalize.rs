@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use openapi_emit::{normalize_schema as shared_normalize, normalize_schemas, NormalizeOptions};
 use serde_json::{Map, Value};
 
-use crate::ErrorCode;
+use lastdb_api::ErrorCode;
 
 /// Normalize all component schemas and attach LastDB-specific vendor metadata (`x-lastdb-status-codes`).
 pub(super) fn schemas(raw: Map<String, Value>) -> Map<String, Value> {
