@@ -11,6 +11,7 @@ The steps around it are docs/home-format-change.md; run this script where that p
   python3 strict_move.py plan   --source-socket OLD.sock --target-socket NEW.sock
   python3 strict_move.py copy   --source-socket OLD.sock --target-socket NEW.sock --files-dir FILES
   python3 strict_move.py verify --source-socket OLD.sock --target-socket NEW.sock
+  python3 strict_move.py apps   [--check]   # the apps folder, which lies outside the home
 
 The source is never written. Every database the home owns is copied (an owned database with members is refused
 unless --accept-new-id); a joined database is listed with the command that joins it again. A schema definition is
@@ -28,6 +29,7 @@ import tempfile
 import time
 
 from strict_move_reads import call, catalog, database_rows, keys_of, keys_read, selector  # noqa: E402
+from strict_move_apps import tidy_apps  # noqa: E402
 
 READ_BATCH = 64
 STRICT_API = 57  # the first strict build (cf3055287); every build below it is pre-strict
@@ -285,6 +287,8 @@ def erase_old_copies(args, src, dst, units, report):
 
 
 def run(args):
+    if args.mode == "apps":
+        return tidy_apps(args)
     if args.mode == "precheck":
         return precheck(args.source_socket)
     started = time.monotonic()
@@ -355,8 +359,8 @@ def run(args):
 
 def main():
     parser = argparse.ArgumentParser(prog="strict_move.py", description=__doc__.splitlines()[0])
-    parser.add_argument("mode", choices=["precheck", "plan", "copy", "verify"])
-    parser.add_argument("--source-socket", required=True)
+    parser.add_argument("mode", choices=["precheck", "plan", "copy", "verify", "apps"])
+    parser.add_argument("--source-socket")
     parser.add_argument("--target-socket", default="")
     parser.add_argument("--files-dir", help="where file bytes are placed (copy needs it); keep it while records name them")
     parser.add_argument("--skip-inline", action="store_true")
@@ -365,7 +369,13 @@ def main():
     parser.add_argument("--erase-old-backup", action="store_true",
                         help="copy only: after the copy verifies, erase the old cloud copy of each other owned database (not one with members)")
     parser.add_argument("--report")
+    parser.add_argument("--apps-root", help="apps: the apps folder (default $LASTDB_APPS_ROOT or ~/.local/share/lastdb-apps)")
+    parser.add_argument("--check", action="store_true", help="apps: report only, change nothing")
     args = parser.parse_args()
+    if args.mode == "apps":
+        sys.exit(run(args))
+    if not args.source_socket:
+        sys.exit(f"{args.mode} needs --source-socket")
     if args.mode != "precheck" and (not args.target_socket or os.path.realpath(args.source_socket) == os.path.realpath(args.target_socket)):
         sys.exit("name a target socket other than the source")
     if args.erase_old_backup and args.mode != "copy":
