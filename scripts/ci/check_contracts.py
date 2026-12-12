@@ -60,11 +60,7 @@ CRATE_SNAPSHOTS = (
         "LastDB Cloud API",
         "cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi",
     ),
-    (
-        "schema-ids.json",
-        "LastDB Schema Ids",
-        "cargo run -p schema_types --bin schema-id-examples",
-    ),
+    ("schema-ids.json", "LastDB Schema Ids", "cargo run -p schema_types --bin schema-id-examples"),
 )
 SURFACE_SNAPSHOT = "lastdb-api-surface.json"
 SNAPSHOT_FILES = tuple(name for name, _, _ in CRATE_SNAPSHOTS) + (SURFACE_SNAPSHOT,)
