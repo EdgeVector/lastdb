@@ -93,7 +93,7 @@ async fn place_one(
             Ok(())
         }
         Some(local) if folders.with_paths => Err(HostError::new(
-            404,
+            lastdb_api::ErrorCode::NotFound,
             format!(
                 "the file of this record is missing or changed at {}",
                 local.path.display()

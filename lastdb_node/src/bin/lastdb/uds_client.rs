@@ -16,7 +16,6 @@ use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use uuid::Uuid;
 
 /// One Unix socket of a node, with the deadline, extra headers and path parameters of the
 /// calls made through it.
@@ -126,7 +125,7 @@ impl Client {
         Err(match serde_json::from_slice::<ErrorEnvelope>(payload) {
             Ok(envelope) => envelope.error,
             Err(_) => Error::new(
-                ErrorCode::for_status(status),
+                ErrorCode::Internal,
                 format!(
                     "{} returned HTTP {status} without an error envelope: {}",
                     R::PATH,
@@ -158,9 +157,8 @@ impl Client {
         body: Option<&[u8]>,
     ) -> Result<Vec<u8>, Error> {
         let mut head = format!(
-            "{} {target} HTTP/1.1\r\nHost: localhost\r\n{X_LASTDB_CLIENT}: lastdb\r\nX-LastDB-Request-Id: {}\r\n",
+            "{} {target} HTTP/1.1\r\nHost: localhost\r\n{X_LASTDB_CLIENT}: lastdb\r\n",
             method.as_str(),
-            Uuid::new_v4()
         );
         for (name, value) in &self.headers {
             if value.contains(['\r', '\n']) {

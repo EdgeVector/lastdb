@@ -871,7 +871,7 @@
             "type": "integer"
           },
           "restart_cause": {
-            "type": "string"
+            "const": "clean"
           }
         },
         "required": [
@@ -1781,10 +1781,19 @@
             "type": "string"
           },
           "status": {
-            "type": [
-              "integer",
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "enum": [
+                  "no_credentials"
+                ],
+                "type": "string"
+              }
             ]
           }
         },
@@ -3015,6 +3024,24 @@
         ],
         "type": "object"
       },
+      "DropSchemaByName": {
+        "additionalProperties": false,
+        "description": "Drop one schema by name.",
+        "properties": {
+          "must_exist": {
+            "description": "Refuse with 404 when no schema is installed under that name.",
+            "type": "boolean"
+          },
+          "schema": {
+            "description": "The schema to drop.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema"
+        ],
+        "type": "object"
+      },
       "DropSchemaReply": {
         "additionalProperties": false,
         "description": "`POST /api/schemas/drop` reply body.",
@@ -3050,26 +3077,37 @@
         "type": "object"
       },
       "DropSchemaRequest": {
+        "description": "`POST /api/schemas/drop` request body: one schema by name, or every schema one app owns.\nEach branch is closed, so a body that names both, or neither, is refused.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/DropSchemaByName"
+          },
+          {
+            "$ref": "#/components/schemas/DropSchemasOfApp"
+          }
+        ]
+      },
+      "DropSchemasOfApp": {
         "additionalProperties": false,
-        "description": "`POST /api/schemas/drop` request body.",
+        "description": "Drop every schema one app owns.",
         "properties": {
           "must_exist": {
+            "description": "Refuse with 404 when the app owns no installed schema.",
             "type": "boolean"
           },
           "owner_app": {
-            "description": "Drop every schema this app owns.",
-            "type": "string"
-          },
-          "schema": {
-            "description": "The schema to drop. Name schema or owner_app, not both.",
+            "description": "The app whose schemas are dropped.",
             "type": "string"
           }
         },
+        "required": [
+          "owner_app"
+        ],
         "type": "object"
       },
       "Error": {
         "additionalProperties": false,
-        "description": "A refusal. code and message are always present. index is present when a write refusal\nconcerns one mutation. reason is present when a write condition failed. detail is the\nstructured body of a refusal that has one. index, reason and detail are omitted on status\n500. A share call with no cloud account is 409 no_cloud_account and the message is \"this\nnode has no cloud account\"; do not retry. The message \"share configuration is not\nconfirmed\" is 503 share_configuration_unconfirmed. A 409 conflict on a share call is only\nthe share revision conflict. A grant, remove_member, or publication_status call before\nthis database has published its first snapshot is 503 busy with Retry-After.",
+        "description": "A refusal. code and message are always present. index is present when a write refusal\nconcerns one mutation. reason is present when a write condition failed. detail is the\nstructured body of a refusal that has one. index, reason and detail are omitted on status\n500. A share call with no cloud account is 409 no_cloud_account and the message is \"this\nnode has no cloud account\"; do not retry. The message \"share configuration is not\nconfirmed\" is 503 share_configuration_unconfirmed, and so is\n\"signed grant was not confirmed\". A 409 conflict on a share call is only\nthe share revision conflict. A grant, remove_member, or publication_status call before\nthis database has published its first snapshot is 503 busy with Retry-After.",
         "properties": {
           "code": {
             "$ref": "#/components/schemas/ErrorCode"
@@ -3097,14 +3135,15 @@
         ],
         "type": "object",
         "x-lastdb-status-codes": {
-          "400": "invalid_request. Status 422 is returned as 400. unknown_fields: a mutation names fields the schema does not have. read_resource_limit: a read over its resource limit. A read through an alternate key that is still being filled, after the node's 10 second wait, is key_filling (Retry-After says 1 second on a whole-request refusal; an item of a /v1/read list carries the code only).",
-          "403": "permission_denied. Status 401 is returned as 403. A submit member's change to a record another node created, refused by this node before it is sent, is not_record_creator.",
-          "404": "not_found, also for an unknown route. A schema name that no schema on this node has is schema_absent.",
-          "409": "conflict. no_cloud_account: a share call with no cloud account. expected_state_mismatch: a proposal whose expected record state this node's replica does not have. cas_conflict: a write condition did not hold. version_mismatch: the app declares another app API version than this node serves. invalid_share_configuration: the share configuration is refused.",
-          "413": "too_large. field_value_too_large: a record over the record cap.",
+          "400": "invalid_request, key_filling, invalid_share_configuration, read_resource_limit, unknown_fields. unknown_fields: a request or mutation names fields its type does not have. read_resource_limit: a read over its resource limit. key_filling: a read through an alternate key that is still being filled, after the node's 10 second wait (Retry-After on a whole-request refusal; an item of a /v1/read list carries the code only). invalid_share_configuration: the share configuration is refused.",
+          "402": "payment_required. payment_required: the cloud account must pay before this call.",
+          "403": "permission_denied, not_record_creator. not_record_creator: a submit member's change to a record another node created, refused by this node before it is sent.",
+          "404": "not_found, schema_absent. not_found, also for an unknown route. schema_absent: a schema name that no schema on this node has.",
+          "409": "conflict, no_cloud_account, expected_state_mismatch, version_mismatch, cas_conflict. no_cloud_account: a share call with no cloud account. expected_state_mismatch: a proposal whose expected record state this node's replica does not have. cas_conflict: a write condition did not hold. version_mismatch: the app declares another app API version than this node serves.",
+          "413": "too_large, field_value_too_large. field_value_too_large: a record over the record cap.",
           "500": "internal. message is replaced with \"internal error\".",
-          "503": "busy. Status 423 and 429 are returned as 503. upgrading: a write refused while a prepare-stop hold is set. birth_pending: a write or schema declaration on a joined database before its birth arrived. schema_blocked, write_resource_limit, compaction_behind, share_configuration_unconfirmed, uds_worker_queue_full (owner socket). Each carries Retry-After when retrying can help.",
-          "507": "storage_full. The status stays 507."
+          "503": "busy, upgrading, birth_pending, share_configuration_unconfirmed, schema_blocked, write_resource_limit, compaction_behind, uds_worker_queue_full. upgrading: a write refused while a prepare-stop hold is set. birth_pending: a write or schema declaration on a joined database before its birth arrived. share_configuration_unconfirmed: the share configuration or a signed grant is not confirmed yet. uds_worker_queue_full: owner socket only. Each carries Retry-After.",
+          "507": "storage_full."
         }
       },
       "ErrorCode": {
@@ -3142,7 +3181,8 @@
         "x-lastdb-retry": {
           "attempts": 4,
           "first_delay_ms": 50,
-          "max_wait_secs": 10
+          "max_wait_secs": 10,
+          "timeout_ms": 30000
         },
         "x-lastdb-retryable": [
           "busy",
@@ -4423,12 +4463,6 @@
         "additionalProperties": false,
         "description": "Explicit record keys.",
         "properties": {
-          "alternates": {
-            "additionalProperties": false,
-            "description": "Named alternate keys are removed. Input: omit it or send {}. Output: always {}.",
-            "maxProperties": 0,
-            "type": "object"
-          },
           "primary": {
             "$ref": "#/components/schemas/SchemaRecordKeyDefinition"
           }
@@ -4631,7 +4665,7 @@
             "type": "boolean"
           },
           "source": {
-            "type": "string"
+            "const": "system_seed"
           },
           "system_seed_schema": {
             "type": "string"
@@ -5736,7 +5770,7 @@
   "info": {
     "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api --features schema --bin lastdb-api-openapi -- --owner`. Do not edit: change the types under `contracts/lastdb_api`. Owner-only control and maintenance API served on `owner.sock`. info.version is the node api_version; any change to this document changes it. The owner socket also serves every `/v1/*` route of `contracts/snapshots/lastdb-app-api.openapi.json` without requiring `X-LastDB-App` or enforcing the app body cap (an `X-LastDB-App` header is honored on `declare_schema`, `/api/apps/declare-schema`, and `/api/databases/{database}/apps/declare-schema` to apply cross-namespace `retention` and `field_keys` limits when it differs from `app_id`). Every request object and every reply object is closed, and every refusal is an ErrorEnvelope.",
     "title": "LastDB owner socket API",
-    "version": "56"
+    "version": "57"
   },
   "openapi": "3.1.0",
   "paths": {

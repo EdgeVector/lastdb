@@ -9,10 +9,11 @@ use std::thread::{self, JoinHandle};
 
 use fold_db::access::AccessContext;
 use lastdb_api::{
-    AppBindExtensionReply, AppBindExtensionRequest, AppBindReply, AppBindRequest, Error,
+    AppBindExtensionReply, AppBindExtensionRequest, AppBindReply, AppBindRequest, Error, ErrorCode,
 };
 
-use super::{reply, UdsServer};
+use super::reply::HostError;
+use super::UdsServer;
 use crate::host::app_grants::{AppGrant, AppGrants};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::UdsRequest;
@@ -73,10 +74,10 @@ impl AppBinding {
             .is_some_and(|grant| self.grant(&grant).is_ok())
     }
 
-    pub(super) fn grant(&self, grant: &AppGrant) -> Result<AppGrant, reply::HostError> {
+    pub(super) fn grant(&self, grant: &AppGrant) -> Result<AppGrant, HostError> {
         if grant.app != self.app || grant.data_dir.as_ref() != Some(&self.base_data) {
-            return Err(reply::HostError::new(
-                403,
+            return Err(HostError::new(
+                ErrorCode::PermissionDenied,
                 "this socket uses a different app grant",
             ));
         }
@@ -222,7 +223,7 @@ impl AppBindings {
         &self,
         name: &str,
         caller: Option<&str>,
-    ) -> Result<(), reply::HostError> {
+    ) -> Result<(), HostError> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.sessions.ensure_or_restore(name, caller).map(|_| ())
     }
@@ -232,7 +233,7 @@ impl AppBindings {
         name: &str,
         caller: Option<&str>,
         consumer_pid: Option<i32>,
-    ) -> Result<(), reply::HostError> {
+    ) -> Result<(), HostError> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.sessions.register_owner(name, caller, consumer_pid)
     }
@@ -263,10 +264,13 @@ impl AppBindings {
         caller: Option<&str>,
         launcher_dir: Option<&str>,
         consumer_pid: Option<i32>,
-    ) -> Result<(String, String), reply::HostError> {
+    ) -> Result<(String, String), HostError> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if self.stop.load(Ordering::Acquire) {
-            return Err(reply::HostError::new(503, "the app socket is stopping"));
+            return Err(HostError::new(
+                ErrorCode::Busy,
+                "the app socket is stopping",
+            ));
         }
         let key = (
             binding.app.clone(),
@@ -282,8 +286,8 @@ impl AppBindings {
             return paths(&listener.socket, &listener.data);
         }
         if state.listeners.len() >= MAX_BINDINGS {
-            return Err(reply::HostError::new(
-                503,
+            return Err(HostError::new(
+                ErrorCode::Busy,
                 "the node has reached its app socket limit",
             ));
         }
@@ -291,9 +295,8 @@ impl AppBindings {
         state.next_id += 1;
         let path = state.socket_path(id, caller, launcher_dir)?;
         let data = binding.data.clone();
-        let socket = UdsSocket::bind_at(path.clone()).map_err(|error| {
-            reply::HostError::internal(format!("could not bind app socket: {error}"))
-        })?;
+        let socket = UdsSocket::bind_at(path.clone())
+            .map_err(|error| HostError::internal(format!("could not bind app socket: {error}")))?;
         let server = self.server.clone().bound_to(Arc::clone(&binding));
         let listener_stop = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&listener_stop);
@@ -304,9 +307,7 @@ impl AppBindings {
                     tracing::error!(%error, "bound app socket stopped");
                 }
             })
-            .map_err(|error| {
-                reply::HostError::internal(format!("could not start app socket: {error}"))
-            })?;
+            .map_err(|error| HostError::internal(format!("could not start app socket: {error}")))?;
         let answer = paths(&path, &data);
         state.listeners.insert(
             key,
@@ -361,7 +362,7 @@ impl State {
         id: u64,
         caller: Option<&str>,
         launcher_dir: Option<&str>,
-    ) -> Result<PathBuf, reply::HostError> {
+    ) -> Result<PathBuf, HostError> {
         if let Some(name) = launcher_dir {
             let directory = self.sessions.ensure_or_restore(name, caller)?;
             return Ok(directory.join(id.to_string()));
@@ -374,9 +375,7 @@ impl State {
                 .mode(0o700)
                 .create(&directory)
                 .map_err(|error| {
-                    reply::HostError::internal(format!(
-                        "could not create app socket directory: {error}"
-                    ))
+                    HostError::internal(format!("could not create app socket directory: {error}"))
                 })?;
             self.directory = Some(directory);
         }
@@ -388,11 +387,9 @@ impl State {
     }
 }
 
-fn paths(socket: &Path, data: &Path) -> Result<(String, String), reply::HostError> {
+fn paths(socket: &Path, data: &Path) -> Result<(String, String), HostError> {
     match (socket.to_str(), data.to_str()) {
         (Some(socket), Some(data)) => Ok((socket.to_owned(), data.to_owned())),
-        _ => Err(reply::HostError::internal(
-            "app socket or data path is not UTF-8",
-        )),
+        _ => Err(HostError::internal("app socket or data path is not UTF-8")),
     }
 }

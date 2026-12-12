@@ -4,25 +4,15 @@ use std::path::Path;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use disk_format::dto_home::{DatabaseRegistryFile, RegistryReadKeyFile};
-use encrypted_mailbox::{Millis, NodeKey, ObjectAddress, ObjectHeader, ObjectKind, OBJECT_VERSION};
+use encrypted_mailbox::{
+    AppEnvelope, Millis, NodeKey, ObjectAddress, ObjectHeader, ObjectKind, OBJECT_VERSION,
+};
 use fold_db::security::Ed25519KeyPair;
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::code::now_ms;
 use super::{map_mailbox, NAMESPACE, SIZE_ERROR, VERSION};
-
-#[derive(Serialize, Deserialize)]
-struct Wrapped {
-    app: String,
-    plaintext: String,
-}
-
-impl Drop for Wrapped {
-    fn drop(&mut self) {
-        self.plaintext.zeroize();
-    }
-}
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Bundle {
@@ -160,7 +150,7 @@ pub(crate) fn open_sealed(
         return Err("pairing code is not valid".into());
     }
     let plain = crate::mailbox::open_mailbox(object, secret).map_err(map_mailbox)?;
-    let wrapped: Wrapped =
+    let wrapped: AppEnvelope =
         serde_json::from_slice(&plain).map_err(|_| "pairing code is not valid".to_string())?;
     if wrapped.app != NAMESPACE {
         return Err("pairing code is not valid".into());
@@ -189,7 +179,7 @@ fn seal_bundle(
     let inner = Zeroizing::new(
         serde_json::to_vec(bundle).map_err(|error| format!("pairing bundle: {error}"))?,
     );
-    let envelope = Wrapped {
+    let envelope = AppEnvelope {
         app: NAMESPACE.to_owned(),
         plaintext: STANDARD.encode(inner.as_slice()),
     };

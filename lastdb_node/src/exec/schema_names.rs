@@ -117,7 +117,7 @@ fn resolve_matches<'a>(
                 .collect::<Vec<_>>()
                 .join("; ");
             Err(HostError::new(
-                409,
+                lastdb_api::ErrorCode::Conflict,
                 format!("descriptive_name '{req}' is ambiguous; pin the schema by canonical name. Candidates: {details}. Example: lastdb get <canonical-name> --key-hash <hash>"),
             ))
         }

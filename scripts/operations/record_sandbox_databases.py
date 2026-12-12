@@ -15,7 +15,7 @@ PREP_SCHEMA_NAME = f"{TARGET_PREPARE_APP}/PrepNote"
 PREP_SCHEMA = {
     "name": PREP_SCHEMA_NAME,
     "schema_type": "Hash",
-    "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
+    "record_keys": {"primary": {"kind": "hash"}},
     "fields": ["id", "body"],
     "field_types": {"id": "String", "body": "String"},
     "field_descriptions": {"id": "item id", "body": "item body"},
@@ -73,20 +73,19 @@ NO_DBS_SCRIPT = """#!/usr/bin/env python3
 import http.client, json, os, socket, subprocess, sys
 from pathlib import Path
 
-home, cli, denied_out = sys.argv[1:4]
+home, cli, denied_out, list_body, reply_out = sys.argv[1:6]
 sock_path = os.environ["LASTDB_SOCKET_PATH"]
 conn = http.client.HTTPConnection("localhost")
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 s.connect(sock_path)
 conn.sock = s
-conn.request("POST", "/v1/x/databases", json.dumps({"action": "list"}), {
+conn.request("POST", "/v1/x/databases", list_body, {
     "Content-Type": "application/json",
     "X-LastDB-App": os.environ["LASTDB_APP"],
 })
 resp = conn.getresponse()
-body = json.loads(resp.read())
+Path(reply_out).write_text(json.dumps({"status": resp.status, "raw": resp.read().decode()}))
 conn.close()
-assert resp.status == 403 and body["error"]["code"] == "permission_denied", (resp.status, body)
 
 if sys.platform != "darwin":
     (Path(home) / "owner.sock").unlink(missing_ok=True)
@@ -168,8 +167,15 @@ def exercise(node, cli, work_id, install_local_app):
     default_schemas = {row["name"] for row in node.call("/api/schemas")[0]["schemas"]}
     require(PREP_SCHEMA_NAME not in default_schemas, "app prepare leaked schema into default db")
 
-    denied_res = _run_app(node, cli, NO_DBS_APP, str(n_data / "denied.contact"))
+    # The sandboxed app cannot import the contract module: the body is built here and the reply checked here.
+    list_body = json.dumps(contract.action_request("databases", "list"))
+    reply_out = n_data / "list.reply"
+    denied_res = _run_app(node, cli, NO_DBS_APP, str(n_data / "denied.contact"), list_body, str(reply_out))
     require(denied_res.returncode == 0, f"ungranted refusal proof failed: {denied_res.stdout}\n{denied_res.stderr}")
+    listed = json.loads(reply_out.read_text())
+    refusal = contract.check_exchange("POST", "/v1/x/databases", list_body, listed["status"], listed["raw"])
+    require(listed["status"] == 403 and refusal["error"]["code"] == "permission_denied",
+            f"ungranted databases list was not refused: {listed}")
 
     for app_id in (DB_ADMIN_APP, NO_DBS_APP, TARGET_PREPARE_APP):
         node.call("/api/apps/unregister", {"app": app_id})

@@ -19,17 +19,32 @@ pub(in crate::exec) async fn with_handler_timeout_budget<F: Future<Output = UdsR
     budget: Duration,
     fut: F,
 ) -> UdsResponse {
-    tokio::time::timeout(budget, fut).await.unwrap_or_else(|_| {
-        tracing::warn!(
-            caller = %ctx.user_id,
-            timeout_secs = budget.as_secs(),
-            "uds handler deadline exceeded; returning 503"
-        );
-        error_reply(Error::new(
-            ErrorCode::Busy,
-            "node is busy: handler deadline exceeded; retry after 1s",
-        ))
-    })
+    tokio::time::timeout(budget, fut)
+        .await
+        .unwrap_or_else(|_| error_reply(deadline_exceeded(ctx, budget)))
+}
+
+/// Run a handler within `budget`. Past it the result is a `busy` refusal.
+pub(in crate::exec) async fn within_budget<T>(
+    ctx: &AccessContext,
+    budget: Duration,
+    fut: impl Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
+    tokio::time::timeout(budget, fut)
+        .await
+        .unwrap_or_else(|_| Err(deadline_exceeded(ctx, budget)))
+}
+
+fn deadline_exceeded(ctx: &AccessContext, budget: Duration) -> Error {
+    tracing::warn!(
+        caller = %ctx.user_id,
+        timeout_secs = budget.as_secs(),
+        "uds handler deadline exceeded; returning 503"
+    );
+    Error::new(
+        ErrorCode::Busy,
+        "node is busy: handler deadline exceeded; retry after 1s",
+    )
 }
 
 /// The wall-clock budget of one route.

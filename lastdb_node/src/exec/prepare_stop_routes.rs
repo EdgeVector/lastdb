@@ -54,14 +54,14 @@ pub(super) async fn prepare_stop(
     require_owner(ctx, "prepare-stop is owner-only")?;
     if request.hold_ms == 0 || request.hold_ms > hold::MAX_HOLD_MS {
         return Err(HostError::new(
-            400,
+            lastdb_api::ErrorCode::InvalidRequest,
             format!("hold_ms must be from 1 to {}", hold::MAX_HOLD_MS),
         )
         .into());
     }
     if request.deadline_ms > hold::MAX_DEADLINE_MS {
         return Err(HostError::new(
-            400,
+            lastdb_api::ErrorCode::InvalidRequest,
             format!("deadline_ms must be at most {}", hold::MAX_DEADLINE_MS),
         )
         .into());
@@ -69,9 +69,11 @@ pub(super) async fn prepare_stop(
     let began = Instant::now();
     let deadline = Duration::from_millis(request.deadline_ms);
     let Some(drain_lock) = hold::lock_drain(deadline).await else {
-        return Err(
-            HostError::new(503, "another prepare-stop drain is already in progress").into(),
-        );
+        return Err(HostError::new(
+            lastdb_api::ErrorCode::Busy,
+            "another prepare-stop drain is already in progress",
+        )
+        .into());
     };
     let drain_guard = match hold::begin(
         drain_lock,
@@ -199,7 +201,11 @@ pub(super) fn prepare_stop_cancel(ctx: &AccessContext) -> Result<PrepareStopCanc
                 target: "lastdbd::prepare_stop",
                 "prepare-stop cancel refused: drain in progress"
             );
-            Err(HostError::new(409, "a prepare-stop drain is currently in progress").into())
+            Err(HostError::new(
+                lastdb_api::ErrorCode::Conflict,
+                "a prepare-stop drain is currently in progress",
+            )
+            .into())
         }
     }
 }

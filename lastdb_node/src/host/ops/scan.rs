@@ -7,15 +7,15 @@ use super::{Completed, CALL_CLIP, OTHER, OWNER, UNKNOWN};
 
 #[derive(Clone, Copy)]
 pub(crate) struct CallLabel {
-    known: Option<&'static str>,
+    known: Option<&'static lastdb_api::route::RouteInfo>,
     buf: [u8; CALL_CLIP],
     len: u8,
 }
 
 impl CallLabel {
     pub(super) fn as_str(&self) -> &str {
-        if let Some(path) = self.known {
-            return path;
+        if let Some(route) = self.known {
+            return route.path;
         }
         let end = usize::from(self.len);
         std::str::from_utf8(&self.buf[..end]).unwrap_or(OTHER)
@@ -23,6 +23,11 @@ impl CallLabel {
 
     /// The static route, when this label is not an unknown path.
     pub(super) fn known(&self) -> Option<&'static str> {
+        self.known.map(|route| route.path)
+    }
+
+    /// The contract route of this label, when it is one.
+    pub(super) fn route(&self) -> Option<&'static lastdb_api::route::RouteInfo> {
         self.known
     }
 
@@ -30,9 +35,9 @@ impl CallLabel {
         self.known.is_none()
     }
 
-    fn from_static(path: &'static str) -> Self {
+    fn from_route(route: &'static lastdb_api::route::RouteInfo) -> Self {
         Self {
-            known: Some(path),
+            known: Some(route),
             buf: [0; CALL_CLIP],
             len: 0,
         }
@@ -52,7 +57,7 @@ impl CallLabel {
 
 pub(crate) fn call_of(target: &str) -> CallLabel {
     let path = target.split(['?', '#']).next().unwrap_or("");
-    known_path(path).map_or_else(|| CallLabel::from_path(path), CallLabel::from_static)
+    known_route(path).map_or_else(|| CallLabel::from_path(path), CallLabel::from_route)
 }
 
 pub(super) fn clip(value: &str, max: usize) -> &str {
@@ -70,13 +75,12 @@ pub(super) fn clip(value: &str, max: usize) -> &str {
     &value[..end]
 }
 
-/// The contract path template of the route `path` names, from the contract's route list. A
-/// `{...}` segment of a template matches any one nonempty segment.
-fn known_path(path: &str) -> Option<&'static str> {
+/// The contract route `path` names, from the contract's route list. A `{...}` segment of a
+/// template matches any one nonempty segment.
+fn known_route(path: &str) -> Option<&'static lastdb_api::route::RouteInfo> {
     lastdb_api::ROUTES
         .iter()
-        .map(|route| route.path)
-        .find(|template| matches_template(template, path))
+        .find(|route| matches_template(route.path, path))
 }
 
 fn matches_template(template: &str, path: &str) -> bool {

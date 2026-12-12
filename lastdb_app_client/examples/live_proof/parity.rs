@@ -245,7 +245,7 @@ pub fn grants_and_publication() -> Result<(), String> {
     let grant_req = DatabasesGrantRequest {
         action: ActionGrant,
         database: Some(DatabaseSelector(db_id.clone())),
-        grantee: "22".repeat(32),
+        grantee: lastdb_app_client::lastdb_api::GranteeSelector::Member("22".repeat(32)),
         role: Role::Read,
         period_ms: Some(60_000),
         until_ms: None,

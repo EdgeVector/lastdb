@@ -8,15 +8,11 @@
 //! is added to tell those apart.
 
 use fold_db::schema::types::KeyValue;
-use lastdb_api::{ErrorDetail, ErrorDetailCasConflict};
+use lastdb_api::{ErrorCode, ErrorDetail, ErrorDetailCasConflict, ErrorReason};
 
 use crate::exec::reply::HostError;
 
 const EXPECTED_ABSENT: &str = "<absent>";
-
-pub(super) const EXISTS: &str = lastdb_api::ErrorReason::Exists.as_str();
-pub(super) const ABSENT: &str = lastdb_api::ErrorReason::Absent.as_str();
-pub(super) const REVISION: &str = lastdb_api::ErrorReason::Revision.as_str();
 
 /// The schema and storage key of one mutation, in request order.
 pub(super) struct WrittenKey {
@@ -31,38 +27,43 @@ pub(super) fn name_conflict(error: HostError, written: &[WrittenKey]) -> HostErr
         return error;
     };
     let Some(reason) = conflict_reason(conflict) else {
-        return HostError::new(409, "the condition for this write does not hold");
+        return HostError::new(
+            ErrorCode::Conflict,
+            "the condition for this write does not hold",
+        );
     };
     match conflict_index(conflict, written) {
         Some(index) => conflict_error(index, reason),
-        None => HostError::new(409, sentence(reason)).with_reason(reason),
+        None => HostError::new(ErrorCode::Conflict, sentence(reason)).with_reason(reason),
     }
 }
 
-pub(super) fn conflict_error(index: usize, reason: &'static str) -> HostError {
+pub(super) fn conflict_error(index: usize, reason: ErrorReason) -> HostError {
     let sentence = sentence(reason);
-    HostError::new(409, format!("mutation {index}: {sentence}"))
+    HostError::new(ErrorCode::Conflict, format!("mutation {index}: {sentence}"))
         .at(index)
         .with_reason(reason)
 }
 
-fn sentence(reason: &str) -> &'static str {
+const fn sentence(reason: ErrorReason) -> &'static str {
     match reason {
-        EXISTS => "a record already holds the key",
-        ABSENT => "no record holds the key",
-        _ => "the record is at another revision",
+        ErrorReason::Exists => "a record already holds the key",
+        ErrorReason::Absent => "no record holds the key",
+        ErrorReason::Revision => "the record is at another revision",
     }
 }
 
 /// `expected` and `actual` are enough. `<absent>` with a revision is a create
 /// that found a record. No `actual` is a replace or delete that found
 /// none. Any other found revision is a different revision.
-fn conflict_reason(conflict: &ErrorDetailCasConflict) -> Option<&'static str> {
+fn conflict_reason(conflict: &ErrorDetailCasConflict) -> Option<ErrorReason> {
     let expected = conflict.expected.as_str();
     match conflict.actual.as_deref() {
-        Some(_) if expected == EXPECTED_ABSENT => Some(EXISTS),
-        None if expected != EXPECTED_ABSENT => Some(ABSENT),
-        Some(found) if expected != EXPECTED_ABSENT && found != expected => Some(REVISION),
+        Some(_) if expected == EXPECTED_ABSENT => Some(ErrorReason::Exists),
+        None if expected != EXPECTED_ABSENT => Some(ErrorReason::Absent),
+        Some(found) if expected != EXPECTED_ABSENT && found != expected => {
+            Some(ErrorReason::Revision)
+        }
         _ => None,
     }
 }

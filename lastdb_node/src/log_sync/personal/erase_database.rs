@@ -24,7 +24,7 @@ pub(crate) async fn erase_copy(host: &Host, selector: Option<&str>) -> Result<St
     let id = match selector {
         Some(name) if name != "personal" => host
             .database_id(name)
-            .map_err(|none| none.status().1.to_owned())?,
+            .map_err(|none| none.code().1.to_owned())?,
         _ => return Err(DEFAULT.into()),
     };
     if id == host.owned.default_id() {

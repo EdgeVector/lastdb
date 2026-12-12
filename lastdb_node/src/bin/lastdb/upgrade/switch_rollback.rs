@@ -4,12 +4,10 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use super::daemon;
 use super::procs;
 use super::service;
 use super::state::{self, atomic_symlink};
 use super::switch::{note, poll, Outcome, Progress, Switch};
-use super::switch_post::SampleCheck;
 
 impl Switch<'_> {
     /// Go back to the old pair: stop whatever runs, put the links and the job file back,
@@ -86,7 +84,7 @@ impl Switch<'_> {
     /// names the old build. Start it again and fail; never kill. Needs a human only when
     /// the old job cannot be started again.
     pub(super) fn restart_old(&self, progress: &Progress, reason: &str) -> (&'static str, Outcome) {
-        let (pid, label, from) = (progress.snap.pid, self.label, &self.from);
+        let (pid, label, from) = (progress.handoff.pid, self.label, &self.from);
         let by_hand = || service::start_command(label);
         if procs::alive(pid) {
             let own = service::is_loaded(label).unwrap_or(false)
@@ -94,7 +92,7 @@ impl Switch<'_> {
             if own {
                 // The bound covers the job's own stop window, so a stop under way would
                 // have ended by now: this stop never took effect.
-                daemon::cancel_stop(&self.socket());
+                self.cancel_old_hold(&progress.old_program);
                 return (
                     "stop",
                     Outcome::refused(format!(
@@ -151,7 +149,7 @@ impl Switch<'_> {
 
         let mut observed: Vec<u32> = Vec::new();
         let initial_pid = service::service_pid(self.label).ok().flatten();
-        record_new_pid(&mut observed, initial_pid, progress.snap.pid);
+        record_new_pid(&mut observed, initial_pid, progress.handoff.pid);
         let socket = self.socket();
         let need_stop = initial_pid.is_some()
             || service::is_loaded(self.label).unwrap_or(false)
@@ -167,7 +165,7 @@ impl Switch<'_> {
         poll(limit, Duration::from_millis(500), || {
             let live_pid = service::service_pid(self.label)
                 .map_err(|e| format!("cannot check service pid: {e}"))?;
-            record_new_pid(&mut observed, live_pid, progress.snap.pid);
+            record_new_pid(&mut observed, live_pid, progress.handoff.pid);
             if let Some(pid) = live_pid {
                 return Err(format!("service still reports pid {pid}"));
             }
@@ -196,10 +194,14 @@ impl Switch<'_> {
     /// manager once more to run the job and verify again, so a rollback does not leave the
     /// service down while a start can still bring it up. Nothing is killed.
     fn verify_old(&self, progress: &Progress) -> Result<u32, String> {
+        // The old build's own program checks the old daemon; it polls for up to 180 s.
         let verify = || {
-            poll(Duration::from_secs(180), Duration::from_secs(2), || {
-                self.verify_once(progress, &self.from, false, SampleCheck::Readable)
-            })
+            let reply = self.check_after(&progress.old_program, progress, &self.from, false)?;
+            match (reply.ok, reply.pid) {
+                (true, Some(pid)) => Ok(pid),
+                (true, None) => Err("the old build's check replied without a pid".to_owned()),
+                (false, _) => Err(reply.message),
+            }
         };
         let first = match verify() {
             Ok(pid) => return Ok(pid),

@@ -17,25 +17,25 @@ pub(in crate::exec) fn accept(home: &Path, app: &str, data: &str) -> Result<Path
     let path = Path::new(data);
     if data.is_empty() || data.len() > MAX_DATA_LEN || !path.is_absolute() {
         return Err(HostError::new(
-            400,
+            lastdb_api::ErrorCode::InvalidRequest,
             "the app data folder must be an absolute path",
         ));
     }
     if !real_dir(path) {
         return Err(HostError::new(
-            400,
+            lastdb_api::ErrorCode::InvalidRequest,
             "the app data folder must be a directory and not a symlink",
         ));
     }
     let canonical = fs::canonicalize(path).map_err(|_| {
         HostError::new(
-            400,
+            lastdb_api::ErrorCode::InvalidRequest,
             "the app data folder must be a directory and not a symlink",
         )
     })?;
     if !is_app_data(&canonical, app) {
         return Err(HostError::new(
-            400,
+            lastdb_api::ErrorCode::InvalidRequest,
             "the app data folder must be that app's data directory",
         ));
     }
@@ -168,7 +168,7 @@ fn outside_home(data: &Path, home: &Path) -> Result<(), HostError> {
         .map_err(|_| HostError::internal("the LastDB home is not a directory"))?;
     if data == home || data.starts_with(&home) {
         return Err(HostError::new(
-            400,
+            lastdb_api::ErrorCode::InvalidRequest,
             "the app data folder must stay outside the LastDB home",
         ));
     }
@@ -189,8 +189,8 @@ fn checked_data(data: &Path, home: &Path) -> Result<PathBuf, HostError> {
             "the app data folder must be a directory and not a symlink",
         ));
     }
-    outside_home(&canonical, home).map_err(|error| match error.status {
-        400 => HostError::internal(error.message),
+    outside_home(&canonical, home).map_err(|error| match error.code {
+        lastdb_api::ErrorCode::InvalidRequest => HostError::internal(error.message),
         _ => error,
     })?;
     Ok(canonical)

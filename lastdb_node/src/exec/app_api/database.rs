@@ -63,7 +63,12 @@ fn open(selector: Option<&str>, host: &Host) -> Result<Arc<Database>, HostError>
     let database = match host.databases.find(&id) {
         Some(Ok(database)) => database,
         Some(Err(unavailable)) => return Err(unavailable.into()),
-        None => return Err(HostError::new(503, STORE_UNAVAILABLE)),
+        None => {
+            return Err(HostError::new(
+                lastdb_api::ErrorCode::Busy,
+                STORE_UNAVAILABLE,
+            ))
+        }
     };
     crate::log_sync::note_pending(&id, &database.store);
     Ok(database)
@@ -77,7 +82,10 @@ pub(super) fn selected_id(selector: Option<&str>, host: &Host) -> Result<String,
     match (bound, selector) {
         (Some(bound_id), Some(selector)) => {
             if !crate::profile::valid_label_64(selector) {
-                return Err(HostError::new(400, "invalid database identifier"));
+                return Err(HostError::new(
+                    lastdb_api::ErrorCode::InvalidRequest,
+                    "invalid database identifier",
+                ));
             }
             let matches_bound = selector == bound_id.as_ref()
                 || host.owned.row_of(bound_id.as_ref()).is_some_and(|row| {
@@ -85,7 +93,7 @@ pub(super) fn selected_id(selector: Option<&str>, host: &Host) -> Result<String,
                 });
             if !matches_bound {
                 return Err(HostError::new(
-                    403,
+                    lastdb_api::ErrorCode::PermissionDenied,
                     "this app socket is bound to another database",
                 ));
             }
@@ -100,7 +108,7 @@ pub(super) fn selected_id(selector: Option<&str>, host: &Host) -> Result<String,
 /// The id of the database `selector` names, from the one selector of the host.
 fn id_of(selector: &str, host: &Host) -> Result<String, HostError> {
     host.database_id(selector).map_err(|none| {
-        let (status, text) = none.status();
-        HostError::new(status, text)
+        let (code, text) = none.code();
+        HostError::new(code, text)
     })
 }

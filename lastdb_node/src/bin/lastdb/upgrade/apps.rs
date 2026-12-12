@@ -13,6 +13,8 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use disk_format::dto_upgrade::{UpgradeApp, UpgradeKeyRead};
+
 use crate::app_registry_index::key_reads::{self, Installed, KeyRead};
 use crate::app_registry_index::managed;
 
@@ -21,22 +23,9 @@ use super::switch::{note, poll};
 /// A key the new build still builds is refused for a moment after the start.
 const SETTLE: Duration = Duration::from_secs(30);
 
-struct Before {
-    app: Installed,
-    /// Reads through an alternate key that the old build served.
-    served: Vec<KeyRead>,
-    /// The app's own probe passed on the old build.
-    probe_ok: bool,
-}
-
-/// What the installed apps could do on the old build.
-pub(super) struct AppsBefore {
-    apps: Vec<Before>,
-}
-
-/// Record what works now. Never fails: an app that does not work on the old
-/// build is noted and is not checked on the new one.
-pub(super) fn before(home: &Path) -> AppsBefore {
+/// Record what works now, for the handoff. Never fails: an app that does not work on the
+/// old build is noted and is not checked on the new one.
+pub(super) fn before(home: &Path) -> Vec<UpgradeApp> {
     let started = Instant::now();
     let mut apps = Vec::new();
     let (mut keys, mut probes) = (0, 0);
@@ -63,9 +52,9 @@ pub(super) fn before(home: &Path) -> AppsBefore {
         };
         keys += served.len();
         probes += usize::from(probe_ok);
-        apps.push(Before {
-            app,
-            served,
+        apps.push(UpgradeApp {
+            app: app.app,
+            served: served.into_iter().map(to_handoff).collect(),
             probe_ok,
         });
     }
@@ -74,7 +63,25 @@ pub(super) fn before(home: &Path) -> AppsBefore {
         apps.len(),
         started.elapsed().as_millis()
     ));
-    AppsBefore { apps }
+    apps
+}
+
+fn to_handoff(key: KeyRead) -> UpgradeKeyRead {
+    UpgradeKeyRead {
+        schema: key.schema,
+        key: key.key,
+        sorted: key.sorted,
+        hash: key.hash,
+    }
+}
+
+fn from_handoff(key: &UpgradeKeyRead) -> KeyRead {
+    KeyRead {
+        schema: key.schema.clone(),
+        key: key.key.clone(),
+        sorted: key.sorted,
+        hash: key.hash.clone(),
+    }
 }
 
 /// The declared keys the node serves now. A refused key is noted.
@@ -98,30 +105,34 @@ fn served_now(home: &Path, app: &Installed) -> Result<Vec<KeyRead>, String> {
     Ok(served)
 }
 
-/// Every read the old build served is served by the new one, and every probe
-/// that passed still passes. The error names the app, the schema and the key.
-pub(super) fn still_work(home: &Path, before: &AppsBefore) -> Result<(), String> {
+/// Every read the old build served is served by this build, and every probe that passed
+/// still passes. The error names the app, the schema and the key.
+pub(super) fn still_work(home: &Path, before: &[UpgradeApp]) -> Result<(), String> {
     let started = Instant::now();
-    for app in &before.apps {
-        if app.served.is_empty() {
-            continue;
+    let installed = key_reads::installed();
+    for app in before {
+        let Some(now) = installed.iter().find(|now| now.app == app.app) else {
+            return Err(format!("{}: it is no longer installed", app.app));
+        };
+        if !app.served.is_empty() {
+            let served: Vec<KeyRead> = app.served.iter().map(from_handoff).collect();
+            poll(SETTLE, Duration::from_secs(2), || {
+                let refused = key_reads::refused(home, &app.app, &served)?;
+                if refused.is_empty() {
+                    Ok(())
+                } else {
+                    Err(key_reads::describe(&app.app, &refused))
+                }
+            })?;
         }
-        poll(SETTLE, Duration::from_secs(2), || {
-            let refused = key_reads::refused(home, &app.app.app, &app.served)?;
-            if refused.is_empty() {
-                Ok(())
-            } else {
-                Err(key_reads::describe(&app.app.app, &refused))
-            }
-        })?;
-    }
-    for app in before.apps.iter().filter(|app| app.probe_ok) {
-        managed::verify(&app.app.root, Some(home), &app.app.receipt)
-            .map_err(|e| format!("{}: its probe fails on the new build: {e}", app.app.app))?;
+        if app.probe_ok {
+            managed::verify(&now.root, Some(home), &now.receipt)
+                .map_err(|e| format!("{}: its probe fails on the new build: {e}", app.app))?;
+        }
     }
     note(&format!(
         "apps after the switch: {} installed apps still work ({} ms)",
-        before.apps.len(),
+        before.len(),
         started.elapsed().as_millis()
     ));
     Ok(())

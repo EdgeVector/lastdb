@@ -12,7 +12,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 /// The `retry_after_ms` in the refusal body.
-pub const RETRY_AFTER_MS: u64 = 5000;
+pub const RETRY_AFTER_MS: u64 = lastdb_api::limits::UPGRADING_RETRY_AFTER_MS;
 /// The longest upload the daemon waits for in one call.
 pub const MAX_DEADLINE_MS: u64 = 600_000;
 /// The longest hold of one call.

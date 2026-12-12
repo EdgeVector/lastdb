@@ -74,6 +74,8 @@ jobs:
         run: python3 scripts/lints/contract_use.py
       - name: Docs JSON examples match their contract types
         run: python3 scripts/lints/docs_contract.py
+      - name: lastdb home copy requests match their contract types
+        run: python3 scripts/lints/home_copy_contract.py
       - name: Registry listings across an app API version change (advisory)
         continue-on-error: true
         env:

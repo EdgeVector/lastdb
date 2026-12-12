@@ -430,7 +430,7 @@ stored in sorted order. The older form, a `fields` array plus separate
 {
   "name": "LastSecretIndex",
   "purpose_statement": "Index of the secrets this app stores.",
-  "record_keys": { "primary": { "kind": "hash" }, "alternates": {} },
+  "record_keys": { "primary": { "kind": "hash" } },
   "fields": {
     "secret_metadata_bucket_key": {
       "type": "String",

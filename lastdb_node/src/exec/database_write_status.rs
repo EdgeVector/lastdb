@@ -17,7 +17,11 @@ pub(super) async fn write_status(
     host: &Host,
 ) -> Result<DatabasesStatusReply, Error> {
     let Some(id) = mutation_id(&body.mutation_id) else {
-        return Err(HostError::new(400, "invalid write status request").into());
+        return Err(HostError::new(
+            lastdb_api::ErrorCode::InvalidRequest,
+            "invalid write status request",
+        )
+        .into());
     };
     let target = super::app_api::target(Some(selector), host)?;
     if let Some(Ok(database)) = host.databases.find(&target.id) {
@@ -27,7 +31,7 @@ pub(super) async fn write_status(
     }
     let status = crate::log_sync::write_status(host, &target.id, &id)
         .await
-        .map_err(|_| HostError::new(503, "write status is unavailable"))?;
+        .map_err(|_| HostError::new(lastdb_api::ErrorCode::Busy, "write status is unavailable"))?;
     Ok(DatabasesStatusReply {
         ok: lastdb_api::tags::ConstTrue,
         mutation_id: body.mutation_id,

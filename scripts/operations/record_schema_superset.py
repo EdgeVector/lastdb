@@ -34,7 +34,7 @@ SCHEMA = f"{APP_A}/Item"
 FRESH = f"{APP_A}/Fresh"
 HARDENED = f"{APP_A}/Hardened"
 NO_FIELDS = f"{APP_A}/NoFieldsList"
-PRIMARY_HASH = {"primary": {"kind": "hash"}, "alternates": {}}
+PRIMARY_HASH = {"primary": {"kind": "hash"}}
 
 
 

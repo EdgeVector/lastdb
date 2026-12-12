@@ -4,7 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use serde_json::{json, Map, Value};
+use lastdb_api::{
+    CliOpsCommitLog, CliOpsSinceJson, CliOpsWindow, OpsCallRow, OpsSchemaRow, OpsWritePhaseRow,
+    OpsWritePhases,
+};
 
 use super::{store, DIR};
 
@@ -15,7 +18,7 @@ const READ_LIMIT: usize = 16 << 20;
 /// files in `home`, in the shape of `GET /api/ops`. A line covers the minute before it, so the
 /// window starts at the start of its first line. `slowest_ns` is the slowest single value in
 /// the window's lines; `mean_ns` is `total_ns / count`. `window` says what the lines cover.
-pub fn window(home: &Path, since_secs: u64, now: u64) -> Result<Value, String> {
+pub fn window(home: &Path, since_secs: u64, now: u64) -> Result<CliOpsSinceJson, String> {
     let dir = home.join(DIR);
     let found = store::files(&dir).map_err(|error| {
         format!(
@@ -141,106 +144,99 @@ impl Sum {
         }
     }
 
-    fn value(self, since_secs: u64) -> Value {
-        let mut calls: Vec<Value> = self
+    fn value(self, since_secs: u64) -> CliOpsSinceJson {
+        let mut calls: Vec<OpsCallRow> = self
             .calls
             .into_iter()
-            .map(|((caller, client, call), sum)| {
-                json!({
-                    "caller": caller,
-                    "client": text_or_null(client),
-                    "call": call,
-                    "count": sum.count,
-                    "items": sum.items,
-                    "total_ns": sum.total_ns,
-                    "mean_ns": sum.total_ns.checked_div(sum.count).unwrap_or(0),
-                    "slowest_ns": sum.slowest_ns,
-                    "refused": sum
-                        .refused
-                        .into_iter()
-                        .map(|(code, count)| (code, json!(count)))
-                        .collect::<Map<String, Value>>(),
-                })
+            .map(|((caller, client, call), sum)| OpsCallRow {
+                caller,
+                client: text_or_none(client),
+                call,
+                count: sum.count,
+                items: sum.items,
+                total_ns: sum.total_ns,
+                mean_ns: Some(sum.total_ns.checked_div(sum.count).unwrap_or(0)),
+                slowest_ns: sum.slowest_ns,
+                refused: sum.refused,
             })
             .collect();
         calls.sort_by(|left, right| {
-            number(right, "total_ns")
-                .cmp(&number(left, "total_ns"))
-                .then(number(right, "count").cmp(&number(left, "count")))
-                .then(str_field(left, "caller").cmp(str_field(right, "caller")))
-                .then(str_field(left, "client").cmp(str_field(right, "client")))
-                .then(str_field(left, "call").cmp(str_field(right, "call")))
+            right
+                .total_ns
+                .cmp(&left.total_ns)
+                .then(right.count.cmp(&left.count))
+                .then(left.caller.cmp(&right.caller))
+                .then(client(&left.client).cmp(client(&right.client)))
+                .then(left.call.cmp(&right.call))
         });
-        let mut schemas: Vec<Value> = self
+        let mut schemas: Vec<OpsSchemaRow> = self
             .schemas
             .into_iter()
-            .map(|((caller, client, schema, op), (items, total_ns))| {
-                json!({
-                    "caller": caller,
-                    "client": text_or_null(client),
-                    "schema": schema,
-                    "op": op,
-                    "items": items,
-                    "total_ns": total_ns,
-                })
-            })
+            .map(
+                |((caller, client, schema, op), (items, total_ns))| OpsSchemaRow {
+                    caller,
+                    client: text_or_none(client),
+                    schema,
+                    op,
+                    items,
+                    total_ns,
+                },
+            )
             .collect();
         schemas.sort_by(|left, right| {
-            number(right, "total_ns")
-                .cmp(&number(left, "total_ns"))
-                .then(number(right, "items").cmp(&number(left, "items")))
-                .then(str_field(left, "caller").cmp(str_field(right, "caller")))
-                .then(str_field(left, "client").cmp(str_field(right, "client")))
-                .then(str_field(left, "schema").cmp(str_field(right, "schema")))
-                .then(str_field(left, "op").cmp(str_field(right, "op")))
+            right
+                .total_ns
+                .cmp(&left.total_ns)
+                .then(right.items.cmp(&left.items))
+                .then(left.caller.cmp(&right.caller))
+                .then(client(&left.client).cmp(client(&right.client)))
+                .then(left.schema.cmp(&right.schema))
+                .then(left.op.cmp(&right.op))
         });
-        let phases: Vec<Value> = self
+        let phases = self
             .phases
             .into_iter()
-            .map(|(phase, total_ns, slowest_ns)| {
-                json!({ "phase": phase, "total_ns": total_ns, "slowest_ns": slowest_ns })
+            .map(|(phase, total_ns, slowest_ns)| OpsWritePhaseRow {
+                phase,
+                total_ns,
+                slowest_ns,
             })
             .collect();
-        let commit_log = self.commit_log.map(|[flushes, micros, commits, bytes]| {
-            json!({
-                "flushes": flushes,
-                "flush_micros": micros,
-                "mean_flush_micros": micros.checked_div(flushes).unwrap_or(0),
-                "max_memory_commits": commits,
-                "max_memory_bytes": bytes,
-            })
-        });
-        json!({
-            "window": {
-                "since_secs": since_secs,
-                "from_ts": self.from_ts,
-                "to_ts": self.from_ts.map(|_| self.to_ts),
-                "lines": self.lines,
-                "daemons": self.daemons.len(),
-                "builds": self.builds,
-                "skipped_lines": self.skipped_lines,
-                "skipped_files": self.skipped_files,
+        let commit_log = self
+            .commit_log
+            .map(|[flushes, micros, commits, bytes]| CliOpsCommitLog {
+                flushes,
+                flush_micros: micros,
+                mean_flush_micros: micros.checked_div(flushes).unwrap_or(0),
+                max_memory_commits: commits,
+                max_memory_bytes: bytes,
+            });
+        CliOpsSinceJson {
+            window: CliOpsWindow {
+                since_secs,
+                from_ts: self.from_ts,
+                to_ts: self.from_ts.map(|_| self.to_ts),
+                lines: self.lines,
+                daemons: self.daemons.len() as u64,
+                builds: self.builds.into_iter().collect(),
+                skipped_lines: self.skipped_lines,
+                skipped_files: self.skipped_files,
             },
-            "calls": calls,
-            "schemas": schemas,
-            "write_phases": { "writes": self.writes, "phases": phases },
-            "commit_log": commit_log,
-        })
+            calls,
+            schemas,
+            write_phases: OpsWritePhases {
+                writes: self.writes,
+                phases,
+            },
+            commit_log,
+        }
     }
 }
 
-fn number(value: &Value, key: &str) -> u64 {
-    value.get(key).and_then(Value::as_u64).unwrap_or(0)
+fn client(value: &Option<String>) -> &str {
+    value.as_deref().unwrap_or("")
 }
 
-fn str_field<'a>(value: &'a Value, key: &str) -> &'a str {
-    value.get(key).and_then(Value::as_str).unwrap_or("")
-}
-
-fn text_or_null(value: String) -> Value {
-    if value.is_empty() {
-        Value::Null
-    } else {
-        Value::String(value)
-    }
+fn text_or_none(value: String) -> Option<String> {
+    (!value.is_empty()).then_some(value)
 }

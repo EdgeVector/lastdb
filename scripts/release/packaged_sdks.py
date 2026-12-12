@@ -165,7 +165,7 @@ def packaged_sdks(node, work, log):
 
     node.start()
     node.call("/api/apps/declare-schema", {"app_id": SDK_APP, "schema": v1.contract.declared_schema(
-        "Item", "Hash", {"primary": {"kind": "hash"}, "alternates": {}}, SDK_FIELDS,
+        "Item", "Hash", {"primary": {"kind": "hash"}}, SDK_FIELDS,
         {field: f"packaged SDK check {field}" for field in SDK_FIELDS})})
     # The node takes only a folder named `<app>/data` outside its home as an app's data folder.
     data = work / "app-data" / SDK_APP / "data"

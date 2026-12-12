@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use disk_format::dto_upgrade::UpgradeRecordStored;
 use lastdb_api::read::{ReadByKey, ReadItem, ReadKeyList, ReadResult};
 use lastdb_api::route::{
     DbNativeStatusGetRoute, DbSchemasRoute, StatusRoute, SystemAutoIdentityRoute,
@@ -67,6 +68,37 @@ pub(super) fn writer_failed(socket: &Path) -> Result<bool, String> {
         .map_err(|error| format!("native status: {}", describe(&error)))
 }
 
+/// The owner user hash of the daemon.
+pub(super) fn user_hash(socket: &Path) -> Result<String, String> {
+    client(socket)
+        .get::<SystemAutoIdentityRoute>()
+        .map(|reply| reply.user_hash)
+        .map_err(|error| format!("identity: {}", describe(&error)))
+}
+
+/// The cloud backup reached the spool positions the old daemon had at the drain.
+pub(super) fn acked_reached(
+    socket: &Path,
+    handoff: &disk_format::dto_upgrade::UpgradeHandoff,
+) -> Result<bool, String> {
+    let status = client(socket)
+        .get::<StatusRoute>()
+        .map_err(|error| format!("status: {}", describe(&error)))?
+        .status;
+    let default_ok = handoff
+        .ack_target
+        .is_none_or(|target| status.spool.as_ref().map_or(0, |spool| spool.acked) >= target);
+    let per_db_ok = handoff.database_ack_targets.iter().all(|target| {
+        status.databases.all.iter().any(|row| match row {
+            lastdb_api::StatusDatabaseRow::Open(row) => {
+                row.id == target.database && row.spool_acked >= target.acked
+            }
+            lastdb_api::StatusDatabaseRow::Closed(_) => false,
+        })
+    });
+    Ok(default_ok && per_db_ok)
+}
+
 struct Spool {
     head: u64,
     acked: u64,
@@ -128,23 +160,15 @@ pub(super) fn record_hash(
     else {
         return Err("the sample read reply has no records".into());
     };
-    /// The stored part of a record: what a write changes, not the shape of the reply.
-    /// The hash must not depend on field order: the fields are declared in sorted order, and
-    /// `serde_json` is built without `preserve_order`, so every map inside `record` (and
-    /// `Key`, whose fields are already sorted) serializes with sorted keys too.
-    #[derive(serde::Serialize)]
-    struct Stored<'a> {
-        key: &'a Key,
-        record: &'a lastdb_api::FieldValues,
-        revision: &'a str,
-    }
-    let stored: Vec<Stored<'_>> = page
+    // Both builds hash `UpgradeRecordStored`, the one definition in `disk_format`.
+    let stored: Vec<UpgradeRecordStored> = page
         .records
-        .iter()
-        .map(|r| Stored {
-            key: &r.key,
-            revision: &r.revision,
-            record: &r.record,
+        .into_iter()
+        .map(|r| UpgradeRecordStored {
+            hash: r.key.hash,
+            range: r.key.range,
+            record: r.record.0.into_iter().collect(),
+            revision: r.revision,
         })
         .collect();
     let bytes = serde_json::to_vec(&stored).map_err(|e| e.to_string())?;
@@ -216,10 +240,7 @@ pub(super) fn preflight(socket: &Path, service_pid: Option<u32>) -> Result<Snaps
         return Err("the daemon's writer has failed; it needs a human before any upgrade".into());
     }
     let spool = spool_and_cloud(socket)?;
-    let user_hash = client(socket)
-        .get::<SystemAutoIdentityRoute>()
-        .map_err(|error| format!("identity: {}", describe(&error)))?
-        .user_hash;
+    let user_hash = user_hash(socket)?;
     let sample = pick_sample(socket).map_err(|e| format!("cannot read the sample record: {e}"))?;
     Ok(Snapshot {
         pid,

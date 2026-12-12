@@ -11,7 +11,10 @@
 use fold_db::fold_db_core::mutation_manager::ReplayStamp;
 use fold_db::fold_db_core::FoldDB;
 use fold_db::schema::types::KeyValue;
-use mutation_log::{may_propose, proposal_may_write, GrantBook, NodeKey, ProposalBase, Role};
+use mutation_log::{
+    may_propose, proposal_may_write, AbsentTag, GrantBook, IntentExpected, IntentStamp, NodeKey,
+    ProposalBase, Role, StampTag,
+};
 
 /// The record state a proposal expects.
 pub(in crate::log_sync) enum Expect {
@@ -19,6 +22,39 @@ pub(in crate::log_sync) enum Expect {
     /// The stamp of the write that won the live record. `None` names no write,
     /// so it never matches.
     Stamp(Option<ReplayStamp>),
+}
+
+impl Expect {
+    /// The expected state as a signed intent names it.
+    pub(in crate::log_sync) fn to_intent(&self) -> IntentExpected {
+        match self {
+            Self::Absent => IntentExpected::Absent {
+                kind: AbsentTag::Absent,
+            },
+            Self::Stamp(stamp) => IntentExpected::Stamp {
+                stamp: stamp.as_ref().map(|stamp| IntentStamp {
+                    ordering_ms: stamp.ordering_ms,
+                    writer_device: stamp.writer_device.clone(),
+                    writer_key: stamp.writer_key.clone(),
+                    writer_seq: stamp.writer_seq,
+                }),
+                kind: StampTag::Stamp,
+            },
+        }
+    }
+
+    /// The expected state a signed intent names.
+    pub(in crate::log_sync) fn from_intent(expected: IntentExpected) -> Self {
+        match expected {
+            IntentExpected::Absent { .. } => Self::Absent,
+            IntentExpected::Stamp { stamp, .. } => Self::Stamp(stamp.map(|stamp| ReplayStamp {
+                ordering_ms: stamp.ordering_ms,
+                writer_key: stamp.writer_key,
+                writer_device: stamp.writer_device,
+                writer_seq: stamp.writer_seq,
+            })),
+        }
+    }
 }
 
 /// The live record a proposal targets, as this node's store holds it.

@@ -28,8 +28,9 @@ pub(in crate::exec) fn decode_cursor_token(
                     .decode(s)
                     .ok()
             })
-            .ok_or_else(|| HostError::new(400, err_msg))?;
-        serde_json::from_slice(&bytes).map_err(|_| HostError::new(400, err_msg))
+            .ok_or_else(|| HostError::new(lastdb_api::ErrorCode::InvalidRequest, err_msg))?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| HostError::new(lastdb_api::ErrorCode::InvalidRequest, err_msg))
     })
     .transpose()
 }
@@ -52,18 +53,6 @@ pub(in crate::exec) fn encode_cursor_token(
             })
         })
         .map_err(|_| HostError::internal(err_msg))
-}
-
-pub(in crate::exec) fn query_pairs(target: &str) -> impl Iterator<Item = (&str, String)> {
-    target
-        .split_once('?')
-        .map_or("", |(_, query)| query)
-        .split('&')
-        .filter(|pair| !pair.is_empty())
-        .map(|pair| {
-            let (key, raw) = pair.split_once('=').unwrap_or((pair, ""));
-            (key, percent_decode(raw))
-        })
 }
 
 pub(in crate::exec) fn percent_decode(raw: &str) -> String {

@@ -26,10 +26,10 @@ pub fn seal_canary(home: &Path) -> Result<String, String> {
         address: random_address()?,
         issued_at_ms: Millis::from_u64(now_ms()?),
     };
-    let wrapped = serde_json::to_vec(&serde_json::json!({
-        "app": NAMESPACE,
-        "plaintext": STANDARD.encode(CANARY_TEXT.as_bytes()),
-    }))
+    let wrapped = serde_json::to_vec(&encrypted_mailbox::AppEnvelope {
+        app: NAMESPACE.to_owned(),
+        plaintext: STANDARD.encode(CANARY_TEXT.as_bytes()),
+    })
     .map_err(|error| format!("pairing canary: {error}"))?;
     let object =
         crate::mailbox::seal_mailbox(&header, &wrapped, &recipient).map_err(super::map_mailbox)?;

@@ -83,7 +83,9 @@ pub(in crate::exec) async fn write_route(
     host: &Host,
 ) -> UdsResponse {
     match write(req, host).await {
-        Ok(Written::Applied(body)) => ok(&WriteReply::Applied(body)),
+        Ok(Written::Applied(body)) => {
+            ok::<lastdb_api::route::WriteRoute>(WriteReply::Applied(body))
+        }
         Ok(Written::Pending(pending)) => pending.response(),
         Err(error) => fail(&error),
     }

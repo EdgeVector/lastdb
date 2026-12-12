@@ -15,6 +15,9 @@ import time
 from launchd_labels import label_for
 from node_updater_cleanup import OwnedCleanup
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from v1_records import contract  # noqa: E402
+
 LABEL = "com.edgevector.lastdbd"
 SCHEMA = "updaterproof"
 KEY = "known-record"
@@ -42,6 +45,12 @@ int main(int argc, char **argv) {
     if (!f) return 1;
     n = fread(buf, 1, sizeof buf, f); fclose(f); fwrite(buf, 1, n, stdout); return 0;
   }
+  /* `lastdb upgrade step probe`: the candidate speaks the handoff, so the upgrade starts it. */
+  for (int i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "probe") == 0) {
+      printf("{\"handoff_version\":%d,\"build\":\"%s\"}\n", HANDOFF, VERSION); return 0;
+    }
+  }
   fprintf(stderr, "deliberately broken candidate: the daemon exits at once\n");
   return 1;
 }
@@ -63,25 +72,26 @@ class Unix(http.client.HTTPConnection):
 
 
 def call(sock, path, body=None):
+    """One owner-socket call; the request and the reply are checked against the contract."""
+    method = "GET" if body is None else "POST"
     conn = Unix(sock)
     try:
-        conn.request("GET" if body is None else "POST", path,
-                     None if body is None else json.dumps(body),
+        conn.request(method, path, None if body is None else json.dumps(body),
                      {"Content-Type": "application/json", "X-LastDB-Client": "node-updater-proof"})
         reply = conn.getresponse()
         raw = reply.read()
     finally:
         conn.close()
+    doc = contract.check_exchange(method, path, body, reply.status, raw)
     require(reply.status == 200, f"{path}: HTTP {reply.status}: {raw[:300]!r}")
-    doc = json.loads(raw)
-    return doc.get("data", doc)
+    return doc
 
 
 def seed_and_write(sock, value):
     fields = ["id", "note"]
     schema = {
         "name": SCHEMA, "descriptive_name": SCHEMA, "schema_type": "Hash",
-        "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
+        "record_keys": {"primary": {"kind": "hash"}},
         "fields": fields, "field_types": {f: "String" for f in fields},
         "field_descriptions": {f: "Updater proof " + f for f in fields}, "field_versions": {f: 1 for f in fields},
     }
@@ -234,6 +244,14 @@ class Host:
             f"owned plists/links/poll state/root absent; created jobs: {', '.join(created) or 'none'}")
 
 
+def upgrade_handoff_version():
+    """`UPGRADE_HANDOFF_VERSION` of this checkout (contracts/disk_format/src/versions.rs)."""
+    versions = Path(__file__).resolve().parents[2] / "contracts/disk_format/src/versions.rs"
+    found = re.search(r"pub const UPGRADE_HANDOFF_VERSION: u32 = (\d+);", versions.read_text())
+    require(found is not None, "versions.rs has no UPGRADE_HANDOFF_VERSION")
+    return int(found[1])
+
+
 def broken_pair(host, folder, version):
     folder.mkdir()
     marker = next(
@@ -243,7 +261,8 @@ def broken_pair(host, folder, version):
     source = folder / "broken.c"
     source.write_text(BROKEN_C)
     for name in ("lastdb", "lastdbd"):
-        flags = [f'-DNAME="{name}"', f'-DVERSION="{version}"', f'-DMARKER="{marker}"']
+        flags = [f'-DNAME="{name}"', f'-DVERSION="{version}"', f'-DMARKER="{marker}"',
+                 f"-DHANDOFF={upgrade_handoff_version()}"]
         done = subprocess.run(["cc", "-O1", *flags, "-o", str(folder / name), str(source)],
                               capture_output=True, text=True, timeout=120, check=False)
         require(done.returncode == 0, f"cc failed: {done.stderr[-500:]}")

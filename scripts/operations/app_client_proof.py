@@ -39,7 +39,7 @@ MARKED = {"state": {"alternate_key": True}}
 def declare(node):
     """Declare by the app route, as the installer does. `state` is a marked field."""
     schema = v1.contract.declared_schema(
-        "Item", "Hash", {"primary": {"kind": "hash"}, "alternates": {}}, TYPES,
+        "Item", "Hash", {"primary": {"kind": "hash"}}, TYPES,
         {name: "App client proof " + name for name in TYPES}, MARKED)
     return v1.reply_body(node.call("/api/apps/declare-schema", {"app_id": APP, "schema": schema}))
 

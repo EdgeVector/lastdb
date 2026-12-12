@@ -9,13 +9,15 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use lastdb_api::{DatabasesPublish, DatabasesPublishAttempt, PublishOutcome, PublishStatus};
+use lastdb_api::{
+    DatabasesPublish, DatabasesPublishAttempt, PublishFailure, PublishOutcome, PublishStatus,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StatusKind {
     Http(u16),
     Missing,
-    Word(&'static str),
+    Reason(PublishFailure),
 }
 
 #[derive(Clone)]
@@ -106,7 +108,7 @@ fn classify(reason: &str) -> (PublishOutcome, StatusKind) {
     if reason.contains("no usable cloud credentials") || reason.contains("no_credentials") {
         return (
             PublishOutcome::Unconfirmed,
-            StatusKind::Word("no_credentials"),
+            StatusKind::Reason(PublishFailure::NoCredentials),
         );
     }
     (PublishOutcome::Unconfirmed, StatusKind::Missing)
@@ -147,7 +149,7 @@ fn last_attempt(database_id: &str) -> Option<DatabasesPublishAttempt> {
         status: match attempt.status {
             StatusKind::Http(code) => Some(PublishStatus::Http(code)),
             StatusKind::Missing => None,
-            StatusKind::Word(word) => Some(PublishStatus::Reason(word.to_owned())),
+            StatusKind::Reason(reason) => Some(PublishStatus::Reason(reason)),
         },
     })
 }

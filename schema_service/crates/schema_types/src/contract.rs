@@ -9,7 +9,7 @@
 use crate::record_keys::{RecordKeyDefinition, RecordKeyKind, RecordKeys};
 use crate::{DeclarativeSchemaDefinition, DeclarativeSchemaType, FieldValueType};
 use lastdb_api::{
-    DatabasesSchema, DeclaredSchemaType, EmptyObject, SchemaDefinition, SchemaFieldValueType,
+    DatabasesSchema, DeclaredSchemaType, SchemaDefinition, SchemaFieldValueType,
     SchemaRecordKeyDefinition, SchemaRecordKeyKind, SchemaRecordKeys, SchemaType,
 };
 use std::collections::{BTreeMap, HashMap};
@@ -142,7 +142,6 @@ impl From<&RecordKeys> for SchemaRecordKeys {
                 allow_absent: None,
                 range_type: value.primary.range_type.as_ref().map(Into::into),
             },
-            alternates: EmptyObject,
         }
     }
 }

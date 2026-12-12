@@ -68,6 +68,10 @@ fn check_flags(args: &UpgradeArgs) -> Result<(), String> {
 }
 
 pub(crate) fn run_upgrade(data_dir: Option<PathBuf>, args: &UpgradeArgs) -> Result<(), String> {
+    if let Some(super::args::UpgradeInternal::Step { step }) = &args.internal {
+        let home = lastdb_node::host::resolve_home(data_dir)?;
+        return super::step::run(&home, step);
+    }
     check_flags(args)?;
     let home = lastdb_node::host::resolve_home(data_dir)?;
     let paths = Paths::new(&home);

@@ -3,7 +3,7 @@
 use schemars::JsonSchema;
 use serde_json::Value;
 
-use crate::{dto_home, dto_ops, dto_store, dto_store_replay, dto_sync};
+use crate::{dto_home, dto_ops, dto_store, dto_store_replay, dto_sync, dto_upgrade};
 
 /// Root container referencing every canonical on-disk JSON DTO so a single
 /// `schemars::schema_for!` run emits all named schemas under `$defs`.
@@ -13,6 +13,10 @@ struct DiskFormatSchemas {
     // Operational & checkpoint files (`dto_ops`)
     shutdown_flush_receipt: dto_ops::ShutdownFlushReceipt,
     upgrade_history_entry: dto_ops::UpgradeHistoryEntry,
+    upgrade_probe: dto_upgrade::UpgradeProbe,
+    upgrade_handoff: dto_upgrade::UpgradeHandoff,
+    upgrade_step_reply: dto_upgrade::UpgradeStepReply,
+    upgrade_record_stored: dto_upgrade::UpgradeRecordStored,
     ops_history_sample: dto_ops::OpsHistorySample,
     cas_delete_intent_file: dto_ops::CasDeleteIntentFile,
     node_cleanup_file: dto_ops::NodeCleanupFile,

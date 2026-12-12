@@ -304,7 +304,7 @@ def _verify_seatbelt_status_and_cache(source, directory, prefix, exec_node, r10_
         "name": "Item",
         "purpose_statement": "Synthetic item with alternate key for sandboxed status --check proof.",
         "schema_type": "Hash",
-        "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
+        "record_keys": {"primary": {"kind": "hash"}},
         "fields": ["item_id", "tag"],
         "field_types": {"item_id": "String", "tag": "String"},
         "field_descriptions": {"item_id": "Primary item identifier.", "tag": "Tag alternate key."},

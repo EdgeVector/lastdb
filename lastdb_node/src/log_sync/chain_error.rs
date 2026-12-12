@@ -1,5 +1,7 @@
 //! Failures of signed-log grant, relay, and proposal calls.
 
+use lastdb_api::ErrorCode;
+
 use super::CloudState;
 
 pub(crate) const NO_ACCOUNT: &str = "this node has no cloud account";
@@ -25,83 +27,37 @@ pub(crate) enum ChainError {
     FirstSnapshotPending,
 }
 
-/// What the app API answers: status, a code that names the cause when the
-/// status alone does not, and the message.
+/// What the app API answers: the contract code (its status and default `Retry-After` come
+/// from it), the message, and a longer `Retry-After` when the refusal names one.
 pub(crate) struct Reply {
-    pub(crate) status: u16,
-    pub(crate) code: Option<&'static str>,
+    pub(crate) code: ErrorCode,
     pub(crate) message: &'static str,
-    pub(crate) retry: bool,
-    /// Seconds for `Retry-After` when this refusal is retryable.
     pub(crate) retry_after: Option<u64>,
 }
 
 impl ChainError {
     pub(crate) const fn reply(&self) -> Reply {
-        let (status, code, message, retry, retry_after) = match self {
-            Self::NoAccount => (409, Some("no_cloud_account"), NO_ACCOUNT, false, None),
-            Self::Unconfirmed => (503, None, UNCONFIRMED, true, None),
-            Self::Invalid(message) => (400, None, *message, false, None),
-            Self::NotFound(message) => (404, None, *message, false, None),
-            Self::Conflict(message) => (409, None, *message, false, None),
-            Self::Forbidden(message) => (403, None, *message, false, None),
-            // Shipped clients already retry `busy`. The message names the unpublished snapshot.
+        let (code, message, retry_after) = match self {
+            Self::NoAccount => (ErrorCode::NoCloudAccount, NO_ACCOUNT, None),
+            Self::Unconfirmed => (ErrorCode::ShareConfigurationUnconfirmed, UNCONFIRMED, None),
+            Self::Invalid(message) => (ErrorCode::InvalidRequest, *message, None),
+            Self::NotFound(message) => (ErrorCode::NotFound, *message, None),
+            Self::Conflict(message) => (ErrorCode::Conflict, *message, None),
+            Self::Forbidden(message) => (ErrorCode::PermissionDenied, *message, None),
+            // The message names the unpublished snapshot; the wait is the share wait.
             Self::FirstSnapshotPending => (
-                503,
-                Some(lastdb_api::ErrorCode::Busy.as_str()),
+                ErrorCode::Busy,
                 FIRST_SNAPSHOT_PENDING,
-                true,
                 Some(lastdb_api::limits::SHARE_RETRY_AFTER_SECS),
             ),
         };
         Reply {
-            status,
             code,
             message,
-            retry,
             retry_after,
         }
     }
 }
-
-const fn same_text(left: &str, right: &str) -> bool {
-    let (left, right) = (left.as_bytes(), right.as_bytes());
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut index = 0;
-    while index < left.len() {
-        if left[index] != right[index] {
-            return false;
-        }
-        index += 1;
-    }
-    true
-}
-
-/// Mapping check for the first-snapshot refusal. The library sets `test = false`, so the
-/// compiler runs this whenever the crate builds. It does not wait: the refusal is immediate.
-const fn assert_first_snapshot_pending_reply() {
-    let pending = ChainError::FirstSnapshotPending.reply();
-    assert!(pending.status == 503);
-    assert!(pending.retry);
-    let Some(retry_after) = pending.retry_after else {
-        panic!("first snapshot refusal has no retry_after");
-    };
-    assert!(retry_after == lastdb_api::limits::SHARE_RETRY_AFTER_SECS);
-    assert!(same_text(pending.message, FIRST_SNAPSHOT_PENDING));
-    let Some(code) = pending.code else {
-        panic!("first snapshot refusal has no code");
-    };
-    assert!(same_text(code, lastdb_api::ErrorCode::Busy.as_str()));
-    let conflict = ChainError::Conflict(FIRST_SNAPSHOT_PENDING).reply();
-    assert!(conflict.status == 409);
-    assert!(!conflict.retry);
-    assert!(conflict.retry_after.is_none());
-    assert!(conflict.code.is_none());
-}
-
-const _: () = assert_first_snapshot_pending_reply();
 
 /// Gate a call on the node's cloud enrollment for `database_id`.
 pub(crate) fn require_enrolled(

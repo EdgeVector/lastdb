@@ -688,7 +688,7 @@
       },
       "DatabasesBootstrapRelayRequest": {
         "additionalProperties": false,
-        "description": "Return the first signed relay URL. 404 when no relays entry is held. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
+        "description": "Return the first signed relay URL. 404 when no relays entry is held. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 share_configuration_unconfirmed with the message signed grant was not confirmed.",
         "properties": {
           "action": {
             "const": "bootstrap_relay"
@@ -873,7 +873,7 @@
       },
       "DatabasesGrantRequest": {
         "additionalProperties": false,
-        "description": "Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Every grant has a grant end (until_ms), at most one grant period (period_ms, default 24 hours) ahead; without until_ms it is one period after the entry is signed. With renew_until_ms, owner devices renew the grant one period at a time while renew-until is ahead; a renewal copies the newest grant's role, so a weaker role applies from the next period. Grants only add: the grantee holds the strongest role among its grants in force. Removing a member is remove_member. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. Before the first snapshot is published, the call is 503 busy with Retry-After and signs nothing.",
+        "description": "Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Every grant has a grant end (until_ms), at most one grant period (period_ms, default 24 hours) ahead; without until_ms it is one period after the entry is signed. With renew_until_ms, owner devices renew the grant one period at a time while renew-until is ahead; a renewal copies the newest grant's role, so a weaker role applies from the next period. Grants only add: the grantee holds the strongest role among its grants in force. Removing a member is remove_member. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 share_configuration_unconfirmed with the message signed grant was not confirmed. Before the first snapshot is published, the call is 503 busy with Retry-After and signs nothing.",
         "properties": {
           "action": {
             "const": "grant"
@@ -882,8 +882,8 @@
             "$ref": "#/components/schemas/DatabaseSelector"
           },
           "grantee": {
-            "description": "64 lowercase hex characters (a node key), or any.",
-            "type": "string"
+            "$ref": "#/components/schemas/GranteeSelector",
+            "description": "64 lowercase hex characters (a node key), or any."
           },
           "period_ms": {
             "description": "The grant period: a default of this call, not a field of the signed grant, which carries its end (until_ms) only. It sets the end when until_ms is omitted, and it is the most that until_ms may be ahead. Default 86400000 (24 hours).",
@@ -973,7 +973,7 @@
       },
       "DatabasesGrantsRequest": {
         "additionalProperties": false,
-        "description": "Read the folded grants. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
+        "description": "Read the folded grants. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 share_configuration_unconfirmed with the message signed grant was not confirmed.",
         "properties": {
           "action": {
             "const": "grants"
@@ -1039,7 +1039,7 @@
       },
       "DatabasesHeadsRequest": {
         "additionalProperties": false,
-        "description": "Read the publisher-signed stream tips this node holds. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
+        "description": "Read the publisher-signed stream tips this node holds. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 share_configuration_unconfirmed with the message signed grant was not confirmed.",
         "properties": {
           "action": {
             "const": "heads"
@@ -1258,10 +1258,19 @@
             "type": "string"
           },
           "status": {
-            "type": [
-              "integer",
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "enum": [
+                  "no_credentials"
+                ],
+                "type": "string"
+              }
             ]
           }
         },
@@ -1302,7 +1311,7 @@
       },
       "DatabasesRelaysRequest": {
         "additionalProperties": false,
-        "description": "Read the relay URLs of the latest publisher-signed relays entry. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.",
+        "description": "Read the relay URLs of the latest publisher-signed relays entry. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 share_configuration_unconfirmed with the message signed grant was not confirmed.",
         "properties": {
           "action": {
             "const": "relays"
@@ -1327,8 +1336,8 @@
             "$ref": "#/components/schemas/DatabaseSelector"
           },
           "grantee": {
-            "description": "64 lowercase hex characters (a node key), or any.",
-            "type": "string"
+            "$ref": "#/components/schemas/GranteeSelector",
+            "description": "64 lowercase hex characters (a node key), or any."
           }
         },
         "required": [
@@ -1703,7 +1712,7 @@
       },
       "Error": {
         "additionalProperties": false,
-        "description": "A refusal. code and message are always present. index is present when a write refusal\nconcerns one mutation. reason is present when a write condition failed. detail is the\nstructured body of a refusal that has one. index, reason and detail are omitted on status\n500. A share call with no cloud account is 409 no_cloud_account and the message is \"this\nnode has no cloud account\"; do not retry. The message \"share configuration is not\nconfirmed\" is 503 share_configuration_unconfirmed. A 409 conflict on a share call is only\nthe share revision conflict. A grant, remove_member, or publication_status call before\nthis database has published its first snapshot is 503 busy with Retry-After.",
+        "description": "A refusal. code and message are always present. index is present when a write refusal\nconcerns one mutation. reason is present when a write condition failed. detail is the\nstructured body of a refusal that has one. index, reason and detail are omitted on status\n500. A share call with no cloud account is 409 no_cloud_account and the message is \"this\nnode has no cloud account\"; do not retry. The message \"share configuration is not\nconfirmed\" is 503 share_configuration_unconfirmed, and so is\n\"signed grant was not confirmed\". A 409 conflict on a share call is only\nthe share revision conflict. A grant, remove_member, or publication_status call before\nthis database has published its first snapshot is 503 busy with Retry-After.",
         "properties": {
           "code": {
             "$ref": "#/components/schemas/ErrorCode"
@@ -1731,14 +1740,15 @@
         ],
         "type": "object",
         "x-lastdb-status-codes": {
-          "400": "invalid_request. Status 422 is returned as 400. unknown_fields: a mutation names fields the schema does not have. read_resource_limit: a read over its resource limit. A read through an alternate key that is still being filled, after the node's 10 second wait, is key_filling (Retry-After says 1 second on a whole-request refusal; an item of a /v1/read list carries the code only).",
-          "403": "permission_denied. Status 401 is returned as 403. A submit member's change to a record another node created, refused by this node before it is sent, is not_record_creator.",
-          "404": "not_found, also for an unknown route. A schema name that no schema on this node has is schema_absent.",
-          "409": "conflict. no_cloud_account: a share call with no cloud account. expected_state_mismatch: a proposal whose expected record state this node's replica does not have. cas_conflict: a write condition did not hold. version_mismatch: the app declares another app API version than this node serves. invalid_share_configuration: the share configuration is refused.",
-          "413": "too_large. field_value_too_large: a record over the record cap.",
+          "400": "invalid_request, key_filling, invalid_share_configuration, read_resource_limit, unknown_fields. unknown_fields: a request or mutation names fields its type does not have. read_resource_limit: a read over its resource limit. key_filling: a read through an alternate key that is still being filled, after the node's 10 second wait (Retry-After on a whole-request refusal; an item of a /v1/read list carries the code only). invalid_share_configuration: the share configuration is refused.",
+          "402": "payment_required. payment_required: the cloud account must pay before this call.",
+          "403": "permission_denied, not_record_creator. not_record_creator: a submit member's change to a record another node created, refused by this node before it is sent.",
+          "404": "not_found, schema_absent. not_found, also for an unknown route. schema_absent: a schema name that no schema on this node has.",
+          "409": "conflict, no_cloud_account, expected_state_mismatch, version_mismatch, cas_conflict. no_cloud_account: a share call with no cloud account. expected_state_mismatch: a proposal whose expected record state this node's replica does not have. cas_conflict: a write condition did not hold. version_mismatch: the app declares another app API version than this node serves.",
+          "413": "too_large, field_value_too_large. field_value_too_large: a record over the record cap.",
           "500": "internal. message is replaced with \"internal error\".",
-          "503": "busy. Status 423 and 429 are returned as 503. upgrading: a write refused while a prepare-stop hold is set. birth_pending: a write or schema declaration on a joined database before its birth arrived. schema_blocked, write_resource_limit, compaction_behind, share_configuration_unconfirmed, uds_worker_queue_full (owner socket). Each carries Retry-After when retrying can help.",
-          "507": "storage_full. The status stays 507."
+          "503": "busy, upgrading, birth_pending, share_configuration_unconfirmed, schema_blocked, write_resource_limit, compaction_behind, uds_worker_queue_full. upgrading: a write refused while a prepare-stop hold is set. birth_pending: a write or schema declaration on a joined database before its birth arrived. share_configuration_unconfirmed: the share configuration or a signed grant is not confirmed yet. uds_worker_queue_full: owner socket only. Each carries Retry-After.",
+          "507": "storage_full."
         }
       },
       "ErrorCode": {
@@ -1776,7 +1786,8 @@
         "x-lastdb-retry": {
           "attempts": 4,
           "first_delay_ms": 50,
-          "max_wait_secs": 10
+          "max_wait_secs": 10,
+          "timeout_ms": 30000
         },
         "x-lastdb-retryable": [
           "busy",
@@ -2252,6 +2263,18 @@
           "published"
         ],
         "type": "string"
+      },
+      "GranteeSelector": {
+        "description": "A node key as 64 lowercase hex characters, or any.",
+        "oneOf": [
+          {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          {
+            "const": "any"
+          }
+        ]
       },
       "InlineFileInfo": {
         "additionalProperties": false,
@@ -3966,12 +3989,6 @@
         "additionalProperties": false,
         "description": "Explicit record keys.",
         "properties": {
-          "alternates": {
-            "additionalProperties": false,
-            "description": "Named alternate keys are removed. Input: omit it or send {}. Output: always {}.",
-            "maxProperties": 0,
-            "type": "object"
-          },
           "primary": {
             "$ref": "#/components/schemas/SchemaRecordKeyDefinition"
           }
@@ -4311,7 +4328,7 @@
   "info": {
     "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api --features schema --bin lastdb-api-openapi`. Do not edit: change the types under `contracts/lastdb_api`. The app API lastdbd serves: POST /v1/read, POST /v1/write, and the extensions under /v1/x/<name>, each a POST. info.version is the node api_version; any change to this document changes it. x-lastdb-app-api-version is the one app API version the node binds. The app socket accepts a request body of at most 8388608 bytes. The owner socket does not use that cap. Every request object and every reply object is closed: an unknown field is refused. Every refusal is an ErrorEnvelope. A read that fails one item returns HTTP 200 and puts the same error envelope in that item.",
     "title": "LastDB app API",
-    "version": "56"
+    "version": "57"
   },
   "openapi": "3.1.0",
   "paths": {

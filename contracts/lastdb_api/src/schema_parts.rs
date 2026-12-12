@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::tags::{ConstFalse, EmptyObject};
+use crate::tags::ConstFalse;
 
 /// A field type. A bare name, or a one-key object for Array, Map, Object and OneOf.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -82,9 +82,6 @@ pub struct SchemaRecordKeyDefinition {
 #[serde(deny_unknown_fields)]
 pub struct SchemaRecordKeys {
     pub primary: SchemaRecordKeyDefinition,
-    /// Named alternate keys are removed. Input: omit it or send {}. Output: always {}.
-    #[serde(default)]
-    pub alternates: EmptyObject,
 }
 
 /// The order of a sorted field, or of one order_by part.

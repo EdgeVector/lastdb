@@ -59,7 +59,7 @@ def checkout(parent, app, name):
     directory.mkdir()
     field = {"text": "String"}
     schema = {"name": name, "owner_app_id": app, "descriptive_name": name, "purpose_statement": "Proof note.",
-              "schema_type": "Hash", "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
+              "schema_type": "Hash", "record_keys": {"primary": {"kind": "hash"}},
               "fields": ["text"], "field_types": field, "field_descriptions": {"text": "Note text."},
               "field_versions": {"text": 1}}
     names = [f"{app}/{name}"]

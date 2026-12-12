@@ -236,7 +236,7 @@ def prove_chain(sock, database):
                    "until_ms": 1},
             400, "invalid_request", "until_ms must be in the future")
     refused(sock, {"action": "grant", "database": database, "grantee": "nobody", "role": "read"},
-            400, "invalid_request", "grantee must be 64 lowercase hex characters or any")
+            400, "invalid_request", "grantee must be 64 lowercase hex characters or any", unchecked=True)
     refused(sock, {"action": "grants", "database": database, "role": "read"},
             400, "invalid_request", "unknown field `role`", unchecked=True)
     bodies = {

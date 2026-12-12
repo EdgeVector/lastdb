@@ -1,107 +1,91 @@
-//! Request bodies and query strings of the contract routes, parsed into the contract request
-//! types. A body or a query parameter the request type does not name is refused with 400.
+//! Request bodies and query strings of the contract routes, parsed into the request type of
+//! the route marker. Each parser names the route `R` and returns `R::Request`, and refuses at
+//! compile time a route whose contract body kind is another one. A body or a query parameter
+//! the request type does not name is refused.
 
-use lastdb_api::{
-    BackupSnapshotQuery, DeleteLedgerQuery, EmptyObject, Error, ErrorCode, ListSchemasQuery,
-    NoRequest,
-};
+use lastdb_api::route::{Body, RouteInfo};
+use lastdb_api::{Error, ErrorCode, NoRequest, Route};
 use serde::de::DeserializeOwned;
 
-use super::wire::query_pairs;
 use crate::lastdb_uds::uds_http::UdsRequest;
 
 fn invalid(message: impl Into<String>) -> Error {
     Error::new(ErrorCode::InvalidRequest, message)
 }
 
+/// A serde refusal: `unknown_fields` when the request names a field its type does not have.
+fn refused(what: &str, path: &str, error: &impl std::fmt::Display) -> Error {
+    let message = format!("invalid {path} {what}: {error}");
+    if message.contains("unknown field") || message.contains("unknown variant") {
+        Error::new(ErrorCode::UnknownFields, message)
+    } else {
+        invalid(message)
+    }
+}
+
 fn path(req: &UdsRequest) -> &str {
     req.target.split(['?', '#']).next().unwrap_or(&req.target)
 }
 
+/// The query string of the request target, without the `?`. Empty when there is none.
+fn query(req: &UdsRequest) -> &str {
+    let target = req.target.split('#').next().unwrap_or(&req.target);
+    target.split_once('?').map_or("", |(_, query)| query)
+}
+
+/// The refusal of a query string on a route whose request is not [`Body::Query`]. Only a
+/// query route names query parameters; every other route takes none.
+pub(in crate::exec) fn query_refusal(info: &RouteInfo, req: &UdsRequest) -> Option<Error> {
+    if info.body == Body::Query || query(req).is_empty() {
+        return None;
+    }
+    Some(Error::new(
+        ErrorCode::UnknownFields,
+        format!("{} takes no query parameters", path(req)),
+    ))
+}
+
 /// A required JSON body (`Body::Json`).
-pub(in crate::exec) fn json<T: DeserializeOwned>(req: &UdsRequest) -> Result<T, Error> {
-    serde_json::from_slice(&req.body)
-        .map_err(|error| invalid(format!("invalid {} body: {error}", path(req))))
+pub(in crate::exec) fn json<R: Route>(req: &UdsRequest) -> Result<R::Request, Error>
+where
+    R::Request: DeserializeOwned,
+{
+    const { assert!(matches!(R::INFO.body, Body::Json)) };
+    serde_json::from_slice(&req.body).map_err(|error| refused("body", path(req), &error))
 }
 
 /// An optional JSON body (`Body::OptionalJson`): an empty body is the default request.
-pub(in crate::exec) fn optional_json<T: DeserializeOwned + Default>(
-    req: &UdsRequest,
-) -> Result<T, Error> {
+pub(in crate::exec) fn optional_json<R: Route>(req: &UdsRequest) -> Result<R::Request, Error>
+where
+    R::Request: DeserializeOwned + Default,
+{
+    const { assert!(matches!(R::INFO.body, Body::OptionalJson)) };
     if req.body.is_empty() {
-        Ok(T::default())
-    } else {
-        json(req)
+        return Ok(R::Request::default());
     }
+    serde_json::from_slice(&req.body).map_err(|error| refused("body", path(req), &error))
 }
 
-/// No body (`Body::None`). An empty JSON object is the same as no body.
-pub(in crate::exec) fn no_body(req: &UdsRequest) -> Result<NoRequest, Error> {
-    if req.body.is_empty() || serde_json::from_slice::<EmptyObject>(&req.body).is_ok() {
+/// No body (`Body::None`). Only an empty body is accepted.
+pub(in crate::exec) fn no_body<R: Route<Request = NoRequest>>(
+    req: &UdsRequest,
+) -> Result<NoRequest, Error> {
+    const { assert!(matches!(R::INFO.body, Body::None)) };
+    if req.body.is_empty() {
         Ok(NoRequest)
     } else {
         Err(invalid(format!("{} takes no request body", path(req))))
     }
 }
 
-fn unknown_parameter(key: &str) -> Error {
-    invalid(format!("unknown query parameter {key}"))
-}
-
-fn flag(key: &str, value: &str) -> Result<bool, Error> {
-    match value {
-        "true" => Ok(true),
-        "false" => Ok(false),
-        _ => Err(invalid(format!(
-            "query parameter {key} must be true or false"
-        ))),
+/// The query parameters of a `Body::Query` route, read into its closed query type. No body.
+pub(in crate::exec) fn query_params<R: Route>(req: &UdsRequest) -> Result<R::Request, Error>
+where
+    R::Request: DeserializeOwned,
+{
+    const { assert!(matches!(R::INFO.body, Body::Query)) };
+    if !req.body.is_empty() {
+        return Err(invalid(format!("{} takes no request body", path(req))));
     }
-}
-
-/// The query of `GET /api/schemas`.
-pub(in crate::exec) fn list_schemas_query(req: &UdsRequest) -> Result<ListSchemasQuery, Error> {
-    let mut query = ListSchemasQuery::default();
-    for (key, value) in query_pairs(&req.target) {
-        match key {
-            "include_full" => query.include_full = Some(flag(key, &value)?),
-            "include_definition_ids" => query.include_definition_ids = Some(flag(key, &value)?),
-            "include_definitions" => query.include_definitions = Some(flag(key, &value)?),
-            _ => return Err(unknown_parameter(key)),
-        }
-    }
-    Ok(query)
-}
-
-/// The query of `GET /api/backup/snapshot`.
-pub(in crate::exec) fn backup_snapshot_query(
-    req: &UdsRequest,
-) -> Result<BackupSnapshotQuery, Error> {
-    let mut query = BackupSnapshotQuery::default();
-    for (key, value) in query_pairs(&req.target) {
-        match key {
-            "database" => query.database = Some(value),
-            "nonce" => query.nonce = Some(value),
-            "reclaim" => query.reclaim = Some(value),
-            _ => return Err(unknown_parameter(key)),
-        }
-    }
-    Ok(query)
-}
-
-/// The query of `GET /api/db/delete-ledger`.
-pub(in crate::exec) fn delete_ledger_query(req: &UdsRequest) -> Result<DeleteLedgerQuery, Error> {
-    let mut query = DeleteLedgerQuery::default();
-    for (key, value) in query_pairs(&req.target) {
-        match key {
-            "limit" => {
-                query.limit = Some(
-                    value
-                        .parse()
-                        .map_err(|_| invalid("query parameter limit must be a whole number"))?,
-                );
-            }
-            _ => return Err(unknown_parameter(key)),
-        }
-    }
-    Ok(query)
+    serde_urlencoded::from_str(query(req)).map_err(|error| refused("query", path(req), &error))
 }

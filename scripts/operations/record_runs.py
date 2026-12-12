@@ -79,8 +79,7 @@ def definition(name, schema_type, fields, description_prefix="Record home exampl
     """A schema of String fields. `field_keys` marks fields as alternate keys or as sorted."""
     return ({"field_keys": field_keys} if field_keys else {}) | {
         "name": name, "descriptive_name": name, "schema_type": schema_type,
-        "record_keys": {"primary": {"kind": "hash_range", "range_type": "String"} if schema_type == "HashRange" else {"kind": "hash"},
-                        "alternates": {}},
+        "record_keys": {"primary": {"kind": "hash_range", "range_type": "String"} if schema_type == "HashRange" else {"kind": "hash"}},
         "fields": fields, "field_types": {f: "String" for f in fields},
         "field_descriptions": {f: description_prefix + f for f in fields}, "field_versions": {f: 1 for f in fields},
     }

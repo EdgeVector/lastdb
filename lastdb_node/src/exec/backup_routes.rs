@@ -26,7 +26,11 @@ pub(super) fn snapshot_status(
     let database = query.database.filter(|d| !d.is_empty());
     if let Some(nonce) = query.reclaim {
         if nonce.is_empty() {
-            return Err(HostError::new(400, "the reclaim query parameter is required").into());
+            return Err(HostError::new(
+                lastdb_api::ErrorCode::InvalidRequest,
+                "the reclaim query parameter is required",
+            )
+            .into());
         }
         return crate::log_sync::reclaim_status(
             host,
@@ -34,14 +38,18 @@ pub(super) fn snapshot_status(
             &nonce,
             ctx.user_id.clone(),
         )
-        .map_err(|e| HostError::new(503, e).into());
+        .map_err(|e| HostError::new(lastdb_api::ErrorCode::Busy, e).into());
     }
     let nonce = query.nonce.unwrap_or_default();
     if nonce.is_empty() {
-        return Err(HostError::new(400, "the nonce query parameter is required").into());
+        return Err(HostError::new(
+            lastdb_api::ErrorCode::InvalidRequest,
+            "the nonce query parameter is required",
+        )
+        .into());
     }
     crate::log_sync::snapshot_status(host, database.as_deref(), &nonce, ctx.user_id.clone())
-        .map_err(|e| HostError::new(503, e).into())
+        .map_err(|e| HostError::new(lastdb_api::ErrorCode::Busy, e).into())
 }
 
 /// `POST /api/backup/snapshot`.
@@ -61,20 +69,20 @@ async fn backup_snapshot_post(
 ) -> Result<BackupSnapshotPostReply, HostError> {
     if body.reclaim && body.erase_old_backup {
         return Err(HostError::new(
-            400,
+            lastdb_api::ErrorCode::InvalidRequest,
             "erase_old_backup applies to a snapshot request, not to a sweep",
         ));
     }
     if body.erase_relay_copy {
         if body.reclaim || body.erase_old_backup {
             return Err(HostError::new(
-                400,
+                lastdb_api::ErrorCode::InvalidRequest,
                 "erase_relay_copy is a request of its own: do not combine it with reclaim or erase_old_backup",
             ));
         }
         let database_id = crate::log_sync::erase_database_copy(host, body.database.as_deref())
             .await
-            .map_err(|e| HostError::new(409, e))?;
+            .map_err(|e| HostError::new(lastdb_api::ErrorCode::Conflict, e))?;
         return Ok(BackupSnapshotPostReply {
             ok: true,
             user_hash: ctx.user_id.clone(),
@@ -90,13 +98,13 @@ async fn backup_snapshot_post(
         crate::log_sync::request_snapshot(host, body.database.as_deref())
     };
     let (database_id, nonce) = asked.map_err(|e| {
-        let status = match e.as_str() {
-            crate::log_sync::SNAPSHOT_NOT_ADMITTED => 403,
-            "database is not registered on this node" => 404,
-            "invalid database identifier" => 400,
-            _ => 503,
+        let code = match e.as_str() {
+            crate::log_sync::SNAPSHOT_NOT_ADMITTED => lastdb_api::ErrorCode::PermissionDenied,
+            "database is not registered on this node" => lastdb_api::ErrorCode::NotFound,
+            "invalid database identifier" => lastdb_api::ErrorCode::InvalidRequest,
+            _ => lastdb_api::ErrorCode::Busy,
         };
-        HostError::new(status, e)
+        HostError::new(code, e)
     })?;
     crate::log_sync::wake_retry_now();
     Ok(BackupSnapshotPostReply {

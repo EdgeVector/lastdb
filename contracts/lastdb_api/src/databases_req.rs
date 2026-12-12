@@ -8,6 +8,7 @@ use crate::databases_reply::{
     DatabasesShareLinkReply, DatabasesStatusReply,
 };
 use crate::define_literal_tag;
+use crate::grantee::GranteeSelector;
 use crate::owner::AppDeclareSchemaReply;
 use crate::schema_def::DatabasesSchema;
 use crate::sdk_routes::SchemasListReply;
@@ -112,6 +113,7 @@ pub struct DatabasesCreateRequest {
         skip_serializing_if = "Option::is_none"
     )]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    #[serde(deserialize_with = "crate::some")]
     pub database_id: Option<String>,
 }
 
@@ -175,7 +177,7 @@ pub struct DatabasesDeclareRequest {
     pub app_id: Option<String>,
 }
 
-/// Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Every grant has a grant end (until_ms), at most one grant period (period_ms, default 24 hours) ahead; without until_ms it is one period after the entry is signed. With renew_until_ms, owner devices renew the grant one period at a time while renew-until is ahead; a renewal copies the newest grant's role, so a weaker role applies from the next period. Grants only add: the grantee holds the strongest role among its grants in force. Removing a member is remove_member. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed. Before the first snapshot is published, the call is 503 busy with Retry-After and signs nothing.
+/// Append a publisher-signed grant entry for a member key or for any (public read, which only read can be). Every grant has a grant end (until_ms), at most one grant period (period_ms, default 24 hours) ahead; without until_ms it is one period after the entry is signed. With renew_until_ms, owner devices renew the grant one period at a time while renew-until is ahead; a renewal copies the newest grant's role, so a weaker role applies from the next period. Grants only add: the grantee holds the strongest role among its grants in force. Removing a member is remove_member. There is no revoke. The entry is accepted on this node, appended to the signed log, and sync is woken. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 share_configuration_unconfirmed with the message signed grant was not confirmed. Before the first snapshot is published, the call is 503 busy with Retry-After and signs nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -186,7 +188,7 @@ pub struct DatabasesGrantRequest {
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
     /// 64 lowercase hex characters (a node key), or any.
-    pub grantee: String,
+    pub grantee: GranteeSelector,
     pub role: Role,
     /// The grant end, in milliseconds since the epoch (exclusive). In the future and at most one period ahead. Default: one period after the entry is signed.
     #[serde(default, deserialize_with = "crate::some")]
@@ -216,10 +218,10 @@ pub struct DatabasesRemoveMemberRequest {
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
     /// 64 lowercase hex characters (a node key), or any.
-    pub grantee: String,
+    pub grantee: GranteeSelector,
 }
 
-/// Read the folded grants. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.
+/// Read the folded grants. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 share_configuration_unconfirmed with the message signed grant was not confirmed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -231,7 +233,7 @@ pub struct DatabasesGrantsRequest {
     pub database: Option<DatabaseSelector>,
 }
 
-/// Read the publisher-signed stream tips this node holds. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.
+/// Read the publisher-signed stream tips this node holds. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 share_configuration_unconfirmed with the message signed grant was not confirmed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -243,7 +245,7 @@ pub struct DatabasesHeadsRequest {
     pub database: Option<DatabaseSelector>,
 }
 
-/// Read the relay URLs of the latest publisher-signed relays entry. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.
+/// Read the relay URLs of the latest publisher-signed relays entry. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 share_configuration_unconfirmed with the message signed grant was not confirmed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -255,7 +257,7 @@ pub struct DatabasesRelaysRequest {
     pub database: Option<DatabaseSelector>,
 }
 
-/// Return the first signed relay URL. 404 when no relays entry is held. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 busy with the message signed grant was not confirmed.
+/// Return the first signed relay URL. 404 when no relays entry is held. No cloud account is 409 no_cloud_account and is final. Connected but the signed entry could not be confirmed is 503 share_configuration_unconfirmed with the message signed grant was not confirmed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]

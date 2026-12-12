@@ -1,102 +1,129 @@
-//! Steps 3 and 4 of the switch: preflight and drain.
+//! Steps 3 and 4 of the switch: preflight and drain, run by the old build's own program
+//! against its own daemon (`lastdb upgrade step before`), and the steps that ask each
+//! build's program about its daemon.
 
-use super::daemon::{self, Drain, Sample, Snapshot};
+use std::path::{Path, PathBuf};
+
+use disk_format::dto_upgrade::UpgradeStepReply;
+
 use super::service;
+use super::step_run;
 use super::switch::{note, Outcome, Progress, Switch};
 
 impl Switch<'_> {
-    /// Steps 3 and 4: preflight, then the drain. A failure here changes nothing, and
-    /// every refusal after the drain cancels the hold so the daemon takes writes again.
-    pub(super) fn preflight_and_drain(&self) -> Result<Progress, (&'static str, Outcome)> {
-        // Step 3: preflight. Nothing changes if it fails.
-        if let Err(e) = service::stop_time_ok(self.label, self.cfg.stop_timeout_secs) {
-            return Err(("preflight", Outcome::refused(e)));
-        }
-        let pid =
-            service::service_pid(self.label).map_err(|e| ("preflight", Outcome::refused(e)))?;
-        let snap = daemon::preflight(&self.socket(), pid).map_err(|e| {
-            (
-                "preflight",
-                Outcome::refused(format!("preflight failed: {e}")),
-            )
-        })?;
-        note(&format!(
-            "preflight passed: pid {}, build {}, spool head {} acked {}",
-            snap.pid, snap.build, snap.head, snap.acked
-        ));
+    /// The program of the build that runs `to`.
+    pub(super) fn new_program(&self) -> PathBuf {
+        self.paths.program(&self.to).join("lastdb")
+    }
 
-        // What the installed apps can do on this build. It is read before the drain and
-        // compared after the new build verifies.
-        let apps = super::apps::before(&self.paths.home);
+    /// Run a step in a program.
+    pub(super) fn step(&self, program: &Path, args: &[&str]) -> Result<UpgradeStepReply, String> {
+        let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        step_run::run(program, &self.paths.home, &args)
+    }
 
-        // Step 4: drain. After this the daemon refuses writes until it exits or the
-        // hold ends, so every refusal below cancels the hold.
-        let drained = match daemon::prepare_stop(&self.socket()) {
-            Drain::Done(d) => d,
-            Drain::Failed { message, may_hold } => {
-                if may_hold {
-                    daemon::cancel_stop(&self.socket());
-                }
-                return Err(("drain", Outcome::refused(message)));
-            }
-        };
-        if drained.cloud == "behind" && !self.accept_behind {
-            daemon::cancel_stop(&self.socket());
-            let missing = drained.missing_entries();
-            return Err((
-                "drain",
-                Outcome::refused(format!(
-                    "{missing} entries are not in the cloud backup yet ({}); nothing changed. Run again later, or pass --accept-backup-behind to accept a smaller cloud recovery point",
-                    drained.detail
-                )),
-            ));
+    /// Let the old daemon take writes again. Best effort, like the drain's own cancel.
+    pub(super) fn cancel_old_hold(&self, progress_program: &Path) {
+        if let Err(e) = self.step(progress_program, &["cancel-stop"]) {
+            note(&format!("cannot cancel the hold on the old daemon: {e}"));
         }
-        let sample = match self.reread_sample(&snap) {
-            Ok(sample) => sample,
-            Err(e) => {
-                daemon::cancel_stop(&self.socket());
-                return Err((
-                    "drain",
-                    Outcome::refused(format!("cannot read the sample record: {e}")),
-                ));
-            }
-        };
-        let cloud_on = drained.cloud != "off" && snap.cloud_connected;
-        let db_ack_targets = if drained.cloud == "current" {
-            drained
-                .databases
-                .iter()
-                .filter(|db| db.head > 0)
-                .map(|db| (db.id.clone(), db.head))
-                .collect()
+    }
+
+    /// The post-start checks of `expect` by its own program. The old build after a rollback
+    /// checks only that the sample key reads, with no apps check and no soak.
+    pub(super) fn check_after(
+        &self,
+        program: &Path,
+        progress: &Progress,
+        expect: &str,
+        new_build: bool,
+    ) -> Result<UpgradeStepReply, String> {
+        let file = progress.handoff_file.to_string_lossy().into_owned();
+        let soak = self.cfg.soak_secs.to_string();
+        let rss = self.cfg.rss_limit_mb.to_string();
+        let mut args: Vec<&str> = vec![
+            "after",
+            "--label",
+            self.label,
+            "--handoff",
+            file.as_str(),
+            "--expect",
+            expect,
+        ];
+        if new_build {
+            args.extend([
+                "--must-differ",
+                "--apps",
+                "--soak-secs",
+                soak.as_str(),
+                "--rss-limit-mb",
+                rss.as_str(),
+            ]);
         } else {
-            Vec::new()
+            args.push("--readable");
+        }
+        self.step(program, &args)
+    }
+
+    /// Steps 3 and 4: preflight, then the drain, both by the old build's program. A failure
+    /// here changes nothing: a refusal after the drain cancels the hold so the daemon takes
+    /// writes again.
+    pub(super) fn preflight_and_drain(&self) -> Result<Progress, (&'static str, Outcome)> {
+        let refuse = |e: String| ("preflight", Outcome::refused(e));
+        service::stop_time_ok(self.label, self.cfg.stop_timeout_secs).map_err(refuse)?;
+        let old_program = step_run::program_of_job(self.label).map_err(refuse)?;
+        // Both programs must speak this build's handoff before anything changes.
+        step_run::probe(&old_program, &self.paths.home).map_err(refuse)?;
+        step_run::probe(&self.new_program(), &self.paths.home).map_err(refuse)?;
+
+        let mut args: Vec<&str> = vec!["before", "--label", self.label];
+        if self.accept_behind {
+            args.push("--accept-backup-behind");
+        }
+        let reply = self.step(&old_program, &args).map_err(refuse)?;
+        if !reply.ok {
+            let step = if reply.step == "drain" {
+                "drain"
+            } else {
+                "preflight"
+            };
+            return Err((step, Outcome::refused(reply.message)));
+        }
+        let Some(handoff) = reply.handoff else {
+            self.cancel_old_hold(&old_program);
+            return Err(refuse(
+                "the old build's drain replied without a handoff".into(),
+            ));
         };
+        let handoff_file = self
+            .paths
+            .dir()
+            .join(disk_format::layout::UPGRADE_HANDOFF_FILE);
+        let written = serde_json::to_vec_pretty(&handoff)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| {
+                std::fs::write(&handoff_file, bytes)
+                    .map_err(|e| format!("cannot write {}: {e}", handoff_file.display()))
+            });
+        if let Err(e) = written {
+            self.cancel_old_hold(&old_program);
+            return Err(("drain", Outcome::refused(e)));
+        }
+        note(&format!(
+            "drained: pid {} of build {}; handoff in {}",
+            handoff.pid,
+            handoff.build,
+            handoff_file.display()
+        ));
         Ok(Progress {
-            ack_target: (cloud_on && drained.cloud != "behind").then_some(drained.head),
-            db_ack_targets,
-            snap,
-            sample,
+            handoff,
+            handoff_file,
+            old_program,
             old_current: std::fs::read_link(self.paths.current()).ok(),
             old_previous: std::fs::read_link(self.paths.previous()).ok(),
             switched: false,
             rewrote: false,
             started_new: false,
-            apps,
         })
-    }
-
-    /// The sample record is read again after the drain, when writes are refused, so the
-    /// hash that the new daemon must match is the hash of the data that was stopped.
-    fn reread_sample(&self, snap: &Snapshot) -> Result<Option<Sample>, String> {
-        let Some(s) = &snap.sample else {
-            return Ok(None);
-        };
-        let record_hash =
-            daemon::record_hash(&self.socket(), &s.schema, &s.hash, s.range.as_deref())?;
-        Ok(Some(Sample {
-            record_hash,
-            ..s.clone()
-        }))
     }
 }

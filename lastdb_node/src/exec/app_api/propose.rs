@@ -6,11 +6,12 @@
 //! `pending` with the proposal's id. A node that may decide the proposal
 //! publishes it, or does not.
 
-use fold_db::schema::types::KeyValue;
-use serde::Serialize;
+use mutation_log::{
+    ExpectAbsent, ExpectRevision, ProposalChange, ProposalDocument, ProposalKey, ProposalKind,
+};
 
+use super::bad;
 use super::database::{target, Target};
-use super::{bad, key_value};
 use crate::exec::reply::{json_ok, HostError};
 use crate::host::Host;
 use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
@@ -18,8 +19,8 @@ use crate::log_sync::{ContributionError, WritePath};
 use lastdb_api::limits::headers::IDEMPOTENCY_KEY;
 use lastdb_api::write::StatusPending;
 use lastdb_api::{
-    ErrorCode, ErrorDetail, ErrorDetailRuleRefusal, FieldValues, FilePatch, RuleRefusalCode,
-    WriteItem, WritePending, WriteReply,
+    ErrorCode, ErrorDetail, ErrorDetailRuleRefusal, FilePatch, RuleRefusalCode, WriteItem,
+    WritePending, WriteReply,
 };
 
 const NO_PERMISSION: &str = "this node holds no permission to write in this database";
@@ -29,7 +30,7 @@ const NO_FILE: &str = "this node may only propose changes to this database, and 
                        carries no file";
 const KEY_FORMAT: &str = "Idempotency-Key must be a lowercase hyphenated UUID";
 /// The codes of the record rule a member's device runs on its own proposal.
-const RETRY_AFTER_SECS: u64 = crate::exec::database_share::RETRY_AFTER_SECS;
+const RETRY_AFTER_SECS: u64 = lastdb_api::limits::SHARE_RETRY_AFTER_SECS;
 
 /// A proposal that this node signed and queued.
 pub(in crate::exec) struct Pending {
@@ -56,7 +57,7 @@ impl Pending {
 
 /// The refusal of a write by a node whose key may neither write directly nor propose.
 pub(super) fn no_permission() -> HostError {
-    HostError::new(403, NO_PERMISSION)
+    HostError::new(ErrorCode::PermissionDenied, NO_PERMISSION)
 }
 
 /// A non-nil lowercase hyphenated UUID, the id of a proposal.
@@ -83,7 +84,9 @@ pub(super) async fn write_path(
     let target = target(selector, host)?;
     let path = crate::log_sync::write_path(host, &target.id, &target.store)
         .await
-        .map_err(|error| HostError::new(503, error).with_retry_after(RETRY_AFTER_SECS))?;
+        .map_err(|error| {
+            HostError::new(ErrorCode::Busy, error).with_retry_after(RETRY_AFTER_SECS)
+        })?;
     Ok((target, path))
 }
 
@@ -119,25 +122,12 @@ async fn propose_document(
     })
 }
 
-/// What a proposal expects of the record it changes.
-#[derive(Serialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum Expected {
-    Absent,
-    Revision { revision: String },
-}
-
-/// The proposal document a node signs: one mutation, without a file.
-#[derive(Serialize)]
-struct ProposalDocument {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    schema: String,
-    key_value: KeyValue,
-    mutation_type: &'static str,
-    expected: Expected,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    record: Option<FieldValues>,
+/// The proposal key of a request key.
+fn proposal_key(key: &lastdb_api::KeyInput) -> ProposalKey {
+    ProposalKey {
+        hash: key.hash.clone(),
+        range: key.range.clone(),
+    }
 }
 
 /// The proposal document of one write item: what the node signs.
@@ -148,12 +138,13 @@ fn document(item: WriteItem) -> Result<Vec<u8>, HostError> {
                 return Err(bad(NO_FILE));
             }
             ProposalDocument {
-                kind: "mutation",
+                kind: ProposalKind::Mutation,
                 schema: m.schema.0,
-                key_value: key_value(&m.key),
-                mutation_type: "create",
-                expected: Expected::Absent,
-                record: Some(m.record),
+                key_value: proposal_key(&m.key),
+                change: ProposalChange::Create {
+                    expected: ExpectAbsent::Absent,
+                    record: m.record.0,
+                },
             }
         }
         WriteItem::Replace(m) => {
@@ -161,28 +152,30 @@ fn document(item: WriteItem) -> Result<Vec<u8>, HostError> {
                 return Err(bad(NO_FILE));
             }
             ProposalDocument {
-                kind: "mutation",
+                kind: ProposalKind::Mutation,
                 schema: m.schema.0,
-                key_value: key_value(&m.key),
-                mutation_type: "replace",
-                expected: Expected::Revision {
-                    revision: m.revision,
+                key_value: proposal_key(&m.key),
+                change: ProposalChange::Replace {
+                    expected: ExpectRevision::Revision {
+                        revision: m.revision,
+                    },
+                    record: m.record.0,
                 },
-                record: Some(m.record),
             }
         }
         WriteItem::Delete(m) => ProposalDocument {
-            kind: "mutation",
+            kind: ProposalKind::Mutation,
             schema: m.schema.0,
-            key_value: key_value(&m.key),
-            mutation_type: "delete",
-            expected: Expected::Revision {
-                revision: m.revision,
+            key_value: proposal_key(&m.key),
+            change: ProposalChange::Delete {
+                expected: ExpectRevision::Revision {
+                    revision: m.revision,
+                },
             },
-            record: None,
         },
     };
-    serde_json::to_vec(&document).map_err(|_| HostError::new(500, "cannot encode the proposal"))
+    serde_json::to_vec(&document)
+        .map_err(|_| HostError::new(ErrorCode::Internal, "cannot encode the proposal"))
 }
 
 /// A refusal of the proposal path, in the terms of the route.
@@ -190,23 +183,21 @@ fn contribution_error(error: &ContributionError) -> HostError {
     let message = error.to_string();
     match error {
         ContributionError::Unavailable => {
-            HostError::new(503, message).with_retry_after(RETRY_AFTER_SECS)
+            HostError::new(ErrorCode::Busy, message).with_retry_after(RETRY_AFTER_SECS)
         }
-        ContributionError::Forbidden => HostError::new(403, message),
-        ContributionError::Invalid => HostError::new(400, message),
-        ContributionError::Conflict => HostError::new(409, message),
-        ContributionError::NotCreator => {
-            rule_refusal(403, RuleRefusalCode::NotRecordCreator, message)
-        }
+        ContributionError::Forbidden => HostError::new(ErrorCode::PermissionDenied, message),
+        ContributionError::Invalid => HostError::new(ErrorCode::InvalidRequest, message),
+        ContributionError::Conflict => HostError::new(ErrorCode::Conflict, message),
+        ContributionError::NotCreator => rule_refusal(RuleRefusalCode::NotRecordCreator, message),
         ContributionError::ExpectedState => {
-            rule_refusal(409, RuleRefusalCode::ExpectedStateMismatch, message)
+            rule_refusal(RuleRefusalCode::ExpectedStateMismatch, message)
         }
     }
 }
 
 /// The member's device ran the owner's record rule on its own proposal and refused it.
 /// Nothing was signed, so nothing waits and nothing is sent.
-fn rule_refusal(status: u16, code: RuleRefusalCode, message: String) -> HostError {
+fn rule_refusal(code: RuleRefusalCode, message: String) -> HostError {
     let wire = match code {
         RuleRefusalCode::NotRecordCreator => ErrorCode::NotRecordCreator,
         RuleRefusalCode::ExpectedStateMismatch => ErrorCode::ExpectedStateMismatch,
@@ -215,7 +206,5 @@ fn rule_refusal(status: u16, code: RuleRefusalCode, message: String) -> HostErro
         error: code,
         message: message.clone(),
     });
-    HostError::new(status, message)
-        .with_code(wire.as_str())
-        .with_detail(detail)
+    HostError::new(wire, message).with_detail(detail)
 }

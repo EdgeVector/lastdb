@@ -7,6 +7,8 @@ user command, `scripts/home/copy.py` inside the signed CLI) reads the source and
 through the normal calls. The data has the size of the owner's home:
 108 schemas, about 20,000 records, the largest schema 6,200 records with long text, some files.
 Then `verify` compares the nodes, a second `copy` writes nothing, and the target restarts and reads equal.
+When that nightly speaks an API below this contract, those old-client writes are skipped: the strict
+contract breaks the older declare-schema body on purpose. The same-version member proof still runs.
 """
 import argparse
 import json
@@ -30,6 +32,7 @@ import time
 from record_runs import require  # noqa: E402
 import upgrade_proof  # noqa: E402
 import home_copy_members_proof  # noqa: E402
+import home_copy_strict  # noqa: E402
 from previous_build import PreviousBuildNode  # noqa: E402
 import v1_records as v1  # noqa: E402
 
@@ -45,7 +48,7 @@ WORDS = "alpha record note design decision papercut sync relay snapshot key sche
 def declare(node, app, name, fields, marks=None, hash_range=False, database=None):
     primary = {"kind": "hash_range", "range_type": "String"} if hash_range else {"kind": "hash"}
     schema = v1.contract.declared_schema(
-        name, "HashRange" if hash_range else "Hash", {"primary": primary, "alternates": {}},
+        name, "HashRange" if hash_range else "Hash", {"primary": primary},
         dict.fromkeys(fields, "String"), {f: f"home copy {f}" for f in fields}, marks)
     path = "/api/apps/declare-schema" if database is None else f"/api/databases/{database}/apps/declare-schema"
     node.call(path, {"app_id": app, "schema": schema})
@@ -183,34 +186,13 @@ def main():
     try:
         source.start()
         require(source.api_version == 50, f"the source is API {source.api_version}, not the owner's 50")
-        records = seed(source, media)
-        extra = seed_extra(source, media)
-        records += extra
-        print(f"1. the source ({previous['version']}, API {source.api_version}) holds {records} records", flush=True)
-        target.start()
-        first = copy(args.cli, source, target, "copy", files, work / "copy.json")
-        require(first["records_copied"] == records, f"copied {first['records_copied']} of {records}")
-        check = copy(args.cli, source, target, "verify", files, work / "verify.json")
-        extra_seen = check_extra(source, target)
-        print(f"1b. the second owned database {EXTRA!r} on the target equals the source: {json.dumps(extra_seen)}", flush=True)
-        again = copy(args.cli, source, target, "copy", files, work / "again.json")
-        require(again["records_copied"] == 0, "a second copy wrote records")
-        target.stop()
-        target.start()
-        copy(args.cli, source, target, "verify", files, work / "verify2.json")
-        check_extra(source, target)
+        line, run_cloud = home_copy_strict.seed_and_copy(source, target, args, previous, media, files, work)
     finally:
         try:
             target.close()
         finally:
             source.close()
-    line = (f"Home copy from {previous['version']} (API {first['source_api']}) to the build under test "
-            f"(API {first['target_api']}): {records} records in {len(first['schemas'])} schemas, copied in "
-            f"{first['seconds']} s ({first.get('records_per_second')} records/s), including the owned database {EXTRA!r} "
-            f"({extra} records, schemas and sample values equal). Verify equal, second copy wrote "
-            f"nothing, equal after a restart ({check['seconds']} s to verify).\n")
-    print(line, flush=True)
-    cloud = cloud_first_start(args, previous, work)
+    cloud = cloud_first_start(args, previous, work) if run_cloud else ""
     members = home_copy_members_proof.prove(args)
     append_step_summary("## Home copy of step 8.6 on two real nodes\n" + line + cloud + "\n" + members + "\n")
 

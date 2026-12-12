@@ -26,9 +26,14 @@ LOCKFILES = ("bun.lock", "bun.lockb", "package-lock.json")
 
 
 def published(version):
-    """Whether npm serves `SDK_NAME@version`."""
-    done = subprocess.run(["npm", "view", f"{SDK_NAME}@{version}", "version"], text=True,
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120, check=False)
+    """Whether npm serves `SDK_NAME@version`. An npm that does not answer counts as no: the local
+    SDK is the same source, so the proof still runs."""
+    try:
+        done = subprocess.run(["npm", "view", f"{SDK_NAME}@{version}", "version"], text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60, check=False)
+    except subprocess.TimeoutExpired:
+        print(f"npm did not answer for {SDK_NAME}@{version} within 60 s; using the local SDK", flush=True)
+        return False
     return done.returncode == 0 and done.stdout.strip() == version
 
 

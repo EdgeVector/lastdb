@@ -61,10 +61,12 @@ pub(in crate::exec) fn register(
     host: &Host,
 ) -> Result<AppRegisterReply, Error> {
     if !ctx.is_owner {
-        return Err(HostError::new(403, "the owner registers an app").into());
+        return Err(
+            HostError::new(ErrorCode::PermissionDenied, "the owner registers an app").into(),
+        );
     }
     if !app_identity_crypto::valid_app_id(&body.app) {
-        return Err(HostError::new(400, "invalid app id").into());
+        return Err(HostError::new(ErrorCode::InvalidRequest, "invalid app id").into());
     }
     let data_dir = match body.data.as_deref() {
         None => None,
@@ -95,8 +97,8 @@ pub(in crate::exec) fn register(
 
 fn register_error(error: &RegisterError) -> HostError {
     match error {
-        RegisterError::Invalid => HostError::new(400, "invalid app grant"),
-        RegisterError::Limit => HostError::new(503, "app grant limit reached"),
+        RegisterError::Invalid => HostError::new(ErrorCode::InvalidRequest, "invalid app grant"),
+        RegisterError::Limit => HostError::new(ErrorCode::Busy, "app grant limit reached"),
         RegisterError::Store => HostError::internal("could not store the app grant"),
     }
 }
@@ -113,10 +115,12 @@ pub(in crate::exec) fn unregister(
     host: &Host,
 ) -> Result<AppUnregisterReply, Error> {
     if !ctx.is_owner {
-        return Err(HostError::new(403, "the owner unregisters an app").into());
+        return Err(
+            HostError::new(ErrorCode::PermissionDenied, "the owner unregisters an app").into(),
+        );
     }
     if !app_identity_crypto::valid_app_id(&body.app) {
-        return Err(HostError::new(400, "invalid app id").into());
+        return Err(HostError::new(ErrorCode::InvalidRequest, "invalid app id").into());
     }
     let removed = host
         .app_grants
@@ -140,6 +144,11 @@ pub(in crate::exec) fn serve(
     app_bindings: Option<&AppBindings>,
 ) -> UdsResponse {
     let routed = uds_router::route(req);
+    if let Routed::Route(matched) = &routed {
+        if let Some(refusal) = super::route_body::query_refusal(matched.info, req) {
+            return error_reply(refusal);
+        }
+    }
     if matches!(&routed, Routed::Route(m) if m.is::<VersionRoute>())
         && binding.is_some_and(|b| b.has_active_grant(&host.app_grants))
     {
@@ -192,10 +201,13 @@ pub(in crate::exec) fn serve(
     };
     let _active_binding = binding.map(AppBinding::enter);
     if matched.is::<AppBindRoute>() {
-        return match (app_bindings, super::route_body::json(req)) {
-            (Some(bindings), Ok(request)) => {
-                reply(bindings.app_bind_route(request, req, host, Some(&call.grant)))
-            }
+        return match (app_bindings, super::route_body::json::<AppBindRoute>(req)) {
+            (Some(bindings), Ok(request)) => reply::<AppBindRoute>(bindings.app_bind_route(
+                request,
+                req,
+                host,
+                Some(&call.grant),
+            )),
             (None, _) => error_reply(Error::new(
                 ErrorCode::Busy,
                 "app database bindings are unavailable",

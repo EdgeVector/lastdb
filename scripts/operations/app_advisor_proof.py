@@ -282,7 +282,7 @@ def check_omitted_schema_type_and_catalog(bin_path: Path, summary: dict[str, obj
                         {
                             "name": "HashNote",
                             "purpose_statement": "Hash-keyed note without explicit schema_type.",
-                            "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
+                            "record_keys": {"primary": {"kind": "hash"}},
                             "fields": ["note_id", "note_body"],
                             "field_types": {"note_id": "String", "note_body": "String"},
                             "field_descriptions": {"note_id": "Opaque note id."},
@@ -292,7 +292,6 @@ def check_omitted_schema_type_and_catalog(bin_path: Path, summary: dict[str, obj
                             "purpose_statement": "HashRange event without explicit schema_type.",
                             "record_keys": {
                                 "primary": {"kind": "hash_range", "range_type": "DateTime"},
-                                "alternates": {},
                             },
                             "fields": ["stream_id", "occurred_at"],
                             "field_types": {"stream_id": "String", "occurred_at": "DateTime"},

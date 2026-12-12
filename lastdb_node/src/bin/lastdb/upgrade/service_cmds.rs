@@ -275,15 +275,17 @@ fn adopt(paths: &Paths, label: &str, accept_behind: bool) -> Result<Outcome, Str
             )));
         }
     }
-    let (_, _, build) = match daemon::boot_identity(&paths.socket()) {
-        Ok(identity) => identity,
-        Err(e) => {
-            return Ok(Outcome::refused(format!(
-                "the daemon must run to be adopted: {e}"
-            )));
-        }
+    if !daemon::health_ok(&paths.socket()) {
+        return Ok(Outcome::refused("the daemon must run to be adopted."));
+    }
+    // The running build's own program names its version: this build does not read another
+    // build's daemon.
+    let from = match super::step_run::program_of_job(label)
+        .and_then(|program| super::step_run::probe(&program, home))
+    {
+        Ok(probe) => probe.build,
+        Err(e) => return Ok(Outcome::refused(e)),
     };
-    let from = build.split_whitespace().next().unwrap_or("").to_owned();
     if !state::valid_version_dir(&from) {
         return Ok(Outcome::refused(
             "the running daemon reports a build that cannot name a folder.",

@@ -234,6 +234,10 @@ impl UdsServer {
                 return self.finish(&mut stream, &req, call, &response, started);
             }
         };
+        if let Some(refusal) = route_body::query_refusal(matched.info, &req) {
+            let response = error_reply(refusal);
+            return self.finish(&mut stream, &req, call, &response, started);
+        }
         // A write and the bounded database calls (a write's status, a share link) leave the
         // socket worker while they wait.
         let deferred = matched.is::<WriteRoute>()
@@ -252,7 +256,9 @@ impl UdsServer {
             });
             return Ok(());
         }
-        let resp = if matched.is::<HealthRoute>() {
+        let resp = if let Some(refusal) = health_body_refusal(&matched, &req) {
+            error_reply(refusal)
+        } else if matched.is::<HealthRoute>() {
             // The node answers while a database is not open: `/api/status` names it.
             // The health of the node is the health of the database a request reaches when
             // it names none. `databases.all` of the status has `requires_recovery` of each.
@@ -262,18 +268,18 @@ impl UdsServer {
                     .is_ok_and(|store| store.db_ops().native_runtime().requires_recovery()),
             )
         } else if matched.is::<AppsBindRoute>() {
-            match (&self.app_bindings, route_body::json(&req)) {
-                (Some(bindings), Ok(request)) => {
-                    super::reply::reply(bindings.bind_route(request, &req, &ctx, &self.host))
-                }
+            match (&self.app_bindings, route_body::json::<AppsBindRoute>(&req)) {
+                (Some(bindings), Ok(request)) => super::reply::reply::<AppsBindRoute>(
+                    bindings.bind_route(request, &req, &ctx, &self.host),
+                ),
                 (None, _) => error_reply(Error::new(ErrorCode::Busy, BINDINGS_UNAVAILABLE)),
                 (_, Err(error)) => error_reply(error),
             }
         } else if matched.is::<AppBindRoute>() {
-            match (&self.app_bindings, route_body::json(&req)) {
-                (Some(bindings), Ok(request)) => {
-                    super::reply::reply(bindings.app_bind_route(request, &req, &self.host, None))
-                }
+            match (&self.app_bindings, route_body::json::<AppBindRoute>(&req)) {
+                (Some(bindings), Ok(request)) => super::reply::reply::<AppBindRoute>(
+                    bindings.app_bind_route(request, &req, &self.host, None),
+                ),
                 (None, _) => error_reply(Error::new(ErrorCode::Busy, BINDINGS_UNAVAILABLE)),
                 (_, Err(error)) => error_reply(error),
             }
@@ -350,4 +356,12 @@ struct Deferred {
     call: ops::CallLabel,
     matched: Matched,
     started: Instant,
+}
+
+/// `/health` takes no body, as every `Body::None` route.
+fn health_body_refusal(matched: &uds_router::Matched, req: &UdsRequest) -> Option<Error> {
+    if !matched.is::<HealthRoute>() {
+        return None;
+    }
+    route_body::no_body::<HealthRoute>(req).err()
 }

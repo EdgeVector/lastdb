@@ -236,7 +236,7 @@ fn selected(host: &Host, selector: Option<&str>) -> Result<String, String> {
         None | Some("personal") => Ok(host.owned.default_id().to_owned()),
         Some(selector) => host
             .database_id(selector)
-            .map_err(|none| none.status().1.to_owned()),
+            .map_err(|none| none.code().1.to_owned()),
     }
 }
 

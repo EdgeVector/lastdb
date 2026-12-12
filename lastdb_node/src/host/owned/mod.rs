@@ -12,6 +12,7 @@ use std::sync::{Arc, RwLock};
 
 use fold_db::crypto::E2eKeys;
 use fold_db::fold_db_core::FoldDB;
+use lastdb_api::ErrorCode;
 use zeroize::Zeroizing;
 
 use super::Host;
@@ -87,13 +88,19 @@ pub(crate) enum OwnedError {
 }
 
 impl OwnedError {
-    pub(crate) fn status(self) -> (u16, String) {
-        let fixed = |status, message: &str| (status, message.to_owned());
+    /// The contract code and the text a request gets.
+    pub(crate) fn code(self) -> (ErrorCode, String) {
+        let fixed = |code, message: &str| (code, message.to_owned());
         match self {
-            Self::InvalidName => fixed(400, "invalid database name"),
-            Self::SelectorInUse => fixed(400, "database selector already in use"),
-            Self::AlreadyRegistered => fixed(409, "database name is already registered"),
-            Self::Unavailable => fixed(503, "database registry is unavailable"),
+            Self::InvalidName => fixed(ErrorCode::InvalidRequest, "invalid database name"),
+            Self::SelectorInUse => fixed(
+                ErrorCode::InvalidRequest,
+                "database selector already in use",
+            ),
+            Self::AlreadyRegistered => {
+                fixed(ErrorCode::Conflict, "database name is already registered")
+            }
+            Self::Unavailable => fixed(ErrorCode::Busy, "database registry is unavailable"),
         }
     }
 }
