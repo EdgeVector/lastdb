@@ -11,10 +11,11 @@ use crate::auth::{
     DeveloperBillCreditResponse, DeveloperEarningsResponse, DeveloperKeyCreateRequest,
     DeveloperKeyCreateResponse, DeveloperKeyListResponse, DeveloperKeyRevokeRequest,
     DeveloperKeyRevokeResponse, DeveloperKeyValidateRequest, DeveloperKeyValidateResponse,
-    EmptyRequest, PaymentCheckoutRequest, PaymentHostedUrlResponse, PaymentStatusResponse,
-    CLI_REGISTER_PATH, DEVELOPER_API_KEYS_PATH, DEVELOPER_EARNINGS_CREDIT_PATH,
-    DEVELOPER_EARNINGS_PATH, DEVELOPER_VALIDATE_KEY_PATH, PAYMENTS_CHECKOUT_PATH,
-    PAYMENTS_PORTAL_PATH, PAYMENTS_STATUS_PATH, USAGE_PATH,
+    EmptyRequest, OkResponse, PaymentCheckoutRequest, PaymentHostedUrlResponse,
+    PaymentStatusResponse, PaymentWebhookRequest, CLI_REGISTER_PATH, DEVELOPER_API_KEYS_PATH,
+    DEVELOPER_EARNINGS_CREDIT_PATH, DEVELOPER_EARNINGS_PATH, DEVELOPER_VALIDATE_KEY_PATH,
+    PAYMENTS_CHECKOUT_PATH, PAYMENTS_PORTAL_PATH, PAYMENTS_STATUS_PATH, PAYMENTS_WEBHOOK_PATH,
+    USAGE_PATH,
 };
 use crate::mailbox::{
     MailboxInviteUploadRequest, MailboxUploadRequest, MailboxUploadResponse, MailboxVoucherRequest,
@@ -61,6 +62,11 @@ cloud_routes! {
         responses ["200": "Hosted billing portal URL" => ResponseBody::Json("PaymentHostedUrlResponse"), "401": "Rejected cloud API key" => ERR],
         contract_only false, mailbox_origin false,
         "Create a hosted Stripe Billing Portal session URL";
+    PaymentsWebhookRoute: Post PAYMENTS_WEBHOOK_PATH, "paymentsWebhook",
+        Json(PaymentWebhookRequest) => OkResponse, auth None, path_params [],
+        responses ["200": "Webhook accepted" => ResponseBody::Json("OkResponse"), "400": "Invalid or unsigned Stripe notification" => ERR, "401": "Rejected Stripe-Signature" => ERR],
+        contract_only false, mailbox_origin false,
+        "Accept a Stripe thin-notification webhook; verify Stripe-Signature over the raw body";
     DeveloperKeysCreateRoute: Post DEVELOPER_API_KEYS_PATH, "developerKeysCreate",
         Json(DeveloperKeyCreateRequest) => DeveloperKeyCreateResponse, auth Bearer, path_params [],
         responses ["200": "Newly created developer API key" => ResponseBody::Json("DeveloperKeyCreateResponse"), "401": "Rejected cloud API key" => ERR, "403": "Paid subscription required (code: PAID_ACCOUNT_REQUIRED)" => ERR],
@@ -153,9 +159,9 @@ cloud_routes! {
         "Rotate the root publisher key for an owned app";
     RegistryHealthRoute: Get REGISTRY_HEALTH_PATH, "registryHealth",
         None(NoRequest) => RegistryHealthResponse, auth None, path_params [],
-        responses ["200": "Registry environment identity" => ResponseBody::Json("RegistryHealthResponse")],
+        responses ["200": "Registry environment and deployed revision" => ResponseBody::Json("RegistryHealthResponse")],
         contract_only false, mailbox_origin false,
-        "Check app registry API health and active environment";
+        "Check app registry API health, active environment, and deployed commit";
     RegistryListRoute: Get REGISTRY_LIST_PATH_TEMPLATE, "registryList",
         None(NoRequest) => InterfaceListDoc, auth None, path_params [CHANNEL, API_VERSION],
         responses ["200": "Fetch signed public app interface list" => ResponseBody::Json("InterfaceListDoc"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],

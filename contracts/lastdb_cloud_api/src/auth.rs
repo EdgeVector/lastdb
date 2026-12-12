@@ -12,6 +12,8 @@ pub const PAYMENTS_STATUS_PATH: &str = "/api/auth/payments/status";
 pub const PAYMENTS_CHECKOUT_PATH: &str = "/api/auth/payments/checkout";
 /// Stripe hosted billing portal endpoint (`POST`).
 pub const PAYMENTS_PORTAL_PATH: &str = "/api/auth/payments/portal";
+/// Stripe thin-notification webhook endpoint (`POST`).
+pub const PAYMENTS_WEBHOOK_PATH: &str = "/api/auth/payments/webhook";
 /// Developer API keys CRUD endpoint (`POST`, `GET`, `DELETE`).
 pub const DEVELOPER_API_KEYS_PATH: &str = "/api/developer/api-keys";
 /// Developer API key validation endpoint used by the app registry (`POST`).
@@ -35,6 +37,23 @@ pub const MAX_AUTH_JSON_BYTES: usize = 65_536;
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct EmptyRequest {}
+
+/// Shared success body `{ "ok": true }` for routes that ack without other fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct OkResponse {
+    pub ok: bool,
+}
+
+/// Opaque Stripe thin-notification JSON for `POST /api/auth/payments/webhook`.
+///
+/// Handlers verify `Stripe-Signature` over the exact request bytes, then decode.
+/// LastDB does not model Stripe's notification fields; unknown keys are kept.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(transparent)]
+pub struct PaymentWebhookRequest(pub serde_json::Map<String, serde_json::Value>);
 
 /// Request body for `POST /api/auth/payments/checkout`.
 ///
