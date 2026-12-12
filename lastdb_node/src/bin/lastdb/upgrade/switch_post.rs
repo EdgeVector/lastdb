@@ -124,10 +124,8 @@ impl Switch<'_> {
         if daemon::writer_failed(&socket)? {
             return Err("the writer has failed".into());
         }
-        let id = crate::uds_client::Client::at(&socket)
-            .timeout(Duration::from_secs(10))
-            .get::<lastdb_api::route::SystemAutoIdentityRoute>()
-            .map_err(|error| format!("identity: {}", crate::uds_client::describe(&error)))?;
+        let id: daemon::peer::Identity =
+            daemon::peer_get::<lastdb_api::route::SystemAutoIdentityRoute, _>(&socket, "identity")?;
         if id.user_hash != progress.snap.user_hash {
             return Err("the owner user hash changed".into());
         }
@@ -172,20 +170,18 @@ impl Switch<'_> {
                 }
             }
             if need_ack {
-                let status = crate::uds_client::Client::at(&socket)
-                    .timeout(Duration::from_secs(10))
-                    .get::<lastdb_api::route::StatusRoute>()
-                    .map_err(|error| format!("status: {}", crate::uds_client::describe(&error)))?
-                    .status;
+                let status = daemon::peer_get::<
+                    lastdb_api::route::StatusRoute,
+                    daemon::peer::StatusReply,
+                >(&socket, "status")?
+                .status;
                 let default_ok = progress.ack_target.is_none_or(|target| {
                     status.spool.as_ref().map_or(0, |spool| spool.acked) >= target
                 });
                 let per_db_ok = progress.db_ack_targets.iter().all(|(db_id, target)| {
-                    status.databases.all.iter().any(|row| match row {
-                        lastdb_api::StatusDatabaseRow::Open(row) => {
-                            row.id == *db_id && row.spool_acked >= *target
-                        }
-                        lastdb_api::StatusDatabaseRow::Closed(_) => false,
+                    status.databases.all.iter().any(|row| {
+                        row.id == *db_id
+                            && row.open_spool().is_some_and(|(_, acked)| acked >= *target)
                     })
                 });
                 if default_ok && per_db_ok {

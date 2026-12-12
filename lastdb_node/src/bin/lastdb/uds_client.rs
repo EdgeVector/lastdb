@@ -7,8 +7,6 @@
 
 use lastdb_api::limits::headers::X_LASTDB_CLIENT;
 use lastdb_api::limits::sockets::OWNER_SOCKET_FILE_NAME;
-use lastdb_api::read::{ReadItem, ReadRequest, ReadResult};
-use lastdb_api::route::ReadRoute;
 use lastdb_api::{Body, Error, ErrorCode, ErrorEnvelope, Method, NoRequest, Route};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -81,19 +79,7 @@ impl Client {
         R::Request: Serialize,
         R::Reply: DeserializeOwned,
     {
-        match R::INFO.body {
-            Body::Json | Body::OptionalJson => {
-                let body = serde_json::to_vec(request).map_err(|error| {
-                    Error::new(
-                        ErrorCode::InvalidRequest,
-                        format!("cannot encode the {} request: {error}", R::PATH),
-                    )
-                })?;
-                self.send::<R>("", Some(&body))
-            }
-            Body::Query => self.send::<R>(&query_string(request)?, None),
-            Body::None => self.send::<R>("", None),
-        }
+        self.call_as::<R, R::Reply>(request)
     }
 
     /// Call route `R`, which takes no request.
@@ -102,13 +88,47 @@ impl Client {
         R: Route<Request = NoRequest>,
         R::Reply: DeserializeOwned,
     {
-        self.send::<R>("", None)
+        self.send::<R, R::Reply>("", None)
     }
 
-    fn send<R>(&self, query: &str, body: Option<&[u8]>) -> Result<R::Reply, Error>
+    /// Call route `R`, which takes no request, and read the reply as `T` (see `call_as`).
+    pub(crate) fn get_as<R, T>(&self) -> Result<T, Error>
+    where
+        R: Route<Request = NoRequest>,
+        T: DeserializeOwned,
+    {
+        self.send::<R, T>("", None)
+    }
+
+    /// Call route `R` with its contract request, and read the reply as `T`: a view of
+    /// `R::Reply` that names only the members the caller reads. Only `lastdb upgrade` uses
+    /// it, for a daemon of another build (the one before the stop, or the one after it),
+    /// whose closed reply may add or drop members this build's contract does not have.
+    pub(crate) fn call_as<R, T>(&self, request: &R::Request) -> Result<T, Error>
     where
         R: Route,
-        R::Reply: DeserializeOwned,
+        R::Request: Serialize,
+        T: DeserializeOwned,
+    {
+        match R::INFO.body {
+            Body::Json | Body::OptionalJson => {
+                let body = serde_json::to_vec(request).map_err(|error| {
+                    Error::new(
+                        ErrorCode::InvalidRequest,
+                        format!("cannot encode the {} request: {error}", R::PATH),
+                    )
+                })?;
+                self.send::<R, T>("", Some(&body))
+            }
+            Body::Query => self.send::<R, T>(&query_string(request)?, None),
+            Body::None => self.send::<R, T>("", None),
+        }
+    }
+
+    fn send<R, T>(&self, query: &str, body: Option<&[u8]>) -> Result<T, Error>
+    where
+        R: Route,
+        T: DeserializeOwned,
     {
         let target = format!("{}{query}", self.path(R::PATH)?);
         let request = self.request_bytes(R::METHOD, &target, body)?;
@@ -209,20 +229,6 @@ impl Client {
             }
         }
         unreachable!("the last attempt returns")
-    }
-}
-
-/// One `/v1/read` item. An item error is the `Err` value; the `Ok` value is a records page or
-/// a keys page.
-pub(crate) fn read_one(client: &Client, item: ReadItem) -> Result<ReadResult, Error> {
-    let mut reply = client.call::<ReadRoute>(&ReadRequest { reads: vec![item] })?;
-    match (reply.results.pop(), reply.results.is_empty()) {
-        (Some(ReadResult::Error(envelope)), true) => Err(envelope.error),
-        (Some(page), true) => Ok(page),
-        _ => Err(Error::new(
-            ErrorCode::Internal,
-            "the /v1/read reply does not hold exactly one result",
-        )),
     }
 }
 

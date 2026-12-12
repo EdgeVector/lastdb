@@ -4,8 +4,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use lastdb_api::route::{SystemPrepareStopCancelRoute, SystemPrepareStopRoute};
-use lastdb_api::{ErrorCode, PrepareStopReply, PrepareStopRequest, StatusDatabaseRow};
+use lastdb_api::{ErrorCode, PrepareStopRequest};
 
+use super::peer::PrepareStopReply;
 use super::SOCKET_TIMEOUT;
 use crate::uds_client::{describe, Client};
 
@@ -51,7 +52,7 @@ pub(in crate::upgrade) enum Drain {
 pub(in crate::upgrade) fn prepare_stop(socket: &Path) -> Drain {
     let reply = Client::at(socket)
         .timeout(Duration::from_secs(180))
-        .call::<SystemPrepareStopRoute>(&PrepareStopRequest::default());
+        .call_as::<SystemPrepareStopRoute, PrepareStopReply>(&PrepareStopRequest::default());
     match reply {
         Ok(reply) => drained_reply(reply).map_or_else(
             |message| Drain::Failed {
@@ -83,13 +84,12 @@ fn drained_reply(reply: PrepareStopReply) -> Result<Drained, String> {
     let databases = reply
         .databases
         .iter()
-        .filter_map(|row| match row {
-            StatusDatabaseRow::Open(row) => Some(DatabaseSpool {
+        .filter_map(|row| {
+            row.open_spool().map(|(head, acked)| DatabaseSpool {
                 id: row.id.clone(),
-                head: row.spool_head,
-                acked: row.spool_acked,
-            }),
-            StatusDatabaseRow::Closed(_) => None,
+                head,
+                acked,
+            })
         })
         .collect();
     Ok(Drained {
@@ -106,5 +106,5 @@ fn drained_reply(reply: PrepareStopReply) -> Result<Drained, String> {
 pub(in crate::upgrade) fn cancel_stop(socket: &Path) {
     let _ = Client::at(socket)
         .timeout(SOCKET_TIMEOUT)
-        .get::<SystemPrepareStopCancelRoute>();
+        .get_as::<SystemPrepareStopCancelRoute, serde_json::Value>();
 }
