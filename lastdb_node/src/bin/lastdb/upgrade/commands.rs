@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use lastdb_api::cli::upgrade::UpgradeOutcomeJson;
 use lastdb_node::profile::endpoints::Environment;
 
 use super::args::UpgradeArgs;
@@ -85,19 +86,12 @@ pub(crate) fn run_upgrade(data_dir: Option<PathBuf>, args: &UpgradeArgs) -> Resu
 /// Print the one sentence (or the JSON object) and leave with the exit code.
 pub(super) fn emit(json: bool, outcome: &Outcome) -> Result<(), String> {
     if json {
-        /// The `--json` outcome of `lastdb upgrade`.
-        #[derive(serde::Serialize)]
-        struct OutcomeJson<'a> {
-            exit_code: i32,
-            result: &'a str,
-            message: &'a str,
-        }
         println!(
             "{}",
-            serde_json::to_string(&OutcomeJson {
+            serde_json::to_string(&UpgradeOutcomeJson {
                 exit_code: outcome.code,
-                result: outcome.result,
-                message: &outcome.message,
+                result: outcome.result.to_owned(),
+                message: outcome.message.clone(),
             })
             .unwrap_or_default()
         );

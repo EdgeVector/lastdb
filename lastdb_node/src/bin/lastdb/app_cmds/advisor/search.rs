@@ -3,32 +3,11 @@
 use std::collections::BTreeMap;
 
 use app_identity_crypto::ListEntry;
+use lastdb_api::cli::app::{AppSearchJson, AppSearchRowJson};
 use lastdb_cloud_api::registry::{Dependencies, InterfaceSchemaSet};
-use serde::Serialize;
 
 use super::registry::{resolve_environment, RegistryClient};
 use crate::cli_defs::AppSearchArgs;
-
-#[derive(Serialize)]
-struct SearchAppRow<'a> {
-    app_id: &'a str,
-    version: &'a str,
-    score: u64,
-    description: Option<&'a str>,
-    publisher_account: &'a str,
-    schemas_read: Vec<&'a str>,
-    schemas_write: Vec<&'a str>,
-    dependencies: Dependencies,
-}
-
-/// `lastdb app search --json`.
-#[derive(Serialize)]
-struct SearchJson<'a> {
-    channel: &'a str,
-    environment: &'a str,
-    query: Option<&'a str>,
-    apps: &'a [SearchAppRow<'a>],
-}
 
 /// Search or browse listed public apps on the selected registry channel.
 pub(crate) fn search(args: &AppSearchArgs) -> Result<(), String> {
@@ -43,7 +22,7 @@ pub(crate) fn search(args: &AppSearchArgs) -> Result<(), String> {
         .map(str::trim)
         .filter(|q| !q.is_empty());
     let needle = query.map(str::to_ascii_lowercase);
-    let mut rows: Vec<SearchAppRow<'_>> = list
+    let mut rows: Vec<AppSearchRowJson> = list
         .apps
         .iter()
         .filter_map(|entry| {
@@ -58,18 +37,19 @@ pub(crate) fn search(args: &AppSearchArgs) -> Result<(), String> {
                 return None;
             }
             let score = rank_scores.get(&entry.app_id).copied().unwrap_or(0);
-            Some(SearchAppRow {
-                app_id: &entry.app_id,
-                version: &entry.app_version,
+            Some(AppSearchRowJson {
+                app_id: entry.app_id.clone(),
+                version: entry.app_version.clone(),
                 score,
-                description: desc,
-                publisher_account: &entry.publisher_account,
+                description: desc.map(str::to_owned),
+                publisher_account: entry.publisher_account.clone(),
                 schemas_read: schema_names(entry.access.as_ref().map(|a| &a.read)),
                 schemas_write: schema_names(entry.access.as_ref().map(|a| &a.write)),
                 dependencies: entry
                     .dependencies
                     .clone()
-                    .unwrap_or_else(|| Dependencies::Ranges(BTreeMap::new())),
+                    .map(|Dependencies::Ranges(ranges)| ranges)
+                    .unwrap_or_default(),
             })
         })
         .collect();
@@ -77,14 +57,14 @@ pub(crate) fn search(args: &AppSearchArgs) -> Result<(), String> {
         right
             .score
             .cmp(&left.score)
-            .then_with(|| left.app_id.cmp(right.app_id))
+            .then_with(|| left.app_id.cmp(&right.app_id))
     });
     if args.json {
-        crate::print_pretty_json(&SearchJson {
-            channel: &args.registry.channel,
-            environment: env_name,
-            query,
-            apps: &rows,
+        crate::print_pretty_json(&AppSearchJson {
+            channel: args.registry.channel.clone(),
+            environment: env_name.to_owned(),
+            query: query.map(str::to_owned),
+            apps: rows,
         });
     } else {
         print_human(&rows, env_name, &args.registry.channel, query);
@@ -155,11 +135,11 @@ fn matches_query(entry: &ListEntry, description: Option<&str>, needle: &str) -> 
         || access.extensions.iter().any(|ext| contains_ci(ext, needle))
 }
 
-fn schema_names(set: Option<&InterfaceSchemaSet>) -> Vec<&str> {
+fn schema_names(set: Option<&InterfaceSchemaSet>) -> Vec<String> {
     match set {
         None => Vec::new(),
-        Some(InterfaceSchemaSet::All(star)) => vec![star.as_str()],
-        Some(InterfaceSchemaSet::Named(map)) => map.keys().map(String::as_str).collect(),
+        Some(InterfaceSchemaSet::All(star)) => vec![star.clone()],
+        Some(InterfaceSchemaSet::Named(map)) => map.keys().cloned().collect(),
     }
 }
 
@@ -175,7 +155,7 @@ fn clean_summary(text: Option<&str>) -> String {
     }
 }
 
-fn print_human(rows: &[SearchAppRow<'_>], env: &str, channel: &str, query: Option<&str>) {
+fn print_human(rows: &[AppSearchRowJson], env: &str, channel: &str, query: Option<&str>) {
     if rows.is_empty() {
         if let Some(q) = query {
             println!("No public apps matching '{q}' on {env}/{channel}.");
@@ -212,7 +192,7 @@ fn print_human(rows: &[SearchAppRow<'_>], env: &str, channel: &str, query: Optio
             row.app_id,
             row.version,
             row.score,
-            clean_summary(row.description)
+            clean_summary(row.description.as_deref())
         );
     }
 }

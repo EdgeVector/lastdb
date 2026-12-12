@@ -8,6 +8,7 @@ use app_identity_crypto::{
 };
 use base64::engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD};
 use base64::Engine as _;
+use lastdb_api::cli::developer::{PublishKeyCreatedJson, PublishKeyListJson, PublishKeyRevokedJson};
 use lastdb_node::cloud::{app_publisher_signing_key, is_valid_developer_key};
 use lastdb_node::profile::endpoints::Environment;
 use rand::rngs::OsRng;
@@ -254,16 +255,18 @@ fn create_key(home: &Path, app: Option<&str>, json: bool) -> Result<(), String> 
         &delegation,
     )?;
     if json {
-        print_pretty_json(&PublishKeyCreated {
-            app_id: app,
+        let mut created = PublishKeyCreatedJson {
+            app_id: app.map(str::to_owned),
             created_at: issued.created_at,
-            delegate_key: &delegation.delegate_key,
-            environment: issued.env.as_str(),
+            delegate_key: delegation.delegate_key,
+            environment: issued.env.as_str().to_owned(),
             ok: true,
-            prefix: &issued.prefix,
-            publish_key: token.as_str(),
-            publisher_key: &publisher_key,
-        });
+            prefix: issued.prefix,
+            publish_key: token.to_string(),
+            publisher_key,
+        };
+        print_pretty_json(&created);
+        created.publish_key.zeroize();
     } else {
         let piped = !io::stdout().is_terminal();
         println!(
@@ -302,9 +305,9 @@ fn list_keys(home: &Path, json: bool) -> Result<(), String> {
         .filter(|row| row.delegate_key.is_some())
         .collect();
     if json {
-        print_pretty_json(&PublishKeyList {
-            environment: env.as_str(),
-            keys: &keys,
+        print_pretty_json(&PublishKeyListJson {
+            environment: env.as_str().to_owned(),
+            keys,
             ok: true,
         });
         return Ok(());
@@ -336,10 +339,10 @@ fn revoke_key(home: &Path, raw_prefix: &str, json: bool) -> Result<(), String> {
     let (env, prefix, removed_saved_key) =
         crate::cloud_cmds::revoke_developer_key_for_home(home, &normalized)?;
     if json {
-        print_pretty_json(&PublishKeyRevoked {
-            environment: env.as_str(),
+        print_pretty_json(&PublishKeyRevokedJson {
+            environment: env.as_str().to_owned(),
             ok: true,
-            prefix: &prefix,
+            prefix,
             removed_saved_key,
             revoked: true,
         });
@@ -347,38 +350,4 @@ fn revoke_key(home: &Path, raw_prefix: &str, json: bool) -> Result<(), String> {
         println!("Revoked CI publish key {prefix}.");
     }
     Ok(())
-}
-
-// The `--json` outputs of `lastdb app publish-key`. Fields are in sorted order, the key order
-// each output had when it was built as a JSON object.
-
-/// `lastdb app publish-key create --json`.
-#[derive(Serialize)]
-struct PublishKeyCreated<'a> {
-    app_id: Option<&'a str>,
-    created_at: i64,
-    delegate_key: &'a str,
-    environment: &'static str,
-    ok: bool,
-    prefix: &'a str,
-    publish_key: &'a str,
-    publisher_key: &'a str,
-}
-
-/// `lastdb app publish-key list --json`.
-#[derive(Serialize)]
-struct PublishKeyList<'a> {
-    environment: &'static str,
-    keys: &'a [lastdb_cloud_api::auth::DeveloperKeyRow],
-    ok: bool,
-}
-
-/// `lastdb app publish-key revoke --json`.
-#[derive(Serialize)]
-struct PublishKeyRevoked<'a> {
-    environment: &'static str,
-    ok: bool,
-    prefix: &'a str,
-    removed_saved_key: bool,
-    revoked: bool,
 }

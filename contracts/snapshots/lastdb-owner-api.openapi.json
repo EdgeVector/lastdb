@@ -362,6 +362,56 @@
         ],
         "type": "object"
       },
+      "AppDevInstallJson": {
+        "additionalProperties": false,
+        "description": "`lastdb app dev-install`: a checkout installed on a node of a `lastdb dev` session.",
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "data": {
+            "description": "The app's own data folder.",
+            "type": "string"
+          },
+          "schemas": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "app",
+          "schemas",
+          "data"
+        ],
+        "type": "object"
+      },
+      "AppPublishJson": {
+        "additionalProperties": false,
+        "description": "`lastdb app publish`: the registry reply and where the listing lives.",
+        "properties": {
+          "audience": {
+            "description": "`public` or `private`; present once the release is listed.",
+            "type": "string"
+          },
+          "index": {
+            "description": "The list URL, or the saved private list locator.",
+            "type": "string"
+          },
+          "private_list_path": {
+            "description": "The private list path, when the registry environment is not a known one.",
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
       "AppRegisterAccess": {
         "additionalProperties": false,
         "description": "Access block inside [`AppRegisterRequest`].",
@@ -444,6 +494,373 @@
         ],
         "type": "object"
       },
+      "AppRemoveJson": {
+        "additionalProperties": false,
+        "description": "`lastdb app remove`.",
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "commands_removed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "data": {
+            "description": "`removed`, `kept` or `absent`.",
+            "type": "string"
+          },
+          "grant": {
+            "description": "`removed`, `absent` or `not_removed`.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Present when the grant was not removed because the node is not running.",
+            "type": "string"
+          },
+          "post_install_steps_covered": {
+            "description": "The `post_install` steps of each version, which the uninstall or the owner's\n`--post-install-stopped` covered.",
+            "items": {
+              "$ref": "#/components/schemas/AppRemoveStepsJson"
+            },
+            "type": "array"
+          },
+          "post_install_stopped": {
+            "description": "Absent, like `uninstall_ran` and `post_install_steps_covered`, when the app files were\nalready gone.",
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string"
+          },
+          "uninstall_ran": {
+            "description": "The `uninstall` steps that ran; null when none ran.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AppRemoveStepsJson"
+              }
+            ]
+          }
+        },
+        "required": [
+          "app",
+          "state",
+          "grant",
+          "data",
+          "commands_removed"
+        ],
+        "type": "object"
+      },
+      "AppRemoveStepsJson": {
+        "additionalProperties": false,
+        "description": "The steps of one app version in [`AppRemoveJson`].",
+        "properties": {
+          "sha": {
+            "type": "string"
+          },
+          "steps": {
+            "description": "Each step as its argv joined by spaces.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "sha",
+          "steps"
+        ],
+        "type": "object"
+      },
+      "AppRevokeJson": {
+        "additionalProperties": false,
+        "description": "`lastdb app revoke --json`: the first signed statement and every channel it was sent to.",
+        "properties": {
+          "api_version": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "app_id": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "channels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revoked_at": {
+            "type": "string"
+          },
+          "signer_key": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/AppRevokeTargetJson"
+          }
+        },
+        "required": [
+          "api_version",
+          "app_id",
+          "channel",
+          "channels",
+          "environment",
+          "reason",
+          "revoked_at",
+          "signer_key",
+          "status",
+          "target"
+        ],
+        "type": "object"
+      },
+      "AppRevokeTargetJson": {
+        "additionalProperties": false,
+        "description": "What [`AppRevokeJson`] revoked.",
+        "properties": {
+          "type": {
+            "description": "`version`, `sha`, `delegate_key` or `publisher_key`.",
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "value"
+        ],
+        "type": "object"
+      },
+      "AppRotateKeyJson": {
+        "additionalProperties": false,
+        "description": "`lastdb app rotate-key --json`.",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "key_id": {
+            "type": "string"
+          },
+          "new_publisher_key": {
+            "type": "string"
+          },
+          "old_publisher_key": {
+            "type": "string"
+          },
+          "rotated_at": {
+            "description": "Null when the registry did not report the time.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "app_id",
+          "environment",
+          "key_id",
+          "new_publisher_key",
+          "old_publisher_key",
+          "rotated_at"
+        ],
+        "type": "object"
+      },
+      "AppSearchJson": {
+        "additionalProperties": false,
+        "description": "`lastdb app search --json`: the listed public apps, highest score first.",
+        "properties": {
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/AppSearchRowJson"
+            },
+            "type": "array"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "query": {
+            "description": "Null when the command browses every app.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "channel",
+          "environment",
+          "query",
+          "apps"
+        ],
+        "type": "object"
+      },
+      "AppSearchRowJson": {
+        "additionalProperties": false,
+        "description": "One app of [`AppSearchJson`].",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "dependencies": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "App ids mapped to npm-compatible version ranges.",
+            "type": "object"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "publisher_account": {
+            "type": "string"
+          },
+          "schemas_read": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "schemas_write": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "score": {
+            "description": "The signed rank score; 0 when the app is unranked.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "version",
+          "score",
+          "description",
+          "publisher_account",
+          "schemas_read",
+          "schemas_write",
+          "dependencies"
+        ],
+        "type": "object"
+      },
+      "AppSkillJson": {
+        "additionalProperties": false,
+        "description": "One agent skill an app declares in its manifest.",
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "description": "`skills/<name>/SKILL.md` inside the app's source.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "description"
+        ],
+        "type": "object"
+      },
+      "AppSkillShowJson": {
+        "additionalProperties": false,
+        "description": "`lastdb app skills show --json`.",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "app_version": {
+            "type": "string"
+          },
+          "directory": {
+            "description": "The skill's folder; null for a skill read from a sandbox export.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "markdown": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "skill": {
+            "$ref": "#/components/schemas/AppSkillJson"
+          }
+        },
+        "required": [
+          "app_id",
+          "app_version",
+          "directory",
+          "markdown",
+          "sha",
+          "skill"
+        ],
+        "type": "object"
+      },
+      "AppSkillsJson": {
+        "additionalProperties": false,
+        "description": "The skills of one app: `lastdb app skills list <app> --json`, and each element of the\narray `lastdb app skills list --json` prints.",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "app_version": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/AppSkillJson"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "app_id",
+          "app_version",
+          "sha",
+          "skills"
+        ],
+        "type": "object"
+      },
       "AppUnregisterReply": {
         "additionalProperties": false,
         "description": "`POST /api/apps/unregister` reply body.",
@@ -479,6 +896,40 @@
         },
         "required": [
           "app"
+        ],
+        "type": "object"
+      },
+      "AppWithdrawJson": {
+        "additionalProperties": false,
+        "description": "`lastdb app withdraw --json`.",
+        "properties": {
+          "api_version": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "app_id": {
+            "type": "string"
+          },
+          "app_version": {
+            "description": "Present only when one version was withdrawn.",
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "api_version",
+          "app_id",
+          "channel",
+          "environment",
+          "status"
         ],
         "type": "object"
       },
@@ -855,6 +1306,45 @@
         },
         "type": "object"
       },
+      "BillCreditJson": {
+        "additionalProperties": false,
+        "description": "`lastdb app earnings credit --json`.",
+        "properties": {
+          "account_id": {
+            "description": "Null when the home has no saved account id.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "amount_cents": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "credit_id": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "remaining_cleared_cents": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "account_id",
+          "environment",
+          "credit_id",
+          "amount_cents",
+          "remaining_cleared_cents"
+        ],
+        "type": "object"
+      },
       "BootIdentityReply": {
         "additionalProperties": false,
         "description": "`GET /api/system/boot-identity` reply body (raw JSON, no `ok` envelope).",
@@ -895,6 +1385,40 @@
         ],
         "type": "object"
       },
+      "CliOpsCommitLog": {
+        "additionalProperties": false,
+        "description": "Commit log flushes summed over a `lastdb ops --since` window.",
+        "properties": {
+          "flush_micros": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "flushes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_memory_bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_memory_commits": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mean_flush_micros": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "flushes",
+          "flush_micros",
+          "mean_flush_micros",
+          "max_memory_commits",
+          "max_memory_bytes"
+        ],
+        "type": "object"
+      },
       "CliOpsJson": {
         "additionalProperties": false,
         "description": "Live `GET /api/ops` and `lastdb ops --json` output shape.",
@@ -931,6 +1455,117 @@
           "uptime_secs",
           "calls",
           "schemas"
+        ],
+        "type": "object"
+      },
+      "CliOpsSinceJson": {
+        "additionalProperties": false,
+        "description": "Historical `lastdb ops --since <window> --json` output shape.",
+        "properties": {
+          "calls": {
+            "items": {
+              "$ref": "#/components/schemas/OpsCallRow"
+            },
+            "type": "array"
+          },
+          "commit_log": {
+            "description": "Null when no line of the window carries commit log counters.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CliOpsCommitLog"
+              }
+            ]
+          },
+          "schemas": {
+            "items": {
+              "$ref": "#/components/schemas/OpsSchemaRow"
+            },
+            "type": "array"
+          },
+          "window": {
+            "$ref": "#/components/schemas/CliOpsWindow"
+          },
+          "write_phases": {
+            "$ref": "#/components/schemas/OpsWritePhases"
+          }
+        },
+        "required": [
+          "window",
+          "calls",
+          "schemas",
+          "write_phases",
+          "commit_log"
+        ],
+        "type": "object"
+      },
+      "CliOpsWindow": {
+        "additionalProperties": false,
+        "description": "What the history lines of a `lastdb ops --since` window cover.",
+        "properties": {
+          "builds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "daemons": {
+            "description": "The count of daemon runs the lines come from.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "from_ts": {
+            "description": "Unix seconds of the oldest line; null when the window holds no line.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
+          "lines": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "since_secs": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "skipped_files": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "skipped_lines": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "to_ts": {
+            "description": "Unix seconds of the window end; null when the window holds no line.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          }
+        },
+        "required": [
+          "since_secs",
+          "from_ts",
+          "to_ts",
+          "lines",
+          "daemons",
+          "builds",
+          "skipped_lines",
+          "skipped_files"
         ],
         "type": "object"
       },
@@ -3024,6 +3659,241 @@
         ],
         "type": "object"
       },
+      "DevKeyListJson": {
+        "additionalProperties": false,
+        "description": "`lastdb cloud developer-key list --json`.",
+        "properties": {
+          "environment": {
+            "type": "string"
+          },
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/DevKeyRowJson"
+            },
+            "type": "array"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "environment",
+          "keys"
+        ],
+        "type": "object"
+      },
+      "DevKeyRevokedJson": {
+        "additionalProperties": false,
+        "description": "`lastdb cloud developer-key revoke --json`.",
+        "properties": {
+          "environment": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "removed_saved_key": {
+            "type": "boolean"
+          },
+          "revoked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "prefix",
+          "revoked",
+          "removed_saved_key",
+          "environment"
+        ],
+        "type": "object"
+      },
+      "DevKeyRowJson": {
+        "additionalProperties": false,
+        "description": "One developer API key in [`DevKeyListJson`] and [`PublishKeyListJson`].",
+        "properties": {
+          "app_id": {
+            "description": "The one app the key may publish; absent when it may publish any app of the account.",
+            "type": "string"
+          },
+          "created_at": {
+            "type": "integer"
+          },
+          "delegate_key": {
+            "description": "The delegate key of a CI publish key; absent on an ordinary developer key.",
+            "type": "string"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "last_used_at": {
+            "description": "Null when the key was never used.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "integer"
+              }
+            ]
+          },
+          "prefix": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "prefix",
+          "created_at",
+          "last_used_at",
+          "is_active"
+        ],
+        "type": "object"
+      },
+      "DevKeySavedJson": {
+        "additionalProperties": false,
+        "description": "`lastdb cloud developer-key create --save --json`: the key is saved, not printed.",
+        "properties": {
+          "created_at": {
+            "type": "integer"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "key_file": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "saved": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "saved",
+          "key_file",
+          "prefix",
+          "created_at",
+          "environment"
+        ],
+        "type": "object"
+      },
+      "DevKeyShownJson": {
+        "additionalProperties": false,
+        "description": "`lastdb cloud developer-key create --json` without `--save`: the key itself is printed.",
+        "properties": {
+          "created_at": {
+            "type": "integer"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "saved": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "saved",
+          "key",
+          "prefix",
+          "created_at",
+          "environment"
+        ],
+        "type": "object"
+      },
+      "DevSessionNodeJson": {
+        "additionalProperties": false,
+        "description": "One node of `lastdb dev status --json` (`nodes`), composed by `scripts/dev/session.py`.",
+        "properties": {
+          "account": {
+            "description": "The LastDB Cloud account the node connected; null on a local session.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "app_socket": {
+            "type": "string"
+          },
+          "build": {
+            "description": "The daemon build; null when the daemon does not answer.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "database": {
+            "description": "The session database, else the node's default database; null when neither exists.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "default_database": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "home": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "relay_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "type": "string"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "socket": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "role",
+          "home",
+          "socket",
+          "app_socket",
+          "database",
+          "default_database",
+          "running",
+          "ready",
+          "build",
+          "account",
+          "relay_url"
+        ],
+        "type": "object"
+      },
       "DropSchemaByName": {
         "additionalProperties": false,
         "description": "Drop one schema by name.",
@@ -3102,6 +3972,71 @@
         },
         "required": [
           "owner_app"
+        ],
+        "type": "object"
+      },
+      "EarningsJson": {
+        "additionalProperties": false,
+        "description": "`lastdb app earnings --json`.",
+        "properties": {
+          "account_id": {
+            "description": "Null when the home has no saved account id.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clawed_back_cents": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cleared_cents": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "clearing_hold_days": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "credited_cents": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "origin_invoices_credited": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "origin_referrals": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pending_cents": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total_earned_cents": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "account_id",
+          "environment",
+          "origin_referrals",
+          "origin_invoices_credited",
+          "total_earned_cents",
+          "pending_cents",
+          "cleared_cents",
+          "credited_cents",
+          "clawed_back_cents",
+          "clearing_hold_days"
         ],
         "type": "object"
       },
@@ -3622,6 +4557,221 @@
         ],
         "type": "object"
       },
+      "HomeCopyDatabaseIdsJson": {
+        "additionalProperties": false,
+        "description": "Source and target ids of one owned database, with grant members kept on the source.",
+        "properties": {
+          "members": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "target",
+          "members"
+        ],
+        "type": "object"
+      },
+      "HomeCopyErasedDatabaseJson": {
+        "additionalProperties": false,
+        "description": "An old-backup database this run erased.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "id"
+        ],
+        "type": "object"
+      },
+      "HomeCopyJoinedDatabaseJson": {
+        "additionalProperties": false,
+        "description": "A joined (received) database that `home copy` does not move.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "publisher": {
+            "type": "string"
+          },
+          "rejoin": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "publisher",
+          "rejoin"
+        ],
+        "type": "object"
+      },
+      "HomeCopyKeptDatabaseJson": {
+        "additionalProperties": false,
+        "description": "An old-backup database this run kept, with the reason.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "id",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "HomeCopyReportJson": {
+        "additionalProperties": false,
+        "description": "Full report of one `lastdb home copy` or `verify` run.",
+        "properties": {
+          "database_ids": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/HomeCopyDatabaseIdsJson"
+            },
+            "type": "object"
+          },
+          "databases": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "erased_old_databases": {
+            "items": {
+              "$ref": "#/components/schemas/HomeCopyErasedDatabaseJson"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "joined_databases": {
+            "items": {
+              "$ref": "#/components/schemas/HomeCopyJoinedDatabaseJson"
+            },
+            "type": "array"
+          },
+          "kept_old_databases": {
+            "items": {
+              "$ref": "#/components/schemas/HomeCopyKeptDatabaseJson"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "problems": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "records_copied": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "records_per_second": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "records_total": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "schemas": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/HomeCopySchemaCountsJson"
+            },
+            "type": "object"
+          },
+          "seconds": {
+            "type": "number"
+          },
+          "source_api": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "target_api": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source_api",
+          "target_api",
+          "databases",
+          "joined_databases",
+          "database_ids",
+          "schemas",
+          "records_total",
+          "records_copied",
+          "seconds",
+          "problems"
+        ],
+        "type": "object"
+      },
+      "HomeCopySchemaCountsJson": {
+        "additionalProperties": false,
+        "description": "Record counts for one schema name on the source and target.",
+        "properties": {
+          "copied": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
+          "source": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "target": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source",
+          "target"
+        ],
+        "type": "object"
+      },
       "NodeStatusBody": {
         "additionalProperties": false,
         "description": "`status` object inside [`StatusReply`].",
@@ -3838,6 +4988,76 @@
         ],
         "type": "object"
       },
+      "PairCanaryJson": {
+        "additionalProperties": false,
+        "description": "`lastdb pair seal-canary --json`.",
+        "properties": {
+          "object": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "object"
+        ],
+        "type": "object"
+      },
+      "PairCodeJson": {
+        "additionalProperties": false,
+        "description": "`lastdb pair show-code --json`.",
+        "properties": {
+          "payload": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "payload"
+        ],
+        "type": "object"
+      },
+      "PairQrDoneJson": {
+        "additionalProperties": false,
+        "description": "The second line of `lastdb pair qr --json`: whether a phone took the code.",
+        "properties": {
+          "paired": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "paired"
+        ],
+        "type": "object"
+      },
+      "PairQrLineJson": {
+        "additionalProperties": false,
+        "description": "The first line of `lastdb pair qr --json`: the code to show the phone.",
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "device_expires_ms": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "exp_ms": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "qr": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "qr",
+          "address",
+          "fingerprint",
+          "exp_ms",
+          "device_expires_ms"
+        ],
+        "type": "object"
+      },
       "PendingWriteState": {
         "description": "What became of a write that waits for a node that may decide it.",
         "oneOf": [
@@ -3931,6 +5151,104 @@
             "type": "boolean"
           }
         },
+        "type": "object"
+      },
+      "PublishKeyCreatedJson": {
+        "additionalProperties": false,
+        "description": "`lastdb app publish-key create --json`: the delegated CI publish key, printed once.",
+        "properties": {
+          "app_id": {
+            "description": "The one app the key may publish; null when it may publish any app of the account.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "integer"
+          },
+          "delegate_key": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "publish_key": {
+            "type": "string"
+          },
+          "publisher_key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "created_at",
+          "delegate_key",
+          "environment",
+          "ok",
+          "prefix",
+          "publish_key",
+          "publisher_key"
+        ],
+        "type": "object"
+      },
+      "PublishKeyListJson": {
+        "additionalProperties": false,
+        "description": "`lastdb app publish-key list --json`: the developer keys bound to a delegated CI key.",
+        "properties": {
+          "environment": {
+            "type": "string"
+          },
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/DevKeyRowJson"
+            },
+            "type": "array"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "environment",
+          "keys",
+          "ok"
+        ],
+        "type": "object"
+      },
+      "PublishKeyRevokedJson": {
+        "additionalProperties": false,
+        "description": "`lastdb app publish-key revoke --json`.",
+        "properties": {
+          "environment": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "removed_saved_key": {
+            "type": "boolean"
+          },
+          "revoked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "environment",
+          "ok",
+          "prefix",
+          "removed_saved_key",
+          "revoked"
+        ],
         "type": "object"
       },
       "RetentionChange": {
@@ -4699,6 +6017,141 @@
         ],
         "type": "object"
       },
+      "SetupAppJson": {
+        "additionalProperties": false,
+        "description": "The `app` object of [`SetupJson`]: `channel` and `revision` are present once it is ready.",
+        "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/SetupAppState"
+          }
+        },
+        "required": [
+          "id",
+          "state"
+        ],
+        "type": "object"
+      },
+      "SetupAppState": {
+        "description": "The state of the `app` object of [`SetupJson`].",
+        "oneOf": [
+          {
+            "enum": [
+              "ready"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "unverified",
+            "description": "The app stage is running or failed.",
+            "type": "string"
+          }
+        ]
+      },
+      "SetupDatabaseJson": {
+        "additionalProperties": false,
+        "description": "The `database` object of [`SetupJson`].",
+        "properties": {
+          "action": {
+            "description": "What setup did to the service, for example `installed`.",
+            "type": "string"
+          },
+          "build": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "build",
+          "state"
+        ],
+        "type": "object"
+      },
+      "SetupErrorJson": {
+        "additionalProperties": false,
+        "description": "The `error` object of [`SetupJson`].",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "retry": {
+            "type": "string"
+          },
+          "stage": {
+            "description": "`home`, `service` or `app`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "detail",
+          "retry",
+          "stage"
+        ],
+        "type": "object"
+      },
+      "SetupJson": {
+        "additionalProperties": false,
+        "description": "`lastdb setup --json`: one result object, also printed when a stage fails.",
+        "properties": {
+          "app": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SetupAppJson"
+              }
+            ]
+          },
+          "database": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SetupDatabaseJson"
+              }
+            ]
+          },
+          "error": {
+            "$ref": "#/components/schemas/SetupErrorJson",
+            "description": "Present only when a stage failed."
+          },
+          "home": {
+            "description": "Absent when the home could not be resolved.",
+            "type": "string"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "schema_version": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "app",
+          "database",
+          "ready",
+          "schema_version"
+        ],
+        "type": "object"
+      },
       "ShareConfigurationCode": {
         "description": "The code of a share configuration refusal.",
         "enum": [
@@ -4706,6 +6159,40 @@
           "share_configuration_unconfirmed"
         ],
         "type": "string"
+      },
+      "ShareContactJson": {
+        "additionalProperties": false,
+        "description": "`lastdb share contact`: the file the contact was written to.",
+        "properties": {
+          "contact": {
+            "type": "string"
+          },
+          "recipient_public_key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "contact",
+          "recipient_public_key"
+        ],
+        "type": "object"
+      },
+      "ShareVerifiedContactJson": {
+        "additionalProperties": false,
+        "description": "`lastdb share verify-contact`.",
+        "properties": {
+          "contactCode": {
+            "type": "string"
+          },
+          "nodeKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "contactCode",
+          "nodeKey"
+        ],
+        "type": "object"
       },
       "ShedOutcome": {
         "additionalProperties": false,
@@ -5711,6 +7198,323 @@
         ],
         "type": "object"
       },
+      "TelemetryStatusJson": {
+        "additionalProperties": false,
+        "description": "`lastdb telemetry status --json`.",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "env_set": {
+            "type": "boolean"
+          },
+          "env_var": {
+            "type": "string"
+          },
+          "opt_in_file": {
+            "type": "string"
+          },
+          "opt_in_file_present": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/UsageStatusJson"
+          }
+        },
+        "required": [
+          "enabled",
+          "source",
+          "opt_in_file",
+          "opt_in_file_present",
+          "env_var",
+          "env_set",
+          "usage"
+        ],
+        "type": "object"
+      },
+      "UpgradeAttemptJson": {
+        "additionalProperties": false,
+        "description": "One attempt of the upgrade history, in [`UpgradeStatusJson`].",
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "finished_at": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "result": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "step": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "trigger": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "started_at",
+          "finished_at",
+          "from",
+          "to",
+          "trigger",
+          "result",
+          "step",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "UpgradeAvailableJson": {
+        "additionalProperties": false,
+        "description": "A newer release in the last verified list, in [`UpgradeStatusJson`].",
+        "properties": {
+          "in_share": {
+            "description": "Whether this install is inside the rollout share.",
+            "type": "boolean"
+          },
+          "published_at": {
+            "type": "string"
+          },
+          "rollout_percent": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "published_at",
+          "rollout_percent",
+          "in_share"
+        ],
+        "type": "object"
+      },
+      "UpgradeOutcomeJson": {
+        "additionalProperties": false,
+        "description": "`lastdb upgrade --json` for every verb but `--status`.",
+        "properties": {
+          "exit_code": {
+            "description": "The exit code of the command.",
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "result": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "exit_code",
+          "result",
+          "message"
+        ],
+        "type": "object"
+      },
+      "UpgradeStatusJson": {
+        "additionalProperties": false,
+        "description": "`lastdb upgrade --status --json`. It reads only local files.",
+        "properties": {
+          "auto": {
+            "type": "string"
+          },
+          "available": {
+            "description": "The newest newer release of that list; null when there is none.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UpgradeAvailableJson"
+              }
+            ]
+          },
+          "channel": {
+            "type": "string"
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "current": {
+            "description": "The running program pair; null when the home has none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "home": {
+            "type": "string"
+          },
+          "last_attempt": {
+            "description": "The last line of the upgrade history; null when it is empty.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UpgradeAttemptJson"
+              }
+            ]
+          },
+          "list_generated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "list_seq": {
+            "description": "The sequence of the last verified release list; null when none was fetched.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
+          "previous": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rejected": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "release_record": {
+            "description": "Whether the running pair has a release record; null when the home has none.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "service_label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stop_window": {
+            "description": "Null when no service job is configured.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UpgradeStopWindowJson"
+              }
+            ]
+          },
+          "summary": {
+            "description": "The `Upgrade:` line of `lastdb status`.",
+            "type": "string"
+          },
+          "upgrade_running": {
+            "description": "True while another process holds the upgrade lock.",
+            "type": "boolean"
+          },
+          "window": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "home",
+          "current",
+          "release_record",
+          "previous",
+          "configured",
+          "channel",
+          "auto",
+          "window",
+          "service_label",
+          "stop_window",
+          "list_seq",
+          "list_generated_at",
+          "available",
+          "upgrade_running",
+          "last_attempt",
+          "rejected",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "UpgradeStopWindowJson": {
+        "additionalProperties": false,
+        "description": "The stop window of the service job in [`UpgradeStatusJson`].",
+        "properties": {
+          "granted_secs": {
+            "description": "Seconds the service manager waits before it kills the node; null is no limit.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
+          "needed_secs": {
+            "description": "Seconds a clean stop of the node needs.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "source": {
+            "description": "The setting `granted_secs` was read from.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "granted_secs",
+          "needed_secs",
+          "source"
+        ],
+        "type": "object"
+      },
+      "UsageStatusJson": {
+        "additionalProperties": false,
+        "description": "The `usage` object of [`TelemetryStatusJson`].",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "install_id": {
+            "description": "Null until one is made.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "source",
+          "install_id"
+        ],
+        "type": "object"
+      },
       "VersionReply": {
         "additionalProperties": false,
         "description": "`GET /api/version` reply body.",
@@ -5770,7 +7574,7 @@
   "info": {
     "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api --features schema --bin lastdb-api-openapi -- --owner`. Do not edit: change the types under `contracts/lastdb_api`. Owner-only control and maintenance API served on `owner.sock`. info.version is the node api_version; any change to this document changes it. The owner socket also serves every `/v1/*` route of `contracts/snapshots/lastdb-app-api.openapi.json` without requiring `X-LastDB-App` or enforcing the app body cap (an `X-LastDB-App` header is honored on `declare_schema`, `/api/apps/declare-schema`, and `/api/databases/{database}/apps/declare-schema` to apply cross-namespace `retention` and `field_keys` limits when it differs from `app_id`). Every request object and every reply object is closed, and every refusal is an ErrorEnvelope.",
     "title": "LastDB owner socket API",
-    "version": "58"
+    "version": "59"
   },
   "openapi": "3.1.0",
   "paths": {

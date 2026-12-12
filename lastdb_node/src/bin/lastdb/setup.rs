@@ -2,67 +2,8 @@
 use super::app_registry_index::{key_reads, managed};
 use super::cli_defs::CatalogSource;
 use clap::Args;
-use serde::Serialize;
+use lastdb_api::cli::node::{SetupAppJson, SetupAppState, SetupDatabaseJson, SetupErrorJson, SetupJson};
 use std::path::{Path, PathBuf};
-
-/// `lastdb setup --json`: one result object. Fields are declared in sorted key order, the
-/// order this object has always printed in.
-#[derive(Serialize)]
-struct SetupResult {
-    app: Option<SetupApp>,
-    database: Option<SetupDatabase>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<SetupError>,
-    /// Absent when the home could not be resolved.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    home: Option<PathBuf>,
-    ready: bool,
-    schema_version: u32,
-}
-
-#[derive(Serialize)]
-struct SetupDatabase {
-    action: &'static str,
-    build: String,
-    state: &'static str,
-}
-
-#[derive(Debug, Clone, Copy, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum SetupAppState {
-    Unverified,
-    Ready,
-}
-
-/// The `app` object: `unverified` while the app stage runs, or `ready` with its revision.
-#[derive(Serialize)]
-struct SetupApp {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    channel: Option<String>,
-    id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    revision: Option<String>,
-    state: SetupAppState,
-}
-
-impl SetupApp {
-    fn unverified(id: String) -> Self {
-        Self {
-            channel: None,
-            id,
-            revision: None,
-            state: SetupAppState::Unverified,
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct SetupError {
-    code: &'static str,
-    detail: String,
-    retry: String,
-    stage: &'static str,
-}
 
 #[derive(Args, Debug)]
 pub(crate) struct SetupArgs {
@@ -85,12 +26,22 @@ pub(crate) struct SetupArgs {
     pub(crate) source: CatalogSource,
 }
 
+/// The `app` object while the app stage runs.
+fn unverified_app(id: String) -> SetupAppJson {
+    SetupAppJson {
+        channel: None,
+        id,
+        revision: None,
+        state: SetupAppState::Unverified,
+    }
+}
+
 fn setup_app(
     home: &Path,
     id: &str,
     source: &CatalogSource,
     excluded: &[String],
-) -> Result<SetupApp, String> {
+) -> Result<SetupAppJson, String> {
     let root = managed::app_root(id)?;
     super::app_cmds::pin_app_env(home, source.env.as_deref())?;
     super::app_cmds::install_selected(home, &[id.to_owned()], source, excluded)?;
@@ -107,7 +58,7 @@ fn setup_app(
         &[id.to_owned()],
         std::slice::from_ref(&receipt),
     );
-    Ok(SetupApp {
+    Ok(SetupAppJson {
         channel: Some(receipt.channel),
         id: id.to_owned(),
         revision: Some(receipt.sha),
@@ -122,7 +73,7 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: &SetupArgs) -> Result<(), Str
     if let Some(home) = &usage_home {
         super::usage_ping::setup_started(home);
     }
-    let mut result = SetupResult {
+    let mut result = SetupJson {
         app: None,
         database: None,
         error: None,
@@ -133,19 +84,19 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: &SetupArgs) -> Result<(), Str
     let mut stage = "home";
     let outcome = (|| {
         let home = lastdb_node::host::resolve_home(data_dir)?;
-        result.home = Some(home.clone());
+        result.home = Some(home.display().to_string());
         stage = "service";
         let (action, build) = super::upgrade::ensure_service(&home)?;
-        result.database = Some(SetupDatabase {
-            action,
+        result.database = Some(SetupDatabaseJson {
+            action: action.to_owned(),
             build,
-            state: "ready",
+            state: "ready".to_owned(),
         });
         crate::agent_skill_setup::register(&home);
         if let Some(name) = &args.app {
             let id = name.trim().to_ascii_lowercase();
             stage = "app";
-            result.app = Some(SetupApp::unverified(id.clone()));
+            result.app = Some(unverified_app(id.clone()));
             if !super::app_registry_index::valid_app_id(&id) {
                 return Err("Use an app name from the first column of 'lastdb app list'.".into());
             }
@@ -161,11 +112,11 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: &SetupArgs) -> Result<(), Str
                 "service" => "service_unavailable",
                 _ => "app_unavailable",
             };
-            result.error = Some(SetupError {
-                code,
+            result.error = Some(SetupErrorJson {
+                code: code.to_owned(),
                 detail: detail.clone(),
                 retry: "Resolve the reported error and repeat the same setup command.".into(),
-                stage,
+                stage: stage.to_owned(),
             });
         }
     }
@@ -188,7 +139,7 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: &SetupArgs) -> Result<(), Str
     } else if outcome.is_ok() {
         println!(
             "LastDB is ready at {}",
-            result.home.as_deref().unwrap_or(Path::new("")).display()
+            result.home.as_deref().unwrap_or_default()
         );
         if let Some(id) = &args.app {
             println!("App {id} is ready.");

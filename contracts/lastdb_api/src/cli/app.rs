@@ -1,0 +1,134 @@
+//! `lastdb app` CLI `--json` outputs of the registry commands: `publish`, `withdraw`,
+//! `revoke`, `rotate-key` and `search`.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+#[cfg(feature = "schema")]
+use crate::types::Nullable;
+
+/// `lastdb app publish`: the registry reply and where the listing lives.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AppPublishJson {
+    pub status: String,
+    /// `public` or `private`; present once the release is listed.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub audience: Option<String>,
+    /// The list URL, or the saved private list locator.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub index: Option<String>,
+    /// The private list path, when the registry environment is not a known one.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub private_list_path: Option<String>,
+}
+
+/// `lastdb app withdraw --json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AppWithdrawJson {
+    pub api_version: u32,
+    pub app_id: String,
+    /// Present only when one version was withdrawn.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub app_version: Option<String>,
+    pub channel: String,
+    pub environment: String,
+    pub status: String,
+}
+
+/// `lastdb app revoke --json`: the first signed statement and every channel it was sent to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AppRevokeJson {
+    pub api_version: u32,
+    pub app_id: String,
+    pub channel: String,
+    pub channels: Vec<String>,
+    pub environment: String,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub reason: Option<String>,
+    pub revoked_at: String,
+    pub signer_key: String,
+    pub status: String,
+    pub target: AppRevokeTargetJson,
+}
+
+/// What [`AppRevokeJson`] revoked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AppRevokeTargetJson {
+    /// `version`, `sha`, `delegate_key` or `publisher_key`.
+    #[serde(rename = "type")]
+    pub target_type: String,
+    pub value: String,
+}
+
+/// `lastdb app rotate-key --json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AppRotateKeyJson {
+    pub app_id: String,
+    pub environment: String,
+    pub key_id: String,
+    pub new_publisher_key: String,
+    pub old_publisher_key: String,
+    /// Null when the registry did not report the time.
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub rotated_at: Option<String>,
+}
+
+/// `lastdb app search --json`: the listed public apps, highest score first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AppSearchJson {
+    pub channel: String,
+    pub environment: String,
+    /// Null when the command browses every app.
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub query: Option<String>,
+    pub apps: Vec<AppSearchRowJson>,
+}
+
+/// One app of [`AppSearchJson`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AppSearchRowJson {
+    pub app_id: String,
+    pub version: String,
+    /// The signed rank score; 0 when the app is unranked.
+    pub score: u64,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub description: Option<String>,
+    pub publisher_account: String,
+    pub schemas_read: Vec<String>,
+    pub schemas_write: Vec<String>,
+    /// App ids mapped to npm-compatible version ranges.
+    pub dependencies: BTreeMap<String, String>,
+}
+
+/// Register this module's output types in the owner OpenAPI document.
+#[cfg(feature = "schema")]
+pub(crate) fn register_schemas(generator: &mut schemars::SchemaGenerator) {
+    let _ = generator.subschema_for::<AppPublishJson>();
+    let _ = generator.subschema_for::<AppWithdrawJson>();
+    let _ = generator.subschema_for::<AppRevokeJson>();
+    let _ = generator.subschema_for::<AppRotateKeyJson>();
+    let _ = generator.subschema_for::<AppSearchJson>();
+}

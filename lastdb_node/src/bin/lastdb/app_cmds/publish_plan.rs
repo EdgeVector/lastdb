@@ -9,6 +9,7 @@ use super::publish_tarball;
 use super::PublishArgs;
 use app_identity_crypto::SigningKey;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use lastdb_api::cli::app::AppPublishJson;
 use lastdb_cloud_api::registry::PublishAppRequest;
 use std::path::Path;
 
@@ -146,7 +147,7 @@ pub(super) fn send_plan(
     api_key: &str,
     key_source: &str,
     signer: &publish_tarball::TarballSigner<'_>,
-) -> Result<(super::owner_app::PublishOutput, Option<String>), String> {
+) -> Result<(AppPublishJson, Option<String>), String> {
     publish_tarball::upload_source_tarball(
         &plan.input.manifest,
         &plan.target,
@@ -159,7 +160,12 @@ pub(super) fn send_plan(
         "app publish",
         publish_credentials::post_publish(&plan.target.url, api_key, key_source, &plan.payload),
     )?;
-    let mut out = super::owner_app::PublishOutput::from(resp);
+    let mut out = AppPublishJson {
+        status: resp.status,
+        audience: None,
+        index: None,
+        private_list_path: None,
+    };
     let note = if out.status == "listed" {
         record_published_location(&plan.target, api_key, key_source, &plan.payload, &mut out)?
     } else {

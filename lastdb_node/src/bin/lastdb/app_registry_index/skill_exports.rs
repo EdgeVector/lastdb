@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::Path;
 
+use lastdb_api::cli::app_local::{AppSkillJson, AppSkillsJson};
 use serde::{Deserialize, Serialize};
 
 use super::{dependency_state, managed, read_checkout_manifest, skills, str_err};
@@ -13,7 +14,7 @@ pub(crate) const FILE: &str = "agent-skills.json";
 #[derive(Deserialize, Serialize)]
 pub(crate) struct ExportedSkill {
     #[serde(flatten)]
-    pub(crate) details: skills::SkillDetails,
+    pub(crate) details: AppSkillJson,
     pub(crate) markdown: String,
 }
 
@@ -26,8 +27,8 @@ pub(crate) struct Export {
 }
 
 impl Export {
-    pub(crate) fn summary(&self) -> skills::AppSkills {
-        skills::AppSkills {
+    pub(crate) fn summary(&self) -> AppSkillsJson {
+        AppSkillsJson {
             app_id: self.app_id.clone(),
             app_version: self.app_version.clone(),
             sha: self.sha.clone(),
@@ -125,7 +126,7 @@ pub(crate) fn installed(app: &str) -> Result<Option<Export>, String> {
     Ok(Some(export))
 }
 
-pub(crate) fn discover() -> Result<Vec<skills::AppSkills>, String> {
+pub(crate) fn discover() -> Result<Vec<AppSkillsJson>, String> {
     let root = managed::apps_root()?;
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,

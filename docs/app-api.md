@@ -27,7 +27,7 @@ Versions:
 
 | Constant | Value | Meaning |
 |---|---|---|
-| `API_VERSION` | 57 | The version of the socket API, the CLI and the SDKs. The node, the CLI and the SDKs speak exactly one version; a client refuses a node of another version. |
+| `API_VERSION` | 59 | The version of the socket API, the CLI and the SDKs. The node, the CLI and the SDKs speak exactly one version; a client refuses a node of another version. |
 | `APP_API_VERSION` | 2 | The version of the app contract (`/v1/read`, `/v1/write`, the extension mechanism). An app declares it as `app_api_version` in `lastdb-app.json`; a node registers no app that declares another version. |
 
 Both live in `contracts/lastdb_api/src/version.rs`. There is no supported range
@@ -916,7 +916,7 @@ adds it to the list and proves it from then on.
 
 ## Versions and listings
 
-`API_VERSION` (57) and `APP_API_VERSION` (2) live in
+`API_VERSION` (59) and `APP_API_VERSION` (2) live in
 `contracts/lastdb_api/src/version.rs`. `GET /api/version` returns a
 `VersionReply` with both, the build, the capabilities and the extensions.
 
@@ -924,7 +924,7 @@ adds it to the list and proves it from then on.
 ```json
 {
   "ok": true,
-  "api_version": 57,
+  "api_version": 59,
   "build": "lastdb 0.0.0",
   "capabilities": { "changes": true },
   "extensions": ["app_bind", "changes", "databases", "mailbox"],

@@ -24,7 +24,7 @@ enum InstallConsentState {
 
 /// The `--json` report printed when a first install needs `--accept-install`.
 #[derive(Debug, Serialize)]
-struct InstallConsentReport<'a> {
+struct InstallConsentNotice<'a> {
     accept_install_required: bool,
     plan: &'a DependencyPlan,
     state: InstallConsentState,
@@ -65,7 +65,7 @@ pub(super) fn approve(
         return prompt::confirm(document, prepared, dependencies);
     }
     if consent.report && !polling {
-        print_pretty_json(&InstallConsentReport {
+        print_pretty_json(&InstallConsentNotice {
             accept_install_required: true,
             plan: document,
             state: InstallConsentState::NeedsInstallConsent,

@@ -30,7 +30,7 @@ struct WithFindings<T> {
 
 /// One schema's findings in `lastdb app review --json`.
 #[derive(Serialize)]
-struct SchemaReport<'a> {
+struct SchemaFindings<'a> {
     schema: &'a str,
     findings: Vec<AdviceFinding>,
 }
@@ -227,7 +227,7 @@ fn review_document(
             .unwrap_or("Draft");
         let findings = advise_schema(&state, snapshot.as_ref(), &dev_schemas, app_id, schema)?;
         if machine_readable {
-            reports.push(SchemaReport {
+            reports.push(SchemaFindings {
                 schema: name,
                 findings,
             });

@@ -3,6 +3,7 @@
 use super::publish_credentials::{self, RegistryAuth};
 use crate::app_registry_index as registry;
 use crate::cli_defs::RotateKeyArgs;
+use lastdb_api::cli::app::AppRotateKeyJson;
 use app_identity_crypto::{sign_key_rotation, verifying_key_from_base64};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
@@ -11,7 +12,6 @@ use lastdb_cloud_api::registry::{
 };
 use lastdb_node::cloud_backup_client::build_shared_http_client;
 use lastdb_node::net_error;
-use serde::Serialize;
 use std::path::Path;
 use std::time::Duration;
 
@@ -51,13 +51,13 @@ pub(super) fn run(home: &Path, args: &RotateKeyArgs) -> Result<(), String> {
         return Err("registry returned mismatched app_id for key rotation".into());
     }
     if args.json {
-        super::print_pretty_json(&RotateKeyOutput {
-            app_id: &reply.app_id,
-            environment: target.target_env.as_str(),
-            key_id: &reply.key_id,
-            new_publisher_key: &request.new_publisher_key,
-            old_publisher_key: &request.old_publisher_key,
-            rotated_at: reply.rotated_at.as_deref(),
+        super::print_pretty_json(&AppRotateKeyJson {
+            app_id: reply.app_id,
+            environment: target.target_env.as_str().to_owned(),
+            key_id: reply.key_id,
+            new_publisher_key: request.new_publisher_key,
+            old_publisher_key: request.old_publisher_key,
+            rotated_at: reply.rotated_at,
         });
     } else {
         println!(
@@ -101,16 +101,4 @@ async fn post(
         None,
     )
     .await
-}
-
-/// What `lastdb app rotate-key --json` prints. Fields are in sorted order, the key order the
-/// output had when it was built as a JSON object.
-#[derive(Serialize)]
-struct RotateKeyOutput<'a> {
-    app_id: &'a str,
-    environment: &'static str,
-    key_id: &'a str,
-    new_publisher_key: &'a str,
-    old_publisher_key: &'a str,
-    rotated_at: Option<&'a str>,
 }

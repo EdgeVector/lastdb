@@ -5,8 +5,9 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use lastdb_api::cli::app_local::{AppSkillJson, AppSkillsJson};
 use lastdb_api::local::{AppManifest, AppSkill};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use super::managed_tarball::{self, TarballManifest, TARBALL_MANIFEST_FILE};
 use super::managed_tarball_extract::EntryKind;
@@ -16,30 +17,15 @@ use super::{read_checkout_manifest, str_err, Resolution};
 const MAX_SKILLS: usize = 32;
 const MAX_SKILL_BYTES: u64 = 64 * 1024;
 
-#[derive(Clone, Deserialize, Serialize)]
-pub(crate) struct SkillDetails {
-    pub(crate) name: String,
-    pub(crate) path: String,
-    pub(crate) description: String,
-}
-
 #[derive(Serialize)]
 pub(crate) struct Skill {
     #[serde(flatten)]
-    pub(crate) details: SkillDetails,
+    pub(crate) details: AppSkillJson,
     #[serde(skip)]
     pub(crate) markdown: String,
 }
 
-#[derive(Serialize)]
-pub(crate) struct AppSkills {
-    pub(crate) app_id: String,
-    pub(crate) app_version: String,
-    pub(crate) sha: String,
-    pub(crate) skills: Vec<SkillDetails>,
-}
-
-fn declarations(manifest: &AppManifest) -> Result<Vec<SkillDetails>, String> {
+fn declarations(manifest: &AppManifest) -> Result<Vec<AppSkillJson>, String> {
     if manifest.skills.len() > MAX_SKILLS {
         return Err(format!("manifest permits at most {MAX_SKILLS} skills"));
     }
@@ -61,7 +47,7 @@ pub(super) fn read(source: &Path, manifest: &AppManifest) -> Result<Vec<Skill>, 
         .collect()
 }
 
-fn skill_details(name: String, decl: AppSkill) -> Result<SkillDetails, String> {
+fn skill_details(name: String, decl: AppSkill) -> Result<AppSkillJson, String> {
     if name.is_empty()
         || name.len() > 64
         || name.split('-').any(str::is_empty)
@@ -82,7 +68,7 @@ fn skill_details(name: String, decl: AppSkill) -> Result<SkillDetails, String> {
             "skill '{name}' needs a description of 1–1024 characters"
         ));
     }
-    Ok(SkillDetails {
+    Ok(AppSkillJson {
         name,
         path: decl.path,
         description: decl.description,
@@ -180,7 +166,7 @@ pub(super) fn read_verified(
     Ok(skills)
 }
 
-pub(crate) fn discover() -> Result<Vec<AppSkills>, String> {
+pub(crate) fn discover() -> Result<Vec<AppSkillsJson>, String> {
     let mut apps = Vec::new();
     for (app, receipt) in dependency_state::installed_quiet()? {
         if receipt.inactive {
@@ -195,7 +181,7 @@ pub(crate) fn discover() -> Result<Vec<AppSkills>, String> {
     Ok(apps)
 }
 
-fn discover_app(app: &str) -> Result<Option<AppSkills>, String> {
+fn discover_app(app: &str) -> Result<Option<AppSkillsJson>, String> {
     let installed = installed_source(app)?;
     if installed.receipt.inactive {
         return Ok(None);
@@ -228,7 +214,7 @@ fn discover_app(app: &str) -> Result<Option<AppSkills>, String> {
     if !verified {
         return Err("installed skill declarations differ from the installed release".into());
     }
-    Ok(Some(AppSkills {
+    Ok(Some(AppSkillsJson {
         app_id: installed.receipt.app_id,
         app_version: installed.receipt.version,
         sha: installed.receipt.sha,

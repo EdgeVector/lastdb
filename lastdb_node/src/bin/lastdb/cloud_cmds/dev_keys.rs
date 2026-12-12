@@ -1,5 +1,6 @@
 //! Developer API keys on LastDB Cloud: issue, list, revoke, and the publishing credential.
 use super::account::{api_error, clean_str, decode_ok, exchange, load_cloud_session, CloudSession};
+use lastdb_api::cli::developer::DevKeyRowJson;
 use lastdb_node::cloud::{
     developer_key_prefix, is_valid_developer_key, is_valid_key_prefix,
     remove_saved_developer_key_if_prefix, split_api_key_tag,
@@ -99,7 +100,7 @@ pub(crate) fn issue_bound_developer_key(
 
 pub(crate) fn list_developer_keys_for_home(
     home: &Path,
-) -> Result<(Environment, Vec<lastdb_cloud_api::auth::DeveloperKeyRow>), String> {
+) -> Result<(Environment, Vec<DevKeyRowJson>), String> {
     let session = load_cloud_session(home)?;
     let keys = fetch_developer_key_rows(&session)?;
     Ok((session.env, keys))
@@ -171,9 +172,7 @@ pub(crate) fn with_publishing_credential<T>(
     result
 }
 
-pub(super) fn fetch_developer_key_rows(
-    session: &CloudSession,
-) -> Result<Vec<lastdb_cloud_api::auth::DeveloperKeyRow>, String> {
+pub(super) fn fetch_developer_key_rows(session: &CloudSession) -> Result<Vec<DevKeyRowJson>, String> {
     let (status, body) = crate::block_on(
         "developer key list",
         exchange(
@@ -201,7 +200,7 @@ pub(super) fn fetch_developer_key_rows(
             .as_deref()
             .map(|a| clean_str(a, "app_id", "developer key list"))
             .transpose()?;
-        keys.push(lastdb_cloud_api::auth::DeveloperKeyRow {
+        keys.push(DevKeyRowJson {
             prefix,
             created_at: row.created_at,
             last_used_at: row.last_used_at,

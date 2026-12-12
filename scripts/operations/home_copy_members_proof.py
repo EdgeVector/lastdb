@@ -11,14 +11,17 @@ import json
 from pathlib import Path
 import secrets
 import subprocess
+import sys
 import tempfile
 import time
 
-from benchmarks.node import Node
-from personal_proof_cleanup import cleanup_owned
-from personal_proof_nodes import Device, Relay, require, wait
-from personal_proof_by_id import SYNTHETIC_DEV_ENV_JSON, act, credentials, snapshot_of, uploaded
-import v1_records as v1
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from benchmarks.node import Node  # noqa: E402
+from personal_proof_cleanup import cleanup_owned  # noqa: E402
+from personal_proof_nodes import Device, Relay, require, wait  # noqa: E402
+from personal_proof_by_id import SYNTHETIC_DEV_ENV_JSON, act, credentials, snapshot_of, uploaded  # noqa: E402
+import lastdb_contract  # noqa: E402
+import v1_records as v1  # noqa: E402
 
 MEMBER_DB, PLAIN_DB = "with-members", "no-members"
 SCHEMA = "memproof/Note"
@@ -82,7 +85,8 @@ def prove(args):
         require(PLAIN_DB in held and MEMBER_DB not in held, f"the target holds {sorted(held)} after the refused copy")
         accepted = run_copy(args.cli, a.node, target, ["--accept-new-id"], work / "files", work / "accepted.json")
         require(accepted.returncode == 0 and "NEW ID:" in accepted.stdout, f"--accept-new-id exit {accepted.returncode}")
-        report = json.loads((work / "accepted.json").read_text())["database_ids"]
+        report = lastdb_contract.validate(
+            "HomeCopyReportJson", json.loads((work / "accepted.json").read_text()))["database_ids"]
         held = rows(target)
         for name in (MEMBER_DB, PLAIN_DB):
             require(held[name]["id"] == report[name]["target"] != ids[name] == report[name]["source"],
@@ -96,7 +100,7 @@ def prove(args):
         require(erase.returncode == 0, f"--erase-old-backup exit {erase.returncode}")
         require(f"ERASED: the old cloud copy of database {PLAIN_DB}" in erase.stdout, "the plain database was not reported erased")
         require(f"KEPT: the old cloud copy of database {MEMBER_DB}" in erase.stdout, "the database with a member was not reported kept")
-        done = json.loads((work / "erase.json").read_text())
+        done = lastdb_contract.validate("HomeCopyReportJson", json.loads((work / "erase.json").read_text()))
         require([d["id"] for d in done["erased_old_databases"]] == [ids[PLAIN_DB]]
                 and [d["id"] for d in done["kept_old_databases"]] == [ids[MEMBER_DB]], f"report: {done!r}")
         # The source node must not upload the erased database again, so wait for some sync turns.

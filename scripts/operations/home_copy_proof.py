@@ -20,7 +20,7 @@ import sys
 import tempfile
 
 _OPS = Path(__file__).resolve().parent
-sys.path[:0] = [str(_OPS), str(_OPS.parent), str(_OPS.parent / "release")]
+sys.path[:0] = [str(_OPS), str(_OPS.parent), str(_OPS.parent / "release"), str(_OPS.parent / "lib")]
 from benchmarks.node import Node  # noqa: E402
 from harness import append_step_summary  # noqa: E402
 from personal_proof_cleanup import cleanup_owned  # noqa: E402
@@ -33,6 +33,7 @@ from record_runs import require  # noqa: E402
 import upgrade_proof  # noqa: E402
 import home_copy_members_proof  # noqa: E402
 import home_copy_strict  # noqa: E402
+import lastdb_contract  # noqa: E402
 from previous_build import PreviousBuildNode  # noqa: E402
 import v1_records as v1  # noqa: E402
 
@@ -161,7 +162,7 @@ def copy(cli, source, target, mode, files, report):
     done = subprocess.run(command, capture_output=True, text=True, timeout=3000)
     print(done.stdout, done.stderr, flush=True)
     require(done.returncode == 0, f"home_copy {mode} exited {done.returncode}")
-    return json.loads(report.read_text())
+    return lastdb_contract.validate("HomeCopyReportJson", json.loads(report.read_text()))
 
 
 def main():

@@ -8,7 +8,7 @@ use lastdb_cloud_api::registry::PublishAppRequest;
 use serde::Serialize;
 use std::path::Path;
 
-fn validate(home: &Path, args: &PublishArgs) -> Result<Report, (&'static str, String)> {
+fn validate(home: &Path, args: &PublishArgs) -> Result<PreviewSummary, (&'static str, String)> {
     if !matches!(args.env.as_deref(), None | Some("dev" | "prod")) {
         return Err(("declaration", "--env must be dev or prod".into()));
     }
@@ -28,10 +28,10 @@ fn validate(home: &Path, args: &PublishArgs) -> Result<Report, (&'static str, St
     let skills =
         registry::preflight_tarball(&gz_bytes, app, version).map_err(|error| ("tarball", error))?;
     let plan = registry::local_install_plan(root, app).map_err(|error| ("install_plan", error))?;
-    Ok(Report {
+    Ok(PreviewSummary {
         ok: true,
         node_checked,
-        tarball: TarballReport {
+        tarball: PreviewTarball {
             size: gz_bytes.len(),
             tarball_sha256,
         },
@@ -43,12 +43,12 @@ fn validate(home: &Path, args: &PublishArgs) -> Result<Report, (&'static str, St
 
 /// The `--json` report of a publish preview.
 #[derive(Serialize)]
-struct Report {
+struct PreviewSummary {
     ok: bool,
     node_checked: bool,
     listing: PublishAppRequest,
     skills: Vec<registry::skills::Skill>,
-    tarball: TarballReport,
+    tarball: PreviewTarball,
     install: registry::managed_manifest::InstallPlan,
 }
 
@@ -62,7 +62,7 @@ struct PreviewFailed<'a> {
 }
 
 #[derive(Serialize)]
-struct TarballReport {
+struct PreviewTarball {
     size: usize,
     tarball_sha256: String,
 }

@@ -3,6 +3,7 @@
 use super::publish_credentials::{self, RegistryAuth};
 use crate::app_registry_index as registry;
 use crate::cli_defs::{RevokeAppArgs, RevokeTargetArgs};
+use lastdb_api::cli::app::{AppRevokeJson, AppRevokeTargetJson};
 use app_identity_crypto::{
     sign_revocation, AppRevocationTarget, AppRevocationTargetType, SignedAppRevocation,
     MAX_REVOCATION_REASON_LEN,
@@ -10,7 +11,6 @@ use app_identity_crypto::{
 use lastdb_cloud_api::registry::{RevokeAppResponse, REGISTRY_APP_REVOKE_PATH_TEMPLATE};
 use lastdb_node::cloud_backup_client::build_shared_http_client;
 use lastdb_node::net_error;
-use serde::Serialize;
 use std::path::Path;
 use std::time::Duration;
 
@@ -156,17 +156,20 @@ pub(super) fn run(home: &Path, args: &RevokeAppArgs) -> Result<(), String> {
     )?;
     let first = &signed_list[0];
     if args.json {
-        super::print_pretty_json(&RevokeOutput {
+        super::print_pretty_json(&AppRevokeJson {
             api_version: args.api_version,
-            app_id: &args.app_id,
-            channel: channels[0],
-            channels: &channels,
-            environment: target.target_env.as_str(),
-            reason: first.statement.reason.as_deref(),
-            revoked_at: &first.statement.revoked_at,
-            signer_key: &first.signer_key,
-            status: &last_status,
-            target: &first.statement.target,
+            app_id: args.app_id.clone(),
+            channel: channels[0].to_owned(),
+            channels: channels.iter().map(|&ch| ch.to_owned()).collect(),
+            environment: target.target_env.as_str().to_owned(),
+            reason: first.statement.reason.clone(),
+            revoked_at: first.statement.revoked_at.clone(),
+            signer_key: first.signer_key.clone(),
+            status: last_status,
+            target: AppRevokeTargetJson {
+                target_type: first.statement.target.target_type.as_str().to_owned(),
+                value: first.statement.target.value.clone(),
+            },
         });
     } else {
         println!(
@@ -212,20 +215,4 @@ async fn post(
         None,
     )
     .await
-}
-
-/// What `lastdb app revoke --json` prints. Fields are in sorted order, the key order the
-/// output had when it was built as a JSON object.
-#[derive(Serialize)]
-struct RevokeOutput<'a> {
-    api_version: u32,
-    app_id: &'a str,
-    channel: &'a str,
-    channels: &'a [&'a str],
-    environment: &'static str,
-    reason: Option<&'a str>,
-    revoked_at: &'a str,
-    signer_key: &'a str,
-    status: &'a str,
-    target: &'a AppRevocationTarget,
 }

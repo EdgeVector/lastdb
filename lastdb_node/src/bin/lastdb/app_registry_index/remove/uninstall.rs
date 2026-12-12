@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use super::{Held, StepsRun};
+use lastdb_api::cli::app_local::AppRemoveStepsJson;
+
+use super::Held;
 
 /// The newest version that ran `post_install` (current, then previous, then the
 /// rest) owns the stop. Its `uninstall` list, if any, covers the older versions too.
@@ -20,7 +22,7 @@ pub(super) fn pick(held: &[Held]) -> Option<&Held> {
 
 /// Run the list in the version's source tree, like the install steps. A failed
 /// step is an error, and the caller has not deleted anything yet.
-pub(super) fn run(app: &str, home: &Path, item: &Held) -> Result<StepsRun, String> {
+pub(super) fn run(app: &str, home: &Path, item: &Held) -> Result<AppRemoveStepsJson, String> {
     super::super::managed_steps::steps(
         &item.dir.join("source"),
         home,
@@ -39,7 +41,7 @@ pub(super) fn run(app: &str, home: &Path, item: &Held) -> Result<StepsRun, Strin
         .iter()
         .map(|step| step.argv.join(" "))
         .collect();
-    Ok(StepsRun {
+    Ok(AppRemoveStepsJson {
         sha: sha.to_owned(),
         steps,
     })

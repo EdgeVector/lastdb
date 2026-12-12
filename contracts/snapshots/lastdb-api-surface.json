@@ -1,5 +1,5 @@
 {
-  "api_version": 58,
+  "api_version": 59,
   "app_api_version": 2,
   "capabilities": [
     "atomic_owned_mutations_v1",

@@ -68,7 +68,7 @@ and a node reports them on `GET /api/version`.
 | Number | Today | What it describes |
 |---|---|---|
 | `app_api_version` | 2 | The app contract: `/v1/read`, `/v1/write`, and how extensions are served under `/v1/x/<name>`. An app declares it in `lastdb-app.json`. |
-| `api_version` | 57 | The full socket protocol, used by the `lastdb` CLI and the SDKs. |
+| `api_version` | 59 | The full socket protocol, used by the `lastdb` CLI and the SDKs. |
 
 How they work now:
 

@@ -3,9 +3,11 @@
 use std::path::PathBuf;
 
 use clap::Subcommand;
+use lastdb_api::cli::node::{PairCanaryJson, PairCodeJson, PairQrDoneJson, PairQrLineJson};
 use lastdb_node::host::resolve_home;
 use lastdb_node::pairing;
 use serde::Serialize;
+use zeroize::Zeroize as _;
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum PairCommand {
@@ -81,7 +83,7 @@ pub(crate) fn run(data_dir: Option<PathBuf>, cmd: PairCommand) -> Result<(), Str
         PairCommand::SealCanary { json } => {
             let object = pairing::seal_canary(&home)?;
             if json {
-                print_value(&Canary { object })
+                print_value(&PairCanaryJson { object })
             } else {
                 println!("{object}");
                 Ok(())
@@ -94,13 +96,16 @@ fn qr(home: &std::path::Path, keep_for: &str, json: bool, no_wait: bool) -> Resu
     let ttl = pairing::qr::parse_device_ttl(keep_for)?;
     let shown = crate::block_on("pairing qr", pairing::qr::show_qr(home, ttl))?;
     if json {
-        print_value(&QrLine {
-            qr: shown.qr.as_str(),
-            address: &shown.address,
-            fingerprint: &shown.fingerprint,
+        let mut line = PairQrLineJson {
+            qr: shown.qr.to_string(),
+            address: shown.address.clone(),
+            fingerprint: shown.fingerprint.clone(),
             exp_ms: shown.exp_ms,
             device_expires_ms: shown.device_expires_ms,
-        })?;
+        };
+        let printed = print_value(&line);
+        line.qr.zeroize();
+        printed?;
     } else {
         println!("{}", render_qr(shown.qr.as_str())?);
         println!("Scan this with Last Social on your phone: Settings, Pair with my node.");
@@ -121,7 +126,7 @@ fn qr(home: &std::path::Path, keep_for: &str, json: bool, no_wait: bool) -> Resu
         wait_for_phone(home, &shown.address, shown.exp_ms),
     )?;
     if json {
-        print_value(&QrDone { paired })?;
+        print_value(&PairQrDoneJson { paired })?;
     } else if paired {
         println!("Paired. The phone has this node's identity.");
     } else {
@@ -214,7 +219,7 @@ fn import(
 
 fn print_code(payload: String, json: bool) -> Result<(), String> {
     if json {
-        print_value(&Code { payload })
+        print_value(&PairCodeJson { payload })
     } else {
         println!("{payload}");
         Ok(())
@@ -237,28 +242,4 @@ fn print_value<T: Serialize>(value: &T) -> Result<(), String> {
         serde_json::to_string(value).map_err(|error| error.to_string())?
     );
     Ok(())
-}
-
-#[derive(Serialize)]
-struct QrLine<'a> {
-    qr: &'a str,
-    address: &'a str,
-    fingerprint: &'a str,
-    exp_ms: u64,
-    device_expires_ms: u64,
-}
-
-#[derive(Serialize)]
-struct QrDone {
-    paired: bool,
-}
-
-#[derive(Serialize)]
-struct Code {
-    payload: String,
-}
-
-#[derive(Serialize)]
-struct Canary {
-    object: String,
 }
