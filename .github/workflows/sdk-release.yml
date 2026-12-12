@@ -39,6 +39,7 @@ on:
       - 'contracts/snapshots/lastdb-owner-api.openapi.json'
       - 'contracts/lastdb_api/**'
       - '.github/workflows/sdk-release.yml'
+      - 'docs/runbooks/app-sdk-release.md'
   push:
     branches: [main]
     paths:
@@ -61,6 +62,7 @@ on:
       - 'contracts/snapshots/lastdb-owner-api.openapi.json'
       - 'contracts/lastdb_api/**'
       - '.github/workflows/sdk-release.yml'
+      - 'docs/runbooks/app-sdk-release.md'
     tags: ['sdk-v*']
   workflow_dispatch:
     inputs:
