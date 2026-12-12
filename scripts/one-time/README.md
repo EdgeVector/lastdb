@@ -9,7 +9,7 @@ strict build with `lastdb upgrade`, and the strict `lastdb home copy` cannot rea
 `"$BIN/lastdb" home <mode> ...`, run this script with the same arguments instead.
 
 ```sh
-for f in strict_move.py strict_move_reads.py; do curl -fsSLo "$f" "https://raw.githubusercontent.com/EdgeVector/lastdb/main/scripts/one-time/$f"; done
+for f in strict_move.py strict_move_reads.py strict_move_apps.py; do curl -fsSLo "$f" "https://raw.githubusercontent.com/EdgeVector/lastdb/main/scripts/one-time/$f"; done
 python3 strict_move.py plan   --source-socket "$SRC" --target-socket "$DST"
 python3 strict_move.py copy   --source-socket "$SRC" --target-socket "$DST" --files-dir "$FILES"
 python3 strict_move.py verify --source-socket "$SRC" --target-socket "$DST"
@@ -17,7 +17,7 @@ python3 strict_move.py apps
 ```
 
 - `$BIN` is the strict build you move to; `$SRC` is your running node's socket (`lastdb status`); the rest
-  is as that page says. The script needs only `python3` (standard library); keep both files in one folder.
+  is as that page says. The script needs only `python3` (standard library); keep the three files in one folder.
 - The script reads the old node and never writes it. It refuses a source that is already strict, and a
   target that is not.
 - Before the swap, run `python3 strict_move.py apps --check`, then `python3 strict_move.py apps`. The apps folder

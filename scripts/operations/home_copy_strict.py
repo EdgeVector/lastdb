@@ -17,6 +17,7 @@ import sys
 ONE_TIME = Path(__file__).resolve().parents[1] / "one-time"
 sys.path.insert(0, str(ONE_TIME))
 import strict_move  # noqa: E402
+import strict_move_apps  # noqa: E402
 
 STRICT_API = strict_move.STRICT_API
 # Synthetic values in the shapes the strict CLI checks (account [A-Za-z0-9_-]{1,64}, prefix 32 lowercase hex).
@@ -60,7 +61,7 @@ def prove_apps_step(work):
 
     def place(root, lists):
         root.mkdir(mode=0o700, parents=True)
-        path = root / strict_move.PRIVATE_LISTS
+        path = root / strict_move_apps.PRIVATE_LISTS
         path.write_text(json.dumps({"version": 1, "lists": lists}))
         os.chmod(path, 0o600)
         return path
@@ -73,14 +74,14 @@ def prove_apps_step(work):
     require(stored == {"version": 1, "lists": {f"prod:{ACCOUNT}:remote": PREFIX}}, f"apps left {stored!r}")
     require(all(len(k.split(":")) == 3 for k in stored["lists"]), "a key the strict CLI refuses is left")
     require(os.stat(twin).st_mode & 0o777 == 0o600, "the tidied file is not 0600")
-    kept = twin.parent / strict_move.PRIVATE_LISTS_KEPT
+    kept = twin.parent / strict_move_apps.PRIVATE_LISTS_KEPT
     require(kept.read_bytes() == before and os.stat(kept).st_mode & 0o777 == 0o600, "the old file was not kept, 0600")
     require(run(twin.parent) == 0 and json.loads(twin.read_text()) == stored, "a second apps run changed the file")
 
     lone = place(work / "apps-lone", {f"prod:{ACCOUNT}": OTHER_PREFIX, f"prod:{ACCOUNT}:remote": PREFIX})
     before = lone.read_bytes()
     require(run(lone.parent) == 1 and lone.read_bytes() == before, "apps changed a file whose account-only key has no twin")
-    require(not (lone.parent / strict_move.PRIVATE_LISTS_KEPT).exists(), "apps kept a copy of a file it did not change")
+    require(not (lone.parent / strict_move_apps.PRIVATE_LISTS_KEPT).exists(), "apps kept a copy of a file it did not change")
     return ("The apps step of the one-time script: an account-only private-list key with a per-app twin is dropped "
             "(old file kept, 0600, a second run writes nothing); one with no twin stops the step with the file unchanged.\n")
 
