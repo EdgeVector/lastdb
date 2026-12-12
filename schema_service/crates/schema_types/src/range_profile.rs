@@ -57,29 +57,8 @@ impl PortableSchemaId {
         {
             return Err("schema catalog identity does not match its declaration".into());
         }
-        def.ensure_field_hashes();
-        // A mark on a field is not part of the definition id.
-        def.field_keys.clear();
-        let mut val =
-            serde_json::to_value(&def).map_err(|_| "cannot encode portable schema definition")?;
-        // The id covers `record_keys` as format 16 wrote it, with an empty
-        // `alternates`: no stored or wire form carries that member now, but every
-        // definition id an app's access or a signed listing names stays equal.
-        if let Some(keys) = val
-            .get_mut("record_keys")
-            .and_then(serde_json::Value::as_object_mut)
-        {
-            keys.insert(
-                "alternates".to_owned(),
-                serde_json::Value::Object(serde_json::Map::new()),
-            );
-        }
-        let bytes = json_canon::to_vec(&val)
-            .map_err(|_| "cannot canonicalize portable schema definition")?;
-        let mut digest = Sha256::new();
-        digest.update(disk_format::crypto::PORTABLE_SCHEMA_DEF_DOMAIN);
-        digest.update(bytes);
-        Ok(Self(format!("{:x}", digest.finalize())))
+        // The schema id is the portable definition id: one id per schema.
+        Ok(Self(catalog_id.to_owned()))
     }
 
     #[must_use]

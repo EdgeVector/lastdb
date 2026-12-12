@@ -9,6 +9,7 @@ mod contract;
 mod declarative_schemas;
 pub mod field_keys;
 mod range_profile;
+pub mod schema_id;
 pub mod typed_key;
 
 pub use declarative_schemas::DeclarativeSchemaDefinition;

@@ -580,7 +580,7 @@ Only the first one is the disk format; the complete canonical table lives in
 | v1 | `laststore-pack-node-v1` | The name of the marker file |
 | 3 | `RECORD_VALUE_VERSION` | The encoding of one record value |
 | 14 | `RECORD_PROFILE` | An internal profile number of the run home |
-| 4 | `IDENTITY_HASH_ALGO_VERSION` | Schema identity hash algorithm (`schema_types`) |
+| 5 | `IDENTITY_HASH_ALGO_VERSION` | The schema id recipe (`schema_types::schema_id`): SHA-256 of `lastdb:schema-id:v2\0` and the JCS form of the identity document (name, primary key kind and range type, each field's name and type, `file_required`). One id is the catalog identity and the portable definition id. Display text, field descriptions and field marks are outside it |
 | 2 | `REGISTRY_FORMAT` (`databases/registry.json`) | Node database registry format |
 | 2 | `SPOOL_STATE_VERSION` (`accepted_state/state`) | Spool state row version |
 | 1 | `APP_GRANTS_VERSION`, `PRIVATE_LISTS_VERSION`, `NATIVE_BACKUP_REGISTRATION_VERSION`, `LOCAL_FILE_REFS_VERSION`, `SHUTDOWN_FLUSH_READY_VERSION` | Node/home JSON state file schemas |
