@@ -15,6 +15,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import lastdb_contract  # noqa: E402
 
+# copy.py imports reads from its own directory. Loading the file by path does not put that directory on sys.path.
+sys.path.insert(0, str(ROOT / "scripts" / "home"))
 SPEC = importlib.util.spec_from_file_location("home_copy", ROOT / "scripts" / "home" / "copy.py")
 copy = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(copy)

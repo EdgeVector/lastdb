@@ -18,92 +18,32 @@ members is kept (they read that copy) and named. The default database keeps its 
 The source is never written. Both nodes are named by their
 owner sockets and each runs its own build, so no build reads another format. Records whose inline file
 carries no `data` (older source builds) are refused unless `--skip-inline` is set.
-Standard library only: the CLI embeds this file.
+Standard library only: the CLI embeds this file and reads.py.
 """
 import argparse
 import base64
 import hashlib
-import http.client
 import json
 import os
 from pathlib import Path
-import socket
 import sys
 import tempfile
 import time
 
+from reads import call, catalog, database_rows, keys_of, keys_read, selector
+
 READ_BATCH = 64
-KEYS_PAGE = 1000
 WRITE_BATCH = 100
 WRITE_BYTES = 2_000_000
-SCHEMAS = "/api/schemas?include_full=true&include_definitions=true&include_definition_ids=true"
-
-
-class UnixConnection(http.client.HTTPConnection):
-    def __init__(self, path, timeout):
-        super().__init__("localhost", timeout=timeout)
-        self.socket_path = path
-
-    def connect(self):
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.settimeout(self.timeout)
-        self.sock.connect(str(self.socket_path))
-
-
-def call(sock, path, body=None, headers=None):
-    payload = None if body is None else json.dumps(body, separators=(",", ":")).encode()
-    connection = UnixConnection(sock, timeout=300)
-    try:
-        connection.request("GET" if body is None else "POST", path, payload,
-                           {"Content-Type": "application/json", "X-LastDB-Client": "home-copy", **(headers or {})})
-        response = connection.getresponse()
-        status, raw = response.status, response.read()
-    finally:
-        connection.close()
-    if status != 200:
-        raise RuntimeError(f"{path}: HTTP {status}: {raw[:400]!r}")
-    return json.loads(raw)
 
 
 # The request bodies this program sends. scripts/lints/home_copy_contract.py checks each one
-# against the contract in CI; this file stays standard library only.
-def selector(db):
-    """The `database` member of a read or a write item. The default database names none."""
-    return {"database": db} if db else {}
-
-
-def keys_read(schema, db=None, cursor=None):
-    """A `/v1/read` request for one page of a schema's primary keys."""
-    return {"reads": [{"schema": schema, "keys_only": True, "limit": KEYS_PAGE, **selector(db),
-                       **({"cursor": cursor} if cursor else {})}]}
-
-
+# against the contract in CI; this file stays standard library only. `keys_read` is re-exported
+# from reads.py, with the socket call the read helpers use.
 def records_read(schema, keys, db=None, file_dir=None):
     """A `/v1/read` request for `keys` by key; with `file_dir` the node places each file there."""
     extra = {"file": True, "file_dir": str(file_dir)} if file_dir is not None else {}
     return {"reads": [{"schema": schema, "key": key_input(k), **extra, **selector(db)} for k in keys]}
-
-
-def catalog(sock, db=None):
-    path = SCHEMAS if db is None else f"/api/databases/{db}/schemas?" + SCHEMAS.split("?", 1)[1]
-    rows = call(sock, path)["schemas"]
-    return {row["name"]: row for row in rows if row.get("definition")}
-
-
-def database_rows(sock):
-    return call(sock, "/api/databases").get("databases", [])
-
-
-def keys_of(sock, schema, db=None):
-    found, cursor = [], None
-    while True:
-        page = call(sock, "/v1/read", keys_read(schema, db, cursor))["results"][0]
-        if "error" in page:
-            raise RuntimeError(f"{schema}: {page['error']}")
-        found.extend((k["hash"], k.get("range")) for k in page["keys"])
-        cursor = page.get("next_cursor")
-        if not cursor:
-            return found
 
 
 def create_item(schema, key, record, db=None, file=None, inline_file=None):
