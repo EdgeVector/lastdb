@@ -271,11 +271,15 @@ pub struct OwnerAppResponse {
 }
 
 /// One publisher-signed release, parameterized by the dependency wire grammar.
+///
+/// This object stays open. The node reads each signed catalogue entry from the
+/// raw JSON: a `display_*` key is ignored, and any other unknown key quarantines
+/// that entry. Refusing unknown fields here would reject the whole list before
+/// that classification.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "RegistryReleaseEntry_{D}"))]
 #[serde(bound(deserialize = "D: Deserialize<'de>"))]
-#[serde(deny_unknown_fields)]
 pub struct RegistryReleaseEntry<D> {
     pub app_id: String,
     pub channel: String,

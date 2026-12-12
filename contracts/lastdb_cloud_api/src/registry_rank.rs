@@ -16,6 +16,7 @@ pub const RANK_DOCUMENT_VERSION: u32 = 1;
 /// Link counts in a signed rank document.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct RankLinksDto {
     /// Legacy wire counter for deployed readers. Current producers always emit zero.
     pub dependency: u64,

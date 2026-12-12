@@ -58,7 +58,7 @@ registry app.
    restates a body shape with its own struct or reads one through `serde_json::Value`. Two
    values are open JSON: record field values, and the app's own `payload` of a mailbox call
    (`AnyJson`), which LastDB carries without reading it.
-2. **Closed objects:** every request and reply object refuses unknown fields. Every refusal, at
+2. **Closed objects:** every request and reply object refuses unknown fields, except a signed catalogue entry (`RegistryReleaseEntry`). The node reads those entries as raw JSON: a `display_*` key is ignored, and any other unknown key quarantines that entry. Every refusal, at
    every status, is one `ErrorEnvelope` with a closed `ErrorCode` and a typed `ErrorDetail`.
    `ErrorCode` also names the HTTP status and the default `Retry-After` of each code; the node
    and the OpenAPI snapshot read both from there. The closed crates are `lastdb_api`,

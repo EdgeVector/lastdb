@@ -616,8 +616,7 @@
         "type": "object"
       },
       "InterfaceListEntry": {
-        "additionalProperties": false,
-        "description": "One publisher-signed release, parameterized by the dependency wire grammar.",
+        "description": "One publisher-signed release, parameterized by the dependency wire grammar.\n\nThis object stays open. The node reads each signed catalogue entry from the\nraw JSON: a `display_*` key is ignored, and any other unknown key quarantines\nthat entry. Refusing unknown fields here would reject the whole list before\nthat classification.",
         "properties": {
           "access": {
             "anyOf": [
@@ -1338,6 +1337,7 @@
         "type": "object"
       },
       "RankLinksDto": {
+        "additionalProperties": false,
         "description": "Link counts in a signed rank document.",
         "properties": {
           "adoption": {
@@ -1882,8 +1882,7 @@
         "type": "object"
       },
       "VersionedInterfaceListEntry": {
-        "additionalProperties": false,
-        "description": "One publisher-signed release, parameterized by the dependency wire grammar.",
+        "description": "One publisher-signed release, parameterized by the dependency wire grammar.\n\nThis object stays open. The node reads each signed catalogue entry from the\nraw JSON: a `display_*` key is ignored, and any other unknown key quarantines\nthat entry. Refusing unknown fields here would reject the whole list before\nthat classification.",
         "properties": {
           "access": {
             "anyOf": [

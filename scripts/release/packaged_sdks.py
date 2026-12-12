@@ -174,9 +174,12 @@ def packaged_sdks(node, work, log):
     node.call("/api/apps/register", {"app_api_version": v1.contract.APP_API_VERSION, "app": SDK_APP,
                                      "access": {"read": [schema], "write": [schema], "extensions": []},
                                      "data": str(data)})
-    app_socket = node.home / v1.contract.APP_SOCKET_FILE
+    # The shared app socket does not serve GET /api/version. The consumer's
+    # checkVersion needs the per-app socket that POST /api/apps/bind returns.
+    bound = node.call("/api/apps/bind", {"app": SDK_APP})
+    app_socket = Path(bound["socket"])
     poll_until(30, lambda: app_socket.exists() or None, interval=0.05,
-               timeout_error="The candidate daemon bound no app socket")
+               timeout_error="The candidate daemon bound no app capability socket")
     env = node.environment | {"LASTDB_SOCKET_PATH": str(app_socket), "LASTDB_APP": SDK_APP,
                               "SDK_SCHEMA": schema, "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
     _run(["node", "--experimental-strip-types", "consumer.ts"], ts, log, env=env, timeout=120)
