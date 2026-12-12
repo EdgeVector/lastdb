@@ -13,7 +13,7 @@ What runs, on one real node with synthetic records:
 1. Declarations that must be refused are refused with their reason: a Float field as a key or as an
    order part, text ordered largest first, both marks on one field, an order part the schema does
    not have, a named key in `record_keys.alternates` (sent past the client's contract check, since the
-   contract types `alternates` as the empty object).
+   contract has no `alternates` member).
 2. Writes send no key value. Every read through a marked field equals the order this script
    computes on its own from the records: the whole list, whole-part prefixes, typed bounds, pages
    with a cursor, and key-only pages. Numbers order as numbers (-5, 2, 10, 100), times by the instant
@@ -64,7 +64,7 @@ def schema(marks=None, types=None, alternates=None):
     for name in marks:
         field_types.setdefault(name, "String")
     descriptions = {name: "Marked field proof " + name for name in (types or TYPES)}
-    keys = {"primary": {"kind": "hash"}, "alternates": {}}
+    keys = {"primary": {"kind": "hash"}}
     body = v1.contract.declared_schema("Item", "Hash", keys, field_types, descriptions, marks)
     if alternates:
         body["record_keys"]["alternates"] = dict(alternates)
@@ -119,7 +119,7 @@ def refusals(node):
         "both marks on one field": ({"state": {"alternate_key": True, "sorted": "ascending"}}, None, "not both"),
         "an order part the schema does not have": ({"state": {"alternate_key": {"order_by": ["nope"]}}}, None,
                                                    "no field nope"),
-        "a named key in record_keys.alternates": ({}, {"by_state": {"kind": "hash"}}, "empty object"),
+        "a named key in record_keys.alternates": ({}, {"by_state": {"kind": "hash"}}, "unknown field `alternates`"),
     }
     for label, (marks, alternates, words) in cases.items():
         refused(lambda m=marks, a=alternates: declare(node, schema(marks=m, alternates=a), check=a is None), words)
