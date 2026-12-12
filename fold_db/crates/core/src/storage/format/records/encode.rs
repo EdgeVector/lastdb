@@ -24,14 +24,14 @@ fn encode_alternates(
     node_key: &[u8; 32],
 ) -> Result<Vec<KvMutation>, SchemaError> {
     let defs = schema.require_record_keys()?;
-    if defs.alternates.is_empty() {
+    if defs.marked.is_empty() {
         return Ok(Vec::new());
     }
     let mut pointers = Vec::new();
     for change in changes {
         let before = change.before.as_ref().filter(|record| record.is_live());
         let after = change.after.is_live().then_some(&change.after);
-        for (name, def) in &defs.alternates {
+        for (name, def) in &defs.marked {
             let Some(key) = def.fields.as_ref() else {
                 continue;
             };
@@ -81,7 +81,7 @@ pub(super) fn alternate_row(
 ) -> Result<(String, Vec<u8>), SchemaError> {
     let def = schema
         .require_record_keys()?
-        .alternates
+        .marked
         .get(name)
         .ok_or_else(|| inv("alternate key is not declared"))?;
     let key = def

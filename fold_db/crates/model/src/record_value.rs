@@ -151,7 +151,7 @@ impl StoredRecord {
         name: &str,
     ) -> Option<KeyValue> {
         let keys = schema.record_keys.as_ref()?;
-        let fields = keys.alternates.get(name)?.fields.as_ref()?;
+        let fields = keys.marked.get(name)?.fields.as_ref()?;
         let primary = (self.key.hash.as_deref()?, self.key.range.as_deref());
         let (hash, range) = fields.address(schema, &self.fields, primary)?;
         Some(KeyValue::new(Some(hash), Some(range)))

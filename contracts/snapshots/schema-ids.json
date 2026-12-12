@@ -1,0 +1,381 @@
+{
+  "examples": [
+    {
+      "definition": {
+        "field_types": {
+          "body": "String",
+          "id": "String",
+          "title": "String"
+        },
+        "fields": [
+          "id",
+          "title",
+          "body"
+        ],
+        "name": "notes/Note",
+        "record_keys": {
+          "primary": {
+            "kind": "hash"
+          }
+        },
+        "schema_type": "Hash"
+      },
+      "document": {
+        "fields": {
+          "body": "String",
+          "id": "String",
+          "title": "String"
+        },
+        "file_required": false,
+        "key": {
+          "kind": "hash"
+        },
+        "name": "notes/Note",
+        "v": 2
+      },
+      "id": "016711a5a8ff096d2a6526624fdfaf77491036d9a954ad35df830db14f489ee7",
+      "label": "hash key, string fields"
+    },
+    {
+      "definition": {
+        "descriptive_name": "A note, renamed",
+        "field_descriptions": {
+          "title": "The title, reworded"
+        },
+        "field_keys": {
+          "title": {
+            "alternate_key": true
+          }
+        },
+        "field_types": {
+          "body": "String",
+          "id": "String",
+          "title": "String"
+        },
+        "fields": [
+          "id",
+          "title",
+          "body"
+        ],
+        "name": "notes/Note",
+        "purpose_statement": "Wording beside the id",
+        "record_keys": {
+          "primary": {
+            "kind": "hash"
+          }
+        },
+        "schema_type": "Hash"
+      },
+      "document": {
+        "fields": {
+          "body": "String",
+          "id": "String",
+          "title": "String"
+        },
+        "file_required": false,
+        "key": {
+          "kind": "hash"
+        },
+        "name": "notes/Note",
+        "v": 2
+      },
+      "id": "016711a5a8ff096d2a6526624fdfaf77491036d9a954ad35df830db14f489ee7",
+      "label": "the same schema with other display text, descriptions and a field mark: the same id"
+    },
+    {
+      "definition": {
+        "field_types": {
+          "body": "String",
+          "id": "String",
+          "tag": "String",
+          "title": "String"
+        },
+        "fields": [
+          "id",
+          "title",
+          "body",
+          "tag"
+        ],
+        "name": "notes/Note",
+        "record_keys": {
+          "primary": {
+            "kind": "hash"
+          }
+        },
+        "schema_type": "Hash"
+      },
+      "document": {
+        "fields": {
+          "body": "String",
+          "id": "String",
+          "tag": "String",
+          "title": "String"
+        },
+        "file_required": false,
+        "key": {
+          "kind": "hash"
+        },
+        "name": "notes/Note",
+        "v": 2
+      },
+      "id": "40e51bf21979e5240c05b54601cddb312c0fbf95fd8ed3226bd5ec6ef6b742f6",
+      "label": "the same schema with one more field: another id"
+    },
+    {
+      "definition": {
+        "field_types": {
+          "at": "DateTime",
+          "done": "Boolean",
+          "id": "String"
+        },
+        "fields": [
+          "id",
+          "at",
+          "done"
+        ],
+        "name": "notes/Event",
+        "record_keys": {
+          "primary": {
+            "kind": "hash_range",
+            "range_type": "DateTime"
+          }
+        },
+        "schema_type": "HashRange"
+      },
+      "document": {
+        "fields": {
+          "at": "DateTime",
+          "done": "Boolean",
+          "id": "String"
+        },
+        "file_required": false,
+        "key": {
+          "kind": "hash_range",
+          "range_type": "DateTime"
+        },
+        "name": "notes/Event",
+        "v": 2
+      },
+      "id": "75cb610e6c460c5cb0d176dd432596b3d4c8793ee7334b70921548bb85ac6dd4",
+      "label": "hash_range key with a DateTime range"
+    },
+    {
+      "definition": {
+        "field_types": {
+          "seq": "Integer",
+          "text": "String"
+        },
+        "fields": [
+          "seq",
+          "text"
+        ],
+        "name": "log/Entry",
+        "record_keys": {
+          "primary": {
+            "kind": "hash_range",
+            "range_type": "String"
+          }
+        },
+        "schema_type": "HashRange"
+      },
+      "document": {
+        "fields": {
+          "seq": "Integer",
+          "text": "String"
+        },
+        "file_required": false,
+        "key": {
+          "kind": "hash_range",
+          "range_type": "String"
+        },
+        "name": "log/Entry",
+        "v": 2
+      },
+      "id": "94145181b9e21a773fe2125477de86cfba6c0441c883e2641dd70aae56c6c0ff",
+      "label": "hash_range key with a String range"
+    },
+    {
+      "definition": {
+        "field_types": {
+          "caption": "String",
+          "id": "String"
+        },
+        "fields": [
+          "id",
+          "caption"
+        ],
+        "file_required": true,
+        "name": "media/Photo",
+        "record_keys": {
+          "primary": {
+            "kind": "hash"
+          }
+        },
+        "schema_type": "Hash"
+      },
+      "document": {
+        "fields": {
+          "caption": "String",
+          "id": "String"
+        },
+        "file_required": true,
+        "key": {
+          "kind": "hash"
+        },
+        "name": "media/Photo",
+        "v": 2
+      },
+      "id": "42dbb12109935da5b51bb84e4a635df394314f889f71f7cbde0b5c180ed0b012",
+      "label": "records carry a file"
+    },
+    {
+      "definition": {
+        "field_types": {
+          "emails": {
+            "Array": "String"
+          },
+          "id": "String",
+          "meta": {
+            "Map": "String"
+          }
+        },
+        "fields": [
+          "id",
+          "emails",
+          "meta"
+        ],
+        "name": "crm/Contact",
+        "record_keys": {
+          "primary": {
+            "kind": "hash"
+          }
+        },
+        "schema_type": "Hash"
+      },
+      "document": {
+        "fields": {
+          "emails": {
+            "Array": "String"
+          },
+          "id": "String",
+          "meta": {
+            "Map": "String"
+          }
+        },
+        "file_required": false,
+        "key": {
+          "kind": "hash"
+        },
+        "name": "crm/Contact",
+        "v": 2
+      },
+      "id": "f097f96ee8c2e9fed116c699a4f5649d1f4ce97da963b934f8162aecd723b7aa",
+      "label": "Array and Map fields"
+    },
+    {
+      "definition": {
+        "field_types": {
+          "address": {
+            "Object": {
+              "city": "String",
+              "zip": "String"
+            }
+          },
+          "id": "String"
+        },
+        "fields": [
+          "id",
+          "address"
+        ],
+        "name": "crm/Address",
+        "record_keys": {
+          "primary": {
+            "kind": "hash"
+          }
+        },
+        "schema_type": "Hash"
+      },
+      "document": {
+        "fields": {
+          "address": {
+            "Object": {
+              "city": "String",
+              "zip": "String"
+            }
+          },
+          "id": "String"
+        },
+        "file_required": false,
+        "key": {
+          "kind": "hash"
+        },
+        "name": "crm/Address",
+        "v": 2
+      },
+      "id": "d8023f50cb69d4e033b0a54fb1a45e3a01564d8976a92bdab7ece6f08bcccb7d",
+      "label": "an Object field"
+    },
+    {
+      "definition": {
+        "field_types": {
+          "count": "Integer",
+          "day": "Date",
+          "due": {
+            "OneOf": [
+              "DateTime",
+              "Null"
+            ]
+          },
+          "id": "String",
+          "raw": "Any",
+          "score": "Float",
+          "total": "Number"
+        },
+        "fields": [
+          "id",
+          "due",
+          "count",
+          "score",
+          "total",
+          "raw",
+          "day"
+        ],
+        "name": "tasks/Task",
+        "record_keys": {
+          "primary": {
+            "kind": "hash"
+          }
+        },
+        "schema_type": "Hash"
+      },
+      "document": {
+        "fields": {
+          "count": "Integer",
+          "day": "Date",
+          "due": {
+            "OneOf": [
+              "DateTime",
+              "Null"
+            ]
+          },
+          "id": "String",
+          "raw": "Any",
+          "score": "Float",
+          "total": "Number"
+        },
+        "file_required": false,
+        "key": {
+          "kind": "hash"
+        },
+        "name": "tasks/Task",
+        "v": 2
+      },
+      "id": "8db3ec7d8aac40320af63e9d99b70d63d12a6726590ff3aff1b64800eb2f8384",
+      "label": "scalar types and OneOf"
+    }
+  ],
+  "recipe": {
+    "domain": "lastdb:schema-id:v2\u0000",
+    "identity_hash_algo_version": 5
+  }
+}

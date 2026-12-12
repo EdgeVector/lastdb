@@ -103,10 +103,6 @@
       "alternate_key_work_id": "48wzG0d8ZbXFyeaajru1tsIeSjp9km2J7hbtlfEwi5g",
       "key_comparison_prefix": "kc1:",
       "key_comparison_tag": "lastdb-key-comparison-v2",
-      "portable_schema_def_domain": {
-        "hex": "6c61737464623a706f727461626c652d736368656d612d646566696e6974696f6e3a763100",
-        "utf8": "lastdb:portable-schema-definition:v1\u0000"
-      },
       "query_cursor_prefix": "qc1:",
       "record_revision_domain": {
         "hex": "6c61737464622d7265636f72642d7265766973696f6e2d763200",
@@ -124,9 +120,9 @@
         "hex": "6c61737464622d706572736f6e616c2d736368656d612d7265706c6163652d7631",
         "utf8": "lastdb-personal-schema-replace-v1"
       },
-      "schema_identity_domain": {
-        "hex": "6c61737464623a7265636f72642d736368656d613a763100",
-        "utf8": "lastdb:record-schema:v1\u0000"
+      "schema_id_domain": {
+        "hex": "6c61737464623a736368656d612d69643a763200",
+        "utf8": "lastdb:schema-id:v2\u0000"
       },
       "share_contact_domain": {
         "hex": "6c61737464623a73686172652d636f6e746163743a7631",
@@ -4358,7 +4354,7 @@
       "version": 1
     },
     "home_format": 17,
-    "identity_hash_algo_version": 4,
+    "identity_hash_algo_version": 5,
     "key_format_value": {
       "hex": "74797065642d72616e676573",
       "utf8": "typed-ranges"

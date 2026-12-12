@@ -24,7 +24,8 @@ equality, and a change to any snapshot ships with a higher `API_VERSION` in the 
 | `contracts/lastdb_api_openapi/` | Unpublished generator that emits the app and owner OpenAPI snapshots from `lastdb_api` types and `ROUTES`. | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json` |
 | `contracts/openapi_emit/` | Shared route-table-to-OpenAPI helpers and the one schemars normalizer (`anyOf`→`oneOf`, `x-lastdb-keep-any-of`, `$ref` rewrite) used by `lastdb_api_openapi`, `lastdb_cloud_api`, and `relay_protocol`. Not published. | None; consumed by the three OpenAPI emitters |
 | `contracts/encrypted_mailbox/` | Generic encrypted mailbox and Deliver: fixed object addresses, secrets, Deliver links, public node contacts, the object envelope, seal framing, and header-bound signing checks. Pure Rust, no I/O or invitation policy. | None for this crate. The upload, voucher, and legacy-named invite-upload transport routes are in `lastdb-cloud.openapi.json`. |
-| `contracts/disk_format/` | LastDB format-17 disk versions, all 6 `vendor/laststore` binary formats, 42 HKDF/HMAC/AAD crypto domains & hash tags, home directory layout, single canonical snapshot whitelist, physical collections, KV prefixes, key escaping, and versioned on-disk JSON DTO schemas | `disk-format.manifest.json` |
+| `contracts/disk_format/` | LastDB format-17 disk versions, all 6 `vendor/laststore` binary formats, 41 HKDF/HMAC/AAD crypto domains & hash tags, home directory layout, single canonical snapshot whitelist, physical collections, KV prefixes, key escaping, and versioned on-disk JSON DTO schemas | `disk-format.manifest.json` |
+| `schema_service/crates/schema_types/` (`schema_id`) | The schema id: SHA-256 of `lastdb:schema-id:v2\0` and the JCS form of each schema's identity document (name, primary key, field names and types, `file_required`). One id is the catalog identity and the portable definition id. The snapshot pins real definitions, their documents and ids, so an id that moves fails CI. | `schema-ids.json` |
 
 ## App contract: shape and behavior
 
@@ -109,7 +110,7 @@ build) and the Python script contract module (`scripts/lib/lastdb_contract.py` g
 `lastdb_contract_generated.py` on import when it is stale) are all generated from the snapshots
 at build time.
 
-Use the single helper script to update all 6 snapshots (and the socket surface snapshot):
+Use the single helper script to update all 7 snapshots (and the socket surface snapshot):
 
 ```bash
 # Preferred (no local Cargo build — downloads from CI run):

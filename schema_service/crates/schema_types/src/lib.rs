@@ -9,6 +9,7 @@ mod contract;
 mod declarative_schemas;
 pub mod field_keys;
 mod range_profile;
+pub mod schema_id;
 pub mod typed_key;
 
 pub use declarative_schemas::DeclarativeSchemaDefinition;
@@ -238,7 +239,7 @@ pub mod record_keys {
     const MAX_ALTERNATE_KEYS: usize = 16;
 
     /// The refusal for an alternate key that no field mark defines. Every
-    /// entry of `record_keys.alternates` is the key of a marked field.
+    /// entry of `record_keys.marked` is the key of a marked field.
     pub const NAMED_KEYS_REMOVED: &str = "named alternate keys (record_keys.alternates) are removed; mark a field as an alternate key instead (\"alternate_key\": true, or \"alternate_key\": { \"order_by\": [..] }, or \"sorted\")";
 
     /// The refusal for a schema update that changes or removes a declared key.
@@ -312,30 +313,12 @@ pub mod record_keys {
     #[serde(deny_unknown_fields)]
     pub struct RecordKeys {
         pub primary: RecordKeyDefinition,
-        /// In memory, the key of each marked field under the field's name.
-        /// On the wire it is always the empty object: a schema names no key.
-        /// Input may omit it; a nonempty object is refused.
-        #[serde(
-            default,
-            serialize_with = "no_named_keys",
-            deserialize_with = "refuse_named_keys"
-        )]
-        pub alternates: BTreeMap<String, RecordKeyDefinition>,
-    }
-
-    fn no_named_keys<S: serde::Serializer>(
-        _alternates: &BTreeMap<String, RecordKeyDefinition>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        lastdb_api::EmptyObject.serialize(serializer)
-    }
-
-    fn refuse_named_keys<'de, D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<BTreeMap<String, RecordKeyDefinition>, D::Error> {
-        lastdb_api::EmptyObject::deserialize(deserializer)
-            .map_err(|_| serde::de::Error::custom(NAMED_KEYS_REMOVED))?;
-        Ok(BTreeMap::new())
+        /// The key of each marked field under the field's name, computed from
+        /// `field_keys` when the schema is read. In memory only: the stored and
+        /// wire form of `record_keys` is the primary key alone, and a stored or
+        /// declared `alternates` member is refused as an unknown field.
+        #[serde(skip)]
+        pub marked: BTreeMap<String, RecordKeyDefinition>,
     }
 
     impl RecordKeys {
@@ -344,12 +327,12 @@ pub mod record_keys {
                 return Err("a primary key cannot allow an absent address".into());
             }
             self.primary.range_profile()?;
-            if self.alternates.len() > MAX_ALTERNATE_KEYS {
+            if self.marked.len() > MAX_ALTERNATE_KEYS {
                 return Err(format!(
                     "a schema permits at most {MAX_ALTERNATE_KEYS} alternate keys"
                 ));
             }
-            for (name, key) in &self.alternates {
+            for (name, key) in &self.marked {
                 if key.fields.is_none() {
                     return Err(NAMED_KEYS_REMOVED.into());
                 }

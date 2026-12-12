@@ -90,7 +90,7 @@ impl RecordStore {
         let started = Instant::now();
         let names: Vec<String> = schema
             .require_record_keys()?
-            .alternates
+            .marked
             .iter()
             .filter(|(_, key)| key.fields.is_some())
             .map(|(name, _)| name.clone())

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synchronize all 6 canonical contract snapshots and the socket surface snapshot.
+"""Synchronize all 7 canonical contract snapshots and the socket surface snapshot.
 
 The SDK clients and the Python script contract module are generated from the snapshots at
 build time and are not committed, so nothing else is written.
@@ -30,6 +30,7 @@ CRATE_GENERATORS = (
     ("lastdb-owner-api.openapi.json", ["cargo", "run", "--locked", "--quiet", "-p", "lastdb_api_openapi", "--features", "schema", "--bin", "lastdb-api-openapi", "--", "--owner"]),
     ("disk-format.manifest.json", ["cargo", "run", "--locked", "--quiet", "-p", "disk_format", "--features", "schema", "--bin", "disk-format-manifest"]),
     ("lastdb-cloud.openapi.json", ["cargo", "run", "--locked", "--quiet", "-p", "lastdb_cloud_api", "--features", "schema", "--bin", "lastdb-cloud-openapi"]),
+    ("schema-ids.json", ["cargo", "run", "--locked", "--quiet", "-p", "schema_types", "--bin", "schema-id-examples"]),
 )
 
 PYTHON_WRITERS = (
@@ -79,7 +80,7 @@ def main() -> int:
     else:
         sync_local()
     run_writers()
-    print("All 6 contract snapshots are synced.")
+    print("All 7 contract snapshots are synced.")
     return 0
 
 

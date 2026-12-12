@@ -49,7 +49,7 @@ pub const KEY_FORMAT_VALUE: &[u8] = b"typed-ranges";
 pub const RECORD_VALUE_VERSION: u8 = 3;
 
 /// Current schema identity hash algorithm version (`schema_types`).
-pub const IDENTITY_HASH_ALGO_VERSION: u32 = 4;
+pub const IDENTITY_HASH_ALGO_VERSION: u32 = 5;
 
 /// Spool state row version in `accepted_state/state`.
 pub const SPOOL_STATE_VERSION: u16 = 2;

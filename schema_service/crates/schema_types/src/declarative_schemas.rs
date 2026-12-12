@@ -6,8 +6,7 @@ use crate::{
     OwnedDeclaration, IDENTITY_HASH_ALGO_VERSION as BIN_VER,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// A schema definition in its stored form (`lastdb_api::SchemaDefinition` on the
 /// wire). A declaration arrives as `lastdb_api::DatabasesSchema` and becomes this
@@ -162,35 +161,17 @@ impl DeclarativeSchemaDefinition {
         self.check_field_keys()
     }
 
+    /// The schema id ([`crate::schema_id`]): the catalog identity and the
+    /// portable definition id. Display text, field descriptions and field marks
+    /// are not part of it.
     pub fn compute_identity_hash(&mut self) {
         let Some(keys) = &self.record_keys else {
             (self.identity_hash, self.identity_hash_algo_version) = (None, None);
             return;
         };
-        let names = self
-            .fields
-            .iter()
-            .flatten()
-            .map(String::as_str)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
-        let mut hasher = Sha256::new();
-        if let Some(app_id) = self.owner_app_id.as_deref().filter(|s| !s.is_empty()) {
-            hasher.update(format!("app:{app_id}:").as_bytes());
-        }
-        let dn = self.descriptive_name.as_deref().filter(|s| !s.is_empty());
-        hasher.update(format!("{}:{}", dn.unwrap_or(&self.name), names.join(",")).as_bytes());
-        let mut hash = Sha256::new();
-        hash.update(disk_format::crypto::SCHEMA_IDENTITY_DOMAIN);
-        hash.update(format!("{:x}", hasher.finalize()).as_bytes());
-        hash.update(serde_json::to_vec(keys).expect("record key definitions serialize"));
-        if self.file_required {
-            hash.update(b"\0file-required");
-        }
-        self.identity_hash = Some(format!("{:x}", hash.finalize()));
-        let ver = if self.file_required { BIN_VER } else { 3 };
-        self.identity_hash_algo_version = Some(ver);
+        let document = crate::schema_id::identity_document(self, keys);
+        self.identity_hash = Some(crate::schema_id::schema_id(&document));
+        self.identity_hash_algo_version = Some(BIN_VER);
     }
 
     pub fn normalize_owned_declaration(

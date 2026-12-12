@@ -27,7 +27,7 @@ Versions:
 
 | Constant | Value | Meaning |
 |---|---|---|
-| `API_VERSION` | 64 | The version of the socket API, the CLI and the SDKs. The node, the CLI and the SDKs speak exactly one version; a client refuses a node of another version. |
+| `API_VERSION` | 65 | The version of the socket API, the CLI and the SDKs. The node, the CLI and the SDKs speak exactly one version; a client refuses a node of another version. |
 | `APP_API_VERSION` | 2 | The version of the app contract (`/v1/read`, `/v1/write`, the extension mechanism). An app declares it as `app_api_version` in `lastdb-app.json`; a node registers no app that declares another version. |
 
 Both live in `contracts/lastdb_api/src/version.rs`. There is no supported range
@@ -791,7 +791,9 @@ the list, for `read`, for `write`, or for both:
 ```
 
 `lastdb app publish` replaces each named schema with a pair: the name and the
-definition ID of the manifest's own declaration of that schema. It computes the ID
+definition ID of the manifest's own declaration of that schema. The definition ID is the schema id:
+SHA-256 over the schema's name, primary key and field names and types (`schema_types::schema_id`);
+a change to a description, a display name or a field mark keeps it. Publish computes the ID
 the way the node does when it stores the schema, so the node does not need to hold
 the new version yet. A name that the manifest does not declare is refused. When the
 node holds an older definition of a schema, publish prints a note and goes on.
@@ -916,7 +918,7 @@ adds it to the list and proves it from then on.
 
 ## Versions and listings
 
-`API_VERSION` (64) and `APP_API_VERSION` (2) live in
+`API_VERSION` (65) and `APP_API_VERSION` (2) live in
 `contracts/lastdb_api/src/version.rs`. `GET /api/version` returns a
 `VersionReply` with both, the build, the capabilities and the extensions.
 
@@ -924,7 +926,7 @@ adds it to the list and proves it from then on.
 ```json
 {
   "ok": true,
-  "api_version": 64,
+  "api_version": 65,
   "build": "lastdb 0.0.0",
   "capabilities": { "changes": true },
   "extensions": ["app_bind", "changes", "databases", "mailbox"],

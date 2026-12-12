@@ -289,8 +289,8 @@ pub(super) fn schema_field_key_profiles(
             .ok_or_else(|| SchemaError::InvalidData(msg.into()))
     };
     let defs = schema.require_record_keys()?;
-    let mut out = Vec::with_capacity(defs.alternates.len() + 1);
-    for (name, key) in &defs.alternates {
+    let mut out = Vec::with_capacity(defs.marked.len() + 1);
+    for (name, key) in &defs.marked {
         let computed = key.fields.as_ref().ok_or_else(|| {
             SchemaError::InvalidData(schema_types::record_keys::NAMED_KEYS_REMOVED.into())
         })?;
