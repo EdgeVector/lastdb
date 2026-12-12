@@ -10,22 +10,30 @@ import tempfile
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
-from dev.processes import socket_request, socket_status  # noqa: E402
+from harness import send_unix_request  # noqa: E402
 from v1_records import contract  # noqa: E402
 
 NODE_FIELDS = {"name", "role", "home", "socket", "app_socket", "database", "default_database",
                "running", "ready", "build", "account", "relay_url"}
 
 
+def socket_request(path, route, body=None):
+    """One contract-checked exchange on a node socket."""
+    method = "GET" if body is None else "POST"
+    status, raw, _, _, _ = send_unix_request(path, method, route, body, timeout=10)
+    if status >= 300:
+        raise RuntimeError(f"{route} returned HTTP {status}")
+    return json.loads(raw) if raw else {}
+
+
 def http_status(path, route):
     """The status of a request that must be refused: proves the app socket is served."""
-    return socket_status(path, route, unchecked=True)
+    status, _, _, _, _ = send_unix_request(path, "GET", route, timeout=10, unchecked=True)
+    return status
 
 
 def post(path, route, body, app):
     """One app API call on a socket, as an app does: the app id in X-LastDB-App."""
-    from harness import send_unix_request
-
     status, raw, _, _, _ = send_unix_request(
         path,
         "POST",

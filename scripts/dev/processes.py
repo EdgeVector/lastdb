@@ -1,4 +1,10 @@
-"""Process and socket primitives shared by developer sessions and product workflows."""
+"""Process and socket primitives shared by developer sessions and product workflows.
+
+This module is also embedded into `lastdb dev` (`python3 -I -c`), so it must stay
+stdlib-only: no `__file__`, no imports of `harness` or the generated contract.
+Proof scripts that need a contract-checked exchange call `harness.send_unix_request`
+themselves.
+"""
 
 import ctypes
 import http.client
@@ -11,11 +17,6 @@ import struct
 import subprocess
 import sys
 import time
-
-_SCRIPTS = Path(__file__).resolve().parents[1]
-if str(_SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(_SCRIPTS))
-from harness import send_unix_request  # noqa: E402
 
 
 _PROC_PIDTBSDINFO = 3
@@ -38,25 +39,39 @@ def launch_process(argv, env, output, *, detached=False, stderr=None):
 
 
 def socket_request(path, route, body=None, *, headers=None, timeout=4):
-    """One HTTP exchange on a node socket, checked against the contract."""
-    method = "GET" if body is None else "POST"
-    sent = {"Content-Type": "application/json"}
-    if headers:
-        sent.update(headers)
-    status, raw, _, _, _ = send_unix_request(
-        path, method, route, body, sent, timeout=timeout
-    )
-    if status >= 300:
-        raise RuntimeError(f"{route} returned HTTP {status}")
-    return json.loads(raw) if raw else {}
+    """One HTTP exchange on a node socket (stdlib only; not contract-checked)."""
+    connection = http.client.HTTPConnection("localhost", timeout=timeout)
+    try:
+        stream = socket.socket(socket.AF_UNIX)
+        connection.sock = stream
+        stream.settimeout(timeout)
+        stream.connect(str(path))
+        payload = None if body is None else json.dumps(body).encode()
+        sent = {"Content-Type": "application/json"}
+        if headers:
+            sent.update(headers)
+        connection.request("GET" if body is None else "POST", route, body=payload, headers=sent)
+        response = connection.getresponse()
+        data = response.read()
+        if response.status >= 300:
+            raise RuntimeError(f"{route} returned HTTP {response.status}")
+        return json.loads(data) if data else {}
+    finally:
+        connection.close()
 
 
-def socket_status(path, route, *, timeout=10, unchecked=False):
-    """The HTTP status of one exchange. unchecked=True is for a deliberate refusal."""
-    status, _, _, _, _ = send_unix_request(
-        path, "GET", route, timeout=timeout, unchecked=unchecked
-    )
-    return status
+def socket_status(path, route, *, timeout=10):
+    """The HTTP status of one exchange (stdlib only; not contract-checked)."""
+    connection = http.client.HTTPConnection("localhost", timeout=timeout)
+    try:
+        stream = socket.socket(socket.AF_UNIX)
+        connection.sock = stream
+        stream.settimeout(timeout)
+        stream.connect(str(path))
+        connection.request("GET", route)
+        return connection.getresponse().status
+    finally:
+        connection.close()
 
 
 def write_state(path, data):
