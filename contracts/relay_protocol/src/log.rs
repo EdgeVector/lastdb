@@ -161,8 +161,8 @@ pub enum ReadItem {
         /// The segment and a presigned download of its blob.
         segment: SegmentRef,
     },
-    /// One signed entry.
-    Entry(SignedEntry),
+    /// One signed entry (boxed: the enum would otherwise trip `large_enum_variant`).
+    Entry(Box<SignedEntry>),
 }
 
 /// A stored log segment as `log.read` names it, with the `blob.get` answer for its blob. The

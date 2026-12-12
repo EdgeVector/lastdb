@@ -133,7 +133,7 @@ impl RelayClient {
                         .map_err(|_| BAD.to_owned())?
                         .len() as u64;
                     page.entries.push(ReadEntry {
-                        entry,
+                        entry: *entry,
                         inline_bytes,
                     });
                 }

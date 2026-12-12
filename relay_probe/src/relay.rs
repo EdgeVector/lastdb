@@ -164,7 +164,7 @@ impl RelayClient {
             .entries
             .into_iter()
             .map(|item| match item {
-                ReadItem::Entry(entry) => Ok(entry),
+                ReadItem::Entry(entry) => Ok(*entry),
                 ReadItem::Segment { .. } => {
                     Err("log.read entries: a log segment, which this client does not read".into())
                 }

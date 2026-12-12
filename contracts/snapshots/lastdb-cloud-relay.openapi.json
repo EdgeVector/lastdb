@@ -879,7 +879,7 @@
           },
           {
             "$ref": "#/components/schemas/SignedEntry",
-            "description": "One signed entry."
+            "description": "One signed entry (boxed: the enum would otherwise trip `large_enum_variant`)."
           }
         ]
       },
