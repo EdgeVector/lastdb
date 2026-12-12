@@ -33,7 +33,7 @@ impl RecordStore {
         }
         let def = schema
             .require_record_keys()?
-            .alternates
+            .marked
             .get(name)
             .ok_or_else(|| invalid("alternate key is not declared"))?;
         let key = def

@@ -32,7 +32,7 @@ pub fn active_key<'a>(schema: &'a Schema, field: &str) -> Option<&'a RecordKeyDe
     schema
         .record_keys
         .as_ref()
-        .and_then(|keys| keys.alternates.get(field))
+        .and_then(|keys| keys.marked.get(field))
 }
 
 #[must_use]
@@ -41,14 +41,12 @@ pub fn non_empty(value: Option<&String>) -> Option<&str> {
 }
 
 /// Remove no-op `field_keys` entries (such as `{"alternate_key": false}`) that
-/// do not produce an active key in `record_keys.alternates`.
+/// do not produce an active key in `record_keys.marked`.
 pub fn strip_inactive_field_keys(schema: &mut Schema) {
     let active: HashSet<String> = schema
         .record_keys
         .as_ref()
-        .map_or_else(HashSet::new, |keys| {
-            keys.alternates.keys().cloned().collect()
-        });
+        .map_or_else(HashSet::new, |keys| keys.marked.keys().cloned().collect());
     schema.field_keys.retain(|field, _| active.contains(field));
 }
 

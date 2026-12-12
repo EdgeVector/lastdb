@@ -127,7 +127,7 @@ impl From<SchemaRecordKeys> for RecordKeys {
                 range_type: value.primary.range_type.map(Into::into),
                 fields: None,
             },
-            alternates: BTreeMap::new(),
+            marked: BTreeMap::new(),
         }
     }
 }

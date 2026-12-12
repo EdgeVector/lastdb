@@ -45,7 +45,7 @@ pub(super) fn filter(host: &Host, item: &ReadItem) -> Result<Option<HashRangeFil
         return Ok(None);
     };
     let keys = schema.record_keys.as_ref();
-    let Some(key) = keys.and_then(|keys| keys.alternates.get(field)?.fields.as_ref()) else {
+    let Some(key) = keys.and_then(|keys| keys.marked.get(field)?.fields.as_ref()) else {
         return Ok(None);
     };
     let parts = |values: &[OrderValue]| -> Result<String, HostError> {
