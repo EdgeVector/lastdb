@@ -228,7 +228,8 @@
         "type": "object"
       },
       "Dependencies": {
-        "anyOf": [
+        "description": "Dependency declaration: app ids mapped to npm-compatible version ranges.",
+        "oneOf": [
           {
             "additionalProperties": {
               "type": "string"
@@ -236,8 +237,7 @@
             "description": "App ids mapped to npm-compatible version ranges.",
             "type": "object"
           }
-        ],
-        "description": "Dependency declaration: app ids mapped to npm-compatible version ranges."
+        ]
       },
       "DeveloperBillCreditRequest": {
         "additionalProperties": false,
@@ -482,6 +482,61 @@
         ],
         "type": "object"
       },
+      "DeveloperKeyValidateRequest": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /api/developer/validate-key`.",
+        "properties": {
+          "api_key": {
+            "description": "Developer API key (`ldc_<48 hex>`; older keys `em_<48 hex>`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "api_key"
+        ],
+        "type": "object"
+      },
+      "DeveloperKeyValidateResponse": {
+        "additionalProperties": false,
+        "description": "2xx response body for `POST /api/developer/validate-key`.\n\n`ok` is always true on HTTP 200. `valid` is whether the key may publish.\nWhen `valid` is true, `user_hash` is set and optional `delegate_key` /\n`app_id` bindings are echoed. When `valid` is false, `error` names the\nrefusal and the binding fields are absent.",
+        "properties": {
+          "app_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "delegate_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "user_hash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "valid": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "valid"
+        ],
+        "type": "object"
+      },
       "EmptyRequest": {
         "additionalProperties": false,
         "description": "Empty JSON object body (`{}`) sent to POST endpoints with no parameters.",
@@ -619,7 +674,7 @@
         "description": "One publisher-signed release, parameterized by the dependency wire grammar.\n\nThis object stays open. The node reads each signed catalogue entry from the\nraw JSON: a `display_*` key is ignored, and any other unknown key quarantines\nthat entry. Refusing unknown fields here would reject the whole list before\nthat classification.",
         "properties": {
           "access": {
-            "anyOf": [
+            "oneOf": [
               {
                 "$ref": "#/components/schemas/InterfaceAccess"
               },
@@ -681,7 +736,7 @@
             "type": "string"
           },
           "publisher_delegation": {
-            "anyOf": [
+            "oneOf": [
               {
                 "$ref": "#/components/schemas/PublisherDelegation"
               },
@@ -723,7 +778,8 @@
         "type": "object"
       },
       "InterfaceSchemaSet": {
-        "anyOf": [
+        "description": "Either an explicit schema-name-to-definition-id map or `\"*\"`.",
+        "oneOf": [
           {
             "additionalProperties": {
               "type": "string"
@@ -733,8 +789,7 @@
           {
             "type": "string"
           }
-        ],
-        "description": "Either an explicit schema-name-to-definition-id map or `\"*\"`."
+        ]
       },
       "MailboxInviteUploadRequest": {
         "additionalProperties": false,
@@ -1088,15 +1143,15 @@
             ]
           },
           "usage": {
-            "anyOf": [
+            "description": "Anonymous usage link, sent only when this home has usage counts on (docs/privacy.md).\nLastDB Cloud passes it to Stripe as metadata, never stores it in the account, and uses\nit for the one event `cloud_subscription_active`.",
+            "oneOf": [
               {
                 "$ref": "#/components/schemas/UsageLink"
               },
               {
                 "type": "null"
               }
-            ],
-            "description": "Anonymous usage link, sent only when this home has usage counts on (docs/privacy.md).\nLastDB Cloud passes it to Stripe as metadata, never stores it in the account, and uses\nit for the one event `cloud_subscription_active`."
+            ]
           }
         },
         "type": "object"
@@ -1155,12 +1210,23 @@
         ],
         "type": "object"
       },
+      "PropValue": {
+        "description": "One property value: a bool, or a word from the property's fixed list.",
+        "oneOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
       "PublishAppRequest": {
         "additionalProperties": false,
         "description": "Request body for `POST /v1/apps`.",
         "properties": {
           "access": {
-            "anyOf": [
+            "oneOf": [
               {
                 "$ref": "#/components/schemas/InterfaceAccess"
               },
@@ -1216,7 +1282,7 @@
             "type": "string"
           },
           "publisher_delegation": {
-            "anyOf": [
+            "oneOf": [
               {
                 "$ref": "#/components/schemas/PublisherDelegation"
               },
@@ -1439,7 +1505,7 @@
         "description": "Publisher-signed source tarball metadata projected at top-level `tarballs`\non `list_version: 2` (`releases.signed.json`), keyed by `\"<app_id>@<sha>\"`.",
         "properties": {
           "publisher_delegation": {
-            "anyOf": [
+            "oneOf": [
               {
                 "$ref": "#/components/schemas/PublisherDelegation"
               },
@@ -1697,7 +1763,7 @@
             ]
           },
           "publisher_delegation": {
-            "anyOf": [
+            "oneOf": [
               {
                 "$ref": "#/components/schemas/PublisherDelegation"
               },
@@ -1763,6 +1829,59 @@
           "tarball_sha256",
           "size",
           "status"
+        ],
+        "type": "object"
+      },
+      "UsageEvent": {
+        "additionalProperties": false,
+        "description": "The request body of `POST /v1/usage`: one event in its envelope.",
+        "properties": {
+          "arch": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "event": {
+            "type": "string"
+          },
+          "install_id": {
+            "type": "string"
+          },
+          "os": {
+            "type": "string"
+          },
+          "os_major": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "props": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PropValue"
+            },
+            "description": "Absent when the event has no properties.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "ts_ms": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "install_id",
+          "event",
+          "ts_ms",
+          "version",
+          "channel",
+          "os",
+          "os_major",
+          "arch"
         ],
         "type": "object"
       },
@@ -1885,7 +2004,7 @@
         "description": "One publisher-signed release, parameterized by the dependency wire grammar.\n\nThis object stays open. The node reads each signed catalogue entry from the\nraw JSON: a `display_*` key is ignored, and any other unknown key quarantines\nthat entry. Refusing unknown fields here would reject the whole list before\nthat classification.",
         "properties": {
           "access": {
-            "anyOf": [
+            "oneOf": [
               {
                 "$ref": "#/components/schemas/InterfaceAccess"
               },
@@ -1914,7 +2033,7 @@
             "type": "string"
           },
           "dependencies": {
-            "anyOf": [
+            "oneOf": [
               {
                 "$ref": "#/components/schemas/Dependencies"
               },
@@ -1948,7 +2067,7 @@
             "type": "string"
           },
           "publisher_delegation": {
-            "anyOf": [
+            "oneOf": [
               {
                 "$ref": "#/components/schemas/PublisherDelegation"
               },
@@ -2438,6 +2557,54 @@
           }
         ],
         "summary": "Apply cleared developer earnings as a billing credit on this account's LastDB Cloud subscription"
+      }
+    },
+    "/api/developer/validate-key": {
+      "post": {
+        "operationId": "developerKeysValidate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeveloperKeyValidateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeveloperKeyValidateResponse"
+                }
+              }
+            },
+            "description": "Validation result for a developer API key"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid request body"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Lookup failed"
+          }
+        },
+        "summary": "Validate a developer API key for app-registry publication and return its user_hash and optional bindings"
       }
     },
     "/d/{address}": {
@@ -3904,6 +4071,33 @@
           }
         },
         "summary": "Fetch Ed25519 signature envelope for rank document"
+      }
+    },
+    "/v1/usage": {
+      "post": {
+        "operationId": "usageEvent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UsageEvent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Accepted"
+          },
+          "400": {
+            "description": "Invalid or refused usage event body"
+          },
+          "429": {
+            "description": "Install hourly rate limit"
+          }
+        },
+        "summary": "Ingest one anonymous usage event"
       }
     }
   },

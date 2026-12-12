@@ -14,7 +14,7 @@
 use std::time::Duration;
 
 use encrypted_mailbox::{Hex32, Millis, ObjectAddress, ObjectHeader, ObjectKind, OBJECT_VERSION};
-use serde_json::Value;
+use lastdb_api::AnyJson;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
@@ -104,7 +104,7 @@ impl Node {
         recipient_node_key: &str,
         address: &str,
     ) -> Result<Vec<u8>, String> {
-        let payload: Value = serde_json::from_str(payload_json)
+        let payload: AnyJson = serde_json::from_str(payload_json)
             .map_err(|_| "the payload is a JSON value".to_owned())?;
         let recipient = Hex32::from_bytes(montgomery(recipient_node_key)?);
         let address = ObjectAddress::parse(address).map_err(|_| "invalid mailbox address")?;

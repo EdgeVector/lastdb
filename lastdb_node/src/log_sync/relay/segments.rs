@@ -128,13 +128,12 @@ impl RelayClient {
         };
         for (index, (item, opened)) in items.into_iter().zip(opened).enumerate() {
             match item {
-                ReadItem::Entry(value) => {
-                    let inline_bytes = serde_json::to_vec(&value)
+                ReadItem::Entry(entry) => {
+                    let inline_bytes = serde_json::to_vec(&entry)
                         .map_err(|_| BAD.to_owned())?
                         .len() as u64;
-                    let entry = serde_json::from_value(value).map_err(|_| BAD.to_owned())?;
                     page.entries.push(ReadEntry {
-                        entry,
+                        entry: *entry,
                         inline_bytes,
                     });
                 }

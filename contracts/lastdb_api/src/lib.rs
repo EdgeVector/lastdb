@@ -164,7 +164,7 @@ pub use tags::{
     PublishFailure, PublishOutcome, PublishStatus, Role,
 };
 pub use types::{
-    DatabaseName, DatabaseSelector, FieldValues, Key, KeyInput, OrderValue, SchemaName,
+    AnyJson, DatabaseName, DatabaseSelector, FieldValues, Key, KeyInput, OrderValue, SchemaName,
 };
 pub use unions::ActionRequest;
 pub use version::{

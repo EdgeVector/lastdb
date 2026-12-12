@@ -2,6 +2,7 @@
 //! error response. Only prose lives here; every method, path, header, body and schema name
 //! comes from the route table.
 
+use openapi_emit::{insert_operation, schema_ref};
 use serde_json::{json, Map, Value};
 
 use crate::limits::headers::{
@@ -145,10 +146,6 @@ fn query_params(route: &RouteInfo) -> Vec<Value> {
         .collect()
 }
 
-fn schema_ref(name: &str) -> Value {
-    json!({ "$ref": format!("#/components/schemas/{name}") })
-}
-
 /// `x-lastdb-action-requests` and `x-lastdb-action-replies` of an action route: the request
 /// and the reply schema of each action.
 fn action_tables(operation_id: &str) -> Option<(Value, Value)> {
@@ -257,12 +254,7 @@ pub(super) fn paths(surface: Surface) -> Map<String, Value> {
             Method::Get => "get",
             Method::Post => "post",
         };
-        let item = paths
-            .entry(route.path.to_owned())
-            .or_insert_with(|| Value::Object(Map::new()));
-        if let Value::Object(item) = item {
-            item.insert(method.to_owned(), operation(route));
-        }
+        insert_operation(&mut paths, route.path, method, operation(route));
     }
     paths
 }

@@ -8,16 +8,29 @@
 
 use std::path::PathBuf;
 
+use mutation_log::SignedEntry;
 use relay_protocol::{error_fields, SegmentAppend};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 
 use crate::error::{ApiError, ApiResult};
 use crate::store::{atomic_write, EntryKey, Store};
 
+/// On-disk union: a signed entry, or a segment marker (`{"segment": ...}`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum StoredLogItem {
+    /// A log segment marker; quarantine shape kept as raw JSON on disk.
+    Segment {
+        /// The stored segment fields.
+        segment: StoredSegment,
+    },
+    /// One signed entry (boxed: the enum would otherwise trip `large_enum_variant`).
+    Entry(Box<SignedEntry>),
+}
+
 /// The `segment` of a stored segment item (storage, not the wire): the appended segment and its
 /// writer. A read answers it as a `relay_protocol::SegmentRef` with the presigned URL of its blob.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct StoredSegment {
     pub(crate) node_key: String,
     pub(crate) device_id: String,
@@ -50,38 +63,30 @@ pub(crate) struct Span {
 }
 
 /// The span of a stored item when it is a segment.
-pub(crate) fn span(item: &Value) -> ApiResult<Option<Span>> {
-    let Some(segment) = item.get("segment") else {
-        return Ok(None);
-    };
-    let num = |name: &str| segment.get(name).and_then(Value::as_u64);
-    let (Some(first_seq), Some(last_seq), Some(last_hash)) = (
-        num("first_seq"),
-        num("last_seq"),
-        segment.get("last_hash").and_then(Value::as_str),
-    ) else {
-        return Err(ApiError::invalid(error_fields::SEGMENT));
-    };
-    Ok(Some(Span {
-        first_seq,
-        last_seq,
-        last_hash: last_hash.to_owned(),
-    }))
+pub(crate) fn span(item: &StoredLogItem) -> Option<Span> {
+    match item {
+        StoredLogItem::Segment { segment } => Some(Span {
+            first_seq: segment.first_seq,
+            last_seq: segment.last_seq,
+            last_hash: segment.last_hash.clone(),
+        }),
+        StoredLogItem::Entry(_) => None,
+    }
 }
 
 /// The first and last sequence number a stored item covers: its own for an entry.
-pub(crate) fn covers(key: u64, item: &Value) -> ApiResult<(u64, u64)> {
-    Ok(match span(item)? {
+pub(crate) fn covers(key: u64, item: &StoredLogItem) -> (u64, u64) {
+    match span(item) {
         Some(span) => (span.first_seq, span.last_seq),
         None => (key, key),
-    })
+    }
 }
 
 /// The hash of the last entry a stored item covers.
-pub(crate) fn last_hash(item: &Value) -> ApiResult<String> {
-    match span(item)? {
-        Some(span) => Ok(span.last_hash),
-        None => crate::heads::hash_of(item),
+pub(crate) fn last_hash(item: &StoredLogItem) -> ApiResult<String> {
+    match item {
+        StoredLogItem::Segment { segment } => Ok(segment.last_hash.clone()),
+        StoredLogItem::Entry(entry) => crate::heads::hash_of(entry),
     }
 }
 
@@ -132,7 +137,9 @@ impl Store {
                 .await
                 .map_err(|_| ApiError::unavailable(error_fields::DATA_DIR))?;
         }
-        let item = json!({ "segment": StoredSegment::new(node_key, segment) });
+        let item = StoredLogItem::Segment {
+            segment: StoredSegment::new(node_key, segment),
+        };
         let item =
             serde_json::to_vec(&item).map_err(|_| ApiError::invalid(error_fields::SEGMENT))?;
         atomic_write(&path, &item).await?;

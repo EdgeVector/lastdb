@@ -10,10 +10,11 @@ use crate::auth::{
     CliRegisterRequest, CliRegisterResponse, DeveloperBillCreditRequest,
     DeveloperBillCreditResponse, DeveloperEarningsResponse, DeveloperKeyCreateRequest,
     DeveloperKeyCreateResponse, DeveloperKeyListResponse, DeveloperKeyRevokeRequest,
-    DeveloperKeyRevokeResponse, EmptyRequest, PaymentCheckoutRequest, PaymentHostedUrlResponse,
-    PaymentStatusResponse, CLI_REGISTER_PATH, DEVELOPER_API_KEYS_PATH,
-    DEVELOPER_EARNINGS_CREDIT_PATH, DEVELOPER_EARNINGS_PATH, PAYMENTS_CHECKOUT_PATH,
-    PAYMENTS_PORTAL_PATH, PAYMENTS_STATUS_PATH,
+    DeveloperKeyRevokeResponse, DeveloperKeyValidateRequest, DeveloperKeyValidateResponse,
+    EmptyRequest, PaymentCheckoutRequest, PaymentHostedUrlResponse, PaymentStatusResponse,
+    CLI_REGISTER_PATH, DEVELOPER_API_KEYS_PATH, DEVELOPER_EARNINGS_CREDIT_PATH,
+    DEVELOPER_EARNINGS_PATH, DEVELOPER_VALIDATE_KEY_PATH, PAYMENTS_CHECKOUT_PATH,
+    PAYMENTS_PORTAL_PATH, PAYMENTS_STATUS_PATH, USAGE_PATH,
 };
 use crate::mailbox::{
     MailboxInviteUploadRequest, MailboxUploadRequest, MailboxUploadResponse, MailboxVoucherRequest,
@@ -33,6 +34,7 @@ use crate::registry::{
     REGISTRY_RELEASE_LIST_PATH_TEMPLATE, REGISTRY_SIGNED_RELEASE_LIST_PATH_TEMPLATE,
 };
 use crate::registry_revocation::RevokeAppResponse;
+use usage_events::UsageEvent;
 
 const ERR: ResponseBody = ResponseBody::Error;
 const BIN: ResponseBody = ResponseBody::Binary;
@@ -74,6 +76,16 @@ cloud_routes! {
         responses ["200": "Revoked confirmation" => ResponseBody::Json("DeveloperKeyRevokeResponse"), "401": "Rejected cloud API key" => ERR],
         contract_only false, mailbox_origin false,
         "Revoke a developer API key by prefix";
+    DeveloperKeysValidateRoute: Post DEVELOPER_VALIDATE_KEY_PATH, "developerKeysValidate",
+        Json(DeveloperKeyValidateRequest) => DeveloperKeyValidateResponse, auth None, path_params [],
+        responses ["200": "Validation result for a developer API key" => ResponseBody::Json("DeveloperKeyValidateResponse"), "400": "Invalid request body" => ERR, "500": "Lookup failed" => ERR],
+        contract_only false, mailbox_origin false,
+        "Validate a developer API key for app-registry publication and return its user_hash and optional bindings";
+    UsageEventRoute: Post USAGE_PATH, "usageEvent",
+        Json(UsageEvent) => NoRequest, auth None, path_params [],
+        responses ["204": "Accepted" => EMPTY, "400": "Invalid or refused usage event body" => EMPTY, "429": "Install hourly rate limit" => EMPTY],
+        contract_only false, mailbox_origin false,
+        "Ingest one anonymous usage event";
     DeveloperEarningsRoute: Get DEVELOPER_EARNINGS_PATH, "developerEarnings",
         None(NoRequest) => DeveloperEarningsResponse, auth Bearer, path_params [],
         responses ["200": "Aggregate developer earnings summary" => ResponseBody::Json("DeveloperEarningsResponse"), "401": "Rejected cloud API key" => ERR],

@@ -217,12 +217,7 @@ impl RelayClient {
         database_id: &str,
         entries: &[SignedEntry],
     ) -> Result<(u64, u64), CallError> {
-        let values = entries
-            .iter()
-            .map(serde_json::to_value)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| CallError::text("cannot encode signed entry"))?;
-        let request = LogAppendRequest::entries(database_id.to_owned(), values);
+        let request = LogAppendRequest::entries(database_id.to_owned(), entries.to_vec());
         let (answer, _) = self.call_tracked::<LogAppend>(&request).await?;
         let (stored, duplicate) = append_counts(answer, entries.len() as u64);
         let accepted = stored.saturating_add(duplicate);

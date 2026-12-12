@@ -13,8 +13,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use lastdb_ffi::{Node, RecordWrite};
-use serde_json::{json, Value};
+use serde_json::{Number, Value};
 use sha2::{Digest, Sha256};
+
+type AnyJson = Value; // People invite mailbox payload (contract open JSON)
 
 const SETUP: &[u8] = include_bytes!("../../fixtures/last-social-v1.json");
 const APP: &str = "people";
@@ -102,12 +104,22 @@ fn invite(pair: &Pair) -> Result<(String, String), String> {
     let secret = hex(&Sha256::digest(format!("secret-{}", std::process::id())));
     let invite_id = hex(&Sha256::digest(format!("invite-{secret}")));
     let now = now_ms();
-    let invite = json!({
-        "version": 1, "inviteId": invite_id, "databaseId": pair.friends, "relay": "loopback",
-        "role": "submit", "issuedAt": now, "expiresAt": now + WEEK_MS,
-        "inviter": pair.owner_key, "encryptionKey": pair.owner_encryption,
-        "secret": secret, "slot": 0,
-    })
+    let invite = object([
+        ("version", Value::Number(Number::from(1u64))),
+        ("inviteId", Value::String(invite_id.clone())),
+        ("databaseId", Value::String(pair.friends.clone())),
+        ("relay", Value::String("loopback".into())),
+        ("role", Value::String("submit".into())),
+        ("issuedAt", Value::Number(Number::from(now))),
+        ("expiresAt", Value::Number(Number::from(now + WEEK_MS))),
+        ("inviter", Value::String(pair.owner_key.clone())),
+        (
+            "encryptionKey",
+            Value::String(pair.owner_encryption.clone()),
+        ),
+        ("secret", Value::String(secret.clone())),
+        ("slot", Value::Number(Number::from(0u64))),
+    ])
     .to_string();
     let seal = || owner.mailbox_seal(APP, INVITE, &invite, &pair.friend_key, &slot0);
     let sealed = seal().map_err(err)?;
@@ -130,7 +142,7 @@ fn invite(pair: &Pair) -> Result<(String, String), String> {
         return Err("the inviter opened an object sealed to the invitee".into());
     }
     let opened = friend.mailbox_open(APP, fetched).map_err(err)?;
-    let payload: Value = serde_json::from_str(&opened.payload_json).map_err(err)?;
+    let payload: AnyJson = serde_json::from_str(&opened.payload_json).map_err(err)?;
     if opened.signer != pair.owner_key
         || opened.purpose != INVITE
         || opened.address != slot0
@@ -139,8 +151,12 @@ fn invite(pair: &Pair) -> Result<(String, String), String> {
     {
         return Err("the opened invite does not match what was sealed".into());
     }
-    let acceptance =
-        json!({"version": 1, "inviteId": invite_id, "invitee": pair.friend_key}).to_string();
+    let acceptance = object([
+        ("version", Value::Number(Number::from(1u64))),
+        ("inviteId", Value::String(invite_id.clone())),
+        ("invitee", Value::String(pair.friend_key.clone())),
+    ])
+    .to_string();
     let response = response_address(&secret);
     let sealed = friend
         .mailbox_seal(APP, ACCEPT, &acceptance, &pair.owner_key, &response)
@@ -173,7 +189,12 @@ fn respond(pair: &Pair, invite_id: &str, secret: &str) -> Result<(), String> {
     }
     let link = owner.share_link(&pair.friends).map_err(err)?;
     let slot1 = owner.contact_address(&pair.friend_key, 1).map_err(err)?;
-    let join = json!({"version": 1, "inviteId": invite_id, "link": link}).to_string();
+    let join = object([
+        ("version", Value::Number(Number::from(1u64))),
+        ("inviteId", Value::String(invite_id.to_owned())),
+        ("link", Value::String(link)),
+    ])
+    .to_string();
     let sealed = owner
         .mailbox_seal(APP, JOIN, &join, &pair.friend_key, &slot1)
         .map_err(err)?;
@@ -190,7 +211,7 @@ fn join(pair: &Pair) -> Result<(), String> {
         .map_err(err)?
         .ok_or("the join material was not at the next slot")?;
     let joined = friend.mailbox_open(APP, fetched).map_err(err)?;
-    let joined: Value = serde_json::from_str(&joined.payload_json).map_err(err)?;
+    let joined: AnyJson = serde_json::from_str(&joined.payload_json).map_err(err)?;
     let link = joined["link"]
         .as_str()
         .ok_or("the join material has no link")?;
@@ -225,11 +246,19 @@ fn comment(pair: &Pair) -> Result<(), String> {
             .map_err(err)
             .map(|record| record.is_some())
     };
-    let comment = json!({
-        "target": {"database": friends, "schema": "social/Post", "key": POST},
-        "author_id": pair.friend_key, "social_comment_text": "nice",
-        "created_at": "2026-12-11T10:00:00Z",
-    });
+    let comment = object([
+        (
+            "target",
+            object([
+                ("database", Value::String(friends.clone())),
+                ("schema", Value::String("social/Post".into())),
+                ("key", Value::String(POST.into())),
+            ]),
+        ),
+        ("author_id", Value::String(pair.friend_key.clone())),
+        ("social_comment_text", Value::String("nice".into())),
+        ("created_at", Value::String("2026-12-11T10:00:00Z".into())),
+    ]);
     let pending = put(
         friend,
         friends,
@@ -264,9 +293,19 @@ fn comment(pair: &Pair) -> Result<(), String> {
     })
 }
 
-fn post() -> Value {
-    json!({"album_id": "", "body": "hello friends", "created_at": "2026-12-11T10:00:00Z",
-        "kind": "text", "title": "note", "updated_at": "2026-12-11T10:00:00Z"})
+fn post() -> AnyJson {
+    object([
+        ("album_id", Value::String(String::new())),
+        ("body", Value::String("hello friends".into())),
+        ("created_at", Value::String("2026-12-11T10:00:00Z".into())),
+        ("kind", Value::String("text".into())),
+        ("title", Value::String("note".into())),
+        ("updated_at", Value::String("2026-12-11T10:00:00Z".into())),
+    ])
+}
+
+fn object(fields: impl IntoIterator<Item = (&'static str, AnyJson)>) -> AnyJson {
+    AnyJson::Object(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
 fn put(
@@ -275,7 +314,7 @@ fn put(
     schema: &str,
     hash: &str,
     range: Option<&str>,
-    record: &Value,
+    record: &AnyJson,
 ) -> Result<String, String> {
     node.put_record(RecordWrite {
         database: database.to_owned(),

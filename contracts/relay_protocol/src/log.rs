@@ -2,11 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use mutation_log::SignedEntry;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-
-#[cfg(feature = "schema")]
-type SignedEntryList = Option<Vec<mutation_log::SignedEntry>>;
 
 /// `log.append`: signed entries on the caller's streams, or one log segment on the caller's
 /// stream. Exactly one of `entries` and `segment` (else 400 `invalid_request`, field `segment`);
@@ -17,10 +14,9 @@ type SignedEntryList = Option<Vec<mutation_log::SignedEntry>>;
 pub struct LogAppendRequest {
     /// The database, 64 lowercase hex.
     pub database_id: String,
-    /// Signed entries, each the JSON of a `mutation_log::SignedEntry`, in stream order.
+    /// Signed entries, each a `mutation_log::SignedEntry`, in stream order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "SignedEntryList"))]
-    pub entries: Option<Vec<Value>>,
+    pub entries: Option<Vec<SignedEntry>>,
     /// A log segment: entries whose bytes the caller put on the relay as one blob.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub segment: Option<SegmentAppend>,
@@ -30,7 +26,7 @@ pub struct LogAppendRequest {
 #[derive(Clone, Copy, Debug)]
 pub enum AppendBody<'a> {
     /// Inline signed entries.
-    Entries(&'a [Value]),
+    Entries(&'a [SignedEntry]),
     /// One log segment.
     Segment(&'a SegmentAppend),
 }
@@ -38,7 +34,7 @@ pub enum AppendBody<'a> {
 impl LogAppendRequest {
     /// An append of inline entries.
     #[must_use]
-    pub const fn entries(database_id: String, entries: Vec<Value>) -> Self {
+    pub const fn entries(database_id: String, entries: Vec<SignedEntry>) -> Self {
         Self {
             database_id,
             entries: Some(entries),
@@ -165,8 +161,8 @@ pub enum ReadItem {
         /// The segment and a presigned download of its blob.
         segment: SegmentRef,
     },
-    /// One signed entry, the JSON of a `mutation_log::SignedEntry`.
-    Entry(#[cfg_attr(feature = "schema", schemars(with = "mutation_log::SignedEntry"))] Value),
+    /// One signed entry (boxed: the enum would otherwise trip `large_enum_variant`).
+    Entry(Box<SignedEntry>),
 }
 
 /// A stored log segment as `log.read` names it, with the `blob.get` answer for its blob. The

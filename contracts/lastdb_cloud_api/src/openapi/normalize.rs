@@ -1,12 +1,14 @@
-//! Normalize schemars output into OpenAPI component schemas with stable aliases.
+//! Normalize schemars output through the shared [`openapi_emit`] normalizer, with stable
+//! registry list schema aliases.
 
+use openapi_emit::{normalize_schemas, NormalizeOptions};
 use schemars::JsonSchema;
 use serde_json::{Map, Value};
 
 use crate::registry;
 
 /// Normalize all component schemas and rename generic registry list aliases.
-pub(super) fn schemas(mut raw: Map<String, Value>) -> Map<String, Value> {
+pub(super) fn schemas(raw: Map<String, Value>) -> Map<String, Value> {
     let aliases = [
         (
             registry::InterfaceListEntry::schema_name().into_owned(),
@@ -25,53 +27,9 @@ pub(super) fn schemas(mut raw: Map<String, Value>) -> Map<String, Value> {
             "VersionedInterfaceListDoc",
         ),
     ];
-    for (source, target) in &aliases {
-        if let Some(schema) = raw.remove(source) {
-            raw.insert((*target).to_owned(), schema);
-        }
-    }
-    for schema in raw.values_mut() {
-        normalize(schema, &aliases);
-    }
-    raw
-}
-
-fn normalize(value: &mut Value, aliases: &[(String, &str)]) {
-    let Value::Object(obj) = value else {
-        return;
-    };
-    obj.remove("$schema");
-    obj.remove("format");
-    obj.remove("default");
-    if let Some(Value::String(target)) = obj.get_mut("$ref") {
-        for prefix in ["#/$defs/", "#/definitions/"] {
-            if let Some(name) = target.strip_prefix(prefix) {
-                let name = aliases
-                    .iter()
-                    .find(|(source, _)| source == name)
-                    .map_or(name, |(_, alias)| *alias);
-                *target = format!("#/components/schemas/{name}");
-                break;
-            }
-        }
-    }
-    for key in ["properties", "$defs", "definitions"] {
-        if let Some(Value::Object(map)) = obj.get_mut(key) {
-            for child in map.values_mut() {
-                normalize(child, aliases);
-            }
-        }
-    }
-    for key in ["items", "additionalProperties"] {
-        if let Some(child) = obj.get_mut(key) {
-            normalize(child, aliases);
-        }
-    }
-    for key in ["anyOf", "oneOf", "allOf"] {
-        if let Some(Value::Array(items)) = obj.get_mut(key) {
-            for child in items {
-                normalize(child, aliases);
-            }
-        }
-    }
+    let rename: Vec<(&str, &str)> = aliases
+        .iter()
+        .map(|(source, target)| (source.as_str(), *target))
+        .collect();
+    normalize_schemas(raw, &NormalizeOptions::cloud(&rename))
 }

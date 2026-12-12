@@ -10,6 +10,7 @@ description = "The LastDB relay protocol: the one definition of every relay rout
 app_identity_crypto = { path = "../../app_identity_crypto" }
 base64 = { workspace = true }
 mutation_log = { path = "../mutation_log" }
+openapi_emit = { path = "../openapi_emit", version = "0.1.0", optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -21,7 +22,7 @@ schemars = { version = "1.0", optional = true }
 presigned = ["dep:url"]
 # The JSON Schema derives and the OpenAPI document, for the generator only. The programs that
 # speak the protocol leave it off.
-schema = ["dep:schemars", "mutation_log/schema"]
+schema = ["dep:schemars", "dep:openapi_emit", "mutation_log/schema"]
 
 [lints]
 workspace = true

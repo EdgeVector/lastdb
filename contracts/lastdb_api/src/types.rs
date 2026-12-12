@@ -142,6 +142,9 @@ pub struct Key {
     pub range: Option<String>,
 }
 
+/// App-chosen mailbox JSON. LastDB carries it without reading it (`AnyJson` in OpenAPI).
+pub type AnyJson = Value;
+
 /// Field names and JSON values defined by the schema. This file cannot list them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]

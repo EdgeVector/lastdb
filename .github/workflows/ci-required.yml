@@ -160,12 +160,12 @@ jobs:
       - name: cargo clippy (domain & canonical contract libs)
         run: >-
           cargo clippy --locked -p schema_service_core -p app_identity_crypto -p cloud_backup_protocol
-          -p mutation_log -p disk_format -p encrypted_mailbox -p lastdb_cloud_api -p lastdb_api -p relay_protocol -p usage_events --lib
+          -p mutation_log -p disk_format -p encrypted_mailbox -p lastdb_cloud_api -p lastdb_api -p openapi_emit -p relay_protocol -p usage_events --lib
           -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
       - name: cargo clippy (canonical contracts with optional features)
         run: |
           cargo clippy --locked -p disk_format -p lastdb_cloud_api -p lastdb_api \
-            -p mutation_log -p relay_protocol --features schema --lib \
+            -p mutation_log -p relay_protocol -p usage_events --features schema --lib \
             -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
           cargo clippy --locked -p disk_format -p lastdb_cloud_api -p lastdb_api \
             -p relay_protocol --features schema --bins \

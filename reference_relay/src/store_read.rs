@@ -3,14 +3,14 @@
 use std::io::ErrorKind;
 
 use relay_protocol::{error_fields, LogReadRequest};
-use serde_json::Value;
 use tokio::fs;
 
 use crate::error::{ApiError, ApiResult};
+use crate::segment::StoredLogItem;
 use crate::store::{is_hex64, require_hex64, EntryKey, Store, MAX_BATCH};
 
 impl Store {
-    /// Read a device chain from `from_seq`, returning opaque JSON values.
+    /// Read a device chain from `from_seq`, returning stored log items.
     pub(crate) async fn read_entries(
         &self,
         database_id: &str,
@@ -18,7 +18,7 @@ impl Store {
         device_id: &str,
         from_seq: u64,
         limit: usize,
-    ) -> ApiResult<(Vec<Value>, Option<String>)> {
+    ) -> ApiResult<(Vec<StoredLogItem>, Option<String>)> {
         require_hex64(device_id, error_fields::ENTRIES_DEVICE_ID)?;
         let limit = limit.clamp(1, MAX_BATCH);
         let mut seq = from_seq.max(1);
@@ -49,7 +49,7 @@ impl Store {
         device_id: &str,
         seq: &mut u64,
         limit: usize,
-    ) -> ApiResult<Vec<Value>> {
+    ) -> ApiResult<Vec<StoredLogItem>> {
         let dir = self
             .root
             .join(format!("logs/{database_id}/{node_key}/{device_id}"));
@@ -85,9 +85,9 @@ impl Store {
                 }
                 Err(_) => return Err(ApiError::unavailable(error_fields::DATA_DIR)),
             };
-            let item: Value = serde_json::from_slice(&bytes)
+            let item: StoredLogItem = serde_json::from_slice(&bytes)
                 .map_err(|_| ApiError::invalid(error_fields::ENTRIES))?;
-            let (first, last) = crate::segment::covers(key, &item)?;
+            let (first, last) = crate::segment::covers(key, &item);
             if first > *seq {
                 break;
             }
@@ -108,7 +108,7 @@ impl Store {
         from_device: Option<&str>,
         from_seq: u64,
         limit: usize,
-    ) -> ApiResult<(Vec<Value>, Option<String>)> {
+    ) -> ApiResult<(Vec<StoredLogItem>, Option<String>)> {
         require_hex64(writer_key, error_fields::WRITER_KEY)?;
         if let Some(device) = from_device {
             require_hex64(device, error_fields::CURSOR)?;
