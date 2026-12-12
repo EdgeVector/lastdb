@@ -791,7 +791,9 @@ the list, for `read`, for `write`, or for both:
 ```
 
 `lastdb app publish` replaces each named schema with a pair: the name and the
-definition ID of the manifest's own declaration of that schema. It computes the ID
+definition ID of the manifest's own declaration of that schema. The definition ID is the schema id:
+SHA-256 over the schema's name, primary key and field names and types (`schema_types::schema_id`);
+a change to a description, a display name or a field mark keeps it. Publish computes the ID
 the way the node does when it stores the schema, so the node does not need to hold
 the new version yet. A name that the manifest does not declare is refused. When the
 node holds an older definition of a schema, publish prints a note and goes on.

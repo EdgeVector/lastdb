@@ -82,10 +82,10 @@ pub const ALTERNATE_KEY_DOMAIN: &[u8] = b"lastdb:alternate-key:v1";
 pub const ALTERNATE_KEY_WORK_ID: &str = "48wzG0d8ZbXFyeaajru1tsIeSjp9km2J7hbtlfEwi5g";
 /// Record revision SHA-256 domain tag.
 pub const RECORD_REVISION_DOMAIN: &[u8] = b"lastdb-record-revision-v2\0";
-/// Schema identity hash SHA-256 domain tag.
-pub const SCHEMA_IDENTITY_DOMAIN: &[u8] = b"lastdb:record-schema:v1\0";
-/// Portable schema definition ID SHA-256 domain tag.
-pub const PORTABLE_SCHEMA_DEF_DOMAIN: &[u8] = b"lastdb:portable-schema-definition:v1\0";
+/// Schema id SHA-256 domain tag: the id is this tag and the JCS form of the
+/// schema's identity document (`schema_types::schema_id`). It is the catalog
+/// identity and the portable definition id at once.
+pub const SCHEMA_ID_DOMAIN: &[u8] = b"lastdb:schema-id:v2\0";
 /// Replay schema-replace receipt SHA-256 domain tag.
 pub const REPLAY_SCHEMA_REPLACE_DOMAIN: &[u8] = b"lastdb-personal-schema-replace-v1";
 /// Replay schema-drop receipt SHA-256 domain tag.
