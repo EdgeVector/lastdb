@@ -8,12 +8,14 @@ are unpublished generators. Both SDKs use the same SDK version (2.0.0 today);
 the wire contract changed).
 Workflow: `.github/workflows/sdk-release.yml`. Package check: `scripts/release/sdk_package_check.py`.
 
-The SDKs speak exactly one LastDB `api_version` and carry no supported range, so
+The SDKs speak exactly one `app_api_version` and carry no supported range, so
 there is no older-node compatibility proof. `Client.checkVersion` /
-`check_version` refuses a node whose `api_version` or `app_api_version` differs.
-The contracts gate (`scripts/ci/check_contracts.py`) fails a PR that raises
-`API_VERSION` without also raising `@lastdb/app-sdk`, `lastdb_app_client`, and
-`lastdb_api`, so every contract change ships a matching published SDK. The app
+`check_version` refuses a node whose `app_api_version` differs; `api_version` is
+not compared. The SDK major version is `APP_API_VERSION`. The contracts gate
+(`scripts/ci/check_contracts.py`) fails a PR that raises `API_VERSION` without
+also raising `@lastdb/app-sdk`, `lastdb_app_client`, and `lastdb_api`, so the
+packages always match the documents they are generated from. An app does not
+have to move with those releases. The app
 contract check of `ci-required` proves the contract on the node of the same commit.
 
 ## One time, by the owner

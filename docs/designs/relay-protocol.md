@@ -855,9 +855,10 @@ made required, a changed type or a removed route is a breaking change and needs 
 - An addition that every relay in use already serves needs no `Feature`: the relay adds first,
   as before.
 - `ci-required` job `contracts` regenerates `contracts/snapshots/lastdb-cloud-relay.openapi.json`
-  and fails when the committed file differs. Like every generated contract document, a change to it
-  requires a new `API_VERSION` (`contracts/lastdb_api/src/version.rs`) in the same PR. There is no
-  breaking-change label.
+  and fails when the committed file differs. Within one `PROTOCOL` what exists in that document
+  never changes; a change to a route or type that exists, or a removal, requires a higher `PROTOCOL`
+  (`contracts/relay_protocol/src/lib.rs`) in the same PR. A new route or type is an addition. There
+  is no breaking-change label.
 - LastDB Cloud builds its relay from the same crates through its `fold/` submodule (`contracts/relay_protocol`
   and `contracts/mutation_log`), so the relay it deploys carries the contract of that `fold/` commit.
 - The rules behind the shapes that every relay and client must apply the same way are compiled in

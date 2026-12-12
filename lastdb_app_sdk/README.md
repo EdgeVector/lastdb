@@ -22,9 +22,10 @@ workspace), and `build`, `typecheck`, `lint` and `prepack` run it first. The npm
 compiled `dist/`, so an app that installs it needs neither. The Rust client `lastdb_app_client` is generated from the same documents and has the
 same methods.
 
-There is one protocol version. `LASTDB_API_VERSION` and `LASTDB_APP_API_VERSION` must equal the
-node's `api_version` and `app_api_version` exactly; `checkVersion()` checks both and throws
-`NodeVersionError` otherwise. There is no supported range.
+An app checks one version. `LASTDB_APP_API_VERSION` must equal the node's `app_api_version`
+exactly; `checkVersion()` checks it and throws `NodeVersionError` otherwise. There is no supported
+range. The node's `api_version` belongs to one LastDB build and is not compared: within one app API
+version, what exists in the app API never changes, so the SDK's major version is the app API version.
 
 ## Install
 

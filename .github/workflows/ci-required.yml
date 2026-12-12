@@ -312,7 +312,7 @@ jobs:
   # verify byte-for-byte equality with `contracts/snapshots/`, and apply the one version
   # rule: a snapshot change <=> an API_VERSION change in the same change. No labels.
   contracts:
-    name: Canonical contracts (generated, one API_VERSION)
+    name: Canonical contracts (generated, one version each)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -360,12 +360,21 @@ jobs:
           retention-days: 14
           overwrite: true
           if-no-files-found: ignore
-      - name: Verify snapshots and the API_VERSION rule
+      - name: Verify snapshots and one version per contract
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || '' }}
         run: |
           base="$BASE_SHA"
           if [ "${GITHUB_EVENT_NAME}" = "pull_request" ] && git rev-parse --verify -q HEAD^2 >/dev/null 2>&1; then
+            base="$(git rev-parse HEAD^1)"
+          fi
+          # A manual run and a first push carry no base. The gate refuses to run without
+          # one, so compare with the parent commit.
+          case "$base" in
+            ''|*[!0]*) ;;
+            *) base="" ;;
+          esac
+          if [ -z "$base" ]; then
             base="$(git rev-parse HEAD^1)"
           fi
           python3 scripts/ci/check_contracts.py \

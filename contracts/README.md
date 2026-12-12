@@ -11,9 +11,26 @@ normative wire or disk specification.
 
 ## Structure and change rule
 
-One rule for every contract: CI regenerates each snapshot from the crates and requires byte
-equality, and a change to any snapshot ships with a higher `API_VERSION` in the same change
-(`scripts/ci/check_contracts.py`). There are no break-glass labels and no compatibility modes.
+CI regenerates each snapshot from the crates and requires byte equality. Each contract has one
+version number, and `scripts/ci/check_contracts.py` holds it to one of two rules against the base
+commit. There are no break-glass labels and no compatibility modes.
+
+| Contract | The two sides | Number | Snapshot | Rule |
+|---|---|---|---|---|
+| App socket | an installed app, the node | `APP_API_VERSION` | `lastdb-app-api.openapi.json` | 2 |
+| Owner socket and CLI | the `lastdb` CLI, the daemon (one build) | `API_VERSION` | `lastdb-owner-api.openapi.json`, `lastdb-api-surface.json` | 1 |
+| Relay and signed entry | a node, LastDB Cloud | `relay_protocol::PROTOCOL` | `lastdb-cloud-relay.openapi.json` | 2 |
+| Cloud API | a node or CLI, LastDB Cloud | `CLOUD_API_VERSION` | `lastdb-cloud.openapi.json` | 2 |
+| Home | a node and its own disk | `HOME_FORMAT` | `disk-format.manifest.json`, `schema-ids.json` | 1 |
+
+- **Rule 1** (the two sides are one build, or the bytes are stored): the snapshot changed if and
+  only if the number changed.
+- **Rule 2** (the two sides are released apart): what exists never changes. A new path, schema or
+  action is an addition and needs no new number. A change to anything that exists, or a removal,
+  needs a higher number, and a higher number without such a change is refused. `description` text
+  is not a shape.
+
+An app and an SDK check `APP_API_VERSION` only. `API_VERSION` belongs to one LastDB build.
 
 | Path | Contract | Generated Snapshot(s) |
 |---|---|---|
@@ -69,9 +86,10 @@ registry app.
    and the OpenAPI snapshot read both from there. The closed crates are `lastdb_api`,
    `lastdb_cloud_api`, `relay_protocol`, `encrypted_mailbox`, and the signed proposal documents of
    `mutation_log`.
-3. **Version bump on any change:** any change to `lastdb-app-api.openapi.json` or
-   `lastdb-owner-api.openapi.json` bumps `API_VERSION` in the same change. `lastdb_api` has no
-   old formats, no fallbacks, no minimum supported versions and no compatibility shims.
+3. **One version per contract:** a change to `lastdb-owner-api.openapi.json` or the socket
+   surface bumps `API_VERSION` in the same change; a change to something that exists in
+   `lastdb-app-api.openapi.json` bumps `APP_API_VERSION` (see the table above). `lastdb_api` has
+   no old formats, no fallbacks, no minimum supported versions and no compatibility shims.
 4. **Other contracts:** `relay_protocol`, `mutation_log`, `lastdb_cloud_api` and `disk_format`
    follow the same rule: no old formats, no read fallbacks, no retired tombstones.
 5. **CLI `--json` is contract:** a CLI `--json` output that programs read is a closed type of

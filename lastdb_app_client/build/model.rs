@@ -89,7 +89,6 @@ pub struct Operation {
 }
 
 pub struct Model {
-    pub api_version: u64,
     pub app_api_version: u64,
     pub socket: Vec<(&'static str, String)>,
     pub codes: Vec<String>,
@@ -288,15 +287,17 @@ fn version(doc: &Value) -> Option<u64> {
 
 /// The whole SDK model of the two documents.
 pub fn build(app: &Value, owner: &Value) -> Fallible<Model> {
-    let api_version = version(app)
-        .filter(|v| Some(*v) == version(owner))
-        .ok_or("info.version: the app and owner documents must carry one decimal api version")?;
     let app_api_version = app
         .get("x-lastdb-app-api-version")
         .and_then(Value::as_u64)
         .ok_or("x-lastdb-app-api-version: missing or not an integer")?;
+    if version(app) != Some(app_api_version) {
+        return Err(
+            "info.version: the app document must carry x-lastdb-app-api-version as its decimal version"
+                .into(),
+        );
+    }
     let mut model = Model {
-        api_version,
         app_api_version,
         socket: socket_rule(app, owner)?,
         codes: Vec::new(),

@@ -14,6 +14,14 @@
 //! The `lastdb-cloud-openapi` binary (feature `schema`) emits
 //! `contracts/snapshots/lastdb-cloud.openapi.json`.
 
+/// The non-relay LastDB Cloud API version.
+///
+/// A node or CLI and LastDB Cloud are released apart. Within one version every route and
+/// type that exists stays as it is; a new route or type is an addition. A change to
+/// anything that exists, or a removal, raises this number
+/// (`scripts/ci/check_contracts.py`).
+pub const CLOUD_API_VERSION: u32 = 1;
+
 pub mod auth;
 pub mod decode;
 pub mod mailbox;

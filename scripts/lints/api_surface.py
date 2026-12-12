@@ -17,8 +17,8 @@ not name exactly the `/v1/x/<name>` routes, or when an app behavior names a `sin
 `APP_API_VERSION`. The SDKs take their routes and versions from the generated contract
 clients (`scripts/ci/ts_sdk_gen.py`, `lastdb_app_client/build.rs`), not from this file.
 
-There is one version and no supported range. The version rule (any change to a snapshot
-changes `API_VERSION` in the same change) is `scripts/ci/check_contracts.py`.
+There is no supported range. The version rules (one number per contract; any change to this
+surface changes `API_VERSION` in the same change) are `scripts/ci/check_contracts.py`.
 
 `app_behaviors` is the list `APP_BEHAVIORS` of `contracts/lastdb_api/src/behaviors.rs`: what
 an installed app may rely on. `scripts/operations/app_contract_conformance.py` proves each

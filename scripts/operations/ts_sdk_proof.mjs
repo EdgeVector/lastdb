@@ -5,7 +5,6 @@ import { pathToFileURL } from 'node:url';
 const sdkUrl = pathToFileURL(process.env.TS_SDK_ENTRY).href;
 const {
   ConflictError,
-  LASTDB_API_VERSION,
   LASTDB_APP_API_VERSION,
   SchemaAbsentError,
   apiError,
@@ -29,7 +28,6 @@ async function read(client, reads) {
 
 const owner = connect({ appId, socketPath: ownerSock });
 const ver = await owner.checkVersion();
-assert.equal(ver.api_version, LASTDB_API_VERSION);
 assert.equal(ver.app_api_version, LASTDB_APP_API_VERSION);
 ok('connect + checkVersion on owner socket');
 

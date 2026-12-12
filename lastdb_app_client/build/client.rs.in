@@ -73,25 +73,20 @@ impl Client {
         self.app_id.as_deref()
     }
 
-    /// `GET /api/version`, and [`Error::VersionMismatch`] when the node's versions are not
-    /// this client's.
+    /// `GET /api/version`, and [`Error::VersionMismatch`] when the node's `app_api_version`
+    /// is not this client's. `api_version` belongs to one LastDB build and is not compared.
     ///
     /// # Errors
     /// [`Error::VersionMismatch`], or what [`Client::version`] returns.
     pub fn check_version(&self) -> Result<VersionReply> {
         let node = self.version(&CallOptions::NONE)?;
-        for (field, client, reported) in [
-            ("api_version", lastdb_api::API_VERSION, node.api_version),
-            ("app_api_version", lastdb_api::APP_API_VERSION, node.app_api_version),
-        ] {
-            if client != reported {
-                return Err(Error::VersionMismatch {
-                    field,
-                    client,
-                    node: reported,
-                    build: node.build,
-                });
-            }
+        if node.app_api_version != lastdb_api::APP_API_VERSION {
+            return Err(Error::VersionMismatch {
+                field: "app_api_version",
+                client: lastdb_api::APP_API_VERSION,
+                node: node.app_api_version,
+                build: node.build,
+            });
         }
         Ok(node)
     }

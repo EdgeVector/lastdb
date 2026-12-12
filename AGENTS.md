@@ -203,8 +203,9 @@ The app contract is the only thing LastDB and an app share. It has two parts:
 
 - The shape of the app API: the `lastdb_api` contract crate, generated as
   `contracts/snapshots/lastdb-app-api.openapi.json` and gated by the `contracts`
-  job (a change to a generated document requires a new `API_VERSION` in the
-  same PR, and the reverse).
+  job (within one `APP_API_VERSION` what exists never changes; a change to
+  something that exists, or a removal, requires a higher `APP_API_VERSION` in the
+  same PR).
 - The behaviors an installed app may rely on: `APP_BEHAVIORS` in
   `contracts/lastdb_api/src/behaviors.rs`, copied into
   `contracts/snapshots/lastdb-api-surface.json` as `app_behaviors`.

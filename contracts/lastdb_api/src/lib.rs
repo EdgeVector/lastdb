@@ -11,9 +11,10 @@
 //!   is record field values ([`FieldValues`]) and app-chosen mailbox payloads.
 //! - [`route::ROUTES`] lists every route. Each route is a marker type that implements
 //!   [`Route`] with its method, path, request type and reply type.
-//! - Any change to a type here changes the generated OpenAPI documents and bumps
-//!   [`API_VERSION`] in the same change. A node and a client agree on one version; there
-//!   is no supported range and no compatibility shape.
+//! - Any change to a type here changes the generated OpenAPI documents. A change to the
+//!   owner document or the socket surface bumps [`API_VERSION`] in the same change. A change
+//!   to something that exists in the app document bumps [`APP_API_VERSION`]; an addition
+//!   does not. There is no supported range and no compatibility shape.
 //!
 //! The crate is pure data and pure validation: no filesystem, network, clock, randomness
 //! or runtime dependencies. Feature `schema` adds the JsonSchema derives. The unpublished

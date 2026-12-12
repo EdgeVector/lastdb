@@ -121,7 +121,6 @@ pub fn generate(model: &Model) -> Fallible<String> {
         .collect();
     let types = TYPES
         .replace("@@REEXPORTS@@", &reexports)
-        .replace("@@API_VERSION@@", &model.api_version.to_string())
         .replace("@@APP_API_VERSION@@", &model.app_api_version.to_string())
         .replace("@@SOCKET@@", &socket.join("\n"))
         .replace("@@RETRYABLE@@", &retryable.join("\n"))

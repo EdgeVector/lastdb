@@ -12,7 +12,7 @@ use lastdb_api::limits::{
     MANIFEST_ACCESS_ENTRIES, MAX_MUTATIONS, READS_PER_REQUEST, READ_PAGE_CAP, READ_PAGE_DEFAULT,
 };
 use lastdb_api::route::Surface;
-use lastdb_api::version::{API_VERSION, APP_API_VERSION};
+use lastdb_api::version::APP_API_VERSION;
 
 mod normalize;
 mod owner;
@@ -81,7 +81,7 @@ pub fn app_api_document() -> Value {
         "openapi": "3.1.0",
         "info": {
             "title": "LastDB app API",
-            "version": API_VERSION.to_string(),
+            "version": APP_API_VERSION.to_string(),
             "description": format!(
                 "{GENERATED_MARK} by `cargo run -p lastdb_api_openapi --features schema --bin lastdb-api-openapi`. Do not edit: change the types under `contracts/lastdb_api`. The app API lastdbd serves: POST /v1/read, POST /v1/write, and the extensions under /v1/x/<name>, each a POST. info.version is the node api_version; any change to this document changes it. x-lastdb-app-api-version is the one app API version the node binds. The app socket accepts a request body of at most {APP_MAX_BODY_BYTES} bytes. The owner socket does not use that cap. Every request object and every reply object is closed: an unknown field is refused. Every refusal is an ErrorEnvelope. A read that fails one item returns HTTP 200 and puts the same error envelope in that item."
             )
