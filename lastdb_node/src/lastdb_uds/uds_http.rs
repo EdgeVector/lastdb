@@ -1,10 +1,13 @@
 //! Minimal HTTP/1.1 framing and connection deadlines for the Unix-domain socket.
 
-use std::io::{self, BufRead, IoSlice, Read, Write};
+use std::io::{self, BufRead, Read};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use fold_db::access::AccessContext;
+
+mod write;
+use write::{write_with_budget, DeadlineStream};
 
 pub const MAX_LINE_LEN: usize = 8 * 1024;
 pub const MAX_HEADERS_TOTAL: usize = 64 * 1024;
@@ -236,12 +239,46 @@ fn read_body(
     Ok(body)
 }
 
-/// Owner socket. Other tools read this body. The app socket uses [`APP_QUEUE_FULL_BODY`].
-pub(super) const OWNER_QUEUE_FULL_BODY: &[u8] =
-    br#"{"status":"busy","error":"uds_worker_queue_full"}"#;
-/// App API error shape: a whole-request `busy`. Kept with `Retry-After: 1`.
+/// The owner socket's refusal of a connection that its full worker queue turned away.
+pub(super) const OWNER_QUEUE_FULL_BODY: &[u8] = br#"{"error":{"code":"uds_worker_queue_full","message":"the owner socket is busy","detail":{"status":"busy","error":"uds_worker_queue_full"}}}"#;
+/// The app socket's full queue: a whole-request `busy`. Kept with `Retry-After: 1`.
 pub(super) const APP_QUEUE_FULL_BODY: &[u8] =
     br#"{"error":{"code":"busy","message":"the app socket is busy"}}"#;
+
+/// The reason phrase of an HTTP status this node answers with.
+#[must_use]
+pub const fn reason_phrase(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        202 => "Accepted",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        402 => "Payment Required",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        409 => "Conflict",
+        413 => "Payload Too Large",
+        422 => "Unprocessable Entity",
+        423 => "Locked",
+        429 => "Too Many Requests",
+        431 => "Request Header Fields Too Large",
+        503 => "Service Unavailable",
+        505 => "HTTP Version Not Supported",
+        507 => "Insufficient Storage",
+        _ => "Internal Server Error",
+    }
+}
+
+/// A refusal at `status` with the one error envelope as its body.
+#[must_use]
+pub fn envelope_response(status: u16, error: lastdb_api::Error) -> UdsResponse {
+    let body = serde_json::to_vec(&lastdb_api::ErrorEnvelope::from(error)).unwrap_or_else(|_| {
+        br#"{"error":{"code":"internal","message":"internal error"}}"#.to_vec()
+    });
+    UdsResponse::new(status, reason_phrase(status), body)
+        .with_header("Content-Type", "application/json")
+}
 
 pub(super) fn write_busy_and_close(stream: &mut UnixStream, body: &[u8]) -> io::Result<()> {
     let resp = UdsResponse::new(503, "Service Unavailable", body.to_vec())
@@ -250,110 +287,33 @@ pub(super) fn write_busy_and_close(stream: &mut UnixStream, body: &[u8]) -> io::
     write_with_budget(stream, &resp, Duration::from_secs(2))
 }
 
-struct DeadlineStream<'a>(&'a UnixStream, Instant);
-
-impl DeadlineStream<'_> {
-    fn arm(&self, set: impl Fn(Option<Duration>) -> io::Result<()>) -> io::Result<()> {
-        let rem = self.1.saturating_duration_since(Instant::now());
-        if rem.is_zero() {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "uds: aggregate per-connection deadline exhausted",
-            ));
-        }
-        set(Some(rem))
-    }
-}
-
-impl Read for DeadlineStream<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.arm(|d| self.0.set_read_timeout(d))?;
-        self.0.read(buf)
-    }
-}
-
-impl Write for DeadlineStream<'_> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.arm(|d| self.0.set_write_timeout(d))?;
-        self.0.write(buf)
-    }
-    fn write_vectored(&mut self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
-        self.arm(|d| self.0.set_write_timeout(d))?;
-        self.0.write_vectored(bufs)
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        self.0.flush()
-    }
-}
-
-fn write_with_budget(
-    stream: &mut UnixStream,
-    resp: &UdsResponse,
-    budget: Duration,
-) -> io::Result<()> {
-    let mut head: Vec<u8> = Vec::with_capacity(256);
-    write!(
-        head,
-        "HTTP/1.1 {} {}\r\nContent-Length: {}\r\nConnection: close\r\n",
-        resp.status,
-        resp.reason,
-        resp.body.len()
-    )?;
-    for (n, v) in &resp.headers {
-        if !n.eq_ignore_ascii_case("content-length") && !n.eq_ignore_ascii_case("connection") {
-            write!(head, "{n}: {v}\r\n")?;
-        }
-    }
-    head.extend_from_slice(b"\r\n");
-    let mut w = DeadlineStream(stream, Instant::now() + budget);
-    write_head_and_body(&mut w, &head, &resp.body)?;
-    w.flush()?;
-    let _ = stream.shutdown(std::net::Shutdown::Write);
-    Ok(())
-}
-
-/// The head and the body in one `writev` when the socket buffer takes them,
-/// rather than one write for each header line and then the body.
-fn write_head_and_body(w: &mut impl Write, head: &[u8], body: &[u8]) -> io::Result<()> {
-    let (mut head, mut body) = (head, body);
-    while !head.is_empty() {
-        let n = match w.write_vectored(&[IoSlice::new(head), IoSlice::new(body)]) {
-            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
-            Ok(n) => n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
-        };
-        if n < head.len() {
-            head = &head[n..];
-        } else {
-            body = &body[n - head.len()..];
-            head = &[];
-        }
-    }
-    w.write_all(body)
-}
-
 pub enum Received {
     Ready(UdsRequest, AccessContext),
     Finished,
     BodyTooLarge(UdsRequest),
 }
 
-fn http_refusal(err: &HttpErr) -> Option<(u16, &'static str)> {
+fn http_refusal(err: &HttpErr) -> Option<(u16, lastdb_api::ErrorCode, &'static str)> {
+    use lastdb_api::ErrorCode;
     match err {
         HttpErr::Silent => None,
-        HttpErr::Bad => Some((400, "Bad Request")),
-        HttpErr::Version => Some((505, "HTTP Version Not Supported")),
-        HttpErr::HeadersLarge => Some((431, "Request Header Fields Too Large")),
-        HttpErr::BodyLarge => Some((413, "Payload Too Large")),
+        HttpErr::Bad => Some((400, ErrorCode::InvalidRequest, "malformed HTTP request")),
+        HttpErr::Version => Some((
+            505,
+            ErrorCode::InvalidRequest,
+            "only HTTP/1.0 and HTTP/1.1 are served",
+        )),
+        HttpErr::HeadersLarge => Some((431, ErrorCode::TooLarge, "request headers are too large")),
+        HttpErr::BodyLarge => Some((413, ErrorCode::TooLarge, "request body is too large")),
     }
 }
 
 fn refuse_http(stream: &mut UnixStream, err: &HttpErr) -> io::Result<Received> {
-    let Some((status, reason)) = http_refusal(err) else {
+    let Some((status, code, message)) = http_refusal(err) else {
         return Ok(Received::Finished);
     };
-    finish_connection(stream, &UdsResponse::new(status, reason, reason.into()))?;
+    let response = envelope_response(status, lastdb_api::Error::new(code, message));
+    finish_connection(stream, &response)?;
     Ok(Received::Finished)
 }
 

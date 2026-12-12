@@ -6,7 +6,7 @@ In-repo, single-process, local-filesystem relay harness implementing `relay_prot
 
 - Runs as a single process bound to loopback (`--listen 127.0.0.1:0`, or embedded in-process by `lastdb dev`) and persists logs, segments, blobs, and presign state under a local `--data-dir`.
 - Verifies HTTP `nodeSignature` headers and gates log/blob access from a per-database grant index rebuilt on open from publisher-signed `birth` and `grant` entries.
-- Supports proof-only fault injection and rate/size simulation flags (`--max-blob-bytes`, `--refuse-first`, upload/download throttling, and `--announce-revision`), and includes the `entry_audit` verification binary.
+- Supports proof-only fault injection and rate/size simulation flags (`--max-blob-bytes`, `--refuse-first`, and upload/download throttling), and includes the `entry_audit` verification binary.
 
 ## Scope ceiling (hard boundary)
 

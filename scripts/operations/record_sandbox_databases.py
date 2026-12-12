@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 
+from v1_records import contract  # noqa: E402
 from record_runs import require
 
 DB_ADMIN_APP = "dbadminproof"
@@ -15,10 +16,9 @@ PREP_SCHEMA = {
     "name": PREP_SCHEMA_NAME,
     "schema_type": "Hash",
     "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
-    "fields": {
-        "id": {"type": "String", "description": "item id"},
-        "body": {"type": "String"},
-    },
+    "fields": ["id", "body"],
+    "field_types": {"id": "String", "body": "String"},
+    "field_descriptions": {"id": "item id", "body": "item body"},
 }
 
 DB_ADMIN_SCRIPT = """#!/usr/bin/env python3
@@ -43,8 +43,7 @@ if sys.platform == "darwin":
     finally:
         s.close()
 else:
-    for sock_name in ("owner.sock", "folddb.sock"):
-        (Path(home) / sock_name).unlink(missing_ok=True)
+    (Path(home) / "owner.sock").unlink(missing_ok=True)
 
 for attempt in (1, 2):
     prep = subprocess.run(
@@ -90,8 +89,7 @@ conn.close()
 assert resp.status == 403 and body["error"]["code"] == "permission_denied", (resp.status, body)
 
 if sys.platform != "darwin":
-    for sock_name in ("owner.sock", "folddb.sock"):
-        (Path(home) / sock_name).unlink(missing_ok=True)
+    (Path(home) / "owner.sock").unlink(missing_ok=True)
 contact_env = dict(os.environ)
 if sys.platform != "darwin":
     contact_env["LASTDB_DISABLE_APP_SANDBOX"] = "1"
@@ -138,15 +136,15 @@ def exercise(node, cli, work_id, install_local_app):
         apps_root, TARGET_PREPARE_APP, [], "#!/bin/sh\ntrue\n",
         access={"read": "*", "write": "*", "extensions": []}, schemas=[PREP_SCHEMA],
     )
-    node.call("/api/apps/register", {
+    node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION,
         "app": DB_ADMIN_APP, "data": str(d_data),
         "access": {"read": [], "write": [], "extensions": ["databases"]},
     })
-    node.call("/api/apps/register", {
+    node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION,
         "app": NO_DBS_APP, "data": str(n_data),
         "access": {"read": [], "write": [], "extensions": []},
     })
-    node.call("/api/apps/register", {
+    node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION,
         "app": TARGET_PREPARE_APP, "data": str(t_data),
         "access": {"read": "*", "write": "*", "extensions": []},
     })

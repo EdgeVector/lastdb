@@ -48,13 +48,20 @@ exercises the actual app API and the manifest's grants on that build.
 
 ### Add a title field
 
-In `lastdb-app.json`, add `note_title` to the `Note` schema's `fields` object
-alongside `note_id` and `note_text`.
+In `lastdb-app.json`, add `note_title` to the `Note` schema's `fields` list
+after `note_id` and `note_text`, and give it a type and a description.
 
 ```json
-"note_title": {
-  "type": "String",
-  "description": "Title of the note."
+"fields": ["note_id", "note_text", "note_title"],
+"field_types": {
+  "note_id": "String",
+  "note_text": "String",
+  "note_title": "String"
+},
+"field_descriptions": {
+  "note_id": "Stable opaque identifier of this note.",
+  "note_text": "Body of the note.",
+  "note_title": "Title of the note."
 }
 ```
 
@@ -63,9 +70,9 @@ In `app.ts`, replace the `db.write` call with a write that includes `note_id`,
 
 ```ts
 const title = 'My first note';
-const write = await db.write([
-  { schema, op: 'create', key, record: { note_id: id, note_text: text, note_title: title } },
-]);
+const write = await db.write({
+  mutations: [{ schema, op: 'create', key, record: { note_id: id, note_text: text, note_title: title } }],
+});
 ```
 
 Extend the readback check and print the title and text from the returned
@@ -99,26 +106,30 @@ disposable node is removed afterward.
 ### Add the SDK to an existing app
 
 Keep the dependency pin and lockfile in the app checkout. These are the
-install paths for SDK version 0.29.1.
+install paths for SDK version 1.0.0. The SDK speaks exactly one LastDB
+`api_version`; pin the SDK release that matches the LastDB you target.
 
 **TypeScript** uses the published npm package.
 
 ```sh
-bun add --exact @lastdb/app-sdk@0.29.1
+bun add --exact @lastdb/app-sdk@1.0.0
 ```
 
 **Rust** uses this entry under `[dependencies]` in `Cargo.toml`.
 
 ```toml
-lastdb_app_client = "=0.29.1"
+lastdb_app_client = "=1.0.0"
 ```
 
 Commit `Cargo.lock` for a Rust app. Run `lastdb dev check` from the app
 checkout to validate `lastdb-app.json`, prepare dependencies, and run the
 manifest probe against an isolated node before publishing. See the
 [TypeScript SDK](../lastdb_app_sdk/README.md) and
-[Rust client](../lastdb_app_client/src/lib.rs) for the request and result
-types. Both speak the [same app API](app-api.md). To exercise sharing, see
+[Rust client](../lastdb_app_client/src/lib.rs). Neither defines a wire type:
+every request, reply and error is a type of the `lastdb_api` contract crate
+(the Rust client re-exports it). Both speak the [same app API](app-api.md).
+The manifest declares `"app_api_version": 2`; a node registers no app that
+declares another version. To exercise sharing, see
 the [multi-node Org recipe](../lastdb_app_sdk/README.md#run-a-local-org).
 
 Generated references, built from source, are on the docs site: the

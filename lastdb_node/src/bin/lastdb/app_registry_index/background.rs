@@ -24,9 +24,6 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-
 use super::managed;
 use super::managed_manifest::InstallPlan;
 
@@ -40,13 +37,7 @@ const MAX_FOLLOWERS: usize = 4;
 const MAX_ARGS: usize = 32;
 const LOG_ROTATE_BYTES: u64 = 4 * 1024 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct BackgroundCommand {
-    pub command: String,
-    #[serde(default)]
-    pub args: Vec<String>,
-}
+pub(crate) use lastdb_api::local::BackgroundCommand;
 
 /// Each follower names one of the app's own link commands (lowercase set).
 pub(super) fn validate(
@@ -81,24 +72,12 @@ pub(super) fn validate(
 }
 
 /// Print the followers for install consent.
-pub(crate) fn print_background(install: &Value) {
-    for follower in install
-        .get("background")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let Some(command) = follower.get("command").and_then(Value::as_str) else {
-            continue;
-        };
-        let args: Vec<&str> = follower
-            .get("args")
-            .and_then(Value::as_array)
-            .map(|args| args.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default();
+pub(crate) fn print_background(install: &lastdb_api::local::AppInstall) {
+    for follower in &install.background {
         eprintln!(
-            "    background (LastDB keeps it running): {command} {}",
-            args.join(" ")
+            "    background (LastDB keeps it running): {} {}",
+            follower.command,
+            follower.args.join(" ")
         );
     }
 }
@@ -206,7 +185,7 @@ fn wanted() -> Result<BTreeSet<Key>, String> {
         let Ok(plan) = InstallPlan::load(&current.join("source"), &app) else {
             continue;
         };
-        for follower in plan.background {
+        for follower in plan.install.background {
             keys.insert(Key {
                 app: app.clone(),
                 sha: receipt.sha.clone(),

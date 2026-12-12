@@ -14,7 +14,10 @@ pub(super) struct StatusListings {
 }
 
 impl StatusListings {
-    pub(super) fn current_key(&mut self, r: &host::ManagedReceipt) -> Result<Option<String>, String> {
+    pub(super) fn current_key(
+        &mut self,
+        r: &host::ManagedAppReceiptFile,
+    ) -> Result<Option<String>, String> {
         use super::super::advisor::registry::{resolve_environment, RegistryClient};
         if r.trust == "local-checkout" {
             return Ok(None);
@@ -47,7 +50,7 @@ pub(super) struct StatusLine {
 impl StatusLine {
     pub(super) fn installed(
         app: &str,
-        r: &host::ManagedReceipt,
+        r: &host::ManagedAppReceiptFile,
         state: &str,
         probe: Option<&str>,
         key: Option<Result<Option<String>, String>>,
@@ -56,7 +59,10 @@ impl StatusLine {
         if let Some(p) = probe {
             let first = p.lines().next().unwrap_or("probe failed");
             let first = registry::private_lists::redact_locator(first);
-            problems.push(format!("probe failed: {}", first.chars().take(80).collect::<String>()));
+            problems.push(format!(
+                "probe failed: {}",
+                first.chars().take(80).collect::<String>()
+            ));
         }
         if state == "inactive" {
             problems.push("inactive".to_owned());
@@ -80,7 +86,11 @@ impl StatusLine {
                 r.publisher.chars().take(8).collect(),
                 r.listing.lastdb_build.clone(),
                 installed,
-                if problems.is_empty() { "-".to_owned() } else { problems.join("; ") },
+                if problems.is_empty() {
+                    "-".to_owned()
+                } else {
+                    problems.join("; ")
+                },
             ],
             fix,
         }
@@ -98,7 +108,10 @@ impl StatusLine {
                 dash(),
                 dash(),
                 dash(),
-                format!("not installed: {}", first.chars().take(80).collect::<String>()),
+                format!(
+                    "not installed: {}",
+                    first.chars().take(80).collect::<String>()
+                ),
             ],
             fix: None,
         }
@@ -110,7 +123,16 @@ pub(super) fn print_status_table(lines: &[StatusLine]) {
         println!("no managed apps installed");
         return;
     }
-    let head = ["APP", "VERSION", "SHA", "CHANNEL", "PUBLISHER", "LASTDB BUILD", "INSTALLED", "PROBLEM"];
+    let head = [
+        "APP",
+        "VERSION",
+        "SHA",
+        "CHANNEL",
+        "PUBLISHER",
+        "LASTDB BUILD",
+        "INSTALLED",
+        "PROBLEM",
+    ];
     let mut widths = head.map(str::len);
     for line in lines {
         for (w, c) in widths.iter_mut().zip(&line.cells) {

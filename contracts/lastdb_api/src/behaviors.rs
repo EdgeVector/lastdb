@@ -12,7 +12,8 @@
 //! - An entry is a promise for the life of an app API version. Add an entry at any time.
 //!   Its `since` is the `APP_API_VERSION` that first promised it.
 //! - A `promise` may be made sharper. It may not be made weaker.
-//! - Remove an entry only together with a higher `MIN_SUPPORTED_APP_API_VERSION`.
+//! - Remove an entry only together with a higher `APP_API_VERSION`. A node serves one app
+//!   API version, so the removal ends support for apps built against the old one.
 //!   `scripts/lints/api_surface.py --check --base <rev>` refuses a removal without it.
 //! - Every entry has exactly one case of the same id in the conformance script, and
 //!   the script fails on an entry without a case and on a case without an entry.

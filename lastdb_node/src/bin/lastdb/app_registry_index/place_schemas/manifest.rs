@@ -6,17 +6,17 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use fold_db::schema::types::DeclarativeSchemaDefinition;
+use lastdb_api::{DatabasesRetention, DatabasesSchema};
 use lastdb_node::exec::normalize_app_manifest_schema;
-use schema_types::expand_manifest_schema;
-use serde_json::Value;
 
-use super::super::str_err;
 use super::definition_id;
 
 #[derive(Clone)]
 pub(super) struct Prepared {
     pub(super) schema: DeclarativeSchemaDefinition,
-    pub(super) retention: Option<Value>,
+    /// The manifest schema form carries no retention, so this is `None` for every
+    /// manifest entry.
+    pub(super) retention: Option<DatabasesRetention>,
 }
 
 enum Slot {
@@ -74,13 +74,9 @@ impl Catalog {
 }
 
 pub(super) fn load(source: &Path, app_id: &str) -> Result<Catalog, String> {
-    let raw = std::fs::read(source.join("lastdb-app.json")).map_err(str_err)?;
-    let manifest: Value = serde_json::from_slice(&raw).map_err(str_err)?;
-    let Some(schemas) = manifest.get("schemas").and_then(Value::as_array) else {
-        return Err("manifest `schemas` must be a list of schema declarations".into());
-    };
+    let manifest = super::super::managed_manifest::load_manifest(source)?;
     let mut entries = BTreeMap::new();
-    for entry in schemas {
+    for entry in &manifest.schemas {
         match prepare_one(app_id, entry) {
             Ok(prepared) => put(
                 &mut entries,
@@ -118,50 +114,20 @@ fn declared_name(app_id: &str, raw_name: &str) -> String {
     }
 }
 
-fn prepare_one(app_id: &str, entry: &Value) -> Result<Prepared, (String, String)> {
-    let label = entry
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or("<unnamed>")
-        .to_owned();
-    let mut raw = entry.clone();
-    let retention = {
-        let Some(object) = raw.as_object_mut() else {
-            return Err((label, "schema is not an object".into()));
-        };
-        object.remove("retention")
-    };
-    if let Err(error) = expand_manifest_schema(&mut raw) {
-        return Err((label, error));
-    }
-    let schema: DeclarativeSchemaDefinition = match serde_json::from_value(raw) {
-        Ok(schema) => schema,
+fn prepare_one(app_id: &str, entry: &DatabasesSchema) -> Result<Prepared, (String, String)> {
+    let label = entry.name.clone();
+    let schema = match schema_types::DeclarativeSchemaDefinition::from_declared(entry.clone()) {
+        Ok(schema) => DeclarativeSchemaDefinition::from(schema),
         Err(error) => return Err((label, format!("not a schema declaration: {error}"))),
     };
     let schema = match normalize_app_manifest_schema(app_id, schema) {
         Ok(schema) => schema,
         Err(error) => return Err((label, format!("cannot be declared: {error}"))),
     };
-    Ok(Prepared { schema, retention })
-}
-
-pub(super) fn node_reason(raw: &str) -> Option<String> {
-    let body = raw.split_once("\r\n\r\n")?.1.trim();
-    if body.is_empty() {
-        return None;
-    }
-    let Ok(value) = serde_json::from_str::<Value>(body) else {
-        return Some(body.to_owned());
-    };
-    Some(
-        value
-            .pointer("/error/message")
-            .and_then(Value::as_str)
-            .or_else(|| value.get("error").and_then(Value::as_str))
-            .or_else(|| value.get("message").and_then(Value::as_str))
-            .unwrap_or(body)
-            .to_owned(),
-    )
+    Ok(Prepared {
+        schema,
+        retention: None,
+    })
 }
 
 pub(super) fn refused(name: &str, reason: &str) -> String {

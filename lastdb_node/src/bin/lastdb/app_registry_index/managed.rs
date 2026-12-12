@@ -9,24 +9,12 @@ pub(crate) use super::install_poll::trim_poll_logs;
 use super::managed_manifest::{self, InstallPlan};
 use super::managed_receipt_codec as receipt_codec;
 pub(super) use super::managed_receipt_codec::StageOptions;
-pub(crate) use super::managed_receipt_codec::{expected_receipt_index, same_installed_state};
+pub(crate) use super::managed_receipt_codec::{
+    expected_receipt_index, same_installed_state, ReceiptExt,
+};
 use super::managed_steps::{print_install_consent, steps, steps_quiet, StepPhase};
-use super::{str_err, ListEntry, Resolution, RECEIPT_FILE};
-
-#[derive(Debug, Clone)]
-pub struct ManagedReceipt {
-    pub app_id: String,
-    pub sha: String,
-    pub version: String,
-    pub channel: String,
-    pub index: String,
-    pub trust: String,
-    pub publisher: String,
-    pub consent_hash: String,
-    pub inactive: bool,
-    pub installed_at: String,
-    pub listing: ListEntry,
-}
+use super::{str_err, Resolution, RECEIPT_FILE};
+pub use disk_format::dto_home::ManagedAppReceiptFile;
 
 pub fn apps_root() -> Result<PathBuf, String> {
     let root = std::env::var_os("LASTDB_APPS_ROOT").map(PathBuf::from);
@@ -43,11 +31,9 @@ pub fn app_root(app: &str) -> Result<PathBuf, String> {
     Ok(apps_root()?.join(app))
 }
 
-pub fn receipt(version: &Path) -> Result<ManagedReceipt, String> {
+pub fn receipt(version: &Path) -> Result<ManagedAppReceiptFile, String> {
     let raw = fs::read(version.join(RECEIPT_FILE)).map_err(str_err)?;
-    let wire: disk_format::dto_home::ManagedAppReceiptFile =
-        serde_json::from_slice(&raw).map_err(str_err)?;
-    Ok(receipt_codec::from_disk(wire))
+    serde_json::from_slice(&raw).map_err(str_err)
 }
 
 pub fn lock(root: &Path) -> Result<File, String> {
@@ -68,7 +54,7 @@ pub fn install(
     accept_install: bool,
     inactive: bool,
     accept_publisher: Option<&str>,
-) -> Result<ManagedReceipt, String> {
+) -> Result<ManagedAppReceiptFile, String> {
     let entry = &resolution.entry;
     let root = app_root(&entry.app_id)?;
     let _lock = lock(&root)?;
@@ -146,7 +132,6 @@ pub fn install(
 
 fn validate_stage_preconditions(
     resolution: &Resolution,
-    prior: Option<&ManagedReceipt>,
     allow_local_checkout: bool,
 ) -> Result<(), String> {
     let entry = &resolution.entry;
@@ -156,21 +141,18 @@ fn validate_stage_preconditions(
     if !resolution.trust.starts_with("pinned:") && !local_allowed {
         return Err("managed activation requires the pinned registry key".into());
     }
-    let allow_legacy_no_access =
-        !allow_local_checkout && prior.is_some_and(|p| p.listing.access.is_none());
-    if let Some(access) = &entry.access {
-        let unknown = app_identity_crypto::unknown_extensions(access);
-        if !unknown.is_empty() {
-            return Err(format!(
-                "app '{}' names app API extensions this node does not have: {}",
-                entry.app_id,
-                unknown.join(", ")
-            ));
-        }
-    } else if !allow_legacy_no_access {
+    let Some(access) = &entry.access else {
         return Err(format!(
             "app '{}' declares no LastDB access; every app listing must declare `access`",
             entry.app_id
+        ));
+    };
+    let unknown = app_identity_crypto::unknown_extensions(access);
+    if !unknown.is_empty() {
+        return Err(format!(
+            "app '{}' names app API extensions this node does not have: {}",
+            entry.app_id,
+            unknown.join(", ")
         ));
     }
     Ok(())
@@ -180,10 +162,10 @@ pub(super) fn stage_version(
     resolution: &Resolution,
     stage: &Path,
     home: &Path,
-    prior: Option<&ManagedReceipt>,
+    prior: Option<&ManagedAppReceiptFile>,
     opts: StageOptions<'_>,
-) -> Result<ManagedReceipt, String> {
-    validate_stage_preconditions(resolution, prior, opts.allow_local_checkout)?;
+) -> Result<ManagedAppReceiptFile, String> {
+    validate_stage_preconditions(resolution, opts.allow_local_checkout)?;
     let entry = &resolution.entry;
     fs::create_dir_all(stage).map_err(|e| {
         format!(
@@ -240,7 +222,7 @@ pub(super) fn stage_version(
     }
     managed_manifest::validate_sources(&source, &plan)?;
     let receipt_index = receipt_codec::persist_receipt_index(resolution)?;
-    let new = ManagedReceipt {
+    let new = ManagedAppReceiptFile {
         app_id: entry.app_id.clone(),
         sha: entry.sha.clone(),
         version: entry.app_version.clone(),
@@ -251,9 +233,9 @@ pub(super) fn stage_version(
         consent_hash: hash,
         inactive: opts.inactive,
         installed_at: chrono::Utc::now().to_rfc3339(),
-        listing: entry.clone(),
+        listing: receipt_codec::listing_to_disk(entry),
     };
-    let raw = serde_json::to_vec_pretty(&receipt_codec::to_disk(&new)).map_err(str_err)?;
+    let raw = serde_json::to_vec_pretty(&new).map_err(str_err)?;
     fs::write(stage.join(RECEIPT_FILE), raw).map_err(str_err)?;
     super::skill_exports::stage(stage, &new);
     Ok(new)
@@ -262,7 +244,7 @@ pub(super) fn stage_version(
 pub fn verify(
     root: &Path,
     active_home: Option<&Path>,
-    current: &ManagedReceipt,
+    current: &ManagedAppReceiptFile,
 ) -> Result<(), String> {
     let src = root.join("current/source");
     let plan = InstallPlan::load(&src, &current.app_id)?;
@@ -285,7 +267,11 @@ pub fn verify(
     Ok(())
 }
 
-pub fn verify_or_restore(root: &Path, home: &Path, current: &ManagedReceipt) -> Result<(), String> {
+pub fn verify_or_restore(
+    root: &Path,
+    home: &Path,
+    current: &ManagedAppReceiptFile,
+) -> Result<(), String> {
     if let Err(error) = verify(root, Some(home), current) {
         super::managed_recovery::restore_previous(root, home)?;
         fs::write(
@@ -303,7 +289,7 @@ pub fn verify_or_restore(root: &Path, home: &Path, current: &ManagedReceipt) -> 
 pub(super) fn apply_links(
     root: &Path,
     home: &Path,
-    r: &ManagedReceipt,
+    r: &ManagedAppReceiptFile,
     p: &InstallPlan,
     owned: &HashSet<String>,
 ) -> Result<(), String> {
@@ -324,7 +310,7 @@ pub(super) fn activate(
     root: &Path,
     version: &Path,
     home: &Path,
-    new: &ManagedReceipt,
+    new: &ManagedAppReceiptFile,
 ) -> Result<(), String> {
     let old = fs::read_link(root.join("current")).ok();
     if new.listing.access.is_none() && old.is_none() {
@@ -342,7 +328,7 @@ pub(super) fn activate(
     super::command_names::ensure_available(root, &new.app_id, &plan, &owned)?;
     let snap = managed_manifest::snapshot(&plan)?;
     managed_manifest::flip(&root.join("current"), version)?;
-    let declared = new.listing.access.as_ref().map_or(Ok(()), |access| {
+    let declared = new.entry().access.as_ref().map_or(Ok(()), |access| {
         super::place_schemas::place(&version.join("source"), &new.app_id, home, access)
     });
     if let Err(error) = declared

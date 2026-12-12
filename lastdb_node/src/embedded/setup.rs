@@ -11,8 +11,18 @@ use std::sync::Arc;
 
 use fold_db::fold_db_core::FoldDB;
 use fold_db::schema::types::Schema;
+use lastdb_api::DatabasesSchema;
+use serde::Deserialize;
 
 const MAX_SETUP_BYTES: usize = 1_048_576;
+
+/// One entry of the setup document.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetupEntry {
+    app_id: String,
+    schema: DatabasesSchema,
+}
 
 pub(super) struct Piece {
     app_id: String,
@@ -60,15 +70,15 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Piece>, String> {
             bytes.len()
         ));
     }
-    let raw: Vec<serde_json::Value> = serde_json::from_slice(bytes)
-        .map_err(|_| "the setup document is a JSON array".to_owned())?;
+    let raw: Vec<SetupEntry> = serde_json::from_slice(bytes)
+        .map_err(|error| format!("the setup document is a JSON array of entries: {error}"))?;
     if raw.is_empty() {
         return Err("the setup declares no schemas".into());
     }
     let mut pieces = Vec::with_capacity(raw.len());
     let mut names = BTreeSet::new();
     for entry in raw {
-        let piece = piece(&entry)?;
+        let piece = piece(entry)?;
         if !names.insert(piece.name.clone()) {
             return Err(format!("{} is declared more than once", piece.name));
         }
@@ -103,10 +113,9 @@ async fn declare_one(store: &FoldDB, piece: Piece) -> Result<(), String> {
     Ok(())
 }
 
-fn prepared(mut value: serde_json::Value, app_id: &str, name: &str) -> Result<Schema, String> {
-    schema_types::expand_manifest_schema(&mut value).map_err(|error| format!("{name}: {error}"))?;
-    let wire: schema_types::DeclarativeSchemaDefinition =
-        serde_json::from_value(value).map_err(|error| format!("{name}: {error}"))?;
+fn prepared(declared: DatabasesSchema, app_id: &str, name: &str) -> Result<Schema, String> {
+    let wire = schema_types::DeclarativeSchemaDefinition::from_declared(declared)
+        .map_err(|error| format!("{name}: {error}"))?;
     let mut schema = Schema::from(wire);
     schema
         .normalize_owned_declaration("app_id", app_id)
@@ -114,39 +123,30 @@ fn prepared(mut value: serde_json::Value, app_id: &str, name: &str) -> Result<Sc
     Ok(schema)
 }
 
-fn piece(entry: &serde_json::Value) -> Result<Piece, String> {
-    let app_id = entry
-        .get("app_id")
-        .and_then(serde_json::Value::as_str)
-        .filter(|app| {
-            !app.is_empty()
-                && *app == app.trim()
-                && !app.chars().any(char::is_control)
-                && !app.contains('/')
-                && *app != "*"
-        })
-        .ok_or("a setup entry needs an app_id")?
-        .to_owned();
+fn piece(entry: SetupEntry) -> Result<Piece, String> {
+    let app_id = entry.app_id;
+    let valid = !app_id.is_empty()
+        && app_id == app_id.trim()
+        && !app_id.chars().any(char::is_control)
+        && !app_id.contains('/')
+        && app_id != "*";
+    if !valid {
+        return Err("a setup entry needs an app_id".into());
+    }
     if is_reserved(&app_id) {
         return Err(
             "lastdb:core:pairing is reserved; the app is not consented for that namespace".into(),
         );
     }
-    let raw_schema = entry
-        .get("schema")
-        .cloned()
-        .ok_or("a setup entry needs a schema")?;
-    let name = raw_schema
-        .get("name")
-        .and_then(serde_json::Value::as_str)
-        .filter(|name| *name != "*")
-        .ok_or("a setup schema needs a name")?
-        .to_owned();
+    let name = entry.schema.name.clone();
+    if name == "*" {
+        return Err("a setup schema needs a name".into());
+    }
     let prefix = format!("{app_id}/");
     if !name.starts_with(&prefix) || name.len() == prefix.len() {
         return Err(format!("{name} is not in the {app_id} namespace"));
     }
-    let schema = prepared(raw_schema, &app_id, &name)?;
+    let schema = prepared(entry.schema, &app_id, &name)?;
     Ok(Piece {
         app_id,
         name,

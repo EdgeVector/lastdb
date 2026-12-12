@@ -8,8 +8,8 @@ use super::cli_defs::{
 };
 use super::pair_cmds::PairCommand;
 use lastdb_node::profile::endpoints::Environment;
-use serde_json::{json, Value};
 use std::path::Path;
+use usage_events::PropValue;
 
 /// Tell the usage sender which Cloud environment the command was asked to use, so events
 /// sent before the home holds credentials (`cloud_signup_started`) go to that environment.
@@ -100,7 +100,10 @@ pub(crate) fn command_failed(home: &Path, word: &'static str, error: &str) {
         lastdb_node::usage::emit(
             home,
             "command_failed",
-            &[("command", json!(word)), ("code", json!(error_code(error)))],
+            &[
+                ("command", PropValue::from(word)),
+                ("code", PropValue::from(error_code(error))),
+            ],
         );
     }
 }
@@ -114,7 +117,7 @@ pub(crate) fn setup_finished(home: &Path, ok: bool, stage: &str, first_install: 
         lastdb_node::usage::emit(
             home,
             "setup_done",
-            &[("first_install", json!(first_install))],
+            &[("first_install", PropValue::from(first_install))],
         );
         if first_install && lastdb_node::usage::resolve(home).enabled {
             eprintln!("{NOTICE}");
@@ -125,7 +128,7 @@ pub(crate) fn setup_finished(home: &Path, ok: bool, stage: &str, first_install: 
         } else {
             "other"
         };
-        lastdb_node::usage::emit(home, "setup_failed", &[("stage", json!(stage))]);
+        lastdb_node::usage::emit(home, "setup_failed", &[("stage", PropValue::from(stage))]);
     }
 }
 
@@ -143,7 +146,7 @@ pub(crate) fn setup_started(home: &Path) {
     }
 }
 
-type Event = (&'static str, Vec<(&'static str, Value)>);
+type Event = (&'static str, Vec<(&'static str, PropValue)>);
 
 /// The event a command reports when it begins. Only a funnel start has one.
 pub(crate) fn start_event(cmd: Option<&Command>) -> Option<Event> {
@@ -156,7 +159,7 @@ pub(crate) fn start_event(cmd: Option<&Command>) -> Option<Event> {
 fn app_event(app: &AppCommand, ok: bool) -> Option<Event> {
     Some(match app {
         AppCommand::Publish(a) if a.dry_run || a.check => {
-            ("app_publish_dry_run", vec![("ok", json!(ok))])
+            ("app_publish_dry_run", vec![("ok", PropValue::from(ok))])
         }
         AppCommand::Publish(a) if ok && a.prepare.is_none() => {
             let channel = a
@@ -165,13 +168,18 @@ fn app_event(app: &AppCommand, ok: bool) -> Option<Event> {
                 .filter(|c| matches!(*c, "next" | "stable"));
             (
                 "app_publish",
-                channel.map(|c| ("channel", json!(c))).into_iter().collect(),
+                channel
+                    .map(|c| ("channel", PropValue::from(c)))
+                    .into_iter()
+                    .collect(),
             )
         }
         _ if !ok => return None,
-        AppCommand::Install { .. } => ("app_install", vec![("source", json!("registry"))]),
+        AppCommand::Install { .. } => {
+            ("app_install", vec![("source", PropValue::from("registry"))])
+        }
         AppCommand::DevInstall(a) if a.check_phase.is_some() => return None,
-        AppCommand::DevInstall(_) => ("app_install", vec![("source", json!("dev"))]),
+        AppCommand::DevInstall(_) => ("app_install", vec![("source", PropValue::from("dev"))]),
         AppCommand::Upgrade { .. } => ("app_upgrade", vec![]),
         AppCommand::Remove { .. } => ("app_uninstall", vec![]),
         _ => return None,
@@ -181,11 +189,14 @@ fn app_event(app: &AppCommand, ok: bool) -> Option<Event> {
 fn backup_event(backup: &BackupCommand) -> Option<Event> {
     Some(match backup {
         BackupCommand::Connect(_) => ("cloud_account_created", vec![]),
-        BackupCommand::Restore(_) => ("restore_done", vec![("from", json!("phrase"))]),
+        BackupCommand::Restore(_) => ("restore_done", vec![("from", PropValue::from("phrase"))]),
         BackupCommand::Snapshot {
             erase_old_backup: true,
             ..
-        } => ("backup_snapshot_done", vec![("kind", json!("erase_old"))]),
+        } => (
+            "backup_snapshot_done",
+            vec![("kind", PropValue::from("erase_old"))],
+        ),
         BackupCommand::Snapshot { .. } => ("backup_snapshot_done", vec![]),
         BackupCommand::Reclaim { .. } => return None,
     })
@@ -205,9 +216,10 @@ pub(crate) fn outcome_event(cmd: Option<&Command>, ok: bool) -> Option<Event> {
         Command::Cloud(CloudCommand::Account(CloudAccountCommand::Payment(
             CloudPaymentCommand::Checkout { .. },
         ))) => Some(("cloud_checkout_started", vec![])),
-        Command::Share(ShareCommand::Link { .. }) => {
-            Some(("share_link_created", vec![("role", json!("read"))]))
-        }
+        Command::Share(ShareCommand::Link { .. }) => Some((
+            "share_link_created",
+            vec![("role", PropValue::from("read"))],
+        )),
         Command::Share(ShareCommand::Accept { .. }) => Some(("share_joined", vec![])),
         Command::Pair(PairCommand::Qr { no_wait: false, .. } | PairCommand::Export { .. }) => {
             Some(("device_paired", vec![]))

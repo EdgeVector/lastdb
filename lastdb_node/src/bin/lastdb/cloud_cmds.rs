@@ -1,7 +1,6 @@
 //! Backup connection setup, snapshot requests, and recovery-home commands.
 
 use super::*;
-use serde_json::Value;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -9,6 +8,8 @@ use zeroize::Zeroizing;
 
 #[path = "cloud_cmds/account.rs"]
 mod account;
+#[path = "cloud_cmds/dev_key_cmds.rs"]
+mod dev_key_cmds;
 #[path = "cloud_cmds/dev_keys.rs"]
 mod dev_keys;
 #[path = "cloud_cmds/earnings.rs"]
@@ -37,8 +38,6 @@ struct Queued {
     /// True for the first snapshot of a copied home that erases the relay copy first
     /// (`"erase_old_backup": true`).
     erase: bool,
-    /// The query parameter that carries the nonce when the state of the request is asked.
-    nonce: &'static str,
     /// The name of the command in an error.
     label: &'static str,
     /// What is printed when the command does not wait.
@@ -50,7 +49,6 @@ struct Queued {
 const SNAPSHOT: Queued = Queued {
     reclaim: false,
     erase: false,
-    nonce: "nonce",
     label: "backup snapshot",
     queued: "Queued snapshot of the personal database",
     late: "the snapshot did not reach the relay in time",
@@ -59,7 +57,6 @@ const SNAPSHOT: Queued = Queued {
 const ERASE_AND_SNAPSHOT: Queued = Queued {
     reclaim: false,
     erase: true,
-    nonce: "nonce",
     label: "backup snapshot",
     queued: "Queued: erase the old relay copy of the personal database, then publish this home's first snapshot",
     late: "the erase and the snapshot did not finish in time",
@@ -68,7 +65,6 @@ const ERASE_AND_SNAPSHOT: Queued = Queued {
 const RECLAIM: Queued = Queued {
     reclaim: true,
     erase: false,
-    nonce: "reclaim",
     label: "backup reclaim",
     queued: "Queued a sweep of the relay storage of the personal database; `lastdb status` shows what the relay holds after it",
     late: "the sweep did not finish in time",
@@ -112,49 +108,46 @@ fn queue(
 ) -> Result<(), String> {
     let (_home, socket) = resolve_client_home_and_socket(data_dir)?;
     require_reachable(&socket)?;
-    let mut body = serde_json::json!({ "database": database });
-    if kind.reclaim {
-        body["reclaim"] = Value::Bool(true);
+    let body = lastdb_api::BackupSnapshotRequest {
+        database: database.map(str::to_owned),
+        reclaim: kind.reclaim,
+        erase_old_backup: kind.erase,
+        erase_relay_copy: false,
+    };
+    let reply = Client::at(&socket)
+        .call::<lastdb_api::route::BackupSnapshotRequestRoute>(&body)
+        .map_err(|error| format!("{}: {}", kind.label, describe(&error)))?;
+    if reply.nonce.is_empty() {
+        return Err(format!("{} response missing nonce", kind.label));
     }
-    if kind.erase {
-        body["erase_old_backup"] = Value::Bool(true);
-    }
-    let raw = post_json_admin(&socket, "/api/backup/snapshot", &body)?;
-    let reply = parse_json_or_error(&raw, kind.label)?;
-    let nonce = reply["nonce"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| format!("{} response missing nonce", kind.label))?;
     if !wait {
         println!("{}", kind.queued);
         return Ok(());
     }
-    let database_id = reply["database_id"].as_str().unwrap_or_default();
-    wait_for(&socket, nonce, database_id, kind)
+    wait_for(&socket, &reply.nonce, &reply.database_id, kind)
 }
 
 /// Wait until the daemon answered the request `nonce` of the database `database_id`, then print
 /// its report as JSON.
 fn wait_for(socket: &Path, nonce: &str, database_id: &str, kind: &Queued) -> Result<(), String> {
-    let path = format!(
-        "/api/backup/snapshot?{}={nonce}&database={database_id}",
-        kind.nonce
-    );
-    let status = format!("{} status", kind.label);
+    let query = lastdb_api::BackupSnapshotQuery {
+        database: Some(database_id.to_owned()),
+        nonce: (!kind.reclaim).then(|| nonce.to_owned()),
+        reclaim: kind.reclaim.then(|| nonce.to_owned()),
+    };
+    let client = Client::at(socket).timeout(Duration::from_secs(10));
     let deadline = Instant::now() + SNAPSHOT_WAIT;
     loop {
-        if let Ok(raw) = get_path_retry(socket, &path, Duration::from_secs(10)) {
-            if let Ok(reply) = parse_json_response(&raw, &status) {
-                if reply["ready"].as_bool() == Some(true) {
-                    println!(
-                        "{}",
-                        serde_json::to_string(&reply["report"]).map_err(|_| "bad reply")?
-                    );
-                    return Ok(());
-                }
-                if let Some(error) = reply["error"].as_str().filter(|s| !s.is_empty()) {
-                    return Err(error.to_owned());
-                }
+        if let Ok(reply) = client.call::<lastdb_api::route::BackupSnapshotStatusRoute>(&query) {
+            if reply.ready {
+                println!(
+                    "{}",
+                    serde_json::to_string(&reply.report).map_err(|_| "bad reply")?
+                );
+                return Ok(());
+            }
+            if let Some(error) = reply.error.filter(|s| !s.is_empty()) {
+                return Err(error);
             }
         }
         if Instant::now() >= deadline {
@@ -179,7 +172,7 @@ pub(super) fn admin_backup_command(
     }
 }
 
-pub(super) fn print_backup(value: &Value, json: bool) -> Result<(), String> {
+pub(super) fn print_backup<T: serde::Serialize>(value: &T, json: bool) -> Result<(), String> {
     if !json {
         println!("Signed backup");
     }
@@ -194,16 +187,10 @@ pub(super) fn wake_and_check_restart(data_dir_explicit: bool, home: &Path) -> bo
     let socket = setup::daemon_socket(data_dir_explicit, home);
     let timeout = Duration::from_millis(500);
     let uncaptured = status_captures_accepted(&socket, timeout) == Some(false);
-    let restarting = post_json_with_timeout(
-        &socket,
-        lastdb_node::lastdb_uds::CLOUD_WAKE_PATH,
-        &serde_json::json!({}),
-        timeout,
-    )
-    .ok()
-    .and_then(|raw| parse_json_response(&raw, "cloud wake").ok())
-    .and_then(|body| body.get("restarting")?.as_bool())
-        == Some(true);
+    let restarting = Client::at(&socket)
+        .timeout(timeout)
+        .get::<lastdb_api::route::CloudWakeRoute>()
+        .is_ok_and(|reply| reply.restarting);
     if !uncaptured {
         return false;
     }
@@ -220,13 +207,11 @@ pub(super) fn wake_and_check_restart(data_dir_explicit: bool, home: &Path) -> bo
 }
 
 fn status_captures_accepted(socket: &Path, timeout: Duration) -> Option<bool> {
-    get_path_retry(socket, "/api/status", timeout)
+    Client::at(socket)
+        .timeout(timeout)
+        .get::<lastdb_api::route::StatusRoute>()
         .ok()
-        .and_then(|raw| parse_json_response(&raw, "status").ok())
-        .and_then(|body| {
-            body.pointer("/status/cloud_sync/captures_accepted")?
-                .as_bool()
-        })
+        .map(|reply| reply.status.cloud_sync.captures_accepted)
 }
 
 pub(super) fn print_connect_guidance(restart_required: bool, json: bool) {

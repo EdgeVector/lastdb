@@ -9,13 +9,13 @@ mod daily;
 mod send;
 
 use crate::profile::endpoints::Environment;
-use serde_json::Value;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
+use usage_events::PropValue;
 
 pub use daily::{daily_active, mark_today, spawn_daily_loop};
 pub use send::finish;
@@ -204,7 +204,7 @@ fn environment(home: &Path) -> Environment {
 
 /// Send one event, only when usage is on and the home exists. Returns at once.
 /// Call [`finish`] before the process exits.
-pub fn emit(home: &Path, event: &str, props: &[(&str, Value)]) {
+pub fn emit(home: &Path, event: &str, props: &[(&str, PropValue)]) {
     if !home.is_dir() || !resolve(home).enabled {
         return;
     }
@@ -226,7 +226,7 @@ pub fn checkout_link(home: &Path) -> Option<lastdb_cloud_api::auth::UsageLink> {
 
 /// Like [`emit`], but makes the home directory when it is missing. The developer
 /// tools use it, since `lastdb dev` runs before `lastdb setup`.
-pub fn emit_creating_home(home: &Path, event: &str, props: &[(&str, Value)]) {
+pub fn emit_creating_home(home: &Path, event: &str, props: &[(&str, PropValue)]) {
     if resolve(home).enabled && private_home(home) {
         emit(home, event, props);
     }
@@ -241,7 +241,7 @@ fn private_home(home: &Path) -> bool {
             .is_ok()
 }
 
-fn props_owned(props: &[(&str, Value)]) -> Vec<(String, Value)> {
+fn props_owned(props: &[(&str, PropValue)]) -> Vec<(String, PropValue)> {
     props
         .iter()
         .map(|(k, v)| ((*k).to_owned(), v.clone()))

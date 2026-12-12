@@ -1,6 +1,5 @@
 //! Owner-socket and app-socket request framing, body-budget admission, and worker dispatch.
 
-use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock, Weak};
@@ -10,11 +9,19 @@ use fold_db::access::AccessContext;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tracing::Instrument;
 
+use lastdb_api::route::{
+    AppBindRoute, AppsBindRoute, DatabaseShareLinkRoute, DatabaseWriteStatusRoute, HealthRoute,
+    WriteRoute,
+};
+use lastdb_api::{Error, ErrorCode};
+
 use super::app_bindings::{AppBinding, AppBindings};
-use super::{app_api, block_on_data_route, block_on_route, calling_app, database_routes};
+use super::reply::error_reply;
+use super::uds_conn::{log_io, retain_permits, set_send_buffer};
+use super::{block_on_route, calling_app, route_body};
 use crate::host::{ops, Host};
 use crate::lastdb_uds::uds_http::{self, UdsRequest, UdsResponse};
-use crate::lastdb_uds::uds_router::{self, ControlRoute, DataRoute};
+use crate::lastdb_uds::uds_router::{self, Matched, Routed};
 use crate::lastdb_uds::{ConnectionWork, SubmitError, UdsSocket, UdsWorkerPool};
 
 /// The app socket does not share the owner's workers. An app that opens
@@ -28,6 +35,7 @@ const APP_SOCKET_QUEUE: usize = 256;
 /// No file bytes cross the app API, so a larger body is refused.
 const APP_MAX_BODY_LEN: usize = lastdb_api::limits::APP_MAX_BODY_BYTES;
 const APP_BODY_TOO_LARGE: &str = "request body is larger than 8 MiB";
+const BINDINGS_UNAVAILABLE: &str = "app database bindings are unavailable";
 
 const fn parse_budget(max_body: usize) -> usize {
     max_body + 4 * uds_http::MAX_HEADERS_TOTAL + 4 * uds_http::MAX_LINE_LEN
@@ -189,14 +197,14 @@ impl UdsServer {
         mut lease: OwnedSemaphorePermit,
     ) -> std::io::Result<()> {
         let started = Instant::now();
-        let (mut req, ctx) = match uds_http::receive_connection(
+        let (req, ctx) = match uds_http::receive_connection(
             &mut stream,
             &self.host.user_hash,
             &self.read_policy,
         )? {
             uds_http::Received::Finished => return Ok(()),
             uds_http::Received::BodyTooLarge(req) => {
-                let response = app_api::refuse(413, APP_BODY_TOO_LARGE);
+                let response = error_reply(Error::new(ErrorCode::TooLarge, APP_BODY_TOO_LARGE));
                 let call = ops::call_of(&req.target);
                 return self.finish(&mut stream, &req, call, &response, started);
             }
@@ -215,15 +223,23 @@ impl UdsServer {
             );
             return self.finish(&mut stream, &req, call, &response, started);
         }
-        let routed = uds_router::route(&req);
-        let deferred = match &routed {
-            ControlRoute::Data(DataRoute::V1Write) => Some(true),
-            ControlRoute::Database if database_routes::is_deferred_database_request(&req) => {
-                Some(false)
+        let matched = match uds_router::route(&req) {
+            Routed::Route(matched) => matched,
+            Routed::MethodNotAllowed { allow } => {
+                let response = uds_router::method_not_allowed_response(&allow);
+                return self.finish(&mut stream, &req, call, &response, started);
             }
-            _ => None,
+            Routed::NotFound => {
+                let response = uds_router::not_found_response();
+                return self.finish(&mut stream, &req, call, &response, started);
+            }
         };
-        if let Some(write) = deferred.filter(|_| retain_permits(&mut lease, &req)) {
+        // A write and the bounded database calls (a write's status, a share link) leave the
+        // socket worker while they wait.
+        let deferred = matched.is::<WriteRoute>()
+            || matched.is::<DatabaseWriteStatusRoute>()
+            || matched.is::<DatabaseShareLinkRoute>();
+        if deferred && retain_permits(&mut lease, &req) {
             self.spawn_deferred(Deferred {
                 stream,
                 comp,
@@ -231,39 +247,38 @@ impl UdsServer {
                 req,
                 ctx,
                 call,
-                write,
+                matched,
                 started,
             });
             return Ok(());
         }
-        let resp = match routed {
+        let resp = if matched.is::<HealthRoute>() {
             // The node answers while a database is not open: `/api/status` names it.
             // The health of the node is the health of the database a request reaches when
             // it names none. `databases.all` of the status has `requires_recovery` of each.
-            ControlRoute::Health => uds_router::health_response(
+            uds_router::health_response(
                 self.host
                     .default_store()
                     .is_ok_and(|store| store.db_ops().native_runtime().requires_recovery()),
-            ),
-            ControlRoute::Version => uds_router::version_response(),
-            ControlRoute::AppBind => match &self.app_bindings {
-                Some(bindings) => bindings.bind_route(&req, &ctx, &self.host),
-                None => app_api::refuse(503, "app database bindings are unavailable"),
-            },
-            ControlRoute::Data(DataRoute::V1AppBind) => match &self.app_bindings {
-                Some(bindings) => bindings.app_bind_route(&req, &self.host, None),
-                None => app_api::refuse(503, "app database bindings are unavailable"),
-            },
-            ControlRoute::Database => block_on_route(
-                &self.handle,
-                &ctx,
-                database_routes::execute_database_request(&mut req, &ctx, &self.host),
-            ),
-            ControlRoute::Data(r) => block_on_data_route(&self.handle, r, &req, &ctx, &self.host),
-            ControlRoute::MethodNotAllowed { allow } => {
-                uds_router::method_not_allowed_response(allow)
+            )
+        } else if matched.is::<AppsBindRoute>() {
+            match (&self.app_bindings, route_body::json(&req)) {
+                (Some(bindings), Ok(request)) => {
+                    super::reply::reply(bindings.bind_route(request, &req, &ctx, &self.host))
+                }
+                (None, _) => error_reply(Error::new(ErrorCode::Busy, BINDINGS_UNAVAILABLE)),
+                (_, Err(error)) => error_reply(error),
             }
-            ControlRoute::NotFound => UdsResponse::new(404, "Not Found", b"Not Found".to_vec()),
+        } else if matched.is::<AppBindRoute>() {
+            match (&self.app_bindings, route_body::json(&req)) {
+                (Some(bindings), Ok(request)) => {
+                    super::reply::reply(bindings.app_bind_route(request, &req, &self.host, None))
+                }
+                (None, _) => error_reply(Error::new(ErrorCode::Busy, BINDINGS_UNAVAILABLE)),
+                (_, Err(error)) => error_reply(error),
+            }
+        } else {
+            block_on_route(&self.handle, &matched, &req, &ctx, &self.host)
         };
         self.finish(&mut stream, &req, call, &resp, started)
     }
@@ -299,18 +314,13 @@ impl UdsServer {
                     stream,
                     comp,
                     lease,
-                    mut req,
+                    req,
                     ctx,
                     call,
-                    write,
+                    matched,
                     started,
                 } = job;
-                let resp = if write {
-                    super::execute_data_route_with_timeout(DataRoute::V1Write, &req, &ctx, &host)
-                        .await
-                } else {
-                    database_routes::execute_deferred_database_request(&mut req, &ctx, &host).await
-                };
+                let resp = super::execute_route(&matched, &req, &ctx, &host).await;
                 host.ops.record(&ops::Completed {
                     apps: false,
                     headers: &req.headers,
@@ -338,57 +348,6 @@ struct Deferred {
     req: UdsRequest,
     ctx: AccessContext,
     call: ops::CallLabel,
-    write: bool,
+    matched: Matched,
     started: Instant,
-}
-
-/// The send buffer of one accepted connection. The macOS default for a Unix
-/// stream socket is 8 KiB (`net.local.stream.sendspace`), so a 1 MiB `/v1/read`
-/// reply crossed it in more than a hundred blocking steps. The writer's send
-/// buffer is the one that bounds a Unix stream on macOS and on Linux; the
-/// reader's receive buffer does not, so only this side is set. macOS refuses a
-/// size over `kern.ipc.maxsockbuf` (8 MiB by default); Linux caps it at
-/// `net.core.wmem_max`. A refusal leaves the default and costs nothing else.
-const SEND_BUFFER_BYTES: libc::c_int = 1 << 20;
-
-fn set_send_buffer(stream: &UnixStream) {
-    let bytes = SEND_BUFFER_BYTES;
-    // SAFETY: the descriptor stays open while `stream` is borrowed, and the
-    // option value points at a live `c_int` of the length passed.
-    let rc = unsafe {
-        libc::setsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_SNDBUF,
-            (&raw const bytes).cast(),
-            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
-        )
-    };
-    if rc != 0 {
-        tracing::debug!(error = %std::io::Error::last_os_error(), "socket send buffer left at its default");
-    }
-}
-
-fn log_io(res: &std::io::Result<()>) {
-    if let Err(e) = res {
-        tracing::debug!(error = %e, "socket connection ended with error");
-    }
-}
-
-fn retain_permits(lease: &mut OwnedSemaphorePermit, req: &UdsRequest) -> bool {
-    let hdr_vec = req.headers.capacity() * std::mem::size_of::<(String, String)>();
-    let base = std::mem::size_of::<UdsRequest>()
-        + req.body.capacity()
-        + req.method.capacity()
-        + req.target.capacity()
-        + hdr_vec;
-    let bytes = req
-        .headers
-        .iter()
-        .fold(base, |t, (k, v)| t + k.capacity() + v.capacity());
-    if bytes > lease.num_permits() {
-        return false;
-    }
-    drop(lease.split(lease.num_permits() - bytes));
-    true
 }

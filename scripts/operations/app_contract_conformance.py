@@ -26,6 +26,10 @@ proof (shared_database_proof.py): a publisher and its members as real nodes that
 relay at --relay-url, every call on the app socket. It runs when --relay-url is given. A run without
 a relay proves the one-node behaviors and names the ones it did not run; --all refuses that.
 
+Every exchange is checked against the API contract (scripts/lib/lastdb_contract.py, through
+harness.send_unix_request): every reply against the response of its status, and every request
+the node accepted.
+
 The check fails when a behavior has no case and when a case has no behavior. When an app breaks
 on a build that passed this check, add the missing behavior and its case. Do not run the app here.
 
@@ -46,8 +50,10 @@ import tempfile
 
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent), str(_OPS.parent / "release")]
+from v1_records import contract  # noqa: E402
 from app_contract_cases import APP, CASES, App, cleanup_launcher_dirs, manifests, require  # noqa: E402
 from app_contract_cases_tier1 import tier1_manifests  # noqa: E402
+
 
 SURFACE = _OPS.parents[1] / "contracts" / "snapshots" / "lastdb-api-surface.json"
 # A round's name is part of a field name the sample app adds in that round.
@@ -72,7 +78,7 @@ def install(node):
             require(reply.get("schema_name") == schema["name"], f"a schema was not declared: {reply!r}")
         data_dir = node.root / "app-data" / manifest["app_id"] / "data"
         data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        reply = node.call("/api/apps/register", {
+        reply = node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION,
             "app": manifest["app_id"], "access": manifest["access"], "data": str(data_dir),
         })
         require(reply.get("app") == manifest["app_id"], f"an app was not registered: {reply!r}")

@@ -30,8 +30,8 @@ import time
 from record_runs import require  # noqa: E402
 import upgrade_proof  # noqa: E402
 import home_copy_members_proof  # noqa: E402
+from previous_build import PreviousBuildNode  # noqa: E402
 import v1_records as v1  # noqa: E402
-from stable_place import expand_manifest_schema  # noqa: E402
 
 # The pinned source build (TAG below) reads the cloud API URL only under its older key name.
 # The build under test reads `cloud_api` and ignores the older key.
@@ -43,12 +43,12 @@ WORDS = "alpha record note design decision papercut sync relay snapshot key sche
 
 
 def declare(node, app, name, fields, marks=None, hash_range=False, database=None):
-    body = {"name": name, "schema_type": "HashRange" if hash_range else "Hash",
-            "record_keys": {"primary": {"kind": "hash_range", "range_type": "String"} if hash_range else {"kind": "hash"},
-                            "alternates": {}},
-            "fields": {f: {"type": "String", "description": f"home copy {f}"} | (marks or {}).get(f, {}) for f in fields}}
+    primary = {"kind": "hash_range", "range_type": "String"} if hash_range else {"kind": "hash"}
+    schema = v1.contract.declared_schema(
+        name, "HashRange" if hash_range else "Hash", {"primary": primary, "alternates": {}},
+        dict.fromkeys(fields, "String"), {f: f"home copy {f}" for f in fields}, marks)
     path = "/api/apps/declare-schema" if database is None else f"/api/databases/{database}/apps/declare-schema"
-    node.call(path, {"app_id": app, "schema": expand_manifest_schema(body)})
+    node.call(path, {"app_id": app, "schema": schema})
 
 
 def text(rng, size):
@@ -173,7 +173,7 @@ def main():
     print(f"source build {previous['version']} at {previous['source_git_oid']}", flush=True)
     for name in ("source", "target"):
         (args.output / name).mkdir(parents=True)
-    source = Node(previous["daemon"], previous["version"], args.output / "source")
+    source = PreviousBuildNode(previous["daemon"], previous["version"], args.output / "source")
     source.version_marker = previous["version"]
     target = Node(Path(args.daemon), args.revision, args.output / "target")
     files = work / "files"
@@ -277,7 +277,7 @@ def cloud_first_start(args, previous, work):
     relay.start()
     old_args = _argparse.Namespace(daemon=str(previous["daemon"]), cli=str(previous["cli"]),
                                    revision=previous["source_git_oid"])
-    old = Device("old-owner", old_args, args.output, relay)
+    old = Device("old-owner", old_args, args.output, relay, node_class=PreviousBuildNode)
     old.node.version_marker = previous["version"]
     new = Device("new-owner", args, args.output, relay)
     third = Device("third-from-phrase", args, args.output, relay)

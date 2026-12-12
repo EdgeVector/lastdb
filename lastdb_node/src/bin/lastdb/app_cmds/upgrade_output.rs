@@ -1,26 +1,73 @@
 //! JSON and human-readable output formatting for `lastdb app upgrade`.
 
-use serde_json::{json, Value};
+use std::path::PathBuf;
+
+use serde::Serialize;
 
 use super::status_table::{print_status_table, StatusLine, StatusListings};
-use crate::app_registry_index::{self as registry, managed as host};
+use crate::app_registry_index::{self as registry, managed as host, managed::ReceiptExt};
+
+/// One row of `lastdb app upgrade --json`.
+// One row per app, serialized at once; boxing the receipt only adds an allocation.
+#[allow(clippy::large_enum_variant)]
+#[derive(Serialize)]
+#[serde(untagged)]
+enum UpgradeRow<'a> {
+    Receipt {
+        app: &'a str,
+        /// Null for a current app that has no receipt.
+        receipt: Option<host::ManagedAppReceiptFile>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        revocation: Option<&'a registry::SignedAppRevocation>,
+        state: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        unsatisfied_dependency: Option<&'a str>,
+    },
+    Error {
+        app: &'a str,
+        error: &'a str,
+        state: &'a str,
+    },
+}
+
+/// One row of `lastdb app status --json`.
+// One row per app, serialized at once; boxing the receipt only adds an allocation.
+#[allow(clippy::large_enum_variant)]
+#[derive(Serialize)]
+#[serde(untagged)]
+enum StatusRow {
+    Installed {
+        active_release: Option<PathBuf>,
+        app: String,
+        installed_release: String,
+        prior_release: Option<PathBuf>,
+        probe: Option<String>,
+        receipt: host::ManagedAppReceiptFile,
+        state: &'static str,
+    },
+    NotInstalled {
+        app: String,
+        error: String,
+        state: &'static str,
+    },
+}
 
 pub(crate) enum UpgradeOutcome {
     Current {
         app: String,
         changed: bool,
-        receipt: Option<host::ManagedReceipt>,
+        receipt: Option<host::ManagedAppReceiptFile>,
         revocation: Option<registry::SignedAppRevocation>,
     },
     RolledBack {
         app: String,
-        receipt: host::ManagedReceipt,
+        receipt: host::ManagedAppReceiptFile,
         revocation: Option<registry::SignedAppRevocation>,
         unsatisfied_dependency: Option<String>,
     },
     Deactivated {
         app: String,
-        receipt: host::ManagedReceipt,
+        receipt: host::ManagedAppReceiptFile,
         revocation: Option<registry::SignedAppRevocation>,
         unsatisfied_dependency: Option<String>,
     },
@@ -31,59 +78,50 @@ pub(crate) enum UpgradeOutcome {
     },
 }
 
-fn redact_receipt(receipt: &host::ManagedReceipt) -> host::ManagedReceipt {
-    let mut out = receipt.clone();
-    out.index = registry::private_lists::redact_locator(&out.index);
-    out
-}
-
 fn short_sha(sha: &str) -> String {
     sha.chars().take(8).collect()
 }
 
 impl UpgradeOutcome {
-    pub(super) fn to_json(&self) -> Value {
+    fn row(&self) -> UpgradeRow<'_> {
         match self {
             Self::Current {
                 app,
                 receipt,
                 revocation,
                 ..
-            } => {
-                let receipt = receipt.as_ref().map(redact_receipt);
-                let mut row = json!({"app": app, "state": "current", "receipt": receipt});
-                if let Some(rev) = revocation {
-                    row["revocation"] = json!(rev);
-                }
-                row
-            }
+            } => UpgradeRow::Receipt {
+                app,
+                receipt: receipt.as_ref().map(ReceiptExt::redacted),
+                revocation: revocation.as_ref(),
+                state: "current",
+                unsatisfied_dependency: None,
+            },
             Self::RolledBack {
                 app,
                 receipt,
                 revocation,
                 unsatisfied_dependency,
-            } => state_receipt_json(
-                "rolled_back",
+            } => UpgradeRow::Receipt {
                 app,
-                receipt,
-                revocation.as_ref(),
-                unsatisfied_dependency.as_deref(),
-            ),
+                receipt: Some(receipt.redacted()),
+                revocation: revocation.as_ref(),
+                state: "rolled_back",
+                unsatisfied_dependency: unsatisfied_dependency.as_deref(),
+            },
             Self::Deactivated {
                 app,
                 receipt,
                 revocation,
                 unsatisfied_dependency,
-            } => state_receipt_json(
-                "deactivated",
+            } => UpgradeRow::Receipt {
                 app,
-                receipt,
-                revocation.as_ref(),
-                unsatisfied_dependency.as_deref(),
-            ),
-            Self::ErrorState { app, state, error } => {
-                json!({"app": app, "state": state, "error": error})
-            }
+                receipt: Some(receipt.redacted()),
+                revocation: revocation.as_ref(),
+                state: "deactivated",
+                unsatisfied_dependency: unsatisfied_dependency.as_deref(),
+            },
+            Self::ErrorState { app, state, error } => UpgradeRow::Error { app, error, state },
         }
     }
 
@@ -120,27 +158,6 @@ impl UpgradeOutcome {
     }
 }
 
-fn state_receipt_json(
-    state: &str,
-    app: &str,
-    receipt: &host::ManagedReceipt,
-    revocation: Option<&registry::SignedAppRevocation>,
-    unsatisfied_dependency: Option<&str>,
-) -> Value {
-    let mut row = json!({
-        "app": app,
-        "state": state,
-        "receipt": redact_receipt(receipt),
-    });
-    if let Some(rev) = revocation {
-        row["revocation"] = json!(rev);
-    }
-    if let Some(dep) = unsatisfied_dependency {
-        row["unsatisfied_dependency"] = json!(dep);
-    }
-    row
-}
-
 pub(super) fn push_group_error(
     results: &mut Vec<UpgradeOutcome>,
     apps: &[&str],
@@ -156,8 +173,8 @@ pub(super) fn push_group_error(
         });
         return false;
     }
-    let blocked = error.contains("--accept-install")
-        || error.contains(super::super::INCOMPATIBLE_APP_NEEDLE);
+    let blocked =
+        error.contains("--accept-install") || error.contains(super::super::INCOMPATIBLE_APP_NEEDLE);
     let state = if blocked { "blocked" } else { "red" };
     let redacted = registry::private_lists::redact_locator(error);
     for app in apps {
@@ -175,7 +192,7 @@ pub(super) fn emit(outcomes: &[UpgradeOutcome], json_mode: bool, polling: bool) 
         return;
     }
     if json_mode {
-        let rows: Vec<Value> = outcomes.iter().map(UpgradeOutcome::to_json).collect();
+        let rows: Vec<UpgradeRow<'_>> = outcomes.iter().map(UpgradeOutcome::row).collect();
         super::super::print_pretty_json(&rows);
         return;
     }
@@ -223,26 +240,36 @@ pub(crate) fn status_apps(
                 };
                 if let Some(lookup) = table {
                     let key = lookup.then(|| listings.current_key(&r));
-                    lines.push(StatusLine::installed(&app, &r, state, probe.as_deref(), key));
+                    lines.push(StatusLine::installed(
+                        &app,
+                        &r,
+                        state,
+                        probe.as_deref(),
+                        key,
+                    ));
                 }
                 let act = std::fs::read_link(root.join("current")).ok();
                 let pri = std::fs::read_link(root.join("previous")).ok();
-                let redacted = redact_receipt(&r);
-                rows.push(json!({
-                    "app": app,
-                    "state": state,
-                    "installed_release": redacted.sha,
-                    "active_release": act,
-                    "prior_release": pri,
-                    "probe": probe,
-                    "receipt": redacted,
-                }));
+                let redacted = r.redacted();
+                rows.push(StatusRow::Installed {
+                    active_release: act,
+                    app,
+                    installed_release: redacted.sha.clone(),
+                    prior_release: pri,
+                    probe,
+                    receipt: redacted,
+                    state,
+                });
             }
             Err(error) => {
                 failed = true;
                 let redacted_err = registry::private_lists::redact_locator(&error);
                 lines.push(StatusLine::missing(&app, &redacted_err));
-                rows.push(json!({"app": app, "state": "not_installed", "error": redacted_err}));
+                rows.push(StatusRow::NotInstalled {
+                    app,
+                    error: redacted_err,
+                    state: "not_installed",
+                });
             }
         }
     }

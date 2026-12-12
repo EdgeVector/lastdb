@@ -65,8 +65,8 @@ fn find_catalog_for_app(
     let range = if let Some(r) = range_hint {
         r
     } else {
-        let (_, _, api, _, min_api) = registry::running_node(home)?;
-        (min_api, api)
+        let api = registry::running_node(home).app_api_version;
+        (api, api)
     };
     let channel = src.channel.as_deref().unwrap_or(registry::DEFAULT_CHANNEL);
     Err(missing_app_error(app_id, channel, range, false))

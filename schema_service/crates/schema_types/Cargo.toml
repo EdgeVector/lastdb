@@ -8,6 +8,7 @@ description = "Pure wire/domain schema types for LastDB — no fold_db storage o
 
 [dependencies]
 disk_format = { workspace = true }
+lastdb_api = { path = "../../../contracts/lastdb_api" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

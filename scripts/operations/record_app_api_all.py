@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 
+from v1_records import contract  # noqa: E402
 from harness import send_unix_request
 from record_app_api_calls import BY_ID, by_id, value_of
 from record_runs import require
@@ -16,7 +17,7 @@ def all_schemas(node):
 
     def register(access):
         reply = node.call(
-            "/api/apps/register", {"app": "every", "access": access})[0]
+            "/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "every", "access": access})[0]
         require(reply.get("app") == "every",
                 "all-schemas registration did not return the app id: " + repr(reply))
         return reply["app"]

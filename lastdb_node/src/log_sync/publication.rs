@@ -1,6 +1,6 @@
 //! Exact publication state of a grant this device authored, from durable local acknowledgements.
 
-use lastdb_api::DatabasesGrantReply;
+use lastdb_api::{DatabasesGrantReply, GrantPublicationState};
 use mutation_log::EntryHash;
 
 use super::{chain_author, chain_error::ChainError, chain_read, personal};
@@ -67,6 +67,10 @@ pub(crate) async fn status(
         until_ms: grant.body.until_ms,
         period_ms: grant.body.until_ms.saturating_sub(authored_at),
         renew_until_ms: grant.body.renew_until_ms,
-        status: Some(if published { "published" } else { "pending" }.into()),
+        status: Some(if published {
+            GrantPublicationState::Published
+        } else {
+            GrantPublicationState::Pending
+        }),
     })
 }

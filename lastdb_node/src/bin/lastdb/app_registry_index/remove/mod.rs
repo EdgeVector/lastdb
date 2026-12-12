@@ -28,12 +28,13 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Value};
+use serde::Serialize;
 
-use super::managed::{self, ManagedReceipt};
+use super::managed::{self, ManagedAppReceiptFile};
 use super::managed_manifest::InstallPlan;
 use super::{str_err, RECEIPT_FILE};
 
+mod collect;
 pub(in crate::app_registry_index) mod files;
 mod uninstall;
 
@@ -43,7 +44,7 @@ const NODE_DOWN: &str = "failed to connect to daemon socket";
 
 struct Held {
     dir: PathBuf,
-    receipt: Option<ManagedReceipt>,
+    receipt: Option<ManagedAppReceiptFile>,
     plan: InstallPlan,
 }
 
@@ -58,7 +59,7 @@ pub(crate) fn remove(
     home: &Path,
     delete_data: bool,
     post_install_stopped: bool,
-) -> Result<Value, String> {
+) -> Result<RemoveReport, String> {
     let _set_lock = super::dependency_state::lock()?;
     super::dependency_transaction::recover(home)?;
     super::dependency_state::check_change(app, None)?;
@@ -77,7 +78,7 @@ pub(crate) fn remove(
         strict: installed(&root),
         post_install_stopped,
     };
-    let held = collect(&root, app, opts)?;
+    let held = collect::collect(&root, app, opts)?;
     let covered = service_steps(&held);
     let stopper = if covered.is_empty() || post_install_stopped {
         None
@@ -95,13 +96,43 @@ pub(crate) fn remove(
     let removed = files::unlink_commands(app, &root, &commands)?;
     files::delete_tree(&root, data)?;
     let mut body = report(app, grant, data, &removed);
-    body["post_install_stopped"] = json!(post_install_stopped);
-    body["uninstall_ran"] = json!(uninstalled);
-    body["post_install_steps_covered"] = json!(covered
-        .iter()
-        .map(|(sha, steps)| json!({"sha": sha, "steps": steps}))
-        .collect::<Vec<_>>());
+    body.post_install_stopped = Some(post_install_stopped);
+    body.uninstall_ran = Some(uninstalled);
+    body.post_install_steps_covered = Some(
+        covered
+            .iter()
+            .map(|(sha, steps)| StepsRun {
+                sha: sha.clone(),
+                steps: steps.iter().map(ToString::to_string).collect(),
+            })
+            .collect(),
+    );
     Ok(body)
+}
+
+/// What `lastdb app remove` prints.
+#[derive(Serialize)]
+pub(crate) struct RemoveReport {
+    app: String,
+    state: &'static str,
+    grant: &'static str,
+    data: String,
+    commands_removed: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    post_install_stopped: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    uninstall_ran: Option<Option<StepsRun>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    post_install_steps_covered: Option<Vec<StepsRun>>,
+}
+
+/// The steps one version ran.
+#[derive(Serialize)]
+pub(super) struct StepsRun {
+    pub(super) sha: String,
+    pub(super) steps: Vec<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -114,7 +145,7 @@ fn installed(root: &Path) -> bool {
     root.join("current").join(RECEIPT_FILE).is_file()
 }
 
-fn finish_grant(app: &str, home: &Path, root: &Path) -> Result<Value, String> {
+fn finish_grant(app: &str, home: &Path, root: &Path) -> Result<RemoveReport, String> {
     // The files are already gone. `--delete-data` applied on the first run.
     match drop_grant(app, home)? {
         Grant::Removed => Ok(report(app, Grant::Removed, data_word(root), &[])),
@@ -134,25 +165,29 @@ fn drop_grant(app: &str, home: &Path) -> Result<Grant, String> {
     }
 }
 
-fn report(app: &str, grant: Grant, data: &str, commands: &[String]) -> Value {
+fn report(app: &str, grant: Grant, data: &str, commands: &[String]) -> RemoveReport {
     let grant_text = match &grant {
         Grant::Removed => "removed",
         Grant::Absent => "absent",
         Grant::NotRemoved(_) => "not_removed",
     };
-    let mut body = json!({
-        "app": app,
-        "state": "removed",
-        "grant": grant_text,
-        "data": data,
-        "commands_removed": commands,
-    });
+    let mut body = RemoveReport {
+        app: app.to_owned(),
+        state: "removed",
+        grant: grant_text,
+        data: data.to_owned(),
+        commands_removed: commands.to_vec(),
+        message: None,
+        post_install_stopped: None,
+        uninstall_ran: None,
+        post_install_steps_covered: None,
+    };
     if let Grant::NotRemoved(error) = grant {
         let message = format!(
             "The app files were removed. The grant was not removed because the node is not running ({error}). Run `lastdb app remove {app}` again when the node is up."
         );
         eprintln!("{message}");
-        body["message"] = json!(message);
+        body.message = Some(message);
     }
     body
 }
@@ -194,126 +229,6 @@ fn has_artifacts(root: &Path) -> bool {
             .to_str()
             .is_some_and(|name| name.starts_with("stage-") || name.contains(".new-"))
     })
-}
-
-fn collect(root: &Path, app: &str, opts: CollectOpts) -> Result<Vec<Held>, String> {
-    let mut seen = BTreeSet::new();
-    let mut held = Vec::new();
-    real_versions(root)?;
-    for name in ["current", "previous"] {
-        if let Some(dir) = resolved_link(root, name)? {
-            consider(&dir, app, opts, &mut seen, &mut held)?;
-        }
-    }
-    let versions = root.join("versions");
-    if versions.symlink_metadata().is_ok() {
-        for entry in fs::read_dir(&versions).map_err(str_err)? {
-            let entry = entry.map_err(str_err)?;
-            let path = entry.path();
-            let kind = entry.file_type().map_err(str_err)?;
-            if kind.is_symlink() {
-                return Err(format!(
-                    "refusing to remove {}: it is a symlink",
-                    path.display()
-                ));
-            }
-            if kind.is_dir() {
-                consider(&path, app, opts, &mut seen, &mut held)?;
-            }
-        }
-    }
-    Ok(held)
-}
-
-fn real_versions(root: &Path) -> Result<(), String> {
-    let path = root.join("versions");
-    match path.symlink_metadata() {
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(str_err(error)),
-        Ok(meta) if meta.file_type().is_symlink() => Err(format!(
-            "refusing to remove {}: it is a symlink",
-            path.display()
-        )),
-        Ok(meta) if meta.is_dir() => Ok(()),
-        Ok(_) => Err(format!(
-            "refusing to remove {}: it is not a directory",
-            path.display()
-        )),
-    }
-}
-
-fn resolved_link(root: &Path, name: &str) -> Result<Option<PathBuf>, String> {
-    let path = root.join(name);
-    let meta = match path.symlink_metadata() {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(str_err(error)),
-        Ok(meta) => meta,
-    };
-    if !meta.file_type().is_symlink() {
-        return Err(format!(
-            "refusing to remove {}: it is not a symlink",
-            path.display()
-        ));
-    }
-    let Ok(dir) = fs::canonicalize(&path) else {
-        return Ok(None);
-    };
-    let versions = root.join("versions");
-    let base = fs::canonicalize(&versions).unwrap_or(versions);
-    if !dir.starts_with(&base) {
-        return Err(format!(
-            "refusing to remove {}: it points outside {}",
-            path.display(),
-            root.join("versions").display()
-        ));
-    }
-    Ok(Some(dir))
-}
-
-fn consider(
-    dir: &Path,
-    app: &str,
-    opts: CollectOpts,
-    seen: &mut BTreeSet<PathBuf>,
-    held: &mut Vec<Held>,
-) -> Result<(), String> {
-    let dir = fs::canonicalize(dir).map_err(str_err)?;
-    if !seen.insert(dir.clone()) {
-        return Ok(());
-    }
-    let receipt = managed::receipt(&dir).ok();
-    let corrupt_receipt = receipt.is_none() && dir.join(RECEIPT_FILE).is_file();
-    let manifest = dir.join("source/lastdb-app.json");
-    if !manifest.is_file() {
-        if !opts.post_install_stopped && (opts.strict && receipt.is_some() || corrupt_receipt) {
-            return Err(format!(
-                "app '{app}' was not removed. {} has a receipt and no install manifest; stop any services it started and pass --post-install-stopped.",
-                dir.display()
-            ));
-        }
-        return Ok(());
-    }
-    let plan = match InstallPlan::load(&dir.join("source"), app) {
-        Ok(plan) => plan,
-        Err(error)
-            if !opts.post_install_stopped
-                && (opts.strict || receipt.is_some() || corrupt_receipt) =>
-        {
-            return Err(format!(
-                "app '{app}' was not removed. The install manifest in {} could not be read ({error}), so this command cannot tell whether its steps start a service; pass --post-install-stopped if stopped.",
-                dir.display()
-            ));
-        }
-        Err(_) => return Ok(()),
-    };
-    if receipt.is_none() && !plan.post_install.is_empty() && !opts.post_install_stopped {
-        return Err(format!(
-            "app '{app}' was not removed. {} has post_install steps and no readable receipt, so this command cannot tell whether those steps ran; pass --post-install-stopped once stopped.",
-            dir.display()
-        ));
-    }
-    held.push(Held { dir, receipt, plan });
-    Ok(())
 }
 
 /// The post_install steps of each version that ran them: (sha, steps as argv text).

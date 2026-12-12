@@ -4,37 +4,37 @@ use super::interface_publish::git;
 use super::publish_credentials::{self, RegistryTarget};
 use app_identity_crypto::{canonicalize, sign, sign_tarball, PublisherDelegation, SigningKey};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use lastdb_cloud_api::registry::PublishAppRequest;
 use lastdb_node::cloud_backup_client::build_shared_http_client;
 use lastdb_node::net_error;
-use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 /// The canonical bytes of the listing statement the publisher signs: the payload
 /// without `description` and without the publisher key and signature.
-pub(super) fn publish_statement(payload: &Value) -> Result<Vec<u8>, String> {
-    let mut stmt = payload
-        .as_object()
-        .ok_or("invalid publish payload")?
-        .clone();
+pub(super) fn publish_statement(payload: &PublishAppRequest) -> Result<Vec<u8>, String> {
+    let value = serde_json::to_value(payload).map_err(|e| e.to_string())?;
+    let serde_json::Value::Object(mut stmt) = value else {
+        return Err("invalid publish payload".into());
+    };
     stmt.remove("description");
     stmt.remove("publisher_key");
     stmt.remove("publisher_sig");
-    canonicalize(&Value::Object(stmt)).map_err(|e| e.to_string())
+    canonicalize(&serde_json::Value::Object(stmt)).map_err(|e| e.to_string())
 }
 
 /// Sign the listing and add the publisher key and signature to the payload.
 /// Returns the exact bytes that were signed.
 pub(super) fn sign_publish_payload(
-    payload: &mut Value,
+    payload: &mut PublishAppRequest,
     publisher_key: &str,
     signing_key: &SigningKey,
 ) -> Result<Vec<u8>, String> {
     let statement = publish_statement(payload)?;
     let sig = sign(signing_key, &statement);
-    payload["publisher_key"] = json!(publisher_key);
-    payload["publisher_sig"] = json!(BASE64.encode(sig));
+    payload.publisher_key = publisher_key.to_owned();
+    payload.publisher_sig = BASE64.encode(sig);
     Ok(statement)
 }
 
@@ -73,17 +73,15 @@ async fn post_tarball(
     if resp.status().is_redirection() || resp.url() != &endpoint {
         return Err("registry tarball upload request redirected unexpectedly".into());
     }
-    let app_ctx = json!({ "app_id": app_id });
-    let body = publish_credentials::read_registry_json(
-        "registry tarball upload",
-        resp,
-        &endpoint,
-        key_source,
-        Some((url, api_key, &app_ctx)),
-    )
-    .await?;
-    let _: lastdb_cloud_api::registry::UploadTarballResponse = serde_json::from_value(body)
-        .map_err(|e| format!("registry tarball response did not match contract: {e}"))?;
+    let _: lastdb_cloud_api::registry::UploadTarballResponse =
+        publish_credentials::read_registry_json(
+            "registry tarball upload",
+            resp,
+            &endpoint,
+            key_source,
+            Some((url, api_key, app_id)),
+        )
+        .await?;
     Ok(())
 }
 
@@ -136,16 +134,11 @@ impl PreparedTarball {
     }
 }
 
-pub(super) fn prepare_tarball(manifest: &Path, payload: &Value) -> Result<PreparedTarball, String> {
-    let app_id = payload["app_id"]
-        .as_str()
-        .ok_or("publish payload missing app_id")?;
-    let sha = payload["sha"]
-        .as_str()
-        .ok_or("publish payload missing sha")?;
-    let version = payload["app_version"]
-        .as_str()
-        .ok_or("publish payload missing app_version")?;
+pub(super) fn prepare_tarball(
+    manifest: &Path,
+    payload: &PublishAppRequest,
+) -> Result<PreparedTarball, String> {
+    let (app_id, sha, version) = (&payload.app_id, &payload.sha, &payload.app_version);
     let (bytes, sha256) = create_source_tarball(manifest, sha)?;
     crate::app_registry_index::preflight_tarball(&bytes, app_id, version)?;
     let size = bytes.len() as u64;
@@ -163,15 +156,10 @@ pub(super) fn upload_source_tarball(
     target: &RegistryTarget,
     api_key: &str,
     key_source: &str,
-    payload: &Value,
+    payload: &PublishAppRequest,
     signer: &TarballSigner<'_>,
 ) -> Result<(), String> {
-    let app_id = payload["app_id"]
-        .as_str()
-        .ok_or("publish payload missing app_id")?;
-    let sha = payload["sha"]
-        .as_str()
-        .ok_or("publish payload missing sha")?;
+    let (app_id, sha) = (&payload.app_id, &payload.sha);
     let tarball = prepare_tarball(manifest, payload)?;
     let publisher_sig = tarball.sign(signer.signing_key)?;
     let req = lastdb_cloud_api::registry::UploadTarballRequest {
@@ -179,10 +167,7 @@ pub(super) fn upload_source_tarball(
         tarball_b64: BASE64.encode(&tarball.bytes),
         tarball_sha256: tarball.sha256.clone(),
         size: tarball.size,
-        audience: payload
-            .get("audience")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
+        audience: payload.audience.clone(),
         publisher_key: signer.publisher_key.to_owned(),
         publisher_delegation: signer.delegation.cloned(),
         publisher_sig,

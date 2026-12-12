@@ -296,8 +296,7 @@ def main():
         raise ValueError("The smoke test belongs to different executable bytes")
     for target in TARGETS:
         native = validate_bundle(args.bundles, target, plan)
-        if (native["proof"]["api_version"] != proof["api_version"]
-                or native["proof"]["current_outbox_format_version"] != proof["outbox_format_version"]):
+        if native["proof"]["api_version"] != proof["api_version"]:
             raise ValueError("The native packages report different interfaces")
     provenance(args.bundles, args.proof, plan)
     run_with_rate_limit_retries(lambda: wait_gates(plan, wait_seconds=0), "GitHub release gates")

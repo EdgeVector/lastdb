@@ -9,16 +9,20 @@ the unified `contracts` job (`scripts/ci/check_contracts.py` in
 Markdown documents under `docs/` explain behavior, workflows, and examples, and are never the
 normative wire or disk specification.
 
-## Structure & Breaking-Change Policy
+## Structure and change rule
 
-| Path | Contract | Generated Snapshot(s) | Compatibility Mode & Gate | Break-Glass Label |
-|---|---|---|---|---|
-| `contracts/lastdb_api/` | LastDB Unix-socket API: versions, capabilities, extensions, limits, Tier 1 App API (`/v1/*`, `/v1/x/*`), and Tier 2 Owner Socket API (`/health`, `/api/*`, `/api/databases/{database}/*`) | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json`, `lastdb-api-surface.json` | **Tier 1 (GA):** backward-compatible, additions-only (`oasdiff breaking`), plus the promised behaviors (`behaviors.rs`, proven by the app contract conformance check). **Tier 2 (skew-window):** blocking `oasdiff breaking` + `API_VERSION` / `MIN_SUPPORTED_API_VERSION`. TS (`app_api_types.py`) and Rust (`app_client_types.py`) SDK bindings are checked in CI. | `lastdb-app-api-break-approved` (Tier 1), `lastdb-owner-api-break-approved` (Tier 2) |
-| `contracts/relay_protocol/` | LastDB Cloud Relay v1 HTTP routes, headers, bodies, errors, `SnapshotManifest`, revision/feature negotiation, and trim/drop rules | `lastdb-cloud-relay.openapi.json` | **Full (negotiated):** additions-only under `/relay/v1/` (`oasdiff breaking` + semantic `REVISION` bump, ignoring doc-only edits). | `relay-contract-break-approved` |
-| `contracts/mutation_log/` | Signed log entry wire format (`SignedEntry`, 9 kinds), binary signing layout, `AcceptEntry`, and grant book | Embedded into `lastdb-cloud-relay.openapi.json` via feature `schema` | Governed by the same relay contract gate. | `relay-contract-break-approved` |
-| `contracts/lastdb_cloud_api/` | Non-relay LastDB Cloud HTTP API: device self-registration, billing/payments, developer API keys, app registry publish/inspect/withdraw, signed static list/rank/node release documents, and contract-only encrypted mailbox upload (`mailbox.rs`; paid accounts; write-once `m/<address>`, owner-bound `d/<address>`, address-bound vouchers; public read URLs). | `lastdb-cloud.openapi.json` | **Backward (deployed CLI skew):** blocking `oasdiff breaking` + tracked changelog (use expand-and-contract on LastDB Cloud before retiring fields). | `lastdb-cloud-api-break-approved` |
-| `contracts/encrypted_mailbox/` | Generic encrypted mailbox and Deliver: fixed object addresses, secrets, Deliver links, public node contacts, the object envelope, seal framing, and header-bound signing checks. Pure Rust, no I/O or invitation policy. | None for this crate. The upload, voucher, and legacy-named invite-upload transport routes are in `lastdb-cloud.openapi.json`. | Generic transport; application protocols belong to the caller. | None. |
-| `contracts/disk_format/` | LastDB format-16 disk versions, all 6 `vendor/laststore` binary formats, 42 HKDF/HMAC/AAD crypto domains & hash tags, home directory layout, single canonical snapshot whitelist, physical collections, KV prefixes, key escaping, and versioned on-disk JSON DTO schemas | `disk-format.manifest.json` | **Full within Format 16 (upgrade + rollback):** blocking constant/list/schema diff (`disk_format_breaking.py`, including `format`, `required_files`/`retired_prefixes`, and rollback hazards on `deny_unknown_fields`). | `disk-format-break-approved` |
+One rule for every contract: CI regenerates each snapshot from the crates and requires byte
+equality, and a change to any snapshot ships with a higher `API_VERSION` in the same change
+(`scripts/ci/check_contracts.py`). There are no break-glass labels and no compatibility modes.
+
+| Path | Contract | Generated Snapshot(s) |
+|---|---|---|
+| `contracts/lastdb_api/` | The LastDB wire format: every route of the app socket (`/v1/*`, `/v1/x/*`) and the owner socket (`/health`, `/api/*`, `/api/databases/{database}/*`) as a marker type in `route.rs` (`ROUTES`), every request and reply body, the one `ErrorEnvelope`, the app manifest (`AppManifest`), the launch environment (`LaunchEnvironment`), versions, capabilities, extensions, and limits | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json`, `lastdb-api-surface.json` |
+| `contracts/relay_protocol/` | LastDB Cloud Relay v1 HTTP routes, headers, bodies, errors, `SnapshotManifest`, revision/feature negotiation, and trim/drop rules | `lastdb-cloud-relay.openapi.json` |
+| `contracts/mutation_log/` | Signed log entry wire format (`SignedEntry`, 9 kinds), binary signing layout, `AcceptEntry`, and grant book | Embedded into `lastdb-cloud-relay.openapi.json` via feature `schema` |
+| `contracts/lastdb_cloud_api/` | Non-relay LastDB Cloud HTTP API: device self-registration, billing/payments, developer API keys, app registry publish/inspect/withdraw, signed static list/rank/node release documents, and contract-only encrypted mailbox upload (`mailbox.rs`; paid accounts; write-once `m/<address>`, owner-bound `d/<address>`, address-bound vouchers; public read URLs). | `lastdb-cloud.openapi.json` |
+| `contracts/encrypted_mailbox/` | Generic encrypted mailbox and Deliver: fixed object addresses, secrets, Deliver links, public node contacts, the object envelope, seal framing, and header-bound signing checks. Pure Rust, no I/O or invitation policy. | None for this crate. The upload, voucher, and legacy-named invite-upload transport routes are in `lastdb-cloud.openapi.json`. |
+| `contracts/disk_format/` | LastDB format-16 disk versions, all 6 `vendor/laststore` binary formats, 42 HKDF/HMAC/AAD crypto domains & hash tags, home directory layout, single canonical snapshot whitelist, physical collections, KV prefixes, key escaping, and versioned on-disk JSON DTO schemas | `disk-format.manifest.json` |
 
 ## App contract: shape and behavior
 
@@ -26,13 +30,15 @@ The app contract is the only thing LastDB and an installed app share. LastDB
 keeps it; an app proves itself against it in its own repository. LastDB CI installs and runs no
 registry app.
 
-- **Shape:** Tier 1 of `contracts/lastdb_api/`, snapshot `lastdb-app-api.openapi.json`,
-  additions-only (the `contracts` job).
+- **Shape:** the app socket routes of `contracts/lastdb_api/`, snapshot
+  `lastdb-app-api.openapi.json`, and the app manifest type `AppManifest` (the `contracts` job).
+  An app declares `app_api_version` in its manifest; a node binds only `APP_API_VERSION` and
+  refuses any other version with `version_mismatch`.
 - **Behavior:** `APP_BEHAVIORS` in `contracts/lastdb_api/src/behaviors.rs`, copied into
   `lastdb-api-surface.json` as `app_behaviors` by `scripts/lints/api_surface.py --write`. Each
   entry is one sentence an app may rely on for the life of an app API version. A behavior is
   added or made sharper at any time; it is removed only together with a higher
-  `MIN_SUPPORTED_APP_API_VERSION` (`api_surface.py --check --base`).
+  `APP_API_VERSION`.
 - **Proof:** `scripts/operations/app_contract_conformance.py` runs one case per behavior on a
   real node with a sample app of this repository: job `app_contract` of `ci-required` on every
   PR and main push, and the packaged bundle in the nightly release and the stable smoke test.
@@ -46,10 +52,19 @@ registry app.
 
 ## Interface Evolution Rules
 
-1. **Zero shadow types:** runtime crates serialize/deserialize the structs and constants defined here directly.
-2. **Expand-and-contract:** add new fields/routes alongside old ones, adopt across the compatibility floor (`MIN_SUPPORTED_*` / pinned nightly), mark deprecated, and retire into permanent `retired_*` tombstones.
-3. **Break-glass workflow:** applying a `*-break-approved` label on a PR and re-running `contracts` queries PR labels live via GitHub API (no dummy commit needed); post-merge `main` pushes inherit the merged PR's labels so releases stay green.
-4. **CLI `--json` scope:** `contracts/lastdb_api/` defines the Unix-socket HTTP API contract plus three explicitly modeled CLI `--json` shapes (`CliStatusJson`, `CliOpsJson`, `CliOpsSinceJson`, with `CliOpsJson` also snapshotted via `GET /api/ops`); other CLI `--json` outputs are outside the OpenAPI snapshots unless promoted.
+1. **One definition, no shadow types:** `contracts/lastdb_api` is the only definition of the
+   LastDB wire format. Every server handler, the CLI, the Rust SDK (`lastdb_app_client`) and the
+   TypeScript SDK (`lastdb_app_sdk`, generated from the snapshot) use these types. No other crate
+   restates a body shape with its own struct or reads one through `serde_json::Value`. Record
+   field values are the only open JSON.
+2. **Closed objects:** every request and reply object refuses unknown fields. Every refusal, at
+   every status, is one `ErrorEnvelope` with a closed `ErrorCode` and a typed `ErrorDetail`.
+3. **Version bump on any change:** any change to `lastdb-app-api.openapi.json` or
+   `lastdb-owner-api.openapi.json` bumps `API_VERSION` in the same change. `lastdb_api` has no
+   old formats, no fallbacks, no minimum supported versions and no compatibility shims.
+4. **Other contracts:** `relay_protocol`, `mutation_log`, `lastdb_cloud_api` and `disk_format`
+   follow the same rule: no old formats, no read fallbacks, no retired tombstones.
+5. **CLI `--json` scope:** `contracts/lastdb_api/` also models three CLI `--json` shapes (`CliStatusJson`, `CliOpsJson`, `CliOpsSinceJson`, with `CliOpsJson` also served as `GET /api/ops`); other CLI `--json` outputs are outside the OpenAPI snapshots unless promoted.
 
 ## Encrypted mailbox
 
@@ -68,9 +83,16 @@ Sync stays on the relay: `log.streams` head listing, then `log.read`.
 
 The hosted upload and public read service belongs to the hosted LastDB Cloud service (not in this repository).
 
-## Synchronizing Snapshots & SDK Bindings
+## Synchronizing Snapshots
 
-Use the single helper script to update all 6 snapshots and all generated TS/Rust SDK bindings in order:
+The snapshots are the reviewed contract and stay committed. Nothing generated from them is
+committed: the TypeScript SDK (`npm run generate` in `lastdb_app_sdk`, run by `build`,
+`typecheck`, `lint` and `prepack`), the Rust SDK (`lastdb_app_client/build.rs`, at every cargo
+build) and the Python script contract module (`scripts/lib/lastdb_contract.py` generates
+`lastdb_contract_generated.py` on import when it is stale) are all generated from the snapshots
+at build time.
+
+Use the single helper script to update all 6 snapshots (and the socket surface snapshot):
 
 ```bash
 # Preferred (no local Cargo build — downloads from CI run):

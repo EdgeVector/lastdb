@@ -5,7 +5,9 @@ name: App contract conformance
 # job) and the behaviors of `APP_BEHAVIORS` in contracts/lastdb_api/src/behaviors.rs.
 # This check proves every behavior on a real node of the build under test, with a
 # sample app that scripts/operations/app_contract_cases.py defines. It fails when a
-# behavior has no case and when a case has no behavior. The `shared-` behaviors need
+# behavior has no case and when a case has no behavior. Every request the check sends and
+# every reply it gets, on every route and at every status, is checked against the generated
+# app and owner OpenAPI documents (scripts/lib/lastdb_contract.py). The `shared-` behaviors need
 # several nodes and a relay: their case is the shared database proof of this repository,
 # on a reference_relay that this job builds and starts.
 # Required on every PR and main push through ci-required, with no path filter: a change

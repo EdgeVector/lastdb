@@ -1,6 +1,6 @@
 //! Extract `lastdb-app.json` in memory from a SHA-256 verified `.tar.gz` source tarball.
 
-use serde_json::Value;
+use lastdb_api::local::AppManifest;
 use std::io::{Read as _, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -14,7 +14,7 @@ pub(super) fn extract_manifest(
     expected_size: u64,
     expected_sha256: &str,
     max_manifest_bytes: usize,
-) -> Result<Value, String> {
+) -> Result<AppManifest, String> {
     if gz_bytes.len() as u64 != expected_size {
         return Err(format!(
             "tarball size mismatch: expected {expected_size} bytes, got {}",
@@ -74,7 +74,10 @@ fn gunzip_bounded(gz_bytes: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn extract_manifest_from_tar(stream: &[u8], max_manifest_bytes: usize) -> Result<Value, String> {
+fn extract_manifest_from_tar(
+    stream: &[u8],
+    max_manifest_bytes: usize,
+) -> Result<AppManifest, String> {
     let mut offset = 0usize;
     let mut pax_path: Option<String> = None;
     let mut pax_size: Option<u64> = None;
@@ -127,8 +130,8 @@ fn extract_manifest_from_tar(stream: &[u8], max_manifest_bytes: usize) -> Result
                     if payload.len() > max_manifest_bytes {
                         return Err("tarball lastdb-app.json exceeds size limit".into());
                     }
-                    return serde_json::from_slice(payload)
-                        .map_err(|e| format!("tarball lastdb-app.json is not JSON: {e}"));
+                    return crate::app_registry_index::managed_manifest::parse_manifest(payload)
+                        .map_err(|e| format!("tarball {e}"));
                 }
             }
             _ => {

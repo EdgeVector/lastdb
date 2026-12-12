@@ -29,8 +29,8 @@ pub use delegation::{
     PUBLISHER_DELEGATION_KIND,
 };
 pub use dependencies::{
-    compare_versions, dependency_satisfies, npm_satisfies, valid_app_version, Dependencies,
-    DependencyDeclaration, DependencyRequirements,
+    compare_versions, npm_satisfies, valid_app_version, Dependencies, DependencyDeclaration,
+    DependencyRequirements,
 };
 pub use ed25519_dalek::{SigningKey, VerifyingKey};
 pub use envelope::{

@@ -4,9 +4,9 @@ import { copyFileSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import {
   connect,
-  isKeyFilling,
   type FileLink,
   type Key,
+  type KeyInput,
   type LastDbClient,
   type ReadItem,
   type Record as Note,
@@ -20,7 +20,7 @@ export const schema = `${appId}/Note`;
 export type { Note };
 
 /** The node's app socket and app id come from `lastdb dev exec --as-app` (or the launcher). */
-export async function open(): Promise<LastDbClient> {
+export function open(): LastDbClient {
   const socketPath = process.env.LASTDB_SOCKET_PATH;
   if (!socketPath || process.env.LASTDB_APP !== appId) {
     throw new Error(`Run as ${appId} through lastdb dev exec --as-app or install it from the registry.`);
@@ -53,9 +53,15 @@ export async function addNotes(db: LastDbClient, notes: NewNote[]): Promise<Key[
     if (note.file !== undefined) create.file = note.file;
     return create;
   });
-  const answer = await db.write(mutations);
+  const answer = await db.write({ mutations });
   if (answer.status !== 'applied') throw new Error(`Expected the write to apply, received ${answer.status}.`);
-  return mutations.map((m) => ({ hash: m.key.hash ?? null, range: m.key.range ?? null }));
+  return mutations.map((m) => ({ hash: m.key.hash, range: m.key.range ?? null }));
+}
+
+/** The request form of a key a reply returned. */
+function keyInput(key: Key): KeyInput {
+  if (key.hash === null) throw new Error('The key has no hash.');
+  return key.range === null ? { hash: key.hash } : { hash: key.hash, range: key.range };
 }
 
 /** Follow `next_cursor` until the node says there are no more pages. */
@@ -63,15 +69,10 @@ async function pages(db: LastDbClient, item: ReadItem): Promise<Array<Note | Key
   const found: Array<Note | Key> = [];
   let cursor: string | undefined;
   for (;;) {
-    const [result] = await db.read([cursor === undefined ? item : { ...item, cursor }]);
+    // While the node fills an alternate key it answers key_filling; the client sends the read again.
+    const { results: [result] } = await db.read({ reads: [cursor === undefined ? item : { ...item, cursor }] });
     if (result === undefined) throw new Error('The node answered a read with no result.');
-    if ('error' in result) {
-      if (isKeyFilling(result)) {
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        continue;
-      }
-      throw new Error(`${result.error.code}: ${result.error.message}`);
-    }
+    if ('error' in result) throw new Error(`${result.error.code}: ${result.error.message}`);
     found.push(...('records' in result ? result.records : result.keys));
     if (result.next_cursor === null) return found;
     cursor = result.next_cursor;
@@ -93,19 +94,14 @@ export async function listKeys(db: LastDbClient): Promise<Key[]> {
   return (await pages(db, { schema, keys_only: true })) as Key[];
 }
 
-/** Read many notes by key. A request holds at most 64 reads, so send them in chunks. */
+/** Read many notes by key in one list. The client splits a list over 64 reads into several calls. */
 export async function readNotes(db: LastDbClient, keys: Key[], withFile = false): Promise<Note[]> {
+  if (keys.length === 0) return [];
+  const reads: ReadItem[] = keys.map((key) => ({ schema, key: keyInput(key), ...(withFile ? { file: true } : {}) }));
   const notes: Note[] = [];
-  for (let start = 0; start < keys.length; start += 64) {
-    const items: ReadItem[] = keys.slice(start, start + 64).map((key) => ({
-      schema,
-      key: { hash: key.hash, range: key.range },
-      ...(withFile ? { file: true } : {}),
-    }));
-    for (const result of await db.read(items)) {
-      if ('error' in result) throw new Error(`${result.error.code}: ${result.error.message}`);
-      if ('records' in result && result.records[0] !== undefined) notes.push(result.records[0]);
-    }
+  for (const result of (await db.read({ reads })).results) {
+    if ('error' in result) throw new Error(`${result.error.code}: ${result.error.message}`);
+    if ('records' in result && result.records[0] !== undefined) notes.push(result.records[0]);
   }
   return notes;
 }

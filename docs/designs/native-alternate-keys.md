@@ -58,25 +58,21 @@ With LastDB computing the key from fields, none of the four remains.
 There are no key names. A field is marked, and a read names the field: an alternate key
 needs no name of its own; it is a property of the schema's field.
 
-The mark sits where a field's type and its other properties sit. In the field-object form of an
-app manifest it is a property of the field:
+A schema has one form: the field list with `field_types` and the other `field_*` maps. The
+marks are the map `field_keys`, one entry for each marked field:
 
 ```
-"fields": {
-  "state":      { "type": "String",
-                  "alternate_key": { "order_by": [ "severity",
+"fields": ["state", "symptom", "goal_slug", "updated_at", "severity", "slug"],
+"field_types": { "state": "String", "symptom": "String", "goal_slug": { "OneOf": ["String", "Null"] },
+                 "updated_at": "DateTime", "severity": "Integer", "slug": "String" },
+"field_keys": {
+  "state":      { "alternate_key": { "order_by": [ "severity",
                                                    { "field": "updated_at", "order": "largest_first" },
                                                    "slug" ] } },
-  "symptom":    { "type": "String",   "alternate_key": true },
-  "goal_slug":  { "type": { "OneOf": ["String", "Null"] }, "alternate_key": { "order_by": ["slug"] } },
-  "updated_at": { "type": "DateTime", "sorted": "largest_first" },
-  "severity":   { "type": "Integer" },
-  "slug":       { "type": "String" } }
+  "symptom":    { "alternate_key": true },
+  "goal_slug":  { "alternate_key": { "order_by": ["slug"] } },
+  "updated_at": { "sorted": "largest_first" } }
 ```
-
-In the stored form (the field list with `field_types` and the other `field_*` maps) the same
-marks are the map `field_keys`, one entry for each marked field:
-`"field_keys": { "symptom": { "alternate_key": true }, "updated_at": { "sorted": "largest_first" } }`.
 
 - `"alternate_key": true` finds records by the field's value. The value is the hash.
 - `"alternate_key": { "order_by": [ ... ] }` does the same and orders the records under one value

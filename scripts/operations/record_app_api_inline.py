@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 
+from v1_records import contract  # noqa: E402
 from harness import send_unix_request
 from record_app_api_calls import BY_ID, by_id, delete, error_body, read, replace, stored, write
 from record_runs import require
@@ -66,7 +67,7 @@ def _run(node, folder):
 
     app_id = node.call(
         "/api/apps/register",
-        {"app": "inline-reader", "access": {"read": [BY_ID], "write": [], "extensions": []}},
+        {"app_api_version": contract.APP_API_VERSION, "app": "inline-reader", "access": {"read": [BY_ID], "write": [], "extensions": []}},
     )[0]["app"]
     status, raw, _, _, _ = send_unix_request(
         Path(node.socket).with_name("apps.sock"), "POST", "/v1/read",
@@ -95,12 +96,14 @@ def _run(node, folder):
     require(cleared["inline_file"] is None and cleared["file"] is not None,
             "clearing inline_file did not leave regular file intact: " + repr(cleared))
 
-    for bad_item in (
-        {**by_id("inline-bad", "binline", "v"), "inline_file": {"path": str(large_path)}},
-        {**by_id("inline-bad", "binline", "v"), "inline_file": None},
-        {**delete(BY_ID, {"hash": "inlined"}, rev4), "inline_file": second_link},
+    # The last two bodies break the contract on purpose: a create cannot clear a file, and a
+    # delete takes no file.
+    for bad_item, unchecked in (
+        ({**by_id("inline-bad", "binline", "v"), "inline_file": {"path": str(large_path)}}, False),
+        ({**by_id("inline-bad", "binline", "v"), "inline_file": None}, True),
+        ({**delete(BY_ID, {"hash": "inlined"}, rev4), "inline_file": second_link}, True),
     ):
-        status, reply = error_body(node, "/v1/write", {"mutations": [bad_item]})
+        status, reply = error_body(node, "/v1/write", {"mutations": [bad_item]}, unchecked=unchecked)
         require(status == 400 and reply["error"]["code"] == "invalid_request",
                 f"invalid inline_file write was not refused: {status} {reply!r}")
 

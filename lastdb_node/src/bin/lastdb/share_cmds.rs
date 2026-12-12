@@ -3,33 +3,37 @@
 //! Sealed invitations and LastDB Cloud share/members are deleted. Access is the
 //! signed grant chain; People wraps the open link in a hand-off consent code.
 
-use super::{
-    build_post_request, parse_json_response, post_json_with_timeout, request_with_timeout,
-    require_reachable, write_new_private_file, DatabaseTarget, ShareCommand,
-};
+use super::{describe, require_reachable, write_new_private_file, DatabaseTarget, ShareCommand};
 use cloud_backup_protocol::Digest;
+use lastdb_api::route::{DatabaseShareLinkRoute, DatabasesAcceptRoute};
+use lastdb_api::{
+    AcceptDatabaseLinkRequest, DatabasesListRequest, DatabasesReply, DatabasesRequest,
+};
 use lastdb_node::lastdb_uds::handler_timeout;
 use lastdb_node::share_invitation::{self, ShareContact};
-use serde_json::{json, Value};
+use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub(super) fn run(data_dir: Option<PathBuf>, action: ShareCommand) -> Result<(), String> {
     match action {
         ShareCommand::Accept { link, name } => {
-            post_accept(data_dir, &json!({ "link": link, "name": name }))
+            post_accept(data_dir, &AcceptDatabaseLinkRequest { link, name })
         }
         ShareCommand::Link { database } => mint_link(data_dir, &database),
         action => run_offline(data_dir, action),
     }
 }
 
-fn post_accept(data_dir: Option<PathBuf>, body: &Value) -> Result<(), String> {
+fn post_accept(data_dir: Option<PathBuf>, body: &AcceptDatabaseLinkRequest) -> Result<(), String> {
     let target = DatabaseTarget::open(data_dir, None)?;
     require_reachable(&target.socket)?;
-    let path = target.path("/api/databases/accept");
-    let raw = post_json_with_timeout(&target.socket, path.as_ref(), body, Duration::from_secs(10))?;
-    println!("{}", parse_json_response(&raw, "database registration")?);
+    let reply = target
+        .client()
+        .timeout(Duration::from_secs(10))
+        .call::<DatabasesAcceptRoute>(body)
+        .map_err(|error| format!("database registration: {}", describe(&error)))?;
+    print_json_line(&reply)?;
     eprintln!(
         "Note: 'lastdb cloud restore' recovers only your default personal database from your recovery phrase; keep this share link or ask the owner to re-invite you if you ever restore a new home."
     );
@@ -39,13 +43,17 @@ fn post_accept(data_dir: Option<PathBuf>, body: &Value) -> Result<(), String> {
 fn mint_link(data_dir: Option<PathBuf>, database: &str) -> Result<(), String> {
     let target = DatabaseTarget::open(data_dir, Some(database))?;
     require_reachable(&target.socket)?;
-    let path = target.path("/api/share/link");
-    let raw = request_with_timeout(
-        &target.socket,
-        &build_post_request(path.as_ref(), "", &[]),
-        handler_timeout(),
-    )?;
-    println!("{}", owner_json(&raw, "open read link")?);
+    let selector = target
+        .selector
+        .clone()
+        .ok_or("open read link needs a database")?;
+    let reply = target
+        .client()
+        .timeout(handler_timeout())
+        .param("database", selector)
+        .get::<DatabaseShareLinkRoute>()
+        .map_err(|error| format!("open read link: {}", describe(&error)))?;
+    print_json_line(&reply)?;
     eprintln!(
         "Note: 'lastdb cloud restore' recovers the default personal database from your recovery phrase; record the database id ('--database <id>') to restore owned non-default databases, and recipients need a share link or re-invitation to rejoin after home loss."
     );
@@ -77,11 +85,10 @@ fn run_offline(data_dir: Option<PathBuf>, action: ShareCommand) -> Result<(), St
             recipient_key,
         } => {
             let verified = read_contact(&contact, recipient_key)?;
-            println!(
-                "{}",
-                json!({"contactCode": verified.encode(), "nodeKey": verified.identity_public_key()})
-            );
-            Ok(())
+            print_json_line(&VerifiedContactJson {
+                contact_code: verified.encode(),
+                node_key: verified.identity_public_key().as_str().to_owned(),
+            })
         }
         _ => unreachable!("online share commands are routed to the node"),
     }
@@ -122,15 +129,15 @@ fn contact(home: &Path, out: &Path) -> Result<(), String> {
 }
 
 fn contact_via_socket(socket: &Path, out: &Path) -> Result<(), String> {
-    let body = json!({ "action": "list" });
-    let value = crate::app_databases::post_databases(
+    let DatabasesReply::List(reply) = crate::app_databases::post_databases(
         socket,
-        &body,
+        &DatabasesRequest::List(DatabasesListRequest::default()),
         handler_timeout(),
         "POST /v1/x/databases",
-    )?;
-    let reply: lastdb_api::DatabasesListReply = serde_json::from_value(value)
-        .map_err(|error| format!("invalid database list reply: {error}"))?;
+    )?
+    else {
+        return Err("the database list reply is not a list".into());
+    };
     let contact = reply
         .contact
         .filter(|text| !text.is_empty())
@@ -144,11 +151,10 @@ fn contact_via_socket(socket: &Path, out: &Path) -> Result<(), String> {
 
 fn write_contact_out(out: &Path, encoded: &[u8], recipient_public_key: &str) -> Result<(), String> {
     write_new_private_file(out, encoded, "share output")?;
-    println!(
-        "{}",
-        json!({"contact": out, "recipient_public_key": recipient_public_key})
-    );
-    Ok(())
+    print_json_line(&ContactOutJson {
+        contact: out,
+        recipient_public_key,
+    })
 }
 
 fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
@@ -158,6 +164,25 @@ fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
         .ok_or_else(|| "cannot read share input file".into())
 }
 
-fn owner_json(raw: &str, label: &str) -> Result<Value, String> {
-    parse_json_response(raw, label)
+/// `lastdb share verify-contact` output.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VerifiedContactJson {
+    contact_code: String,
+    node_key: String,
+}
+
+/// `lastdb share contact` output.
+#[derive(Serialize)]
+struct ContactOutJson<'a> {
+    contact: &'a Path,
+    recipient_public_key: &'a str,
+}
+
+fn print_json_line<T: Serialize>(value: &T) -> Result<(), String> {
+    println!(
+        "{}",
+        serde_json::to_string(value).map_err(|e| e.to_string())?
+    );
+    Ok(())
 }

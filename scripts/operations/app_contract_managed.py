@@ -6,6 +6,7 @@ import shutil
 
 from app_contract_stdio import APP, exercise as install_sample, run_command
 from harness import send_unix_request
+from v1_records import contract
 
 UNKNOWN = "contract_unknown_extension"
 
@@ -36,7 +37,7 @@ def exercise(app):
         raise RuntimeError("a refused managed extension changed the installed app")
     bound = node.call("/api/apps/bind", {"app": APP})
     status, raw, *_ = send_unix_request(Path(bound["socket"]), "POST", "/v1/x/mailbox",
-                                       {"action": "identity"},
+                                       contract.action_request("mailbox", "identity"),
                                        {"Content-Type": "application/json",
                                         "X-LastDB-Client": "app-contract-managed"}, timeout=30)
     reply = json.loads(raw)

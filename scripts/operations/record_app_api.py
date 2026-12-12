@@ -13,11 +13,11 @@ import sys
 
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
+from v1_records import contract  # noqa: E402
 from harness import send_unix_request  # noqa: E402
 from record_runs import (  # noqa: E402
     BY_BUCKET as MARK_BUCKET, FIELDS, MISSING_DATABASE, definition, held, refused, require, system_seed,
 )
-import app_api_schema  # noqa: E402
 import benchmarks.node as _bench_node  # noqa: E402
 import record_app_api_all  # noqa: E402
 import record_app_api_calls  # noqa: E402
@@ -25,7 +25,6 @@ import record_app_api_owner_file  # noqa: E402
 import record_app_api_queue  # noqa: E402
 import record_ops  # noqa: E402
 
-app_api_schema.install(sys.modules[__name__], _bench_node, record_app_api_calls)
 
 from record_app_api_calls import (  # noqa: E402
     BY_BUCKET, BY_ID, by_id, conflict, create, delete, error_body, read, replace, stored, value_of, write,
@@ -109,23 +108,26 @@ def ranges(node):
 def refusals(node):
     results = read(node,
                    {"schema": BY_ID, "key": {"hash": "dup"}},
-                   {"schema": BY_ID},
                    {"schema": BY_ID, "key": {"hash": "dup"}, "database": MISSING_DATABASE})
     require(len(results[0]["records"]) == 1, "a good read beside a refused read returned nothing")
-    require(results[1]["error"]["code"] == "invalid_request", "a read with no key was not refused")
-    require(results[2]["error"]["code"] == "not_found", "a read of an absent database was not refused")
-    for path, body in [("/v1/read", {"reads": []}), ("/v1/write", {"mutations": []}),
+    require(results[1]["error"]["code"] == "not_found", "a read of an absent database was not refused")
+    # Each body below breaks the contract on purpose. A read with no key matches no read form,
+    # so it refuses the whole list rather than one item.
+    for path, body in [("/v1/read", {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}}, {"schema": BY_ID}]}),
+                       ("/v1/read", {"reads": []}), ("/v1/write", {"mutations": []}),
                        ("/v1/read", {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}, "where": []}]}),
                        ("/v1/write", {"mutations": [{"schema": BY_ID, "op": "create", "key": {"hash": "x"}}]}),
                        ("/v1/write", {"mutations": [{**by_id("x", "b1", "v"), "op": "put"}]}),
                        ("/v1/write", {"mutations": [{**by_id("x", "b1", "v"), "op": "replace"}]}),
                        ("/v1/write", {"mutations": [{"schema": BY_ID, "op": "delete", "key": {"hash": "dup"}}]}),
-                       ("/v1/write", {"mutations": [{**by_id("x", "b1", "v"), "revision": "r"}]}),
-                       ("/v1/write", {"mutations": [by_id("x", "b1", "v"),
-                                                    by_id("y", "b1", "v", database=MISSING_DATABASE)]})]:
-        status, reply = error_body(node, path, body)
+                       ("/v1/write", {"mutations": [{**by_id("x", "b1", "v"), "revision": "r"}]})]:
+        status, reply = error_body(node, path, body, unchecked=True)
         require(status == 400 and reply["error"]["code"] == "invalid_request" and reply["error"]["message"],
                 f"{path} {body!r} was not refused in the one error shape: {status} {reply!r}")
+    body = {"mutations": [by_id("x", "b1", "v"), by_id("y", "b1", "v", database=MISSING_DATABASE)]}
+    status, reply = error_body(node, "/v1/write", body)
+    require(status == 400 and reply["error"]["code"] == "invalid_request" and reply["error"]["message"],
+            f"a write list across two databases was not refused in the one error shape: {status} {reply!r}")
     status, reply = error_body(node, "/v1/write", {"mutations": [by_id("x", "b1", "v", database=MISSING_DATABASE)]})
     require(status == 404 and reply["error"]["code"] == "not_found",
             f"a write to an absent database was not refused: {status} {reply!r}")
@@ -153,12 +155,14 @@ def files(node):
             "a replace without a file dropped the record's file")
     require(stored(node, "dup")["file"] is None and with_path("dup")["records"][0]["file"] is None,
             "a record without a file reported one")
-    for item in [{**by_id("nofile", "b8", "v"), "file": {"path": str(folder / "absent.bin")}},
-                 {**by_id("nofile", "b8", "v"), "file": {"path": str(node.store_dir() / "laststore-pack-node-v1")}},
-                 {**by_id("nofile", "b8", "v"), "file": {"path": str(node.home / "identity.key")}},
-                 {**by_id("nofile", "b8", "v"), "file": {"path": str(original), "bytes_b64": "QQ=="}},
-                 {**delete(BY_ID, {"hash": "filed"}, second), "file": link}]:
-        status, reply = error_body(node, "/v1/write", {"mutations": [item]})
+    # The last two bodies break the contract on purpose: a file link with bytes, and a delete with a file.
+    for item, unchecked in [({**by_id("nofile", "b8", "v"), "file": {"path": str(folder / "absent.bin")}}, False),
+                            ({**by_id("nofile", "b8", "v"),
+                              "file": {"path": str(node.store_dir() / "laststore-pack-node-v1")}}, False),
+                            ({**by_id("nofile", "b8", "v"), "file": {"path": str(node.home / "identity.key")}}, False),
+                            ({**by_id("nofile", "b8", "v"), "file": {"path": str(original), "bytes_b64": "QQ=="}}, True),
+                            ({**delete(BY_ID, {"hash": "filed"}, second), "file": link}, True)]:
+        status, reply = error_body(node, "/v1/write", {"mutations": [item]}, unchecked=unchecked)
         require(status == 400 and reply["error"]["code"] == "invalid_request",
                 f"a file link that cannot be used was not refused: {status} {reply!r}")
     require(value_of(node, "nofile") is None, "a refused file write wrote its record")
@@ -170,7 +174,7 @@ def files(node):
     place = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True) / f"app-api-place-{os.getpid()}"
     data = place / "exercise" / "data"
     data.mkdir(parents=True, mode=0o700)
-    app_id = node.call("/api/apps/register", {"app": "exercise", "access": {"read": [BY_ID], "write": [], "extensions": []}, "data": str(data)})[0]["app"]
+    app_id = node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "exercise", "access": {"read": [BY_ID], "write": [], "extensions": []}, "data": str(data)})[0]["app"]
     headers = {"Content-Type": "application/json", "X-LastDB-App": app_id}
     status, raw, _, _, _ = send_unix_request(
         Path(node.socket).with_name("apps.sock"), "POST", "/v1/read",
@@ -209,8 +213,9 @@ def changes(node, database=None):
     if database is None:
         require(changed(node, after=start["head"], schemas=[BY_BUCKET])["changes"] == [], "a schema filter returned another schema's entries")
         require(changed(node, after=page["head"] + 1000)["gap"] is True, "a position past the head did not report a gap")
-        for body in [{"after": 0, "where": []}, {"schemas": [""]}, {"after": -1}]:
-            status, reply = error_body(node, "/v1/x/changes", body)
+        # The first and the last body break the contract on purpose; an empty schema name is well formed.
+        for body, unchecked in [({"after": 0, "where": []}, True), ({"schemas": [""]}, False), ({"after": -1}, True)]:
+            status, reply = error_body(node, "/v1/x/changes", body, unchecked=unchecked)
             require(status == 400 and reply["error"]["code"] == "invalid_request",
                     f"/v1/x/changes {body!r} was not refused in the one error shape: {status} {reply!r}")
     print(f"App API changes extension: head, entries with keys in commit order, schema filter, position and gap passed ({database or 'personal'})", flush=True)
@@ -230,7 +235,7 @@ def app_socket(node):
 
     def register_app(read, write, extensions):
         access = {"read": read, "write": write, "extensions": extensions}
-        reply = node.call("/api/apps/register", {"app": "exercise", "access": access})[0]
+        reply = node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "exercise", "access": access})[0]
         require(reply.get("app") == "exercise" and "expires_in_seconds" not in reply, "the registration reply is not the app id without an expiry: " + repr(reply))
         return reply["app"]
 
@@ -257,7 +262,7 @@ def app_socket(node):
     refused(plain, "/v1/x/changes", {"limit": 0}, 403, "permission_denied")
     refused(plain, "/api/version", None, 404, "not_found")
     refused(plain, "/api/query", {"schema_name": BY_ID, "filter": {"HashKey": "dup"}}, 404, "not_found")
-    refused(plain, "/api/apps/register", {"app": "exercise"}, 404, "not_found")
+    refused(plain, "/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "exercise"}, 404, "not_found")
     refused(None, "/v1/read", reads, 403, "permission_denied")
     refused("0" * 64, "/v1/read", reads, 403, "permission_denied")
 
@@ -281,13 +286,13 @@ def app_socket(node):
 
 def app_socket_grants(node, sock, call, refused):
     access = {"read": [BY_ID], "write": [], "extensions": []}
-    other = node.call("/api/apps/register", {"app": "other", "access": access})[0]
-    limited = node.call("/api/apps/register", {"app": "limited", "access": access})[0]
+    other = node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "other", "access": access})[0]
+    limited = node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "limited", "access": access})[0]
     require(other.get("app") == "other" and "expires_in_seconds" not in other,
             "the registration reply is not the app id without an expiry: " + repr(other))
     require(limited.get("app") == "limited", "a second app was not registered under its id: " + repr(limited))
     for _ in range(5):
-        again = node.call("/api/apps/register", {"app": "limited", "access": access})[0]
+        again = node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "limited", "access": access})[0]
         require(again.get("app") == "limited" and "expires_in_seconds" not in again,
                 "registering an app again returned another value: " + repr(again))
     one = {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}}]}
@@ -303,7 +308,8 @@ def app_socket_grants(node, sock, call, refused):
 
     # Larger than APP_MAX_BODY_LEN in lastdb_node/src/exec/uds_server.rs.
     oversized = b'{"reads":[]}' + b" " * (8 * 1024 * 1024)
-    status, raw, _, _, _ = send_unix_request(sock, "POST", "/v1/read", oversized, {"Content-Type": "application/json"})
+    status, raw, _, _, _ = send_unix_request(sock, "POST", "/v1/read", oversized, {"Content-Type": "application/json"},
+                                             unchecked=True)
     reply = json.loads(raw)
     require(status == 413 and reply["error"]["code"] == "too_large",
             f"a body over 8 MiB on the app socket was not refused: {status} {reply!r}")
@@ -314,11 +320,11 @@ def app_socket_grants(node, sock, call, refused):
 
     first = {"read": [BY_ID], "write": [], "extensions": []}
     second = {"read": [BY_BUCKET], "write": [BY_ID], "extensions": ["changes"]}
-    node.call("/api/apps/register", {"app": "exercise", "access": first})
+    node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "exercise", "access": first})
     status, reply = call("exercise", "/v1/read", {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}}]})
     require(status == 200 and len(reply["results"][0]["records"]) == 1,
             f"the first registration did not read: {status} {reply!r}")
-    node.call("/api/apps/register", {"app": "exercise", "access": second})
+    node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "exercise", "access": second})
     status, reply = call("exercise", "/v1/read", {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}}]})
     require(status == 200 and reply["results"][0].get("error", {}).get("code") == "permission_denied",
             f"the latest registration still served the previous read list: {status} {reply!r}")
@@ -338,35 +344,16 @@ def same_grant_leaves_the_file(node):
     """Registering the same grant does not rewrite app-grants.json. A different grant does."""
     path = node.home / "app-grants.json"
     access = {"read": [BY_ID], "write": [], "extensions": []}
-    node.call("/api/apps/register", {"app": "grantfile", "access": access})
+    node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "grantfile", "access": access})
     before = (path.read_bytes(), path.stat().st_mtime_ns)
-    again = node.call("/api/apps/register", {"app": "grantfile", "access": access})[0]
+    again = node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "grantfile", "access": access})[0]
     require(again.get("app") == "grantfile", "the same grant was not accepted: " + repr(again))
     require((path.read_bytes(), path.stat().st_mtime_ns) == before, "the same grant rewrote app-grants.json")
     changed = {"read": [BY_ID], "write": [BY_ID], "extensions": ["changes"]}
-    node.call("/api/apps/register", {"app": "grantfile", "access": changed})
+    node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "grantfile", "access": changed})
     after = (path.read_bytes(), path.stat().st_mtime_ns)
     require(after[0] != before[0] and after[1] != before[1], "a changed grant did not rewrite app-grants.json")
     print("App grants: the same grant leaves app-grants.json byte for byte, with the same modification time, and a changed grant rewrites it", flush=True)
-
-
-def app_ops_client(node):
-    """App-socket X-LastDB-Client is kept in /api/ops, and missing X-LastDB-App falls back to it."""
-    sock = Path(node.socket).with_name("apps.sock")
-    read_body = {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}}]}
-    status, raw, _, _, _ = send_unix_request(
-        sock, "POST", "/v1/read", read_body,
-        {"Content-Type": "application/json", "X-LastDB-App": "opsproof", "X-LastDB-Client": "papercut"})
-    require(status == 200 and json.loads(raw)["results"][0]["records"], f"app client read failed: {status} {raw!r}")
-    status, _, _, _, _ = send_unix_request(
-        sock, "POST", "/v1/read", read_body, {"Content-Type": "application/json", "X-LastDB-Client": "papercut-only"})
-    require(status == 403, f"expected 403 without X-LastDB-App: {status}")
-    ops = node.call("/api/ops")[0]
-    calls, schemas = ops.get("calls") or [], ops.get("schemas") or []
-    require(any(r.get("caller") == "opsproof" and r.get("client") == "papercut" and r.get("call") == "/v1/read" for r in calls), f"missing app client call row: {calls!r}")
-    require(any(r.get("caller") == "opsproof" and r.get("client") == "papercut" and r.get("schema") == BY_ID for r in schemas), f"missing app client schema row: {schemas!r}")
-    require(any(r.get("caller") == "papercut-only" and r.get("client") == "papercut-only" and r.get("call") == "/v1/read" for r in calls), f"missing client fallback call row: {calls!r}")
-    print("App ops attribution: X-LastDB-Client is recorded for app-socket callers", flush=True)
 
 
 def exercise(node):
@@ -383,7 +370,7 @@ def exercise(node):
     record_app_api_queue.parallel_reads(node)
     record_app_api_owner_file.exercise(node)
     record_ops.check(node)
-    app_ops_client(node)
+    record_ops.app_client(node)
 
 
 def named_database(node, database):

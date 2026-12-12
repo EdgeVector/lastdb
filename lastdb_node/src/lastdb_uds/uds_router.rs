@@ -7,30 +7,26 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use super::uds_http::{UdsRequest, UdsResponse};
+use lastdb_api::route::{RouteInfo, ROUTES};
+use lastdb_api::{Error, ErrorCode};
+
+use super::uds_http::{envelope_response, UdsRequest, UdsResponse};
 
 pub use lastdb_api::limits::routes::{
     APP_BIND as APP_BIND_PATH, CLOUD_WAKE as CLOUD_WAKE_PATH, DATABASES as DATABASES_PATH,
     DATABASE_SCOPE_PREFIX,
 };
 pub use lastdb_api::limits::sockets::{
-    APP_SOCKET_FILE_NAME, LEGACY_OWNER_SOCKET_FILE_NAME, OWNER_SOCKET_FILE_NAME as SOCKET_FILE_NAME,
+    APP_SOCKET_FILE_NAME, OWNER_SOCKET_FILE_NAME as SOCKET_FILE_NAME,
 };
 pub use lastdb_api::version::API_VERSION;
 
 const SOCKET_TMP_SUFFIX: &str = ".tmp";
 const MAX_SOCKET_PATH_LEN: usize = 103;
 
-/// The owner socket of the node in `home`: `owner.sock`, or the old `folddb.sock` when only
-/// that one exists (a node from before the rename, for example after a rollback).
+/// The owner socket of the node in `home`.
 pub fn socket_path(home: &Path) -> PathBuf {
-    let path = home.join(SOCKET_FILE_NAME);
-    let legacy = home.join(LEGACY_OWNER_SOCKET_FILE_NAME);
-    if !path.exists() && legacy.exists() {
-        legacy
-    } else {
-        path
-    }
+    home.join(SOCKET_FILE_NAME)
 }
 
 fn check_len(path: &Path) -> io::Result<()> {
@@ -53,14 +49,10 @@ fn tmp_socket_path(path: &Path) -> PathBuf {
 
 pub fn preflight_data_dir(home: &Path) -> io::Result<()> {
     // The longest socket name the daemon binds in `home` sets the limit.
-    let name = [
-        SOCKET_FILE_NAME,
-        LEGACY_OWNER_SOCKET_FILE_NAME,
-        APP_SOCKET_FILE_NAME,
-    ]
-    .into_iter()
-    .max_by_key(|name| name.len())
-    .unwrap_or(SOCKET_FILE_NAME);
+    let name = [SOCKET_FILE_NAME, APP_SOCKET_FILE_NAME]
+        .into_iter()
+        .max_by_key(|name| name.len())
+        .unwrap_or(SOCKET_FILE_NAME);
     let worst = home.join(name);
     if tmp_socket_path(&worst).as_os_str().len() <= MAX_SOCKET_PATH_LEN {
         return Ok(());
@@ -138,119 +130,81 @@ pub fn split_database_path(target: &str) -> Option<(&str, &str)> {
         .filter(|(s, _)| valid_selector(s))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DataRoute {
-    ListSchemas,
-    GetSchema,
-    AppsDeclareSchema,
-    SeedSystemSchema,
-    DropSchema,
-    Status,
-    Ops,
-    AdminShed,
-    AutoIdentity,
-    BootIdentity,
-    PrepareStop,
-    PrepareStopCancel,
-    DbSchemas,
-    DbFlush,
-    DbCleanup,
-    DbNativeStatus,
-    DbDeleteLedger,
-    DbSchemaRetention,
-    DbAlternateIndex,
-    BackupSnapshot,
-    CloudWake,
-    V1Read,
-    V1Write,
-    V1AppBind,
-    V1Changes,
-    V1Databases,
-    V1Mailbox,
-    AppRegister,
-    AppUnregister,
+/// A request matched to one contract route.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Matched {
+    pub info: &'static RouteInfo,
+    /// The `{database}` path segment.
+    pub database: Option<String>,
+    /// The `{name}` path segment, as sent (percent-encoded).
+    pub name: Option<String>,
 }
 
+impl Matched {
+    /// True when this request is the route `R`.
+    #[must_use]
+    pub fn is<R: lastdb_api::Route>(&self) -> bool {
+        self.info.operation_id == R::INFO.operation_id
+    }
+}
+
+/// Where the router sends one request.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ControlRoute {
-    Health,
-    Version,
-    Database,
-    AppBind,
-    Data(DataRoute),
-    MethodNotAllowed { allow: &'static str },
+pub enum Routed {
+    Route(Matched),
+    /// The path is a route, the method is not. `allow` lists the methods of that path.
+    MethodNotAllowed {
+        allow: String,
+    },
     NotFound,
 }
 
-pub fn route(req: &UdsRequest) -> ControlRoute {
-    use DataRoute::*;
-    if req.target == DATABASES_PATH || req.target.starts_with(DATABASE_SCOPE_PREFIX) {
-        return ControlRoute::Database;
+/// Match the path of `info` against the segments of a request path.
+fn match_path(info: &'static RouteInfo, segments: &[&str]) -> Option<Matched> {
+    let template: Vec<&str> = info.path.split('/').collect();
+    if template.len() != segments.len() {
+        return None;
     }
+    let mut matched = Matched {
+        info,
+        database: None,
+        name: None,
+    };
+    for (want, got) in template.iter().zip(segments) {
+        match *want {
+            "{database}" if valid_selector(got) => matched.database = Some((*got).to_owned()),
+            "{name}" if !got.is_empty() => matched.name = Some((*got).to_owned()),
+            "{database}" | "{name}" => return None,
+            literal if literal == *got => {}
+            _ => return None,
+        }
+    }
+    Some(matched)
+}
+
+/// Route one request through the contract's route list.
+pub fn route(req: &UdsRequest) -> Routed {
     let path = req.target.split(['?', '#']).next().unwrap_or(&req.target);
-    let m = req.method.as_str();
-    let check = |allow: &'static str, r: ControlRoute| {
-        if m == allow {
-            r
-        } else {
-            ControlRoute::MethodNotAllowed { allow }
+    let segments: Vec<&str> = path.split('/').collect();
+    let mut allow: Vec<&'static str> = Vec::new();
+    for info in ROUTES {
+        let Some(matched) = match_path(info, &segments) else {
+            continue;
+        };
+        if info.method.as_str() == req.method {
+            return Routed::Route(matched);
         }
-    };
-    match path {
-        "/health" => return check("GET", ControlRoute::Health),
-        "/api/version" => return check("GET", ControlRoute::Version),
-        APP_BIND_PATH => return check("POST", ControlRoute::AppBind),
-        "/api/db/native-status" | "/api/db/cleanup" | "/api/backup/snapshot" => {
-            let d = match path {
-                "/api/db/cleanup" => DbCleanup,
-                "/api/backup/snapshot" => BackupSnapshot,
-                _ => DbNativeStatus,
-            };
-            return if matches!(m, "GET" | "POST") {
-                ControlRoute::Data(d)
-            } else {
-                ControlRoute::MethodNotAllowed { allow: "GET, POST" }
-            };
+        if !allow.contains(&info.method.as_str()) {
+            allow.push(info.method.as_str());
         }
-        _ => {}
     }
-    let exact = match path {
-        "/api/schemas" => Some(("GET", ListSchemas)),
-        "/api/apps/declare-schema" => Some(("POST", AppsDeclareSchema)),
-        "/api/schemas/seed-system" => Some(("POST", SeedSystemSchema)),
-        "/api/schemas/drop" => Some(("POST", DropSchema)),
-        "/api/status" => Some(("GET", Status)),
-        "/api/ops" => Some(("GET", Ops)),
-        "/api/admin/shed" => Some(("POST", AdminShed)),
-        CLOUD_WAKE_PATH => Some(("POST", CloudWake)),
-        "/api/db/schemas" => Some(("GET", DbSchemas)),
-        "/api/db/flush" => Some(("POST", DbFlush)),
-        "/api/db/delete-ledger" => Some(("GET", DbDeleteLedger)),
-        "/api/db/schema-retention" => Some(("POST", DbSchemaRetention)),
-        "/api/db/alternate-index" => Some(("POST", DbAlternateIndex)),
-        "/v1/read" => Some(("POST", V1Read)),
-        "/v1/write" => Some(("POST", V1Write)),
-        "/v1/x/app_bind" => Some(("POST", V1AppBind)),
-        "/v1/x/changes" => Some(("POST", V1Changes)),
-        "/v1/x/databases" => Some(("POST", V1Databases)),
-        "/v1/x/mailbox" => Some(("POST", V1Mailbox)),
-        "/api/apps/register" => Some(("POST", AppRegister)),
-        "/api/apps/unregister" => Some(("POST", AppUnregister)),
-        "/api/system/auto-identity" => Some(("GET", AutoIdentity)),
-        "/api/system/boot-identity" => Some(("GET", BootIdentity)),
-        "/api/system/prepare-stop" => Some(("POST", PrepareStop)),
-        "/api/system/prepare-stop/cancel" => Some(("POST", PrepareStopCancel)),
-        _ if path
-            .strip_prefix("/api/schema/")
-            .is_some_and(|r| !r.is_empty() && !r.contains('/')) =>
-        {
-            Some(("GET", GetSchema))
+    if allow.is_empty() {
+        Routed::NotFound
+    } else {
+        Routed::MethodNotAllowed {
+            allow: allow.join(", "),
         }
-        _ => None,
-    };
-    exact.map_or(ControlRoute::NotFound, |(allow, d)| {
-        check(allow, ControlRoute::Data(d))
-    })
+    }
 }
 
 fn instance_id() -> &'static str {
@@ -285,16 +239,13 @@ fn json_200<T: serde::Serialize>(body: &T) -> UdsResponse {
 
 pub fn health_response(requires_recovery: bool) -> UdsResponse {
     if requires_recovery {
-        let reply = lastdb_api::HealthErrorReply {
-            status: "error".to_owned(),
-            error: "storage_requires_recovery".to_owned(),
-        };
-        let bytes = serde_json::to_vec(&reply).unwrap_or_default();
-        return UdsResponse::new(503, "Service Unavailable", bytes)
-            .with_header("Content-Type", "application/json");
+        return envelope_response(
+            503,
+            Error::new(ErrorCode::Busy, "storage_requires_recovery"),
+        );
     }
     json_200(&lastdb_api::HealthOkReply {
-        status: "ok".to_owned(),
+        status: lastdb_api::owner::HealthStatusOk,
         api_version: API_VERSION,
         capabilities: capabilities_map(),
         extensions: extensions_vec(),
@@ -310,15 +261,24 @@ pub fn version_response() -> UdsResponse {
         capabilities: capabilities_map(),
         extensions: extensions_vec(),
         instance_id: instance_id().to_owned(),
-        min_supported_api_version: crate::version::MIN_SUPPORTED_API_VERSION,
         app_api_version: crate::version::APP_API_VERSION,
-        min_supported_app_api_version: crate::version::MIN_SUPPORTED_APP_API_VERSION,
-        current_outbox_format_version: crate::version::CURRENT_OUTBOX_FORMAT_VERSION,
-        min_supported_outbox_format_version: crate::version::MIN_SUPPORTED_OUTBOX_FORMAT_VERSION,
     })
 }
 
 pub fn method_not_allowed_response(allow: &str) -> UdsResponse {
-    UdsResponse::new(405, "Method Not Allowed", b"Method Not Allowed".to_vec())
-        .with_header("Allow", allow.to_string())
+    envelope_response(
+        405,
+        Error::new(
+            ErrorCode::InvalidRequest,
+            format!("method not allowed; this path takes {allow}"),
+        ),
+    )
+    .with_header("Allow", allow.to_owned())
+}
+
+pub fn not_found_response() -> UdsResponse {
+    envelope_response(
+        404,
+        Error::new(ErrorCode::NotFound, "no route has this path"),
+    )
 }

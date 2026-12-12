@@ -32,16 +32,14 @@ mod home;
 mod identity_cmds;
 #[path = "lastdb/launchd_labels.rs"]
 mod launchd_labels;
-#[path = "lastdb/mutate_cmds.rs"]
-mod mutate_cmds;
 #[path = "lastdb/ops_cmds.rs"]
 mod ops_cmds;
 #[path = "lastdb/origin_app.rs"]
 mod origin_app;
 #[path = "lastdb/pair_cmds.rs"]
 mod pair_cmds;
-#[path = "lastdb/record_get_cmds.rs"]
-mod record_get_cmds;
+#[path = "lastdb/record_cmds.rs"]
+mod record_cmds;
 #[path = "lastdb/setup.rs"]
 mod setup;
 #[path = "lastdb/share_cmds.rs"]
@@ -60,16 +58,12 @@ mod upgrade;
 mod usage_line;
 #[path = "lastdb/usage_ping.rs"]
 mod usage_ping;
-#[path = "lastdb/v1_records.rs"]
-mod v1_records;
 
 pub(crate) use admin_cmds::DatabaseTarget;
 use admin_cmds::*;
 use alternate_index_cmd::alternate_index;
 use cli_defs::*;
 use cloud_cmds::*;
-use mutate_cmds::*;
-use record_get_cmds::*;
 use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
@@ -238,13 +232,10 @@ fn run_command(cli: Cli) -> Result<(), String> {
     cli_errors::check_data_dir(cli.data_dir.as_deref(), &cmd)?;
     let db_scoped = matches!(
         &cmd,
-        Command::Get { .. }
-            | Command::GetKeys(_)
-            | Command::Mutate { .. }
-            | Command::App(AppCommand::Run { .. } | AppCommand::Prepare { .. })
+        Command::App(AppCommand::Run { .. } | AppCommand::Prepare { .. })
     );
     if cli.db.is_some() && !db_scoped {
-        return Err("--db requires a record command, app run, or app prepare".into());
+        return Err("--db requires app run or app prepare".into());
     }
     match cmd {
         Command::Status { json, timeout } => {
@@ -280,29 +271,7 @@ fn run_command(cli: Cli) -> Result<(), String> {
             json,
             since,
         } => ops_cmds::ops(cli.data_dir, by_count, json, since.as_deref()),
-        c => {
-            let t = DatabaseTarget::open(cli.data_dir, cli.db.as_deref())?;
-            match c {
-                Command::Mutate {
-                    request_file,
-                    durable,
-                } => mutate_command(&t, &request_file, durable),
-                Command::GetKeys(a) => list_record_keys(&t, &a),
-                Command::Get {
-                    schema,
-                    key_hash,
-                    key_range,
-                    json,
-                    hydrate,
-                } => get_record(
-                    &t,
-                    &schema,
-                    (key_hash.as_deref(), key_range.as_deref()),
-                    json,
-                    hydrate.as_deref(),
-                ),
-                _ => unreachable!(),
-            }
-        }
+        Command::Read { request } => record_cmds::read(cli.data_dir, request.as_deref()),
+        Command::Write { request } => record_cmds::write(cli.data_dir, request.as_deref()),
     }
 }

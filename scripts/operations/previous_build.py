@@ -1,0 +1,51 @@
+"""A node of a published build that predates the contract under test.
+
+The contract in `scripts/lib/lastdb_contract.py` describes the build under test. A previous
+build (the newest nightly, the stable release) answers with the shapes of its own commit: a reply
+may carry fields that this contract removed. The proof reads only the fields it needs from those
+replies, so an exchange with a previous build is not checked against this contract. Every exchange
+with the build under test still is.
+"""
+import json
+from pathlib import Path
+import sys
+
+_OPS = Path(__file__).resolve().parent
+sys.path[:0] = [str(_OPS), str(_OPS.parent)]
+from benchmarks.node import Node  # noqa: E402
+from harness import send_unix_request  # noqa: E402
+
+
+class PreviousBuildNode(Node):
+    """A `Node` whose requests and replies are not checked against the contract under test."""
+
+    contract_bound = False
+
+    def _exchange(self, path, body=None, receipt=False, request_id=None, transport=None, timeout=60,
+                  method=None, check=True):
+        method = method or ("GET" if body is None else "POST")
+        headers = {"Content-Type": "application/json", "X-LastDB-Client": "github-benchmark"}
+        if request_id is not None:
+            headers["X-LastDB-Request-Id"] = request_id
+        if receipt:
+            headers["x-lastdb-read-receipt"] = "true"
+        status, raw, _, elapsed, request_bytes = send_unix_request(
+            self.socket, method, path, body, headers, timeout=timeout, contract_check=False)
+        if transport is not None:
+            transport.update(request_body_bytes=request_bytes, response_body_bytes=len(raw), rpc_count=1,
+                             response_status=status, latency_ms=elapsed)
+        try:
+            result = json.loads(raw)
+        except json.JSONDecodeError as error:
+            raise RuntimeError(f"{path}: HTTP {status} returned non-JSON: {raw[:600]!r}") from error
+        if status != 200:
+            error = RuntimeError(f"{path}: HTTP {status}: {raw[:600]!r}")
+            error.status = status
+            raise error
+        return result, elapsed, None
+
+
+def previous_build(device):
+    """Mark the node of `device` as a previous build: its exchanges are read unchecked."""
+    device.node.__class__ = PreviousBuildNode
+    return device

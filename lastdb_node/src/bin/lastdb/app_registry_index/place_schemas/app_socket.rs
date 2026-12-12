@@ -5,12 +5,27 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde_json::Value;
+use lastdb_api::databases_req::{ActionDeclareSchema, ActionSchemas};
+use lastdb_api::limits::headers::X_LASTDB_APP;
+use lastdb_api::route::{
+    AppsDeclareSchemaRoute, DatabaseAppsDeclareSchemaRoute, DatabaseListSchemasRoute,
+    ListSchemasRoute,
+};
+use lastdb_api::{
+    AppDeclareSchemaRequest, DatabaseSelector, DatabasesDeclareRequest, DatabasesReply,
+    DatabasesRequest, DatabasesSchemasRequest, ListSchemasQuery, SchemaFieldKey, SchemasListReply,
+};
 
-use super::manifest::{node_reason, refused};
+use super::manifest::refused;
 use super::Pending;
+use crate::uds_client::{describe, Client};
 
-pub(super) type Held = (BTreeMap<String, Option<String>>, BTreeMap<String, Value>);
+/// The marks of one schema: field name to its alternate-key or sorted mark.
+pub(super) type Marks = BTreeMap<String, SchemaFieldKey>;
+
+/// Schema name to its held definition id, and schema name to its held marks. A schema the
+/// node reports no marks for has no entry in the marks map.
+pub(super) type Held = (BTreeMap<String, Option<String>>, BTreeMap<String, Marks>);
 
 pub(super) enum SocketMode {
     Owner(PathBuf),
@@ -42,64 +57,60 @@ pub(super) fn node_definitions(
     }
 }
 
+/// The held schemas on the owner socket. The flag says the socket did not answer at all.
 fn owner_node_definitions(
     home_socket: &Path,
     database: Option<&str>,
 ) -> Result<Held, (bool, String)> {
-    let path = match database {
-        Some(db) => format!("/api/databases/{db}/schemas?include_definition_ids=true"),
-        None => "/api/schemas?include_definition_ids=true".to_owned(),
+    let client = Client::at(home_socket).timeout(Duration::from_secs(30));
+    if !client.reachable() {
+        return Err((
+            true,
+            format!("no node answers at {}", home_socket.display()),
+        ));
+    }
+    let query = ListSchemasQuery {
+        include_definition_ids: Some(true),
+        ..ListSchemasQuery::default()
     };
-    let raw = crate::uds_client::get_path_retry(home_socket, &path, Duration::from_secs(30))
-        .map_err(|error| {
-            let unavailable = error.starts_with("failed to connect to daemon socket:");
-            (unavailable, error)
-        })?;
-    let held = crate::uds_client::parse_json_response(&raw, "GET /api/schemas")
-        .map_err(|error| (false, error))?;
-    parse_held_schemas(&held).map_err(|error| (false, error))
+    let reply = match database {
+        Some(db) => client
+            .param("database", db)
+            .call::<DatabaseListSchemasRoute>(&query),
+        None => client.call::<ListSchemasRoute>(&query),
+    }
+    .map_err(|error| (false, describe(&error)))?;
+    held_schemas(reply).map_err(|error| (false, error))
 }
 
 fn app_node_definitions(socket: &Path, database: Option<&str>) -> Result<Held, String> {
-    let mut body = serde_json::json!({
-        "action": "schemas",
-        "include_definition_ids": true,
+    let request = DatabasesRequest::Schemas(DatabasesSchemasRequest {
+        action: ActionSchemas,
+        database: database.map(|db| DatabaseSelector(db.to_owned())),
+        include_full: None,
+        include_definition_ids: Some(true),
     });
-    if let Some(db) = database {
-        body["database"] = Value::String(db.to_owned());
-    }
-    let held = crate::app_databases::post_databases(
+    let reply = crate::app_databases::post_databases(
         socket,
-        &body,
+        &request,
         Duration::from_secs(30),
         "POST /v1/x/databases",
     )
     .map_err(|error| format!("cannot read schemas from the node: {error}"))?;
-    parse_held_schemas(&held).map_err(|error| format!("cannot read schemas from the node: {error}"))
+    let DatabasesReply::Schemas(reply) = reply else {
+        return Err("cannot read schemas from the node: the reply is not a schema list".into());
+    };
+    held_schemas(reply).map_err(|error| format!("cannot read schemas from the node: {error}"))
 }
 
-fn parse_held_schemas(held: &Value) -> Result<Held, String> {
-    let Some(rows) = held
-        .get("data")
-        .unwrap_or(held)
-        .get("schemas")
-        .and_then(Value::as_array)
-    else {
-        return Err("response has no schemas".into());
-    };
+/// The definition id and the field marks of each held schema.
+fn held_schemas(reply: SchemasListReply) -> Result<Held, String> {
     let (mut out, mut marks) = (BTreeMap::new(), BTreeMap::new());
-    for row in rows {
-        let Some(name) = row.get("name").and_then(Value::as_str) else {
-            continue;
-        };
-        if let Some(field_keys) = row.get("field_keys") {
-            marks.insert(name.to_owned(), field_keys.clone());
+    for row in reply.schemas {
+        if let Some(field_keys) = row.field_keys.flatten() {
+            marks.insert(row.name.clone(), field_keys);
         }
-        let id = row
-            .get("definition_id")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        out.insert(name.to_owned(), id);
+        out.insert(row.name, row.definition_id.flatten());
     }
     Ok((out, marks))
 }
@@ -112,34 +123,47 @@ pub(super) fn post_one(
 ) -> Result<(), String> {
     let name = item.schema.name.clone();
     let namespace = name.split_once('/').map_or("", |(namespace, _)| namespace);
-    let mut body = serde_json::json!({ "app_id": namespace, "schema": item.schema });
-    if let Some(retention) = item.retention {
-        if namespace != app_id {
-            return Err(refused(
-                &name,
-                &format!("app '{app_id}' may not set retention on namespace '{namespace}'"),
-            ));
-        }
-        body["retention"] = retention;
+    if item.retention.is_some() && namespace != app_id {
+        return Err(refused(
+            &name,
+            &format!("app '{app_id}' may not set retention on namespace '{namespace}'"),
+        ));
     }
+    let schema = item
+        .schema
+        .to_declared()
+        .map_err(|error| refused(&name, &format!("the definition does not declare: {error}")))?;
     match mode {
         SocketMode::Owner(socket) => {
-            let path = match database {
-                Some(db) => format!("/api/databases/{db}/apps/declare-schema"),
-                None => "/api/apps/declare-schema".to_owned(),
+            let request = AppDeclareSchemaRequest {
+                app_id: namespace.to_owned(),
+                schema,
+                intent: None,
+                retention: item.retention,
             };
-            let raw = crate::uds_client::post_json_admin_as(socket, &path, &body, Some(app_id))
-                .map_err(|error| refused(&name, &error))?;
-            accept_declare(&name, &raw)?;
+            let client = Client::at(socket)
+                .timeout(lastdb_node::lastdb_uds::admin_handler_timeout())
+                .header(X_LASTDB_APP, app_id.to_owned());
+            match database {
+                Some(db) => client
+                    .param("database", db)
+                    .call::<DatabaseAppsDeclareSchemaRoute>(&request),
+                None => client.call::<AppsDeclareSchemaRoute>(&request),
+            }
+            .map_err(|error| refused(&name, &describe(&error)))?;
         }
         SocketMode::App(socket) => {
-            body["action"] = Value::String("declare_schema".to_owned());
-            if let Some(db) = database {
-                body["database"] = Value::String(db.to_owned());
-            }
+            let request = DatabasesRequest::DeclareSchema(DatabasesDeclareRequest {
+                action: ActionDeclareSchema,
+                database: database.map(|db| DatabaseSelector(db.to_owned())),
+                schema,
+                intent: None,
+                retention: item.retention,
+                app_id: Some(namespace.to_owned()),
+            });
             crate::app_databases::post_databases(
                 socket,
-                &body,
+                &request,
                 lastdb_node::lastdb_uds::admin_handler_timeout(),
                 "POST /v1/x/databases",
             )
@@ -150,13 +174,4 @@ pub(super) fn post_one(
     // stdout stays whole.
     eprintln!("placed schema {name} from the app's manifest");
     Ok(())
-}
-
-fn accept_declare(name: &str, raw: &str) -> Result<(), String> {
-    let Err(fallback) =
-        crate::uds_client::parse_json_response(raw, "POST /api/apps/declare-schema")
-    else {
-        return Ok(());
-    };
-    Err(refused(name, &node_reason(raw).unwrap_or(fallback)))
 }

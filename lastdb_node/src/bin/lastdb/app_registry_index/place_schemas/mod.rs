@@ -8,14 +8,15 @@
 //! neither side is `"*"`, a manifest schema that no side names is not placed.
 //! A missing or mismatched manifest definition fails the install.
 
+use crate::app_registry_index::managed::ReceiptExt;
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use app_identity_crypto::{Access, SchemaSet, ALL_SCHEMAS};
 use fold_db::schema::types::DeclarativeSchemaDefinition;
-use serde_json::Value;
 
 mod app_socket;
+use app_socket::Marks;
 mod definition_id;
 pub(crate) use definition_id::portable_id as portable_definition_id;
 mod manifest;
@@ -23,7 +24,7 @@ use manifest::refused;
 
 struct Pending {
     schema: DeclarativeSchemaDefinition,
-    retention: Option<Value>,
+    retention: Option<lastdb_api::DatabasesRetention>,
 }
 
 pub(crate) fn place(
@@ -56,15 +57,14 @@ pub(crate) fn place_installed(
         ));
     }
     let access = receipt
-        .listing
+        .entry()
         .access
-        .as_ref()
         .ok_or_else(|| format!("app '{app_id}' declares no LastDB access"))?;
     place_at(
         &current.join("source"),
         app_id,
         home,
-        access,
+        &access,
         Some(database),
     )
 }
@@ -130,14 +130,15 @@ fn is_active_mark(mark: &schema_types::field_keys::FieldKey) -> bool {
 /// definition id. So a schema the node holds at the right id is posted again
 /// when its marks differ from the manifest's, and only then. A node that
 /// reports no marks is left as it is.
-fn marks_differ(schema: &DeclarativeSchemaDefinition, held: Option<&Value>) -> bool {
-    let active: BTreeMap<&String, &schema_types::field_keys::FieldKey> = schema
+fn marks_differ(schema: &DeclarativeSchemaDefinition, held: Option<&Marks>) -> bool {
+    let Some(held) = held else {
+        return false;
+    };
+    let active = schema
         .field_keys
         .iter()
-        .filter(|(_, mark)| is_active_mark(mark))
-        .collect();
-    let wanted = serde_json::to_value(active).unwrap_or(Value::Null);
-    held.is_some_and(|held| !held.is_null() && *held != wanted)
+        .filter(|(_, mark)| is_active_mark(mark));
+    !held.iter().eq(active)
 }
 
 /// For a cross-namespace manifest whose schema definition id matches the node's
@@ -146,19 +147,18 @@ fn marks_differ(schema: &DeclarativeSchemaDefinition, held: Option<&Value>) -> b
 /// superset holds additional marks from the namespace owner.
 fn cross_namespace_marks_need_post(
     schema: &DeclarativeSchemaDefinition,
-    held: Option<&Value>,
+    held: Option<&Marks>,
 ) -> bool {
-    let Some(held_map) = held.and_then(Value::as_object) else {
+    let Some(held_map) = held else {
         return false;
     };
     for (field, mark) in &schema.field_keys {
         if mark.alternate_key.is_none() && mark.sorted.is_none() {
             continue;
         }
-        let wanted = serde_json::to_value(mark).unwrap_or(Value::Null);
         let differs = held_map
             .get(field)
-            .map_or_else(|| is_active_mark(mark), |existing| *existing != wanted);
+            .map_or_else(|| is_active_mark(mark), |existing| existing != mark);
         if differs {
             return true;
         }
@@ -174,7 +174,7 @@ fn remarked(
     app_id: &str,
     name: &str,
     signed_id: &str,
-    marks: &BTreeMap<String, Value>,
+    marks: &BTreeMap<String, Marks>,
 ) -> Option<Pending> {
     let is_own = name.split_once('/').map(|(ns, _)| ns) == Some(app_id);
     let catalog = cached_manifest(loaded, source, app_id).ok()?;
@@ -209,7 +209,7 @@ fn own_schemas(
     loaded: &mut Option<manifest::Catalog>,
     source: &Path,
     app_id: &str,
-    (held, marks): (&BTreeMap<String, Option<String>>, &BTreeMap<String, Value>),
+    (held, marks): (&BTreeMap<String, Option<String>>, &BTreeMap<String, Marks>),
     named: &BTreeMap<String, String>,
     pending: &mut Vec<Pending>,
 ) -> Result<(), String> {

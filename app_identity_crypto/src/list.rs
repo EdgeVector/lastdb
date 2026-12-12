@@ -317,7 +317,7 @@ fn decode_v1_list(
     })
 }
 
-/// Shape check for a listing or manifest `dependencies` array.
+/// Shape check for a listing `indexers` app id array.
 #[must_use]
 pub fn valid_dependencies(app_id: &str, dependencies: &[String]) -> bool {
     if dependencies.len() > MAX_DEPENDENCIES {

@@ -1,13 +1,12 @@
 //! Agent instructions carried by an app's versioned source archive.
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use lastdb_api::local::{AppManifest, AppSkill};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use super::managed_tarball::{self, TarballManifest, TARBALL_MANIFEST_FILE};
 use super::managed_tarball_extract::EntryKind;
@@ -16,13 +15,6 @@ use super::{read_checkout_manifest, str_err, Resolution};
 
 const MAX_SKILLS: usize = 32;
 const MAX_SKILL_BYTES: u64 = 64 * 1024;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Declaration {
-    path: String,
-    description: String,
-}
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct SkillDetails {
@@ -47,22 +39,18 @@ pub(crate) struct AppSkills {
     pub(crate) skills: Vec<SkillDetails>,
 }
 
-fn declarations(manifest: &Value) -> Result<Vec<SkillDetails>, String> {
-    let Some(value) = manifest.get("skills") else {
-        return Ok(Vec::new());
-    };
-    let declarations: BTreeMap<String, Declaration> = serde_json::from_value(value.clone())
-        .map_err(|e| format!("manifest skills must map names to path and description: {e}"))?;
-    if declarations.len() > MAX_SKILLS {
+fn declarations(manifest: &AppManifest) -> Result<Vec<SkillDetails>, String> {
+    if manifest.skills.len() > MAX_SKILLS {
         return Err(format!("manifest permits at most {MAX_SKILLS} skills"));
     }
-    declarations
-        .into_iter()
-        .map(|(name, declaration)| skill_details(name, declaration))
+    manifest
+        .skills
+        .iter()
+        .map(|(name, declaration)| skill_details(name.clone(), declaration.clone()))
         .collect()
 }
 
-pub(super) fn read(source: &Path, manifest: &Value) -> Result<Vec<Skill>, String> {
+pub(super) fn read(source: &Path, manifest: &AppManifest) -> Result<Vec<Skill>, String> {
     declarations(manifest)?
         .into_iter()
         .map(|details| {
@@ -73,7 +61,7 @@ pub(super) fn read(source: &Path, manifest: &Value) -> Result<Vec<Skill>, String
         .collect()
 }
 
-fn skill_details(name: String, decl: Declaration) -> Result<SkillDetails, String> {
+fn skill_details(name: String, decl: AppSkill) -> Result<SkillDetails, String> {
     if name.is_empty()
         || name.len() > 64
         || name.split('-').any(str::is_empty)
@@ -134,10 +122,10 @@ fn read_markdown(source: &Path, relative: &str) -> Result<String, String> {
 }
 
 struct InstalledSource {
-    receipt: managed::ManagedReceipt,
+    receipt: managed::ManagedAppReceiptFile,
     version: PathBuf,
     source: PathBuf,
-    manifest: Value,
+    manifest: AppManifest,
     raw_manifest: Vec<u8>,
 }
 
@@ -151,8 +139,8 @@ fn installed_source(app: &str) -> Result<InstalledSource, String> {
     let receipt = managed::receipt(&version)?;
     let source = version.join("source").canonicalize().map_err(str_err)?;
     let raw_manifest = read_checkout_manifest(&source)?;
-    let manifest: Value = serde_json::from_slice(&raw_manifest).map_err(str_err)?;
-    if receipt.app_id != app || manifest["app_id"].as_str() != Some(app) {
+    let manifest = super::managed_manifest::parse_manifest(&raw_manifest)?;
+    if receipt.app_id != app || manifest.app_id != app {
         return Err("installed manifest and receipt must identify the requested app".into());
     }
     Ok(InstalledSource {
@@ -166,7 +154,7 @@ fn installed_source(app: &str) -> Result<InstalledSource, String> {
 
 pub(crate) fn installed(
     app: &str,
-) -> Result<(managed::ManagedReceipt, PathBuf, Vec<Skill>), String> {
+) -> Result<(managed::ManagedAppReceiptFile, PathBuf, Vec<Skill>), String> {
     let InstalledSource {
         receipt,
         version,
@@ -182,7 +170,7 @@ pub(super) fn read_verified(
     version: &Path,
     source: &Path,
     sha: &str,
-    manifest: &Value,
+    manifest: &AppManifest,
 ) -> Result<Vec<Skill>, String> {
     let skills = read(source, manifest)?;
     if !skills.is_empty() {

@@ -87,7 +87,9 @@ class Operation:
         executable.write_text(f"#!/usr/bin/env python3\nprint({app + ':' + version!r})\n"
                               + ("raise SystemExit(7)\n" if fail else ""))
         executable.chmod(0o755)
-        manifest = {"app_id": app, "version": version, "source": origin, "audience": "public",
+        manifest = {"app_id": app, "version": version, "app_api_version": self.version["app_api_version"],
+                    "source": origin, "audience": "public",
+                    "metadata": {"display_name": app, "description": f"Dependency operation app {app}."},
                     "dependencies": dependencies, "schemas": [], "contract_surfaces": ["http"],
                     "run": {"runtime": "command", "entrypoint": "run.py"},
                     "access": {"read": [], "write": [], "extensions": []},

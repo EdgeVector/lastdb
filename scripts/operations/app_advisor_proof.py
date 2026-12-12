@@ -131,10 +131,27 @@ def main() -> int:
     return 0
 
 
+# The CLI refuses a signed list that holds a release in a format the current contract does not
+# read. The live PROD list carries every published release, so it reads again only after the
+# registry serves a list without those releases. Until then search and info have no list to show.
+# Until apps publish for the current app API version, the live PROD list under that version is
+# absent (the registry answers 403/404), or a list with old signed history is refused as invalid.
+OLD_LIST = "invalid registry list"
+NO_LIST = "/api/2/releases.signed.json: HTTP absent"
+
+
 def check_search(bin_path: Path, summary: dict[str, object]) -> None:
-    browse = json.loads(
-        run(bin_path, ["app", "search", "--env", "prod", "--channel", "stable", "--json"]).stdout
-    )
+    searched = run(bin_path, ["app", "search", "--env", "prod", "--channel", "stable", "--json"], check=False)
+    if searched.returncode != 0 and (OLD_LIST in searched.stderr or NO_LIST in searched.stderr):
+        note = searched.stderr.strip().splitlines()[-1]
+        print(f"app search and app info: not checked. The live PROD stable list is refused: {note}", flush=True)
+        summary["search"] = f"not checked: {note}"
+        return
+    if searched.returncode != 0:
+        sys.stderr.write(searched.stdout)
+        sys.stderr.write(searched.stderr)
+        raise SystemExit(f"command failed ({searched.returncode}): lastdb app search --env prod --channel stable --json")
+    browse = json.loads(searched.stdout)
     apps = browse.get("apps")
     if browse.get("channel") != "stable" or browse.get("environment") != "prod" or not isinstance(apps, list) or not apps:
         raise SystemExit(f"unexpected app search output: {browse!r}")
@@ -217,7 +234,8 @@ def check_scaffold(bin_path: Path, summary: dict[str, object]) -> None:
         if (app_dir / ".last-stack").exists():
             raise SystemExit("scaffold must not emit internal .last-stack directory")
         body = json.loads(manifest.read_text())
-        if body.get("app_id") != "advisor-proof-app" or body.get("dependencies") != {}:
+        if (body.get("app_id") != "advisor-proof-app" or body.get("app_api_version") != 2
+                or body.get("dependencies", {}) != {}):
             raise SystemExit(f"unexpected scaffold manifest: {body!r}")
         install = body.get("install") or {}
         if not (install.get("prepare") and install.get("links") and install.get("probe")):
@@ -231,10 +249,10 @@ def check_scaffold(bin_path: Path, summary: dict[str, object]) -> None:
         sdk_version = json.loads((ROOT / "lastdb_app_sdk" / "package.json").read_text())["version"]
         if pkg.get("dependencies", {}).get("@lastdb/app-sdk") != sdk_version:
             raise SystemExit(f"scaffold package.json SDK pin mismatch: {pkg!r} vs {sdk_version}")
-        # Object-form `fields` (scaffold / README) must plan after expansion.
+        # The scaffold declares its schema in the stored list form, and the plan keeps its types.
         note = body["schemas"][0]
-        if not isinstance(note.get("fields"), dict):
-            raise SystemExit(f"scaffold schema fields must be an object: {note!r}")
+        if not isinstance(note.get("fields"), list) or not isinstance(note.get("field_types"), dict):
+            raise SystemExit(f"scaffold schema must list its fields and map their types: {note!r}")
         note_path = work / "note.json"
         note_path.write_text(json.dumps(note))
         note_plan = run(
@@ -244,8 +262,8 @@ def check_scaffold(bin_path: Path, summary: dict[str, object]) -> None:
         note_doc = json.loads(note_plan.stdout)
         declared_types = note_doc.get("declaration", {}).get("field_types") or {}
         if declared_types.get("note_id") != "String" or declared_types.get("note_text") != "String":
-            raise SystemExit(f"object-fields plan lost types: {note_doc!r}")
-        summary["object_fields_plan_ok"] = True
+            raise SystemExit(f"scaffold schema plan lost types: {note_doc!r}")
+        summary["scaffold_schema_plan_ok"] = True
         summary["new_ok"] = True
         summary["new_stdout"] = new.stdout.strip()
     finally:
@@ -265,10 +283,9 @@ def check_omitted_schema_type_and_catalog(bin_path: Path, summary: dict[str, obj
                             "name": "HashNote",
                             "purpose_statement": "Hash-keyed note without explicit schema_type.",
                             "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
-                            "fields": {
-                                "note_id": {"type": "String", "description": "Opaque note id."},
-                                "note_body": {"type": "String"},
-                            },
+                            "fields": ["note_id", "note_body"],
+                            "field_types": {"note_id": "String", "note_body": "String"},
+                            "field_descriptions": {"note_id": "Opaque note id."},
                         },
                         {
                             "name": "TimelineEvent",
@@ -277,17 +294,8 @@ def check_omitted_schema_type_and_catalog(bin_path: Path, summary: dict[str, obj
                                 "primary": {"kind": "hash_range", "range_type": "DateTime"},
                                 "alternates": {},
                             },
-                            "fields": {
-                                "stream_id": {"type": "String"},
-                                "occurred_at": {"type": "DateTime"},
-                            },
-                        },
-                        {
-                            "name": "LegacyItem",
-                            "purpose_statement": "Array-fields schema without explicit schema_type.",
-                            "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
-                            "fields": ["item_id"],
-                            "field_types": {"item_id": "String"},
+                            "fields": ["stream_id", "occurred_at"],
+                            "field_types": {"stream_id": "String", "occurred_at": "DateTime"},
                         },
                     ],
                 }
@@ -302,7 +310,7 @@ def check_omitted_schema_type_and_catalog(bin_path: Path, summary: dict[str, obj
                 if forbidden in rev.stderr:
                     raise SystemExit(f"unexpected catalog warning on prod/{channel}: {rev.stderr!r}")
             docs = json.loads(rev.stdout)
-            if [d.get("schema") for d in docs] != ["HashNote", "TimelineEvent", "LegacyItem"]:
+            if [d.get("schema") for d in docs] != ["HashNote", "TimelineEvent"]:
                 raise SystemExit(f"unexpected review output for omitted schema_type: {rev.stdout!r}")
         summary["omitted_schema_type_ok"] = True
         summary["catalog_no_404_warning_ok"] = True

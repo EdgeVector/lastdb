@@ -1,0 +1,313 @@
+//! Owner Socket API status types: `GET /api/status`, the database rows it shares with
+//! prepare-stop, and the cloud sync report.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::define_literal_tag;
+#[cfg(feature = "schema")]
+use crate::types::Nullable;
+
+/// Worker pool snapshot of one Unix socket listener (`status.uds` for the owner socket, `status.app_socket` for the app socket).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StatusUdsPool {
+    pub workers: u64,
+    pub queue_capacity: u64,
+    pub in_flight: u64,
+    pub submitted: u64,
+    pub queue_full_rejects: u64,
+}
+
+/// What the spool of a database holds (`status.spool` for the default database; `spool` of an open row of `databases.all`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StatusSpool {
+    pub head: u64,
+    pub acked: u64,
+    pub snapshot_required: bool,
+    pub gap: bool,
+    pub retained_bytes: u64,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub uploaded_writer_seq: Option<u64>,
+}
+
+/// Ordered flushes of one store's commit log since it opened, and its memory layer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StatusCommitLog {
+    pub flushes: u64,
+    pub mean_flush_micros: u64,
+    pub total_flush_micros: u64,
+    pub slowest_flush_micros: u64,
+    pub memory_commits: u64,
+    pub memory_bytes: u64,
+}
+
+/// A database whose store is not open on this node (`databases.unavailable[]` and `databases.waiting[]`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StatusUnavailableDatabase {
+    pub id: String,
+    pub error: String,
+}
+
+define_literal_tag!(enum DatabaseStateOpen = "open");
+
+/// A row of `databases.all` (and `databases` of prepare-stop) for an open database.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StatusOpenDatabaseRow {
+    pub state: DatabaseStateOpen,
+    pub spool_head: u64,
+    pub spool_acked: u64,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<StatusSpool>"))]
+    pub spool: Option<StatusSpool>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<StatusCommitLog>"))]
+    pub commit_log: Option<StatusCommitLog>,
+    pub requires_recovery: bool,
+    pub default: bool,
+    pub id: String,
+}
+
+/// The state of a database whose store is not open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ClosedDatabaseState {
+    Waiting,
+    Unavailable,
+}
+
+/// A row of `databases.all` (and `databases` of prepare-stop) for a database whose store is not open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StatusClosedDatabaseRow {
+    pub state: ClosedDatabaseState,
+    pub default: bool,
+    pub id: String,
+}
+
+/// One database of the node, default first: an open row or a waiting/unavailable row, told apart by `state`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(untagged)]
+pub enum StatusDatabaseRow {
+    Open(StatusOpenDatabaseRow),
+    Closed(StatusClosedDatabaseRow),
+}
+
+/// The state of the newest snapshot of a database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum StatusSnapshotState {
+    None,
+    InProgress,
+    Published,
+    Installed,
+    Blocked,
+}
+
+/// What this node knows about the newest snapshot of a database.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StatusSnapshot {
+    pub state: StatusSnapshotState,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub taken_at_ms: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub files: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub bytes: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub relay: Option<String>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub manifest_sha256: Option<String>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub through_seq: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub snapshot_seq: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub streams: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub message: Option<String>,
+}
+
+/// What the last finished sweep of this node found on the relay. Every count is null until a sweep finished.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StatusReclaim {
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub swept_at_ms: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub snapshot_seq: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub snapshot_files: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub snapshot_bytes: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub snapshot_blobs: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub snapshot_blob_bytes: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub manifest_bytes: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub named_files: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub named_bytes: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub missing_files: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub entries: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub entry_bytes: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub cloud_files: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub cloud_bytes: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub dropped_files: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub released_bytes: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub message: Option<String>,
+}
+
+/// The contract revision of the relay this node syncs with. Empty until the relay answered.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StatusRelay {
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub revision: Option<u64>,
+}
+
+/// What this device put on the relay and the relay accepted, for one database.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StatusCloudUsage {
+    pub entries: u64,
+    pub entry_bytes: u64,
+    pub blobs: u64,
+    pub blob_bytes: u64,
+    pub released_entries: u64,
+    pub released_bytes: u64,
+    pub released_blobs: u64,
+    pub released_blob_bytes: u64,
+    pub unconfirmed_blobs: u64,
+    pub unconfirmed_blob_bytes: u64,
+    pub since_ms: u64,
+    pub complete: bool,
+}
+
+/// Oldest queued upload waiting behind a send failure or relay refusal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StatusBlockedUpload {
+    pub writer_seq: u64,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub authored_at_ms: Option<u64>,
+    pub reason: String,
+}
+
+/// Positions in this device's durable upload queue for one database.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StatusUploadSync {
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub spool_head: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub spool_confirmed_through: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub last_error: Option<String>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<StatusBlockedUpload>"))]
+    pub oldest_blocked: Option<StatusBlockedUpload>,
+}
+
+/// Local applied tip of the signed-log pull for one database.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StatusDownloadSync {
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub applied_through: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub last_error: Option<String>,
+}
+
+/// Phase of the catch-up of a database that is behind what the relay kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum StatusCatchUpPhase {
+    Behind,
+    Replacing,
+    Applying,
+}
+
+/// The catch-up of one database while it is behind what the relay kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StatusCatchUp {
+    pub phase: StatusCatchUpPhase,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
+    pub own_through: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub cause: Option<String>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<bool>"))]
+    pub relay_reached: Option<bool>,
+}
+
+/// Upload, download, snapshot and cleanup progress of one database, under `cloud_sync.databases.<id>`. `last_turn_error` is present only after a failed turn.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StatusCloudSyncDatabase {
+    pub upload: StatusUploadSync,
+    pub download: StatusDownloadSync,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<StatusSnapshot>"))]
+    pub snapshot: Option<StatusSnapshot>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<StatusReclaim>"))]
+    pub cleanup: Option<StatusReclaim>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<StatusCloudUsage>"))]
+    pub usage: Option<StatusCloudUsage>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<StatusCatchUp>"))]
+    pub catch_up: Option<StatusCatchUp>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub last_turn_error: Option<String>,
+}
+
+/// `status.cloud_sync` of `GET /api/status`. `snapshot` and `reclaim` are the default (personal) database's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StatusCloudSync {
+    pub connected: bool,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub environment: Option<String>,
+    pub captures_accepted: bool,
+    pub payment_hold: bool,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
+    pub last_error: Option<String>,
+    /// Sync progress by database id.
+    pub databases: BTreeMap<String, StatusCloudSyncDatabase>,
+    pub snapshot: StatusSnapshot,
+    pub reclaim: StatusReclaim,
+    pub relay: StatusRelay,
+}

@@ -138,11 +138,11 @@ class Relay:
 class Device:
     """One real node. `home` is made by `backup init` or by `backup restore`, then the daemon starts on it."""
 
-    def __init__(self, name, args, out, relay):
+    def __init__(self, name, args, out, relay, node_class=Node):  # PreviousBuildNode for an older build
         self.name, self.args, self.relay = name, args, relay
         self.out = out / name
         self.out.mkdir(parents=True)
-        self.node = Node(Path(args.daemon), args.revision, self.out,
+        self.node = node_class(Path(args.daemon), args.revision, self.out,
                          environment={"LASTDB_RELAY_URL": relay.url}, version_marker=getattr(args, "version_marker", None))
         self.cli = Path(args.cli)
         self.node.home.rmdir()

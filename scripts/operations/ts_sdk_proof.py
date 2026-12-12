@@ -26,20 +26,10 @@ TYPES = {"id": "String", "state": "String", "n": "Integer"}
 
 
 def declare_schema(node, name, marked=False):
-    sys.path.insert(0, str(_OPS.parent / "release"))
-    from stable_place import expand_manifest_schema
-    fields = {k: {"type": kind, "description": "TS SDK proof " + k} for k, kind in TYPES.items()}
-    if marked:
-        fields["state"] = fields["state"] | {"alternate_key": True}
-    body = {
-        "name": name,
-        "schema_type": "Hash",
-        "fields": fields,
-        "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
-    }
-    return v1.reply_body(
-        node.call("/api/apps/declare-schema", {"app_id": APP, "schema": expand_manifest_schema(body)})
-    )
+    schema = v1.contract.declared_schema(
+        name, "Hash", {"primary": {"kind": "hash"}, "alternates": {}}, TYPES,
+        {k: "TS SDK proof " + k for k in TYPES}, {"state": {"alternate_key": True}} if marked else None)
+    return v1.reply_body(node.call("/api/apps/declare-schema", {"app_id": APP, "schema": schema}))
 
 
 def clean_environment(**extra):
@@ -54,70 +44,60 @@ import http from 'node:http';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const { AppApiError, connect, ownerClient } = await import(
+const { BusyError, LastDbClient, TooLargeError, connect } = await import(
   pathToFileURL(process.env.TS_SDK_ENTRY).href
 );
 const parentApp = process.env.LASTDB_APP;
 const childApp = process.env.TS_SDK_CHILD_APP;
 const schema = process.env.TS_SDK_SCHEMA;
+const readA = (client) => client.read({ reads: [{ schema, key: { hash: 'child-k' } }] });
 
 assert.equal(parentApp, process.env.TS_SDK_APP_ID);
-const parent = await connect({ appId: parentApp });
-await parent.write([
-  { schema, op: 'create', key: { hash: 'child-k' }, record: { id: 'child-k', state: 'open', n: 7 } },
-]);
+const parent = connect();
+assert.equal(parent.appId, parentApp);
+await parent.write({
+  mutations: [
+    { schema, op: 'create', key: { hash: 'child-k' }, record: { id: 'child-k', state: 'open', n: 7 } },
+  ],
+});
 const bound = await parent.appBind({ app: childApp });
 assert.ok(bound.socket.length > 0 && bound.data_dir.length > 0);
 console.log('ok: parent.appBind bound child capability socket');
 
-const childAuto = await connect({ appId: childApp, socketPath: bound.socket });
-const [autoPage] = await childAuto.read([{ schema, key: { hash: 'child-k' } }]);
-assert.ok('records' in autoPage && autoPage.records.length === 1);
+const child = connect({ appId: childApp, socketPath: bound.socket });
+const { results: [childPage] } = await readA(child);
+assert.ok('records' in childPage && childPage.records.length === 1);
 console.log('ok: connect({ appId, socketPath: bound.socket }) prefers child appId over LASTDB_APP');
 
-const childSync = ownerClient({ appId: childApp, socketPath: bound.socket });
-const [syncPage] = await childSync.read([{ schema, key: { hash: 'child-k' } }]);
-assert.ok('records' in syncPage && syncPage.records.length === 1);
-console.log('ok: ownerClient({ appId, socketPath: bound.socket }) prefers child appId over LASTDB_APP');
-
-const clearedBound = ownerClient({ appId: 'worker-label', socketPath: bound.socket }).withAppId('');
-const [clearedPage] = await clearedBound.read([{ schema, key: { hash: 'child-k' } }]);
+const clearedBound = new LastDbClient({ appId: 'worker-label', socketPath: bound.socket }).withAppId('');
+assert.equal(clearedBound.appId, undefined);
+const { results: [clearedPage] } = await readA(clearedBound);
 assert.ok('records' in clearedPage && clearedPage.records.length === 1);
-
 const savedLastdbApp = process.env.LASTDB_APP;
 delete process.env.LASTDB_APP;
 try {
-  const uninheritedBound = ownerClient({
-    appId: '',
-    clientId: 'worker-label',
-    socketPath: bound.socket,
-  });
-  const [uninheritedPage] = await uninheritedBound.read([{ schema, key: { hash: 'child-k' } }]);
+  const uninherited = new LastDbClient({ clientName: 'worker-label', socketPath: bound.socket });
+  assert.equal(uninherited.appId, undefined);
+  const { results: [uninheritedPage] } = await readA(uninherited);
   assert.ok('records' in uninheritedPage && uninheritedPage.records.length === 1);
 } finally {
   process.env.LASTDB_APP = savedLastdbApp;
 }
-console.log('ok: bound socket omits X-LastDB-App with withAppId("") and uninherited empty appId');
+console.log('ok: bound socket reads with withAppId("") and with no LASTDB_APP inherited');
 
-const viaWithApp = parent.withAppId(childApp);
-const [withAppPage] = await viaWithApp.read([{ schema, key: { hash: 'child-k' } }]);
+const { results: [withAppPage] } = await readA(parent.withAppId(childApp));
 assert.ok('records' in withAppPage && withAppPage.records.length === 1);
-const unattributed = ownerClient({
-  appId: parentApp,
-  socketPath: process.env.LASTDB_SOCKET_PATH,
-  defaultHeaders: { 'X-LastDB-App': parentApp },
-}).withAppId('');
-await assert.rejects(
-  () => unattributed.read([{ schema, key: { hash: 'child-k' } }]),
-  (err) => err.status === 403,
-);
-const identity = await childAuto.mailbox({ action: 'identity' });
+await assert.rejects(() => readA(parent.withAppId(null)), (err) => err.status === 403);
+const identity = await child.mailboxIdentityAction({ action: 'identity' });
 assert.equal(identity.ok, true);
 assert.equal(typeof identity.encryption_key, 'string');
-console.log('ok: withAppId overrides/clears LASTDB_APP and defaultHeaders X-LastDB-App, and mailbox returns ok');
+console.log('ok: withAppId overrides and clears LASTDB_APP, and mailboxIdentityAction returns ok');
 
 const spySocket = join(process.env.TS_SDK_SCRATCH_DIR, 'spy.sock');
 let observedPid = '';
+let versionCalls = 0;
+// The shared app socket serves /api/version only to a bound socket; the child's is one.
+const version = await child.version();
 const spyServer = http.createServer((req, res) => {
   if (req.url === '/v1/x/app_bind') {
     observedPid = String(req.headers['x-lastdb-consumer-pid'] ?? '');
@@ -125,25 +105,45 @@ const spyServer = http.createServer((req, res) => {
     res.end(JSON.stringify({ socket: '/tmp/spy-bound', data_dir: '/tmp/spy-data' }));
     return;
   }
-  res.writeHead(413, { 'Content-Type': 'text/plain' });
-  res.end('  request body exceeds 8388608 bytes  \\n');
+  if (req.url === '/api/version') {
+    versionCalls += 1;
+    if (versionCalls <= 2) {
+      res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '0' });
+      res.end(JSON.stringify({ error: { code: 'busy', message: 'a busy refusal made by the proof spy' } }));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(version));
+    return;
+  }
+  res.writeHead(413, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ error: { code: 'too_large', message: 'request body exceeds 8388608 bytes' } }));
 });
 await new Promise((resolve) => spyServer.listen(spySocket, resolve));
 try {
-  const spyClient = ownerClient({ appId: childApp, socketPath: spySocket });
+  const spyClient = new LastDbClient({ appId: childApp, socketPath: spySocket });
   await spyClient.appBind({ app: childApp });
   assert.equal(observedPid, String(process.pid));
   await assert.rejects(
-    () => spyClient.read([{ schema, key: { hash: 'child-k' } }]),
+    () => readA(spyClient),
     (err) =>
-      err instanceof AppApiError &&
+      err instanceof TooLargeError &&
       err.status === 413 &&
-      err.message === 'request body exceeds 8388608 bytes',
+      err.code === 'too_large' &&
+      err.error.message === 'request body exceeds 8388608 bytes',
   );
+  assert.deepEqual(await spyClient.version(), version);
+  assert.equal(versionCalls, 3);
+  versionCalls = 0;
+  await assert.rejects(
+    () => spyClient.version({ retry: { attempts: 2, firstDelayMs: 1, maxWaitSecs: 1 } }),
+    (err) => err instanceof BusyError && err.retryable,
+  );
+  assert.equal(versionCalls, 2);
 } finally {
   await new Promise((resolve) => spyServer.close(resolve));
 }
-console.log('ok: appBind sends X-LastDB-Consumer-Pid and non-200 plain-text UDS errors preserve body text');
+console.log('ok: appBind sends X-LastDB-Consumer-Pid, a 413 maps to TooLargeError, busy is sent again after Retry-After');
 """
 
 
@@ -153,7 +153,7 @@ def register_app(node, root, app, read, write, extensions):
     grant = v1.reply_body(
         node.call(
             "/api/apps/register",
-            {
+            {"app_api_version": v1.contract.APP_API_VERSION,
                 "app": app,
                 "access": {"read": read, "write": write, "extensions": extensions},
                 "data": str(data),
@@ -222,17 +222,17 @@ def main():
             "child app_bind proof",
         )
         checks = stdout1.count("ok: ") + stdout2.count("ok: ")
-        require(checks >= 14, f"expected at least 14 TS SDK checks, got {checks}")
+        require(checks >= 16, f"expected at least 16 TS SDK checks, got {checks}")
     finally:
         node.close()
 
     append_step_summary(
         "## The TypeScript app SDK on a real node\n"
         f"Build under test: `{args.revision}`. `@lastdb/app-sdk` passed {checks} live-node checks "
-        "(version handshake, create/read/replace/delete, CAS conflict, inline_file round trip, "
-        "marked-field read, changes feed, schema_absent, databases.schemas, app-socket "
-        "`options.appId` -> `X-LastDB-App` isolation, child `appBind` socket header preference, "
-        "`withAppId`, and `mailbox`).\n"
+        "(version handshake, create/read/replace/delete, the typed conflict, inline_file round trip, "
+        "marked-field read, a read list split over its limit, changes feed, schema_absent, the schemas action, "
+        "app-socket `options.appId` -> `X-LastDB-App` isolation, child `appBind` socket header preference, "
+        "`withAppId`, the mailbox identity action, and the retry of a busy refusal).\n"
     )
     print("TypeScript SDK live proof passed", flush=True)
 

@@ -24,6 +24,7 @@ import secrets
 import subprocess
 import time
 
+from v1_records import contract  # noqa: E402
 from harness import send_unix_request
 from personal_proof_cleanup import cleanup_owned
 from personal_proof_deployed_trim import node_hex
@@ -44,7 +45,7 @@ def credentials(device):
             "api_key": "ldc_" + secrets.token_hex(24)}
     with os.fdopen(os.open(device.node.home / "cloud-credentials.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle:
         json.dump(body, handle)
-    device.node.call("/api/apps/register", {"app": APP, "access": {"read": [SHARED], "write": [SHARED], "extensions": ["databases"]}})
+    device.node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": APP, "access": {"read": [SHARED], "write": [SHARED], "extensions": ["databases"]}})
 
 
 def act(device, expect=200, **body):

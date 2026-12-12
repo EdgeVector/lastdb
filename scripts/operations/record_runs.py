@@ -78,7 +78,7 @@ def refused(call, words):
 def definition(name, schema_type, fields, description_prefix="Record home example ", field_keys=None):
     """A schema of String fields. `field_keys` marks fields as alternate keys or as sorted."""
     return ({"field_keys": field_keys} if field_keys else {}) | {
-        "source": "system_seed", "name": name, "descriptive_name": name, "schema_type": schema_type,
+        "name": name, "descriptive_name": name, "schema_type": schema_type,
         "record_keys": {"primary": {"kind": "hash_range", "range_type": "String"} if schema_type == "HashRange" else {"kind": "hash"},
                         "alternates": {}},
         "fields": fields, "field_types": {f: "String" for f in fields},
@@ -96,7 +96,7 @@ RACED = definition("RecordRace", "Hash", FIELDS, field_keys=BY_BUCKET)
 
 def system_seed(node, schema, database_id=None):
     path = "/api/schemas/seed-system" if database_id is None else f"/api/databases/{database_id}/schemas/seed-system"
-    node.call(path, {"isolated_copy": True, "schema": schema})
+    node.call(path, v1.contract.build("SeedSystemSchemaRequest", isolated_copy=True, schema=schema))
 
 
 def install(node):
@@ -106,13 +106,12 @@ def install(node):
 
 
 def mutation(schema, key, values, operation):
-    """A /v1 write item. Replace and delete omit revision; write() reads it."""
-    item_key = v1.key_input(key)
+    """A /v1 write item. Replace and delete carry no revision; write() reads it."""
     if operation == "create":
-        return v1.create_item(schema, item_key, values)
+        return v1.create_item(schema, key, values)
     if operation == "delete":
-        return {"schema": schema, "op": "delete", "key": item_key}
-    return {"schema": schema, "op": "replace", "key": item_key, "record": values}
+        return v1.delete_item(schema, key)
+    return v1.replace_item(schema, key, values)
 
 
 def write(node, mutations):

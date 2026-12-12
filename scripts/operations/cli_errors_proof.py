@@ -9,6 +9,7 @@ It needs no network except a failing DNS lookup, and it never touches a real hom
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -20,10 +21,11 @@ ADVICE = "Check your network connection, then retry."
 
 
 def run(bin_path: Path, home: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("LASTDB_", "FOLDDB_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("LASTDB_")}
     env["LASTDB_HOME"] = str(home)
     env["LASTDB_TELEMETRY"] = "off"
-    done = subprocess.run([str(bin_path), *args], text=True, capture_output=True, env=env, timeout=120)
+    done = subprocess.run([str(bin_path), *args], text=True, capture_output=True, env=env, timeout=120,
+                          stdin=subprocess.DEVNULL)
     print(f"$ lastdb {' '.join(args)}\n  exit {done.returncode}\n  stderr: {done.stderr.strip()[:400]}")
     return done
 
@@ -53,14 +55,17 @@ def check_network(bin_path: Path, home: Path) -> None:
 def check_data_dir(bin_path: Path, home: Path, scratch: Path) -> None:
     a_file = scratch / "not-a-dir"
     a_file.write_text("x")
-    for args in (["status"], ["get-keys", "any"], ["db", "list"]):
+    # `lastdb read` takes a contract ReadRequest from an absolute path. The data-dir check runs first.
+    request = scratch / "read-request.json"
+    request.write_text(json.dumps({"reads": [{"schema": "any", "key": {"hash": "any"}}]}))
+    for args in (["status"], ["read", str(request)], ["db", "list"]):
         done = run(bin_path, home, ["--data-dir", str(a_file), *args])
         require(done.returncode == 1, f"{args[0]} with a file as --data-dir exits 1")
         require("is a file, not a directory" in done.stderr, f"{args[0]}: plain data-dir message")
         require("Not a directory" not in done.stderr, f"{args[0]}: no socket error")
     missing = scratch / "does-not-exist"
-    done = run(bin_path, home, ["--data-dir", str(missing), "get-keys", "any"])
-    require(done.returncode == 1, "get-keys with a missing --data-dir exits 1")
+    done = run(bin_path, home, ["--data-dir", str(missing), "read", str(request)])
+    require(done.returncode == 1, "read with a missing --data-dir exits 1")
     require("does not exist" in done.stderr, "missing data dir is named plainly")
     require("~/.lastdb" in done.stderr, "missing data dir suggests the right path")
 

@@ -1910,7 +1910,7 @@
             "type": "string"
           },
           "version": {
-            "description": "Format version when present; omitted on legacy v1 manifests for rollout compatibility.",
+            "description": "Format version. Writers always name [`MANIFEST_VERSION`]; manifests stored by earlier\nnodes omit it and read as that version. Their bytes are kept as stored, since a snapshot\nentry names the manifest by digest.",
             "format": "uint32",
             "minimum": 0,
             "type": [
@@ -2076,7 +2076,7 @@
   "info": {
     "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types under `contracts/relay_protocol` or `contracts/mutation_log`. Behavior: docs/designs/relay-protocol.md.",
     "title": "LastDB relay protocol",
-    "version": "1.10"
+    "version": "1.11"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -2170,7 +2170,7 @@
             "description": "OK",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2190,7 +2190,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2210,7 +2210,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2230,7 +2230,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2250,7 +2250,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2270,7 +2270,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2290,7 +2290,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2310,7 +2310,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2330,7 +2330,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2433,7 +2433,7 @@
             "description": "OK",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2453,7 +2453,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2473,7 +2473,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2493,7 +2493,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2513,7 +2513,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2533,7 +2533,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2553,7 +2553,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2573,7 +2573,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2676,7 +2676,7 @@
             "description": "OK",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2696,7 +2696,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2716,7 +2716,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2736,7 +2736,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2756,7 +2756,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2776,7 +2776,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2796,7 +2796,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2899,7 +2899,7 @@
             "description": "OK",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2919,7 +2919,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2939,7 +2939,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2959,7 +2959,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2979,7 +2979,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -2999,7 +2999,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3019,7 +3019,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3039,7 +3039,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3059,7 +3059,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3162,7 +3162,7 @@
             "description": "OK",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3182,7 +3182,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3202,7 +3202,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3222,7 +3222,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3242,7 +3242,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3262,7 +3262,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3282,7 +3282,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3302,7 +3302,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3405,7 +3405,7 @@
             "description": "OK",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3425,7 +3425,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3445,7 +3445,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3465,7 +3465,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3485,7 +3485,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3505,7 +3505,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3525,7 +3525,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3545,7 +3545,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3565,7 +3565,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3668,7 +3668,7 @@
             "description": "OK",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3688,7 +3688,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3708,7 +3708,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3728,7 +3728,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3748,7 +3748,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3768,7 +3768,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3788,7 +3788,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3891,7 +3891,7 @@
             "description": "OK",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3911,7 +3911,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3931,7 +3931,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3951,7 +3951,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3971,7 +3971,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -3991,7 +3991,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -4011,7 +4011,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -4031,7 +4031,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -4051,7 +4051,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -4154,7 +4154,7 @@
             "description": "OK",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -4174,7 +4174,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -4194,7 +4194,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -4214,7 +4214,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -4234,7 +4234,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -4254,7 +4254,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -4274,7 +4274,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -4377,7 +4377,7 @@
             "description": "OK",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -4397,7 +4397,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -4417,7 +4417,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -4437,7 +4437,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -4457,7 +4457,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -4477,7 +4477,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -4497,7 +4497,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",
@@ -4517,7 +4517,7 @@
             "description": "Refused",
             "headers": {
               "X-LastDB-Relay-Revision": {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document). A relay from before revision 1 does not send it.",
+                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
                 "required": true,
                 "schema": {
                   "pattern": "^1\\.[0-9]+$",

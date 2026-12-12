@@ -5,14 +5,82 @@ It reads and writes records, binds app capability sockets, follows changes,
 operates on named databases, and executes app-scoped mailbox actions through the
 LastDB app socket.
 
+The client is generated from the contract at build time. `build.rs` reads the two OpenAPI
+documents of the [`lastdb_api`](https://docs.rs/lastdb_api) contract crate and writes
+`$OUT_DIR/generated.rs`: one method for each route of the app socket and the owner socket, and one
+for each action of `/v1/x/databases` and `/v1/x/mailbox` (`databases_create_action`,
+`mailbox_sign_action`, ...). The TypeScript SDK `@lastdb/app-sdk` has the same methods. The only
+hand-written code is `src/http.rs`, which moves the bytes of one request over the socket.
+
+The generated client is not committed. Inside the LastDB workspace `build.rs` reads
+`contracts/snapshots/lastdb-app-api.openapi.json` and `lastdb-owner-api.openapi.json`. A
+packaged crate has no workspace, so before `cargo package` or `cargo publish`
+`scripts/release/sdk_contract_copy.sh` copies both files into `lastdb_app_client/contract/`
+(ignored by Git, included in the package), and the command takes `--allow-dirty`, because
+Cargo counts an ignored file in the package as a change.
+
+The generator (`build/*.rs`) needs only `serde_json`; it runs no other program.
+
+Every request and reply is a type of `lastdb_api`, re-exported at the crate root and as
+`lastdb_app_client::lastdb_api`. Every method sends the headers its route declares, returns a
+refusal as `Error::Api` with its `ErrorCode`, sends a retryable refusal (`RETRYABLE_CODES`) again
+after `Retry-After` (`Retry`), and splits a read list over 64 items or a write list over 1024
+into several calls. A split list is not atomic: `Error::Split` counts the items committed before
+the part that failed. After a read reply, `read` sends again only the items whose result is an
+`ErrorEnvelope` with a retryable code (`key_filling`, `busy`, ...), in order, with the same
+`Retry` policy, and puts each new result in the item's place; after the last run the refusal
+stays in the reply.
+
+The node and the client speak one `API_VERSION`: `Client::check_version` refuses
+any other. An app declares `"app_api_version": 2` (`APP_API_VERSION`) in
+`lastdb-app.json`; a node binds no app that declares another version.
+
 Add a released version to your Cargo dependencies and commit the app's
 `Cargo.lock`. LastDB's app launcher and `lastdb dev exec --as-app` supply
-`LASTDB_APP` and `LASTDB_SOCKET_PATH` to the process. Connect with your app's
-registered ID.
+`LASTDB_APP` and `LASTDB_SOCKET_PATH` to the process. Without
+`LASTDB_SOCKET_PATH`, the client uses `<LASTDB_HOME or ~/.lastdb>/owner.sock`.
 
 ```rust
-let client = lastdb_app_client::Client::connect("my-app")?;
+use lastdb_app_client::lastdb_api::write::OpCreate;
+use lastdb_app_client::lastdb_api::{KeyInput, ReadByKey, SchemaName, WriteCreate};
+use lastdb_app_client::{CallOptions, Client, FieldValues, ReadItem, ReadRequest, WriteItem, WriteRequest};
+
+let client = Client::connect("my-app")?;
+let key = KeyInput { hash: "n1".into(), range: None };
+let record = FieldValues(serde_json::from_str(r#"{"text":"hi"}"#)?);
+client.write(
+    &WriteRequest {
+        mutations: vec![WriteItem::Create(WriteCreate {
+            database: None,
+            schema: SchemaName("my/Note".into()),
+            op: OpCreate,
+            key: key.clone(),
+            record,
+            file: None,
+            inline_file: None,
+        })],
+    },
+    &CallOptions::NONE,
+)?;
+let reply = client.read(
+    &ReadRequest {
+        reads: vec![ReadItem::ByKey(ReadByKey {
+            database: None,
+            schema: SchemaName("my/Note".into()),
+            key,
+            via: None,
+            limit: None,
+            cursor: None,
+            keys_only: None,
+            file: None,
+            file_dir: None,
+        })],
+    },
+    &CallOptions::NONE,
+)?;
 ```
+
+A route that reads `Idempotency-Key` takes it in `CallOptions { idempotency_key: Some(..), ..CallOptions::NONE }`.
 
 When an app granted the `app_bind` extension binds a capability socket for a
 registered child app (`Client::app_bind`), pass `with_app_id` (either the child
@@ -20,19 +88,23 @@ app's ID or `""` to omit `X-LastDB-App` and use the bound socket's grant) if
 the calling process inherited `LASTDB_APP` from the parent app:
 
 ```rust
-let bound = client.app_bind(&lastdb_app_client::AppBind::new("child-app"))?;
+let bound = client.app_bind(
+    &lastdb_app_client::AppBindExtensionRequest {
+        app: "child-app".into(),
+        ..Default::default()
+    },
+    &lastdb_app_client::CallOptions::NONE,
+)?;
 let child = lastdb_app_client::Client::at(std::path::Path::new(&bound.socket), "child-worker")
     .with_app_id("");
 ```
 
-In a fresh worker process where `LASTDB_APP` is unset, `Client::at(&bound_sock, "child-worker")`
-automatically omits `X-LastDB-App` on bound capability sockets while still
-sending `client_name` as `X-LastDB-Client` (falling back to `client_name` as
-`X-LastDB-App` only on shared `apps.sock`).
+`X-LastDB-App` is the client's app id: `LASTDB_APP`, or `with_app_id`. A client with none
+sends no `X-LastDB-App`; `client_name` is always sent as `X-LastDB-Client`.
 
 Your app's manifest declares which schemas and extensions it can use. See the
-[SDK API documentation](https://docs.rs/lastdb_app_client) for read and write
-examples, and the [manifest example](https://github.com/EdgeVector/lastdb/blob/main/examples/app-manifest.example.json)
+[SDK API documentation](https://docs.rs/lastdb_app_client) for more examples,
+and the [manifest example](https://github.com/EdgeVector/lastdb/blob/main/examples/app-manifest.example.json)
 for how to declare the app's access.
 
 Licensed under Apache-2.0.

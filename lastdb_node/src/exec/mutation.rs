@@ -6,7 +6,6 @@ use std::pin::Pin;
 
 use fold_db::fold_db_core::mutation_manager::{MutationManager, ResidentCommitReceipt};
 use fold_db::schema::types::{Mutation, SchemaError};
-use serde_json::{json, Value};
 
 use super::reply::HostError;
 use super::schema_routes::resolve_schema_name;
@@ -72,11 +71,12 @@ async fn run_core_commit(
         })
 }
 
-async fn validate_mutation_fields(
+/// Only the field names of `record_fields` are checked, so any value type works.
+async fn validate_mutation_fields<V>(
     host: &Host,
     requested: &str,
     canonical: &str,
-    record_fields: &HashMap<String, Value>,
+    record_fields: &HashMap<String, V>,
 ) -> Result<(), HostError> {
     if record_fields.is_empty() {
         return Ok(());
@@ -121,12 +121,16 @@ async fn validate_mutation_fields(
             avail.join(", ")
         }
     );
-    Err(HostError::new(
-        400,
-        json!({
-            "ok": false, "error": "unknown_fields", "message": msg,
-            "schema_name": requested, "unknown_fields": unknown, "available_fields": avail,
-        })
-        .to_string(),
-    ))
+    Err(HostError::new(400, msg.clone())
+        .with_code(lastdb_api::ErrorCode::UnknownFields.as_str())
+        .with_detail(lastdb_api::ErrorDetail::UnknownFields(
+            lastdb_api::ErrorDetailUnknownFields {
+                ok: lastdb_api::tags::ConstFalse,
+                error: lastdb_api::error::DetailUnknownFields,
+                message: msg,
+                schema_name: requested.to_owned(),
+                unknown_fields: unknown,
+                available_fields: avail,
+            },
+        )))
 }

@@ -177,7 +177,7 @@ def start_node(args, root, name, env):
     except Exception:
         stop_node(node)
         raise
-    node.call("/api/apps/register", {"app": APP, "access": {
+    node.call("/api/apps/register", {"app_api_version": v1.contract.APP_API_VERSION, "app": APP, "access": {
         "read": [SCHEMA], "write": [SCHEMA], "extensions": ["databases", "mailbox"]}})
     return node
 

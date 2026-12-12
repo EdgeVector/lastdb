@@ -75,7 +75,7 @@ pub fn sign_key_rotation(
 }
 
 /// Verify a [`SignedAppKeyRotation`] link from `list_version: 2` against `old_publisher_key`
-/// over RFC 8785 JCS(`statement`), supporting both `v1` and legacy 2-field statements.
+/// over RFC 8785 JCS(`statement`).
 pub fn verify_key_rotation(rotation: &SignedAppKeyRotation) -> Result<(), String> {
     if !valid_app_id(&rotation.app_id) {
         return Err("invalid app_id in key rotation".into());
@@ -95,28 +95,15 @@ pub fn verify_key_rotation(rotation: &SignedAppKeyRotation) -> Result<(), String
         ));
     }
     let stmt = &rotation.statement;
-    if stmt.app_id != rotation.app_id || stmt.new_publisher_key != rotation.new_publisher_key {
+    if stmt.kind != APP_KEY_ROTATION_KIND
+        || stmt.app_id != rotation.app_id
+        || stmt.old_publisher_key != rotation.old_publisher_key
+        || stmt.new_publisher_key != rotation.new_publisher_key
+    {
         return Err(format!(
             "key rotation statement does not match rotation metadata for {}",
             rotation.app_id
         ));
-    }
-    match (stmt.kind.as_deref(), stmt.old_publisher_key.as_deref()) {
-        (Some(kind), Some(old_key)) => {
-            if kind != APP_KEY_ROTATION_KIND || old_key != rotation.old_publisher_key {
-                return Err(format!(
-                    "key rotation statement does not match v1 rotation metadata for {}",
-                    rotation.app_id
-                ));
-            }
-        }
-        (None, None) => {}
-        _ => {
-            return Err(format!(
-                "key rotation statement has partial v1 fields for {}",
-                rotation.app_id
-            ));
-        }
     }
     let raw_sig = BASE64
         .decode(&rotation.old_sig)

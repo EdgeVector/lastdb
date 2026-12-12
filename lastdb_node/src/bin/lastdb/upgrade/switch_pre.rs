@@ -31,12 +31,8 @@ impl Switch<'_> {
 
         // Step 4: drain. After this the daemon refuses writes until it exits or the
         // hold ends, so every refusal below cancels the hold.
-        let drained = match daemon::prepare_stop(&self.socket(), &snap) {
+        let drained = match daemon::prepare_stop(&self.socket()) {
             Drain::Done(d) => d,
-            Drain::Unsupported(d) => {
-                note("this daemon has no prepare-stop; using the sampled status");
-                d
-            }
             Drain::Failed { message, may_hold } => {
                 if may_hold {
                     daemon::cancel_stop(&self.socket());

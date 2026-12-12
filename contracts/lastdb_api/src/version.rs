@@ -1,36 +1,21 @@
-//! Canonical LastDB Unix-socket protocol version, capability, and extension constants.
+//! LastDB Unix-socket protocol version, capability, and extension constants.
 //!
-//! These constants are the single hand-edited interface version numbers.
-//! `scripts/lints/api_surface.py` and the release workflows read them directly from this file.
+//! These constants are the only hand-edited interface version numbers.
+//! `scripts/lints/api_surface.py` and the release workflows read them from this file.
 
-/// Current `lastdbd` Unix-socket protocol `API_VERSION`.
+/// The `lastdbd` Unix-socket protocol version.
 ///
-/// `ci-required` fails a change to the socket surface that leaves it unchanged;
-/// after an edit run `python3 scripts/lints/api_surface.py --write`.
-pub const API_VERSION: u32 = 55;
+/// There is exactly one version. Any change to a request, reply, error or route type in
+/// this crate (any change to the generated OpenAPI documents) changes this number in the
+/// same change. A client and a node agree on it; there is no supported range.
+pub const API_VERSION: u32 = 56;
 
-/// Minimum Unix-socket protocol `api_version` supported by `lastdbd`.
-pub const MIN_SUPPORTED_API_VERSION: u32 = 52;
-
-/// Registry listings are filed under this version, not under [`API_VERSION`].
+/// The app API version an installed app is built against.
 ///
-/// `APP_API_VERSION` and [`MIN_SUPPORTED_APP_API_VERSION`] change only when
-/// `/v1/read`, `/v1/write`, or the extension mechanism changes in a way that
-/// breaks an installed app. Adding an extension does not change them. An
-/// owner-side socket change does not change them. [`API_VERSION`] stays the
-/// socket version for the CLI and the SDK.
-pub const APP_API_VERSION: u32 = 1;
-
-/// Lowest app API version whose registry lists this node still reads.
-///
-/// Same change rule as [`APP_API_VERSION`].
-pub const MIN_SUPPORTED_APP_API_VERSION: u32 = 1;
-
-/// Current outbox format version declared by installed apps.
-pub const CURRENT_OUTBOX_FORMAT_VERSION: u32 = 1;
-
-/// Minimum outbox format version supported by this node.
-pub const MIN_SUPPORTED_OUTBOX_FORMAT_VERSION: u32 = 1;
+/// An app declares it as `app_api_version` in `lastdb-app.json`. The registry files a
+/// listing under it. A node binds only an app that declares this exact version; any
+/// other value is refused with `version_mismatch`.
+pub const APP_API_VERSION: u32 = 2;
 
 /// Sorted capability names advertised by `/health` and `/api/version`.
 pub const CAPABILITIES: &[&str] = &[
@@ -50,24 +35,3 @@ pub const EXTENSIONS: &[&str] = &["app_bind", "changes", "databases", "mailbox"]
 
 /// Pre-encoded JSON extension array advertised by `/health` and `/api/version`.
 pub const EXTENSIONS_JSON: &str = r#"["app_bind","changes","databases","mailbox"]"#;
-
-/// Environment variables set by the LastDB app launcher (`x-lastdb-launcher-environment`).
-pub const LAUNCHER_ENVIRONMENT: &[(&str, &str)] = &[
-    ("LASTDB_HOME", "Selected node home directory. Location only; app permissions still use the capability socket."),
-    (
-        "LASTDB_SOCKET_PATH",
-        "Absolute path of the per-app capability socket (/tmp/lastdb-app-<uuid>/<N>) bound via POST /api/apps/bind, or <LASTDB_APP_DATA>/tmp/lastdb-unavailable.sock when the daemon is unavailable or the app is unbound.",
-    ),
-    (
-        "LASTDB_APP",
-        "The app id from the installed receipt, set on launches and registered lifecycle steps (probe, post_install). The app sends it as the X-LastDB-App header. POST /api/apps/register echoes the app id it was sent, and install sends this id.",
-    ),
-    (
-        "LASTDB_APP_DATA",
-        "The app data directory, <apps root>/<app>/data. It stays in place across an upgrade and a launch. The grant records this path at install.",
-    ),
-    (
-        "TMPDIR",
-        "Temporary directory the launcher creates at LASTDB_APP_DATA/tmp.",
-    ),
-];

@@ -12,7 +12,6 @@ use std::path::Path;
 
 use mutation_log::{GrantState, Operation, SignedEntry, SnapshotThrough};
 use serde::Serialize;
-use serde_json::Value;
 
 use super::snapshot_disk_codec::{last_from_disk, last_to_disk};
 use super::snapshot_known::{self as known, Taken};
@@ -144,23 +143,23 @@ impl RequestFiles {
                 .flatten()
         };
         if let Some(result) = read(self.result) {
-            let raw: Value =
+            // The result file is the report the reply carries: its request nonce and the
+            // report of the snapshot or the sweep.
+            let report: lastdb_api::BackupReport =
                 serde_json::from_slice(&result).map_err(|_| format!("bad {} result", self.what))?;
-            if let Ok(parsed) =
-                serde_json::from_value::<disk_format::dto_sync::AsyncOpResultFile<Value>>(raw)
-            {
-                if parsed.request == nonce {
-                    let report = serde_json::to_value(&parsed)
-                        .map_err(|_| format!("bad {} result", self.what))?;
-                    return Ok(lastdb_api::BackupSnapshotGetReply {
-                        ok: true,
-                        user_hash,
-                        ready: true,
-                        database_id: Some(database_id),
-                        report: Some(report),
-                        error: None,
-                    });
-                }
+            let request = match &report {
+                lastdb_api::BackupReport::Snapshot(report) => &report.request,
+                lastdb_api::BackupReport::Reclaim(report) => &report.request,
+            };
+            if request == nonce {
+                return Ok(lastdb_api::BackupSnapshotGetReply {
+                    ok: true,
+                    user_hash,
+                    ready: true,
+                    database_id: Some(database_id),
+                    report: Some(report),
+                    error: None,
+                });
             }
         }
         let error = read(self.error).and_then(|bytes| {

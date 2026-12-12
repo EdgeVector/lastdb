@@ -1,7 +1,7 @@
 """Generate an SDK app that uses the same manifest in development and in the registry."""
 
 
-STARTER_SDK_VERSION = "0.29.1"
+STARTER_SDK_VERSION = "1.0.0"
 STARTER_SKILL_DIR = "skills/notes-usage"
 
 STARTER_APP = """\
@@ -21,17 +21,17 @@ if (command === '--version') {
     throw new Error(`Run as ${appId} through lastdb dev exec or install it from the registry.`);
   }
 
-  const db = await connect({ appId, socketPath });
+  const db = connect({ appId, socketPath });
   const id = randomUUID();
   const key = { hash: id };
-  const write = await db.write([
-    { schema, op: 'create', key, record: { note_id: id, note_text: text } },
-  ]);
+  const write = await db.write({
+    mutations: [{ schema, op: 'create', key, record: { note_id: id, note_text: text } }],
+  });
   if (write.status !== 'applied') {
     throw new Error(`Expected a local write to apply, received ${write.status}.`);
   }
 
-  const [result] = await db.read([{ schema, key }]);
+  const { results: [result] } = await db.read({ reads: [{ schema, key }] });
   if (result && 'error' in result) {
     throw new Error(`${result.error.code}: ${result.error.message}`);
   }
@@ -60,6 +60,7 @@ def starter_manifest(app_id):
     return {
         "app_id": app_id,
         "version": "0.1.0",
+        "app_api_version": 2,
         "audience": "public",
         "metadata": {
             "display_name": app_id,
@@ -77,16 +78,12 @@ def starter_manifest(app_id):
             "name": "Note",
             "purpose_statement": "A short note owned by this app.",
             "schema_type": "Hash",
-            "record_keys": {"primary": {"kind": "hash"}},
-            "fields": {
-                "note_id": {
-                    "type": "String",
-                    "description": "Stable opaque identifier of this note.",
-                },
-                "note_text": {
-                    "type": "String",
-                    "description": "Body of the note.",
-                },
+            "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
+            "fields": ["note_id", "note_text"],
+            "field_types": {"note_id": "String", "note_text": "String"},
+            "field_descriptions": {
+                "note_id": "Stable opaque identifier of this note.",
+                "note_text": "Body of the note.",
             },
         }],
         "install": {

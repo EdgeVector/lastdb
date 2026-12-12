@@ -36,55 +36,35 @@ def install(node):
 HASH_RANGE_SCHEMAS = {"RecordByBucket"}
 
 
-def mutate(node, schema, key, values, operation="replace", expected=None):
-    """Return the revision /v1/write reported. Create does not read first."""
-    item_key = v1.key_input(key)
-    revision = expected.get("revision") if isinstance(expected, dict) and expected.get("type") == "revision" else None
+def mutate(node, schema, key, values, operation="replace", revision=None):
+    """Return the revision /v1/write reported. Create does not read first.
+
+    A replace or delete without a revision reads the current one first.
+    """
     if operation == "create":
-        item = v1.create_item(schema, item_key, values)
-        return v1.write_items(node, [item])["revisions"][0]
+        return v1.write_items(node, [v1.create_item(schema, key, values)])["revisions"][0]
     if operation == "delete":
-        item = {"schema": schema, "op": "delete", "key": item_key}
-        if revision:
-            item["revision"] = revision
-        return v1.commit(node, [item])[0]
-    item = {"schema": schema, "op": "replace", "key": item_key, "record": values}
-    if revision:
-        item["revision"] = revision
-    return v1.commit(node, [item])[0]
+        return v1.commit(node, [v1.delete_item(schema, key, revision)])[0]
+    return v1.commit(node, [v1.replace_item(schema, key, values, revision)])[0]
 
 
-def read_selector(schema, selector, key_name=None):
-    options = {"via": key_name} if key_name else {}
-    if "HashRangeKeys" in selector:
-        items = []
-        for pair in selector["HashRangeKeys"]:
-            key = {"hash": pair[0]}
-            if len(pair) > 1 and pair[1]:
-                key["range"] = pair[1]
-            items.append(v1.point(schema, key, **options))
-        return items
-    if "HashRangeKey" in selector:
-        return v1.point(schema, selector["HashRangeKey"], **options)
-    if "HashRangeRange" in selector:
-        return v1.range_read(schema, selector["HashRangeRange"], **options)
-    if "HashRangePrefix" in selector:
-        return v1.range_read(schema, selector["HashRangePrefix"], **options)
-    if key_name or schema in HASH_RANGE_SCHEMAS:
-        return v1.range_read(schema, {"hash": selector["HashKey"]}, **options)
-    return v1.point(schema, {"hash": selector["HashKey"]}, **options)
+def by_hash(schema, hash_value, via=None):
+    """Every record under one hash: a range read through an alternate key or of a HashRange schema, else one key."""
+    if via or schema in HASH_RANGE_SCHEMAS:
+        return v1.range_read(schema, {"hash": hash_value}, via=via)
+    return v1.point(schema, {"hash": hash_value})
 
 
-def query(node, schema, selector, key_name=None):
-    selected = read_selector(schema, selector, key_name)
-    pages = v1.read_all(node, selected) if isinstance(selected, list) else v1.read_items(node, [selected])
+def query(node, items):
+    """The records of one read item or of a list of read items. A truncated page fails."""
+    pages = v1.read_all(node, items if isinstance(items, list) else [items])
     for page in pages:
-        require(page.get("next_cursor") is None, f"{schema} {selector} was truncated")
+        require(page.get("next_cursor") is None, f"a read was truncated: {items!r}")
     return v1.flat_records(pages)
 
 
 def one(node, key):
-    rows = query(node, "RecordById", {"HashKey": key})
+    rows = query(node, by_hash("RecordById", key))
     require(len(rows) == 1, f"RecordById {key} returned {len(rows)} rows")
     # A field that the record does not hold reads as absent or null.
     return held(rows[0]["record"])
@@ -108,7 +88,7 @@ def node_key(node, cli):
 def authorship(node, key, created_by, updated_by):
     # A fresh home cannot omit the keys. A create sets both, and a replace keeps
     # created_by. A record that omits them was written by an older build.
-    row = query(node, "RecordById", {"HashKey": key})[0]
+    row = query(node, by_hash("RecordById", key))[0]
     found = (row.get("created_by"), row.get("updated_by"))
     require(found == (created_by, updated_by), f"{key} authorship differs: " + repr(found))
 
@@ -137,21 +117,21 @@ def hash_records(node, cli):
     mutate(node, "RecordById", {"hash": "one"}, {"id": "one", "bucket": "b1", "value": "v2"})
     for key in ["two", "three"]:
         mutate(node, "RecordById", {"hash": key}, {"id": key, "bucket": "b9", "value": key}, "create")
-    rows = query(node, "RecordById", {"HashRangeKeys": [["one", ""], ["two", ""], ["missing", ""]]})
+    rows = query(node, [v1.point("RecordById", {"hash": key}) for key in ("one", "two", "missing")])
     require(sorted(ids(rows)) == ["one", "two"], "a batch read by key returned other records")
     print("Hash records: create, replacement, alternate range and hash changes, authorship passed", flush=True)
     print("A fresh home sets both authors on create. A later replace keeps created_by, including when the alternate hash changes.", flush=True)
 
 
 def alternate_keys(node):
-    lookup = lambda selector: query(node, "RecordById", selector, key_name="bucket")
-    under = lambda bucket: lookup({"HashRangePrefix": {"hash": bucket, "prefix": ["one"]}})
+    lookup = lambda span: query(node, v1.range_read("RecordById", span, via="bucket"))
+    under = lambda bucket: lookup({"hash": bucket, "prefix": ["one"]})
     require(ids(under("b1")) == ["one"], "the alternate key did not find its record")
     mutate(node, "RecordById", {"hash": "one"}, {"id": "one", "bucket": "b2", "value": "v2"})
     require(under("b1") == [], "the old alternate entry still resolves")
-    rows = lookup({"HashRangeRange": {"hash": "b2", "start": ["a"], "end": ["z"]}})
+    rows = lookup({"hash": "b2", "start": ["a"], "end": ["z"]})
     require(ids(rows) == ["one"] and rows[0]["record"]["value"] == "v2", "the new alternate entry lost its record")
-    require(sorted(ids(lookup({"HashKey": "b9"}))) == ["three", "two"], "the alternate hash read returned other records")
+    require(sorted(ids(lookup({"hash": "b9"}))) == ["three", "two"], "the alternate hash read returned other records")
     print("Alternate keys: read, move on update, range read passed", flush=True)
 
 
@@ -159,24 +139,24 @@ def range_records(node):
     for key in ["c", "a", "e", "b", "d"]:
         mutate(node, "RecordByBucket", {"hash": "bk", "range": key}, {"id": key, "bucket": "bk", "value": key.upper()}, "create")
     mutate(node, "RecordByBucket", {"hash": "other", "range": "a"}, {"id": "a", "bucket": "other", "value": "OTHER"}, "create")
-    require(ids(query(node, "RecordByBucket", {"HashKey": "bk"})) == ["a", "b", "c", "d", "e"],
+    require(ids(query(node, by_hash("RecordByBucket", "bk"))) == ["a", "b", "c", "d", "e"],
             "the records under one hash are missing or out of order")
-    require(ids(query(node, "RecordByBucket", {"HashRangeRange": {"hash": "bk", "start": "b", "end": "d"}})) == ["b", "c"],
+    require(ids(query(node, v1.range_read("RecordByBucket", {"hash": "bk", "start": "b", "end": "d"}))) == ["b", "c"],
             "the range under one hash returned other records")
-    require(ids(query(node, "RecordByBucket", {"HashRangePrefix": {"hash": "bk", "prefix": "c"}})) == ["c"],
+    require(ids(query(node, v1.range_read("RecordByBucket", {"hash": "bk", "prefix": "c"}))) == ["c"],
             "the prefix under one hash returned other records")
-    row = query(node, "RecordByBucket", {"HashRangeKey": {"hash": "other", "range": "a"}})
+    row = query(node, v1.point("RecordByBucket", {"hash": "other", "range": "a"}))
     require(len(row) == 1 and row[0]["record"]["value"] == "OTHER", "a read by full key differs")
     print("HashRange records: hash, range, prefix and key reads passed", flush=True)
 
 
 def preconditions(node):
     fields = {"id": "one", "bucket": "b2", "value": "v3"}
-    old = query(node, "RecordById", {"HashKey": "one"})[0]["revision"]
-    refused(lambda: mutate(node, "RecordById", {"hash": "one"}, fields, "create", expected={"type": "absent"}), "HTTP 4")
+    old = query(node, by_hash("RecordById", "one"))[0]["revision"]
+    refused(lambda: mutate(node, "RecordById", {"hash": "one"}, fields, "create"), "HTTP 4")
     require(one(node, "one")["value"] == "v2", "a refused create changed the record")
-    mutate(node, "RecordById", {"hash": "one"}, fields, expected={"type": "revision", "revision": old})
-    refused(lambda: mutate(node, "RecordById", {"hash": "one"}, fields, expected={"type": "revision", "revision": old}), "HTTP 409")
+    mutate(node, "RecordById", {"hash": "one"}, fields, revision=old)
+    refused(lambda: mutate(node, "RecordById", {"hash": "one"}, fields, revision=old), "HTTP 409")
     mutate(node, "RecordById", {"hash": "four"}, {"id": "four", "bucket": "b9", "value": "four"}, "create")
     print("Expected-absent creation and whole-record revision refusal passed", flush=True)
 
@@ -188,16 +168,16 @@ def listing(node):
 
 
 def absent(node, key):
-    return query(node, "RecordById", {"HashKey": key}) == []
+    return query(node, by_hash("RecordById", key)) == []
 
 
 def deletes(node):
     # Replay this exact body. A later read would see the recreated revision and hide the conflict.
-    revision = query(node, "RecordById", {"HashKey": "four"})[0]["revision"]
+    revision = query(node, by_hash("RecordById", "four"))[0]["revision"]
     request = v1.delete_item("RecordById", {"hash": "four"}, revision)
     first = v1.write_items(node, [request])["revisions"][0]
     require(absent(node, "four"), "a deleted record still reads")
-    require(sorted(ids(query(node, "RecordById", {"HashKey": "b9"}, key_name="bucket")))
+    require(sorted(ids(query(node, by_hash("RecordById", "b9", via="bucket"))))
             == ["three", "two"], "a deleted alternate entry still resolves")
     require(isinstance(first, str) and first, "a delete did not report a revision")
     refused(lambda: v1.write_items(node, [request]), "HTTP 409")
@@ -213,12 +193,12 @@ def deletes(node):
     require(accepted["written"] == 1 and accepted["revisions"][0] != first,
             "a create did not report its own revision")
     v1.commit(node, [
-        {"schema": "RecordById", "op": "delete", "key": {"hash": "two"}},
-        {"schema": "RecordByBucket", "op": "delete", "key": {"hash": "bk", "range": "c"}},
-        {"schema": "RecordById", "op": "delete", "key": {"hash": "five"}},
+        v1.delete_item("RecordById", {"hash": "two"}),
+        v1.delete_item("RecordByBucket", {"hash": "bk", "range": "c"}),
+        v1.delete_item("RecordById", {"hash": "five"}),
     ])
     require(absent(node, "two") and absent(node, "five"), "a batch delete did not apply")
-    require(ids(query(node, "RecordByBucket", {"HashKey": "bk"})) == ["a", "b", "d", "e"],
+    require(ids(query(node, by_hash("RecordByBucket", "bk"))) == ["a", "b", "d", "e"],
             "a HashRange delete left its record")
     print("Conditional deletion, distinct revisions, stale replay, recreate and atomic batch passed", flush=True)
 
@@ -258,9 +238,9 @@ def retention(node):
     mutate(node, "RecordTtl", {"hash": "kept"}, {"id": "kept", "bucket": "bt", "value": "kept again"})
     mutate(node, "RecordTtl", {"hash": "fresh"}, {"id": "fresh", "bucket": "bt", "value": "fresh"}, "create")
     kept_until = time.time() + TTL_SECONDS
-    poll_until(TTL_SECONDS + 60, lambda: not query(node, "RecordTtl", {"HashKey": "old"}),
+    poll_until(TTL_SECONDS + 60, lambda: not query(node, by_hash("RecordTtl", "old")),
                interval=0.5, timeout_error="the TTL sweep did not delete the expired record")
-    live = sorted(ids(query(node, "RecordTtl", {"HashRangeKeys": [["kept", ""], ["fresh", ""]]})))
+    live = sorted(ids(query(node, [v1.point("RecordTtl", {"hash": key}) for key in ("kept", "fresh")])))
     require(time.time() < kept_until, "the sweep was too slow to tell an old record from a rewritten one")
     require(live == ["fresh", "kept"], "the sweep deleted a record younger than the policy: " + repr(live))
     rows = [row for row in ledger(node) if row.get("schema") in {"RecordTtl", reply["anchor"]}]
@@ -278,7 +258,7 @@ def delete_audit(node):
 
 def schema_count_refusal(node):
     """A schema list does not count records."""
-    refused(lambda: node.call("/api/schemas?include_counts=true"), "HTTP 400")
+    refused(lambda: node.call("/api/schemas?include_counts=true", check=False), "HTTP 400")
     print("Schema list: include_counts=true is refused with HTTP 400", flush=True)
 
 
@@ -319,8 +299,8 @@ def main():
             node,
             write=lambda key, values: mutate(node, "RecordById", key, values, "create"),
             delete=lambda key: mutate(node, "RecordById", key, {}, operation="delete"),
-            read=lambda key: next((held(r["record"]) for r in query(node, "RecordById", {"HashKey": key})), None))
-        current = query(node, "RecordById", {"HashKey": "four"})[0]["revision"]
+            read=lambda key: next((held(r["record"]) for r in query(node, by_hash("RecordById", key))), None))
+        current = query(node, by_hash("RecordById", "four"))[0]["revision"]
         retry = v1.replace_item(
             "RecordById", {"hash": "four"}, {"id": "four", "bucket": "b5"}, current)
         acknowledged = v1.write_items(node, [retry])["revisions"][0]
@@ -334,16 +314,16 @@ def main():
         node.start()
         refused(lambda: v1.write_items(node, [retry]), "HTTP 409")
         record_mailbox.check_legacy_retained(node)
-        require(query(node, "RecordById", {"HashKey": "four"})[0]["revision"] == acknowledged,
+        require(query(node, by_hash("RecordById", "four"))[0]["revision"] == acknowledged,
                 "a stale replay changed the record after restart")
         record_inline_files.check_drop_tracking(node)
         require(one(node, "one") == {"id": "one", "bucket": "b2", "value": "v3"},
                 "a record changed across the restart")
-        require(ids(query(node, "RecordByBucket", {"HashKey": "bk"})) == ["a", "b", "d", "e"],
+        require(ids(query(node, by_hash("RecordByBucket", "bk"))) == ["a", "b", "d", "e"],
                 "the records under one hash changed across the restart")
         require(one(node, "four") == {"id": "four", "bucket": "b5"} and absent(node, "two"),
                 "a delete or a write after a delete changed across the restart")
-        require(query(node, "RecordTtl", {"HashKey": "old"}) == [], "an expired record came back")
+        require(query(node, by_hash("RecordTtl", "old")) == [], "an expired record came back")
         print("Records survived a daemon restart and expired records stayed absent", flush=True)
         record_named_databases.check(node, args.cli.resolve(strict=True), output)
         # The created database stays. The named-database list requires its own six rows.

@@ -1,4 +1,4 @@
-//! Canonical app manifest and signed listing `access` block DTOs.
+//! The `access` block of the app manifest and of the signed listing.
 
 use std::collections::BTreeMap;
 
@@ -28,7 +28,7 @@ impl schemars::JsonSchema for ManifestNameList {
     }
 }
 
-/// Every schema on the node. It names none of them. A listing may carry it at every app API version.
+/// Every schema on the node. It names none of them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct AllSchemas;
 
@@ -63,7 +63,7 @@ impl schemars::JsonSchema for AllSchemas {
         schemars::json_schema!({
             "type": "string",
             "enum": ["*"],
-            "description": "Every schema on the node. It names none of them. A listing may carry it at every app API version."
+            "description": "Every schema on the node. It names none of them."
         })
     }
 }
@@ -77,9 +77,10 @@ pub enum ManifestSchemaSide {
     Names(ManifestNameList),
 }
 
-/// The access block a developer writes in the app manifest. Publish reads read, write, and extensions and ignores any other key. read and write are each a list of schema names or the string *. A schema name is 1 to 128 characters of ASCII letters, digits, underscore, dot, slash, or hyphen. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. A name that breaks those rules fails publish with one generic message. The schema entry itself is not defined here.
+/// The access block a developer writes in the app manifest: read, write, and extensions. Any other key is refused. read and write are each a list of schema names or the string *. A schema name is 1 to 128 characters of ASCII letters, digits, underscore, dot, slash, or hyphen. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. A name that breaks those rules fails publish with one generic message. The schema entry itself is not defined here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct ManifestAccess {
     /// Schemas the app reads. * means every schema and names none.
     pub read: ManifestSchemaSide,
@@ -122,7 +123,7 @@ pub enum ListingSchemaSide {
     Definitions(DefinitionMap),
 }
 
-/// The access block on the signed listing. Publish replaces each schema name with that name and its definition id. The string * stays * and means every schema. * is allowed at every app API version. Unknown keys are rejected.
+/// The access block on the signed listing. Publish replaces each schema name with that name and its definition id. The string * stays * and means every schema. Unknown keys are rejected.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]

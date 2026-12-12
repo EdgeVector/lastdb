@@ -233,13 +233,12 @@ pub(crate) fn preflight_tarball(
     fs::create_dir_all(&checkout).map_err(str_err)?;
     let tar_bytes = gunzip_bounded(&checkout, gz_bytes)?;
     unpack_tar_stream(&checkout, &tar_bytes)?;
-    let raw = super::managed_manifest::read_manifest(&checkout)?;
-    let manifest: serde_json::Value = serde_json::from_slice(&raw)
-        .map_err(|e| format!("tarball lastdb-app.json is not valid JSON: {e}"))?;
-    if manifest["app_id"].as_str() != Some(expected_app_id) {
+    let manifest =
+        super::managed_manifest::load_manifest(&checkout).map_err(|e| format!("tarball {e}"))?;
+    if manifest.app_id != expected_app_id {
         return Err("tarball lastdb-app.json app_id differs from listing".into());
     }
-    if manifest["version"].as_str() != Some(expected_version) {
+    if manifest.version != expected_version {
         return Err("tarball lastdb-app.json version differs from listing".into());
     }
     super::skills::read(&checkout, &manifest)

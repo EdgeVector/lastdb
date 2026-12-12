@@ -1,6 +1,7 @@
 //! Installed app status inspection and fleet/per-app upgrade operations.
 
 use super::{dependency_install, parse_catalog_env, CatalogSource};
+use crate::app_registry_index::managed::ReceiptExt;
 #[path = "status_table.rs"]
 mod status_table;
 #[path = "upgrade_output.rs"]
@@ -34,7 +35,7 @@ pub(super) fn installed_app_ids() -> Result<Vec<String>, String> {
 
 pub(super) struct UpgradeTarget {
     pub app: String,
-    pub cur: host::ManagedReceipt,
+    pub cur: host::ManagedAppReceiptFile,
     pub channel: String,
     pub index: Option<String>,
     pub stamp: PathBuf,
@@ -63,6 +64,8 @@ fn prepare_target(
     }
     let env_override = parse_catalog_env(src.env.as_deref())?;
     let target_env = env_override.unwrap_or_else(Environment::from_env_or_prod);
+    // A receipt from an older CLI can hold a retired `lastsecrets://` index or an
+    // account-only private locator: upgrade from this app's own saved locator.
     let cur_trimmed = cur.index.trim();
     let migrated = if src.index.is_none()
         && (cur_trimmed.starts_with("lastsecrets://")
@@ -118,12 +121,12 @@ fn prepare_target(
 
 fn partition_targets(
     targets: Vec<UpgradeTarget>,
-    installed: &BTreeMap<String, host::ManagedReceipt>,
+    installed: &BTreeMap<String, host::ManagedAppReceiptFile>,
 ) -> Vec<Vec<UpgradeTarget>> {
     let mut edges = BTreeMap::<String, BTreeSet<String>>::new();
     for (parent, receipt) in installed {
         for dep in receipt
-            .listing
+            .entry()
             .dependency_requirements()
             .unwrap_or_default()
             .keys()
@@ -217,7 +220,7 @@ pub(super) fn upgrade_group(
 fn record_upgraded_group(
     polling: bool,
     group: &[UpgradeTarget],
-    receipts: &[host::ManagedReceipt],
+    receipts: &[host::ManagedAppReceiptFile],
     trust: &super::revocation_enforce::TrustLinks,
 ) -> Result<(Vec<UpgradeOutcome>, bool), String> {
     let now = chrono::Utc::now().to_rfc3339();
@@ -233,7 +236,7 @@ fn record_upgraded_group(
         let matched_rev = (!target.cur.inactive)
             .then(|| {
                 registry::matching_revocation_with_rotations(
-                    &target.cur.listing,
+                    &target.cur.entry(),
                     &trust.0,
                     &trust.1,
                 )

@@ -13,7 +13,6 @@ use lastdb_node::profile::endpoints::Environment;
 use rand::rngs::OsRng;
 use rand::RngCore as _;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 use std::io::{self, IsTerminal as _, Read};
 use std::path::Path;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
@@ -210,9 +209,12 @@ pub(super) fn ci_registry_target(
 }
 
 /// A key scoped to one app cannot publish another.
-pub(super) fn check_ci_key_scope(payload: &Value, ci_key: &ParsedPublishKey) -> Result<(), String> {
+pub(super) fn check_ci_key_scope(
+    payload: &lastdb_cloud_api::registry::PublishAppRequest,
+    ci_key: &ParsedPublishKey,
+) -> Result<(), String> {
     if let Some(scoped) = ci_key.delegation.app_id.as_deref() {
-        let app_id = payload["app_id"].as_str().unwrap_or_default();
+        let app_id = payload.app_id.as_str();
         if app_id != scoped {
             return Err(format!(
                 "CI publish key is scoped to app '{scoped}' and cannot publish '{app_id}'"
@@ -252,16 +254,16 @@ fn create_key(home: &Path, app: Option<&str>, json: bool) -> Result<(), String> 
         &delegation,
     )?;
     if json {
-        print_pretty_json(&json!({
-            "ok": true,
-            "environment": issued.env.as_str(),
-            "prefix": issued.prefix,
-            "created_at": issued.created_at,
-            "publisher_key": publisher_key,
-            "delegate_key": delegation.delegate_key,
-            "app_id": app,
-            "publish_key": token.as_str(),
-        }));
+        print_pretty_json(&PublishKeyCreated {
+            app_id: app,
+            created_at: issued.created_at,
+            delegate_key: &delegation.delegate_key,
+            environment: issued.env.as_str(),
+            ok: true,
+            prefix: &issued.prefix,
+            publish_key: token.as_str(),
+            publisher_key: &publisher_key,
+        });
     } else {
         let piped = !io::stdout().is_terminal();
         println!(
@@ -300,11 +302,11 @@ fn list_keys(home: &Path, json: bool) -> Result<(), String> {
         .filter(|row| row.delegate_key.is_some())
         .collect();
     if json {
-        print_pretty_json(&json!({
-            "ok": true,
-            "environment": env.as_str(),
-            "keys": keys,
-        }));
+        print_pretty_json(&PublishKeyList {
+            environment: env.as_str(),
+            keys: &keys,
+            ok: true,
+        });
         return Ok(());
     }
     if keys.is_empty() {
@@ -334,15 +336,49 @@ fn revoke_key(home: &Path, raw_prefix: &str, json: bool) -> Result<(), String> {
     let (env, prefix, removed_saved_key) =
         crate::cloud_cmds::revoke_developer_key_for_home(home, &normalized)?;
     if json {
-        print_pretty_json(&json!({
-            "ok": true,
-            "environment": env.as_str(),
-            "prefix": prefix,
-            "revoked": true,
-            "removed_saved_key": removed_saved_key,
-        }));
+        print_pretty_json(&PublishKeyRevoked {
+            environment: env.as_str(),
+            ok: true,
+            prefix: &prefix,
+            removed_saved_key,
+            revoked: true,
+        });
     } else {
         println!("Revoked CI publish key {prefix}.");
     }
     Ok(())
+}
+
+// The `--json` outputs of `lastdb app publish-key`. Fields are in sorted order, the key order
+// each output had when it was built as a JSON object.
+
+/// `lastdb app publish-key create --json`.
+#[derive(Serialize)]
+struct PublishKeyCreated<'a> {
+    app_id: Option<&'a str>,
+    created_at: i64,
+    delegate_key: &'a str,
+    environment: &'static str,
+    ok: bool,
+    prefix: &'a str,
+    publish_key: &'a str,
+    publisher_key: &'a str,
+}
+
+/// `lastdb app publish-key list --json`.
+#[derive(Serialize)]
+struct PublishKeyList<'a> {
+    environment: &'static str,
+    keys: &'a [lastdb_cloud_api::auth::DeveloperKeyRow],
+    ok: bool,
+}
+
+/// `lastdb app publish-key revoke --json`.
+#[derive(Serialize)]
+struct PublishKeyRevoked<'a> {
+    environment: &'static str,
+    ok: bool,
+    prefix: &'a str,
+    removed_saved_key: bool,
+    revoked: bool,
 }

@@ -1811,7 +1811,8 @@
       "type": "object"
     },
     "ManagedAppReceiptFile": {
-      "description": "Installed managed app receipt at\n`<apps_root>/<app_id>/versions/<sha>-<ts>/lastdb-app-install.json`.",
+      "additionalProperties": false,
+      "description": "Installed managed app receipt at\n`<apps_root>/<app_id>/versions/<sha>-<ts>/lastdb-app-install.json`. This is the one\nreceipt type: every reader and writer of the file uses it.",
       "properties": {
         "app_id": {
           "type": "string"
@@ -1865,7 +1866,7 @@
     "ManagedDependenciesFile": {
       "anyOf": [
         {
-          "description": "Historical app ids without version requirements.",
+          "description": "Historical app ids without version requirements. Read only.",
           "items": {
             "type": "string"
           },
@@ -1879,9 +1880,10 @@
           "type": "object"
         }
       ],
-      "description": "Dependency declaration stored inside [`ManagedListingFile`], matching both\nlegacy app-id lists and `#2171` npm semver range maps."
+      "description": "Dependency declaration stored inside [`ManagedListingFile`]. Receipts written by\nolder CLIs hold the app-id list form; it is read as each id at any version and\nnever written: writers store only the range map."
     },
     "ManagedListingFile": {
+      "additionalProperties": false,
       "description": "Publisher-signed listing record embedded inside [`ManagedAppReceiptFile`].",
       "properties": {
         "access": {
@@ -3830,6 +3832,12 @@
       "additionalProperties": false,
       "description": "One installed-app grant row in `<home>/app-grants.json`.",
       "properties": {
+        "app_api_version": {
+          "description": "The app API version the app registered with.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "data": {
           "type": [
             "string",
@@ -3851,6 +3859,7 @@
         }
       },
       "required": [
+        "app_api_version",
         "read",
         "write",
         "extensions"
@@ -4114,7 +4123,7 @@
   },
   "versions": {
     "accepted_body_version": 1,
-    "app_grants_version": 1,
+    "app_grants_version": 2,
     "caps": {
       "changes_keep": 250000,
       "max_alternate_entries": 4096,

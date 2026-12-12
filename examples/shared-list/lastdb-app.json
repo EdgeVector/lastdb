@@ -1,6 +1,7 @@
 {
   "app_id": "example-shared-list",
   "version": "0.1.0",
+  "app_api_version": 2,
   "audience": "public",
   "metadata": {
     "display_name": "Example: shared list",
@@ -8,9 +9,15 @@
   },
   "dependencies": {},
   "access": {
-    "read": ["example-shared-list/Item"],
-    "write": ["example-shared-list/Item"],
-    "extensions": ["databases"]
+    "read": [
+      "example-shared-list/Item"
+    ],
+    "write": [
+      "example-shared-list/Item"
+    ],
+    "extensions": [
+      "databases"
+    ]
   },
   "schemas": [
     {
@@ -18,32 +25,61 @@
       "purpose_statement": "One entry of a shared list. The list is the hash of the key.",
       "schema_type": "HashRange",
       "record_keys": {
-        "primary": { "kind": "hash_range", "range_type": "String" }
+        "primary": {
+          "kind": "hash_range",
+          "range_type": "String"
+        }
       },
-      "fields": {
-        "list_id": {
-          "type": "String",
-          "description": "List that holds the item. This is the hash of the key."
-        },
-        "item_id": {
-          "type": "String",
-          "description": "Time-ordered identifier of the item. This is the range of the key."
-        },
-        "item_text": {
-          "type": "String",
-          "description": "What to buy."
-        },
+      "fields": [
+        "list_id",
+        "item_id",
+        "item_text",
+        "item_state"
+      ],
+      "field_types": {
+        "list_id": "String",
+        "item_id": "String",
+        "item_text": "String",
+        "item_state": "String"
+      },
+      "field_descriptions": {
+        "list_id": "List that holds the item. This is the hash of the key.",
+        "item_id": "Time-ordered identifier of the item. This is the range of the key.",
+        "item_text": "What to buy.",
+        "item_state": "Either open or done. Finds every item in one state."
+      },
+      "field_keys": {
         "item_state": {
-          "type": "String",
-          "description": "Either open or done. Finds every item in one state.",
           "alternate_key": true
         }
       }
     }
   ],
   "install": {
-    "prepare": [{ "argv": ["bun", "install", "--frozen-lockfile"], "timeout_s": 300 }],
-    "links": [{ "source": "bin/example-shared-list", "command": "example-shared-list" }],
-    "probe": [{ "argv": ["./bin/example-shared-list", "--version"], "timeout_s": 10 }]
+    "prepare": [
+      {
+        "argv": [
+          "bun",
+          "install",
+          "--frozen-lockfile"
+        ],
+        "timeout_s": 300
+      }
+    ],
+    "links": [
+      {
+        "source": "bin/example-shared-list",
+        "command": "example-shared-list"
+      }
+    ],
+    "probe": [
+      {
+        "argv": [
+          "./bin/example-shared-list",
+          "--version"
+        ],
+        "timeout_s": 10
+      }
+    ]
   }
 }

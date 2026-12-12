@@ -5,7 +5,6 @@ use std::sync::Arc;
 use fold_db::schema::types::field::KeyWindow;
 use fold_db::schema::types::key_comparison::KeyComparisonContext;
 use fold_db::schema::types::{KeyValue, Query, QueryCursor};
-use serde_json::Value;
 
 use super::reply::HostError;
 use super::schema_routes::resolve_schema_name;
@@ -14,17 +13,15 @@ use crate::host::Host;
 
 mod format;
 
-use format::{
-    cursor_payload, format_alternate_keys, format_alternate_page, format_rows, key_rows, sort_rows,
-};
+pub(in crate::exec) use format::QueryPage;
+use format::{alternate_keys, alternate_page, cursor_page, key_rows, record_rows, sort_rows};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(in crate::exec) enum QueryResponseFormat {
     #[default]
     Full,
-    Values,
-    /// Each row holds only its `key` (and `matched_key` through an alternate).
-    /// The records are still read and checked; their fields are not copied.
+    /// Each row holds only its primary key. The records are still read and
+    /// checked; their fields are not copied.
     Keys,
 }
 
@@ -41,7 +38,7 @@ pub(in crate::exec) async fn execute_query_with<T, F, Fut>(
     mut after: F,
 ) -> Result<T, HostError>
 where
-    F: FnMut(Value) -> Fut,
+    F: FnMut(QueryPage) -> Fut,
     Fut: std::future::Future<Output = Result<T, HostError>>,
 {
     if req.query.key_name.is_none() {
@@ -84,7 +81,7 @@ async fn execute_in_view<T, F, Fut>(
     after: &mut F,
 ) -> Result<Option<T>, HostError>
 where
-    F: FnMut(Value) -> Fut,
+    F: FnMut(QueryPage) -> Fut,
     Fut: std::future::Future<Output = Result<T, HostError>>,
 {
     let records = host.records()?;
@@ -113,7 +110,7 @@ where
         .await
 }
 
-async fn execute_query_scoped(host: &Host, mut req: QueryRequest) -> Result<Value, HostError> {
+async fn execute_query_scoped(host: &Host, mut req: QueryRequest) -> Result<QueryPage, HostError> {
     if req.offset.unwrap_or(0) != 0 {
         return Err(HostError::new(
             400,
@@ -150,7 +147,7 @@ async fn execute_query_scoped(host: &Host, mut req: QueryRequest) -> Result<Valu
     }
 }
 
-async fn alternate_execute(host: &Host, req: QueryRequest) -> Result<Value, HostError> {
+async fn alternate_execute(host: &Host, req: QueryRequest) -> Result<QueryPage, HostError> {
     let records = host.records()?;
     let exec = records.query_executor();
     let limit = clamp_request_limit(req.limit);
@@ -158,14 +155,12 @@ async fn alternate_execute(host: &Host, req: QueryRequest) -> Result<Value, Host
         let page = exec
             .query_alternate_key_page(req.query, limit, req.cursor)
             .await?;
-        return format_alternate_keys(page, limit);
+        return Ok(alternate_keys(page));
     }
-    format_alternate_page(
+    Ok(alternate_page(
         exec.query_alternate_page(req.query, limit, req.cursor)
             .await?,
-        req.response_format == QueryResponseFormat::Values,
-        limit,
-    )
+    ))
 }
 
 async fn execute_primary_query(
@@ -175,7 +170,7 @@ async fn execute_primary_query(
     cursor: Option<KeyValue>,
     binding: Option<String>,
     fmt: QueryResponseFormat,
-) -> Result<Value, HostError> {
+) -> Result<QueryPage, HostError> {
     let overfetch = limit.saturating_add(1);
     let window = match cursor {
         Some(after) => KeyWindow::after(after, overfetch),
@@ -191,16 +186,13 @@ async fn execute_primary_query(
     } else {
         let (result, end) =
             fold_db::db_operations::with_query_page_tally(exec.query_window(query, window)).await;
-        (
-            format_rows(result?, fmt == QueryResponseFormat::Values),
-            end,
-        )
+        (record_rows(result?), end)
     };
     sort_rows(
         &mut results,
         KeyComparisonContext::capture_current_range_comparison().as_ref(),
     )?;
-    Ok(cursor_payload(results, limit, end.resume, binding))
+    Ok(cursor_page(results, limit, end.resume, binding))
 }
 
 fn prepare_comparison(

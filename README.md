@@ -274,9 +274,8 @@ Use `lastdb --help` to see the commands in the installed release.
 | `setup` | Start or reuse your local database and optionally install a signed registry app. |
 | `status` | Check whether the daemon is reachable and inspect its health. |
 | `ops` | Show completed request counts and latency by caller and schema (`--since` reads history). |
-| `get` | Read an exact record. Add `--hydrate DIR` to write its verified file into an existing folder. |
-| `get-keys` | Page through primary keys or list keys under a hash. |
-| `mutate` | Submit a conditional write (`--request-file`) and link the record's file when needed. |
+| `read` | Send a contract `ReadRequest` (an absolute file path, or stdin) and print the `ReadReply`. |
+| `write` | Send a contract `WriteRequest` (an absolute file path, or stdin) and print the reply. |
 | `app` | Browse the signed registry and install, upgrade, inspect, or remove apps. |
 | `cloud` | Connect to LastDB Cloud, manage snapshots/reclaim/restore, billing, and developer keys (`backup` alias kept). |
 | `share` | Export or verify contacts, create open share links, and accept links (`contact\|verify-contact\|link\|accept`). |
@@ -288,15 +287,9 @@ Use `lastdb --help` to see the commands in the installed release.
 | `dev` | Run isolated local developer nodes, loopback relay, and manifest checks (`dev up\|check\|down`). |
 | `admin` | Diagnose or maintain a home. |
 
-Name a file by path in the same `mutate --request-file` operation as the record.
-The command does not copy the file, and the file must stay where it is.
-Use a JSON object with `mutation` set to the complete conditional request and
-`file` set to an object with `source` and optional `name` and `media_type`. The
-source path is relative to the request file, or to the working directory for
-stdin. A record with a required file cannot be written without its file. A
-request with no `file` key sends no file, so a bare record replacement keeps
-the existing file. On a replace, `file: null` in the same envelope clears an
-optional file.
+`lastdb read` and `lastdb write` take exactly the `/v1/read` and `/v1/write` bodies of
+[the app API](docs/app-api.md), and print the reply exactly as the node sends it.
+A write links a record's file with the `file` member of the mutation (an absolute path).
 
 ### Publish an app
 

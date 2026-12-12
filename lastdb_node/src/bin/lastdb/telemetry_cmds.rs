@@ -3,11 +3,12 @@
 
 use clap::Subcommand;
 use observability::{user_telemetry_opted_in, USER_TELEMETRY_ENV, USER_TELEMETRY_OPT_IN_FILE};
-use serde_json::json;
+use serde::Serialize;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
+use usage_events::{PropValue, UsageEvent};
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum TelemetryCommand {
@@ -38,6 +39,26 @@ pub(crate) enum TelemetryCommand {
     },
 }
 
+/// `lastdb telemetry status --json`.
+#[derive(Serialize)]
+struct TelemetryStatusJson<'a> {
+    enabled: bool,
+    source: &'a str,
+    opt_in_file: String,
+    opt_in_file_present: bool,
+    env_var: &'a str,
+    env_set: bool,
+    usage: UsageStatusJson<'a>,
+}
+
+/// The `usage` object of [`TelemetryStatusJson`]. `install_id` is null until one is made.
+#[derive(Serialize)]
+struct UsageStatusJson<'a> {
+    enabled: bool,
+    source: &'a str,
+    install_id: Option<&'a str>,
+}
+
 #[derive(Subcommand, Debug)]
 pub(crate) enum UsageSwitch {
     /// Turn the anonymous usage counts on.
@@ -62,8 +83,8 @@ pub(crate) fn run(data_dir: Option<PathBuf>, cmd: &TelemetryCommand) -> Result<(
             Ok(())
         }
         TelemetryCommand::CheckBody => {
-            let body: serde_json::Value =
-                serde_json::from_reader(std::io::stdin()).map_err(|e| format!("not JSON: {e}"))?;
+            let body: UsageEvent = serde_json::from_reader(std::io::stdin())
+                .map_err(|e| format!("rejected: not a usage body: {e}"))?;
             usage_events::validate(&body).map_err(|e| format!("rejected: {e}"))
         }
         TelemetryCommand::Emit { event, props } => {
@@ -173,22 +194,20 @@ fn status(home: &Path, json_out: bool) -> Result<(), String> {
         "default"
     };
     if json_out {
-        println!(
-            "{}",
-            json!({
-                "enabled": enabled,
-                "source": source,
-                "opt_in_file": path.display().to_string(),
-                "opt_in_file_present": file_present,
-                "env_var": USER_TELEMETRY_ENV,
-                "env_set": env_val.is_some(),
-                "usage": {
-                    "enabled": usage.enabled,
-                    "source": usage.source,
-                    "install_id": install_id,
-                },
-            })
-        );
+        let out = TelemetryStatusJson {
+            enabled,
+            source,
+            opt_in_file: path.display().to_string(),
+            opt_in_file_present: file_present,
+            env_var: USER_TELEMETRY_ENV,
+            env_set: env_val.is_some(),
+            usage: UsageStatusJson {
+                enabled: usage.enabled,
+                source: usage.source,
+                install_id: install_id.as_deref(),
+            },
+        };
+        println!("{}", serde_json::to_string(&out).unwrap_or_default());
     } else {
         let state = if enabled { "on" } else { "off" };
         println!("Telemetry: {state} (source: {source}, opt-in only)");
@@ -230,13 +249,13 @@ fn usage_switch(home: &Path, on: bool) -> Result<(), String> {
 
 /// Hidden. Never fails and prints nothing: the caller is a developer tool.
 fn emit(home: &Path, event: &str, raw: &[String]) {
-    let props: Vec<(&str, serde_json::Value)> = raw
+    let props: Vec<(&str, PropValue)> = raw
         .iter()
         .filter_map(|p| p.split_once('='))
         .map(|(k, v)| match v {
-            "true" => (k, json!(true)),
-            "false" => (k, json!(false)),
-            _ => (k, json!(v)),
+            "true" => (k, PropValue::Bool(true)),
+            "false" => (k, PropValue::Bool(false)),
+            _ => (k, PropValue::from(v)),
         })
         .collect();
     lastdb_node::usage::emit_creating_home(home, event, &props);

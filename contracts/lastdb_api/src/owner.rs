@@ -1,11 +1,19 @@
-//! Tier 2 Owner Socket API DTOs: health, app management, schema admin, identity, and prepare-stop.
+//! Owner Socket API types: health, app management, schema admin, identity, and prepare-stop.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
+use crate::access::AllSchemas;
+use crate::databases_req::{DatabasesRetention, IntentCatalogSync};
+use crate::define_literal_tag;
+use crate::owner_status::StatusDatabaseRow;
+use crate::schema_def::{AppDeclareRetention, DatabasesSchema};
 use crate::tags::DeclareResolution;
+#[cfg(feature = "schema")]
+use crate::types::Nullable;
+
+define_literal_tag!(const HealthStatusOk = "ok");
 
 /// Default `upload` value for [`PrepareStopRequest`].
 pub const PREPARE_STOP_DEFAULT_UPLOAD: bool = true;
@@ -26,23 +34,18 @@ const fn default_prepare_stop_hold_ms() -> u64 {
     PREPARE_STOP_DEFAULT_HOLD_MS
 }
 
-/// `GET /health` 200 OK reply body (raw JSON, no `ok` envelope).
+/// `GET /health` 200 OK reply body (raw JSON, no `ok` envelope). A node whose storage
+/// requires recovery answers 503 with the error envelope (code busy, message
+/// storage_requires_recovery).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct HealthOkReply {
-    pub status: String,
+    pub status: HealthStatusOk,
     pub api_version: u32,
     pub capabilities: BTreeMap<String, bool>,
     pub extensions: Vec<String>,
     pub instance_id: String,
-}
-
-/// `GET /health` 503 Service Unavailable reply body.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct HealthErrorReply {
-    pub status: String,
-    pub error: String,
 }
 
 /// `POST /api/apps/bind` request body.
@@ -51,13 +54,16 @@ pub struct HealthErrorReply {
 #[serde(deny_unknown_fields)]
 pub struct AppBindRequest {
     pub app: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub database: Option<String>,
 }
 
 /// `POST /api/apps/bind` 200 OK reply body (raw JSON, no `ok` envelope).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct AppBindReply {
     pub socket: String,
     pub data_dir: String,
@@ -69,7 +75,7 @@ pub struct AppBindReply {
 #[serde(untagged)]
 pub enum AppRegisterNameList {
     Names(BTreeSet<String>),
-    All(String),
+    All(AllSchemas),
 }
 
 impl Default for AppRegisterNameList {
@@ -97,16 +103,23 @@ pub struct AppRegisterAccess {
 #[serde(deny_unknown_fields)]
 pub struct AppRegisterRequest {
     pub app: String,
+    /// The app API version the app's manifest declares. The node keeps it with the
+    /// registration and binds only an app whose version is [`crate::APP_API_VERSION`];
+    /// any other version is refused with version_mismatch.
+    pub app_api_version: u32,
     #[serde(default)]
     pub access: AppRegisterAccess,
     /// Absolute path of `<apps root>/<app>/data`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub data: Option<String>,
 }
 
 /// `POST /api/apps/register` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct AppRegisterReply {
     pub ok: bool,
     pub user_hash: String,
@@ -124,6 +137,7 @@ pub struct AppUnregisterRequest {
 /// `POST /api/apps/unregister` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct AppUnregisterReply {
     pub ok: bool,
     pub user_hash: String,
@@ -132,21 +146,26 @@ pub struct AppUnregisterReply {
 }
 
 /// `POST /api/apps/declare-schema` (and `/api/databases/{database}/apps/declare-schema`) request body.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AppDeclareSchemaRequest {
     pub app_id: String,
-    pub schema: Value,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub intent: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retention: Option<Value>,
+    pub schema: DatabasesSchema,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "IntentCatalogSync"))]
+    pub intent: Option<IntentCatalogSync>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "DatabasesRetention"))]
+    pub retention: Option<DatabasesRetention>,
 }
 
 /// `POST /api/apps/declare-schema` reply body.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct AppDeclareSchemaReply {
     pub ok: bool,
     pub user_hash: String,
@@ -154,22 +173,27 @@ pub struct AppDeclareSchemaReply {
     pub namespace: String,
     pub schema: String,
     pub schema_name: String,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub descriptive_name: Option<String>,
     pub canonical: String,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub identity_hash: Option<String>,
     pub definition_id: String,
     pub resolution: DeclareResolution,
     pub bind_eligible: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retention: Option<Value>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "AppDeclareRetention"))]
+    pub retention: Option<AppDeclareRetention>,
 }
 
 /// `POST /api/schemas/seed-system` request body.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SeedSystemSchemaRequest {
-    pub schema: Value,
+    /// The schema to seed. owner_app_id must be absent.
+    pub schema: DatabasesSchema,
     #[serde(default)]
     pub isolated_copy: bool,
 }
@@ -177,6 +201,7 @@ pub struct SeedSystemSchemaRequest {
 /// `POST /api/schemas/seed-system` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct SeedSystemSchemaReply {
     pub ok: bool,
     pub user_hash: String,
@@ -187,9 +212,12 @@ pub struct SeedSystemSchemaReply {
 /// `POST /api/schemas/drop` request body.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct DropSchemaRequest {
+    /// The schema to drop. Name schema or owner_app, not both.
     #[serde(default)]
     pub schema: String,
+    /// Drop every schema this app owns.
     #[serde(default)]
     pub owner_app: String,
     #[serde(default)]
@@ -199,20 +227,26 @@ pub struct DropSchemaRequest {
 /// `POST /api/schemas/drop` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct DropSchemaReply {
     pub ok: bool,
     pub user_hash: String,
     pub dropped: Vec<String>,
     pub existed: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub owner_app: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub schema: Option<String>,
 }
 
 /// `GET /api/system/boot-identity` reply body (raw JSON, no `ok` envelope).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct BootIdentityReply {
     pub pid: u32,
     pub process_start_ts: u64,
@@ -244,20 +278,24 @@ impl Default for PrepareStopRequest {
 }
 
 /// `POST /api/system/prepare-stop` reply body (raw JSON, no `ok` envelope).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct PrepareStopReply {
     pub head: u64,
     pub acked: u64,
     pub cloud: String,
     pub detail: String,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub unavailable: Option<String>,
-    pub databases: Vec<Value>,
+    /// The same rows as `status.databases.all`, default first.
+    pub databases: Vec<StatusDatabaseRow>,
 }
 
 /// `POST /api/system/prepare-stop/cancel` reply body (raw JSON, no `ok` envelope).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct PrepareStopCancelReply {
     pub holding: bool,
     pub was_holding: bool,

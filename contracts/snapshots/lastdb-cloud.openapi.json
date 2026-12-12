@@ -9,23 +9,19 @@
             "type": "string"
           },
           "kind": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "new_publisher_key": {
             "type": "string"
           },
           "old_publisher_key": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           }
         },
         "required": [
+          "kind",
           "app_id",
+          "old_publisher_key",
           "new_publisher_key"
         ],
         "type": "object"
@@ -236,13 +232,6 @@
       "Dependencies": {
         "anyOf": [
           {
-            "description": "Historical app ids without version requirements.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          {
             "additionalProperties": {
               "type": "string"
             },
@@ -250,7 +239,7 @@
             "type": "object"
           }
         ],
-        "description": "Dependency declaration, retaining the exact historical signature shape."
+        "description": "Dependency declaration: app ids mapped to npm-compatible version ranges."
       },
       "DeveloperBillCreditRequest": {
         "description": "Request body for `POST /api/developer/earnings/credit`.\n\n`{}` applies all available cleared cents; setting `amount_cents` applies an exact amount.",
@@ -1058,12 +1047,59 @@
             },
             "type": "array"
           },
+          "key_rotations": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SignedAppKeyRotation"
+            },
+            "type": "array"
+          },
           "metadata": {
             "$ref": "#/components/schemas/OwnerAppMetadata"
+          },
+          "revocations": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SignedAppRevocation"
+            },
+            "type": "array"
+          },
+          "tarballs": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/OwnerAppTarball"
+            },
+            "type": "array"
           }
         },
         "required": [
           "metadata"
+        ],
+        "type": "object"
+      },
+      "OwnerAppTarball": {
+        "description": "One mirrored source tarball row returned by `GET /v1/apps/{app_id}`.",
+        "properties": {
+          "sha": {
+            "type": "string"
+          },
+          "size": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tarball_sha256": {
+            "type": "string"
+          },
+          "uploaded_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha",
+          "tarball_sha256",
+          "size",
+          "uploaded_at"
         ],
         "type": "object"
       },
@@ -1178,7 +1214,7 @@
           },
           "dependencies": {
             "$ref": "#/components/schemas/Dependencies",
-            "default": []
+            "default": {}
           },
           "description": {
             "type": [

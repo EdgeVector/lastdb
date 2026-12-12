@@ -4,7 +4,7 @@
 //! `lastdb cloud payment checkout` can attribute the $1/month Origin App share
 //! automatically unless overridden with `--origin-app` or `--no-origin-app`.
 
-use crate::app_registry_index::managed::ManagedReceipt;
+use crate::app_registry_index::managed::ManagedAppReceiptFile;
 use disk_format::dto_home::OriginAppFile;
 use disk_format::layout::ORIGIN_APP_FILE;
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ fn origin_path(home: &Path) -> PathBuf {
 /// True only when an installed receipt came from a pinned public registry listing (not an
 /// unpinned `--trust-key`, private list locator, private list URL, or local directory index).
 #[must_use]
-pub(crate) fn is_public_registry_receipt(receipt: &ManagedReceipt) -> bool {
+pub(crate) fn is_public_registry_receipt(receipt: &ManagedAppReceiptFile) -> bool {
     let audience_public = receipt
         .listing
         .audience
@@ -35,7 +35,7 @@ pub(crate) fn is_public_registry_receipt(receipt: &ManagedReceipt) -> bool {
 /// True when an installed receipt's signed repository source belongs to the first-party
 /// `EdgeVector` GitHub organization.
 #[must_use]
-pub(crate) fn is_first_party_registry_receipt(receipt: &ManagedReceipt) -> bool {
+pub(crate) fn is_first_party_registry_receipt(receipt: &ManagedAppReceiptFile) -> bool {
     app_identity_crypto::github_repo(&receipt.listing.source)
         .is_some_and(|(owner, _)| owner.eq_ignore_ascii_case("edgevector"))
 }
@@ -43,7 +43,7 @@ pub(crate) fn is_first_party_registry_receipt(receipt: &ManagedReceipt) -> bool 
 /// True when an installed receipt came from a public registry listing whose signed source is a
 /// valid third-party (non-`EdgeVector`) GitHub repository.
 #[must_use]
-pub(crate) fn is_eligible_origin_receipt(receipt: &ManagedReceipt) -> bool {
+pub(crate) fn is_eligible_origin_receipt(receipt: &ManagedAppReceiptFile) -> bool {
     is_public_registry_receipt(receipt)
         && app_identity_crypto::github_repo(&receipt.listing.source)
             .is_some_and(|(owner, _)| !owner.eq_ignore_ascii_case("edgevector"))
@@ -54,7 +54,7 @@ pub(crate) fn is_eligible_origin_receipt(receipt: &ManagedReceipt) -> bool {
 pub(crate) fn record_first_installed(
     home: &Path,
     top_level_app_ids: &[String],
-    receipts: &[ManagedReceipt],
+    receipts: &[ManagedAppReceiptFile],
 ) {
     let path = origin_path(home);
     if path.exists() {

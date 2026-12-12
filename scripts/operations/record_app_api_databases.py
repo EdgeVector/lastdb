@@ -71,7 +71,7 @@ def exercise(node):
     place(sock, database, SCHEMA)
     place_ungranted(sock, database)
     place_other_namespace(sock, database)
-    refused(sock, {"action": "nope"}, 400, "invalid_request", "unknown action nope")
+    refused(sock, {"action": "nope"}, 400, "invalid_request", "unknown variant `nope`", unchecked=True)
     same_schemas(node, sock, database)
     prove_chain(sock, database)
     round_trip(sock, database)
@@ -84,7 +84,7 @@ def exercise(node):
 
 def register(node, extensions):
     names = [SCHEMA, FOREIGN]
-    reply = node.call("/api/apps/register", {"app": APP, "access": {
+    reply = node.call("/api/apps/register", {"app_api_version": v1.contract.APP_API_VERSION, "app": APP, "access": {
         "read": names, "write": names, "extensions": extensions,
     }})[0]
     require(reply.get("app") == APP, "databases proof app was not registered: " + repr(reply.get("app")))
@@ -92,8 +92,10 @@ def register(node, extensions):
 
 def without_extension(sock):
     message = f"the app {APP} did not declare the extension databases"
+    # Most actions need more fields than the action, so these bodies break the contract on
+    # purpose; the missing extension is refused before the body is read.
     for action in ADMIN_ACTIONS:
-        refused(sock, {"action": action}, 403, "permission_denied", message)
+        refused(sock, {"action": action}, 403, "permission_denied", message, unchecked=True)
     status, metadata = app_post(sock, {"action": "schemas"})
     print("Read-granted schema metadata (manual review): " + json.dumps({
         "http_status": status, "response": metadata,
@@ -108,9 +110,9 @@ def create_database(node, sock):
             and row["may"]["write"] is True and row["state"] == "ready",
             "create returned another row: " + repr(row))
     refused(sock, {"action": "create", "name": "kinded", "kind": "shareable"},
-            400, "invalid_request", "unknown field kind")
+            400, "invalid_request", "unknown field `kind`", unchecked=True)
     refused(sock, {"action": "create", "name": "moded", "sharingMode": "whole_database"},
-            400, "invalid_request", "unknown field sharingMode")
+            400, "invalid_request", "unknown field `sharingMode`", unchecked=True)
     require_hex32_id(row["id"], label="app create")
     listed = same_list(node, sock)
     owned_rows_omit_publish(listed)
@@ -148,7 +150,6 @@ def same_list(node, sock):
 
 def place(sock, database, name, app_id=None):
     schema = definition(name, "Hash", ["id", "note"], description_prefix="Databases extension ")
-    schema.pop("source", None)
     body = {"action": "declare_schema", "database": database, "schema": schema}
     if app_id is not None:
         body["app_id"] = app_id
@@ -214,30 +215,30 @@ def prove_chain(sock, database):
     """
     for action in ("share_config", "set_share_config", "revoke", "submit", "change", "submission_status"):
         refused(sock, {"action": action, "database": database},
-                400, "invalid_request", f"unknown action {action}")
+                400, "invalid_request", f"unknown variant `{action}`", unchecked=True)
     refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "propose"},
-            400, "invalid_request", "role must be read, submit, or write")
+            400, "invalid_request", "unknown variant `propose`", unchecked=True)
     refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "revoked"},
-            400, "invalid_request", "role must be read, submit, or write")
+            400, "invalid_request", "unknown variant `revoked`", unchecked=True)
     refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "read",
                    "until_ms": int(time.time() * 1000) + 2 * 86_400_000},
             400, "invalid_request", "until_ms must be at most one grant period ahead")
     refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "read",
                    "period_ms": 10},
-            400, "invalid_request", "period_ms must be from 1 second to 366 days")
+            400, "invalid_request", "period_ms must be from 1 second to 366 days", unchecked=True)
     refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "read",
                    "renew_until_ms": 1},
             400, "invalid_request", "renew_until_ms must be in the future; remove_member stops renewal")
     refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "read",
                    "until_ms": "soon"},
-            400, "invalid_request", "until_ms must be milliseconds since the epoch")
+            400, "invalid_request", 'invalid type: string "soon"', unchecked=True)
     refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "read",
                    "until_ms": 1},
             400, "invalid_request", "until_ms must be in the future")
     refused(sock, {"action": "grant", "database": database, "grantee": "nobody", "role": "read"},
             400, "invalid_request", "grantee must be 64 lowercase hex characters or any")
     refused(sock, {"action": "grants", "database": database, "role": "read"},
-            400, "invalid_request", "unknown field role")
+            400, "invalid_request", "unknown field `role`", unchecked=True)
     bodies = {
         "grant": {"grantee": GRANTEE, "role": "read", "until_ms": int(time.time() * 1000) + 3_600_000},
         "remove_member": {"grantee": GRANTEE},
@@ -266,25 +267,28 @@ def round_trip(sock, database, schema=SCHEMA, note=NOTE):
             "personal read returned the named database record")
 
 
-def refused(sock, body, status, code, message):
-    got, reply = app_post(sock, body)
+def refused(sock, body, status, code, message, unchecked=False):
+    """One refusal with its exact message. unchecked=True sends a body that breaks the contract
+    on purpose; the node's message then quotes the body parser, so it must hold `message`."""
+    got, reply = app_post(sock, body, unchecked)
     error = reply.get("error") or {}
-    require(got == status and error.get("code") == code and error.get("message") == message,
-            f"{body.get('action')} was {got} {error.get('code')!r}")
+    said = error.get("message") or ""
+    require(got == status and error.get("code") == code and (message in said if unchecked else said == message),
+            f"{body.get('action')} was {got} {error.get('code')!r} {said!r}")
 
 
-def app_post(sock, body):
-    return post(sock, "/v1/x/databases", body)
+def app_post(sock, body, unchecked=False):
+    return post(sock, "/v1/x/databases", body, unchecked)
 
 
 def v1_post(sock, path, body):
     return post(sock, path, body)
 
 
-def post(sock, path, body):
+def post(sock, path, body, unchecked=False):
     status, raw = exchange(sock, "POST", path, body, {
         "Content-Type": "application/json", "X-LastDB-App": APP,
-    })
+    }, unchecked)
     return status, decode(path, raw)
 
 
@@ -292,8 +296,9 @@ def owner_exchange(node, method, path, body):
     return exchange(node.socket, method, path, body, {"Content-Type": "application/json"})
 
 
-def exchange(sock, method, path, body, headers):
-    status, raw, _, _, _ = record_app_api_calls.send_unix_request(sock, method, path, body, headers)
+def exchange(sock, method, path, body, headers, unchecked=False):
+    status, raw, _, _, _ = record_app_api_calls.send_unix_request(sock, method, path, body, headers,
+                                                                  unchecked=unchecked)
     return status, raw
 
 

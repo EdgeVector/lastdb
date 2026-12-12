@@ -7,9 +7,9 @@
 
 use crate::ranking::RankLinks;
 use crate::DataClassification;
+use lastdb_api::DatabasesSchema;
 use schema_types::FieldValueType;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 
 mod catalog;
@@ -21,12 +21,13 @@ pub use catalog::CatalogSchema;
 /// Maximum fields one draft may name before advice refuses it.
 const MAX_ADVICE_FIELDS: usize = 512;
 
-/// One draft declaration: the JSON an app puts in `lastdb-app.json` `schemas`.
+/// One draft declaration: one entry of `lastdb-app.json` `schemas`.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SchemaAdviceRequest {
     #[serde(default)]
     pub app_id: Option<String>,
-    pub schema: Value,
+    pub schema: DatabasesSchema,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -99,123 +100,31 @@ struct Draft {
     classified: BTreeSet<String>,
 }
 
-fn members<'a>(
-    object: &'a serde_json::Map<String, Value>,
-    member: &str,
-) -> impl Iterator<Item = (&'a String, &'a Value)> {
-    object
-        .get(member)
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-}
-
-fn draft_from_field_objects(
-    object: &serde_json::Map<String, Value>,
-    field_map: &serde_json::Map<String, Value>,
-) -> Result<Draft, String> {
-    if let Some(key) = object.keys().find(|key| key.starts_with("field_")) {
-        return Err(format!(
-            "schema uses the field object form and also sets '{key}'; write each field once, or keep the older field list and field_* maps"
-        ));
-    }
-    if field_map.len() > MAX_ADVICE_FIELDS {
+fn draft(schema: &DatabasesSchema) -> Result<Draft, String> {
+    if schema.fields.len() > MAX_ADVICE_FIELDS {
         return Err(format!(
             "schema has {} fields; advice reads at most {MAX_ADVICE_FIELDS}",
-            field_map.len()
+            schema.fields.len()
         ));
     }
-    let mut fields: Vec<String> = field_map.keys().cloned().collect();
-    fields.sort_unstable();
-    let mut types = HashMap::new();
-    let mut descriptions = HashMap::new();
-    let mut versions = HashMap::new();
-    let mut classified = BTreeSet::new();
-    for name in &fields {
-        let Some(spec) = field_map.get(name).and_then(Value::as_object) else {
-            continue;
-        };
-        if let Some(kind) = spec
-            .get("type")
-            .and_then(|value| serde_json::from_value::<FieldValueType>(value.clone()).ok())
-        {
-            types.insert(name.clone(), kind);
-        }
-        if let Some(text) = spec.get("description").and_then(Value::as_str) {
-            descriptions.insert(name.clone(), text.to_string());
-        }
-        if let Some(version) = spec
-            .get("version")
-            .and_then(Value::as_u64)
-            .and_then(|version| u32::try_from(version).ok())
-        {
-            versions.insert(name.clone(), version);
-        }
-        if spec
-            .get("classifications")
-            .is_some_and(|value| !value.is_null())
-        {
-            classified.insert(name.clone());
-        }
-    }
     Ok(Draft {
-        fields,
-        types,
-        descriptions,
-        versions,
-        classified,
-    })
-}
-
-fn draft(schema: &Value) -> Result<Draft, String> {
-    let object = schema
-        .as_object()
-        .ok_or("schema must be a JSON object, one entry of lastdb-app.json schemas")?;
-    if let Some(field_map) = object.get("fields").and_then(Value::as_object) {
-        return draft_from_field_objects(object, field_map);
-    }
-    let fields: Vec<String> = object
-        .get("fields")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_string)
-        .collect();
-    if fields.len() > MAX_ADVICE_FIELDS {
-        return Err(format!(
-            "schema has {} fields; advice reads at most {MAX_ADVICE_FIELDS}",
-            fields.len()
-        ));
-    }
-    let types: HashMap<String, FieldValueType> = members(object, "field_types")
-        .filter_map(|(name, kind)| {
-            serde_json::from_value(kind.clone())
-                .ok()
-                .map(|kind| (name.clone(), kind))
-        })
-        .collect();
-    let descriptions = members(object, "field_descriptions")
-        .filter_map(|(name, text)| text.as_str().map(|text| (name.clone(), text.to_string())))
-        .collect();
-    let versions = members(object, "field_versions")
-        .filter_map(|(name, version)| {
-            version
-                .as_u64()
-                .and_then(|version| u32::try_from(version).ok())
-                .map(|version| (name.clone(), version))
-        })
-        .collect();
-    let classified = members(object, "field_data_classifications")
-        .chain(members(object, "field_classifications"))
-        .map(|(name, _)| name.clone())
-        .collect();
-    Ok(Draft {
-        fields,
-        types,
-        descriptions,
-        versions,
-        classified,
+        fields: schema.fields.clone(),
+        types: schema
+            .field_types
+            .iter()
+            .map(|(name, kind)| (name.clone(), kind.clone().into()))
+            .collect(),
+        descriptions: schema
+            .field_descriptions
+            .iter()
+            .map(|(name, text)| (name.clone(), text.clone()))
+            .collect(),
+        versions: schema
+            .field_versions
+            .iter()
+            .map(|(name, version)| (name.clone(), *version))
+            .collect(),
+        classified: schema.field_classifications.keys().cloned().collect(),
     })
 }
 

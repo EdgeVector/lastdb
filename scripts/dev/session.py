@@ -21,7 +21,7 @@ def private_dir(path):
 def node_environment(home, relay):
     keep_lastdb = ("LASTDB_DEV_ENVIRONMENTS_JSON", "LASTDB_DEV_ENVIRONMENTS_FILE")
     env = {key: value for key, value in os.environ.items()
-           if key in keep_lastdb or not key.startswith(("LASTDB_", "FOLDDB_", "LAST_STACK_", "BRAIN_", "FKANBAN_"))}
+           if key in keep_lastdb or not key.startswith(("LASTDB_", "LAST_STACK_", "BRAIN_", "FKANBAN_"))}
     env.update(LASTDB_HOME=str(home), LASTDB_DEV_ACTIVE="1",
                LASTDB_APPS_ROOT=str(home.parent / "apps" / home.name))
     # With no relay address the node uses the LastDB Cloud API its saved credentials name.
@@ -39,7 +39,7 @@ MAX_SOCKET_PATH_LEN = 103
 
 def check_socket_path_limit(home):
     """Match lastdbd's sockaddr_un preflight (socket + 4-byte '.tmp' atomic bind sibling)."""
-    for sock_name in ("owner.sock", "folddb.sock", "apps.sock"):
+    for sock_name in ("owner.sock", "apps.sock"):
         tmp_path = home / f"{sock_name}.tmp"
         path_bytes = len(os.fsencode(os.fspath(tmp_path)))
         if path_bytes > MAX_SOCKET_PATH_LEN:
@@ -85,7 +85,7 @@ def people_source(directory, explicit):
 
 def sessions_root():
     candidate = Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local/state")).resolve() / "lastdb/sessions"
-    worst_case = candidate / ("0" * 16) / "contributor" / "folddb.sock.tmp"
+    worst_case = candidate / ("0" * 16) / "contributor" / "owner.sock.tmp"
     if len(os.fsencode(os.fspath(worst_case))) > MAX_SOCKET_PATH_LEN:
         fallback_base = private_dir(Path("/tmp").resolve() / f"ldb-dev-{os.getuid()}")
         return private_dir(fallback_base / "sessions")
@@ -212,7 +212,7 @@ class Session:
     def node_report(self, name, role):
         """Paths and build come from the running build's own `lastdb status --json`."""
         home = self.home(name)
-        env = {key: value for key, value in os.environ.items() if not key.startswith(("LASTDB_", "FOLDDB_"))}
+        env = {key: value for key, value in os.environ.items() if not key.startswith("LASTDB_")}
         result = subprocess.run([str(self.cli), "--data-dir", str(home), "status", "--json", "--timeout", "10"],
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env,
                                 timeout=60, check=False)
@@ -245,7 +245,6 @@ class Session:
         data = Path(env["LASTDB_APPS_ROOT"]) / app / "data"
         if not (data / "tmp").is_dir():
             raise ValueError(f"{app} is not installed on {name}; run lastdb dev install {name} <checkout>")
-        env.pop("FOLDDB_SOCKET_PATH", None)
         env.update(LASTDB_SOCKET_PATH=self.node_report(name, self.state["nodes"][name])["app_socket"],
                    LASTDB_APP=app, LASTDB_APP_DATA=str(data), TMPDIR=str(data / "tmp"))
         return env

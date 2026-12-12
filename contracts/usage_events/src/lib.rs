@@ -1,11 +1,14 @@
 //! The one allowlist of anonymous usage events (docs/privacy.md, "Anonymous usage counts").
 //!
 //! The LastDB client builds every event through [`build`], and the LastDB Cloud
-//! endpoint rejects every request that [`validate`] rejects. No field of an event
-//! can hold free text: each property takes a value from a fixed list, a bucket,
-//! or a bool. An unknown event, key or value is rejected. No I/O.
+//! endpoint decodes every request as a [`UsageEvent`] and rejects every one that
+//! [`validate`] rejects. No field of an event can hold free text: each property takes
+//! a value from a fixed list, a bucket, or a bool. An unknown event, key or value is
+//! rejected. No I/O.
 
-use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
 
 /// Largest accepted request body, in bytes.
 pub const MAX_BODY_BYTES: usize = 2048;
@@ -153,6 +156,43 @@ pub const EVENTS: &[EventSpec] = &[
     ),
 ];
 
+/// One property value: a bool, or a word from the property's fixed list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum PropValue {
+    Bool(bool),
+    Word(String),
+}
+
+impl From<bool> for PropValue {
+    fn from(value: bool) -> Self {
+        Self::Bool(value)
+    }
+}
+
+impl From<&str> for PropValue {
+    fn from(value: &str) -> Self {
+        Self::Word(value.to_owned())
+    }
+}
+
+/// The request body of `POST /v1/usage`: one event in its envelope.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UsageEvent {
+    pub install_id: String,
+    pub event: String,
+    pub ts_ms: u64,
+    pub version: String,
+    pub channel: String,
+    pub os: String,
+    pub os_major: u64,
+    pub arch: String,
+    /// Absent when the event has no properties.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub props: Option<BTreeMap<String, PropValue>>,
+}
+
 /// Why a body was rejected. The text names a field and a rule, never a value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rejected(pub String);
@@ -245,17 +285,15 @@ fn is_version(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
 }
 
-fn check_props(spec: &EventSpec, props: &Value) -> Result<(), Rejected> {
-    let Some(map) = props.as_object() else {
-        return reject("props is not an object");
-    };
-    for (key, value) in map {
+fn check_props(spec: &EventSpec, props: &BTreeMap<String, PropValue>) -> Result<(), Rejected> {
+    for (key, value) in props {
         let Some(prop) = spec.props.iter().find(|p| p.key == key) else {
             return reject(format!("props key not allowed for {}", spec.name));
         };
-        let ok = match prop.values {
-            Values::Bool => value.is_boolean(),
-            Values::Enum(list) => value.as_str().is_some_and(|v| list.contains(&v)),
+        let ok = match (prop.values, value) {
+            (Values::Bool, PropValue::Bool(_)) => true,
+            (Values::Enum(list), PropValue::Word(v)) => list.contains(&v.as_str()),
+            _ => false,
         };
         if !ok {
             return reject(format!("props.{} has a value outside its list", prop.key));
@@ -264,70 +302,37 @@ fn check_props(spec: &EventSpec, props: &Value) -> Result<(), Rejected> {
     Ok(())
 }
 
-/// Check one request body against the allowlist. Exactly these keys are allowed:
-/// `install_id`, `event`, `ts_ms`, `version`, `channel`, `os`, `os_major`, `arch`,
-/// and optional `props`.
+/// Check one request body against the allowlist. Unknown keys and wrongly typed fields
+/// are already refused when the body is decoded as a [`UsageEvent`].
 ///
 /// # Errors
 /// Returns [`Rejected`] with the field and the rule for the first violation.
-pub fn validate(body: &Value) -> Result<(), Rejected> {
-    let Some(map) = body.as_object() else {
-        return reject("body is not an object");
-    };
-    if body.to_string().len() > MAX_BODY_BYTES {
+pub fn validate(body: &UsageEvent) -> Result<(), Rejected> {
+    if serde_json::to_vec(body).map_or(usize::MAX, |bytes| bytes.len()) > MAX_BODY_BYTES {
         return reject("body is too large");
     }
-    const KEYS: &[&str] = &[
-        "install_id",
-        "event",
-        "ts_ms",
-        "version",
-        "channel",
-        "os",
-        "os_major",
-        "arch",
-        "props",
-    ];
-    if map.keys().any(|k| !KEYS.contains(&k.as_str())) {
-        return reject("unknown top-level key");
-    }
-    if !map
-        .get("install_id")
-        .and_then(Value::as_str)
-        .is_some_and(is_uuid_v4)
-    {
+    if !is_uuid_v4(&body.install_id) {
         return reject("install_id is not a UUID v4");
     }
-    let Some(spec) = map.get("event").and_then(Value::as_str).and_then(spec) else {
+    let Some(spec) = spec(&body.event) else {
         return reject("event is not allowed");
     };
-    if map.get("ts_ms").is_none_or(|v| v.as_u64().is_none()) {
-        return reject("ts_ms is not an unsigned integer");
-    }
-    if !map
-        .get("version")
-        .and_then(Value::as_str)
-        .is_some_and(is_version)
-    {
+    if !is_version(&body.version) {
         return reject("version is not a version string");
     }
-    for (key, list) in [("channel", CHANNELS), ("os", OS_NAMES), ("arch", ARCHES)] {
-        if !map
-            .get(key)
-            .and_then(Value::as_str)
-            .is_some_and(|v| list.contains(&v))
-        {
+    for (key, value, list) in [
+        ("channel", &body.channel, CHANNELS),
+        ("os", &body.os, OS_NAMES),
+        ("arch", &body.arch, ARCHES),
+    ] {
+        if !list.contains(&value.as_str()) {
             return reject(format!("{key} is outside its list"));
         }
     }
-    if map
-        .get("os_major")
-        .and_then(Value::as_u64)
-        .is_none_or(|n| n >= 1000)
-    {
+    if body.os_major >= 1000 {
         return reject("os_major is not a small integer");
     }
-    match map.get("props") {
+    match &body.props {
         None => Ok(()),
         Some(props) => check_props(spec, props),
     }
@@ -349,24 +354,27 @@ pub struct Envelope<'a> {
 ///
 /// # Errors
 /// Returns [`Rejected`] when the result would not pass [`validate`].
-pub fn build(env: &Envelope<'_>, event: &str, props: &[(&str, Value)]) -> Result<Value, Rejected> {
-    let mut body = json!({
-        "install_id": env.install_id,
-        "event": event,
-        "ts_ms": env.ts_ms,
-        "version": env.version,
-        "channel": env.channel,
-        "os": env.os,
-        "os_major": env.os_major,
-        "arch": env.arch,
-    });
-    if !props.is_empty() {
-        let map: Map<String, Value> = props
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), v.clone()))
-            .collect();
-        body["props"] = Value::Object(map);
-    }
+pub fn build(
+    env: &Envelope<'_>,
+    event: &str,
+    props: &[(&str, PropValue)],
+) -> Result<UsageEvent, Rejected> {
+    let body = UsageEvent {
+        install_id: env.install_id.to_owned(),
+        event: event.to_owned(),
+        ts_ms: env.ts_ms,
+        version: env.version.to_owned(),
+        channel: env.channel.to_owned(),
+        os: env.os.to_owned(),
+        os_major: env.os_major,
+        arch: env.arch.to_owned(),
+        props: (!props.is_empty()).then(|| {
+            props
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .collect()
+        }),
+    };
     validate(&body)?;
     Ok(body)
 }

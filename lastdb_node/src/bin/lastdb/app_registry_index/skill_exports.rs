@@ -41,7 +41,7 @@ impl Export {
 }
 
 // Called on the staging directory before it becomes an installed version.
-pub(super) fn stage(dir: &Path, receipt: &managed::ManagedReceipt) {
+pub(super) fn stage(dir: &Path, receipt: &managed::ManagedAppReceiptFile) {
     if let Err(error) = write(dir, receipt) {
         eprintln!(
             "warning: app '{}' agent skills are unavailable: {error}",
@@ -50,12 +50,12 @@ pub(super) fn stage(dir: &Path, receipt: &managed::ManagedReceipt) {
     }
 }
 
-fn write(dir: &Path, receipt: &managed::ManagedReceipt) -> Result<(), String> {
+fn write(dir: &Path, receipt: &managed::ManagedAppReceiptFile) -> Result<(), String> {
     if receipt.inactive || dir.join(FILE).exists() {
         return Ok(());
     }
     let source = dir.join("source");
-    let manifest = serde_json::from_slice(&read_checkout_manifest(&source)?).map_err(str_err)?;
+    let manifest = super::managed_manifest::parse_manifest(&read_checkout_manifest(&source)?)?;
     let skills = skills::read_verified(dir, &source, &receipt.sha, &manifest)?;
     if skills.is_empty() {
         return Ok(());

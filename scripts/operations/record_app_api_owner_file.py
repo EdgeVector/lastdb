@@ -93,15 +93,14 @@ def owner_file(node):
     bare = read(node, {"schema": SCHEMA, "key": {"hash": PHOTO}, "file_dir": str(folder)})[0]
     require(bare["error"]["code"] == "invalid_request" and bare["error"]["message"] == "file_dir requires file",
             "file_dir without file was not refused: " + repr(bare))
-    # A key list that sets file or file_dir matches no ReadItem form. The schema
-    # checker rejects a 200 whose request matches none, so this call stays raw.
+    # A key list that sets file or file_dir matches no ReadItem form: the body breaks the
+    # contract on purpose and the whole request is refused.
     body = {"reads": [{"schema": BY_ID, "keys_only": True, "file": True, "file_dir": str(folder)}]}
     status, raw, _, _, _ = send_unix_request(
-        node.socket, "POST", "/v1/read", body, {"Content-Type": "application/json"})
-    listed = json.loads(raw)["results"][0]
-    require(status == 200 and listed["error"]["code"] == "invalid_request"
-            and "file_dir" in listed["error"]["message"],
-            "a key list with file_dir was not refused: " + repr(listed))
+        node.socket, "POST", "/v1/read", body, {"Content-Type": "application/json"}, unchecked=True)
+    listed = json.loads(raw)
+    require(status == 400 and listed["error"]["code"] == "invalid_request",
+            f"a key list with file_dir was not refused: {status} {listed!r}")
     app_refuses(node, folder)
     clear_file(node)
     source.unlink()
@@ -131,7 +130,7 @@ def app_refuses(node, folder):
     place = folder.parent / f"app-api-file-dir-app-{os.getpid()}"
     data = place / "filedir" / "data"
     data.mkdir(parents=True, mode=0o700)
-    registered = node.call("/api/apps/register", {
+    registered = node.call("/api/apps/register", {"app_api_version": v1.contract.APP_API_VERSION,
         "app": "filedir",
         "access": {"read": [BY_ID], "write": [], "extensions": []},
         "data": str(data),
@@ -177,7 +176,7 @@ def clear_file(node):
 
 
 def removed_routes(node):
-    """Each deleted record route is an unknown path: HTTP 404, body Not Found."""
+    """Each deleted record route is an unknown path: HTTP 404 with an ErrorEnvelope of code not_found."""
     headers = {"Content-Type": "application/json"}
     paths = list(REMOVED)
     for name in ("query", "queries/batch", "mutation", "mutations/batch", "list"):
@@ -186,6 +185,6 @@ def removed_routes(node):
     for method, path in paths:
         status, raw, _, _, _ = send_unix_request(
             node.socket, method, path, {} if method == "POST" else None, headers)
-        require(status == 404 and raw == b"Not Found",
-                f"{method} {path} was not a plain 404: {status} {raw[:80]!r}")
+        code = json.loads(raw).get("error", {}).get("code") if status == 404 else None
+        require(code == "not_found", f"{method} {path} was not a 404 not_found: {status} {raw[:120]!r}")
     print("Owner socket: the old record routes answer 404", flush=True)

@@ -50,7 +50,6 @@ def prove_reads(pub, member, reader, wait, default):
     """12b. The list of changes and an alternate key on every database of a node."""
     shared = str(pub.db)
     schema = definition(SCHEMA, "Hash", ["id", "note"], description_prefix="Shared proof ")
-    schema.pop("source", None)
     pub.act(action="declare_schema", database=default, schema=schema)
     cases = {"received, write member": (member, shared), "received, read member": (reader, shared),
              "owned, shared": (pub, shared), "no grants": (pub, default)}

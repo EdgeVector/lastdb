@@ -4,12 +4,10 @@
 use std::collections::BTreeSet;
 use std::io::{self, Write};
 
-use serde_json::Value;
-
-use crate::app_registry_index::dependency_transaction as transaction;
+use crate::app_registry_index::dependency_transaction::{self as transaction, DependencyPlan};
 
 pub(super) fn confirm(
-    document: &Value,
+    document: &DependencyPlan,
     prepared: &[transaction::Prepared],
     dependencies: &BTreeSet<String>,
 ) -> Result<bool, String> {
@@ -30,7 +28,7 @@ pub(super) fn confirm(
         );
         eprintln!("    publisher: {}", p.row.entry.publisher_key);
         print_access(p.row.entry.access.as_ref());
-        print_install_steps(&p.instructions);
+        crate::app_registry_index::managed_manifest::print_install_steps(&p.instructions);
     }
     eprintln!(
         "Install instructions: {}",
@@ -77,40 +75,5 @@ fn high_privilege_extension_note(ext: &str) -> Option<&'static str> {
         }
         "mailbox" => Some("grants node-signed statements and encrypted cloud mailbox transport"),
         _ => None,
-    }
-}
-
-fn print_install_steps(install: &Value) {
-    for phase in ["prepare", "post_install", "probe"] {
-        let Some(steps) = install.get(phase).and_then(Value::as_array) else {
-            continue;
-        };
-        for step in steps {
-            let Some(argv) = step.get("argv").and_then(Value::as_array) else {
-                continue;
-            };
-            let cmd = argv
-                .iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join(" ");
-            if !cmd.is_empty() {
-                eprintln!("    {phase}: {cmd}");
-            }
-        }
-    }
-    crate::app_registry_index::background::print_background(install);
-    if let Some(links) = install.get("links").and_then(Value::as_array) {
-        let shown: Vec<String> = links
-            .iter()
-            .filter_map(|link| {
-                let command = link.get("command").and_then(Value::as_str)?;
-                let source = link.get("source").and_then(Value::as_str)?;
-                Some(format!("{command} -> {source}"))
-            })
-            .collect();
-        if !shown.is_empty() {
-            eprintln!("    links: {}", shown.join(", "));
-        }
     }
 }

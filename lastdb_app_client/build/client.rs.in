@@ -1,0 +1,178 @@
+/// A connection to a node's Unix socket. Each call opens the socket, sends one request and
+/// reads the reply, so a `Client` is cheap to clone and share between threads.
+#[derive(Debug, Clone)]
+pub struct Client {
+    socket: PathBuf,
+    client_name: String,
+    app_id: Option<String>,
+    timeout: Duration,
+    retry: Retry,
+}
+
+impl Client {
+    /// Find the socket by [`socket_path`] and name this client (`X-LastDB-Client`). The app id
+    /// is [`app_id`].
+    ///
+    /// # Errors
+    /// [`Error::NoSocket`] when the path is unknown or no socket is there.
+    pub fn connect(client_name: &str) -> Result<Self> {
+        let socket = socket_path()?;
+        if !socket.exists() {
+            return Err(Error::NoSocket(format!(
+                "nothing at {}; set {}",
+                socket.display(),
+                SOCKET_RULE.path_env
+            )));
+        }
+        Ok(Self::at(&socket, client_name))
+    }
+
+    /// A client for the socket at `socket`. Nothing is checked until the first call.
+    #[must_use]
+    pub fn at(socket: &Path, client_name: &str) -> Self {
+        Self {
+            socket: socket.to_path_buf(),
+            client_name: client_name.to_owned(),
+            app_id: app_id(),
+            timeout: DEFAULT_TIMEOUT,
+            retry: Retry::DEFAULT,
+        }
+    }
+
+    /// Send `app_id` as `X-LastDB-App`, or none when it is empty.
+    #[must_use]
+    pub fn with_app_id(mut self, app_id: &str) -> Self {
+        let trimmed = app_id.trim();
+        self.app_id = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        self
+    }
+
+    /// How long one socket read or write may wait (default 30 s).
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// The retry policy of every call (default [`Retry::DEFAULT`]).
+    #[must_use]
+    pub fn with_retry(mut self, retry: Retry) -> Self {
+        self.retry = retry;
+        self
+    }
+
+    /// The socket this client talks to.
+    #[must_use]
+    pub fn socket(&self) -> &Path {
+        &self.socket
+    }
+
+    /// The app id this client sends as `X-LastDB-App`.
+    #[must_use]
+    pub fn app_id(&self) -> Option<&str> {
+        self.app_id.as_deref()
+    }
+
+    /// `GET /api/version`, and [`Error::VersionMismatch`] when the node's versions are not
+    /// this client's.
+    ///
+    /// # Errors
+    /// [`Error::VersionMismatch`], or what [`Client::version`] returns.
+    pub fn check_version(&self) -> Result<VersionReply> {
+        let node = self.version(&CallOptions::NONE)?;
+        for (field, client, reported) in [
+            ("api_version", lastdb_api::API_VERSION, node.api_version),
+            ("app_api_version", lastdb_api::APP_API_VERSION, node.app_api_version),
+        ] {
+            if client != reported {
+                return Err(Error::VersionMismatch {
+                    field,
+                    client,
+                    node: reported,
+                    build: node.build,
+                });
+            }
+        }
+        Ok(node)
+    }
+
+@@METHODS@@
+
+    fn headers(&self, route: &RouteFacts, options: &CallOptions) -> Result<Vec<(String, String)>> {
+        for header in CALLER_HEADERS {
+            let declared = route
+                .headers
+                .iter()
+                .any(|h| matches!(h.source, Source::Caller(c) if c == *header));
+            if options.caller(*header).is_some() && !declared {
+                return Err(Error::Request(format!(
+                    "{} does not read the header of the option {header:?}",
+                    route.id
+                )));
+            }
+        }
+        let mut out = Vec::with_capacity(route.headers.len());
+        for header in route.headers {
+            let value = match header.source {
+                Source::ClientName => Some(self.client_name.clone()),
+                Source::AppId => self.app_id.clone(),
+                Source::ProcessId => Some(std::process::id().to_string()),
+                Source::Caller(caller) => options.caller(caller).map(str::to_owned),
+            };
+            match value.filter(|value| !value.is_empty()) {
+                Some(value) => out.push((header.name.to_owned(), value)),
+                None if header.required => {
+                    return Err(Error::Request(format!(
+                        "{} requires the header {}",
+                        route.id, header.name
+                    )));
+                }
+                None => {}
+            }
+        }
+        Ok(out)
+    }
+
+    /// One request, sent again on a retryable refusal. A 2xx status returns; any other is the
+    /// node's refusal.
+    fn exchange(
+        &self,
+        route: &RouteFacts,
+        path: &str,
+        body: Option<&[u8]>,
+        options: &CallOptions,
+    ) -> Result<http::Response> {
+        let headers = self.headers(route, options)?;
+        let timeout = options.timeout.unwrap_or(self.timeout);
+        if timeout.is_zero() {
+            return Err(Error::Request("the timeout must be greater than zero".into()));
+        }
+        let retry = options.retry.unwrap_or(self.retry);
+        let mut run = 1;
+        loop {
+            let reply = http::send(&self.socket, route.method, path, &headers, body, timeout)
+                .map_err(|error| {
+                    Error::Transport(format!(
+                        "{} {path} on {}: {error}",
+                        route.method,
+                        self.socket.display()
+                    ))
+                })?;
+            if (200..300).contains(&reply.status) {
+                return Ok(reply);
+            }
+            let failure = refusal(route, &reply)?;
+            if !failure.retryable() || run >= retry.attempts {
+                return Err(Error::Api(Box::new(failure)));
+            }
+            sleep(retry.wait(run, failure.retry_after));
+            run += 1;
+        }
+    }
+}
+
+mod routes {
+    use super::{CallerHeader, Header, RouteFacts, Source};
+
+@@ROUTES@@
+}

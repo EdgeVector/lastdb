@@ -1,36 +1,13 @@
-//! The point reads of one `/v1/read` request, and the reply.
+//! The point reads of one `/v1/read` request.
 //!
 //! The point reads of one schema share one schema lookup and one storage read.
-//! Their records are written into the reply from the stored records, without a
-//! copy into JSON values first. The reply bytes are the bytes the per-read path
-//! writes: `serde_json` objects list their keys in sorted order, and each map
-//! here lists its keys in that order.
 
 use fold_db::fold_db_core::query::PointRecord;
-use fold_db::record_value::StoredRecord;
-use fold_db::schema::types::KeyValue;
-use serde::ser::SerializeMap;
-use serde::{Serialize, Serializer};
-use serde_json::Value;
+use lastdb_api::{FieldValues, Key, ReadItem, ReadRecordsPage, ReadResult, Record};
 
-use super::{database, key_filter, require_exact_name, require_read, ReadItem};
-use crate::exec::reply::content_free;
+use super::{database, key_filter, require_exact_name, require_read};
 use crate::exec::schema_routes::resolve_schema_name;
 use crate::host::Host;
-use crate::lastdb_uds::uds_http::UdsResponse;
-
-/// What a reply reserves for each record before it writes. A record averages
-/// about 14 KiB; reserving once avoids a copy each time the buffer doubles.
-const RECORD_RESERVE: usize = 16 * 1024;
-const OTHER_RESERVE: usize = 1024;
-
-/// One result of `/v1/read`.
-pub(super) enum Answer {
-    /// A result the per-read path built.
-    Built(Value),
-    /// A point read, answered from its stored record.
-    Point(PointRecord),
-}
 
 /// The point reads among `items`, answered in one read per schema and database.
 /// `None` where an item is not a point read, or where this path cannot answer it;
@@ -55,27 +32,30 @@ pub(super) async fn read(host: &Host, items: &[ReadItem]) -> Vec<Option<PointRec
 
 /// A plain read of one key: no paging, no alternate key, no file request.
 fn is_point(item: &ReadItem) -> bool {
-    let keyed = item
-        .key
-        .as_ref()
-        .and_then(|key| key.hash.as_deref())
-        .is_some_and(|hash| !hash.is_empty());
-    keyed
-        && item.range.is_none()
-        && item.via.is_none()
-        && item.limit.is_none()
-        && item.cursor.is_none()
-        && !item.keys_only
-        && !item.file
-        && item.file_dir.is_none()
-        && require_read(&item.schema).is_ok()
+    let ReadItem::ByKey(read) = item else {
+        return false;
+    };
+    !read.key.hash.is_empty()
+        && read.via.is_none()
+        && read.limit.is_none()
+        && read.cursor.is_none()
+        && !read.keys_only.unwrap_or(false)
+        && !read.file.unwrap_or(false)
+        && read.file_dir.is_none()
+        && require_read(&read.schema.0).is_ok()
 }
 
 /// The point reads grouped by database and schema, in request order.
 fn groups(items: &[ReadItem]) -> Vec<(Option<&str>, &str, Vec<usize>)> {
     let mut groups: Vec<(Option<&str>, &str, Vec<usize>)> = Vec::new();
     for (at, item) in items.iter().enumerate().filter(|(_, item)| is_point(item)) {
-        let place = (item.database.as_deref(), item.schema.as_str());
+        let ReadItem::ByKey(read) = item else {
+            continue;
+        };
+        let place = (
+            read.database.as_ref().map(|d| d.0.as_str()),
+            read.schema.0.as_str(),
+        );
         match groups.iter_mut().find(|(d, s, _)| (*d, *s) == place) {
             Some((_, _, group)) => group.push(at),
             None => groups.push((place.0, place.1, vec![at])),
@@ -93,7 +73,10 @@ async fn read_group(
 ) -> Option<Vec<Option<PointRecord>>> {
     let filters = group
         .iter()
-        .map(|&at| items[at].key.as_ref().and_then(|key| key_filter(key).ok()))
+        .map(|&at| match &items[at] {
+            ReadItem::ByKey(read) => key_filter(&read.key).ok(),
+            _ => None,
+        })
         .collect::<Option<Vec<_>>>()?;
     let answers = database::run_read(database, host, async {
         require_exact_name(host, schema)?;
@@ -111,72 +94,32 @@ async fn read_group(
     answers.ok().flatten()
 }
 
-/// `{"results": [...]}`, as `json_ok` writes it.
-pub(super) fn reply(answers: &[Answer]) -> UdsResponse {
-    let reserve = answers
-        .iter()
-        .map(|answer| match answer {
-            Answer::Point((_, Some(_))) => RECORD_RESERVE,
-            Answer::Point((_, None)) | Answer::Built(_) => OTHER_RESERVE,
+/// The result of one point read: the record, or no record. A point read has no next page.
+/// `read` answers only a record without a file or inline file; `file_place` handles the others.
+pub(super) fn result((key, record): PointRecord) -> ReadResult {
+    let records = record
+        .map(|record| Record {
+            key: Key {
+                hash: key.hash.clone(),
+                range: key.range.clone(),
+            },
+            revision: fold_db::record_value::stamp_revision(&record.stamp),
+            created_by: record.created_by.clone(),
+            updated_by: record.updated_by.clone(),
+            record: FieldValues(
+                record
+                    .fields
+                    .iter()
+                    .map(|(name, value)| (name.clone(), value.clone()))
+                    .collect(),
+            ),
+            file: None,
+            inline_file: None,
         })
-        .sum::<usize>();
-    let mut body = Vec::with_capacity(reserve + OTHER_RESERVE);
-    match serde_json::to_writer(&mut body, &Reply(answers)) {
-        Ok(()) => UdsResponse::new(200, "OK", body).with_header("Content-Type", "application/json"),
-        Err(_) => content_free(500, "Internal Server Error"),
-    }
-}
-
-struct Reply<'a>(&'a [Answer]);
-
-impl Serialize for Reply<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(Some(1))?;
-        map.serialize_entry("results", self.0)?;
-        map.end()
-    }
-}
-
-impl Serialize for Answer {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Built(value) => value.serialize(serializer),
-            Self::Point((key, record)) => {
-                // A point read has no next page: the per-read path writes null.
-                let records = record.as_deref().map(|record| Row { key, record });
-                let mut map = serializer.serialize_map(Some(2))?;
-                map.serialize_entry("next_cursor", &Value::Null)?;
-                map.serialize_entry("records", &records.as_slice())?;
-                map.end()
-            }
-        }
-    }
-}
-
-/// One record of a point read, in the shape of `shape` in the per-read path.
-struct Row<'a> {
-    key: &'a KeyValue,
-    record: &'a StoredRecord,
-}
-
-impl Serialize for Row<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let r = self.record;
-        let authors = usize::from(r.created_by.is_some()) + usize::from(r.updated_by.is_some());
-        let mut map = serializer.serialize_map(Some(5 + authors))?;
-        // An author key is omitted when the record has none, never null.
-        if let Some(created_by) = &r.created_by {
-            map.serialize_entry("created_by", created_by)?;
-        }
-        // `read` answers only a record without a file or inline file. `file_place` handles the others.
-        map.serialize_entry("file", &Value::Null)?;
-        map.serialize_entry("inline_file", &Value::Null)?;
-        map.serialize_entry("key", self.key)?;
-        map.serialize_entry("record", &r.fields)?;
-        map.serialize_entry("revision", &fold_db::record_value::stamp_revision(&r.stamp))?;
-        if let Some(updated_by) = &r.updated_by {
-            map.serialize_entry("updated_by", updated_by)?;
-        }
-        map.end()
-    }
+        .into_iter()
+        .collect();
+    ReadResult::Records(ReadRecordsPage {
+        records,
+        next_cursor: None,
+    })
 }

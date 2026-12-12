@@ -1,9 +1,7 @@
 //! Structural and future-shape predicates for forward-compatible v2 catalog entries.
 
 use crate::list::valid_sha;
-use crate::{
-    valid_source, Access, Dependencies, DependencyDeclaration as _, PublisherDelegation, SchemaSet,
-};
+use crate::{valid_source, Access, Dependencies, PublisherDelegation, SchemaSet};
 use serde_json::{Map, Value};
 
 pub(super) const KNOWN_DELEGATION_FIELDS: &[&str] = &["delegate_key", "app_id", "root_sig"];
@@ -261,10 +259,7 @@ pub(crate) fn check_release_identities(
     let mut identities: std::collections::BTreeMap<(&str, &str), (ReleaseIdentity<'_>, bool)> =
         std::collections::BTreeMap::new();
     for entry in apps.iter().chain(releases) {
-        let versioned = entry
-            .dependencies
-            .as_ref()
-            .is_some_and(crate::Dependencies::is_versioned);
+        let versioned = entry.dependencies.is_some();
         let key = (entry.app_id.as_str(), entry.app_version.as_str());
         let identity = ReleaseIdentity {
             source: entry.source.as_str(),
@@ -321,12 +316,7 @@ pub(crate) fn validate_entry_fields(
     {
         return Err("invalid signed indexer declaration".into());
     }
-    if list_version == 1
-        && entry
-            .dependencies
-            .as_ref()
-            .is_some_and(crate::Dependencies::is_versioned)
-    {
+    if list_version == 1 && entry.dependencies.is_some() {
         return Err("versioned dependencies require registry list version 2".into());
     }
     if list_version == 1 && entry.publisher_delegation.is_some() {

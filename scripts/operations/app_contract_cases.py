@@ -10,6 +10,7 @@ from pathlib import Path
 import time
 
 from harness import send_unix_request
+from v1_records import contract
 from record_mailbox import exercise_api as exercise_mailbox_api
 from app_contract_stdio import exercise as exercise_managed_stdio
 from app_contract_managed import exercise as exercise_managed_extensions
@@ -24,21 +25,38 @@ LISTED_PER_ROUND = 25
 CASES = {}
 
 
-def text(description, **marks):
-    return {"type": "String", "description": description, **marks}
+def field(name, description, kind="String", key=None):
+    """One declared field: its name, type, description and optional key mark."""
+    return name, kind, description, key
+
+
+def schema(name, record_keys, *fields):
+    """A declared schema in the stored list form."""
+    keys = {field_name: mark for field_name, _, _, mark in fields if mark}
+    declared = {
+        "name": name,
+        "schema_type": "HashRange" if record_keys["primary"]["kind"] == "hash_range" else "Hash",
+        "record_keys": record_keys,
+        "fields": [field_name for field_name, *_ in fields],
+        "field_types": {field_name: kind for field_name, kind, _, _ in fields},
+        "field_descriptions": {field_name: description for field_name, _, description, _ in fields},
+    }
+    if keys:
+        declared["field_keys"] = keys
+    return contract.validate("DatabasesSchema", declared)
 
 
 def item_schema(*added):
     """The Item schema. `added` names fields a later version of the sample app adds."""
-    fields = {"item_id": text("Stable identifier of the item."),
-              "tag": text("Label that finds the items that carry it.", alternate_key=True),
-              "body": text("Text of the item.")}
-    fields.update({name: text("Field that a later version of the sample app added.") for name in added})
-    return {"name": ITEM, "schema_type": "Hash", "record_keys": HASH, "fields": fields}
+    return schema(ITEM, HASH,
+                  field("item_id", "Stable identifier of the item."),
+                  field("tag", "Label that finds the items that carry it.", key={"alternate_key": True}),
+                  field("body", "Text of the item."),
+                  *(field(name, "Field that a later version of the sample app added.") for name in added))
 
 
 def manifests():
-    """The sample app and its permission peers, in the form of app manifests.
+    """The sample app and its permission peers: the app id, grant and schemas of each manifest.
 
     The sample app's grant names a schema that is not installed (`Absent`), so the node's
     answer for an absent schema is reached and is not hidden by the grant check.
@@ -47,15 +65,13 @@ def manifests():
     return [
         {"app_id": APP, "access": {"read": names, "write": names, "extensions": ["mailbox"]}, "schemas": [
             item_schema(),
-            {"name": ENTRY, "schema_type": "HashRange", "record_keys": HASH_RANGE, "fields": {
-                "list": text("List that holds the entry."),
-                "position": text("Place of the entry in its list."),
-                "body": text("Text of the entry.")}},
-            {"name": LISTED, "schema_type": "Hash", "record_keys": HASH, "fields": {
-                "item_id": text("Stable identifier of the listed item.")}}]},
+            schema(ENTRY, HASH_RANGE,
+                   field("list", "List that holds the entry."),
+                   field("position", "Place of the entry in its list."),
+                   field("body", "Text of the entry.")),
+            schema(LISTED, HASH, field("item_id", "Stable identifier of the listed item."))]},
         {"app_id": OTHER, "access": {"read": [THING], "write": [THING], "extensions": []}, "schemas": [
-            {"name": THING, "schema_type": "Hash", "record_keys": HASH, "fields": {
-                "thing_id": text("Stable identifier of the thing.")}}]},
+            schema(THING, HASH, field("thing_id", "Stable identifier of the thing."))]},
         {"app_id": MAILBOX_OTHER, "access": {"read": [], "write": [], "extensions": ["mailbox"]}, "schemas": []},
         *ext_manifests(),
     ]
@@ -80,11 +96,13 @@ class App:
         self.node, self.app_id = node, app_id
         self.sock = Path(node.socket).with_name("apps.sock")
 
-    def post(self, path, body, app_id=True):
+    def post(self, path, body, app_id=True, unchecked=False):
+        """One call. unchecked=True sends a body that breaks the contract on purpose; the node must refuse it."""
         headers = {"Content-Type": "application/json", "X-LastDB-Client": "app-contract-conformance"}
         if app_id is not None:
             headers["X-LastDB-App"] = self.app_id if app_id is True else app_id
-        status, raw, _, _, _ = send_unix_request(self.sock, "POST", path, body, headers, timeout=60)
+        status, raw, _, _, _ = send_unix_request(self.sock, "POST", path, body, headers, timeout=60,
+                                                 unchecked=unchecked)
         return status, json.loads(raw)
 
     def read(self, *items):
@@ -119,13 +137,16 @@ class App:
         require("records" in page, f"a read through the marked field failed: {page!r}")
         return sorted(row["key"]["hash"] for row in page["records"])
 
-    def refused(self, path, body, status, code, app_id=True):
-        """One refusal: the status, the code and the one error shape. Returns the error."""
-        got, reply = self.post(path, body, app_id)
+    def refused(self, path, body, status, code, app_id=True, unchecked=False):
+        """One refusal: the status, the code and the one error shape. Returns the error.
+
+        unchecked=True when the body breaks the contract on purpose (see App.post).
+        """
+        got, reply = self.post(path, body, app_id, unchecked)
         error = reply.get("error") if isinstance(reply, dict) else None
         require(got == status and isinstance(error, dict) and set(reply) == {"error"} and error.get("code") == code
                 and isinstance(error.get("message"), str) and error["message"]
-                and set(error) <= {"code", "message", "index", "reason"},
+                and set(error) <= {"code", "message", "index", "reason", "detail"},
                 f"{path} was not refused with {status} {code} in the one error shape: {got} {reply!r}")
         return error
 
@@ -224,11 +245,13 @@ def batch(app, tag, kept=False):
         require(error.get("index") == 1 and error.get("reason") == "exists",
                 f"a refused list did not name its mutation and why: {error!r}")
         require(app.one(ITEM, {"hash": extra}) is None, "a refused list wrote one of its records")
-    results = app.read(*[{"schema": ITEM, "key": {"hash": name}} for name in names],
-                       {"schema": ITEM, "key": {"hash": f"batch-{tag}-missing"}}, {"schema": ITEM})
+    reads = [{"schema": ITEM, "key": {"hash": name}} for name in names]
+    results = app.read(*reads, {"schema": ITEM, "key": {"hash": f"batch-{tag}-missing"}})
     require([held(page["records"][0]["record"])["body"] for page in results[:3]] == names
-            and results[3]["records"] == [] and results[4].get("error", {}).get("code") == "invalid_request",
+            and results[3]["records"] == [],
             f"a list of reads did not answer each read in order: {results!r}")
+    # A read with no key and no range matches no read form: the whole list is refused.
+    app.refused("/v1/read", {"reads": [*reads, {"schema": ITEM}]}, 400, "invalid_request", unchecked=True)
 
 
 @case("keys-listing")
@@ -297,8 +320,8 @@ def mailbox(app, tag, kept=False):
     objects = getattr(app, "mailbox_objects", {})
     previous = objects[tag] if kept else None
 
-    def call(app_id, body):
-        return app.post("/v1/x/mailbox", body, app_id)
+    def call(app_id, body, unchecked=False):
+        return app.post("/v1/x/mailbox", body, app_id, unchecked)
 
     current = exercise_mailbox_api(call, (APP, MAILBOX_OTHER, OTHER), previous)
     if not kept:
@@ -334,12 +357,15 @@ def errors(app, tag, kept=False):
     require(row and row["revision"] == revision, "a refused write changed the record")
     for path, body in [("/v1/read", {"reads": []}), ("/v1/write", {"mutations": []}),
                        ("/v1/write", {"mutations": [{**item(f"err-op-{tag}", None), "op": "put"}]}),
-                       ("/v1/write", {"mutations": [{"schema": ITEM, "op": "create", "key": {"hash": "x"}}]}),
-                       ("/v1/write", {"mutations": [create(ITEM, {"hash": f"err-field-{tag}"}, {"nope": "x"})]})]:
-        app.refused(path, body, 400, "invalid_request")
+                       ("/v1/write", {"mutations": [{"schema": ITEM, "op": "create", "key": {"hash": "x"}}]})]:
+        # Each body breaks the contract on purpose.
+        app.refused(path, body, 400, "invalid_request", unchecked=True)
+    # A well formed write that names a field the schema does not have.
+    app.refused("/v1/write", {"mutations": [create(ITEM, {"hash": f"err-field-{tag}"}, {"nope": "x"})]},
+                400, "unknown_fields")
     app.refused("/v1/write", {"mutations": [create(ABSENT, {"hash": "x"}, {})]}, 404, "schema_absent")
     oversized = b'{"reads":[]}' + b" " * (8 * 1024 * 1024)
-    app.refused("/v1/read", oversized, 413, "too_large")
+    app.refused("/v1/read", oversized, 413, "too_large", unchecked=True)
     pages = app.read({"schema": ABSENT, "key": {"hash": "x"}}, {"schema": ITEM, "via": "body", "range": {"hash": "x"}},
                      {"schema": ITEM, "key": {"hash": name}})
     codes = [(page.get("error") or {}).get("code") for page in pages]

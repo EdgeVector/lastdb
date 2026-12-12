@@ -3,6 +3,9 @@ name: Linux install proof
 # Proves the documented Linux path (docs/install-linux.md): install `lastdb` and
 # `lastdbd` from source with cargo, then run the developer quickstart of
 # docs/develop-app.md against them. Linux has no published release yet.
+# The scaffold pins @lastdb/app-sdk. Until npm serves that version (the pull request
+# that raises the SDK, and main until the SDK release publishes it), the quickstart
+# installs the SDK of this checkout, packed at the same version.
 on:
   pull_request:
     paths:
@@ -11,6 +14,7 @@ on:
       - 'docs/develop-app.md'
       - 'scripts/dev/**'
       - 'lastdb_node/**'
+      - 'lastdb_app_sdk/**'
   push:
     branches: [main]
     paths:
@@ -68,6 +72,7 @@ jobs:
           cd "$RUNNER_TEMP"
           lastdb dev init notes-demo
           cd notes-demo
+          python3 "$GITHUB_WORKSPACE/scripts/lib/local_sdk.py" .
           bun install
           lastdb dev up
           lastdb dev install owner .

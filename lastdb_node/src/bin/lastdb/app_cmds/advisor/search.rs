@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use app_identity_crypto::ListEntry;
 use lastdb_cloud_api::registry::{Dependencies, InterfaceSchemaSet};
 use serde::Serialize;
-use serde_json::{json, Value};
 
 use super::registry::{resolve_environment, RegistryClient};
 use crate::cli_defs::AppSearchArgs;
@@ -20,6 +19,15 @@ struct SearchAppRow<'a> {
     schemas_read: Vec<&'a str>,
     schemas_write: Vec<&'a str>,
     dependencies: Dependencies,
+}
+
+/// `lastdb app search --json`.
+#[derive(Serialize)]
+struct SearchJson<'a> {
+    channel: &'a str,
+    environment: &'a str,
+    query: Option<&'a str>,
+    apps: &'a [SearchAppRow<'a>],
 }
 
 /// Search or browse listed public apps on the selected registry channel.
@@ -72,12 +80,12 @@ pub(crate) fn search(args: &AppSearchArgs) -> Result<(), String> {
             .then_with(|| left.app_id.cmp(right.app_id))
     });
     if args.json {
-        crate::print_pretty_json(&json!({
-            "channel": args.registry.channel,
-            "environment": env_name,
-            "query": query,
-            "apps": rows,
-        }));
+        crate::print_pretty_json(&SearchJson {
+            channel: &args.registry.channel,
+            environment: env_name,
+            query,
+            apps: &rows,
+        });
     } else {
         print_human(&rows, env_name, &args.registry.channel, query);
     }
@@ -85,22 +93,26 @@ pub(crate) fn search(args: &AppSearchArgs) -> Result<(), String> {
 }
 
 pub(super) fn extract_descriptions(bytes: &[u8]) -> BTreeMap<String, String> {
-    let Ok(doc) = serde_json::from_slice::<Value>(bytes) else {
-        return BTreeMap::new();
-    };
-    let Some(apps) = doc.get("apps").and_then(Value::as_array) else {
-        return BTreeMap::new();
-    };
-    let mut descriptions = BTreeMap::new();
-    for entry in apps {
-        if let (Some(app_id), Some(desc)) = (
-            entry.get("app_id").and_then(Value::as_str),
-            entry.get("description").and_then(Value::as_str),
-        ) {
-            descriptions.insert(app_id.to_owned(), desc.to_owned());
-        }
+    /// The two fields of a list row this reads; the signed list is verified elsewhere.
+    #[derive(serde::Deserialize)]
+    struct Row {
+        app_id: String,
+        #[serde(default)]
+        description: Option<String>,
     }
-    descriptions
+    #[derive(serde::Deserialize)]
+    struct Doc {
+        #[serde(default)]
+        apps: Vec<Row>,
+    }
+    serde_json::from_slice::<Doc>(bytes)
+        .map(|doc| {
+            doc.apps
+                .into_iter()
+                .filter_map(|row| Some((row.app_id, row.description?)))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn load_rank_scores(client: &RegistryClient) -> BTreeMap<String, u64> {

@@ -1,26 +1,53 @@
 use schema_types::{
-    expand_manifest_schema,
     field_keys::{AlternateKeyMark, FieldKey, OrderBy, OrderPart},
     record_keys::{RecordKeyDefinition, RecordKeyKind, RecordKeys},
     DeclarativeSchemaDefinition, DeclarativeSchemaType, FieldValueType,
 };
-use serde_json::{json, Map, Value};
+use serde::Serialize;
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
+/// A draft schema exactly as the user wrote it for `lastdb app plan`, `recommend` and
+/// `review`. A draft is not yet a declaration: it may lack `record_keys` and may carry
+/// install options such as `retention`, so it stays open JSON until the advisor turns it
+/// into a declaration. The proposal echoes the user's own properties back unchanged.
+pub(crate) type DraftDocument = Value;
+
+/// The top-level properties of a [`DraftDocument`] object.
+pub(crate) type DraftObject = Map<String, DraftDocument>;
+
+/// The field values the app supplies on write to fill the primary key.
+#[derive(Serialize)]
+pub(crate) struct SuppliesOnWrite<'a> {
+    pub(crate) primary: PrimarySupply<'a>,
+}
+
+/// The fields that fill the primary hash and, for a HashRange primary, its range.
+#[derive(Serialize)]
+pub(crate) struct PrimarySupply<'a> {
+    pub(crate) hash_from: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) range_from: Option<&'a str>,
+}
+
+/// A proposed declaration: the draft with its keys filled in, and what the app sends on write.
+#[derive(Serialize)]
+pub(crate) struct Proposal<'a> {
+    pub(crate) declaration: DraftObject,
+    pub(crate) app_supplies_on_write: SuppliesOnWrite<'a>,
+}
+
 pub(crate) struct Draft {
-    input: Map<String, Value>,
+    input: DraftObject,
     pub(crate) definition: DeclarativeSchemaDefinition,
 }
 
 impl Draft {
-    pub(crate) fn parse(draft: &Value) -> Result<Self, String> {
+    pub(crate) fn parse(draft: &DraftDocument) -> Result<Self, String> {
         let mut prepared = draft.clone();
         if let Some(object) = prepared.as_object_mut() {
             object.remove("retention");
         }
-        // Same expansion as `review` / publish: object `fields` become names
-        // plus `field_types` so plan/recommend accept the scaffold format.
-        expand_manifest_schema(&mut prepared)?;
         let mut input = prepared
             .as_object()
             .cloned()
@@ -32,7 +59,9 @@ impl Draft {
         if name.trim().is_empty() {
             return Err("give the schema a name".into());
         }
-        input.entry("schema_type").or_insert(json!("Hash"));
+        input
+            .entry("schema_type")
+            .or_insert_with(|| Value::from("Hash"));
         let definition: DeclarativeSchemaDefinition =
             serde_json::from_value(Value::Object(input.clone()))
                 .map_err(|error| error.to_string())?;
@@ -57,12 +86,12 @@ impl Draft {
             .flatten()
     }
 
-    pub(crate) fn proposal(
+    pub(crate) fn proposal<'m>(
         &self,
         keys: RecordKeys,
         field_keys: &BTreeMap<String, FieldKey>,
-        mapping: &Value,
-    ) -> Result<Value, String> {
+        mapping: SuppliesOnWrite<'m>,
+    ) -> Result<Proposal<'m>, String> {
         keys.validate()?;
         // Deserialize applies field_keys into record_keys.alternates, so compare
         // the primary and the marks (plus any explicit Range alternates).
@@ -100,30 +129,42 @@ impl Draft {
         candidate.apply_field_keys()?;
         candidate.validate_definition()?;
 
+        let to_json = |value: Result<Value, serde_json::Error>| value.map_err(|e| e.to_string());
         let mut declaration = self.input.clone();
-        declaration.insert("schema_type".into(), json!(candidate.schema_type));
         declaration.insert(
-            "record_keys".into(),
-            json!({
-                "primary": candidate.record_keys.as_ref().map(|keys| &keys.primary),
-                "alternates": {},
-            }),
+            "schema_type".into(),
+            to_json(serde_json::to_value(&candidate.schema_type))?,
         );
+        if let Some(keys) = candidate.record_keys.as_ref() {
+            declaration.insert(
+                "record_keys".into(),
+                to_json(serde_json::to_value(lastdb_api::SchemaRecordKeys::from(
+                    keys,
+                )))?,
+            );
+        }
         if field_keys.is_empty() {
             declaration.remove("field_keys");
         } else {
-            declaration.insert("field_keys".into(), json!(field_keys));
+            declaration.insert(
+                "field_keys".into(),
+                to_json(serde_json::to_value(field_keys))?,
+            );
         }
-        Ok(json!({
-            "declaration": declaration,
-            "app_supplies_on_write": mapping,
-        }))
+        Ok(Proposal {
+            declaration,
+            app_supplies_on_write: mapping,
+        })
     }
 }
 
 /// Plan a Hash primary on `id` and mark each `--ordered HASH RANGE` pair as
 /// `field_keys[HASH].alternate_key.order_by = [RANGE]`.
-pub(crate) fn schema(draft: &Value, id: &str, ordered: &[String]) -> Result<Value, String> {
+pub(crate) fn schema<'a>(
+    draft: &DraftDocument,
+    id: &'a str,
+    ordered: &[String],
+) -> Result<Proposal<'a>, String> {
     if draft.get("schema_type").is_some_and(|kind| kind != "Hash") {
         return Err("this planner needs a Hash primary layout".into());
     }
@@ -177,8 +218,11 @@ pub(crate) fn schema(draft: &Value, id: &str, ordered: &[String]) -> Result<Valu
             alternates: BTreeMap::new(),
         },
         &field_keys,
-        &json!({
-            "primary": { "hash_from": id },
-        }),
+        SuppliesOnWrite {
+            primary: PrimarySupply {
+                hash_from: id,
+                range_from: None,
+            },
+        },
     )
 }

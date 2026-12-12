@@ -1,8 +1,6 @@
 {
-  "api_version": 55,
-  "min_supported_api_version": 52,
-  "app_api_version": 1,
-  "min_supported_app_api_version": 1,
+  "api_version": 56,
+  "app_api_version": 2,
   "capabilities": [
     "atomic_owned_mutations_v1",
     "compound_alternate_keys_v1",
@@ -21,6 +19,21 @@
     "/api/cloud/wake",
     "/api/databases",
     "/api/databases/accept",
+    "/api/databases/{database}/admin/shed",
+    "/api/databases/{database}/apps/declare-schema",
+    "/api/databases/{database}/db/alternate-index",
+    "/api/databases/{database}/db/cleanup",
+    "/api/databases/{database}/db/delete-ledger",
+    "/api/databases/{database}/db/flush",
+    "/api/databases/{database}/db/native-status",
+    "/api/databases/{database}/db/schema-retention",
+    "/api/databases/{database}/db/schemas",
+    "/api/databases/{database}/schema/{name}",
+    "/api/databases/{database}/schemas",
+    "/api/databases/{database}/schemas/drop",
+    "/api/databases/{database}/schemas/seed-system",
+    "/api/databases/{database}/share/link",
+    "/api/databases/{database}/write/status",
     "/api/db/alternate-index",
     "/api/db/cleanup",
     "/api/db/delete-ledger",
@@ -29,7 +42,7 @@
     "/api/db/schema-retention",
     "/api/db/schemas",
     "/api/ops",
-    "/api/schema",
+    "/api/schema/{name}",
     "/api/schemas",
     "/api/schemas/drop",
     "/api/schemas/seed-system",
@@ -48,14 +61,6 @@
     "changes",
     "databases",
     "mailbox"
-  ],
-  "app_routes": [
-    "/api/databases",
-    "/api/databases/accept",
-    "/api/schema",
-    "/api/schemas",
-    "/api/system/auto-identity",
-    "/api/version"
   ],
   "app_behaviors": [
     {

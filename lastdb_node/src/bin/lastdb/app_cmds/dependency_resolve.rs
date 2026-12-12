@@ -2,7 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::app_registry_index::{managed::ManagedReceipt, ListEntry, Resolution};
+use crate::app_registry_index::{
+    managed::{ManagedAppReceiptFile, ReceiptExt},
+    ListEntry, Resolution,
+};
 use app_identity_crypto::DependencyRequirements;
 
 #[path = "dependency_search.rs"]
@@ -19,14 +22,13 @@ pub(super) struct ResolveOptions<'a> {
 pub(super) struct Constraint {
     pub parent: String,
     pub range: String,
-    pub legacy: bool,
 }
 
 type Selected = BTreeMap<String, Resolution>;
 type Requirements = BTreeMap<String, Vec<Constraint>>;
 
 pub(super) fn resolve(
-    installed: &BTreeMap<String, ManagedReceipt>,
+    installed: &BTreeMap<String, ManagedAppReceiptFile>,
     available: Vec<Resolution>,
     requested: &[String],
     opts: &ResolveOptions<'_>,
@@ -58,9 +60,9 @@ pub(super) fn resolve(
                             && row.entry.source == r.listing.source
                             && row.entry.publisher_key == r.publisher
                             && row.entry.channel == r.channel
-                            && row.entry.access == r.listing.access
+                            && row.entry.access == r.entry().access
                             && row.entry.dependency_requirements().ok()
-                                == r.listing.dependency_requirements().ok()
+                                == r.entry().dependency_requirements().ok()
                     })
                 })
                 .cloned()
@@ -80,7 +82,7 @@ pub(super) fn resolve(
             })?;
         if let Some(prior) = installed.get(app) {
             if !opts.revoked_installed.contains(app)
-                && cmp_entry_version(&row.entry, &prior.listing).is_lt()
+                && cmp_entry_version(&row.entry, &prior.entry()).is_lt()
             {
                 missing.insert(app.clone());
                 return Err(format!(
@@ -107,9 +109,9 @@ fn root_channel<'a>(app: &str, opts: &'a ResolveOptions<'a>) -> &'a str {
         .map_or(opts.channel, String::as_str)
 }
 
-fn receipt_resolution(receipt: &ManagedReceipt) -> Resolution {
+fn receipt_resolution(receipt: &ManagedAppReceiptFile) -> Resolution {
     Resolution {
-        entry: receipt.listing.clone(),
+        entry: receipt.entry(),
         index: receipt.index.clone(),
         raw_base: None,
         trust: receipt.trust.clone(),
@@ -143,10 +145,6 @@ fn requirements(selected: &Selected, roots: &BTreeSet<String>) -> Result<Require
     let reachable = reachable(selected, roots)?;
     let mut requirements = Requirements::new();
     for (app, row) in selected {
-        let legacy = matches!(
-            row.entry.dependencies,
-            Some(app_identity_crypto::Dependencies::Legacy(_))
-        );
         for (dependency, range) in row.entry.dependency_requirements()? {
             if reachable.contains(&dependency) {
                 requirements
@@ -155,7 +153,6 @@ fn requirements(selected: &Selected, roots: &BTreeSet<String>) -> Result<Require
                     .push(Constraint {
                         parent: app.clone(),
                         range,
-                        legacy,
                     });
             }
         }
@@ -165,11 +162,7 @@ fn requirements(selected: &Selected, roots: &BTreeSet<String>) -> Result<Require
 
 fn matches(entry: &ListEntry, requirements: &[Constraint]) -> Result<bool, String> {
     for constraint in requirements {
-        if !app_identity_crypto::dependency_satisfies(
-            &entry.app_version,
-            &constraint.range,
-            constraint.legacy,
-        )? {
+        if !app_identity_crypto::npm_satisfies(&entry.app_version, &constraint.range)? {
             return Ok(false);
         }
     }
@@ -179,7 +172,7 @@ fn matches(entry: &ListEntry, requirements: &[Constraint]) -> Result<bool, Strin
 fn permitted_for(
     app: &str,
     row: &Resolution,
-    installed: Option<&ManagedReceipt>,
+    installed: Option<&ManagedAppReceiptFile>,
     roots: &BTreeSet<String>,
     opts: &ResolveOptions<'_>,
     parent_channels: &BTreeSet<&str>,
@@ -190,7 +183,7 @@ fn permitted_for(
         return row.entry.channel == channel
             && (allow_downgrade
                 || installed
-                    .is_none_or(|prior| !cmp_entry_version(&row.entry, &prior.listing).is_lt()));
+                    .is_none_or(|prior| !cmp_entry_version(&row.entry, &prior.entry()).is_lt()));
     }
     installed.map_or_else(
         || {
@@ -203,7 +196,7 @@ fn permitted_for(
         |prior| {
             row.entry.channel == prior.channel
                 && crate::app_registry_index::check_publisher(Some(prior), row, None).is_ok()
-                && (allow_downgrade || !cmp_entry_version(&row.entry, &prior.listing).is_lt())
+                && (allow_downgrade || !cmp_entry_version(&row.entry, &prior.entry()).is_lt())
         },
     )
 }

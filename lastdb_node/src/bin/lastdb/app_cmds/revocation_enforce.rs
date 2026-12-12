@@ -1,6 +1,7 @@
 //! Rollback, deactivation fallback, and dependent cascade when an active installed app
 //! matches a signed revocation.
 
+use crate::app_registry_index::managed::ReceiptExt;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -28,7 +29,7 @@ pub(super) fn handle_revoked_group_error(
     let any_revoked = group.iter().any(|target| {
         !target.cur.inactive
             && registry::matching_revocation_with_rotations(
-                &target.cur.listing,
+                &target.cur.entry(),
                 revocations,
                 rotations,
             )
@@ -44,7 +45,7 @@ pub(super) fn handle_revoked_group_error(
         let Some(rev) = (!target.cur.inactive)
             .then(|| {
                 registry::matching_revocation_with_rotations(
-                    &target.cur.listing,
+                    &target.cur.entry(),
                     revocations,
                     rotations,
                 )
@@ -151,18 +152,14 @@ fn enforce_revoked_target(
 }
 
 fn first_broken_dependency(
-    receipt: &host::ManagedReceipt,
-    installed: &BTreeMap<String, host::ManagedReceipt>,
+    receipt: &host::ManagedAppReceiptFile,
+    installed: &BTreeMap<String, host::ManagedAppReceiptFile>,
 ) -> Result<Option<String>, String> {
-    let legacy = matches!(
-        receipt.listing.dependencies,
-        Some(app_identity_crypto::Dependencies::Legacy(_))
-    );
-    for (dep_id, range) in receipt.listing.dependency_requirements()? {
+    for (dep_id, range) in receipt.entry().dependency_requirements()? {
         let Some(dep) = installed.get(&dep_id).filter(|d| !d.inactive) else {
             return Ok(Some(dep_id));
         };
-        if !app_identity_crypto::dependency_satisfies(&dep.version, &range, legacy)? {
+        if !app_identity_crypto::npm_satisfies(&dep.version, &range)? {
             return Ok(Some(dep_id));
         }
     }

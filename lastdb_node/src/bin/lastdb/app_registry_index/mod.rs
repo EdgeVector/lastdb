@@ -9,6 +9,7 @@ use app_identity_crypto::{key_id, verifying_key_from_base64, VerifyingKey};
 mod access_diff;
 pub(crate) mod background;
 mod command_names;
+mod dependency_recovery;
 pub(crate) mod dependency_state;
 pub(crate) mod dependency_transaction;
 mod fetch_cache;
@@ -18,7 +19,8 @@ pub mod key_reads;
 pub mod launch;
 pub mod local_checkout;
 pub mod managed;
-mod managed_manifest;
+mod managed_git_source;
+pub(crate) mod managed_manifest;
 mod managed_manifest_access;
 mod managed_receipt_codec;
 mod managed_recovery;
@@ -26,12 +28,22 @@ mod managed_tarball;
 mod managed_tarball_extract;
 mod managed_tarball_symlinks;
 
+/// The install plan of a local checkout, as `--check prepare` prints it.
+#[derive(serde::Serialize)]
+pub(crate) struct LocalInstallPlan {
+    pub(crate) app: String,
+    pub(crate) install: managed_manifest::InstallPlan,
+}
+
 pub(crate) fn local_install_plan(
     source: &std::path::Path,
     app: &str,
-) -> Result<serde_json::Value, String> {
-    let plan = managed_manifest::InstallPlan::load(source, app)?;
-    Ok(serde_json::json!({ "app": app, "install": plan }))
+) -> Result<LocalInstallPlan, String> {
+    let install = managed_manifest::InstallPlan::load(source, app)?;
+    Ok(LocalInstallPlan {
+        app: app.to_owned(),
+        install,
+    })
 }
 
 pub(crate) fn validate_local_install_links(
@@ -53,8 +65,10 @@ pub(crate) mod skill_exports;
 pub(crate) mod skills;
 mod transition;
 
-pub(crate) use crate::uds_client::running_node;
-pub(crate) use access_diff::{diff as access_diff, preview_lines as access_preview_lines};
+pub(crate) use crate::uds_client::{running_node, RunningNode};
+pub(crate) use access_diff::{
+    diff as access_diff, preview_lines as access_preview_lines, AccessDiff,
+};
 pub use app_identity_crypto::{
     valid_app_id, valid_source, validate_channel, IncompatibleEntry, InterfaceList, ListEntry,
     LoadedInterfaceList, SignedAppKeyRotation, SignedAppRevocation,
@@ -68,8 +82,8 @@ pub(crate) use place_schemas::place_installed as place_installed_schemas;
 pub(crate) use place_schemas::portable_definition_id;
 pub(crate) use register_grant::register_access;
 pub(crate) use transition::{
-    check_publisher, is_entry_revoked_with_rotations,
-    is_tarball_revoked_with_rotations, matching_revocation_with_rotations,
+    check_publisher, is_entry_revoked_with_rotations, is_tarball_revoked_with_rotations,
+    matching_revocation_with_rotations,
 };
 
 pub const RECEIPT_FILE: &str = disk_format::layout::MANAGED_RECEIPT_FILE;
@@ -94,6 +108,7 @@ pub(crate) fn strip_interface_suffix<'a>(
     if let Some(base) = index.strip_suffix(&signed_suffix) {
         return Some(base);
     }
+    // Receipts from older CLIs name the unsigned list URL.
     let legacy_suffix = format!("/{channel}/api/{api}.json");
     index.strip_suffix(&legacy_suffix)
 }

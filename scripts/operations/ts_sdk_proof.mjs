@@ -4,11 +4,12 @@ import { pathToFileURL } from 'node:url';
 
 const sdkUrl = pathToFileURL(process.env.TS_SDK_ENTRY).href;
 const {
-  AppApiError,
-  LASTDB_SDK_API_VERSION,
+  ConflictError,
+  LASTDB_API_VERSION,
+  LASTDB_APP_API_VERSION,
+  SchemaAbsentError,
+  apiError,
   connect,
-  isKeyFilling,
-  isSchemaAbsent,
 } = await import(sdkUrl);
 
 const ownerSock = process.env.TS_SDK_OWNER_SOCK;
@@ -22,26 +23,33 @@ function ok(label) {
   console.log(`ok: ${label}`);
 }
 
-const owner = await connect({ appId, socketPath: ownerSock });
-const ver = await owner.requireApiVersion(LASTDB_SDK_API_VERSION);
-assert.ok(ver.apiVersion >= LASTDB_SDK_API_VERSION);
-ok('connect + requireApiVersion on owner socket');
+async function read(client, reads) {
+  return (await client.read({ reads })).results;
+}
 
-const created = await owner.write([
-  {
-    schema,
-    op: 'create',
-    key: { hash: 'a' },
-    record: { id: 'a', state: 'open', n: 1 },
-    inline_file: { path: inlinePath, name: 'thumb.bin', media_type: 'application/octet-stream' },
-  },
-]);
+const owner = connect({ appId, socketPath: ownerSock });
+const ver = await owner.checkVersion();
+assert.equal(ver.api_version, LASTDB_API_VERSION);
+assert.equal(ver.app_api_version, LASTDB_APP_API_VERSION);
+ok('connect + checkVersion on owner socket');
+
+const created = await owner.write({
+  mutations: [
+    {
+      schema,
+      op: 'create',
+      key: { hash: 'a' },
+      record: { id: 'a', state: 'open', n: 1 },
+      inline_file: { path: inlinePath, name: 'thumb.bin', media_type: 'application/octet-stream' },
+    },
+  ],
+});
 assert.equal(created.status, 'applied');
 assert.equal(created.written, 1);
 const rev1 = created.revisions[0];
 ok('write create with inline_file');
 
-const [point] = await owner.read([{ schema, key: { hash: 'a' } }]);
+const [point] = await read(owner, [{ schema, key: { hash: 'a' } }]);
 assert.ok('records' in point && point.records.length === 1);
 const rec = point.records[0];
 assert.equal(rec.revision, rev1);
@@ -55,7 +63,7 @@ assert.equal(
 );
 ok('read point returns record and inline_file base64 data');
 
-const [keysOnly] = await owner.read([{ schema, keys_only: true }]);
+const [keysOnly] = await read(owner, [{ schema, keys_only: true }]);
 assert.ok('keys' in keysOnly && !('records' in keysOnly));
 assert.equal(keysOnly.keys.length, 1);
 assert.equal(keysOnly.keys[0].hash, 'a');
@@ -63,77 +71,87 @@ ok('keys_only read lists primary keys');
 
 await assert.rejects(
   () =>
-    owner.write([
-      {
-        schema,
-        op: 'replace',
-        key: { hash: 'a' },
-        revision: '0'.repeat(rev1.length),
-        record: { id: 'a', state: 'open', n: 99 },
-      },
-    ]),
+    owner.write({
+      mutations: [
+        {
+          schema,
+          op: 'replace',
+          key: { hash: 'a' },
+          revision: '0'.repeat(rev1.length),
+          record: { id: 'a', state: 'open', n: 99 },
+        },
+      ],
+    }),
   (err) => {
-    assert.ok(err instanceof AppApiError);
+    assert.ok(err instanceof ConflictError);
     assert.equal(err.status, 409);
     assert.equal(err.code, 'conflict');
-    assert.equal(err.reason, 'revision');
-    assert.equal(err.index, 0);
+    assert.equal(err.error.reason, 'revision');
+    assert.equal(err.error.index, 0);
+    assert.equal(err.retryable, false);
     return true;
   },
 );
-ok('stale replace throws typed AppApiError conflict');
+ok('stale replace throws ConflictError with reason and index');
 
-const replaced = await owner.write([
-  {
-    schema,
-    op: 'replace',
-    key: { hash: 'a' },
-    revision: rev1,
-    record: { id: 'a', state: 'done', n: 2 },
-  },
-]);
+const replaced = await owner.write({
+  mutations: [
+    {
+      schema,
+      op: 'replace',
+      key: { hash: 'a' },
+      revision: rev1,
+      record: { id: 'a', state: 'done', n: 2 },
+    },
+  ],
+});
 assert.equal(replaced.status, 'applied');
 const rev2 = replaced.revisions[0];
 ok('replace at read revision succeeds');
 
-let viaPage;
-for (let attempt = 0; attempt < 20; attempt += 1) {
-  [viaPage] = await owner.read([{ schema, via: 'state', range: { hash: 'done' } }]);
-  if ('error' in viaPage && isKeyFilling(viaPage)) {
-    await new Promise((r) => setTimeout(r, 250));
-    continue;
-  }
-  break;
-}
+// While the node fills the marked field it answers key_filling; the client sends the read again.
+const [viaPage] = await read(owner, [{ schema, via: 'state', range: { hash: 'done' } }]);
 assert.ok('records' in viaPage && viaPage.records.length === 1);
 assert.equal(viaPage.records[0].key.hash, 'a');
 ok('marked-field read returns updated record');
 
-const [absentRead] = await owner.read([{ schema: `${appId}/NoSuchSchema`, key: { hash: 'a' } }]);
-assert.ok('error' in absentRead && isSchemaAbsent(absentRead));
-ok('absent schema read returns schema_absent');
+const [absentRead] = await read(owner, [{ schema: `${appId}/NoSuchSchema`, key: { hash: 'a' } }]);
+assert.ok('error' in absentRead);
+assert.ok(apiError(200, absentRead.error) instanceof SchemaAbsentError);
+ok('absent schema read item maps to SchemaAbsentError');
+
+const ids = ['a', 'nobody'];
+const many = await read(
+  owner,
+  Array.from({ length: 150 }, (_, at) => ({ schema, key: { hash: ids[at % 2] } })),
+);
+assert.equal(many.length, 150);
+assert.ok(
+  many.every((answer, at) => 'records' in answer && answer.records.length === (at % 2 === 0 ? 1 : 0)),
+);
+ok('read splits 150 reads into calls of 64 and returns the answers in order');
 
 const feed = await owner.changes({ after: 0, schemas: [schema] });
 assert.ok(feed.changes.some((entry) => entry.schema === schema && entry.key.hash === 'a'));
 ok('changes feed lists mutated key');
 
-const listed = await owner.databases({ action: 'schemas' });
+const listed = await owner.databasesSchemasAction({ action: 'schemas' });
 assert.ok(listed.schemas.some((s) => s.name === schema));
-ok('databases.schemas lists declared schema');
+ok('databasesSchemasAction lists declared schema');
 
 // App socket WITHOUT LASTDB_APP set: verifies options.appId forwards X-LastDB-App.
 assert.equal(process.env.LASTDB_APP, undefined);
-const appClient = await connect({ appId, socketPath: appSock, requireApiVersion: 0 });
-const [appRead] = await appClient.read([{ schema, key: { hash: 'a' } }]);
+const appClient = connect({ appId, socketPath: appSock });
+const [appRead] = await read(appClient, [{ schema, key: { hash: 'a' } }]);
 assert.ok('records' in appRead && appRead.records.length === 1);
-const [deniedRead] = await appClient.read([{ schema: deniedSchema, key: { hash: 'a' } }]);
+const [deniedRead] = await read(appClient, [{ schema: deniedSchema, key: { hash: 'a' } }]);
 assert.ok('error' in deniedRead && deniedRead.error.code === 'permission_denied');
 ok('app socket forwards options.appId as X-LastDB-App and enforces grant isolation');
 
-const deleted = await owner.write([
-  { schema, op: 'delete', key: { hash: 'a' }, revision: rev2 },
-]);
+const deleted = await owner.write({
+  mutations: [{ schema, op: 'delete', key: { hash: 'a' }, revision: rev2 }],
+});
 assert.equal(deleted.status, 'applied');
-const [afterDelete] = await owner.read([{ schema, key: { hash: 'a' } }]);
+const [afterDelete] = await read(owner, [{ schema, key: { hash: 'a' } }]);
 assert.ok('records' in afterDelete && afterDelete.records.length === 0);
 ok('delete at read revision removes record');

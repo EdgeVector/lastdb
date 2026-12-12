@@ -8,7 +8,15 @@
 use super::interface_publish::{declared_access, listed_schemas};
 use super::*;
 use crate::dev::{CheckPhase, InstallArgs};
-use serde_json::{json, Value};
+use serde::Serialize;
+
+/// What a checkout install prints.
+#[derive(Serialize)]
+struct DevInstallOutput {
+    app: String,
+    schemas: Vec<String>,
+    data: std::path::PathBuf,
+}
 
 pub(super) fn install(home: &Path, args: &InstallArgs) -> Result<(), String> {
     let dir = args.dir.as_path();
@@ -19,22 +27,16 @@ pub(super) fn install(home: &Path, args: &InstallArgs) -> Result<(), String> {
         );
     }
     let path = dir.join("lastdb-app.json");
-    let manifest: Value = serde_json::from_slice(
+    let manifest = registry::managed_manifest::parse_manifest(
         &std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?,
     )
     .map_err(|e| format!("{}: {e}", path.display()))?;
-    let app_id = manifest["app_id"]
-        .as_str()
-        .ok_or("manifest requires app_id")?;
+    let app_id = manifest.app_id.as_str();
     if !registry::valid_app_id(app_id) {
         return Err("invalid app_id".into());
     }
-    let declared = manifest
-        .get("access")
-        .ok_or("the manifest declares no LastDB access; there is no grant to register")?;
-    let listed = listed_schemas(&manifest, app_id)?;
-    let access: app_identity_crypto::Access =
-        serde_json::from_value(declared_access(&listed, declared)?).map_err(|e| e.to_string())?;
+    let listed = listed_schemas(&manifest)?;
+    let access = declared_access(&listed, &manifest.access)?;
     match args.check_phase {
         Some(CheckPhase::Prepare) => {
             print_pretty_json(&registry::local_install_plan(dir, app_id)?);
@@ -46,11 +48,11 @@ pub(super) fn install(home: &Path, args: &InstallArgs) -> Result<(), String> {
     registry::place_manifest_schemas(dir, app_id, home, &access)?;
     registry::register_access(home, app_id, &access)?;
     let data = host::app_root(app_id)?.join("data");
-    let out = json!({
-        "app": app_id,
-        "schemas": listed.iter().map(|l| l.name.clone()).collect::<Vec<_>>(),
-        "data": data,
-    });
+    let out = DevInstallOutput {
+        app: app_id.to_owned(),
+        schemas: listed.iter().map(|l| l.name.clone()).collect(),
+        data,
+    };
     print_pretty_json(&out);
     Ok(())
 }

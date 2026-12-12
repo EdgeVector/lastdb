@@ -39,7 +39,7 @@ def admin_row(node, database, label):
     status, schemas = call(node, "GET", "/api/db/schemas", database)
     require(status == 200, f"{label}: db schemas answered HTTP {status} {schemas!r}")
     names = sorted(row["schema_name"] for row in schemas["schema_storage"]["per_schema"])
-    status, flush = call(node, "POST", "/api/db/flush", database, {})
+    status, flush = call(node, "POST", "/api/db/flush", database)
     require(status == 200 and flush.get("durable") is True, f"{label}: flush answered HTTP {status} {flush!r}")
     status, ledger = call(node, "GET", "/api/db/delete-ledger", database)
     require(status == 200, f"{label}: delete-ledger answered HTTP {status} {ledger!r}")

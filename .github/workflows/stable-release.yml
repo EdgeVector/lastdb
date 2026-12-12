@@ -11,12 +11,17 @@ on:
       - 'scripts/release/stable_*.py'
       - 'scripts/release/git_refs.py'
       - 'scripts/release/gh_include.py'
-      - 'scripts/release/sdk_floor.py'
       - 'lastdb_app_sdk/**'
       - 'lastdb_app_client/**'
       - 'contracts/snapshots/lastdb-app-api.openapi.json'
       - 'scripts/harness.py'
       - 'scripts/release/nightly_*.py'
+      - 'scripts/release/packaged_sdks.py'
+      - 'scripts/release/sdk_contract_copy.sh'
+      - 'contracts/snapshots/lastdb-owner-api.openapi.json'
+      - 'scripts/ci/sdk_model.py'
+      - 'scripts/ci/ts_sdk_gen.py'
+      - 'contracts/lastdb_api/**'
       # The smoke test runs the app contract conformance check on the shipped bundle.
       - 'scripts/operations/app_contract_*.py'
       - 'contracts/lastdb_api/src/behaviors.rs'
@@ -195,13 +200,16 @@ jobs:
           path: ${{ runner.temp }}/native-proof/*.log
           retention-days: 3
 
-  sdk-compatibility:
-    name: SDK compatibility with supported nodes
+  packaged-sdks:
+    name: Packaged SDKs on the candidate node
     needs: [plan, build]
+    if: needs.plan.outputs.skip != 'true'
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
+    env:
+      TARGET: aarch64-apple-darwin
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -222,15 +230,23 @@ jobs:
         with:
           name: stable-bundles-${{ github.run_id }}-aarch64-apple-darwin
           path: ${{ runner.temp }}/stable-bundles
-      - name: Check SDK packages against the supported floor and candidate
-        run: >-
-          python3 scripts/release/stable_plan.py sdk-compatibility --plan "$RUNNER_TEMP/stable-plan.json"
-          --bundles "$RUNNER_TEMP/stable-bundles" --output "$RUNNER_TEMP/sdk-compatibility"
+      - name: Packaged SDKs on the candidate node
+        env:
+          SOURCE_SHA: ${{ needs.plan.outputs.source }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          python3 scripts/release/packaged_sdks.py \
+            --bundle "$RUNNER_TEMP/stable-bundles/lastdb-$TARGET.tar.gz" \
+            --manifest "$RUNNER_TEMP/stable-bundles/lastdb-$TARGET.manifest.json" \
+            --version "$VERSION" --source "$SOURCE_SHA" \
+            --output "$RUNNER_TEMP/packaged-sdks"
+          echo 'The npm package of @lastdb/app-sdk and the cargo packages of lastdb_api and lastdb_app_client each built a consumer that wrote and read a record on the candidate daemon, as a registered app.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
         with:
-          name: stable-sdk-compatibility-logs-${{ github.run_id }}
-          path: ${{ runner.temp }}/sdk-compatibility/*/node.log
+          name: stable-packaged-sdks-logs-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/packaged-sdks/*.log
           retention-days: 3
 
   smoke:
@@ -287,7 +303,7 @@ jobs:
           fi
 
   attest:
-    needs: [plan, build, source-gates, sdk-compatibility, smoke]
+    needs: [plan, build, source-gates, packaged-sdks, smoke]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -317,7 +333,7 @@ jobs:
             ${{ runner.temp }}/stable-plan.json
 
   publish:
-    needs: [plan, build, source-gates, sdk-compatibility, smoke, attest]
+    needs: [plan, build, source-gates, packaged-sdks, smoke, attest]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     environment: node-release
     runs-on: ubuntu-24.04
@@ -360,7 +376,7 @@ jobs:
 
   notify:
     name: Notify on failure
-    needs: [plan, source-gates, build, sdk-compatibility, smoke, attest, publish]
+    needs: [plan, source-gates, build, packaged-sdks, smoke, attest, publish]
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
@@ -368,4 +384,4 @@ jobs:
     uses: ./.github/workflows/notify-scheduled-failure.yml
     with:
       workflow_file: stable-release.yml
-      job_results: ${{ needs.plan.result }} ${{ needs.source-gates.result }} ${{ needs.build.result }} ${{ needs.sdk-compatibility.result }} ${{ needs.smoke.result }} ${{ needs.attest.result }} ${{ needs.publish.result }}
+      job_results: ${{ needs.plan.result }} ${{ needs.source-gates.result }} ${{ needs.build.result }} ${{ needs.packaged-sdks.result }} ${{ needs.smoke.result }} ${{ needs.attest.result }} ${{ needs.publish.result }}

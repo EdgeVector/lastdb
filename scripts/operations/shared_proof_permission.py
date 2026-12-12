@@ -111,7 +111,6 @@ def prove_permission(pub, reader, default):
     """14. The list and the sharing calls go by what this node's key may do, whichever database it is."""
     shared = str(pub.db)
     schema = definition("relayproof/Permitted", "Hash", ["id", "note"], description_prefix="Shared proof ")
-    schema.pop("source", None)
     cases = {"no grants": (pub, default), "owned, shared": (pub, shared), "received": (reader, shared)}
     rows = {label: one_case(node, database, label, reader.key, schema) for label, (node, database) in cases.items()}
     full = dict.fromkeys(ALL, True)

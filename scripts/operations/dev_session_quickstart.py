@@ -52,11 +52,17 @@ def edit_schema(source):
     write, read = guide_block("### Add a title field", "ts", 2)
     path = source / "lastdb-app.json"
     manifest = json.loads(path.read_text())
-    manifest["schemas"][0]["fields"].update(json.loads("{" + fields + "}"))
+    # The guide shows the members of the schema that change, in the stored list form.
+    added, schema = json.loads("{" + fields + "}"), manifest["schemas"][0]
+    require(set(added) == {"fields", "field_types", "field_descriptions"},
+            "the guide's title field is not in the stored list form")
+    schema["fields"] = added["fields"]
+    schema["field_types"].update(added["field_types"])
+    schema["field_descriptions"].update(added["field_descriptions"])
     path.write_text(json.dumps(manifest, indent=2) + "\n")
     path = source / "app.ts"
     app = path.read_text()
-    app, writes = re.subn(r"(?ms)^  const write = await db\.write\(\[.*?^  \]\);$", lambda _: indent(write), app)
+    app, writes = re.subn(r"(?ms)^  const write = await db\.write\(\{.*?^  \}\);$", lambda _: indent(write), app)
     app, reads = re.subn(r"(?ms)^  if \(note === undefined.*?^  console\.log\(note\.record\.note_text\);$", lambda _: indent(read), app)
     require(writes == reads == 1, "the documented schema edit no longer applies to the starter")
     path.write_text(app)
@@ -84,7 +90,10 @@ def json_bytes(value):
 
 
 def sign_entry(listing, publisher, source_override=None, sha_override=None, version_override=None):
-    entry = {key: value for key, value in listing.items() if key != "description"}
+    # The publisher signs the listing without its description and without the empty key and
+    # signature fields a dry run prints.
+    entry = {key: value for key, value in listing.items()
+             if key not in ("description", "publisher_key", "publisher_sig")}
     for key, val in (("source", source_override), ("sha", sha_override), ("app_version", version_override)):
         if val:
             entry[key] = val
@@ -172,6 +181,10 @@ def read_starter_skill(source, exec_node, rev):
 def proof(directory, catalog):
     source = directory / APP
     (commands,) = guide_block("## Create an app and write a record", "sh", 1)
+    # Until npm serves the SDK version the starter pins, the starter uses this checkout's SDK.
+    helper = Path(__file__).resolve().parents[1] / "lib" / "local_sdk.py"
+    require(commands.count("\nbun install\n") == 1, "the guide no longer runs bun install once")
+    commands = commands.replace("\nbun install\n", f"\npython3 {helper} .\nbun install\n")
     try:
         require(shell(directory, commands).endswith("Hello LastDB"), "the starter did not read its first note")
         edit_schema(source)

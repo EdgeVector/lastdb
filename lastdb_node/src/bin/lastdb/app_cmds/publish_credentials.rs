@@ -8,7 +8,6 @@ use lastdb_node::net_error;
 use lastdb_node::profile::endpoints::{
     environment_for_registry_api_url, registry_api_url_for, Environment,
 };
-use serde_json::Value;
 use std::io::{self, Read};
 use std::path::Path;
 use std::time::Duration;
@@ -41,12 +40,6 @@ fn load_dev_key(path: &Path) -> Result<SigningKey, String> {
             return Err("publisher signing key exceeds size limit".into());
         }
         return parse_dev_key(&raw);
-    }
-    if path
-        .to_str()
-        .is_some_and(|v| v.starts_with("lastsecrets://"))
-    {
-        return Err("dev key path does not accept a lastsecrets locator".into());
     }
     let raw = lastdb_node::offline_home::read_private_named(
         path,
@@ -231,11 +224,8 @@ pub(super) async fn post_publish(
     url: &str,
     api_key: &str,
     key_source: &str,
-    payload: &Value,
-) -> Result<Value, String> {
-    let req: lastdb_cloud_api::registry::PublishAppRequest =
-        serde_json::from_value(payload.clone())
-            .map_err(|e| format!("publish payload does not match contract: {e}"))?;
+    req: &lastdb_cloud_api::registry::PublishAppRequest,
+) -> Result<lastdb_cloud_api::registry::PublishAppResponse, String> {
     let endpoint = reqwest::Url::parse(&format!(
         "{}{}",
         url.trim_end_matches('/'),
@@ -250,21 +240,18 @@ pub(super) async fn post_publish(
         .post(endpoint.clone())
         .timeout(Duration::from_secs(120))
         .bearer_auth(api_key)
-        .json(&req)
+        .json(req)
         .send()
         .await
         .map_err(net_error::context("registry publish request", &endpoint))?;
-    let body = read_registry_json(
+    read_registry_json(
         "registry publish",
         resp,
         &endpoint,
         key_source,
-        Some((url, api_key, payload)),
+        Some((url, api_key, req.app_id.as_str())),
     )
-    .await?;
-    let _: lastdb_cloud_api::registry::PublishAppResponse = serde_json::from_value(body.clone())
-        .map_err(|e| format!("registry publish response did not match contract: {e}"))?;
-    Ok(body)
+    .await
 }
 
 pub(super) async fn get_owned_app(
@@ -272,7 +259,7 @@ pub(super) async fn get_owned_app(
     api_key: &str,
     key_source: &str,
     app_id: &str,
-) -> Result<(lastdb_cloud_api::registry::OwnerAppResponse, Value), String> {
+) -> Result<lastdb_cloud_api::registry::OwnerAppResponse, String> {
     if !crate::app_registry_index::valid_app_id(app_id) {
         return Err("invalid app_id".into());
     }
@@ -293,20 +280,18 @@ pub(super) async fn get_owned_app(
         .send()
         .await
         .map_err(net_error::context("registry owner read", &endpoint))?;
-    let value =
-        read_registry_json("registry owner read", resp, &endpoint, key_source, None).await?;
-    let owned = serde_json::from_value(value.clone())
-        .map_err(|e| format!("registry owner response did not match contract: {e}"))?;
-    Ok((owned, value))
+    read_registry_json("registry owner read", resp, &endpoint, key_source, None).await
 }
 
-pub(super) async fn read_registry_json(
+/// Read a registry reply as its contract type. `publish` is `(url, api_key, app_id)`
+/// of a publish, so a stale-key refusal can name the current publisher key.
+pub(super) async fn read_registry_json<T: serde::de::DeserializeOwned>(
     action: &str,
     resp: reqwest::Response,
     endpoint: &reqwest::Url,
     key_source: &str,
-    publish: Option<(&str, &str, &Value)>,
-) -> Result<Value, String> {
+    publish: Option<(&str, &str, &str)>,
+) -> Result<T, String> {
     if resp.status().is_redirection() || resp.url() != endpoint {
         return Err(format!("{action} request redirected unexpectedly"));
     }
@@ -325,14 +310,15 @@ pub(super) async fn read_registry_json(
             ));
         }
         let error = format_registry_error(action, status.as_u16(), &bytes, key_source);
-        if let Some((url, api_key, payload)) =
+        if let Some((url, api_key, app_id)) =
             publish.filter(|_| stale_publisher_key_response(status.as_u16(), &bytes))
         {
-            return Err(stale_publisher_key_error(url, api_key, key_source, payload, error).await);
+            return Err(stale_publisher_key_error(url, api_key, key_source, app_id, error).await);
         }
         return Err(error);
     }
-    serde_json::from_slice(&bytes).map_err(|e| format!("registry response was not valid JSON: {e}"))
+    serde_json::from_slice(&bytes)
+        .map_err(|e| format!("{action} response did not match contract: {e}"))
 }
 
 fn stale_publisher_key_response(code: u16, bytes: &[u8]) -> bool {
@@ -349,13 +335,10 @@ async fn stale_publisher_key_error(
     url: &str,
     api_key: &str,
     key_source: &str,
-    payload: &Value,
+    app_id: &str,
     error: String,
 ) -> String {
-    let Some(app_id) = payload.get("app_id").and_then(Value::as_str) else {
-        return error;
-    };
-    let Ok((owned, _)) = Box::pin(get_owned_app(url, api_key, key_source, app_id)).await else {
+    let Ok(owned) = Box::pin(get_owned_app(url, api_key, key_source, app_id)).await else {
         return error;
     };
     let key = owned.metadata.publisher_key.as_str();

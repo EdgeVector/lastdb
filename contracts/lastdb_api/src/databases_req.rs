@@ -1,11 +1,19 @@
-//! Canonical `POST /v1/x/databases` request DTOs (all 14 actions).
+//! `POST /v1/x/databases` requests (all 14 actions) and the reply type of each action.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 
+use crate::databases_reply::{
+    DatabasesBootstrapRelayReply, DatabasesDatabaseReply, DatabasesGrantReply,
+    DatabasesGrantsReply, DatabasesHeadsReply, DatabasesListReply, DatabasesRelaysReply,
+    DatabasesShareLinkReply, DatabasesStatusReply,
+};
 use crate::define_literal_tag;
+use crate::owner::AppDeclareSchemaReply;
+use crate::schema_def::DatabasesSchema;
+use crate::sdk_routes::SchemasListReply;
 use crate::tags::Role;
 use crate::types::DatabaseSelector;
+use crate::unions::{action_replies, tagged_union};
 
 define_literal_tag!(const ActionList = "list");
 define_literal_tag!(const ActionCreate = "create");
@@ -68,48 +76,21 @@ impl schemars::JsonSchema for GrantPeriodMs {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DatabasesRetention {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub ttl_days: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub ttl_seconds: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "bool"))]
     pub confirm_expire_existing: Option<bool>,
 }
 
-/// The schema object the owner declare-schema route parses. name is required. Other fields are that object's fields.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DatabasesSchema {
-    pub name: String,
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-#[cfg(feature = "schema")]
-impl schemars::JsonSchema for DatabasesSchema {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "DatabasesSchema".into()
-    }
-
-    fn schema_id() -> std::borrow::Cow<'static, str> {
-        concat!(module_path!(), "::DatabasesSchema").into()
-    }
-
-    fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({
-            "type": "object",
-            "additionalProperties": true,
-            "required": ["name"],
-            "description": "The schema object the owner declare-schema route parses. name is required. Other fields are that object's fields.",
-            "properties": {
-                "name": { "type": "string" }
-            }
-        })
-    }
-}
-
+/// List the databases of this node: the default database, owned databases and received databases.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -142,23 +123,28 @@ pub struct DatabasesAcceptLinkRequest {
     pub action: ActionAccept,
     /// Opaque lastdb-read-v1 token.
     pub link: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub name: Option<String>,
 }
 
+/// List the schemas of a database. The reply is the GET /api/schemas reply.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DatabasesSchemasRequest {
     pub action: ActionSchemas,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "bool"))]
     pub include_full: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "bool"))]
     pub include_definition_ids: Option<bool>,
 }
@@ -169,18 +155,22 @@ pub struct DatabasesSchemasRequest {
 #[serde(deny_unknown_fields)]
 pub struct DatabasesDeclareRequest {
     pub action: ActionDeclareSchema,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
     pub schema: DatabasesSchema,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "IntentCatalogSync"))]
     pub intent: Option<IntentCatalogSync>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "DatabasesRetention"))]
     pub retention: Option<DatabasesRetention>,
     /// Schema namespace. On the app socket, omit it to use the calling app id. On the owner socket it is required.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub app_id: Option<String>,
 }
@@ -191,22 +181,26 @@ pub struct DatabasesDeclareRequest {
 #[serde(deny_unknown_fields)]
 pub struct DatabasesGrantRequest {
     pub action: ActionGrant,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
     /// 64 lowercase hex characters (a node key), or any.
     pub grantee: String,
     pub role: Role,
     /// The grant end, in milliseconds since the epoch (exclusive). In the future and at most one period ahead. Default: one period after the entry is signed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "PositiveMs"))]
     pub until_ms: Option<u64>,
     /// The grant period: a default of this call, not a field of the signed grant, which carries its end (until_ms) only. It sets the end when until_ms is omitted, and it is the most that until_ms may be ahead. Default 86400000 (24 hours).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "GrantPeriodMs"))]
     pub period_ms: Option<u64>,
     /// Renew-until, in the future: owner devices renew the grant while it is ahead. Not enforced; only until_ms counts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "PositiveMs"))]
     pub renew_until_ms: Option<u64>,
 }
@@ -217,7 +211,8 @@ pub struct DatabasesGrantRequest {
 #[serde(deny_unknown_fields)]
 pub struct DatabasesRemoveMemberRequest {
     pub action: ActionRemoveMember,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
     /// 64 lowercase hex characters (a node key), or any.
@@ -230,7 +225,8 @@ pub struct DatabasesRemoveMemberRequest {
 #[serde(deny_unknown_fields)]
 pub struct DatabasesGrantsRequest {
     pub action: ActionGrants,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
 }
@@ -241,7 +237,8 @@ pub struct DatabasesGrantsRequest {
 #[serde(deny_unknown_fields)]
 pub struct DatabasesHeadsRequest {
     pub action: ActionHeads,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
 }
@@ -252,7 +249,8 @@ pub struct DatabasesHeadsRequest {
 #[serde(deny_unknown_fields)]
 pub struct DatabasesRelaysRequest {
     pub action: ActionRelays,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
 }
@@ -263,7 +261,8 @@ pub struct DatabasesRelaysRequest {
 #[serde(deny_unknown_fields)]
 pub struct DatabasesBootstrapRelayRequest {
     pub action: ActionBootstrapRelay,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
 }
@@ -274,7 +273,8 @@ pub struct DatabasesBootstrapRelayRequest {
 #[serde(deny_unknown_fields)]
 pub struct DatabasesShareLinkRequest {
     pub action: ActionShareLink,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
 }
@@ -285,7 +285,8 @@ pub struct DatabasesShareLinkRequest {
 #[serde(deny_unknown_fields)]
 pub struct DatabasesWriteStatusRequest {
     pub action: ActionWriteStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
     /// The mutation_id of the pending answer: a non-nil lowercase UUID.
@@ -298,30 +299,50 @@ pub struct DatabasesWriteStatusRequest {
 #[serde(deny_unknown_fields)]
 pub struct DatabasesPublicationStatusRequest {
     pub action: ActionPublicationStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
     pub entry_hash: String,
     pub writer_seq: u64,
 }
 
-/// One action. A field from another action is invalid_request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(untagged)]
-pub enum DatabasesRequest {
-    List(DatabasesListRequest),
-    Create(DatabasesCreateRequest),
-    Accept(DatabasesAcceptLinkRequest),
-    Schemas(DatabasesSchemasRequest),
-    DeclareSchema(DatabasesDeclareRequest),
-    Grant(DatabasesGrantRequest),
-    RemoveMember(DatabasesRemoveMemberRequest),
-    Grants(DatabasesGrantsRequest),
-    Heads(DatabasesHeadsRequest),
-    Relays(DatabasesRelaysRequest),
-    BootstrapRelay(DatabasesBootstrapRelayRequest),
-    ShareLink(DatabasesShareLinkRequest),
-    WriteStatus(DatabasesWriteStatusRequest),
-    PublicationStatus(DatabasesPublicationStatusRequest),
+tagged_union! {
+    /// One action, selected by action. A field from another action is invalid_request.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum DatabasesRequest by "action" {
+        List(DatabasesListRequest) = "list",
+        Create(DatabasesCreateRequest) = "create",
+        Accept(DatabasesAcceptLinkRequest) = "accept",
+        Schemas(DatabasesSchemasRequest) = "schemas",
+        DeclareSchema(DatabasesDeclareRequest) = "declare_schema",
+        Grant(DatabasesGrantRequest) = "grant",
+        RemoveMember(DatabasesRemoveMemberRequest) = "remove_member",
+        Grants(DatabasesGrantsRequest) = "grants",
+        Heads(DatabasesHeadsRequest) = "heads",
+        Relays(DatabasesRelaysRequest) = "relays",
+        BootstrapRelay(DatabasesBootstrapRelayRequest) = "bootstrap_relay",
+        ShareLink(DatabasesShareLinkRequest) = "share_link",
+        WriteStatus(DatabasesWriteStatusRequest) = "write_status",
+        PublicationStatus(DatabasesPublicationStatusRequest) = "publication_status",
+    }
+}
+
+action_replies! {
+    /// `(action, request schema name, reply schema name)` for every databases action.
+    pub const DATABASES_ACTION_REPLIES;
+    DatabasesListRequest = "list" => DatabasesListReply,
+    DatabasesCreateRequest = "create" => DatabasesDatabaseReply,
+    DatabasesAcceptLinkRequest = "accept" => DatabasesDatabaseReply,
+    DatabasesSchemasRequest = "schemas" => SchemasListReply,
+    DatabasesDeclareRequest = "declare_schema" => AppDeclareSchemaReply,
+    DatabasesGrantRequest = "grant" => DatabasesGrantReply,
+    DatabasesRemoveMemberRequest = "remove_member" => DatabasesGrantReply,
+    DatabasesGrantsRequest = "grants" => DatabasesGrantsReply,
+    DatabasesHeadsRequest = "heads" => DatabasesHeadsReply,
+    DatabasesRelaysRequest = "relays" => DatabasesRelaysReply,
+    DatabasesBootstrapRelayRequest = "bootstrap_relay" => DatabasesBootstrapRelayReply,
+    DatabasesShareLinkRequest = "share_link" => DatabasesShareLinkReply,
+    DatabasesWriteStatusRequest = "write_status" => DatabasesStatusReply,
+    DatabasesPublicationStatusRequest = "publication_status" => DatabasesGrantReply,
 }

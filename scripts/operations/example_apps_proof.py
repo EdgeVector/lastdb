@@ -1,5 +1,9 @@
 """Run each example app in `examples/` the way its README says, with the real CLI, on isolated nodes.
 
+Each example pins `@lastdb/app-sdk`. When npm does not serve that version yet (the pull request that
+raises the SDK, and main until the SDK release publishes it), the example installs the SDK of this
+checkout, packed at the same version, so the proof covers the SDK the examples are written against.
+
 For every example: `lastdb dev up`, `lastdb dev install`, the app's own round trip, `lastdb dev check`
 and `lastdb app publish --dry-run` on a clean git checkout of the example. The shared list also needs
 a People checkout for the `org` preset (`--people-source`). Without it the shared list is skipped: LastDB's
@@ -12,9 +16,12 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
+sys.path.insert(0, str(EXAMPLES.parent / "scripts" / "lib"))
+from local_sdk import use_local_sdk  # noqa: E402
 ORIGIN = "https://github.com/example/{}.git"
 
 
@@ -30,10 +37,17 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
+def use_unpublished_sdk(source):
+    """Point the example at the packed SDK of this checkout when npm does not serve its pin, and lock it."""
+    if use_local_sdk(source) is not None:
+        run(source, "bun", "install")
+
+
 def checkout(base, name):
     """A clean git checkout of one example, with the HTTPS origin that publishing needs."""
     source = base / name
     shutil.copytree(EXAMPLES / name, source, ignore=shutil.ignore_patterns("node_modules"))
+    use_unpublished_sdk(source)
     run(source, "git", "init", "-q")
     run(source, "git", "remote", "add", "origin", ORIGIN.format(manifest_id(source)))
     run(source, "git", "add", ".")

@@ -1,10 +1,12 @@
 [package]
 name = "lastdb_api"
-version = "0.1.0"
+version = "1.0.0"
 edition.workspace = true
-publish = false
+publish = ["crates-io"]
+license = "Apache-2.0"
+repository = "https://github.com/EdgeVector/lastdb"
 autotests = false
-description = "Canonical LastDB Unix-socket API contract: versions, capabilities, extensions, limits, and typed App API / SDK / CLI JSON wire DTOs. No I/O."
+description = "The only definition of the LastDB wire format: every app-socket and owner-socket route, request, reply and error, the app manifest, and the launch environment. No I/O."
 
 [dependencies]
 serde = { workspace = true }

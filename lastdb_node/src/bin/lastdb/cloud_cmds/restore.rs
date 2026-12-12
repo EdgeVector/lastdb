@@ -5,6 +5,10 @@ use super::{print_backup, read_stdin_secret, BackupRestoreArgs, RecoverCredentia
 use base64::Engine as _;
 use cloud_backup_protocol::AccountId;
 use fold_db::security::Ed25519KeyPair;
+use lastdb_api::cli::cloud::{
+    CloudCredentialsRecoveryJson, CloudRestoreJson, CloudRestoredDatabase, CloudRestoredSnapshot,
+    CREDENTIALS_RECOVERY_SCHEMA,
+};
 use lastdb_node::cloud::{register_native_device, SavedCredentials, CLOUD_CREDENTIALS_FILE};
 use lastdb_node::host::{user_hash_from_pubkey, IDENTITY_KEY_FILE};
 use lastdb_node::offline_home::DirInode;
@@ -69,33 +73,29 @@ pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), St
         destination: &destination,
     };
     let restored = signed_restore_worker(|| async { restore_into_staged(plan).await })?;
-    let databases: Vec<_> = restored
+    let databases = restored
         .iter()
-        .map(|report| {
-            serde_json::json!({
-                "database_id": report.database_id,
-                "devices": report.devices,
-                "through": report.through,
-                "replayed": report.replayed,
-                "snapshot": report.snapshot.as_ref().map(|base| {
-                    serde_json::json!({
-                        "snapshot_seq": base.snapshot_seq,
-                        "files": base.files,
-                        "bytes": base.bytes,
-                        "streams": base.streams(),
-                        "download_ms": base.download_ms,
-                    })
-                }),
-            })
+        .map(|report| CloudRestoredDatabase {
+            database_id: report.database_id.clone(),
+            devices: report.devices as u64,
+            through: report.through,
+            replayed: report.replayed,
+            snapshot: report.snapshot.as_ref().map(|base| CloudRestoredSnapshot {
+                snapshot_seq: base.snapshot_seq,
+                files: base.files as u64,
+                bytes: base.bytes,
+                streams: base.streams() as u64,
+                download_ms: base.download_ms,
+            }),
         })
         .collect();
     print_backup(
-        &serde_json::json!({
-            "ok": true,
-            "databases": databases,
-            "peak_memory_bytes": peak_memory_bytes(),
-            "destination": destination,
-        }),
+        &CloudRestoreJson {
+            ok: true,
+            databases,
+            peak_memory_bytes: peak_memory_bytes(),
+            destination: destination.to_string_lossy().into_owned(),
+        },
         json,
     )?;
     if !json {
@@ -248,13 +248,19 @@ pub(super) fn recover_credentials_home(
     register_into(env, &pair, &device, account.as_str(), &mut target)
         .map_err(|i| RECOVERY_ERRS[i])?;
     if args.json {
-        let receipt = serde_json::json!({
-            "schema": "lastdb.credentials-recovery.v1", "ok": true,
-            "environment": env.as_str(), "account_id": account, "device_id": device,
-            "credentials_only": true, "cloud_sync_off": true,
-            "data_directory_created": false, "local_store_opened": false,
-            "api_key_output": false, "identity_seed_output": false,
-        });
+        let receipt = CloudCredentialsRecoveryJson {
+            schema: CREDENTIALS_RECOVERY_SCHEMA.to_owned(),
+            ok: true,
+            environment: env.as_str().to_owned(),
+            account_id: account.as_str().to_owned(),
+            device_id: device,
+            credentials_only: true,
+            cloud_sync_off: true,
+            data_directory_created: false,
+            local_store_opened: false,
+            api_key_output: false,
+            identity_seed_output: false,
+        };
         serde_json::to_writer(std::io::stdout().lock(), &receipt)
             .map_err(|_| "cannot write recovery receipt")?;
         println!();

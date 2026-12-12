@@ -1,13 +1,14 @@
 //! Owner-only backup snapshot, reclaim sweep, and cloud sync wake routes.
 
 use fold_db::access::AccessContext;
-use lastdb_api::{BackupSnapshotPostReply, BackupSnapshotRequest, CloudWakeReply};
+use lastdb_api::{
+    BackupSnapshotGetReply, BackupSnapshotPostReply, BackupSnapshotQuery, BackupSnapshotRequest,
+    CloudWakeReply, Error,
+};
 
-use super::admin_routes::{require_empty_json_body, require_owner};
-use super::reply::{render_typed, HostError};
-use super::wire;
+use super::admin_routes::require_owner;
+use super::reply::HostError;
 use crate::host::Host;
-use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 
 /// `POST /api/backup/snapshot {"database": "personal"}` asks for a snapshot of the
 /// personal database now, or of a shared database this node owns when `database` is
@@ -16,34 +17,16 @@ use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 /// sweep instead (`lastdb backup reclaim`): the relay drops every stored file that
 /// the newest snapshot and the entries after it do not name. `GET` with
 /// `reclaim=<nonce>` reports on that request.
-pub(super) async fn backup_snapshot(
-    req: &UdsRequest,
+pub(super) fn snapshot_status(
+    query: BackupSnapshotQuery,
     ctx: &AccessContext,
     host: &Host,
-) -> UdsResponse {
-    if let Err(err) = require_owner(ctx, "backup snapshot is owner-only") {
-        return render_typed::<BackupSnapshotPostReply>(Err(err), ctx);
-    }
-    if req.method == "GET" {
-        let res = backup_snapshot_get(req, ctx, host);
-        return render_typed(res, ctx);
-    }
-    let res = backup_snapshot_post(req, ctx, host).await;
-    render_typed(res, ctx)
-}
-
-fn backup_snapshot_get(
-    req: &UdsRequest,
-    ctx: &AccessContext,
-    host: &Host,
-) -> Result<lastdb_api::BackupSnapshotGetReply, HostError> {
-    let database = wire::query_value(&req.target, "database").filter(|d| !d.is_empty());
-    if let Some(nonce) = wire::query_value(&req.target, "reclaim") {
+) -> Result<BackupSnapshotGetReply, Error> {
+    require_owner(ctx, "backup snapshot is owner-only")?;
+    let database = query.database.filter(|d| !d.is_empty());
+    if let Some(nonce) = query.reclaim {
         if nonce.is_empty() {
-            return Err(HostError::new(
-                400,
-                "the reclaim query parameter is required",
-            ));
+            return Err(HostError::new(400, "the reclaim query parameter is required").into());
         }
         return crate::log_sync::reclaim_status(
             host,
@@ -51,23 +34,31 @@ fn backup_snapshot_get(
             &nonce,
             ctx.user_id.clone(),
         )
-        .map_err(|e| HostError::new(503, e));
+        .map_err(|e| HostError::new(503, e).into());
     }
-    let nonce = wire::query_value(&req.target, "nonce").unwrap_or_default();
+    let nonce = query.nonce.unwrap_or_default();
     if nonce.is_empty() {
-        return Err(HostError::new(400, "the nonce query parameter is required"));
+        return Err(HostError::new(400, "the nonce query parameter is required").into());
     }
     crate::log_sync::snapshot_status(host, database.as_deref(), &nonce, ctx.user_id.clone())
-        .map_err(|e| HostError::new(503, e))
+        .map_err(|e| HostError::new(503, e).into())
+}
+
+/// `POST /api/backup/snapshot`.
+pub(super) async fn snapshot_request(
+    body: BackupSnapshotRequest,
+    ctx: &AccessContext,
+    host: &Host,
+) -> Result<BackupSnapshotPostReply, Error> {
+    require_owner(ctx, "backup snapshot is owner-only")?;
+    Ok(backup_snapshot_post(body, ctx, host).await?)
 }
 
 async fn backup_snapshot_post(
-    req: &UdsRequest,
+    body: BackupSnapshotRequest,
     ctx: &AccessContext,
     host: &Host,
 ) -> Result<BackupSnapshotPostReply, HostError> {
-    let body: BackupSnapshotRequest = serde_json::from_slice(&req.body)
-        .map_err(|e| HostError::new(400, format!("invalid /api/backup/snapshot body: {e}")))?;
     if body.reclaim && body.erase_old_backup {
         return Err(HostError::new(
             400,
@@ -116,20 +107,15 @@ async fn backup_snapshot_post(
     })
 }
 
-pub(super) fn cloud_wake(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> UdsResponse {
-    let res = (|| {
-        require_owner(ctx, "cloud wake is owner-only")?;
-        let msg = "invalid /api/cloud/wake body: expected an empty JSON object";
-        require_empty_json_body(&req.body, msg)?;
-        let restarting = host
-            .cloud_sync
-            .wake_or_restart_if_uncaptured(host, host.has_open_uncaptured_owned());
-        crate::log_sync::wake_retry_now();
-        Ok(CloudWakeReply {
-            ok: true,
-            user_hash: ctx.user_id.clone(),
-            restarting,
-        })
-    })();
-    render_typed(res, ctx)
+pub(super) fn cloud_wake(ctx: &AccessContext, host: &Host) -> Result<CloudWakeReply, Error> {
+    require_owner(ctx, "cloud wake is owner-only")?;
+    let restarting = host
+        .cloud_sync
+        .wake_or_restart_if_uncaptured(host, host.has_open_uncaptured_owned());
+    crate::log_sync::wake_retry_now();
+    Ok(CloudWakeReply {
+        ok: true,
+        user_hash: ctx.user_id.clone(),
+        restarting,
+    })
 }

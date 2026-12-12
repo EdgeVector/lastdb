@@ -62,6 +62,8 @@ pub enum StoredSchemasFile {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StoredAppGrantFile {
+    /// The app API version the app registered with.
+    pub app_api_version: u32,
     pub read: StoredSchemasFile,
     pub write: StoredSchemasFile,
     pub extensions: BTreeSet<String>,
@@ -128,13 +130,14 @@ pub struct ManagedAccessFile {
     pub extensions: Vec<String>,
 }
 
-/// Dependency declaration stored inside [`ManagedListingFile`], matching both
-/// legacy app-id lists and `#2171` npm semver range maps.
+/// Dependency declaration stored inside [`ManagedListingFile`]. Receipts written by
+/// older CLIs hold the app-id list form; it is read as each id at any version and
+/// never written: writers store only the range map.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(untagged)]
 pub enum ManagedDependenciesFile {
-    /// Historical app ids without version requirements.
+    /// Historical app ids without version requirements. Read only.
     Legacy(Vec<String>),
     /// App ids mapped to npm-compatible version ranges.
     Ranges(BTreeMap<String, String>),
@@ -154,6 +157,7 @@ pub struct ManagedPublisherDelegationFile {
 /// Publisher-signed listing record embedded inside [`ManagedAppReceiptFile`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct ManagedListingFile {
     pub app_id: String,
     pub channel: String,
@@ -184,9 +188,11 @@ pub struct ManagedListingFile {
 }
 
 /// Installed managed app receipt at
-/// `<apps_root>/<app_id>/versions/<sha>-<ts>/lastdb-app-install.json`.
+/// `<apps_root>/<app_id>/versions/<sha>-<ts>/lastdb-app-install.json`. This is the one
+/// receipt type: every reader and writer of the file uses it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct ManagedAppReceiptFile {
     pub app_id: String,
     pub sha: String,

@@ -1,6 +1,6 @@
 //! Print a LastDB OpenAPI 3.1.0 document:
-//! - default: Tier 1 App API (`contracts/snapshots/lastdb-app-api.openapi.json`)
-//! - `--owner`: Tier 2 Owner Socket API (`contracts/snapshots/lastdb-owner-api.openapi.json`)
+//! - default: the app socket API (`contracts/snapshots/lastdb-app-api.openapi.json`)
+//! - `--owner`: the owner socket API (`contracts/snapshots/lastdb-owner-api.openapi.json`)
 //!
 //! CI runs this and refuses a committed snapshot that differs.
 

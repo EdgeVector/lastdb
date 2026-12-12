@@ -7,10 +7,14 @@ an event from a session home would carry another install id, and the proof check
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 
 from node_updater_host import require, say
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from local_sdk import use_local_sdk  # noqa: E402
 
 APP = "notes-demo"
 ORIGIN = "https://github.com/example/notes-demo.git"
@@ -46,6 +50,7 @@ def dev_events(host, base, endpoint, install_id, check_events):
             ("dev install", [lastdb, "dev", "install", "owner", "."], source),
         ), 1):
             if step == "dev up":
+                use_local_sdk(source)
                 run(host, source, "bun", "install")
             run(host, cwd, *argv)
             wait_for(endpoint, count, step)

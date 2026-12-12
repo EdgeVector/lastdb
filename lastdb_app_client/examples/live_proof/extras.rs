@@ -1,154 +1,206 @@
-//! The proof of the schema-absent code, the retry, and reads and writes longer than one call.
-//! Part of `live_proof`; a function here returns the first failed check as its message.
+//! The proof of the schema-absent code, the schema list, the retry, reads and writes longer than
+//! one call, and inline files. Part of `live_proof`; a function here returns the first failed
+//! check as its message.
 
+use std::io::{Read as _, Write as _};
+use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
+use std::thread::JoinHandle;
 use std::time::Duration;
 
+use lastdb_app_client::lastdb_api::{
+    DatabasesSchemasRequest, FileLink, FilePatch, SchemaState, WriteCreate, WriteReplace,
+};
 use lastdb_app_client::{
-    fail_on_busy, retry_busy, Answer, ApiError, Client, Error, FileLink, Key, Read, Retry, Write,
-    Written, SCHEMA_ABSENT_CODE,
+    ApiError, CallOptions, Client, Error, ErrorCode, ReadItem, ReadResult, Retry, WriteItem,
+    WriteReply,
 };
 
-use super::{check, item, text, SCHEMA};
+use super::{
+    applied, by_key, check, create, delete, first, get, key_list, new_record, read, records,
+    replacement, text, write, SCHEMA,
+};
+
+/// A socket that answers each connection with the next canned reply and keeps the raw
+/// requests. It stands in for a node where a real node cannot be made to answer a code.
+pub struct Spy {
+    pub path: PathBuf,
+    server: JoinHandle<Result<Vec<String>, String>>,
+}
+
+impl Spy {
+    pub fn start(name: &str, replies: Vec<String>) -> Result<Self, String> {
+        let path = std::env::temp_dir().join(format!("lastdb-{name}-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).map_err(|e| format!("bind the spy: {e}"))?;
+        let server = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for reply in replies {
+                let (mut stream, _) = listener.accept().map_err(|e| format!("accept: {e}"))?;
+                let mut raw = Vec::new();
+                let mut buf = [0_u8; 4096];
+                loop {
+                    let n = stream.read(&mut buf).map_err(|e| format!("read: {e}"))?;
+                    raw.extend_from_slice(&buf[..n]);
+                    if n == 0 || complete(&raw) {
+                        break;
+                    }
+                }
+                stream
+                    .write_all(reply.as_bytes())
+                    .map_err(|e| format!("write: {e}"))?;
+                seen.push(String::from_utf8_lossy(&raw).into_owned());
+            }
+            Ok(seen)
+        });
+        Ok(Self { path, server })
+    }
+
+    /// The raw requests the spy answered.
+    pub fn finish(self) -> Result<Vec<String>, String> {
+        let _ = std::fs::remove_file(&self.path);
+        self.server
+            .join()
+            .map_err(|_| "the spy thread panicked".to_owned())?
+    }
+}
+
+/// The request head is in and the body has its Content-Length.
+fn complete(raw: &[u8]) -> bool {
+    let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return false;
+    };
+    let head = String::from_utf8_lossy(&raw[..end]).to_ascii_lowercase();
+    let length = head
+        .lines()
+        .find_map(|line| line.strip_prefix("content-length:"))
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+    raw.len() >= end + 4 + length
+}
+
+pub fn reply(status: &str, extra: &str, body: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+}
 
 pub fn schema_absent(client: &Client) -> Result<(), String> {
     let missing = "clientproof/Missing";
-    let mut answers = client
-        .read(&[
-            Read::key_list(missing),
-            Read::key(missing, Key::hash("a")),
-            Read::key(SCHEMA, Key::hash("a")),
-        ])
-        .map_err(|e| text(&e))?;
-    let absent: Vec<bool> = answers
+    let answers = read(
+        client,
+        vec![
+            key_list(missing, None, None),
+            by_key(missing, "a"),
+            get("a"),
+        ],
+    )
+    .map_err(|e| text(&e))?;
+    let refusals: Vec<Option<ApiError>> = answers
         .iter()
-        .map(|answer| answer.refusal().is_some_and(ApiError::is_schema_absent))
+        .map(|answer| match answer {
+            ReadResult::Error(envelope) => Some(ApiError::item(envelope)),
+            _ => None,
+        })
+        .collect();
+    let absent: Vec<bool> = refusals
+        .iter()
+        .map(|refusal| refusal.as_ref().is_some_and(ApiError::is_schema_absent))
         .collect();
     check(
         absent == [true, true, false],
         "a key list and a key read of a schema this node lacks fail with is_schema_absent; a schema it has does not",
     )?;
-    let code = answers[0].refusal().map(|refusal| refusal.code.clone());
     check(
-        code.as_deref() == Some(SCHEMA_ABSENT_CODE),
-        "the code of that refusal is schema_absent",
-    )?;
-    let first = answers.remove(0).into_keys();
-    check(
-        first.is_err_and(|error| error.is_schema_absent() && !error.is_busy()),
-        "the same refusal as an Error is_schema_absent and not busy",
+        refusals[0].as_ref().map(ApiError::code) == Some(ErrorCode::SchemaAbsent)
+            && refusals[0].as_ref().is_some_and(|r| !r.retryable()),
+        "the code of that refusal is schema_absent, which is not retryable",
     )
 }
 
 pub fn list_schemas(client: &Client) -> Result<(), String> {
-    let schemas = client.list_schemas().map_err(|e| text(&e))?;
-    let item = schemas.iter().find(|schema| schema.name == SCHEMA);
+    let reply = client
+        .databases_schemas_action(&DatabasesSchemasRequest::default(), &CallOptions::NONE)
+        .map_err(|e| text(&e))?;
+    let entry = reply.schemas.iter().find(|schema| schema.name == SCHEMA);
     check(
-        item.is_some_and(|schema| {
+        entry.is_some_and(|schema| {
+            let held = schema.fields.as_deref().unwrap_or_default();
             ["id", "state", "n"]
                 .iter()
-                .all(|field| schema.fields.iter().any(|held| held == field))
+                .all(|field| held.iter().any(|name| name == field))
         }),
-        "list_schemas lists the declared schema with its fields",
+        "the schemas action lists the declared schema with its fields",
     )?;
     check(
-        item.is_some_and(|schema| {
+        entry.is_some_and(|schema| {
             schema.owner_app_id.as_deref() == Some("clientproof")
                 && schema.identity_hash.is_some()
-                && schema.entry["name"] == SCHEMA
+                && schema.state == SchemaState::Available
         }),
-        "that entry names its owner app and identity hash, and keeps the whole node entry",
+        "that entry names its owner app and identity hash, and its state is available",
     )
 }
 
-fn busy_api(status: u16, code: &str, retry_after: Option<u64>) -> ApiError {
-    ApiError {
-        status,
-        code: code.into(),
-        message: "a busy refusal made by the proof program, not by the node".into(),
-        index: None,
-        reason: None,
-        retry_after,
-    }
-}
-
-fn busy_error(retry_after: Option<u64>) -> Error {
-    Error::Api(busy_api(503, "busy", retry_after))
-}
-
-/// The node is not made busy here: no cheap way exists to make a real node answer `busy`. The loop
-/// runs against real answers (success, a real conflict, a real schema_absent) and against busy
-/// refusals the program makes itself, so what is proved is the count of runs and the codes.
+/// A real node cannot be made to answer `busy` on demand, so a spy socket answers two `busy`
+/// refusals and then the real node's version reply. The generated client must send the call
+/// three times. A `conflict` from the spy must come back after one run.
 pub fn retries(client: &Client) -> Result<(), String> {
-    let fast = Retry::new(5, Duration::from_millis(1));
-    let read = || -> Result<_, Error> {
-        client
-            .read(&[Read::key(SCHEMA, Key::hash("a"))])?
-            .remove(0)
-            .into_records()
-    };
-    let mut runs = 0;
-    let page = retry_busy(fast, || {
-        runs += 1;
-        if runs < 3 {
-            return Err(busy_error(if runs == 1 { Some(0) } else { None }));
-        }
-        read()
-    })
-    .map_err(|e| text(&e))?;
-    check(
-        runs == 3 && page.records.len() == 1,
-        "retry_busy runs a call again after two busy refusals and returns the real read",
+    let version = client.version(&CallOptions::NONE).map_err(|e| text(&e))?;
+    let ok = serde_json::to_string(&version).map_err(|e| format!("the version reply: {e}"))?;
+    let busy = r#"{"error":{"code":"busy","message":"a busy refusal made by the proof spy"}}"#;
+    let spy = Spy::start(
+        "retry-spy",
+        vec![
+            reply("503 Service Unavailable", "Retry-After: 0\r\n", busy),
+            reply("503 Service Unavailable", "", busy),
+            reply("200 OK", "", &ok),
+        ],
     )?;
-    let mut spent = 0;
-    let out: Result<(), Error> = retry_busy(Retry::new(3, Duration::from_millis(1)), || {
-        spent += 1;
-        Err(busy_error(None))
+    let spied = Client::at(&spy.path, "retry-spy").with_retry(Retry {
+        attempts: 4,
+        first_delay: Duration::from_millis(1),
+        max_wait: Duration::from_secs(1),
     });
+    let answered = spied.version(&CallOptions::NONE);
+    let seen = spy.finish()?;
     check(
-        spent == 3 && out.is_err_and(|error| error.is_busy()),
-        "retry_busy stops at its attempts and returns the busy refusal",
+        seen.len() == 3 && answered.is_ok_and(|reply| reply == version),
+        "the client sends a call again after two busy refusals and returns the third answer",
     )?;
-    let mut writes = 0;
-    let conflict = retry_busy(fast, || {
-        writes += 1;
-        client.write(
-            &[Write::create(SCHEMA, Key::hash("a"), item("a", "open", 9))],
-            None,
-        )
-    });
-    check(
-        writes == 1 && matches!(&conflict, Err(error) if error.is_conflict() && !error.is_busy()),
-        "a real conflict is returned at once: one run, never resent",
+
+    let spy = Spy::start(
+        "stop-spy",
+        vec![reply("503 Service Unavailable", "", busy); 2],
     )?;
-    let mut absent = 0;
-    let refused = retry_busy(fast, || {
-        absent += 1;
-        client
-            .read(&[Read::key_list("clientproof/Missing")])?
-            .remove(0)
-            .into_keys()
-    });
+    let stopped = Client::at(&spy.path, "stop-spy")
+        .with_retry(Retry {
+            attempts: 2,
+            first_delay: Duration::from_millis(1),
+            max_wait: Duration::from_secs(1),
+        })
+        .version(&CallOptions::NONE);
+    let seen = spy.finish()?;
     check(
-        absent == 1 && refused.is_err_and(|error| error.is_schema_absent()),
-        "a real schema_absent refusal is returned at once: one run",
+        seen.len() == 2 && stopped.is_err_and(|e| e.api().is_some_and(ApiError::is_busy)),
+        "the client stops at its attempts and returns the busy refusal",
     )?;
-    let items = vec![Answer::Error(busy_api(200, "upgrading", None))];
+
+    let conflict = r#"{"error":{"code":"conflict","message":"a conflict made by the proof spy"}}"#;
+    let spy = Spy::start("conflict-spy", vec![reply("409 Conflict", "", conflict)])?;
+    let refused = Client::at(&spy.path, "conflict-spy").version(&CallOptions::NONE);
+    let seen = spy.finish()?;
     check(
-        fail_on_busy(items).is_err_and(|error| error.is_busy())
-            && fail_on_busy(
-                client
-                    .read(&[Read::key(SCHEMA, Key::hash("a"))])
-                    .map_err(|e| text(&e))?,
-            )
-            .is_ok(),
-        "fail_on_busy turns a busy item of a read list into an error and passes real answers",
+        seen.len() == 1 && refused.is_err_and(|e| e.code() == Some(ErrorCode::Conflict)),
+        "a conflict is returned at once: one run, never resent",
     )
 }
 
-fn holds(answer: &Answer, id: &str) -> bool {
+fn holds(answer: &ReadResult, id: &str) -> bool {
     match answer {
-        Answer::Records(page) if id == "nobody" => page.records.is_empty(),
-        Answer::Records(page) => {
+        ReadResult::Records(page) if id == "nobody" => page.records.is_empty(),
+        ReadResult::Records(page) => {
             page.records.len() == 1 && page.records[0].key.hash.as_deref() == Some(id)
         }
         _ => false,
@@ -157,110 +209,85 @@ fn holds(answer: &Answer, id: &str) -> bool {
 
 pub fn split_reads(client: &Client) -> Result<(), String> {
     let ids = ["a", "b", "nobody"];
-    let reads: Vec<Read> = (0..150)
-        .map(|at| Read::key(SCHEMA, Key::hash(ids[at % 3])))
-        .collect();
-    let answers = client
-        .read_many(&reads, Retry::default())
-        .map_err(|e| text(&e))?;
+    let reads: Vec<ReadItem> = (0..150).map(|at| get(ids[at % 3])).collect();
+    let answers = read(client, reads).map_err(|e| text(&e))?;
     check(
         answers.len() == 150
             && answers
                 .iter()
                 .enumerate()
                 .all(|(at, answer)| holds(answer, ids[at % 3])),
-        "read_many splits 150 reads into calls of 64, 64 and 22 and returns the answers in order",
-    )?;
-    check(
-        client
-            .read_many(&[], Retry::default())
-            .is_ok_and(|none| none.is_empty()),
-        "read_many of an empty list is an empty list",
+        "read splits 150 reads into calls of 64, 64 and 22 and returns the answers in order",
     )
 }
 
-fn bulk(prefix: &str, state: &str, count: u32) -> Vec<Write> {
-    (0..count)
-        .map(|at| {
-            let id = format!("{prefix}-{at:03}");
-            Write::create(SCHEMA, Key::hash(&id), item(&id, state, at))
-        })
+const BULK: u32 = 1100;
+
+fn bulk(prefix: &str, state: &str) -> Vec<WriteItem> {
+    (0..BULK)
+        .map(|at| create(&format!("{prefix}-{at:04}"), state, at))
         .collect()
 }
 
-fn present(client: &Client, prefix: &str, count: u32) -> Result<Vec<bool>, String> {
-    let reads: Vec<Read> = (0..count)
-        .map(|at| Read::key(SCHEMA, Key::hash(&format!("{prefix}-{at:03}"))))
+fn present(client: &Client, prefix: &str) -> Result<Vec<Option<String>>, String> {
+    let reads: Vec<ReadItem> = (0..BULK)
+        .map(|at| get(&format!("{prefix}-{at:04}")))
         .collect();
-    let answers = client
-        .read_many(&reads, Retry::default())
-        .map_err(|e| text(&e))?;
-    Ok(answers
-        .iter()
-        .map(|answer| matches!(answer, Answer::Records(page) if !page.records.is_empty()))
+    Ok(read(client, reads)
+        .map_err(|e| text(&e))?
+        .into_iter()
+        .map(|answer| match answer {
+            ReadResult::Records(page) => page.records.into_iter().next().map(|r| r.revision),
+            _ => None,
+        })
         .collect())
 }
 
 pub fn split_writes(client: &Client) -> Result<(), String> {
-    let done = client
-        .write_many(&bulk("bulk", "bulk", 100), Retry::default())
-        .map_err(|e| e.to_string())?;
+    let revisions = applied(write(client, bulk("bulk", "bulk")).map_err(|e| text(&e))?)?;
+    let back = present(client, "bulk")?;
     check(
-        done.batches.len() == 2
-            && done.batches[0].mutations == (0..64)
-            && done.batches[1].mutations == (64..100),
-        "write_many splits 100 mutations into batches 0..64 and 64..100",
+        revisions.len() == BULK as usize
+            && back == revisions.iter().cloned().map(Some).collect::<Vec<_>>(),
+        "write splits 1100 mutations into calls of 1024 and 76; the revisions are one for each mutation, in list order",
     )?;
-    let revisions = done.revisions();
-    let reads: Vec<Read> = (0..100)
-        .map(|at| Read::key(SCHEMA, Key::hash(&format!("bulk-{at:03}"))))
-        .collect();
-    let back: Vec<Option<String>> = client
-        .read_many(&reads, Retry::default())
-        .map_err(|e| text(&e))?
-        .into_iter()
-        .map(|answer| {
-            let page = answer.into_records().ok()?;
-            Some(page.records.into_iter().next()?.revision)
-        })
-        .collect();
-    check(
-        revisions.len() == 100 && back == revisions.iter().cloned().map(Some).collect::<Vec<_>>(),
-        "the 100 revisions of the split write are one for each mutation, in list order",
-    )?;
-    let mut second = bulk("part", "part", 100);
-    second[70] = Write::create(SCHEMA, Key::hash("bulk-005"), item("bulk-005", "part", 5));
-    let Err(stopped) = client.write_many(&second, Retry::default()) else {
-        return Err("the split write over an existing key did not fail".into());
+    let mut second = bulk("part", "part");
+    second[1050] = create("bulk-0005", "part", 5);
+    let failed = write(client, second);
+    let shape = match &failed {
+        Err(Error::Split { completed, error }) => Some((*completed, error.api().cloned())),
+        _ => None,
     };
     check(
-        stopped.written.len() == 1
-            && stopped.written[0].mutations == (0..64)
-            && stopped.failed == (64..100)
-            && stopped.not_attempted == (100..100)
-            && stopped.error.is_conflict()
-            && stopped.conflict_index() == Some(70),
-        "a failed split write reports batch 0..64 written, 64..100 failed, a conflict at mutation 70",
+        shape.as_ref().is_some_and(|(completed, refusal)| {
+            *completed == 1024
+                && refusal
+                    .as_ref()
+                    .is_some_and(|r| r.is_conflict() && r.error.index == Some(26))
+        }),
+        "a failed split write reports 1024 mutations committed and a conflict at mutation 26 of the next part",
     )?;
-    let there = present(client, "part", 100)?;
+    let there = present(client, "part")?;
     check(
-        there.iter().take(64).all(|one| *one) && there.iter().skip(64).all(|one| !*one),
-        "the split list is not atomic: the 64 written stay, the failed batch wrote none",
+        there.iter().take(1024).all(Option::is_some)
+            && there.iter().skip(1024).all(Option::is_none),
+        "the split list is not atomic: the 1024 written stay, the failed part wrote none",
     )?;
-    let Written::Applied { revisions: kept } = &stopped.written[0].written else {
-        return Err("the written batch was not applied".into());
-    };
-    let deletes: Vec<Write> = (0..100)
-        .map(|at| (format!("bulk-{at:03}"), revisions[at as usize].clone()))
-        .chain((0..64).map(|at| (format!("part-{at:03}"), kept[at as usize].clone())))
-        .map(|(id, revision)| Write::delete(SCHEMA, Key::hash(&id), &revision))
+    let deletes: Vec<WriteItem> = (0..BULK as usize)
+        .map(|at| (format!("bulk-{at:04}"), revisions[at].clone()))
+        .chain(
+            there
+                .iter()
+                .take(1024)
+                .enumerate()
+                .filter_map(|(at, rev)| Some((format!("part-{at:04}"), rev.clone()?))),
+        )
+        .map(|(id, revision)| delete(&id, &revision))
         .collect();
-    let cleaned = client
-        .write_many(&deletes, Retry::default())
-        .map_err(|e| e.to_string())?;
+    let cleaned = applied(write(client, deletes).map_err(|e| text(&e))?)?;
     check(
-        cleaned.batches.len() == 3 && cleaned.revisions().len() == 164,
-        "write_many deletes the 164 records in three batches",
+        cleaned.len() == BULK as usize + 1024,
+        "write deletes the 2124 records in three calls",
     )
 }
 
@@ -268,21 +295,21 @@ pub fn inline_files(client: &Client) -> Result<(), String> {
     let payload = b"hello inline";
     let path = std::env::temp_dir().join(format!("lastdb-inline-proof-{}.txt", std::process::id()));
     std::fs::write(&path, payload).map_err(|e| format!("write inline proof file: {e}"))?;
-    let link = FileLink::path(&path.to_string_lossy())
-        .name("note.txt")
-        .media_type("text/plain");
-    let created = client.write(
-        &[Write::create(SCHEMA, Key::hash("inline"), item("inline", "open", 1)).inline_file(link)],
-        None,
+    let link = FileLink {
+        path: path.to_string_lossy().into_owned(),
+        name: Some("note.txt".into()),
+        media_type: Some("text/plain".into()),
+    };
+    let created = write(
+        client,
+        vec![WriteItem::Create(WriteCreate {
+            inline_file: Some(link),
+            ..new_record("inline", "open", 1)
+        })],
     );
     let _ = std::fs::remove_file(&path);
-    let rev1 = super::applied(created.map_err(|e| text(&e))?)?.remove(0);
-    let page = client
-        .read(&[Read::key(SCHEMA, Key::hash("inline"))])
-        .map_err(|e| text(&e))?
-        .remove(0)
-        .into_records()
-        .map_err(|e| text(&e))?;
+    let rev1 = applied(created.map_err(|e| text(&e))?)?.remove(0);
+    let page = records(first(client, vec![get("inline")])?).map_err(|e| text(&e))?;
     let inline = page
         .records
         .first()
@@ -297,36 +324,22 @@ pub fn inline_files(client: &Client) -> Result<(), String> {
         }),
         "an inline_file is fetched along with the record as base64 data",
     )?;
-    let rev2 = super::applied(
-        client
-            .write(
-                &[Write::replace(
-                    SCHEMA,
-                    Key::hash("inline"),
-                    item("inline", "open", 2),
-                    &rev1,
-                )
-                .clear_inline_file()],
-                None,
-            )
-            .map_err(|e| text(&e))?,
-    )?
-    .remove(0);
-    let cleared = client
-        .read(&[Read::key(SCHEMA, Key::hash("inline"))])
-        .map_err(|e| text(&e))?
-        .remove(0)
-        .into_records()
-        .map_err(|e| text(&e))?;
+    let cleared = WriteItem::Replace(WriteReplace {
+        inline_file: FilePatch::Clear,
+        ..replacement("inline", "open", 2, &rev1)
+    });
+    let rev2 = applied(write(client, vec![cleared]).map_err(|e| text(&e))?)?.remove(0);
+    let page = records(first(client, vec![get("inline")])?).map_err(|e| text(&e))?;
     check(
-        cleared
-            .records
+        page.records
             .first()
             .is_some_and(|record| record.inline_file.is_none()),
-        "clear_inline_file removes inline_file on replace",
+        "FilePatch::Clear removes inline_file on replace",
     )?;
-    client
-        .write(&[Write::delete(SCHEMA, Key::hash("inline"), &rev2)], None)
-        .map_err(|e| text(&e))?;
+    let WriteReply::Applied(_) =
+        write(client, vec![delete("inline", &rev2)]).map_err(|e| text(&e))?
+    else {
+        return Err("the delete became a proposal".into());
+    };
     Ok(())
 }

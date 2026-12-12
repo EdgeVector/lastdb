@@ -1,237 +1,259 @@
-//! Unix domain socket HTTP/JSON client helpers for the `lastdb` CLI.
+//! The typed client of the `lastdb` CLI.
+//!
+//! Every call names one contract route (`lastdb_api::route::*Route`), sends that route's
+//! request type and returns that route's reply type. A non-2xx status is the contract
+//! `ErrorEnvelope`; its `Error` is the `Err` value. A socket failure is an `Error` too:
+//! `busy` for a client timeout, `internal` for anything else.
 
-use serde_json::Value;
+use lastdb_api::limits::headers::X_LASTDB_CLIENT;
+use lastdb_api::limits::sockets::OWNER_SOCKET_FILE_NAME;
+use lastdb_api::read::{ReadItem, ReadRequest, ReadResult};
+use lastdb_api::route::ReadRoute;
+use lastdb_api::{Body, Error, ErrorCode, ErrorEnvelope, Method, NoRequest, Route};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::Command as ProcessCommand;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-type RawErr = (&'static str, std::io::Error, Duration);
+/// One Unix socket of a node, with the deadline, extra headers and path parameters of the
+/// calls made through it.
+#[derive(Debug, Clone)]
+pub(crate) struct Client {
+    socket: PathBuf,
+    timeout: Duration,
+    headers: Vec<(&'static str, String)>,
+    params: Vec<(&'static str, String)>,
+}
 
-pub(crate) fn print_pretty_json<T: serde::Serialize + ?Sized>(value: &T) {
+impl Client {
+    /// The owner socket (`owner.sock`) of the node in `home`.
+    pub(crate) fn owner(home: &Path) -> Self {
+        Self::at(home.join(OWNER_SOCKET_FILE_NAME))
+    }
+
+    /// The socket at `socket`.
+    pub(crate) fn at(socket: impl Into<PathBuf>) -> Self {
+        Self {
+            socket: socket.into(),
+            timeout: lastdb_node::lastdb_uds::admin_handler_timeout(),
+            headers: Vec::new(),
+            params: Vec::new(),
+        }
+    }
+
+    pub(crate) fn socket(&self) -> &Path {
+        &self.socket
+    }
+
+    /// The client deadline of each call. Defaults to the admin handler timeout.
+    #[must_use]
+    pub(crate) fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// One more request header, for example `X-LastDB-App`, `Idempotency-Key` or
+    /// `X-LastDB-Consumer-Pid` (names in `lastdb_api::limits::headers`).
+    #[must_use]
+    pub(crate) fn header(mut self, name: &'static str, value: impl Into<String>) -> Self {
+        self.headers.push((name, value.into()));
+        self
+    }
+
+    /// The value of the path parameter `{name}` of the route, for example `database`.
+    #[must_use]
+    pub(crate) fn param(mut self, name: &'static str, value: impl Into<String>) -> Self {
+        self.params.push((name, value.into()));
+        self
+    }
+
+    /// Whether a process accepts connections on the socket.
+    pub(crate) fn reachable(&self) -> bool {
+        UnixStream::connect(&self.socket).is_ok()
+    }
+
+    /// Call route `R` with `request`.
+    pub(crate) fn call<R>(&self, request: &R::Request) -> Result<R::Reply, Error>
+    where
+        R: Route,
+        R::Request: Serialize,
+        R::Reply: DeserializeOwned,
+    {
+        match R::INFO.body {
+            Body::Json | Body::OptionalJson => {
+                let body = serde_json::to_vec(request).map_err(|error| {
+                    Error::new(
+                        ErrorCode::InvalidRequest,
+                        format!("cannot encode the {} request: {error}", R::PATH),
+                    )
+                })?;
+                self.send::<R>("", Some(&body))
+            }
+            Body::Query => self.send::<R>(&query_string(request)?, None),
+            Body::None => self.send::<R>("", None),
+        }
+    }
+
+    /// Call route `R`, which takes no request.
+    pub(crate) fn get<R>(&self) -> Result<R::Reply, Error>
+    where
+        R: Route<Request = NoRequest>,
+        R::Reply: DeserializeOwned,
+    {
+        self.send::<R>("", None)
+    }
+
+    fn send<R>(&self, query: &str, body: Option<&[u8]>) -> Result<R::Reply, Error>
+    where
+        R: Route,
+        R::Reply: DeserializeOwned,
+    {
+        let target = format!("{}{query}", self.path(R::PATH)?);
+        let request = self.request_bytes(R::METHOD, &target, body)?;
+        let response = self.exchange(&request, R::METHOD == Method::Get)?;
+        let (status, payload) = split_response(&response, R::PATH)?;
+        if (200..300).contains(&status) {
+            return serde_json::from_slice(payload).map_err(|error| {
+                Error::new(
+                    ErrorCode::Internal,
+                    format!("the {} reply does not match the contract: {error}", R::PATH),
+                )
+            });
+        }
+        Err(match serde_json::from_slice::<ErrorEnvelope>(payload) {
+            Ok(envelope) => envelope.error,
+            Err(_) => Error::new(
+                ErrorCode::for_status(status),
+                format!(
+                    "{} returned HTTP {status} without an error envelope: {}",
+                    R::PATH,
+                    String::from_utf8_lossy(payload).trim()
+                ),
+            ),
+        })
+    }
+
+    /// The route path with each `{name}` replaced by its percent-encoded parameter.
+    fn path(&self, template: &str) -> Result<String, Error> {
+        let mut path = template.to_owned();
+        for (name, value) in &self.params {
+            path = path.replace(&format!("{{{name}}}"), &percent_encode(value));
+        }
+        if path.contains('{') {
+            return Err(Error::new(
+                ErrorCode::InvalidRequest,
+                format!("route {template} needs a path parameter the call did not give"),
+            ));
+        }
+        Ok(path)
+    }
+
+    fn request_bytes(
+        &self,
+        method: Method,
+        target: &str,
+        body: Option<&[u8]>,
+    ) -> Result<Vec<u8>, Error> {
+        let mut head = format!(
+            "{} {target} HTTP/1.1\r\nHost: localhost\r\n{X_LASTDB_CLIENT}: lastdb\r\nX-LastDB-Request-Id: {}\r\n",
+            method.as_str(),
+            Uuid::new_v4()
+        );
+        for (name, value) in &self.headers {
+            if value.contains(['\r', '\n']) {
+                return Err(Error::new(
+                    ErrorCode::InvalidRequest,
+                    format!("header {name} holds a line break"),
+                ));
+            }
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        match body {
+            Some(body) => head.push_str(&format!(
+                "Content-Type: application/json\r\nContent-Length: {}\r\n",
+                body.len()
+            )),
+            None if method == Method::Post => head.push_str("Content-Length: 0\r\n"),
+            None => {}
+        }
+        head.push_str("Connection: close\r\n\r\n");
+        let mut bytes = head.into_bytes();
+        bytes.extend_from_slice(body.unwrap_or_default());
+        Ok(bytes)
+    }
+
+    /// One request and its whole response. A GET whose read is refused at once as
+    /// would-block is sent again, at most three times in all.
+    fn exchange(&self, request: &[u8], retry: bool) -> Result<Vec<u8>, Error> {
+        let started = Instant::now();
+        let attempts = if retry { 3 } else { 1 };
+        for attempt in 1..=attempts {
+            let budget = self
+                .timeout
+                .saturating_sub(started.elapsed())
+                .max(Duration::from_millis(1));
+            match raw_io(&self.socket, request, budget) {
+                Ok(response) => return Ok(response),
+                Err(("read response", error, elapsed))
+                    if attempt < attempts
+                        && error.kind() == ErrorKind::WouldBlock
+                        && elapsed < budget
+                        && elapsed < Duration::from_secs(1) =>
+                {
+                    std::thread::sleep(Duration::from_millis(25 * attempt as u64));
+                }
+                Err((op, error, _)) => {
+                    return Err(socket_error(&self.socket, op, &error, self.timeout))
+                }
+            }
+        }
+        unreachable!("the last attempt returns")
+    }
+}
+
+/// One `/v1/read` item. An item error is the `Err` value; the `Ok` value is a records page or
+/// a keys page.
+pub(crate) fn read_one(client: &Client, item: ReadItem) -> Result<ReadResult, Error> {
+    let mut reply = client.call::<ReadRoute>(&ReadRequest { reads: vec![item] })?;
+    match (reply.results.pop(), reply.results.is_empty()) {
+        (Some(ReadResult::Error(envelope)), true) => Err(envelope.error),
+        (Some(page), true) => Ok(page),
+        _ => Err(Error::new(
+            ErrorCode::Internal,
+            "the /v1/read reply does not hold exactly one result",
+        )),
+    }
+}
+
+/// One line for a refusal: the message, the code, and the write condition when there is one.
+pub(crate) fn describe(error: &Error) -> String {
+    let mut text = format!("{} ({})", error.message, error.code.as_str());
+    if let Some(reason) = error.reason {
+        text.push_str(&format!(" reason {}", reason.as_str()));
+    }
+    if let Some(index) = error.index {
+        text.push_str(&format!(" index {index}"));
+    }
+    text
+}
+
+pub(crate) fn print_pretty_json<T: Serialize + ?Sized>(value: &T) {
     println!(
         "{}",
         serde_json::to_string_pretty(value).unwrap_or_default()
     );
 }
 
-pub(crate) fn client_headers() -> String {
-    format!(
-        "X-LastDB-Client: lastdb\r\nX-LastDB-Request-Id: {}\r\n",
-        Uuid::new_v4()
-    )
-}
+#[path = "uds_client/probe.rs"]
+mod probe;
+pub(crate) use probe::{
+    probe_health, require_reachable, resolve_client_home_and_socket, running_node, RunningNode,
+};
 
-fn get_req(path: &str) -> String {
-    format!(
-        "GET {path} HTTP/1.1\r\nHost: localhost\r\n{}Connection: close\r\n\r\n",
-        client_headers()
-    )
-}
-
-pub(crate) fn get_path(socket: &Path, path: &str, timeout: Duration) -> Result<String, String> {
-    request_with_timeout(socket, get_req(path).as_bytes(), timeout)
-}
-
-pub(crate) fn get_path_retry(
-    socket: &Path,
-    path: &str,
-    timeout: Duration,
-) -> Result<String, String> {
-    let (req, started) = (get_req(path), Instant::now());
-    for attempt in 1..=3usize {
-        let budget = timeout
-            .saturating_sub(started.elapsed())
-            .max(Duration::from_millis(1));
-        match raw_io(socket, req.as_bytes(), budget) {
-            Ok(resp) => {
-                return String::from_utf8(resp)
-                    .map_err(|e| format!("failed to decode response: {e}"));
-            }
-            Err(("read response", err, el))
-                if err.kind() == ErrorKind::WouldBlock
-                    && el < budget
-                    && el < Duration::from_secs(1) =>
-            {
-                if attempt == 3 {
-                    return Err("transient socket read remained unavailable after 3 attempts; retry this command. The node may be healthy but busy; this is not an outage.".into());
-                }
-                std::thread::sleep(Duration::from_millis(25 * attempt as u64));
-            }
-            Err((op, err, _)) => return Err(format_socket_io_error(op, &err, timeout)),
-        }
-    }
-    unreachable!()
-}
-
-pub(crate) fn build_post_request(path: &str, extra_headers: &str, body: &[u8]) -> Vec<u8> {
-    let (hdr, len) = (client_headers(), body.len());
-    let mut req = format!(
-        "POST {path} HTTP/1.1\r\nHost: localhost\r\n{hdr}{extra_headers}Content-Length: {len}\r\nConnection: close\r\n\r\n"
-    )
-    .into_bytes();
-    req.extend_from_slice(body);
-    req
-}
-
-pub(crate) fn post_json_admin(socket: &Path, path: &str, body: &Value) -> Result<String, String> {
-    post_json_admin_as(socket, path, body, None)
-}
-
-pub(crate) fn post_json_admin_as(
-    socket: &Path,
-    path: &str,
-    body: &Value,
-    app_id: Option<&str>,
-) -> Result<String, String> {
-    let body = serde_json::to_vec(body).map_err(|e| format!("failed to encode JSON: {e}"))?;
-    let extra = match app_id {
-        Some(app) => {
-            if app.contains(['\r', '\n']) {
-                return Err("invalid app id".into());
-            }
-            format!(
-                "{}: {app}\r\nContent-Type: application/json\r\n",
-                lastdb_api::limits::headers::X_LASTDB_APP
-            )
-        }
-        None => "Content-Type: application/json\r\n".to_owned(),
-    };
-    request_with_timeout(
-        socket,
-        &build_post_request(path, &extra, &body),
-        lastdb_node::lastdb_uds::admin_handler_timeout(),
-    )
-}
-
-pub(crate) enum PostOutcome {
-    Ok(Vec<u8>),
-    Status { status: u16, message: String },
-    Unavailable(String),
-    Failed(String),
-}
-
-pub(crate) fn post_json_outcome(
-    socket: &Path,
-    path: &str,
-    body: &Value,
-    timeout: Duration,
-    label: &str,
-) -> PostOutcome {
-    post_json_outcome_with_headers(
-        socket,
-        path,
-        body,
-        "Content-Type: application/json\r\n",
-        timeout,
-        label,
-    )
-}
-
-pub(crate) fn post_json_outcome_with_headers(
-    socket: &Path,
-    path: &str,
-    body: &Value,
-    extra_headers: &str,
-    timeout: Duration,
-    label: &str,
-) -> PostOutcome {
-    let body = match serde_json::to_vec(body) {
-        Ok(bytes) => bytes,
-        Err(error) => return PostOutcome::Failed(format!("failed to encode JSON: {error}")),
-    };
-    let req = build_post_request(path, extra_headers, &body);
-    let resp = match raw_io(socket, &req, timeout) {
-        Ok(resp) => resp,
-        Err((op @ "connect to daemon socket", err, _))
-            if matches!(
-                err.kind(),
-                ErrorKind::NotFound | ErrorKind::ConnectionRefused | ErrorKind::PermissionDenied
-            ) =>
-        {
-            return PostOutcome::Unavailable(format_socket_io_error(op, &err, timeout));
-        }
-        Err((op, err, _)) => return PostOutcome::Failed(format_socket_io_error(op, &err, timeout)),
-    };
-    let Some(end) = resp.windows(4).position(|w| w == b"\r\n\r\n") else {
-        return PostOutcome::Failed(format!("{label} response had no body"));
-    };
-    let head = match std::str::from_utf8(&resp[..end]) {
-        Ok(head) => head,
-        Err(error) => {
-            return PostOutcome::Failed(format!("invalid {label} response headers: {error}"));
-        }
-    };
-    let line = head.lines().next().unwrap_or("<empty response>");
-    let status = line
-        .split_whitespace()
-        .nth(1)
-        .and_then(|code| code.parse::<u16>().ok());
-    let body_bytes = &resp[end + 4..];
-    if status == Some(200) {
-        return PostOutcome::Ok(body_bytes.to_vec());
-    }
-    let body_text = String::from_utf8_lossy(body_bytes).trim().to_owned();
-    let message = serde_json::from_str::<Value>(&body_text)
-        .ok()
-        .and_then(|v| {
-            v.get("error")
-                .and_then(|err| {
-                    err.as_str()
-                        .or_else(|| err.get("message").and_then(Value::as_str))
-                })
-                .map(str::to_owned)
-        })
-        .unwrap_or_else(|| format!("{label} returned {line}: {body_text}"));
-    match status {
-        Some(status) => PostOutcome::Status { status, message },
-        None => PostOutcome::Failed(message),
-    }
-}
-
-pub(crate) fn post_json_with_timeout(
-    socket: &Path,
-    path: &str,
-    body: &Value,
-    timeout: Duration,
-) -> Result<String, String> {
-    post_json_with_id(socket, path, body, timeout, None)
-}
-
-pub(crate) fn post_json_with_id(
-    socket: &Path,
-    path: &str,
-    body: &Value,
-    timeout: Duration,
-    id: Option<Uuid>,
-) -> Result<String, String> {
-    let body = serde_json::to_vec(body).map_err(|e| format!("failed to encode JSON: {e}"))?;
-    let extra = if let Some(id) = id {
-        format!("Idempotency-Key: {id}\r\nContent-Type: application/json\r\n")
-    } else {
-        "Content-Type: application/json\r\n".into()
-    };
-    request_with_timeout(socket, &build_post_request(path, &extra, &body), timeout)
-}
-
-pub(crate) fn request_with_timeout_bytes(
-    socket: &Path,
-    bytes: &[u8],
-    timeout: Duration,
-) -> Result<Vec<u8>, String> {
-    raw_io(socket, bytes, timeout).map_err(|(op, err, _)| format_socket_io_error(op, &err, timeout))
-}
-
-pub(crate) fn request_with_timeout(
-    socket: &Path,
-    bytes: &[u8],
-    timeout: Duration,
-) -> Result<String, String> {
-    String::from_utf8(request_with_timeout_bytes(socket, bytes, timeout)?)
-        .map_err(|e| format!("failed to decode response: {e}"))
-}
+type RawErr = (&'static str, std::io::Error, Duration);
 
 fn raw_io(socket: &Path, bytes: &[u8], timeout: Duration) -> Result<Vec<u8>, RawErr> {
     let zero = |op| move |e| (op, e, Duration::ZERO);
@@ -247,149 +269,79 @@ fn raw_io(socket: &Path, bytes: &[u8], timeout: Duration) -> Result<Vec<u8>, Raw
     Ok(resp)
 }
 
-fn format_socket_io_error(op: &str, err: &std::io::Error, timeout: Duration) -> String {
+fn socket_error(socket: &Path, op: &str, err: &std::io::Error, timeout: Duration) -> Error {
     if matches!(
         err.kind(),
         ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
     ) {
         let secs = timeout.as_secs().max(1);
-        format!("client timeout after {secs}s while waiting to {op} (daemon may still be working). This is the CLI socket deadline, not node backpressure. Raise it with LASTDB_UDS_ADMIN_TIMEOUT_SECS=<secs> in the environment — the CLI and the daemon both read it, so server and client stay matched. Some subcommands also accept --timeout <secs>; not all define it.")
-    } else {
-        format!("failed to {op}: {err}")
+        return Error::new(
+            ErrorCode::Busy,
+            format!("client timeout after {secs}s while waiting to {op} (daemon may still be working). This is the CLI socket deadline, not node backpressure. Raise it with LASTDB_UDS_ADMIN_TIMEOUT_SECS=<secs> in the environment — the CLI and the daemon both read it, so server and client stay matched."),
+        );
     }
+    Error::new(
+        ErrorCode::Internal,
+        format!("failed to {op} at {}: {err}", socket.display()),
+    )
 }
 
-pub(crate) fn probe_health(socket: &Path) -> Result<(), String> {
-    let raw = get_path_retry(socket, "/health", Duration::from_secs(2))?;
-    let line = raw.lines().next().unwrap_or("");
-    (line.starts_with("HTTP/1.1 200") || line.starts_with("HTTP/1.0 200"))
-        .then_some(())
-        .ok_or_else(|| format!("unexpected /health status: {line}"))
+/// The status code and the body of one HTTP response.
+fn split_response<'a>(response: &'a [u8], route: &str) -> Result<(u16, &'a [u8]), Error> {
+    let bad = |what: &str| Error::new(ErrorCode::Internal, format!("the {route} response {what}"));
+    let end = response
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or_else(|| bad("has no body"))?;
+    let head = std::str::from_utf8(&response[..end]).map_err(|_| bad("headers are not UTF-8"))?;
+    let status = head
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .ok_or_else(|| bad("has no status line"))?;
+    Ok((status, &response[end + 4..]))
 }
 
-pub(crate) fn require_reachable(socket: &Path) -> Result<(), String> {
-    probe_health(socket).map_err(|_| {
-        format!(
-            "lastdbd not reachable at {} — start the daemon first",
-            socket.display()
-        )
-    })
-}
-
-pub(crate) fn split_http_200<'a>(resp: &'a [u8], label: &str) -> Result<&'a [u8], String> {
-    let end = resp.windows(4).position(|w| w == b"\r\n\r\n");
-    let head = std::str::from_utf8(end.map_or(resp, |i| &resp[..i]))
-        .map_err(|e| format!("invalid {label} response headers: {e}"))?;
-    let line = head.lines().next().unwrap_or("<empty response>");
-    if !line.starts_with("HTTP/1.1 200 ") {
-        let body = end.map_or_else(String::new, |i| {
-            String::from_utf8_lossy(&resp[i + 4..]).trim().to_owned()
-        });
-        return Err(format!("{label} returned {line}: {body}"));
-    }
-    Ok(&resp[end.ok_or_else(|| format!("{label} response had no body"))? + 4..])
-}
-
-pub(crate) fn parse_json_response(response: &str, label: &str) -> Result<Value, String> {
-    serde_json::from_slice(split_http_200(response.as_bytes(), label)?)
-        .map_err(|e| format!("invalid {label} JSON: {e}"))
-}
-
-pub(crate) fn parse_json_or_error(response: &str, label: &str) -> Result<Value, String> {
-    parse_json_response(response, label).map_err(|fallback| {
-        response
-            .split_once("\r\n\r\n")
-            .and_then(|(_, body)| serde_json::from_str::<Value>(body.trim()).ok())
-            .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_owned))
-            .unwrap_or(fallback)
-    })
-}
-
-pub(crate) fn resolve_client_home_and_socket(
-    data_dir: Option<PathBuf>,
-) -> Result<(PathBuf, PathBuf), String> {
-    let env_sock = data_dir
-        .is_none()
-        .then(|| std::env::var_os("LASTDB_SOCKET_PATH"))
-        .flatten()
-        .filter(|v| !v.is_empty());
-    let home = lastdb_node::host::resolve_home(data_dir)?;
-    let sock = if let Some(p) = env_sock {
-        lastdb_node::profile::paths::expand_tilde_path(p)?
-    } else {
-        lastdb_node::lastdb_uds::socket_path(&home)
+/// The query string of a `Body::Query` request: each present scalar member as `name=value`.
+/// Query requests are flat structs of optional scalars; any other member shape is refused.
+fn query_string<T: Serialize>(request: &T) -> Result<String, Error> {
+    let refuse = |message: String| Error::new(ErrorCode::InvalidRequest, message);
+    let members = match serde_json::to_value(request) {
+        Ok(serde_json::Value::Object(members)) => members,
+        Ok(_) => return Err(refuse("a query request must be an object".into())),
+        Err(error) => return Err(refuse(format!("cannot encode the query request: {error}"))),
     };
-    Ok((home, sock))
+    let mut parts = Vec::new();
+    for (name, value) in members {
+        let text = match value {
+            serde_json::Value::Null => continue,
+            serde_json::Value::String(text) => text,
+            serde_json::Value::Bool(flag) => flag.to_string(),
+            serde_json::Value::Number(number) => number.to_string(),
+            _ => return Err(refuse(format!("query member {name} is not a scalar"))),
+        };
+        parts.push(format!(
+            "{}={}",
+            percent_encode(&name),
+            percent_encode(&text)
+        ));
+    }
+    Ok(if parts.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", parts.join("&"))
+    })
 }
 
-/// Build, where it was read from, app API version, outbox format version, and
-/// the minimum app API version the node still reads registry lists for.
-///
-/// A running node whose `/api/version` reply has no `app_api_version` is older
-/// than this CLI. The error names that build and says to upgrade the node.
-/// It does not substitute the socket version. When no node answers, the app
-/// API versions are the constants compiled into this build.
-pub(crate) fn running_node(home: &Path) -> Result<(String, &'static str, u32, u32, u32), String> {
-    let sock = crate::app_sandbox::caller_is_sandboxed()
-        .then(|| std::env::var_os("LASTDB_SOCKET_PATH"))
-        .flatten()
-        .filter(|v| !v.is_empty())
-        .and_then(|v| lastdb_node::profile::paths::expand_tilde_path(v).ok())
-        .unwrap_or_else(|| lastdb_node::lastdb_uds::socket_path(home));
-    if let Ok(v) = get_path(&sock, "/api/version", Duration::from_secs(2))
-        .and_then(|raw| parse_json_response(&raw, "version"))
-    {
-        let u32_f = |k: &str| v.get(k)?.as_u64().and_then(|n| u32::try_from(n).ok());
-        if let (Some(b), Some(_socket_api), Some(o)) = (
-            v["build"].as_str(),
-            u32_f("api_version"),
-            u32_f("current_outbox_format_version"),
-        ) {
-            let Some(app_api) = u32_f("app_api_version") else {
-                return Err(format!(
-                    "the running node build {b} does not report app_api_version; upgrade the node before registry commands"
-                ));
-            };
-            // A node that does not report a minimum supports only its own version.
-            let min_app = u32_f("min_supported_app_api_version").unwrap_or(app_api);
-            return Ok((b.to_string(), "socket", app_api, o, min_app));
+fn percent_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
         }
     }
-    let (app_api, outbox, min_app) = (
-        lastdb_node::version::APP_API_VERSION,
-        lastdb_node::version::CURRENT_OUTBOX_FORMAT_VERSION,
-        lastdb_node::version::MIN_SUPPORTED_APP_API_VERSION,
-    );
-    let sibling = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|p| p.join("lastdbd")));
-    for c in sibling.into_iter().chain([PathBuf::from("lastdbd")]) {
-        let Ok(out) = ProcessCommand::new(c)
-            .arg("--version")
-            .env("RUST_LOG", "off")
-            .output()
-        else {
-            continue;
-        };
-        if !out.status.success() {
-            continue;
-        }
-        for l in String::from_utf8_lossy(&out.stdout).lines() {
-            if let Some(b) = l
-                .trim()
-                .strip_prefix("lastdbd ")
-                .map(str::trim)
-                .filter(|b| !b.is_empty())
-            {
-                return Ok((b.to_string(), "lastdbd", app_api, outbox, min_app));
-            }
-        }
-    }
-    Ok((
-        lastdb_node::version::build_version().to_string(),
-        "cli",
-        app_api,
-        outbox,
-        min_app,
-    ))
+    out
 }

@@ -13,11 +13,13 @@ pub struct AppBindExtensionRequest {
     /// Registered target app id to bind a socket for.
     pub app: String,
     /// Optional database id or alias to scope the target app socket to.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub database: Option<String>,
     /// Optional launcher session directory name (`lastdb-launched-<32hex>`) under `/tmp`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub launcher_dir: Option<String>,
 }

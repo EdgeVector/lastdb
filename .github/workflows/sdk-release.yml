@@ -1,9 +1,10 @@
 name: SDK release
 
-# Releases @lastdb/app-sdk to npm and lastdb_app_client to crates.io.
+# Releases @lastdb/app-sdk to npm, and the contract crate lastdb_api then lastdb_app_client to crates.io.
+# The client depends on lastdb_api, so lastdb_api is packaged and published first.
 # Runbook: docs/runbooks/app-sdk-release.md.
 #
-# - pull_request (SDK or this file changed): check, pack one exact .tgz artifact, and prove both SDKs.
+# - pull_request (SDK or this file changed): check, pack one exact .tgz artifact, and package both crates.
 # - push of a tag `sdk-v<version>`: the same checks, then publish that exact .tgz to npm and the crate
 #   to crates.io after verifying the commit is on main with a passed `ci-required` check, then attach
 #   the same .tgz and SHA256SUMS to the GitHub release.
@@ -12,7 +13,7 @@ name: SDK release
 #
 # Credentials (owner-created, see the runbook): either npm "trusted publishing" for this
 # repository and workflow (no secret), or the repository secret NPM_TOKEN. The workflow uses
-# NPM_TOKEN when it exists and the GitHub OIDC token otherwise. The Rust job
+# NPM_TOKEN when it exists and the GitHub OIDC token otherwise. The Rust job (both crates)
 # uses crates.io trusted publishing (no secret). CARGO_REGISTRY_TOKEN is only a fallback if set.
 on:
   pull_request:
@@ -23,15 +24,17 @@ on:
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
       - 'LICENSE'
-      - 'scripts/lints/app_api_types.py'
-      - 'scripts/lints/app_client_types.py'
+      - 'scripts/ci/sdk_model.py'
+      - 'scripts/ci/ts_sdk_gen.py'
       - 'scripts/lints/sdk_interface.py'
       - 'scripts/release/sdk_package_check.py'
-      - 'scripts/release/sdk_floor.py'
       - 'scripts/release/nightly_package.py'
       - 'scripts/release/nightly_probe.py'
+      - 'scripts/release/packaged_sdks.py'
+      - 'scripts/release/sdk_contract_copy.sh'
       - 'contracts/snapshots/lastdb-app-api.openapi.json'
-      - 'contracts/lastdb_api/src/**'
+      - 'contracts/snapshots/lastdb-owner-api.openapi.json'
+      - 'contracts/lastdb_api/**'
       - '.github/workflows/sdk-release.yml'
   push:
     tags: ['sdk-v*']
@@ -78,18 +81,15 @@ jobs:
         run: |
           node --version
           npm --version
-      - name: Contract types and SDK interface checks
-        run: |
-          set -euo pipefail
-          python3 scripts/lints/app_api_types.py --check
-          python3 scripts/lints/app_client_types.py --check
-          python3 scripts/lints/sdk_interface.py
+      - name: SDK interface check
+        run: python3 scripts/lints/sdk_interface.py
       - name: npm ci
         working-directory: lastdb_app_sdk
         run: npm ci --no-audit --no-fund
       - name: npm audit
         working-directory: lastdb_app_sdk
         run: npm audit --audit-level=moderate
+      # Each script runs `npm run generate` first: the client is generated from the snapshots.
       - name: Typecheck, lint, build
         working-directory: lastdb_app_sdk
         run: |
@@ -129,6 +129,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       version: ${{ steps.package-version.outputs.version }}
+      api_version: ${{ steps.package-version.outputs.api_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -145,6 +146,7 @@ jobs:
 
           crate = tomllib.loads(Path("lastdb_app_client/Cargo.toml").read_text())["package"]
           version = crate["version"]
+          api_version = tomllib.loads(Path("contracts/lastdb_api/Cargo.toml").read_text())["package"]["version"]
           npm_version = json.loads(Path("lastdb_app_sdk/package.json").read_text())["version"]
           if version != npm_version:
               raise SystemExit(f"Rust SDK {version} differs from TypeScript SDK {npm_version}")
@@ -154,87 +156,20 @@ jobs:
                   raise SystemExit(f"Tag {tag} differs from SDK version {version}")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               print(f"version={version}", file=output)
+              print(f"api_version={api_version}", file=output)
           PY
-      - name: Package and build the packaged crate
-        run: cargo package --locked --registry crates-io -p lastdb_app_client
-
-  sdk-floor:
-    name: Packaged SDKs on the supported node floor
-    needs: [check, check-rust]
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-      - uses: ./.github/actions/setup-rust
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: sdk-npm-tarball-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/sdk-artifact
-      - name: Exercise exact uploaded tarball and packaged crate over the app socket
-        env:
-          TARBALL_NAME: ${{ needs.check.outputs.tarball_name }}
-          TARBALL_SHA256: ${{ needs.check.outputs.tarball_sha256 }}
-        run: |
-          set -euo pipefail
-          (cd "$RUNNER_TEMP/sdk-artifact" && shasum -a 256 --check SHA256SUMS)
-          python3 - <<'PY'
-          import os
-          import shutil
-          import sys
-          import tarfile
-          import tomllib
-          from pathlib import Path
-
-          sys.path.insert(0, "scripts/release")
-          import sdk_floor
-          from nightly_package import digest
-          from nightly_probe import SDK_REPO, run_sdk_command
-
-          tarball_src = Path(os.environ["RUNNER_TEMP"]) / "sdk-artifact" / os.environ["TARBALL_NAME"]
-          expected_sha = os.environ["TARBALL_SHA256"]
-          actual_sha = digest(tarball_src)
-          if actual_sha != expected_sha:
-              raise SystemExit(f"Uploaded tarball SHA-256 mismatch: {actual_sha} != {expected_sha}")
-
-          def use_uploaded_tarball(work: Path):
-              version = tomllib.loads((SDK_REPO / "lastdb_app_client/Cargo.toml").read_text())["package"]["version"]
-              tarball = work / tarball_src.name
-              shutil.copy2(tarball_src, tarball)
-              cargo_target = work / "cargo-package"
-              run_sdk_command(
-                  ["cargo", "package", "--locked", "--no-verify", "--registry", "crates-io", "-p", "lastdb_app_client"],
-                  SDK_REPO,
-                  os.environ | {"CARGO_TARGET_DIR": str(cargo_target)},
-              )
-              name = f"lastdb_app_client-{version}"
-              package = cargo_target / "package" / f"{name}.crate"
-              with tarfile.open(package) as archive:
-                  archive.extractall(work, filter="data")
-              return version, tarball, work / name, digest(package)
-
-          sdk_floor.package_sdks = use_uploaded_tarball
-          out = (Path(os.environ["RUNNER_TEMP"]) / "sdk-floor").resolve()
-          out.mkdir()
-          sdk_floor.prove(out)
-          PY
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: failure()
-        with:
-          name: sdk-floor-logs
-          path: ${{ runner.temp }}/sdk-floor/*/node.log
-          retention-days: 3
+      - name: Copy the OpenAPI snapshots into lastdb_app_client
+        run: scripts/release/sdk_contract_copy.sh
+      # One command packages both crates in dependency order: cargo verifies the client
+      # against the packaged lastdb_api before either is on crates.io. The client's build.rs
+      # generates the client from the copied snapshots. --allow-dirty: the copy is ignored by
+      # Git and Cargo counts an ignored file in the package as a change.
+      - name: Package and build lastdb_api, then lastdb_app_client
+        run: cargo package --locked --allow-dirty --registry crates-io -p lastdb_api -p lastdb_app_client
 
   publish:
     name: Publish to npm
-    needs: [check, check-rust, sdk-floor]
+    needs: [check, check-rust]
     if: >-
       github.repository == 'EdgeVector/lastdb' &&
       (github.ref_type == 'tag' ||
@@ -347,8 +282,8 @@ jobs:
           echo "Published $name@$version: https://www.npmjs.com/package/$name/v/$version" >> "$GITHUB_STEP_SUMMARY"
 
   publish-rust:
-    name: Publish to crates.io
-    needs: [check, check-rust, sdk-floor]
+    name: Publish lastdb_api and lastdb_app_client to crates.io
+    needs: [check, check-rust]
     if: >-
       github.repository == 'EdgeVector/lastdb' &&
       (github.ref_type == 'tag' ||
@@ -418,13 +353,40 @@ jobs:
         if: steps.bootstrap.outputs.available != 'true'
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: crates
-      - name: Publish and verify
+      - name: Publish lastdb_api first and verify
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}
+          API_VERSION: ${{ needs.check-rust.outputs.api_version }}
+        run: |
+          set -euo pipefail
+          if cargo info --registry crates-io "lastdb_api@$API_VERSION" > /dev/null 2>&1; then
+            echo "lastdb_api@$API_VERSION is already on crates.io; not published again"
+            exit 0
+          fi
+          cargo publish --locked --registry crates-io -p lastdb_api
+          verified=false
+          for attempt in 1 2 3 4 5 6; do
+            if cargo info --registry crates-io "lastdb_api@$API_VERSION"; then
+              verified=true
+              break
+            fi
+            echo "Waiting for crates.io sparse index propagation (attempt $attempt/6)..."
+            sleep 3
+          done
+          if [ "$verified" != "true" ]; then
+            echo "::error::lastdb_api@$API_VERSION did not appear in crates.io sparse index after 6 attempts"
+            exit 1
+          fi
+          echo "Published lastdb_api@$API_VERSION: https://crates.io/crates/lastdb_api/$API_VERSION" >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish lastdb_app_client and verify
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}
           CRATE_VERSION: ${{ needs.check-rust.outputs.version }}
         run: |
           set -euo pipefail
-          cargo publish --locked --registry crates-io -p lastdb_app_client
+          scripts/release/sdk_contract_copy.sh
+          # The copy is ignored by Git; Cargo counts an ignored file in the package as a change.
+          cargo publish --locked --allow-dirty --registry crates-io -p lastdb_app_client
           verified=false
           for attempt in 1 2 3 4 5 6; do
             if cargo info --registry crates-io "lastdb_app_client@$CRATE_VERSION"; then

@@ -74,9 +74,8 @@ pub(crate) fn check_data_dir(data_dir: Option<&Path>, command: &Command) -> Resu
 fn needs_existing_home(command: &Command) -> bool {
     matches!(
         command,
-        Command::Get { .. }
-            | Command::GetKeys(_)
-            | Command::Mutate { .. }
+        Command::Read { .. }
+            | Command::Write { .. }
             | Command::Ops { .. }
             | Command::Db(_)
             | Command::Admin(_)

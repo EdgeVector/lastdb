@@ -10,6 +10,7 @@ import threading
 import time
 
 from node import save
+import v1_records as v1  # noqa: E402  (node puts scripts/ on sys.path)
 from phases import capture_phases, read_ops
 from process_counters import counter_delta, read_counters
 
@@ -40,7 +41,7 @@ def bucket(number):
 
 def benchmark_schema():
     return {
-        "source": "system_seed", "name": SCHEMA, "descriptive_name": SCHEMA,
+        "name": SCHEMA, "descriptive_name": SCHEMA,
         "schema_type": "HashRange",
         "record_keys": {"primary": {"kind": "hash_range", "range_type": "String"}, "alternates": {}},
         "fields": FIELDS, "field_types": dict.fromkeys(FIELDS, "String"),
@@ -58,9 +59,12 @@ def encoded(value):
     return json.dumps(value, separators=(",", ":")).encode()
 
 
+def record_key(number):
+    return {"hash": bucket(number), "range": key(number)}
+
+
 def read_request(numbers):
-    reads = [{"schema": SCHEMA, "key": {"hash": bucket(number), "range": key(number)}} for number in numbers]
-    return encoded({"reads": reads})
+    return encoded(v1.contract.read_request([v1.point(SCHEMA, record_key(number)) for number in numbers]))
 
 
 def read_rows(result):
@@ -76,17 +80,19 @@ def read_rows(result):
 
 
 def write_request(numbers, revision, insert):
+    """Creates, or replace drafts of title and body that the benchmark client fills with the current revision."""
+    if insert:
+        return encoded(v1.contract.write_request(
+            [v1.create_item(SCHEMA, record_key(number), fields(number, revision)) for number in numbers]))
     mutations = []
     for number in numbers:
         value = fields(number, revision)
-        if not insert:
-            value = {name: value[name] for name in ("title", "body")}
-        mutations.append({"type": "mutation", "schema": SCHEMA,
-                          "mutation_type": "create" if insert else "update",
-                          "durability": "durable",
-                          "key_value": {"hash": bucket(number), "range": key(number)},
-                          "fields_and_values": value})
+        mutations.append(v1.replace_item(SCHEMA, record_key(number), {name: value[name] for name in ("title", "body")}))
     return encoded({"mutations": mutations})
+
+
+def seed_request():
+    return v1.contract.build("SeedSystemSchemaRequest", isolated_copy=True, schema=benchmark_schema())
 
 
 def validate_read(result, numbers):
@@ -132,7 +138,7 @@ class Workload:
         self.raw = gzip.open(output / "samples.jsonl.gz", "wt")
 
     def seed(self):
-        self.node.call("/api/schemas/seed-system", {"isolated_copy": True, "schema": benchmark_schema()})
+        self.node.call("/api/schemas/seed-system", seed_request())
         for start in range(0, self.recipe["records"], 128):
             numbers = list(range(start, min(start + 128, self.recipe["records"])))
             result, _, _ = self.node.call("/v1/write", write_request(numbers, "seed", True))
@@ -144,13 +150,13 @@ class Workload:
             self.validate_write(result, len(numbers))
         self.spread_order = list(range(SPREAD_BASE, SPREAD_BASE + spread))
         random.Random(spread).shuffle(self.spread_order)
-        result, _, _ = self.node.call("/api/db/flush", {})
+        result, _, _ = self.node.call("/api/db/flush", method="POST")
         if result.get("durable") is not True:
             raise RuntimeError("The generated seed lacks a durable flush")
         # Reopen the same owned home. No seeded record remains warm.
         self.node.stop()
         self.node.start()
-        result, _, _ = self.node.call("/api/admin/shed", {})
+        result, _, _ = self.node.call("/api/admin/shed", method="POST")
         boundary = result["shed"]
         save(self.output / "cold-boundary.json", boundary)
         if boundary.get("error") or boundary.get("target_met") is not True:

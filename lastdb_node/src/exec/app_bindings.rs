@@ -8,11 +8,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use fold_db::access::AccessContext;
+use lastdb_api::{
+    AppBindExtensionReply, AppBindExtensionRequest, AppBindReply, AppBindRequest, Error,
+};
 
 use super::{reply, UdsServer};
 use crate::host::app_grants::{AppGrant, AppGrants};
 use crate::host::Host;
-use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
+use crate::lastdb_uds::uds_http::UdsRequest;
 use crate::lastdb_uds::UdsSocket;
 
 const MAX_BINDINGS: usize = 256;
@@ -236,20 +239,22 @@ impl AppBindings {
 
     pub(super) fn app_bind_route(
         &self,
+        bind: AppBindExtensionRequest,
         req: &UdsRequest,
         host: &Host,
         calling_grant: Option<&AppGrant>,
-    ) -> UdsResponse {
-        super::app_bindings_ext::serve_app_bind(self, req, host, calling_grant)
+    ) -> Result<AppBindExtensionReply, Error> {
+        super::app_bindings_ext::serve_app_bind(self, bind, req, host, calling_grant)
     }
 
     pub(super) fn bind_route(
         &self,
+        bind: AppBindRequest,
         req: &UdsRequest,
         ctx: &AccessContext,
         host: &Host,
-    ) -> UdsResponse {
-        super::app_bindings_ext::serve_owner_bind(self, req, ctx, host)
+    ) -> Result<AppBindReply, Error> {
+        super::app_bindings_ext::serve_owner_bind(self, bind, req, ctx, host)
     }
 
     pub(super) fn start_in(

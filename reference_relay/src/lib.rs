@@ -108,32 +108,6 @@ struct Cli {
     /// serve ranges. Only the proof uses it.
     #[arg(long)]
     download_ignore_range: bool,
-    /// The revision this relay names in `X-LastDB-Relay-Revision`: `1.<n>` at most the revision
-    /// of this build, to act as a relay of that older revision, or `none` to name none, as a relay
-    /// from before revisions. The default is the revision of this build. Only the proof uses it.
-    #[arg(long)]
-    announce_revision: Option<String>,
-}
-
-/// The value of `X-LastDB-Relay-Revision` this relay sends, `None` to send none.
-fn announced_revision(option: Option<&str>) -> Result<Option<HeaderValue>, String> {
-    let value = match option {
-        None => relay_protocol::revision(),
-        Some("none") => return Ok(None),
-        Some(value) => match relay_protocol::parse_revision(value) {
-            Some(revision) if revision <= relay_protocol::REVISION => value.trim().to_owned(),
-            _ => {
-                return Err(format!(
-                    "--announce-revision {value:?}: expected none or {}.<n> up to {}",
-                    relay_protocol::PROTOCOL,
-                    relay_protocol::revision()
-                ))
-            }
-        },
-    };
-    HeaderValue::from_str(&value)
-        .map(Some)
-        .map_err(|e| format!("--announce-revision: {e}"))
 }
 
 /// Run the independent reference-relay program with its full CLI.
@@ -168,7 +142,10 @@ async fn serve(
     announce_file: bool,
     ready: Option<tokio::sync::oneshot::Sender<SocketAddr>>,
 ) -> Result<(), String> {
-    let announced = announced_revision(cli.announce_revision.as_deref())?;
+    // lint:fn-size-ok the relay's one setup sequence (store, routes, listener); unchanged in
+    // shape, one line longer since the revision header became fixed.
+    let announced =
+        HeaderValue::from_str(&relay_protocol::revision()).map_err(|e| e.to_string())?;
     let store = Store::open(cli.data_dir.clone())
         .await
         .map_err(|e| format!("open data-dir: {e:?}"))?;
@@ -279,19 +256,19 @@ async fn run_detached(request: Request, next: Next) -> Response {
 }
 
 /// Every answer of a protocol route, a refusal included, names the contract revision this relay
-/// serves (`relay_protocol::answer_headers::REVISION`), or none when `--announce-revision none`.
+/// serves (`relay_protocol::answer_headers::REVISION`).
 /// The object-store stand-in routes are not protocol routes and do not.
 async fn announce_revision(
-    State(announced): State<Option<HeaderValue>>,
+    State(announced): State<HeaderValue>,
     request: Request,
     next: Next,
 ) -> Response {
     let protocol = Route::from_path(request.uri().path()).is_some();
     let mut response = next.run(request).await;
-    if let Some(value) = announced.filter(|_| protocol) {
+    if protocol {
         response
             .headers_mut()
-            .insert(relay_protocol::answer_headers::REVISION, value);
+            .insert(relay_protocol::answer_headers::REVISION, announced);
     }
     response
 }

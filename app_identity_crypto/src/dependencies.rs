@@ -9,8 +9,6 @@ use lastdb_cloud_api::registry::VersionedInterfaceListEntry;
 pub trait DependencyDeclaration {
     /// Validated npm requirements for one app declaration.
     fn requirements(&self, app_id: &str) -> Result<BTreeMap<String, String>, String>;
-    /// Whether the declaration requires a version-aware catalogue.
-    fn is_versioned(&self) -> bool;
 }
 
 /// Read validated requirements from a signed canonical listing.
@@ -31,18 +29,8 @@ impl DependencyRequirements for VersionedInterfaceListEntry {
 impl DependencyDeclaration for Dependencies {
     /// Validate app ids, uniqueness, size and every npm range before use.
     fn requirements(&self, app_id: &str) -> Result<BTreeMap<String, String>, String> {
-        let requirements: BTreeMap<String, String> = match self {
-            Self::Legacy(names) => {
-                if !crate::valid_dependencies(app_id, names) {
-                    return Err("dependencies contain an invalid, duplicate or self app id".into());
-                }
-                names
-                    .iter()
-                    .map(|name| (name.clone(), "*".into()))
-                    .collect()
-            }
-            Self::Ranges(ranges) => ranges.clone(),
-        };
+        let Self::Ranges(requirements) = self;
+        let requirements = requirements.clone();
         if requirements.len() > crate::MAX_DEPENDENCIES {
             return Err("dependencies exceed the maximum of 256 apps".into());
         }
@@ -59,11 +47,6 @@ impl DependencyDeclaration for Dependencies {
                 .map_err(|e| format!("invalid npm range for dependency '{name}': {e}"))?;
         }
         Ok(requirements)
-    }
-
-    /// Versioned declarations require the v2 catalogue; old clients cannot ignore them.
-    fn is_versioned(&self) -> bool {
-        matches!(self, Self::Ranges(_))
     }
 }
 
@@ -86,22 +69,11 @@ pub fn compare_versions(left: &str, right: &str) -> Result<std::cmp::Ordering, S
     Ok(left.cmp(&right))
 }
 
-/// Check whether `version` satisfies a dependency requirement.
-///
-/// Legacy unversioned dependency arrays accept any valid SemVer release version,
-/// including prereleases on `next`; versioned npm ranges use strict npm matching.
-pub fn dependency_satisfies(version: &str, range: &str, legacy: bool) -> Result<bool, String> {
+/// Match a release against npm ranges, including caret, tilde and prerelease rules.
+pub fn npm_satisfies(version: &str, range: &str) -> Result<bool, String> {
     let version = node_semver::Version::parse(version)
         .map_err(|e| format!("invalid dependency release version '{version}': {e}"))?;
-    if legacy {
-        return Ok(true);
-    }
     let range = node_semver::Range::parse(range)
         .map_err(|e| format!("invalid npm dependency range '{range}': {e}"))?;
     Ok(range.satisfies(&version))
-}
-
-/// Match a release against npm ranges, including caret, tilde and prerelease rules.
-pub fn npm_satisfies(version: &str, range: &str) -> Result<bool, String> {
-    dependency_satisfies(version, range, false)
 }

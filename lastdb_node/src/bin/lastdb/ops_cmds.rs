@@ -5,9 +5,9 @@ use std::fmt::Write;
 use std::io::{self, Write as IoWrite};
 use std::time::Duration;
 
-use serde_json::Value;
+use lastdb_api::{CliOpsJson, OpsCallRow, OpsSchemaRow, OpsWritePhases};
 
-use super::uds_client::{get_path, resolve_client_home_and_socket, split_http_200};
+use super::uds_client::{describe, resolve_client_home_and_socket, Client};
 
 #[path = "ops_cmds/since.rs"]
 mod since;
@@ -24,21 +24,40 @@ pub(super) fn ops(
         return since::ops_since(data_dir, window, by_count, json);
     }
     let (_, socket) = resolve_client_home_and_socket(data_dir)?;
-    let raw = get_path(&socket, "/api/ops", TIMEOUT)?;
-    let body = split_http_200(raw.as_bytes(), "ops")?;
+    let reply: CliOpsJson = Client::at(socket)
+        .timeout(TIMEOUT)
+        .get::<lastdb_api::route::OpsRoute>()
+        .map_err(|error| format!("ops: {}", describe(&error)))?;
     if json {
-        IoWrite::write_all(&mut io::stdout(), body).map_err(|error| format!("ops: {error}"))?;
-        return Ok(());
+        return write_json_line(&reply);
     }
-    let value: Value =
-        serde_json::from_slice(body).map_err(|error| format!("invalid ops JSON: {error}"))?;
-    print_tables(&value, by_count, false)
+    print_tables(
+        &reply.calls,
+        &reply.schemas,
+        reply.write_phases.as_ref(),
+        by_count,
+        false,
+    );
+    Ok(())
+}
+
+/// Write one contract value as one JSON line on stdout.
+fn write_json_line<T: serde::Serialize>(value: &T) -> Result<(), String> {
+    let mut out = serde_json::to_vec(value).map_err(|error| format!("ops: {error}"))?;
+    out.push(b'\n');
+    IoWrite::write_all(&mut io::stdout(), &out).map_err(|error| format!("ops: {error}"))
 }
 
 /// The call, schema and write phase tables. `mean` adds a mean column to the call table.
-fn print_tables(value: &Value, by_count: bool, mean: bool) -> Result<(), String> {
-    let mut calls = call_lines(array(value, "calls")?)?;
-    let mut schemas = schema_lines(array(value, "schemas")?)?;
+fn print_tables(
+    calls: &[OpsCallRow],
+    schemas: &[OpsSchemaRow],
+    phases: Option<&OpsWritePhases>,
+    by_count: bool,
+    mean: bool,
+) {
+    let mut calls = call_lines(calls);
+    let mut schemas = schema_lines(schemas);
     sort_calls(&mut calls, by_count);
     sort_schemas(&mut schemas, by_count);
     let call_rows: Vec<Vec<String>> = calls.iter().map(|line| line.cells(mean)).collect();
@@ -58,38 +77,38 @@ fn print_tables(value: &Value, by_count: bool, mean: bool) -> Result<(), String>
         &schema_rows,
         &[false, false, false, true, true],
     );
-    // A daemon older than this command sends no phases.
-    if let Some(phases) = value.get("write_phases") {
+    if let Some(phases) = phases {
         println!();
-        print_write_phases(phases)?;
+        print_write_phases(phases);
     }
-    Ok(())
 }
 
 /// One line for each phase of `/v1/write`: committed writes, mean, total, and the slowest
 /// single value of that phase.
-fn print_write_phases(value: &Value) -> Result<(), String> {
-    let writes = number(value, "writes")?;
-    let mut rows = Vec::new();
-    for phase in array(value, "phases")? {
-        let total_ns = number(phase, "total_ns")?;
-        let mean = total_ns
-            .checked_div(writes)
-            .map_or_else(|| "-".to_owned(), format_ns);
-        rows.push(vec![
-            text(phase, "phase")?.to_owned(),
-            writes.to_string(),
-            mean,
-            format_ns(total_ns),
-            format_ns(number(phase, "slowest_ns")?),
-        ]);
-    }
+fn print_write_phases(value: &OpsWritePhases) {
+    let writes = value.writes;
+    let rows: Vec<Vec<String>> = value
+        .phases
+        .iter()
+        .map(|phase| {
+            let mean = phase
+                .total_ns
+                .checked_div(writes)
+                .map_or_else(|| "-".to_owned(), format_ns);
+            vec![
+                phase.phase.clone(),
+                writes.to_string(),
+                mean,
+                format_ns(phase.total_ns),
+                format_ns(phase.slowest_ns),
+            ]
+        })
+        .collect();
     write_table(
         &["write phase", "writes", "mean", "total", "slowest"],
         &rows,
         &[false, true, true, true, true],
     );
-    Ok(())
 }
 
 struct CallLine {
@@ -143,34 +162,30 @@ impl SchemaLine {
     }
 }
 
-fn call_lines(rows: &[Value]) -> Result<Vec<CallLine>, String> {
+fn call_lines(rows: &[OpsCallRow]) -> Vec<CallLine> {
     rows.iter()
-        .map(|row| {
-            Ok(CallLine {
-                caller: text(row, "caller")?.to_owned(),
-                client: client_text(row)?,
-                call: text(row, "call")?.to_owned(),
-                count: number(row, "count")?,
-                items: number(row, "items")?,
-                total_ns: number(row, "total_ns")?,
-                slowest_ns: number(row, "slowest_ns")?,
-                refused: refused_text(row)?,
-            })
+        .map(|row| CallLine {
+            caller: row.caller.clone(),
+            client: row.client.clone().unwrap_or_default(),
+            call: row.call.clone(),
+            count: row.count,
+            items: row.items,
+            total_ns: row.total_ns,
+            slowest_ns: row.slowest_ns,
+            refused: refused_text(&row.refused),
         })
         .collect()
 }
 
-fn schema_lines(rows: &[Value]) -> Result<Vec<SchemaLine>, String> {
+fn schema_lines(rows: &[OpsSchemaRow]) -> Vec<SchemaLine> {
     rows.iter()
-        .map(|row| {
-            Ok(SchemaLine {
-                caller: text(row, "caller")?.to_owned(),
-                client: client_text(row)?,
-                schema: text(row, "schema")?.to_owned(),
-                op: text(row, "op")?.to_owned(),
-                items: number(row, "items")?,
-                total_ns: number(row, "total_ns")?,
-            })
+        .map(|row| SchemaLine {
+            caller: row.caller.clone(),
+            client: row.client.clone().unwrap_or_default(),
+            schema: row.schema.clone(),
+            op: row.op.clone(),
+            items: row.items,
+            total_ns: row.total_ns,
         })
         .collect()
 }
@@ -214,54 +229,17 @@ fn sort_schemas(rows: &mut [SchemaLine], by_count: bool) {
     });
 }
 
-fn array<'a>(value: &'a Value, key: &str) -> Result<&'a [Value], String> {
-    value
-        .get(key)
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .ok_or_else(|| format!("ops response has no {key} array"))
-}
-
-fn text<'a>(row: &'a Value, key: &str) -> Result<&'a str, String> {
-    row.get(key)
-        .and_then(Value::as_str)
-        .ok_or_else(|| format!("ops row has no {key}"))
-}
-
-fn number(row: &Value, key: &str) -> Result<u64, String> {
-    row.get(key)
-        .and_then(Value::as_u64)
-        .ok_or_else(|| format!("ops row has no {key}"))
-}
-
-fn client_text(row: &Value) -> Result<String, String> {
-    match row.get("client") {
-        Some(Value::Null) => Ok(String::new()),
-        Some(Value::String(value)) => Ok(value.to_owned()),
-        _ => Err("ops row has no client".to_owned()),
-    }
-}
-
-fn refused_text(row: &Value) -> Result<String, String> {
-    let object = row
-        .get("refused")
-        .and_then(Value::as_object)
-        .ok_or_else(|| "ops row has no refused object".to_owned())?;
-    let mut parts = Vec::new();
-    for (code, count) in object {
-        let count = count
-            .as_u64()
-            .ok_or_else(|| format!("ops refused {code} is not a count"))?;
-        if count > 0 {
-            parts.push(format!("{code} {count}"));
-        }
-    }
-    parts.sort();
-    Ok(if parts.is_empty() {
+fn refused_text(refused: &std::collections::BTreeMap<String, u64>) -> String {
+    let parts: Vec<String> = refused
+        .iter()
+        .filter(|(_, count)| **count > 0)
+        .map(|(code, count)| format!("{code} {count}"))
+        .collect();
+    if parts.is_empty() {
         "-".to_owned()
     } else {
         parts.join(", ")
-    })
+    }
 }
 
 fn shown_caller(caller: &str, client: &str) -> String {

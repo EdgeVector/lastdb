@@ -4,7 +4,6 @@
 use std::path::PathBuf;
 
 use lastdb_node::profile::endpoints::Environment;
-use serde_json::json;
 
 use super::args::UpgradeArgs;
 use super::config::Config;
@@ -82,9 +81,21 @@ pub(crate) fn run_upgrade(data_dir: Option<PathBuf>, args: &UpgradeArgs) -> Resu
 /// Print the one sentence (or the JSON object) and leave with the exit code.
 pub(super) fn emit(json: bool, outcome: &Outcome) -> Result<(), String> {
     if json {
+        /// The `--json` outcome of `lastdb upgrade`.
+        #[derive(serde::Serialize)]
+        struct OutcomeJson<'a> {
+            exit_code: i32,
+            result: &'a str,
+            message: &'a str,
+        }
         println!(
             "{}",
-            json!({"exit_code": outcome.code, "result": outcome.result, "message": outcome.message})
+            serde_json::to_string(&OutcomeJson {
+                exit_code: outcome.code,
+                result: outcome.result,
+                message: &outcome.message,
+            })
+            .unwrap_or_default()
         );
     } else if !outcome.message.is_empty() {
         println!("{}", outcome.message);
@@ -100,7 +111,10 @@ fn dispatch(paths: &Paths, args: &UpgradeArgs) -> Result<Outcome, String> {
     if args.status {
         let report = status::report(paths, &cfg, configured);
         if args.json {
-            println!("{report}");
+            println!(
+                "{}",
+                serde_json::to_string(&report).map_err(|e| e.to_string())?
+            );
         } else {
             status::print_report(&report);
         }

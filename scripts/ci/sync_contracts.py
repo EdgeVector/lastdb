@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Synchronize all 6 canonical contract snapshots and generated SDK bindings in order.
+"""Synchronize all 6 canonical contract snapshots and the socket surface snapshot.
+
+The SDK clients and the Python script contract module are generated from the snapshots at
+build time and are not committed, so nothing else is written.
 
 Usage:
   # Recommended (no local Cargo build, follows CLAUDE.md): download from a CI run
@@ -31,8 +34,6 @@ CRATE_GENERATORS = (
 
 PYTHON_WRITERS = (
     ["scripts/lints/api_surface.py", "--write"],
-    ["scripts/lints/app_api_types.py", "--write"],
-    ["scripts/lints/app_client_types.py", "--write"],
 )
 
 
@@ -78,7 +79,7 @@ def main() -> int:
     else:
         sync_local()
     run_writers()
-    print("All 6 contract snapshots and generated SDK bindings are synced.")
+    print("All 6 contract snapshots are synced.")
     return 0
 
 

@@ -47,8 +47,16 @@ pub(super) fn consent_summary_pretty(
 ) -> Result<String, String> {
     match access {
         Some(access) => {
-            serde_json::to_string_pretty(&serde_json::json!({ "access": access, "install": plan }))
-                .map_err(str_err)
+            #[derive(serde::Serialize)]
+            struct Summary<'a> {
+                access: &'a app_identity_crypto::Access,
+                install: &'a InstallPlan,
+            }
+            serde_json::to_string_pretty(&Summary {
+                access,
+                install: plan,
+            })
+            .map_err(str_err)
         }
         None => serde_json::to_string_pretty(plan).map_err(str_err),
     }
@@ -275,8 +283,7 @@ fn configure_restricted_env(
         .env("LASTDB_DATA_DIR", step_paths.probe_home.path())
         .env("LASTDB_APP_DATA", &step_paths.ctx.paths.data_dir)
         .env("TMPDIR", &step_paths.tmp)
-        .env_remove("LASTDB_SOCKET")
-        .env_remove("FOLDDB_SOCKET_PATH");
+        .env_remove("LASTDB_SOCKET");
     if phase == StepPhase::Registered {
         cmd.env("LASTDB_APP", app);
         if step_paths.has_access
@@ -359,15 +366,11 @@ fn app_paths(home: &Path, app: &str, phase: StepPhase) -> Result<StepPaths, Stri
     let probe_home = create_probe_home()?;
     #[cfg(unix)]
     if phase == StepPhase::Registered && ctx.paths.bound {
-        // Both names, so an app built with an SDK from before the rename finds it too.
-        for name in [
-            lastdb_node::lastdb_uds::SOCKET_FILE_NAME,
-            lastdb_node::lastdb_uds::LEGACY_OWNER_SOCKET_FILE_NAME,
-        ] {
-            let probe_sock = probe_home.path().join(name);
-            std::os::unix::fs::symlink(&ctx.paths.socket, &probe_sock)
-                .map_err(|error| format!("could not link {}: {error}", probe_sock.display()))?;
-        }
+        let probe_sock = probe_home
+            .path()
+            .join(lastdb_node::lastdb_uds::SOCKET_FILE_NAME);
+        std::os::unix::fs::symlink(&ctx.paths.socket, &probe_sock)
+            .map_err(|error| format!("could not link {}: {error}", probe_sock.display()))?;
     }
     Ok(StepPaths {
         ctx,

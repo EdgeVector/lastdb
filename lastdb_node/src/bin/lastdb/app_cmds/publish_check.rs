@@ -4,11 +4,13 @@ use super::publish_credentials::{self, RegistryAuth, RegistryTarget};
 use super::publish_plan::{plan_publish, PlanKey, PublishPlan};
 use super::publish_tarball::prepare_tarball;
 use super::{print_pretty_json, PublishArgs};
-use serde_json::{json, Value};
+use serde::Serialize;
+use serde_json::value::RawValue;
 use std::path::Path;
 use zeroize::Zeroizing;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 enum Status {
     Pass,
     Fail,
@@ -25,10 +27,26 @@ impl Status {
     }
 }
 
+/// One stage of a publish. Fields are in sorted order, the key order of the `--json` output.
+#[derive(Serialize)]
 struct Step {
+    detail: String,
     name: &'static str,
     status: Status,
-    detail: String,
+}
+
+/// What `lastdb app publish --check --json` prints. Fields are in sorted order, the key
+/// order the output had when it was built as a JSON object.
+#[derive(Serialize)]
+struct PublishCheckOutput<'a> {
+    checks: &'a [Step],
+    /// The exact canonical listing bytes that were signed; null when planning failed.
+    listing: Option<Box<RawValue>>,
+    listing_canonical: &'a str,
+    ok: bool,
+    publisher_sig: &'a str,
+    sent: bool,
+    tarball_sig: &'a str,
 }
 
 /// The record of the stages of a publish. A real publish builds one and drops it;
@@ -113,16 +131,16 @@ pub(super) fn check_registry_credential(
 
 /// The ownership check: a read of the owner endpoint, never the publish endpoint.
 fn check_ownership(steps: &mut Steps, plan: &PublishPlan<'_>, api_key: &str, key_source: &str) {
-    let app_id = plan.payload["app_id"].as_str().unwrap_or_default();
-    let version = plan.payload["app_version"].as_str().unwrap_or_default();
-    let sha = plan.payload["sha"].as_str().unwrap_or_default();
+    let app_id = plan.payload.app_id.as_str();
+    let version = plan.payload.app_version.as_str();
+    let sha = plan.payload.sha.as_str();
     let ours = plan.key.publisher_key();
     let owned = crate::block_on(
         "app owner read",
         publish_credentials::get_owned_app(&plan.target.url, api_key, key_source, app_id),
     );
     let result = match owned {
-        Ok((owned, _)) => {
+        Ok(owned) => {
             let meta = &owned.metadata;
             if meta.publisher_key != ours {
                 Err(format!(
@@ -196,18 +214,15 @@ fn check_account(steps: &mut Steps, home: &Path, plan: &PublishPlan<'_>) {
 pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
     let mut steps = Steps::default();
     let plan = plan_publish(home, args, &mut steps);
-    let mut listing = Value::Null;
+    let mut listing: Option<Box<RawValue>> = None;
     let mut canonical = String::new();
     let mut listing_sig = String::new();
     let mut tarball_sig = String::new();
     match &plan {
         Ok(plan) => {
             canonical = String::from_utf8_lossy(&plan.statement).into_owned();
-            listing = serde_json::from_slice(&plan.statement).unwrap_or(Value::Null);
-            listing_sig = plan.payload["publisher_sig"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned();
+            listing = RawValue::from_string(canonical.clone()).ok();
+            listing_sig = plan.payload.publisher_sig.clone();
             let tarball = steps.step(
                 "source_tarball",
                 prepare_tarball(&args.manifest, &plan.payload),
@@ -233,27 +248,25 @@ pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
     }
     let failed = steps.count(Status::Fail);
     if args.json {
-        print_pretty_json(&json!({
-            "ok": failed == 0,
-            "sent": false,
-            "checks": steps.0.iter().map(|s| json!({
-                "name": s.name, "status": s.status.as_str(), "detail": s.detail,
-            })).collect::<Vec<_>>(),
-            "listing": listing,
-            "listing_canonical": canonical,
-            "publisher_sig": listing_sig,
-            "tarball_sig": tarball_sig,
-        }));
+        print_pretty_json(&PublishCheckOutput {
+            checks: &steps.0,
+            listing,
+            listing_canonical: &canonical,
+            ok: failed == 0,
+            publisher_sig: &listing_sig,
+            sent: false,
+            tarball_sig: &tarball_sig,
+        });
     } else {
         println!("Publish check (no release uploaded or submitted)");
         if let Ok(plan) = &plan {
             println!(
                 "  {} {} @ {} ({}/{})",
-                plan.payload["app_id"].as_str().unwrap_or_default(),
-                plan.payload["app_version"].as_str().unwrap_or_default(),
-                plan.payload["sha"].as_str().unwrap_or_default(),
+                plan.payload.app_id,
+                plan.payload.app_version,
+                plan.payload.sha,
                 plan.target.target_env,
-                plan.payload["channel"].as_str().unwrap_or_default()
+                plan.payload.channel
             );
         }
         for s in &steps.0 {

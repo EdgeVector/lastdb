@@ -5,6 +5,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+from v1_records import contract
+
 APP = "contract-stdio"
 MARK = "managed-stdio-metadata-ok"
 STEP = """\
@@ -82,13 +84,16 @@ def exercise(app):
         if not isinstance(extensions, list) or not extensions or "mailbox" not in extensions:
             raise RuntimeError("the node does not advertise its app API extensions")
         manifest = {
-            "app_id": APP, "version": "0.0.1", "dependencies": {},
+            "app_id": APP, "version": "0.0.1", "app_api_version": contract.APP_API_VERSION,
+            "metadata": {"display_name": "Contract stdio", "description": "Managed stdio conformance app."},
             "access": {"read": [schema], "write": [schema], "extensions": extensions},
             "schemas": [{"name": schema, "schema_type": "Hash",
                          "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
-                         "fields": {"output_id": {"type": "String", "description": "Identifier of sample output."}}}],
+                         "fields": ["output_id"], "field_types": {"output_id": "String"},
+                         "field_descriptions": {"output_id": "Identifier of sample output."}}],
             "install": {"links": [{"source": "bin/" + APP, "command": APP}], "probe": [step]},
         }
+        contract.validate("AppManifest", manifest)
         (source / "lastdb-app.json").write_text(json.dumps(manifest) + "\n")
         command(node, environment, "app", "install", "--from-checkout", str(source),
                 "--accept-install", "--json")

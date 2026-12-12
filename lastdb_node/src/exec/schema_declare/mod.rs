@@ -9,30 +9,21 @@ mod retention;
 use fold_db::access::AccessContext;
 use fold_db::schema::types::DeclarativeSchemaDefinition;
 use fold_db::schema::{ManifestRetention, ManifestRetentionPlan};
-use serde::Deserialize;
-use serde_json::Value;
+use lastdb_api::{AppDeclareSchemaReply, AppDeclareSchemaRequest, DatabasesRetention, Error};
 
 use self::merge::{reconcile, CallerScope, MergeOutcome};
 use self::retention::{
     check_retention, finish_retention, validate_manifest_retention, ManifestRetentionLayout,
 };
 use super::calling_app::active_app;
-use super::reply::{render_typed, HostError};
+use super::reply::HostError;
 use crate::host::Host;
-use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
 
 struct Proposal {
     namespace: String,
     local_schema_id: String,
     catalog_schema: DeclarativeSchemaDefinition,
     retention: Option<ManifestRetention>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum SchemaSyncIntent {
-    #[default]
-    CatalogSync,
 }
 
 /// An app may list any schema in its manifest, not only ones under its own
@@ -70,72 +61,56 @@ fn normalize_proposal(
 /// Resolve the calling app id for cross-namespace enforcement.
 /// On `apps.sock`, `active_app()` is authoritative. On `owner.sock`, callers
 /// such as `lastdb app install` pass `X-LastDB-App` to attribute the installing app.
-fn calling_app_id(req: &UdsRequest) -> Option<String> {
+fn calling_app_id(header: Option<&str>) -> Option<String> {
     if let Some(app) = active_app() {
         return Some(app.app.clone());
     }
-    req.header(lastdb_api::limits::headers::X_LASTDB_APP)
+    header
         .map(str::trim)
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
 }
 
-pub(in crate::exec) async fn execute_apps_declare_schema_route(
-    req: &UdsRequest,
+fn manifest_retention(retention: &DatabasesRetention) -> ManifestRetention {
+    ManifestRetention {
+        ttl_days: retention.ttl_days,
+        ttl_seconds: retention.ttl_seconds,
+        confirm_expire_existing: retention.confirm_expire_existing,
+    }
+}
+
+/// `POST /api/apps/declare-schema`: declare one schema of an app in the database the request
+/// runs in. `caller` is the `X-LastDB-App` header of an owner-socket call.
+pub(in crate::exec) async fn declare(
+    request: AppDeclareSchemaRequest,
+    caller: Option<&str>,
     ctx: &AccessContext,
     host: &Host,
-) -> UdsResponse {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Req {
-        app_id: String,
-        schema: DeclarativeSchemaDefinition,
-        #[serde(default)]
-        intent: SchemaSyncIntent,
-        #[serde(default)]
-        retention: Option<ManifestRetention>,
+) -> Result<AppDeclareSchemaReply, Error> {
+    let retention = request.retention.as_ref().map(manifest_retention);
+    if let Some(ret) = retention {
+        ret.ttl().map_err(|e| HostError::new(400, e))?;
     }
-    let res = async {
-        let mut raw = serde_json::from_slice::<Value>(&req.body).map_err(|e| {
-            HostError::new(400, format!("invalid /api/apps/declare-schema body: {e}"))
-        })?;
-        if raw.pointer("/schema/retention").is_some() {
-            return Err(HostError::new(
-                400,
-                "retention must sit beside `schema` in the declare body, not inside it",
-            ));
-        }
-        // Expand field-object manifest syntax and refuse removed named keys
-        // before deserializing into the stored declaration shape.
-        if let Some(schema) = raw.get_mut("schema") {
-            schema_types::expand_manifest_schema(schema).map_err(|e| HostError::new(400, e))?;
-        }
-        let b: Req = serde_json::from_value(raw).map_err(|e| {
-            HostError::new(400, format!("invalid /api/apps/declare-schema body: {e}"))
-        })?;
-        if let Some(ret) = b.retention {
-            ret.ttl().map_err(|e| HostError::new(400, e))?;
-        }
-        let SchemaSyncIntent::CatalogSync = b.intent;
-        let d = normalize_proposal("app_id", &b.app_id, b.schema, b.retention)
-            .map_err(|e| HostError::new(400, e))?;
-        let caller = calling_app_id(req);
-        if let Some(app) = caller
-            .as_deref()
-            .filter(|app| *app != d.namespace && d.retention.is_some())
-        {
-            return Err(HostError::new(
-                403,
-                format!(
-                    "app '{app}' may not configure retention on namespace '{}'",
-                    d.namespace
-                ),
-            ));
-        }
-        dispatch_declare(host, &d, caller.as_deref(), &ctx.user_id).await
+    let schema = schema_types::DeclarativeSchemaDefinition::from_declared(request.schema)
+        .map(DeclarativeSchemaDefinition::from)
+        .map_err(|e| HostError::new(400, format!("invalid /api/apps/declare-schema body: {e}")))?;
+    let d = normalize_proposal("app_id", &request.app_id, schema, retention)
+        .map_err(|e| HostError::new(400, e))?;
+    let caller = calling_app_id(caller);
+    if let Some(app) = caller
+        .as_deref()
+        .filter(|app| *app != d.namespace && d.retention.is_some())
+    {
+        return Err(HostError::new(
+            403,
+            format!(
+                "app '{app}' may not configure retention on namespace '{}'",
+                d.namespace
+            ),
+        )
+        .into());
     }
-    .await;
-    render_typed(res, ctx)
+    Ok(dispatch_declare(host, &d, caller.as_deref(), &ctx.user_id).await?)
 }
 
 async fn dispatch_declare(

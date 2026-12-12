@@ -153,7 +153,7 @@ impl RelayClient {
                 }
             };
             let status = resp.status();
-            self.note_answer(status.is_success(), resp.headers());
+            self.note_answer(resp.headers());
             let text = match read_bounded_text(resp, path, retried + 1, raw.len(), status.as_u16())
                 .await
             {

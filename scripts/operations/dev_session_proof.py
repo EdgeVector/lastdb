@@ -13,6 +13,7 @@ import tempfile
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 from dev.processes import socket_request  # noqa: E402
+from v1_records import contract  # noqa: E402
 
 NODE_FIELDS = {"name", "role", "home", "socket", "app_socket", "database", "default_database",
                "running", "ready", "build", "account", "relay_url"}
@@ -60,13 +61,13 @@ def checkout(parent, app, name):
     schema = {"name": name, "owner_app_id": app, "descriptive_name": name, "purpose_statement": "Proof note.",
               "schema_type": "Hash", "record_keys": {"primary": {"kind": "hash"}, "alternates": {}},
               "fields": ["text"], "field_types": field, "field_descriptions": {"text": "Note text."},
-              "field_classifications": {},
-              "field_data_classifications": {"text": {"sensitivity_level": 0, "data_domain": "general"}},
               "field_versions": {"text": 1}}
     names = [f"{app}/{name}"]
-    (directory / "lastdb-app.json").write_text(json.dumps({
-        "app_id": app, "version": "0.1.0", "dependencies": [], "schemas": [schema],
-        "access": {"read": names, "write": names, "extensions": []}}))
+    manifest = {"app_id": app, "version": "0.1.0", "app_api_version": contract.APP_API_VERSION,
+                "metadata": {"display_name": app, "description": "Proof app of lastdb dev."},
+                "schemas": [schema], "access": {"read": names, "write": names, "extensions": []},
+                "install": {"probe": [{"argv": ["true"]}], "links": []}}
+    (directory / "lastdb-app.json").write_text(json.dumps(contract.validate("AppManifest", manifest)))
     return directory
 
 
@@ -266,7 +267,7 @@ def post_install_proof(dev, cli, status, parent):
     (version / "source").mkdir(parents=True)
     (version / "source" / "lastdb-app.json").write_text(json.dumps(manifest))
     listing = {"app_id": app, "channel": "next", "app_version": "0.1.0", "source": "https://github.com/EdgeVector/devpost",
-               "sha": sha, "api_version": 1, "lastdb_build": "proof", "publisher_account": "proof",
+               "sha": sha, "api_version": contract.APP_API_VERSION, "lastdb_build": "proof", "publisher_account": "proof",
                "publisher_key": "proof", "publisher_sig": "proof", "status": "listed", "published_at": "2026-12-02T00:00:00Z"}
     (version / "lastdb-app-install.json").write_text(json.dumps({
         "app_id": app, "sha": sha, "version": "0.1.0", "channel": "next", "index": "proof", "trust": "proof",

@@ -9,9 +9,9 @@ use app_identity_crypto::{
     github_repo, verifying_key_from_base64, InterfaceList, VerifyingKey, LIST_CHANNELS,
     MAX_SIGNED_INDEX_BYTES,
 };
+use lastdb_api::local::AppManifest;
 use lastdb_node::profile::endpoints::{registry_index_url_for, registry_list_key_for, Environment};
 use schema_service_core::ranking::{rank_bundle_path, RankDocument};
-use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_MANIFEST_BYTES: u64 = 2 * 1024 * 1024;
@@ -37,13 +37,22 @@ impl RegistryClient {
         })
     }
 
-    /// Fetch and verify `{channel}/api/1/rank.signed.json`.
+    /// Fetch and verify `{channel}/api/{APP_API_VERSION}/rank.signed.json`.
     pub(crate) fn load_rank(&self) -> Result<RankDocument, String> {
         let trust = self.trust_key()?;
         let base = self.rank_base()?;
-        let bundle_url = format!("{base}/{}", rank_bundle_path(&self.channel));
+        let bundle_url = format!(
+            "{base}/{}",
+            rank_bundle_path(&self.channel, lastdb_api::APP_API_VERSION)
+        );
         let envelope_bytes = self.fetch_bytes(&bundle_url, MAX_SIGNED_INDEX_BYTES as u64)?;
-        RankDocument::load_bundle(&envelope_bytes, &trust, &self.channel, 1).map_err(|error| {
+        RankDocument::load_bundle(
+            &envelope_bytes,
+            &trust,
+            &self.channel,
+            lastdb_api::APP_API_VERSION,
+        )
+        .map_err(|error| {
             format!(
                 "registry rank for {}/{} could not be verified: {error}",
                 self.environment.as_str(),
@@ -154,7 +163,7 @@ impl RegistryClient {
         Ok(format!("{root}/v1/rank"))
     }
 
-    /// Fetch and verify `{channel}/api/1/releases.signed.json`.
+    /// Fetch and verify `{channel}/api/{APP_API_VERSION}/releases.signed.json`.
     pub(crate) fn load_list(&self) -> Result<InterfaceList, String> {
         self.load_list_with_descriptions().map(|(list, _)| list)
     }
@@ -165,13 +174,14 @@ impl RegistryClient {
         &self,
     ) -> Result<(InterfaceList, BTreeMap<String, String>), String> {
         let (trust, base) = (self.trust_key()?, self.index_base()?);
-        let bundle_url = format!("{base}/{}/api/1/releases.signed.json", self.channel);
+        let api = lastdb_api::APP_API_VERSION;
+        let bundle_url = format!("{base}/{}/api/{api}/releases.signed.json", self.channel);
         let envelope_bytes = self.fetch_bytes(&bundle_url, MAX_SIGNED_INDEX_BYTES as u64)?;
         let (mut list, raw_bytes) = app_identity_crypto::load_interface_list_bundle_with_bytes(
             &envelope_bytes,
             &trust,
             &self.channel,
-            1,
+            api,
         )
         .map_err(|e| self.list_verify_error(&e))?;
         if let Some(env) = list
@@ -229,7 +239,7 @@ impl RegistryClient {
         &self,
         entry: &app_identity_crypto::ListEntry,
         list: &InterfaceList,
-    ) -> Result<Option<Value>, String> {
+    ) -> Result<Option<AppManifest>, String> {
         let key = app_identity_crypto::tarball_key(&entry.app_id, &entry.sha);
         if let Some(meta) = list.tarballs.get(&key) {
             if registry::is_tarball_revoked_with_rotations(
@@ -254,7 +264,7 @@ impl RegistryClient {
         &self,
         entry: &app_identity_crypto::ListEntry,
         meta: &app_identity_crypto::RegistryTarballMeta,
-    ) -> Result<Option<Value>, String> {
+    ) -> Result<Option<AppManifest>, String> {
         let base = self.index_base()?;
         let url = format!("{base}/tarballs/{}/{}.tar.gz", entry.app_id, entry.sha);
         match self.fetch_outcome(&url, meta.size)? {
@@ -272,7 +282,7 @@ impl RegistryClient {
     fn fetch_raw_github_manifest(
         &self,
         entry: &app_identity_crypto::ListEntry,
-    ) -> Result<Option<Value>, String> {
+    ) -> Result<Option<AppManifest>, String> {
         let (owner, repo) = github_repo(&entry.source).ok_or_else(|| {
             format!(
                 "listed app {} has a source that is not a public GitHub repository",
@@ -285,12 +295,14 @@ impl RegistryClient {
         );
         match self.fetch_outcome(&url, MAX_MANIFEST_BYTES)? {
             FetchOutcome::Bytes(bytes) => {
-                serde_json::from_slice(&bytes).map(Some).map_err(|error| {
-                    format!(
-                        "listed app {} manifest at {} is not JSON: {error}",
-                        entry.app_id, entry.sha
-                    )
-                })
+                crate::app_registry_index::managed_manifest::parse_manifest(&bytes)
+                    .map(Some)
+                    .map_err(|error| {
+                        format!(
+                            "listed app {} manifest at {}: {error}",
+                            entry.app_id, entry.sha
+                        )
+                    })
             }
             FetchOutcome::Absent(_) => Ok(None),
         }

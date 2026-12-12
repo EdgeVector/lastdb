@@ -187,7 +187,7 @@ async fn drop_all(
     let mut attempt = 1;
     'fence: loop {
         let streams = client
-            .fence_streams(publisher_hex)
+            .fence_streams()
             .await
             .map_err(|e| format!("log/streams: {e}"))?;
         let snapshot_seq = streams

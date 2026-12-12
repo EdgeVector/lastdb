@@ -1,5 +1,6 @@
 //! Resolve only catalogues needed by a requested dependency plan.
 
+use crate::app_registry_index::managed::ReceiptExt;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -9,7 +10,7 @@ use super::{
     dependency_resolve, load_catalog, parse_catalog_env, saved_private_locators, Catalog,
     CatalogSource,
 };
-use crate::app_registry_index::{self as registry, managed::ManagedReceipt, Resolution};
+use crate::app_registry_index::{self as registry, managed::ManagedAppReceiptFile, Resolution};
 
 #[path = "dependency_catalog.rs"]
 mod verify;
@@ -29,7 +30,7 @@ pub(super) struct ResolveRequest<'a> {
 pub(super) fn resolve(
     home: &Path,
     req: &ResolveRequest<'_>,
-    installed: &BTreeMap<String, ManagedReceipt>,
+    installed: &BTreeMap<String, ManagedAppReceiptFile>,
     trust_out: &mut super::revocation_enforce::TrustLinks,
 ) -> Result<Vec<Resolution>, String> {
     let mut scope = Scope::new(home, req.source)?;
@@ -65,7 +66,7 @@ fn include_initial(scope: &mut Scope<'_>, req: &ResolveRequest<'_>) -> Result<()
 fn resolve_in_scope(
     scope: &mut Scope<'_>,
     req: &ResolveRequest<'_>,
-    installed: &BTreeMap<String, ManagedReceipt>,
+    installed: &BTreeMap<String, ManagedAppReceiptFile>,
 ) -> Result<Vec<Resolution>, String> {
     include_initial(scope, req)?;
     let default_channel = scope.channel.clone();
@@ -83,7 +84,7 @@ fn resolve_in_scope(
             .iter()
             .filter(|(_, r)| {
                 registry::is_entry_revoked_with_rotations(
-                    &r.listing,
+                    &r.entry(),
                     &scope.revocations,
                     &scope.key_rotations,
                 )
@@ -158,7 +159,6 @@ pub(super) struct Scope<'a> {
     source: &'a CatalogSource,
     env: Option<Environment>,
     channel: String,
-    pub(super) outbox: u32,
     pub(super) rows: Vec<Resolution>,
     pub(super) revocations: Vec<registry::SignedAppRevocation>,
     pub(super) key_rotations: Vec<registry::SignedAppKeyRotation>,
@@ -173,7 +173,6 @@ impl<'a> Scope<'a> {
         if source.trust_key.is_some() || std::env::var_os(registry::TRUST_KEY_ENV).is_some() {
             return Err("managed installs require the pinned registry key".into());
         }
-        let (_, _, _, outbox, _) = registry::running_node(home)?;
         Ok(Self {
             home,
             source,
@@ -183,7 +182,6 @@ impl<'a> Scope<'a> {
                 .as_deref()
                 .unwrap_or(registry::DEFAULT_CHANNEL)
                 .to_owned(),
-            outbox,
             rows: Vec::new(),
             revocations: Vec::new(),
             key_rotations: Vec::new(),
@@ -254,7 +252,7 @@ impl<'a> Scope<'a> {
     fn discover(
         &mut self,
         app: &str,
-        receipt: Option<&ManagedReceipt>,
+        receipt: Option<&ManagedAppReceiptFile>,
         requested: bool,
         root_channels: &BTreeMap<String, String>,
     ) -> Result<(), String> {
@@ -283,7 +281,7 @@ impl<'a> Scope<'a> {
     fn discover_explicit(
         &mut self,
         app: &str,
-        receipt: Option<&ManagedReceipt>,
+        receipt: Option<&ManagedAppReceiptFile>,
         requested: bool,
     ) -> Result<Option<&'static str>, String> {
         if self.is_private_source() {
@@ -302,7 +300,7 @@ impl<'a> Scope<'a> {
             } else {
                 self.include(Some(public), &receipt.channel, false)?
             };
-            if !requested && !self.has_candidate(app, &receipt.listing) {
+            if !requested && !self.has_candidate(app, &receipt.entry()) {
                 reason = verify::retain_installed(self, receipt)?.or(reason);
             }
             return Ok(reason);
@@ -320,8 +318,10 @@ impl<'a> Scope<'a> {
 
     fn discover_installed(
         &mut self,
-        receipt: &ManagedReceipt,
+        receipt: &ManagedAppReceiptFile,
     ) -> Result<Option<&'static str>, String> {
+        // A receipt from an older CLI can hold the retired `lastsecrets://` index: it is
+        // read through this app's saved native locator instead.
         let retired = receipt.index.trim().starts_with("lastsecrets://");
         let mut reason = if retired {
             None

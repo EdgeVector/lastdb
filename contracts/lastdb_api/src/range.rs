@@ -1,7 +1,6 @@
-//! Canonical `POST /v1/read` range selector DTOs.
+//! `POST /v1/read` range selectors.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::types::OrderValue;
 
@@ -62,7 +61,8 @@ impl schemars::JsonSchema for RangeSorted {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RangeFieldPrefix {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub hash: Option<String>,
     pub prefix: Vec<OrderValue>,
@@ -73,11 +73,13 @@ pub struct RangeFieldPrefix {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RangeFieldFrom {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub hash: Option<String>,
     pub start: Vec<OrderValue>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "Vec<OrderValue>"))]
     pub end: Option<Vec<OrderValue>>,
 }
@@ -87,13 +89,14 @@ pub struct RangeFieldFrom {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RangeFieldUntil {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub hash: Option<String>,
     pub end: Vec<OrderValue>,
 }
 
-/// One of the range forms. The first three take text and serve the primary key; the first also reads every record under one value of a field marked as an alternate key. The others serve a field marked as an alternate key or as sorted, and take lists of typed values. Any other combination is invalid_request on that read item. JSON null for prefix, start, or end is treated as absent by the parser and is not one of these forms.
+/// One of the range forms. The first three take text and serve the primary key; the first also reads every record under one value of a field marked as an alternate key. The others serve a field marked as an alternate key or as sorted, and take lists of typed values. Any other combination is refused: the request is HTTP 400 invalid_request. JSON null for prefix, start, or end is not one of these forms and is refused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
@@ -105,18 +108,4 @@ pub enum Range {
     FieldPrefix(RangeFieldPrefix),
     FieldFrom(RangeFieldFrom),
     FieldUntil(RangeFieldUntil),
-}
-
-/// Loose server-side `/v1/read` range parser preserving invalid-combination item errors.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RawRangeSelector {
-    #[serde(default)]
-    pub hash: Option<String>,
-    #[serde(default)]
-    pub prefix: Option<Value>,
-    #[serde(default)]
-    pub start: Option<Value>,
-    #[serde(default)]
-    pub end: Option<Value>,
 }

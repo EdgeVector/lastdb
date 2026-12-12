@@ -10,13 +10,16 @@
 //! Nothing here writes. `lastdb app status --check` runs it, and `lastdb
 //! upgrade` runs it before the stop and again on the new build.
 
+use crate::app_registry_index::managed::ReceiptExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use schema_types::FieldValueType;
-use serde_json::{json, Value};
+use app_identity_crypto::SchemaSet;
+use lastdb_api::range::{Range, RangeAll, RangeSorted};
+use lastdb_api::read::{ReadByRange, ReadItem, ReadRequest, ReadResult};
+use lastdb_api::{SchemaFieldValueType, SchemaName};
 
-use super::managed::{self, ManagedReceipt};
+use super::managed::{self, ManagedAppReceiptFile};
 use super::{valid_app_id, RECEIPT_FILE};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -39,39 +42,25 @@ pub(crate) struct KeyRead {
 
 /// A valid hash text for a field of this type. `OneOf` takes its first type
 /// that is not Null; a type that is not a valid key type gets the probe text.
-fn probe_hash(kind: &FieldValueType) -> &'static str {
+fn probe_hash(kind: &SchemaFieldValueType) -> &'static str {
     match kind {
-        FieldValueType::Boolean => "false",
-        FieldValueType::Integer => "0",
-        FieldValueType::Date => "1970-01-01",
-        FieldValueType::DateTime => "1970-01-01T00:00:00Z",
-        FieldValueType::OneOf(kinds) => kinds
+        SchemaFieldValueType::Boolean => "false",
+        SchemaFieldValueType::Integer => "0",
+        SchemaFieldValueType::Date => "1970-01-01",
+        SchemaFieldValueType::DateTime => "1970-01-01T00:00:00Z",
+        SchemaFieldValueType::OneOf(kinds) => kinds
             .iter()
-            .find(|k| **k != FieldValueType::Null)
+            .find(|k| **k != SchemaFieldValueType::Null)
             .map_or(PROBE_HASH, probe_hash),
         _ => PROBE_HASH,
     }
-}
-
-/// The probe hash of one field of a manifest entry: its type is in the field
-/// object (`type`) or in `field_types`.
-fn field_probe(entry: &Value, field: &str) -> String {
-    let declared = [
-        &entry["fields"][field]["type"],
-        &entry["field_types"][field],
-    ];
-    declared
-        .into_iter()
-        .find_map(|kind| serde_json::from_value::<FieldValueType>(kind.clone()).ok())
-        .map_or(PROBE_HASH, |kind| probe_hash(&kind))
-        .to_owned()
 }
 
 /// One installed app: its id, its folder under the apps root and its receipt.
 pub(crate) struct Installed {
     pub(crate) app: String,
     pub(crate) root: PathBuf,
-    pub(crate) receipt: ManagedReceipt,
+    pub(crate) receipt: ManagedAppReceiptFile,
 }
 
 /// Every app with an install receipt under the apps root, in name order. A
@@ -103,51 +92,46 @@ pub(crate) fn installed() -> Vec<Installed> {
 /// The fields the manifest of the active version marks as an alternate key or as sorted, for the
 /// schemas the app's signed access lets it read. An app that declares no
 /// LastDB access has none: it is not served on the app socket.
-pub(crate) fn declared(root: &Path, receipt: &ManagedReceipt) -> Result<Vec<KeyRead>, String> {
-    let Some(access) = receipt.listing.access.as_ref() else {
+pub(crate) fn declared(
+    root: &Path,
+    receipt: &ManagedAppReceiptFile,
+) -> Result<Vec<KeyRead>, String> {
+    let Some(access) = receipt.entry().access else {
         return Ok(Vec::new());
     };
-    let readable = app_identity_crypto::registration_value(&access.read);
-    let path = root.join("current/source/lastdb-app.json");
-    let raw = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let manifest: Value = serde_json::from_slice(&raw)
-        .map_err(|e| format!("{} is not valid JSON: {e}", path.display()))?;
+    let source = root.join("current/source");
+    let manifest = super::managed_manifest::load_manifest(&source)
+        .map_err(|e| format!("{}: {e}", source.join("lastdb-app.json").display()))?;
     let mut keys = Vec::new();
-    for entry in manifest["schemas"].as_array().into_iter().flatten() {
-        let Some(name) = entry["name"].as_str() else {
-            continue;
-        };
+    for entry in &manifest.schemas {
         // A bare manifest name is declared under the app id.
-        let schema = if name.contains('/') {
-            name.to_owned()
+        let schema = if entry.name.contains('/') {
+            entry.name.clone()
         } else {
-            format!("{}/{name}", receipt.app_id)
+            format!("{}/{}", receipt.app_id, entry.name)
         };
-        let may_read = match &readable {
-            Value::String(_) => true,
-            Value::Array(names) => names.iter().any(|n| n.as_str() == Some(schema.as_str())),
-            _ => false,
+        let may_read = match &access.read {
+            SchemaSet::All(_) => true,
+            SchemaSet::Named(names) => names.contains_key(&schema),
         };
         if !may_read {
             continue;
         }
-        // A field object carries the mark in `alternate_key` or `sorted`; the
-        // stored form lists it in `field_keys`.
-        let marked = |mark: &Value| match (&mark["alternate_key"], &mark["sorted"]) {
-            (Value::Null | Value::Bool(false), Value::Null) => None,
-            (_, sorted) => Some(!sorted.is_null()),
-        };
-        for list in [&entry["fields"], &entry["field_keys"]] {
-            for (field, mark) in list.as_object().into_iter().flatten() {
-                if let Some(sorted) = marked(mark) {
-                    keys.push(KeyRead {
-                        schema: schema.clone(),
-                        key: field.clone(),
-                        sorted,
-                        hash: field_probe(entry, field),
-                    });
-                }
+        // `field_keys` marks a field as an alternate key or as sorted.
+        for (field, mark) in &entry.field_keys {
+            if mark.alternate_key.is_none() && mark.sorted.is_none() {
+                continue;
             }
+            keys.push(KeyRead {
+                schema: schema.clone(),
+                key: field.clone(),
+                sorted: mark.sorted.is_some(),
+                hash: entry
+                    .field_types
+                    .get(field)
+                    .map_or(PROBE_HASH, probe_hash)
+                    .to_owned(),
+            });
         }
     }
     Ok(keys)
@@ -165,35 +149,45 @@ pub(crate) fn read_each(
         Ok(_) => home.join(lastdb_node::lastdb_uds::APP_SOCKET_FILE_NAME),
         Err(err) => return Err(err),
     };
-    let headers = format!("X-LastDB-App: {app}\r\nContent-Type: application/json\r\n");
+    let client = crate::uds_client::Client::at(socket)
+        .timeout(TIMEOUT)
+        .header(lastdb_api::limits::headers::X_LASTDB_APP, app.to_owned());
     let mut answers = Vec::with_capacity(keys.len());
     for chunk in keys.chunks(MAX_READS) {
-        let reads: Vec<Value> = chunk
+        let reads: Vec<ReadItem> = chunk
             .iter()
             .map(|k| {
                 let range = if k.sorted {
-                    json!({})
+                    Range::Sorted(RangeSorted {})
                 } else {
-                    json!({ "hash": k.hash })
+                    Range::All(RangeAll {
+                        hash: k.hash.clone(),
+                    })
                 };
-                json!({ "schema": k.schema, "via": k.key, "range": range,
-                        "limit": 1, "keys_only": true })
+                ReadItem::ByRange(ReadByRange {
+                    database: None,
+                    schema: SchemaName(k.schema.clone()),
+                    range,
+                    via: Some(k.key.clone()),
+                    limit: Some(1),
+                    cursor: None,
+                    keys_only: Some(true),
+                    file: None,
+                    file_dir: None,
+                })
             })
             .collect();
-        let body = serde_json::to_vec(&json!({ "reads": reads })).map_err(|e| e.to_string())?;
-        let request = crate::uds_client::build_post_request("/v1/read", &headers, &body);
-        let raw = crate::uds_client::request_with_timeout(&socket, &request, TIMEOUT)?;
-        let reply = crate::uds_client::parse_json_response(&raw, "app read")?;
-        let results = reply["results"]
-            .as_array()
-            .filter(|results| results.len() == chunk.len())
-            .ok_or("the app read reply does not hold one result for each read")?;
-        for result in results {
-            answers.push(result.get("error").map(|error| {
-                error["message"]
-                    .as_str()
-                    .map_or_else(|| error.to_string(), str::to_owned)
-            }));
+        let reply = client
+            .call::<lastdb_api::route::ReadRoute>(&ReadRequest { reads })
+            .map_err(|e| format!("app read: {}", crate::uds_client::describe(&e)))?;
+        if reply.results.len() != chunk.len() {
+            return Err("the app read reply does not hold one result for each read".into());
+        }
+        for result in reply.results {
+            answers.push(match result {
+                ReadResult::Error(envelope) => Some(envelope.error.message),
+                ReadResult::Records(_) | ReadResult::Keys(_) => None,
+            });
         }
     }
     Ok(answers)
@@ -231,7 +225,11 @@ pub(crate) fn describe(app: &str, refused: &[(KeyRead, String)]) -> String {
 }
 
 /// `lastdb app status --check`: every field the manifest marks as a key is served.
-pub(crate) fn check(root: &Path, home: &Path, receipt: &ManagedReceipt) -> Result<(), String> {
+pub(crate) fn check(
+    root: &Path,
+    home: &Path,
+    receipt: &ManagedAppReceiptFile,
+) -> Result<(), String> {
     let keys = declared(root, receipt)?;
     if keys.is_empty() {
         return Ok(());

@@ -6,14 +6,29 @@
 use std::collections::BTreeSet;
 use std::io::{self, IsTerminal};
 
-use serde_json::{json, Value};
+use serde::Serialize;
 
 #[path = "install_prompt.rs"]
 mod prompt;
 
 use super::dependency_install::Consent;
 use super::print_pretty_json;
-use crate::app_registry_index::dependency_transaction as transaction;
+use crate::app_registry_index::dependency_transaction::{self as transaction, DependencyPlan};
+
+/// What a first install of a named app waits for.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum InstallConsentState {
+    NeedsInstallConsent,
+}
+
+/// The `--json` report printed when a first install needs `--accept-install`.
+#[derive(Debug, Serialize)]
+struct InstallConsentReport<'a> {
+    accept_install_required: bool,
+    plan: &'a DependencyPlan,
+    state: InstallConsentState,
+}
 
 /// True when this app's install steps may run only after `--accept-install`
 /// or the interactive yes: the first install of an app the person named.
@@ -26,7 +41,7 @@ pub(super) fn needs_acceptance(
 
 /// Returns whether the person accepted the install steps of the named apps.
 pub(super) fn approve(
-    document: &Value,
+    document: &DependencyPlan,
     prepared: &[transaction::Prepared],
     dependencies: &BTreeSet<String>,
     consent: &Consent<'_>,
@@ -50,11 +65,11 @@ pub(super) fn approve(
         return prompt::confirm(document, prepared, dependencies);
     }
     if consent.report && !polling {
-        print_pretty_json(&json!({
-            "state": "needs_install_consent",
-            "plan": document,
-            "accept_install_required": true,
-        }));
+        print_pretty_json(&InstallConsentReport {
+            accept_install_required: true,
+            plan: document,
+            state: InstallConsentState::NeedsInstallConsent,
+        });
     }
     Err("review install instructions and repeat with --accept-install".into())
 }

@@ -7,7 +7,7 @@ use super::{managed, Resolution};
 /// Refuses a listing whose publisher key differs from the installed receipt's unless a
 /// verified, unrevoked rotation path connects them or the owner passes `--accept-publisher <key>`.
 pub(crate) fn check_publisher(
-    prior: Option<&managed::ManagedReceipt>,
+    prior: Option<&managed::ManagedAppReceiptFile>,
     resolution: &Resolution,
     accept: Option<&str>,
 ) -> Result<(), String> {

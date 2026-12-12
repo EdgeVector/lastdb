@@ -17,7 +17,7 @@ for _entry in (str(_OPS), str(_SCRIPTS)):
         sys.path.insert(0, _entry)
 
 from harness import (  # noqa: E402
-    FORMAT, HOME_FORMAT, LAYOUT, NODE_MARKER as PRIVATE_MARKER,
+    HOME_FORMAT, LAYOUT, NODE_MARKER as PRIVATE_MARKER,
     poll_until, send_unix_request, source_constant, stop_process,
 )
 import v1_records as v1  # noqa: E402
@@ -30,10 +30,7 @@ TRACKED_HASHES = 40_050
 
 MARKER_FILE = source_constant(LAYOUT, "NODE_MARKER")
 BOOT_ERROR = source_constant(LAYOUT, "LAST_BOOT_ERROR_FILE")
-RETIRED_MARKER = source_constant(FORMAT, "RETIRED_SHARED_NODE_BYTES")
-RETIRED_DIR = source_constant(LAYOUT, "RETIRED_SHARED_DIR")
 REFUSAL = "node range admission: the node range format is unsupported"
-RETIRED = "retired format: the dedicated shared home format is retired"
 PANIC_MARKER = "LastDB panic"
 DEADLINE_SECONDS = 120
 
@@ -181,12 +178,8 @@ def exercise_format_refusal(node):
     for name, bad, label, refusal in (
         ("wrong-bytes", changed, "altered marker bytes", REFUSAL),
         ("older-format", previous, f"format {HOME_FORMAT - 1} marker", REFUSAL),
-        ("retired-shared", RETIRED_MARKER, "retired shared marker", RETIRED),
     ):
         require(bad != PRIVATE_MARKER, f"{label} is still an admitted marker")
         _expect_refusal(node, root / name, label, refusal, lambda _s, p, b=bad: p.write_bytes(b), bad)
-    _expect_refusal(node, root / "retired-directory", "disk-private directory", RETIRED,
-                    lambda s, _p: (s / RETIRED_DIR).mkdir(mode=0o700))
     print("Format refusal: altered bytes and an older format left the default database unavailable as "
-          "unsupported; the retired shared marker and disk-private directory left it unavailable as retired",
-          flush=True)
+          "unsupported", flush=True)

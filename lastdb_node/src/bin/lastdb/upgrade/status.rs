@@ -3,13 +3,15 @@
 
 use std::path::Path;
 
+use disk_format::dto_ops::UpgradeHistoryEntry;
 use lastdb_node::profile::endpoints::Environment;
-use serde_json::{json, Value};
+use serde::Serialize;
 
 use super::config::Config;
 use super::fetch::cached_list;
 use super::list::{parse_time, NodeList};
 use super::select::{in_share, is_newer, withdrawn_running, Running};
+use super::service::StopWindow;
 use super::stage::read_release;
 use super::state::{self, Paths};
 
@@ -160,79 +162,109 @@ fn upgrade_running(paths: &Paths) -> bool {
     )
 }
 
+/// A newer release in the last verified list, in the `--status` report.
+#[derive(Serialize)]
+pub(super) struct AvailableRelease {
+    version: String,
+    published_at: String,
+    rollout_percent: u64,
+    in_share: bool,
+}
+
+/// The `lastdb upgrade --status` report; `--json` prints it as is.
+#[derive(Serialize)]
+pub(super) struct UpgradeStatusReport {
+    home: String,
+    current: Option<String>,
+    release_record: Option<bool>,
+    previous: Option<String>,
+    configured: bool,
+    channel: String,
+    auto: String,
+    window: String,
+    service_label: Option<String>,
+    stop_window: Option<StopWindow>,
+    list_seq: Option<u64>,
+    list_generated_at: Option<String>,
+    available: Option<AvailableRelease>,
+    upgrade_running: bool,
+    last_attempt: Option<UpgradeHistoryEntry>,
+    rejected: Vec<String>,
+    summary: String,
+}
+
 /// The full `--status` report.
-pub(super) fn report(paths: &Paths, cfg: &Config, configured: bool) -> Value {
+pub(super) fn report(paths: &Paths, cfg: &Config, configured: bool) -> UpgradeStatusReport {
     let running = running_of(paths);
     let previous = paths.link_version(&paths.previous());
     let env = Environment::for_upgrade().unwrap_or(Environment::Prod);
     let rejected = state::rejected(paths);
     let list = cached_list(paths, env, &cfg.channel);
     let available = match (&list, &running) {
-        (Some(list), Some(r)) => newest_candidate(list, r, &rejected).map(|c| {
-            json!({
-                "version": c.version, "published_at": c.published_at,
-                "rollout_percent": c.rollout.percent,
-                "in_share": state::read_install_id(paths).is_some_and(|id| in_share(&id, c)),
-            })
+        (Some(list), Some(r)) => newest_candidate(list, r, &rejected).map(|c| AvailableRelease {
+            version: c.version.clone(),
+            published_at: c.published_at.clone(),
+            rollout_percent: c.rollout.percent,
+            in_share: state::read_install_id(paths).is_some_and(|id| in_share(&id, c)),
         }),
         _ => None,
     };
-    json!({
-        "home": paths.home.display().to_string(),
-        "current": running.as_ref().map(|r| r.version.clone()),
-        "release_record": running.as_ref().map(|r| r.release.is_some()),
-        "previous": previous,
-        "configured": configured,
-        "channel": cfg.channel, "auto": cfg.auto, "window": cfg.window,
-        "service_label": cfg.service_label,
-        "stop_window": cfg.service_label
+    UpgradeStatusReport {
+        home: paths.home.display().to_string(),
+        current: running.as_ref().map(|r| r.version.clone()),
+        release_record: running.as_ref().map(|r| r.release.is_some()),
+        previous,
+        configured,
+        channel: cfg.channel.clone(),
+        auto: cfg.auto.clone(),
+        window: cfg.window.clone(),
+        service_label: cfg.service_label.clone(),
+        stop_window: cfg
+            .service_label
             .as_deref()
             .map(|label| super::service::stop_window_report(label, cfg.stop_timeout_secs)),
-        "list_seq": list.as_ref().map(|l| l.seq),
-        "list_generated_at": list.as_ref().map(|l| l.generated_at.clone()),
-        "available": available,
-        "upgrade_running": upgrade_running(paths),
-        "last_attempt": state::last_history(paths),
-        "rejected": rejected,
-        "summary": status_line(&paths.home),
-    })
+        list_seq: list.as_ref().map(|l| l.seq),
+        list_generated_at: list.as_ref().map(|l| l.generated_at.clone()),
+        available,
+        upgrade_running: upgrade_running(paths),
+        last_attempt: state::last_history(paths),
+        rejected,
+        summary: status_line(&paths.home),
+    }
 }
 
-pub(super) fn print_report(v: &Value) {
-    let text = |key: &str| v[key].as_str().unwrap_or("-").to_owned();
+pub(super) fn print_report(v: &UpgradeStatusReport) {
+    let text = |value: Option<&String>| value.map_or_else(|| "-".to_owned(), Clone::clone);
     println!(
         "Current:  {} (release record: {})",
-        text("current"),
-        if v["release_record"].as_bool() == Some(true) {
+        text(v.current.as_ref()),
+        if v.release_record == Some(true) {
             "yes"
         } else {
             "no"
         }
     );
-    println!("Previous: {}", text("previous"));
+    println!("Previous: {}", text(v.previous.as_ref()));
     println!(
         "Channel:  {}   Auto: {}   Window: {}",
-        text("channel"),
-        text("auto"),
-        text("window")
+        v.channel, v.auto, v.window
     );
-    println!("Service:  {}", text("service_label"));
-    if let Some(w) = v["stop_window"].as_object() {
+    println!("Service:  {}", text(v.service_label.as_ref()));
+    if let Some(w) = &v.stop_window {
         println!(
             "Stop window: {} s granted ({}), a clean stop needs up to {} s",
-            w["granted_secs"]
-                .as_u64()
+            w.granted_secs
                 .map_or_else(|| "no limit".to_owned(), |n| n.to_string()),
-            w["source"].as_str().unwrap_or("?"),
-            w["needed_secs"]
+            w.source,
+            w.needed_secs
         );
     }
-    match v["available"].as_object() {
+    match &v.available {
         Some(a) => println!(
             "Available: {} (rollout {}%, this install {})",
-            a["version"].as_str().unwrap_or("?"),
-            a["rollout_percent"],
-            if a["in_share"].as_bool() == Some(true) {
+            a.version,
+            a.rollout_percent,
+            if a.in_share {
                 "is in the share"
             } else {
                 "is not in the share yet"
@@ -240,31 +272,23 @@ pub(super) fn print_report(v: &Value) {
         ),
         None => println!("Available: nothing newer in the last verified list"),
     }
-    if v["upgrade_running"].as_bool() == Some(true) {
+    if v.upgrade_running {
         println!("Upgrade in progress now (installing, soaking or rolling back); the last attempt below is an earlier one.");
     }
-    match v["last_attempt"].as_object() {
+    match &v.last_attempt {
         Some(l) => println!(
             "Last attempt: {} -> {} ({}) {} at step {}: {}",
-            l["from"].as_str().unwrap_or("?"),
-            l["to"].as_str().unwrap_or("?"),
-            l["trigger"].as_str().unwrap_or("?"),
-            l["result"].as_str().unwrap_or("?"),
-            l["step"].as_str().unwrap_or("?"),
-            l["detail"].as_str().unwrap_or("")
+            l.from, l.to, l.trigger, l.result, l.step, l.detail
         ),
         None => println!("Last attempt: none"),
     }
-    let rejected: Vec<&str> = v["rejected"]
-        .as_array()
-        .map_or_else(Vec::new, |a| a.iter().filter_map(Value::as_str).collect());
     println!(
         "Rejected: {}",
-        if rejected.is_empty() {
+        if v.rejected.is_empty() {
             "none".to_owned()
         } else {
-            rejected.join(", ")
+            v.rejected.join(", ")
         }
     );
-    println!("{}", text("summary"));
+    println!("{}", v.summary);
 }

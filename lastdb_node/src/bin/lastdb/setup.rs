@@ -2,8 +2,67 @@
 use super::app_registry_index::{key_reads, managed};
 use super::cli_defs::CatalogSource;
 use clap::Args;
-use serde_json::{json, Value};
+use serde::Serialize;
 use std::path::{Path, PathBuf};
+
+/// `lastdb setup --json`: one result object. Fields are declared in sorted key order, the
+/// order this object has always printed in.
+#[derive(Serialize)]
+struct SetupResult {
+    app: Option<SetupApp>,
+    database: Option<SetupDatabase>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<SetupError>,
+    /// Absent when the home could not be resolved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    home: Option<PathBuf>,
+    ready: bool,
+    schema_version: u32,
+}
+
+#[derive(Serialize)]
+struct SetupDatabase {
+    action: &'static str,
+    build: String,
+    state: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum SetupAppState {
+    Unverified,
+    Ready,
+}
+
+/// The `app` object: `unverified` while the app stage runs, or `ready` with its revision.
+#[derive(Serialize)]
+struct SetupApp {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    channel: Option<String>,
+    id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revision: Option<String>,
+    state: SetupAppState,
+}
+
+impl SetupApp {
+    fn unverified(id: String) -> Self {
+        Self {
+            channel: None,
+            id,
+            revision: None,
+            state: SetupAppState::Unverified,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct SetupError {
+    code: &'static str,
+    detail: String,
+    retry: String,
+    stage: &'static str,
+}
 
 #[derive(Args, Debug)]
 pub(crate) struct SetupArgs {
@@ -31,7 +90,7 @@ fn setup_app(
     id: &str,
     source: &CatalogSource,
     excluded: &[String],
-) -> Result<Value, String> {
+) -> Result<SetupApp, String> {
     let root = managed::app_root(id)?;
     super::app_cmds::pin_app_env(home, source.env.as_deref())?;
     super::app_cmds::install_selected(home, &[id.to_owned()], source, excluded)?;
@@ -48,7 +107,12 @@ fn setup_app(
         &[id.to_owned()],
         std::slice::from_ref(&receipt),
     );
-    Ok(json!({"id":id, "state":"ready", "revision":receipt.sha, "channel":receipt.channel}))
+    Ok(SetupApp {
+        channel: Some(receipt.channel),
+        id: id.to_owned(),
+        revision: Some(receipt.sha),
+        state: SetupAppState::Ready,
+    })
 }
 
 pub(crate) fn run(data_dir: Option<PathBuf>, args: &SetupArgs) -> Result<(), String> {
@@ -58,43 +122,57 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: &SetupArgs) -> Result<(), Str
     if let Some(home) = &usage_home {
         super::usage_ping::setup_started(home);
     }
-    let mut result = json!({"schema_version":1, "ready":false, "database":null, "app":null});
+    let mut result = SetupResult {
+        app: None,
+        database: None,
+        error: None,
+        home: None,
+        ready: false,
+        schema_version: 1,
+    };
     let mut stage = "home";
     let outcome = (|| {
         let home = lastdb_node::host::resolve_home(data_dir)?;
-        result["home"] = json!(home);
+        result.home = Some(home.clone());
         stage = "service";
         let (action, build) = super::upgrade::ensure_service(&home)?;
-        result["database"] = json!({"state":"ready","action":action,"build":build});
+        result.database = Some(SetupDatabase {
+            action,
+            build,
+            state: "ready",
+        });
         crate::agent_skill_setup::register(&home);
         if let Some(name) = &args.app {
             let id = name.trim().to_ascii_lowercase();
             stage = "app";
-            result["app"] = json!({"id":id,"state":"unverified"});
+            result.app = Some(SetupApp::unverified(id.clone()));
             if !super::app_registry_index::valid_app_id(&id) {
                 return Err("Use an app name from the first column of 'lastdb app list'.".into());
             }
-            result["app"] = setup_app(&home, &id, &args.source, &args.exclude_app)?;
+            result.app = Some(setup_app(&home, &id, &args.source, &args.exclude_app)?);
         }
         Ok::<(), String>(())
     })();
     match &outcome {
-        Ok(()) => result["ready"] = json!(true),
+        Ok(()) => result.ready = true,
         Err(detail) => {
             let code = match stage {
                 "home" => "home_unavailable",
                 "service" => "service_unavailable",
                 _ => "app_unavailable",
             };
-            result["error"] = json!({
-                "stage": stage,
-                "code": code,
-                "detail": detail.as_str(),
-                "retry": "Resolve the reported error and repeat the same setup command."
+            result.error = Some(SetupError {
+                code,
+                detail: detail.clone(),
+                retry: "Resolve the reported error and repeat the same setup command.".into(),
+                stage,
             });
         }
     }
-    let installed_db = result["database"]["action"].as_str() == Some("installed");
+    let installed_db = result
+        .database
+        .as_ref()
+        .is_some_and(|database| database.action == "installed");
     if let Some(home) = &usage_home {
         super::usage_ping::setup_finished(home, outcome.is_ok(), stage, installed_db);
     }
@@ -103,14 +181,14 @@ pub(crate) fn run(data_dir: Option<PathBuf>, args: &SetupArgs) -> Result<(), Str
         && std::io::IsTerminal::is_terminal(&std::io::stdin())
         && std::io::IsTerminal::is_terminal(&std::io::stdout());
     if args.json {
-        println!("{result}");
+        println!("{}", serde_json::to_string(&result).unwrap_or_default());
         if installed_db && outcome.is_ok() {
             eprintln!("{PHRASE_WARNING}");
         }
     } else if outcome.is_ok() {
         println!(
             "LastDB is ready at {}",
-            result["home"].as_str().unwrap_or_default()
+            result.home.as_deref().unwrap_or(Path::new("")).display()
         );
         if let Some(id) = &args.app {
             println!("App {id} is ready.");

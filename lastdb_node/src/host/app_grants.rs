@@ -13,10 +13,7 @@ use crate::profile::private_fs;
 /// File name beside `owner.sock` and `apps.sock`.
 pub(crate) const GRANTS_FILE: &str = disk_format::layout::APP_GRANTS_FILE;
 
-/// File grammar. Stays 1. `"*"` does not deserialize as a name list, so an
-/// older node rejects a file that contains it. It does not read that side as
-/// an empty list. A higher version would make that node reject every file
-/// this node writes, including grants that only name schemas.
+/// File grammar. A file of another version is no grants: each app registers again.
 const VERSION: u32 = disk_format::versions::APP_GRANTS_VERSION;
 const MAX_APPS: usize = lastdb_api::limits::MAX_REGISTERED_APPS;
 const MAX_NAMES: usize = lastdb_api::limits::MANIFEST_ACCESS_ENTRIES;
@@ -54,6 +51,9 @@ impl SchemaGrant {
 #[derive(Debug, Clone)]
 pub(crate) struct AppGrant {
     pub(crate) app: String,
+    /// The app API version the app registered with. Only [`lastdb_api::APP_API_VERSION`]
+    /// binds.
+    pub(crate) app_api_version: u32,
     pub(crate) read: SchemaGrant,
     pub(crate) write: SchemaGrant,
     pub(crate) extensions: BTreeSet<String>,
@@ -63,6 +63,7 @@ pub(crate) struct AppGrant {
 impl AppGrant {
     pub(crate) fn new(
         app: String,
+        app_api_version: u32,
         read: SchemaGrant,
         write: SchemaGrant,
         extensions: BTreeSet<String>,
@@ -70,6 +71,7 @@ impl AppGrant {
     ) -> Self {
         Self {
             app,
+            app_api_version,
             read,
             write,
             extensions,
@@ -86,8 +88,6 @@ pub(crate) enum RegisterError {
     Store,
 }
 
-/// A name list, or the string `"*"`. Untagged, so a list serializes as a list.
-/// An older node expects a list and rejects the string instead of seeing no names.
 use disk_format::dto_home::{
     AppGrantsCatalogFile as Catalog, StoredAppGrantFile as StoredGrant,
     StoredSchemasFile as StoredSchemas,
@@ -114,8 +114,8 @@ impl AppGrants {
     /// The owner socket is the only caller. An embedded or iOS build has no socket.
     ///
     /// A grant equal to the one already held answers success and does not
-    /// write the file. Equal compares the read side, the write side, the
-    /// extensions, and the data folder. A side is equal when both are `"*"`
+    /// write the file. Equal compares the app API version, the read side, the
+    /// write side, the extensions, and the data folder. A side is equal when both are `"*"`
     /// or both are the same set of schema names.
     #[cfg(not(any(feature = "embedded", target_os = "ios")))]
     pub(crate) fn register(&self, grant: AppGrant) -> Result<(), RegisterError> {
@@ -193,7 +193,8 @@ fn store_next(
 
 #[cfg(not(any(feature = "embedded", target_os = "ios")))]
 fn same_grant(held: &AppGrant, grant: &AppGrant) -> bool {
-    held.read == grant.read
+    held.app_api_version == grant.app_api_version
+        && held.read == grant.read
         && held.write == grant.write
         && held.extensions == grant.extensions
         && held.data_dir == grant.data_dir
@@ -257,6 +258,7 @@ fn encode(grants: &BTreeMap<String, Arc<AppGrant>>) -> Option<Vec<u8>> {
 #[cfg(not(any(feature = "embedded", target_os = "ios")))]
 fn stored_from(grant: &AppGrant) -> StoredGrant {
     StoredGrant {
+        app_api_version: grant.app_api_version,
         read: stored_schemas(&grant.read),
         write: stored_schemas(&grant.write),
         extensions: grant.extensions.clone(),
@@ -313,6 +315,7 @@ fn decode(bytes: &[u8]) -> Option<BTreeMap<String, Arc<AppGrant>>> {
 fn accept_stored(app: String, stored: StoredGrant) -> Option<AppGrant> {
     let grant = AppGrant {
         app,
+        app_api_version: stored.app_api_version,
         read: schemas_from(stored.read)?,
         write: schemas_from(stored.write)?,
         extensions: stored.extensions,

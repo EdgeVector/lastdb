@@ -1,31 +1,17 @@
-//! Schema catalog listing, lookup, alias resolution, and drop routes.
-
-use std::collections::HashSet;
+//! Schema catalog listing, lookup, and drop routes. Name resolution is in `schema_names`.
 
 use fold_db::access::AccessContext;
 use fold_db::schema::types::Schema;
-use fold_db::schema::{SchemaState, SchemaWithState};
-use lastdb_api::{DropSchemaReply, DropSchemaRequest, SchemaDetailReply, SchemasListReply};
-use serde::Serialize;
-use serde_json::{json, Value};
+use fold_db::schema::SchemaState;
+use lastdb_api::tags::NullValue;
+use lastdb_api::{
+    DropSchemaReply, DropSchemaRequest, Error, ListSchemasQuery, SchemaDetailReply, SchemaListRow,
+    SchemasListReply,
+};
 
-use super::reply::{content_free, error_response, json_ok, render, render_typed, HostError};
-use super::wire::{query_flag, schema_name_from_target};
+use super::reply::HostError;
+pub(in crate::exec) use super::schema_names::resolve_schema_name;
 use crate::host::Host;
-use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
-
-fn annotate<T: Serialize>(schemas: impl IntoIterator<Item = T>) -> Option<Vec<Value>> {
-    schemas
-        .into_iter()
-        .map(|s| {
-            let mut row = serde_json::to_value(s).ok()?;
-            let obj = row.as_object_mut()?;
-            obj.insert("record_count".into(), Value::Null);
-            obj.insert("has_data".into(), Value::Null);
-            Some(row)
-        })
-        .collect()
-}
 
 fn note_schema_read(host: &Host) {
     if host.note_active_read() {
@@ -33,40 +19,101 @@ fn note_schema_read(host: &Host) {
     }
 }
 
+fn api_state(state: SchemaState) -> lastdb_api::SchemaState {
+    match state {
+        SchemaState::Available => lastdb_api::SchemaState::Available,
+        SchemaState::Blocked => lastdb_api::SchemaState::Blocked,
+    }
+}
+
+/// One listing row. Without `include_full` only the identifying fields of the definition are
+/// sent; with it, every field of the stored definition.
+fn list_row(schema: &Schema, state: SchemaState, full: bool) -> SchemaListRow {
+    let definition = schema.to_definition();
+    let field_keys =
+        (full && !definition.field_keys.is_empty()).then(|| Some(definition.field_keys.clone()));
+    let mut row = SchemaListRow {
+        name: definition.name,
+        descriptive_name: definition.descriptive_name,
+        purpose_statement: definition.purpose_statement,
+        schema_type: definition.schema_type,
+        record_keys: definition.record_keys,
+        file_required: false,
+        fields: definition.fields,
+        field_classifications: std::collections::BTreeMap::default(),
+        field_descriptions: std::collections::BTreeMap::default(),
+        field_interest_categories: std::collections::BTreeMap::default(),
+        field_types: std::collections::BTreeMap::default(),
+        field_hashes: std::collections::BTreeMap::default(),
+        field_versions: std::collections::BTreeMap::default(),
+        field_declarations: std::collections::BTreeMap::default(),
+        identity_hash: definition.identity_hash,
+        identity_hash_algo_version: None,
+        owner_app_id: definition.owner_app_id,
+        field_keys,
+        state: api_state(state),
+        record_count: NullValue,
+        has_data: NullValue,
+        definition_id: None,
+        definition: None,
+        key_states: None,
+    };
+    if full {
+        row.file_required = definition.file_required;
+        row.field_classifications = definition.field_classifications;
+        row.field_descriptions = definition.field_descriptions;
+        row.field_interest_categories = definition.field_interest_categories;
+        row.field_types = definition.field_types;
+        row.field_hashes = definition.field_hashes;
+        row.field_versions = definition.field_versions;
+        row.field_declarations = definition.field_declarations;
+        row.identity_hash_algo_version = definition.identity_hash_algo_version;
+    }
+    row
+}
+
+/// `GET /api/schemas`: the schemas that are not blocked, in the database the request runs in.
 pub(in crate::exec) fn list_schemas(
-    req: &UdsRequest,
+    query: &ListSchemasQuery,
     ctx: &AccessContext,
     host: &Host,
-) -> UdsResponse {
-    if query_flag(&req.target, "include_counts") {
-        return error_response(400, "schema listing does not count records", ctx);
-    }
-    let full = query_flag(&req.target, "include_full");
-    let mgr = match host.records() {
-        Ok(records) => records.schema_manager(),
-        Err(unavailable) => return render(Err(unavailable.into()), ctx),
-    };
+) -> Result<SchemasListReply, Error> {
+    let full = query.include_full.unwrap_or(false);
+    let ids = query.include_definition_ids.unwrap_or(false);
+    let defs = query.include_definitions.unwrap_or(false);
+    let store = host.records().map_err(HostError::from)?;
+    let mgr = store.schema_manager();
     note_schema_read(host);
-    let rows = if full {
-        mgr.get_schemas_with_states()
-            .ok()
-            .and_then(|s| annotate(s.into_iter().filter(|e| e.state != SchemaState::Blocked)))
-    } else {
-        mgr.get_active_schema_list_entries_with_states()
-            .ok()
-            .and_then(annotate)
-    };
-    let Some(rows) = rows else {
-        return content_free(500, "Internal Server Error");
-    };
-    // `include_definitions` is the wire form `schema.to_wire()`, the bytes
-    // `PortableSchemaId::from_catalog` hashes. The list entry is not that form.
-    let Some(rows) = attach_wire(&req.target, host, rows) else {
-        return content_free(500, "Internal Server Error");
-    };
-    let rows = super::key_states::attach(host, rows);
+    let entries = mgr
+        .get_schemas_with_states()
+        .map_err(|e| HostError::internal(format!("schema listing failed: {e}")))?;
+    let rows: Vec<SchemaListRow> = entries
+        .iter()
+        .filter(|entry| entry.state != SchemaState::Blocked)
+        .map(|entry| {
+            let schema = &entry.schema;
+            let mut row = list_row(schema, entry.state, full);
+            if ids {
+                row.definition_id = Some(
+                    crate::log_sync::schema_id(schema)
+                        .ok()
+                        .map(|id| id.as_str().to_owned()),
+                );
+                // The marks are not part of the id: an installer compares them beside it.
+                row.field_keys = Some(Some(schema.field_keys.clone()));
+            }
+            if defs {
+                // The wire form `schema.to_wire()`, the bytes `PortableSchemaId::from_catalog`
+                // hashes. The listing row is not that form.
+                row.definition = Some(Some(schema.to_wire().to_definition()));
+            }
+            let key_states = super::key_states::of(&store, schema);
+            row.key_states = (!key_states.is_empty()).then_some(key_states);
+            row
+        })
+        .collect();
     let newer = mgr.schemas_with_newer_identity_algo().unwrap_or_default();
-    json_ok(&SchemasListReply {
+    Ok(SchemasListReply {
         ok: true,
         user_hash: ctx.user_id.clone(),
         count: rows.len(),
@@ -80,75 +127,66 @@ pub(in crate::exec) fn list_schemas(
     })
 }
 
-fn attach_wire(target: &str, host: &Host, mut rows: Vec<Value>) -> Option<Vec<Value>> {
-    let ids = query_flag(target, "include_definition_ids");
-    let defs = query_flag(target, "include_definitions");
-    if !ids && !defs {
-        return Some(rows);
+/// `GET /api/schema/{name}`: one stored definition with its state and the state of its keys.
+pub(in crate::exec) fn get_schema(
+    name: &str,
+    ctx: &AccessContext,
+    host: &Host,
+) -> Result<SchemaDetailReply, Error> {
+    if name.is_empty() {
+        return Err(HostError::new(400, "the schema name is required").into());
     }
-    let schemas = host.records().ok()?.schema_manager().get_schemas().ok()?;
-    for row in &mut rows {
-        let schema = row
-            .get("name")
-            .and_then(Value::as_str)
-            .and_then(|name| schemas.get(name));
-        if ids {
-            let id = schema.and_then(|schema| crate::log_sync::schema_id(schema).ok());
-            row["definition_id"] = json!(id);
-            // The marks are not part of the id: an installer compares them beside it.
-            row["field_keys"] = json!(schema.map(|schema| &schema.field_keys));
-        }
-        if defs {
-            row["definition"] = schema.map_or(Value::Null, |schema| {
-                serde_json::to_value(schema.to_wire()).unwrap_or(Value::Null)
-            });
-        }
-    }
-    Some(rows)
-}
-
-fn get_schema_value(host: &Host, name: &str) -> Result<Value, HostError> {
-    let mgr = host.records()?.schema_manager();
+    let store = host.records().map_err(HostError::from)?;
+    let mgr = store.schema_manager();
     note_schema_read(host);
     let nf = || HostError::new(404, format!("Schema not found: {name}"));
-    let c = resolve_schema_name(host, name)?.ok_or_else(nf)?;
-    let s = mgr
-        .get_schema_metadata(&c)
+    let canonical = resolve_schema_name(host, name)?.ok_or_else(nf)?;
+    let schema = mgr
+        .get_schema_metadata(&canonical)
         .map_err(|e| HostError::internal(e.to_string()))?
         .ok_or_else(nf)?;
-    let st = mgr
+    let state = mgr
         .get_schema_states()
         .ok()
-        .and_then(|m| m.get(&c).copied())
+        .and_then(|m| m.get(&canonical).copied())
         .unwrap_or_default();
-    serde_json::to_value(SchemaWithState::new(s, st))
-        .map_err(|e| HostError::internal(e.to_string()))
-}
-
-pub(in crate::exec) fn get_schema(
-    req: &UdsRequest,
-    ctx: &AccessContext,
-    host: &Host,
-) -> UdsResponse {
-    let Some(name) = schema_name_from_target(&req.target) else {
-        return content_free(400, "Bad Request");
-    };
-    let found = get_schema_value(host, &name).map(|schema| SchemaDetailReply {
+    let key_states = super::key_states::of(&store, &schema);
+    let d = schema.to_definition();
+    Ok(SchemaDetailReply {
         ok: true,
         user_hash: ctx.user_id.clone(),
-        key_states: super::key_states::of_schema(host, &schema),
-        schema,
-    });
-    render_typed(found, ctx)
+        schema: lastdb_api::SchemaWithState {
+            name: d.name,
+            descriptive_name: d.descriptive_name,
+            purpose_statement: d.purpose_statement,
+            schema_type: d.schema_type,
+            record_keys: d.record_keys,
+            file_required: d.file_required,
+            fields: d.fields,
+            field_classifications: d.field_classifications,
+            field_descriptions: d.field_descriptions,
+            field_interest_categories: d.field_interest_categories,
+            field_types: d.field_types,
+            field_hashes: d.field_hashes,
+            field_versions: d.field_versions,
+            field_declarations: d.field_declarations,
+            identity_hash: d.identity_hash,
+            identity_hash_algo_version: d.identity_hash_algo_version,
+            owner_app_id: d.owner_app_id,
+            field_keys: d.field_keys,
+            state: api_state(state),
+        },
+        key_states,
+    })
 }
 
+/// `POST /api/schemas/drop`.
 pub(in crate::exec) async fn drop_schema(
-    req: &UdsRequest,
+    request: DropSchemaRequest,
     ctx: &AccessContext,
     host: &Host,
-) -> UdsResponse {
-    let res = drop_schema_inner(req, ctx, host).await;
-    render_typed(res, ctx)
+) -> Result<DropSchemaReply, Error> {
+    Ok(drop_schema_inner(request, ctx, host).await?)
 }
 
 fn map_drop_error(error: fold_db::schema::SchemaError) -> HostError {
@@ -161,12 +199,10 @@ fn map_drop_error(error: fold_db::schema::SchemaError) -> HostError {
 }
 
 async fn drop_schema_inner(
-    req: &UdsRequest,
+    b: DropSchemaRequest,
     ctx: &AccessContext,
     host: &Host,
 ) -> Result<DropSchemaReply, HostError> {
-    let b: DropSchemaRequest = serde_json::from_slice(&req.body)
-        .map_err(|_| HostError::new(400, "invalid /api/schemas/drop body"))?;
     let (schema, app) = (b.schema.trim(), b.owner_app.trim());
     if schema.is_empty() == app.is_empty() {
         return Err(HostError::new(
@@ -254,118 +290,4 @@ fn blocked_drop_target(host: &Host, requested: &str, error: &HostError) -> Optio
     });
     let first = blocked.next()?;
     blocked.next().is_none().then(|| first.schema.name.clone())
-}
-
-pub(in crate::exec) fn resolve_schema_name(
-    host: &Host,
-    name: &str,
-) -> Result<Option<String>, HostError> {
-    let mgr = host.records()?.schema_manager();
-    let has = |n: &str| {
-        mgr.get_schema_metadata(n)
-            .map(|s| s.is_some())
-            .map_err(|e| HostError::internal(e.to_string()))
-    };
-    if has(name)? {
-        return Ok(Some(name.to_string()));
-    }
-    let schemas = mgr
-        .get_schemas_with_states()
-        .map_err(|e| HostError::internal(e.to_string()))?;
-    if let Some(c) = resolve_exact_alias(name, &schemas)? {
-        return Ok(Some(c));
-    }
-    let trimmed = name.trim();
-    if trimmed != name && !trimmed.is_empty() && has(trimmed)? {
-        return Ok(Some(trimmed.to_string()));
-    }
-    resolve_folded(trimmed, &schemas)
-}
-
-fn resolve_folded(t: &str, schemas: &[SchemaWithState]) -> Result<Option<String>, HostError> {
-    if t.is_empty() {
-        return Ok(None);
-    }
-    let f = t.to_lowercase();
-    resolve_matches(
-        t,
-        schemas.iter().filter(|e| {
-            e.schema
-                .descriptive_name
-                .as_deref()
-                .is_some_and(|v| v.to_lowercase() == f)
-        }),
-    )
-}
-
-fn resolve_exact_alias(
-    req: &str,
-    schemas: &[SchemaWithState],
-) -> Result<Option<String>, HostError> {
-    let split = req
-        .split_once('/')
-        .filter(|(o, l)| !o.is_empty() && !l.is_empty());
-    for kind in [0u8, 1, 2] {
-        if kind == 1 && split.is_none() {
-            continue;
-        }
-        let iter = schemas.iter().filter(|e| match kind {
-            0 => e.schema.identity_hash.as_deref() == Some(req),
-            1 => split.is_some_and(|(o, l)| {
-                e.schema.owner_app_id.as_deref() == Some(o)
-                    && (e.schema.name == l || e.schema.descriptive_name.as_deref() == Some(l))
-            }),
-            _ => e.schema.descriptive_name.as_deref() == Some(req),
-        });
-        if let Some(c) = resolve_matches(req, iter)? {
-            return Ok(Some(c));
-        }
-    }
-    Ok(None)
-}
-
-fn resolve_matches<'a>(
-    req: &str,
-    matches: impl Iterator<Item = &'a SchemaWithState>,
-) -> Result<Option<String>, HostError> {
-    let (mut blocked, mut seen, mut cands) = (false, HashSet::new(), Vec::<&Schema>::new());
-    for entry in matches {
-        if entry.state == SchemaState::Blocked {
-            blocked = true;
-        } else if seen.insert(entry.schema.name.as_str()) {
-            cands.push(&entry.schema);
-        }
-    }
-    let names: HashSet<&str> = cands.iter().map(|s| s.name.as_str()).collect();
-    cands.retain(|s| {
-        s.name
-            .split_once(':')
-            .is_none_or(|(_, b)| !names.contains(b))
-    });
-    match cands.len() {
-        0 if blocked => Err(HostError::from(fold_db::schema::SchemaError::Blocked(
-            format!("Schema '{req}' is blocked and cannot be queried or mutated"),
-        ))),
-        0 => Ok(None),
-        1 => Ok(Some(cands[0].name.clone())),
-        _ => {
-            cands.sort_by(|a, b| a.name.cmp(&b.name));
-            let details = cands
-                .iter()
-                .map(|s| {
-                    format!(
-                        "canonical={} descriptive_name={} owner_app_id={}",
-                        s.name,
-                        s.descriptive_name.as_deref().unwrap_or("<none>"),
-                        s.owner_app_id.as_deref().unwrap_or("<none>"),
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("; ");
-            Err(HostError::new(
-                409,
-                format!("descriptive_name '{req}' is ambiguous; pin the schema by canonical name. Candidates: {details}. Example: lastdb get <canonical-name> --key-hash <hash>"),
-            ))
-        }
-    }
 }

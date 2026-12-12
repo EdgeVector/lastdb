@@ -8,41 +8,28 @@
 //! a filling key waits for the fill. Nothing is pushed: an app that wants to
 //! show progress reads the report again.
 
-use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
-use crate::host::Host;
+use fold_db::fold_db_core::FoldDB;
+use fold_db::schema::types::Schema;
+use lastdb_api::{AlternateKeyFill, SchemaAlternateKeyState};
 
-/// Add `key_states` to each listed schema that has alternate keys.
-pub(super) fn attach(host: &Host, mut rows: Vec<Value>) -> Vec<Value> {
-    let Ok(store) = host.records() else {
-        return rows;
-    };
-    let Ok(schemas) = store.schema_manager().get_schemas() else {
-        return rows;
-    };
-    for row in &mut rows {
-        let name = row.get("name").and_then(Value::as_str);
-        let states = name
-            .and_then(|name| schemas.get(name))
-            .map(|schema| store.alternate_key_states(schema))
-            .filter(|states| !states.is_empty());
-        if let Some(states) = states {
-            row["key_states"] = json!(states);
-        }
-    }
-    rows
-}
-
-/// `key_states` of one schema, from its report row. Empty for a schema with no alternate key.
-pub(super) fn of_schema(host: &Host, row: &Value) -> std::collections::BTreeMap<String, Value> {
-    let name = row.get("name").and_then(Value::as_str);
-    let states = host.records().ok().and_then(|store| {
-        let schema = store.schema_manager().get_schema_metadata(name?).ok()??;
-        Some(store.alternate_key_states(&schema))
-    });
-    states
-        .unwrap_or_default()
+/// `key_states` of one schema. Empty for a schema with no alternate key.
+pub(super) fn of(store: &FoldDB, schema: &Schema) -> BTreeMap<String, SchemaAlternateKeyState> {
+    store
+        .alternate_key_states(schema)
         .into_iter()
-        .filter_map(|(k, v)| serde_json::to_value(v).ok().map(|v| (k, v)))
+        .map(|(name, key)| {
+            let state = SchemaAlternateKeyState {
+                state: if key.state == "filling" {
+                    AlternateKeyFill::Filling
+                } else {
+                    AlternateKeyFill::Ready
+                },
+                records_done: key.records_done,
+                records_total: key.records_total,
+            };
+            (name, state)
+        })
         .collect()
 }

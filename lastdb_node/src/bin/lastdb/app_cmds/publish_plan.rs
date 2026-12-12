@@ -9,7 +9,7 @@ use super::publish_tarball;
 use super::PublishArgs;
 use app_identity_crypto::SigningKey;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use serde_json::{json, Value};
+use lastdb_cloud_api::registry::PublishAppRequest;
 use std::path::Path;
 
 /// Which key signs the listing.
@@ -32,7 +32,7 @@ impl PlanKey {
 pub(super) struct PublishPlan<'a> {
     pub(super) input: &'a PublishArgs,
     /// The signed listing.
-    pub(super) payload: Value,
+    pub(super) payload: PublishAppRequest,
     /// The exact canonical bytes the publisher signed.
     pub(super) statement: Vec<u8>,
     pub(super) target: RegistryTarget,
@@ -83,7 +83,7 @@ pub(super) fn plan_publish<'a>(
                 )
             },
         )?;
-        payload["publisher_delegation"] = json!(&ci_key.delegation);
+        payload.publisher_delegation = Some(ci_key.delegation.clone());
         let statement = steps.step(
             "signature",
             publish_tarball::sign_publish_payload(
@@ -146,7 +146,7 @@ pub(super) fn send_plan(
     api_key: &str,
     key_source: &str,
     signer: &publish_tarball::TarballSigner<'_>,
-) -> Result<(Value, Option<String>), String> {
+) -> Result<(super::owner_app::PublishOutput, Option<String>), String> {
     publish_tarball::upload_source_tarball(
         &plan.input.manifest,
         &plan.target,
@@ -155,14 +155,15 @@ pub(super) fn send_plan(
         &plan.payload,
         signer,
     )?;
-    let mut resp = crate::block_on(
+    let resp = crate::block_on(
         "app publish",
         publish_credentials::post_publish(&plan.target.url, api_key, key_source, &plan.payload),
     )?;
-    let note = if resp["status"].as_str() == Some("listed") {
-        record_published_location(&plan.target, api_key, key_source, &plan.payload, &mut resp)?
+    let mut out = super::owner_app::PublishOutput::from(resp);
+    let note = if out.status == "listed" {
+        record_published_location(&plan.target, api_key, key_source, &plan.payload, &mut out)?
     } else {
         None
     };
-    Ok((resp, note))
+    Ok((out, note))
 }

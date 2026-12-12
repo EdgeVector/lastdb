@@ -1,12 +1,12 @@
 //! Candidate deduplication, symmetric immutability validation, and post-approval revalidation.
 
+use crate::app_registry_index::managed::ReceiptExt;
 use std::path::Path;
 
-use app_identity_crypto::DependencyDeclaration;
 use lastdb_node::profile::endpoints::Environment;
 
 use super::{load_catalog, Catalog, CatalogSource, Scope};
-use crate::app_registry_index::{self as registry, managed::ManagedReceipt, Resolution};
+use crate::app_registry_index::{self as registry, managed::ManagedAppReceiptFile, Resolution};
 
 #[path = "catalog_compat.rs"]
 mod compat;
@@ -55,7 +55,7 @@ pub fn revalidate(
 
 fn is_unchanged_local_checkout(
     row: &Resolution,
-    installed: &std::collections::BTreeMap<String, ManagedReceipt>,
+    installed: &std::collections::BTreeMap<String, ManagedAppReceiptFile>,
 ) -> bool {
     row.trust == "local-checkout"
         && installed.get(&row.entry.app_id).is_some_and(|prior| {
@@ -63,7 +63,7 @@ fn is_unchanged_local_checkout(
                 && prior.sha == row.entry.sha
                 && prior.version == row.entry.app_version
                 && prior.index == row.index
-                && prior.listing == row.entry
+                && prior.entry() == row.entry
         })
 }
 
@@ -91,7 +91,6 @@ pub(super) fn ingest_catalog(scope: &mut Scope<'_>, catalog: Catalog) -> Result<
         &mut scope.rows,
         &mut scope.compat,
         catalog,
-        scope.outbox,
         (&scope.revocations, &scope.key_rotations),
     )?;
     let (revs, rots) = (&scope.revocations, &scope.key_rotations);
@@ -120,7 +119,6 @@ pub(super) fn append_candidates(
     rows: &mut Vec<Resolution>,
     compat: &mut CompatibilityTracker,
     catalog: Catalog,
-    outbox: u32,
     (scope_revocations, scope_rotations): (
         &[registry::SignedAppRevocation],
         &[registry::SignedAppKeyRotation],
@@ -140,7 +138,6 @@ pub(super) fn append_candidates(
     for entry in list.apps.into_iter().chain(list.releases) {
         if registry::is_entry_revoked_with_rotations(&entry, &list_revocations, &list_rotations)
             || registry::is_entry_revoked_with_rotations(&entry, scope_revocations, scope_rotations)
-            || entry.outbox_format_version.is_some_and(|v| v != outbox)
         {
             continue;
         }
@@ -203,20 +200,12 @@ pub(super) fn append_candidates(
 }
 
 fn conflicts_with_existing_release(rows: &[Resolution], entry: &registry::ListEntry) -> bool {
-    let versioned = entry
-        .dependencies
-        .as_ref()
-        .is_some_and(app_identity_crypto::Dependencies::is_versioned);
+    let versioned = entry.dependencies.is_some();
     rows.iter().any(|old| {
         if old.entry.app_id != entry.app_id || old.entry.app_version != entry.app_version {
             return false;
         }
-        let either_versioned = versioned
-            || old
-                .entry
-                .dependencies
-                .as_ref()
-                .is_some_and(app_identity_crypto::Dependencies::is_versioned);
+        let either_versioned = versioned || old.entry.dependencies.is_some();
         either_versioned
             && (old.entry.source != entry.source
                 || old.entry.sha != entry.sha
@@ -251,7 +240,7 @@ fn collect_entry_trust_links(
 /// replacements at its source. Admit only the freshly eligible exact declaration.
 pub(super) fn retain_installed(
     scope: &mut Scope<'_>,
-    receipt: &ManagedReceipt,
+    receipt: &ManagedAppReceiptFile,
 ) -> Result<Option<&'static str>, String> {
     if receipt.app_id != receipt.listing.app_id
         || receipt.sha != receipt.listing.sha
@@ -303,18 +292,13 @@ pub(super) fn retain_installed(
             scope.key_rotations.push(rot.clone());
         }
     }
-    if registry::is_entry_revoked_with_rotations(
-        &receipt.listing,
-        &scope.revocations,
-        &scope.key_rotations,
-    ) {
+    let listing = receipt.entry();
+    if registry::is_entry_revoked_with_rotations(&listing, &scope.revocations, &scope.key_rotations)
+    {
         return Ok(Some("the installed dependency matches a signed revocation"));
     }
-    catalog.list.apps.retain(|entry| entry == &receipt.listing);
-    catalog
-        .list
-        .releases
-        .retain(|entry| entry == &receipt.listing);
+    catalog.list.apps.retain(|entry| entry == &listing);
+    catalog.list.releases.retain(|entry| entry == &listing);
     catalog
         .incompatible
         .retain(|inc| inc.app_id == receipt.app_id);
@@ -334,14 +318,13 @@ pub(super) fn retain_installed(
         &mut scope.rows,
         &mut scope.compat,
         catalog,
-        scope.outbox,
         (&revocations, &rotations),
     )?;
     Ok(None)
 }
 
 pub(super) fn is_private_receipt(
-    receipt: &crate::app_registry_index::managed::ManagedReceipt,
+    receipt: &crate::app_registry_index::managed::ManagedAppReceiptFile,
 ) -> bool {
     let idx = receipt.index.trim();
     idx.starts_with("lastsecrets://")

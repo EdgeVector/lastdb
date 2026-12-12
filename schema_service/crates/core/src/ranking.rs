@@ -149,6 +149,6 @@ pub fn rank_document_path(channel: &str) -> String {
 
 /// Public S3 path for one channel's atomic `{ payload, signature }` rank bundle.
 #[must_use]
-pub fn rank_bundle_path(channel: &str) -> String {
-    format!("{channel}/api/1/rank.signed.json")
+pub fn rank_bundle_path(channel: &str, api_version: u32) -> String {
+    format!("{channel}/api/{api_version}/rank.signed.json")
 }

@@ -45,10 +45,11 @@ from upgrade_cross_format import accepted_format  # noqa: E402
 from node_updater_proof import prove_refusal, sha256, step_install  # noqa: E402
 from upgrade_proof_sample_app import install_command, publish_sample_app  # noqa: E402
 
-# First stable release with the final format-16 layout and sealing (homebrew-lastdb#218).
-# Keep the writer fixed even after it ages out of the signed release lists.
-HOME_WRITER = "0.23.63"
-HOME_WRITER_SHA256 = "3d716cd02ae23785ae318427b7ae44721cfdfd92ff31e4b47a0a40bcc8232132"
+# The stable release current when the strict contract landed (the alpha install's channel).
+# Its upgrader checks owner.sock, the one socket a strict-contract daemon serves; releases
+# before 2026-12-09 check folddb.sock and roll back. Keep the writer fixed after it ages out.
+HOME_WRITER = "0.23.104"
+HOME_WRITER_SHA256 = "2a627f4a569b64f123de45681277455a9fdf989e0618ab5787ef5457d7de744b"
 APP = "upgrade-proof-app"
 APP_VERSION = "0.1.0"
 # The listing must name a public GitHub source. Nothing reads this address: a git rule of the
@@ -57,7 +58,7 @@ ORIGIN = f"https://github.com/lastdb-ci/{APP}.git"
 APP_SCHEMA = "Item"
 APP_KEY = "tag"
 READ_SOURCE = Path("lastdb_node/src/exec/app_api/read.rs")
-ANCHOR = "    let owner_dir = file_dir(host, &item)?;\n"
+ANCHOR = "    let owner_dir = file_dir(host, &shared)?;\n"
 REFUSAL = "alternate key is not declared"
 
 
@@ -73,7 +74,7 @@ def cmd_refuse(_args):
     text = READ_SOURCE.read_text()
     require(text.count(ANCHOR) == 1,
             f"{READ_SOURCE} no longer holds the line this proof changes; update ANCHOR in {Path(__file__).name}")
-    refusal = f'    if item.via.is_some() {{\n        return Err(bad("{REFUSAL}"));\n    }}\n'
+    refusal = f'    if shared.via.is_some() {{\n        return Err(bad("{REFUSAL}"));\n    }}\n'
     READ_SOURCE.write_text(text.replace(ANCHOR, refusal + ANCHOR))
     say(f"{READ_SOURCE}: every read through an alternate key is now refused")
 
@@ -152,7 +153,7 @@ def install_app(host, folder):
             "the installed sample app source or command links differ from the reserved plan")
     # The fields `lastdb upgrade` reads through: each one that the manifest marks as an
     # alternate key or as sorted.
-    keys = sum(1 for schema in manifest["schemas"] for mark in schema["fields"].values()
+    keys = sum(1 for schema in manifest["schemas"] for mark in (schema.get("field_keys") or {}).values()
                if mark.get("alternate_key") not in (None, False) or mark.get("sorted"))
     require(keys > 0, f"the {APP} manifest marks no field as an alternate key")
     return keys
@@ -161,7 +162,7 @@ def install_app(host, folder):
 def healthy(host):
     try:
         reply = call(host.sock, "/health")
-        return reply.get("status") == "ok" or reply.get("ok") is True
+        return reply.get("status") == "ok"
     except (Fail, OSError, ValueError):
         return False
 

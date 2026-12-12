@@ -39,10 +39,7 @@ pub const CURSOR_MAX_LEN: usize = 256;
 /// Maximum byte length of a single log segment blob accepted on read (16 MiB).
 pub const MAX_SEGMENT_BYTES: u64 = 16 * 1024 * 1024;
 
-/// The most stream heads one `blob.drop` may name on relays before revision 8 (`1.7` and earlier).
-pub const LEGACY_MAX_DROP_HEADS: usize = 32;
-
-/// The most stream heads one `blob.drop` may name, the snapshot stream not counted (revision 8+).
+/// The most stream heads one `blob.drop` may name, the snapshot stream not counted.
 pub const MAX_DROP_HEADS: usize = 1024;
 
 /// The most digests one `blob.drop` may name.
