@@ -240,7 +240,7 @@ jobs:
             --manifest "$RUNNER_TEMP/stable-bundles/lastdb-$TARGET.manifest.json" \
             --version "$VERSION" --source "$SOURCE_SHA" \
             --output "$RUNNER_TEMP/packaged-sdks"
-          echo 'The npm package of @lastdb/app-sdk and the cargo packages of lastdb_api and lastdb_app_client each built a consumer that wrote and read a record on the candidate daemon, as a registered app.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'The npm package of @lastdb/app-sdk and the cargo packages of openapi_emit, lastdb_api and lastdb_app_client each built a consumer that wrote and read a record on the candidate daemon, as a registered app.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
         with:
