@@ -34,6 +34,7 @@ if sys.platform == "darwin":
         raise SystemExit("sandbox allowed reading identity.key")
     except PermissionError:
         pass
+    # contract-raw: deliberate bad request — sandbox must refuse owner.sock
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         s.connect(str(Path(home) / "owner.sock"))
@@ -69,6 +70,7 @@ verify = subprocess.run(
 assert verify.returncode == 0, f"share verify-contact failed: {verify.stdout}\\n{verify.stderr}"
 """
 
+# App under test: proves an ungranted databases call is refused (no harness on its path).
 NO_DBS_SCRIPT = """#!/usr/bin/env python3
 import http.client, json, os, socket, subprocess, sys
 from pathlib import Path

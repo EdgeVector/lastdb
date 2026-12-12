@@ -18,6 +18,7 @@
 /scripts/ci/python_contract.py @shiba4life @iceh6
 /scripts/ci/python_contract_runtime.py @shiba4life @iceh6
 /scripts/lints/contract_use.py @shiba4life @iceh6
+/scripts/lints/contract_scripts.py @shiba4life @iceh6
 /scripts/lints/docs_contract.py @shiba4life @iceh6
 /scripts/lints/contracts_purity.py @shiba4life @iceh6
 /scripts/lints/lint-heavy-clippy-workspace-coverage.rb @shiba4life @iceh6

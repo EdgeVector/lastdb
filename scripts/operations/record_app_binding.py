@@ -32,6 +32,7 @@ if sys.platform == "darwin":
         raise SystemExit("sandbox allowed reading identity.key")
     except PermissionError:
         pass
+    # contract-raw: deliberate bad request — sandbox must refuse owner.sock
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         s.connect(str(Path(home) / "owner.sock"))
@@ -49,6 +50,7 @@ subprocess.run(
 print(ldir)
 """
 
+# The launched target app under test speaks the socket API itself (no harness on its path).
 TARGET_SCRIPT = """#!/usr/bin/env python3
 import http.client, json, os, socket, sys
 from pathlib import Path
@@ -83,6 +85,7 @@ if sys.platform == "darwin":
         raise SystemExit("target sandbox allowed reading identity.key")
     except PermissionError:
         pass
+    # contract-raw: deliberate bad request — sandbox must refuse owner.sock
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         s.connect(str(Path(home) / "owner.sock"))

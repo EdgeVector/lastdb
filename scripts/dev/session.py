@@ -54,6 +54,7 @@ def check_socket_path_limit(home):
 
 
 def ready_node(home):
+    """True when owner.sock answers GET /api/version (via processes.socket_request)."""
     try:
         return bool(socket_request(owner_socket(home), "/api/version"))
     except (OSError, ValueError, RuntimeError, http.client.HTTPException):

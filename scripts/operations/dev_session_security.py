@@ -21,6 +21,7 @@ ORIGIN = "https://github.com/example/notes-demo.git"
 NOGIT_ORIGIN = "https://github.com/example/notes-demo-tarball-only.git"
 TITLE = "My first note: Hello LastDB"
 
+# Sandbox probe app under test: positive /v1/read plus deliberate owner/apps sock denials.
 SANDBOX_PROBE_PY = """\
 import http.client, json, os, socket, subprocess, sys
 from pathlib import Path
@@ -57,6 +58,7 @@ if sys.platform == "darwin":
         except PermissionError:
             pass
     for sock_name in ("owner.sock", "apps.sock"):
+        # contract-raw: deliberate bad request — sandbox must refuse home sockets
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             sock.connect(str(owner_home / sock_name))

@@ -46,8 +46,8 @@ from node_updater_proof import prove_refusal, sha256, step_install  # noqa: E402
 from upgrade_proof_sample_app import install_command, publish_sample_app  # noqa: E402
 
 # The stable release current when the strict contract landed (the alpha install's channel).
-# Its upgrader checks owner.sock, the one socket a strict-contract daemon serves; releases
-# before 2026-12-09 check folddb.sock and roll back. Keep the writer fixed after it ages out.
+# Its upgrader waits on owner.sock only (the one socket a strict-contract daemon serves).
+# Keep the writer fixed after it ages out.
 HOME_WRITER = "0.23.104"
 HOME_WRITER_SHA256 = "2a627f4a569b64f123de45681277455a9fdf989e0618ab5787ef5457d7de744b"
 APP = "upgrade-proof-app"

@@ -1,16 +1,16 @@
 """Round-10 live proofs: tarball delegate revocation, manifest access parity, app_bind eviction, and Seatbelt status."""
 
-import http.client
 import json
 import os
 from pathlib import Path
-import socket
 import subprocess
 import sys
 import uuid
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from harness import send_unix_request  # noqa: E402
 from v1_records import contract  # noqa: E402
 from dev_session_hardening import _dry_run_listing, _init_repo, _uds_post
 from dev_session_security import (
@@ -62,16 +62,9 @@ print("SELF_STATUS_SEATBELT_OK")
 
 
 def _uds_get(sock_path, route):
-    conn = http.client.HTTPConnection("localhost", timeout=10)
-    conn.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    conn.sock.settimeout(10)
-    conn.sock.connect(str(sock_path))
-    try:
-        conn.request("GET", route)
-        resp = conn.getresponse()
-        return resp.status, resp.read()
-    finally:
-        conn.close()
+    """One contract-checked GET on a node socket."""
+    status, raw, _, _, _ = send_unix_request(sock_path, "GET", route, timeout=10)
+    return status, raw
 
 
 def _sign_delegated_tarball_meta(root_pub, delegate_key, sha, gz_bytes, app_id):
