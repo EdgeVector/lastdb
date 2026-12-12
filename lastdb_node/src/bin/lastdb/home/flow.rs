@@ -183,7 +183,7 @@ fn prepare_owned(
     if !followers.is_empty() && !args.accept_new_id {
         let preview = followers
             .iter()
-            .map(|key| &key[..key.len().min(12)])
+            .map(|key| key.chars().take(12).collect::<String>())
             .collect::<Vec<_>>()
             .join(", ");
         return Err(format!(
