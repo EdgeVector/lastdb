@@ -49,6 +49,7 @@ pub const CROSS_ACCOUNT_CODE: &str = "cross_account";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[serde(deny_unknown_fields)]
 pub enum MailboxUploadKind {
     /// Key `m/<address>`, write-once, at most 64 KiB.
     Mailbox,

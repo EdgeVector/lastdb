@@ -1944,14 +1944,6 @@
         "lastdb_build": {
           "type": "string"
         },
-        "outbox_format_version": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
         "published_at": {
           "type": "string"
         },

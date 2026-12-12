@@ -39,6 +39,7 @@ pub struct DatabaseResetRequest {
 /// The answer to a `database.reset`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct DatabaseResetAnswer {
     /// The relay holds nothing of the database any more. Until then the caller sends the same
     /// request again.

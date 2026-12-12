@@ -1,0 +1,72 @@
+//! OpenAPI 3.1.0 generator for `contracts/snapshots/lastdb-cloud.openapi.json`.
+//!
+//! `paths` come from [`crate::route::ROUTES`]; `components.schemas` come from the request and
+//! reply types of those routes plus the shared error envelope and nested registry documents.
+
+use schemars::SchemaGenerator;
+use serde_json::{json, Map, Value};
+
+use crate::route;
+
+mod normalize;
+mod paths;
+
+/// Marker in `info.description` identifying crate-generated LastDB Cloud snapshots.
+pub const GENERATED_MARK: &str = "Generated from the lastdb_cloud_api crate";
+
+fn component_schemas() -> Map<String, Value> {
+    let mut generator = SchemaGenerator::default();
+    route::register_schemas(&mut generator);
+    let _ = generator.subschema_for::<crate::auth::CloudApiError>();
+    let _ = generator.subschema_for::<crate::auth::DeveloperKeyRow>();
+    let _ = generator.subschema_for::<crate::auth::UsageLink>();
+    let _ = generator.subschema_for::<crate::registry::RegistryTarballMeta>();
+    let _ = generator.subschema_for::<crate::node_release::Release>();
+    let _ = generator.subschema_for::<crate::node_release::Binary>();
+    let _ = generator.subschema_for::<crate::node_release::Rollout>();
+    normalize::schemas(generator.definitions().clone())
+}
+
+/// Build the complete OpenAPI 3.1.0 document for `contracts/snapshots/lastdb-cloud.openapi.json`.
+#[must_use]
+pub fn document() -> Value {
+    let schemas = component_schemas();
+    json!({
+        "openapi": "3.1.0",
+        "info": {
+            "title": "LastDB Cloud API (non-relay)",
+            "version": "1",
+            "description": format!(
+                "{GENERATED_MARK} by `cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi`. Do not edit: change the types under `contracts/lastdb_cloud_api`. Covers LastDB Cloud account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{{address}}` and `GET /d/{{address}}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration. Every request object and every reply object is closed: an unknown field is refused."
+            )
+        },
+        "servers": [
+            {
+                "url": "https://{cloud_api_host}",
+                "description": "LastDB Cloud account, payments, and developer API-key origin (environments.json: cloud_api)",
+                "variables": { "cloud_api_host": { "default": "api.lastdb-cloud.example" } }
+            },
+            {
+                "url": "https://{registry_api_host}",
+                "description": "App registry write/owner API origin (environments.json: registry_api)",
+                "variables": { "registry_api_host": { "default": "registry-api.lastdb-cloud.example" } }
+            },
+            {
+                "url": "https://{index_host}",
+                "description": "Signed static app list, rank, and node release index origin (environments.json: registry_index / node_index)",
+                "variables": { "index_host": { "default": "index.lastdb-cloud.example" } }
+            }
+        ],
+        "paths": paths::paths(),
+        "components": {
+            "securitySchemes": {
+                "bearerAuth": {
+                    "type": "http",
+                    "scheme": "bearer",
+                    "description": "Account API key (from /api/auth/cli/register) or developer API key (ldc_<48 hex>; older keys em_<48 hex>)"
+                }
+            },
+            "schemas": schemas
+        }
+    })
+}

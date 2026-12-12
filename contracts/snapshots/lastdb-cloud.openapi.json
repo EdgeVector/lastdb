@@ -31,7 +31,6 @@
         "description": "Canonical RFC 8785 statement signed by an owner's root publisher key to\nrevoke a broken app release or a compromised signing key.",
         "properties": {
           "api_version": {
-            "format": "uint32",
             "minimum": 0,
             "type": "integer"
           },
@@ -120,7 +119,6 @@
             "type": "string"
           },
           "size": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           }
@@ -133,6 +131,7 @@
         "type": "object"
       },
       "CliRegisterRequest": {
+        "additionalProperties": false,
         "description": "Request body for `POST /api/auth/cli/register`.",
         "properties": {
           "device_id": {
@@ -149,7 +148,6 @@
           },
           "timestamp": {
             "description": "UTC Unix timestamp in seconds.",
-            "format": "int64",
             "type": "integer"
           }
         },
@@ -162,10 +160,10 @@
         "type": "object"
       },
       "CliRegisterResponse": {
+        "additionalProperties": false,
         "description": "2xx response body for `POST /api/auth/cli/register`.",
         "properties": {
           "api_key": {
-            "default": null,
             "type": [
               "string",
               "null"
@@ -175,7 +173,6 @@
             "type": "boolean"
           },
           "user_hash": {
-            "default": null,
             "type": [
               "string",
               "null"
@@ -188,6 +185,7 @@
         "type": "object"
       },
       "CloudApiError": {
+        "additionalProperties": false,
         "description": "Shared non-2xx / refusal JSON error envelope returned by LastDB Cloud account and registry APIs.",
         "properties": {
           "check": {
@@ -242,11 +240,11 @@
         "description": "Dependency declaration: app ids mapped to npm-compatible version ranges."
       },
       "DeveloperBillCreditRequest": {
+        "additionalProperties": false,
         "description": "Request body for `POST /api/developer/earnings/credit`.\n\n`{}` applies all available cleared cents; setting `amount_cents` applies an exact amount.",
         "properties": {
           "amount_cents": {
             "description": "Optional exact amount in USD cents (>= 100) to apply toward this account's LastDB Cloud bill.",
-            "format": "uint64",
             "minimum": 0,
             "type": [
               "integer",
@@ -257,10 +255,10 @@
         "type": "object"
       },
       "DeveloperBillCreditResponse": {
+        "additionalProperties": false,
         "description": "2xx response body for `POST /api/developer/earnings/credit`.",
         "properties": {
           "amount_cents": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -271,7 +269,6 @@
             "type": "boolean"
           },
           "remaining_cleared_cents": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           }
@@ -285,25 +282,22 @@
         "type": "object"
       },
       "DeveloperEarningsResponse": {
+        "additionalProperties": false,
         "description": "2xx response body for `GET /api/developer/earnings`.",
         "properties": {
           "clawed_back_cents": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "cleared_cents": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "clearing_hold_days": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "credited_cents": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -311,22 +305,18 @@
             "type": "boolean"
           },
           "origin_invoices_credited": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "origin_referrals": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "pending_cents": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "total_earned_cents": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           }
@@ -345,6 +335,7 @@
         "type": "object"
       },
       "DeveloperKeyCreateRequest": {
+        "additionalProperties": false,
         "description": "Request body for `POST /api/developer/api-keys`.\n\nAll fields are optional: `{}` mints a general developer key, and setting\n`delegate_key` (with optional `app_id`) binds a delegated CI publish key.",
         "properties": {
           "app_id": {
@@ -365,6 +356,7 @@
         "type": "object"
       },
       "DeveloperKeyCreateResponse": {
+        "additionalProperties": false,
         "description": "2xx response body for `POST /api/developer/api-keys`.",
         "properties": {
           "app_id": {
@@ -376,7 +368,6 @@
           },
           "created_at": {
             "description": "UTC Unix timestamp in seconds when the key was created.",
-            "format": "int64",
             "type": "integer"
           },
           "delegate_key": {
@@ -407,6 +398,7 @@
         "type": "object"
       },
       "DeveloperKeyListResponse": {
+        "additionalProperties": false,
         "description": "2xx response body for `GET /api/developer/api-keys`.",
         "properties": {
           "keys": {
@@ -426,6 +418,7 @@
         "type": "object"
       },
       "DeveloperKeyRevokeRequest": {
+        "additionalProperties": false,
         "description": "Request body for `DELETE /api/developer/api-keys`.",
         "properties": {
           "prefix": {
@@ -438,6 +431,7 @@
         "type": "object"
       },
       "DeveloperKeyRevokeResponse": {
+        "additionalProperties": false,
         "description": "2xx response body for `DELETE /api/developer/api-keys`.",
         "properties": {
           "ok": {
@@ -450,6 +444,7 @@
         "type": "object"
       },
       "DeveloperKeyRow": {
+        "additionalProperties": false,
         "description": "One key metadata row inside [`DeveloperKeyListResponse`].",
         "properties": {
           "app_id": {
@@ -459,7 +454,6 @@
             ]
           },
           "created_at": {
-            "format": "int64",
             "type": "integer"
           },
           "delegate_key": {
@@ -472,8 +466,6 @@
             "type": "boolean"
           },
           "last_used_at": {
-            "default": null,
-            "format": "int64",
             "type": [
               "integer",
               "null"
@@ -491,6 +483,7 @@
         "type": "object"
       },
       "EmptyRequest": {
+        "additionalProperties": false,
         "description": "Empty JSON object body (`{}`) sent to POST endpoints with no parameters.",
         "type": "object"
       },
@@ -548,10 +541,10 @@
         "type": "object"
       },
       "InterfaceListDoc": {
+        "additionalProperties": false,
         "description": "Signed app interface list served at `GET /v1/lists/{channel}/api/{api_version}.json`\nand `GET /v1/lists/private/{prefix}/{channel}/api/{api_version}.json`.",
         "properties": {
           "api_version": {
-            "format": "uint32",
             "minimum": 0,
             "type": "integer"
           },
@@ -586,7 +579,6 @@
             "type": "array"
           },
           "list_version": {
-            "format": "uint32",
             "minimum": 0,
             "type": "integer"
           },
@@ -603,7 +595,6 @@
             "type": "array"
           },
           "seq": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -625,6 +616,7 @@
         "type": "object"
       },
       "InterfaceListEntry": {
+        "additionalProperties": false,
         "description": "One publisher-signed release, parameterized by the dependency wire grammar.",
         "properties": {
           "access": {
@@ -638,7 +630,6 @@
             ]
           },
           "api_version": {
-            "format": "uint32",
             "minimum": 0,
             "type": "integer"
           },
@@ -683,14 +674,6 @@
           },
           "lastdb_build": {
             "type": "string"
-          },
-          "outbox_format_version": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
           },
           "published_at": {
             "type": "string"
@@ -768,7 +751,6 @@
           },
           "size": {
             "description": "Exact object size, in bytes. At most [`MAX_MAILBOX_UPLOAD_BYTES`].",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -818,7 +800,6 @@
           },
           "size": {
             "description": "Exact object size, in bytes. The PUT is bound to this length.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           }
@@ -837,7 +818,6 @@
         "properties": {
           "expires_in_seconds": {
             "description": "Seconds until the URL expires. Always [`PRESIGN_TTL_SECONDS`].",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -867,7 +847,6 @@
           },
           "ends_at_ms": {
             "description": "Exclusive end, milliseconds since the epoch. At most 24 hours after the caller's now.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -893,7 +872,6 @@
           },
           "ends_at_ms": {
             "description": "The end time that was stored.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -935,7 +913,6 @@
             "type": "string"
           },
           "list_version": {
-            "format": "uint32",
             "minimum": 0,
             "type": "integer"
           },
@@ -946,7 +923,6 @@
             "type": "array"
           },
           "seq": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -966,10 +942,10 @@
         "type": "object"
       },
       "OwnerAppInterface": {
+        "additionalProperties": false,
         "description": "One listed interface row returned by `GET /v1/apps/{app_id}`.",
         "properties": {
           "api_version": {
-            "format": "uint32",
             "minimum": 0,
             "type": "integer"
           },
@@ -1000,6 +976,7 @@
         "type": "object"
       },
       "OwnerAppMetadata": {
+        "additionalProperties": false,
         "description": "Owner metadata block returned by `GET /v1/apps/{app_id}`.",
         "properties": {
           "account": {
@@ -1038,17 +1015,16 @@
         "type": "object"
       },
       "OwnerAppResponse": {
+        "additionalProperties": false,
         "description": "2xx response body for `GET /v1/apps/{app_id}`.",
         "properties": {
           "interfaces": {
-            "default": [],
             "items": {
               "$ref": "#/components/schemas/OwnerAppInterface"
             },
             "type": "array"
           },
           "key_rotations": {
-            "default": [],
             "items": {
               "$ref": "#/components/schemas/SignedAppKeyRotation"
             },
@@ -1058,14 +1034,12 @@
             "$ref": "#/components/schemas/OwnerAppMetadata"
           },
           "revocations": {
-            "default": [],
             "items": {
               "$ref": "#/components/schemas/SignedAppRevocation"
             },
             "type": "array"
           },
           "tarballs": {
-            "default": [],
             "items": {
               "$ref": "#/components/schemas/OwnerAppTarball"
             },
@@ -1078,13 +1052,13 @@
         "type": "object"
       },
       "OwnerAppTarball": {
+        "additionalProperties": false,
         "description": "One mirrored source tarball row returned by `GET /v1/apps/{app_id}`.",
         "properties": {
           "sha": {
             "type": "string"
           },
           "size": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -1104,6 +1078,7 @@
         "type": "object"
       },
       "PaymentCheckoutRequest": {
+        "additionalProperties": false,
         "description": "Request body for `POST /api/auth/payments/checkout`.\n\n`{}` starts a normal checkout; setting `origin_app` attributes the $1/month Origin App share.",
         "properties": {
           "origin_app": {
@@ -1128,6 +1103,7 @@
         "type": "object"
       },
       "PaymentHostedUrlResponse": {
+        "additionalProperties": false,
         "description": "2xx response body for `POST /api/auth/payments/checkout` and `POST /api/auth/payments/portal`.",
         "properties": {
           "ok": {
@@ -1144,6 +1120,7 @@
         "type": "object"
       },
       "PaymentStatusResponse": {
+        "additionalProperties": false,
         "description": "2xx response body for `GET /api/auth/payments/status`.",
         "properties": {
           "can_checkout": {
@@ -1180,6 +1157,7 @@
         "type": "object"
       },
       "PublishAppRequest": {
+        "additionalProperties": false,
         "description": "Request body for `POST /v1/apps`.",
         "properties": {
           "access": {
@@ -1193,7 +1171,6 @@
             ]
           },
           "api_version": {
-            "format": "uint32",
             "minimum": 0,
             "type": "integer"
           },
@@ -1213,8 +1190,7 @@
             "type": "string"
           },
           "dependencies": {
-            "$ref": "#/components/schemas/Dependencies",
-            "default": {}
+            "$ref": "#/components/schemas/Dependencies"
           },
           "description": {
             "type": [
@@ -1239,14 +1215,6 @@
           },
           "lastdb_build": {
             "type": "string"
-          },
-          "outbox_format_version": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
           },
           "publisher_delegation": {
             "anyOf": [
@@ -1285,6 +1253,7 @@
         "type": "object"
       },
       "PublishAppResponse": {
+        "additionalProperties": false,
         "description": "2xx response body for `POST /v1/apps`.",
         "properties": {
           "status": {
@@ -1323,10 +1292,10 @@
         "type": "object"
       },
       "RankDocumentDto": {
+        "additionalProperties": false,
         "description": "Signed rank document served at `GET /v1/rank/{channel}/api/{api_version}.json`.",
         "properties": {
           "api_version": {
-            "format": "uint32",
             "minimum": 0,
             "type": "integer"
           },
@@ -1343,7 +1312,6 @@
             "type": "string"
           },
           "rank_version": {
-            "format": "uint32",
             "minimum": 0,
             "type": "integer"
           },
@@ -1354,7 +1322,6 @@
             "type": "array"
           },
           "seq": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           }
@@ -1374,25 +1341,20 @@
         "description": "Link counts in a signed rank document.",
         "properties": {
           "adoption": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "dependency": {
             "description": "Legacy wire counter for deployed readers. Current producers always emit zero.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "indexer": {
-            "default": 0,
             "description": "Schema-owner opted-in indexer links. Historical signed ranks omit this counter.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "reader_writer": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           }
@@ -1405,6 +1367,7 @@
         "type": "object"
       },
       "RankedAppDto": {
+        "additionalProperties": false,
         "description": "One ranked app row inside [`RankDocumentDto`].",
         "properties": {
           "app_id": {
@@ -1414,7 +1377,6 @@
             "$ref": "#/components/schemas/RankLinksDto"
           },
           "score": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           }
@@ -1427,6 +1389,7 @@
         "type": "object"
       },
       "RankedSchemaDto": {
+        "additionalProperties": false,
         "description": "One ranked schema row inside [`RankDocumentDto`].",
         "properties": {
           "apps": {
@@ -1445,7 +1408,6 @@
             "type": "string"
           },
           "score": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           }
@@ -1460,6 +1422,7 @@
         "type": "object"
       },
       "RegistryHealthResponse": {
+        "additionalProperties": false,
         "description": "2xx response body for `GET /v1/health`.",
         "properties": {
           "environment": {
@@ -1472,6 +1435,7 @@
         "type": "object"
       },
       "RegistryTarballMeta": {
+        "additionalProperties": false,
         "description": "Publisher-signed source tarball metadata projected at top-level `tarballs`\non `list_version: 2` (`releases.signed.json`), keyed by `\"<app_id>@<sha>\"`.",
         "properties": {
           "publisher_delegation": {
@@ -1494,7 +1458,6 @@
             "type": "string"
           },
           "size": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           }
@@ -1512,7 +1475,6 @@
         "description": "One candidate or withdrawn LastDB node release inside [`NodeList`].",
         "properties": {
           "archive_bytes": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -1574,6 +1536,7 @@
         "type": "object"
       },
       "RevokeAppResponse": {
+        "additionalProperties": false,
         "description": "2xx response body for `POST /v1/apps/{app_id}/revoke`.",
         "properties": {
           "status": {
@@ -1590,7 +1553,6 @@
         "description": "Staged rollout window inside [`Release`].",
         "properties": {
           "percent": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -1605,6 +1567,7 @@
         "type": "object"
       },
       "RotateAppKeyRequest": {
+        "additionalProperties": false,
         "description": "Request body for `POST /v1/apps/{app_id}/rotate-key`.",
         "properties": {
           "kind": {
@@ -1629,6 +1592,7 @@
         "type": "object"
       },
       "RotateAppKeyResponse": {
+        "additionalProperties": false,
         "description": "2xx response body for `POST /v1/apps/{app_id}/rotate-key`.",
         "properties": {
           "app_id": {
@@ -1723,6 +1687,7 @@
         "type": "object"
       },
       "UploadTarballRequest": {
+        "additionalProperties": false,
         "description": "Request body for `POST /v1/apps/{app_id}/tarballs`.",
         "properties": {
           "audience": {
@@ -1751,7 +1716,6 @@
             "type": "string"
           },
           "size": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -1773,6 +1737,7 @@
         "type": "object"
       },
       "UploadTarballResponse": {
+        "additionalProperties": false,
         "description": "2xx response body for `POST /v1/apps/{app_id}/tarballs`.",
         "properties": {
           "app_id": {
@@ -1782,7 +1747,6 @@
             "type": "string"
           },
           "size": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -1803,6 +1767,7 @@
         "type": "object"
       },
       "UsageLink": {
+        "additionalProperties": false,
         "description": "The fields of a usage event envelope that LastDB Cloud cannot know itself.\nEvery value is checked against the `usage_events` allowlist; none is free text.",
         "properties": {
           "arch": {
@@ -1823,7 +1788,6 @@
           },
           "os_major": {
             "description": "Major OS version.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -1843,10 +1807,10 @@
         "type": "object"
       },
       "VersionedInterfaceListDoc": {
+        "additionalProperties": false,
         "description": "Signed app interface list served at `GET /v1/lists/{channel}/api/{api_version}.json`\nand `GET /v1/lists/private/{prefix}/{channel}/api/{api_version}.json`.",
         "properties": {
           "api_version": {
-            "format": "uint32",
             "minimum": 0,
             "type": "integer"
           },
@@ -1881,7 +1845,6 @@
             "type": "array"
           },
           "list_version": {
-            "format": "uint32",
             "minimum": 0,
             "type": "integer"
           },
@@ -1898,7 +1861,6 @@
             "type": "array"
           },
           "seq": {
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -1920,6 +1882,7 @@
         "type": "object"
       },
       "VersionedInterfaceListEntry": {
+        "additionalProperties": false,
         "description": "One publisher-signed release, parameterized by the dependency wire grammar.",
         "properties": {
           "access": {
@@ -1933,7 +1896,6 @@
             ]
           },
           "api_version": {
-            "format": "uint32",
             "minimum": 0,
             "type": "integer"
           },
@@ -1979,14 +1941,6 @@
           },
           "lastdb_build": {
             "type": "string"
-          },
-          "outbox_format_version": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
           },
           "published_at": {
             "type": "string"
@@ -2037,10 +1991,10 @@
         "type": "object"
       },
       "WithdrawAppRequest": {
+        "additionalProperties": false,
         "description": "Request body for `POST /v1/apps/{app_id}/withdraw`.",
         "properties": {
           "api_version": {
-            "format": "uint32",
             "minimum": 0,
             "type": "integer"
           },
@@ -2061,6 +2015,7 @@
         "type": "object"
       },
       "WithdrawAppResponse": {
+        "additionalProperties": false,
         "description": "2xx response body for `POST /v1/apps/{app_id}/withdraw`.",
         "properties": {
           "status": {
@@ -2082,7 +2037,7 @@
     }
   },
   "info": {
-    "description": "Generated from the lastdb_cloud_api crate by `cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi`. Do not edit: change the types under `contracts/lastdb_cloud_api`. Covers LastDB Cloud account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{address}` and `GET /d/{address}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration.",
+    "description": "Generated from the lastdb_cloud_api crate by `cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi`. Do not edit: change the types under `contracts/lastdb_cloud_api`. Covers LastDB Cloud account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{address}` and `GET /d/{address}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration. Every request object and every reply object is closed: an unknown field is refused.",
     "title": "LastDB Cloud API (non-relay)",
     "version": "1"
   },
@@ -2090,6 +2045,7 @@
   "paths": {
     "/api/auth/cli/register": {
       "post": {
+        "operationId": "cliRegister",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2127,6 +2083,7 @@
     },
     "/api/auth/payments/checkout": {
       "post": {
+        "operationId": "paymentsCheckout",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2179,6 +2136,7 @@
     },
     "/api/auth/payments/portal": {
       "post": {
+        "operationId": "paymentsPortal",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2221,6 +2179,7 @@
     },
     "/api/auth/payments/status": {
       "get": {
+        "operationId": "paymentsStatus",
         "responses": {
           "200": {
             "content": {
@@ -2253,6 +2212,7 @@
     },
     "/api/developer/api-keys": {
       "delete": {
+        "operationId": "developerKeysRevoke",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2293,6 +2253,7 @@
         "summary": "Revoke a developer API key by prefix"
       },
       "get": {
+        "operationId": "developerKeysList",
         "responses": {
           "200": {
             "content": {
@@ -2323,6 +2284,7 @@
         "summary": "List developer API key prefixes for the authenticated account"
       },
       "post": {
+        "operationId": "developerKeysCreate",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2375,6 +2337,7 @@
     },
     "/api/developer/earnings": {
       "get": {
+        "operationId": "developerEarnings",
         "responses": {
           "200": {
             "content": {
@@ -2407,6 +2370,7 @@
     },
     "/api/developer/earnings/credit": {
       "post": {
+        "operationId": "developerEarningsCredit",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2480,6 +2444,7 @@
     "/d/{address}": {
       "get": {
         "description": "https://{mailbox_host}/d/{address} (environments.json: mailbox_origin). Missing and empty are both 404. No account and no listing.",
+        "operationId": "deliverPublicRead",
         "parameters": [
           {
             "description": "64 lowercase hex SHA-256 address",
@@ -2526,6 +2491,7 @@
     "/m/{address}": {
       "get": {
         "description": "https://{mailbox_host}/m/{address} (environments.json: mailbox_origin). Missing and empty are both 404. No account and no listing.",
+        "operationId": "mailboxPublicRead",
         "parameters": [
           {
             "description": "64 lowercase hex SHA-256 address",
@@ -2572,6 +2538,7 @@
     "/mailbox/v1/invite-upload": {
       "post": {
         "description": "Contract only. No account. The caller presents the raw voucher and request address. LastDB Cloud hashes the voucher, verifies that the stored hash is unused, unexpired, and bound to `address`, atomically burns it and reserves write-once `m/<address>`, and returns one presigned PUT for `m/<address>` with `If-None-Match: *`, at most 65536 bytes, bound to `size` and `sha256`, valid for 300 seconds. A later upload with the same voucher is rejected, and an existing object at `m/<address>` answers HTTP 409 `already_exists`.",
+        "operationId": "mailboxInviteUpload",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2651,6 +2618,7 @@
     "/mailbox/v1/upload": {
       "post": {
         "description": "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned HTTPS PUT for the object key of `kind` and `address`. The URL is valid for 300 seconds and is bound to `size` and `sha256`. Mailbox objects are at most 65536 bytes, use key `m/<address>`, and are write-once: any upload to an `m/<address>` that already exists is rejected atomically with HTTP 409 `already_exists`, and presigned `m/` PUTs enforce `If-None-Match: *`. A deliver object is at most 10485760 bytes, uses key `d/<address>`, and while live is bound to its creating account: same-account uploads overwrite the object and restart its retention window, while a cross-account overwrite is rejected with HTTP 403. Over quota answers HTTP 429 `rate_limited` with field `quota.bytes`. Public reads use GET /m/{address} and GET /d/{address} against the environment's `mailbox_origin` (`lastdb_node/environments.json` and runtime DEV config).",
+        "operationId": "mailboxUpload",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2745,6 +2713,7 @@
     "/mailbox/v1/voucher": {
       "post": {
         "description": "Contract only. An authenticated account that is currently paid registers the hash of a 32-byte voucher bound exclusively to one invite request address (`m/<address>`). LastDB Cloud stores the hash and bound address, not the raw voucher. The end is at most 86400000 milliseconds after the request. Single use: the matching invite upload burns the hash for that bound `m/<address>` only.",
+        "operationId": "mailboxVoucher",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2818,6 +2787,7 @@
     },
     "/v1/apps": {
       "post": {
+        "operationId": "registryPublish",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2880,6 +2850,7 @@
     },
     "/v1/apps/{app_id}": {
       "get": {
+        "operationId": "registryInspect",
         "parameters": [
           {
             "description": "Lowercase app identifier",
@@ -2933,6 +2904,7 @@
     },
     "/v1/apps/{app_id}/revoke": {
       "post": {
+        "operationId": "registryRevoke",
         "parameters": [
           {
             "description": "Lowercase app identifier",
@@ -3016,6 +2988,7 @@
     },
     "/v1/apps/{app_id}/rotate-key": {
       "post": {
+        "operationId": "registryRotateKey",
         "parameters": [
           {
             "description": "Lowercase app identifier",
@@ -3109,6 +3082,7 @@
     },
     "/v1/apps/{app_id}/tarballs": {
       "post": {
+        "operationId": "registryUploadTarball",
         "parameters": [
           {
             "description": "Lowercase app identifier",
@@ -3192,6 +3166,7 @@
     },
     "/v1/apps/{app_id}/withdraw": {
       "post": {
+        "operationId": "registryWithdraw",
         "parameters": [
           {
             "description": "Lowercase app identifier",
@@ -3255,6 +3230,7 @@
     },
     "/v1/health": {
       "get": {
+        "operationId": "registryHealth",
         "responses": {
           "200": {
             "content": {
@@ -3272,6 +3248,7 @@
     },
     "/v1/lists/private/{prefix}/{channel}/api/{api_version}.json": {
       "get": {
+        "operationId": "registryPrivateList",
         "parameters": [
           {
             "description": "32-character lowercase hex owner private list prefix",
@@ -3324,6 +3301,7 @@
     },
     "/v1/lists/private/{prefix}/{channel}/api/{api_version}.json.sig": {
       "get": {
+        "operationId": "registryPrivateListSig",
         "parameters": [
           {
             "description": "32-character lowercase hex owner private list prefix",
@@ -3376,6 +3354,7 @@
     },
     "/v1/lists/private/{prefix}/{channel}/api/{api_version}/releases.json": {
       "get": {
+        "operationId": "registryPrivateReleaseList",
         "parameters": [
           {
             "description": "32-character lowercase hex owner private list prefix",
@@ -3428,6 +3407,7 @@
     },
     "/v1/lists/private/{prefix}/{channel}/api/{api_version}/releases.json.sig": {
       "get": {
+        "operationId": "registryPrivateReleaseListSig",
         "parameters": [
           {
             "description": "32-character lowercase hex owner private list prefix",
@@ -3480,6 +3460,7 @@
     },
     "/v1/lists/private/{prefix}/{channel}/api/{api_version}/releases.signed.json": {
       "get": {
+        "operationId": "registryPrivateSignedReleaseList",
         "parameters": [
           {
             "description": "32-character lowercase hex owner private list prefix",
@@ -3532,6 +3513,7 @@
     },
     "/v1/lists/{channel}/api/{api_version}.json": {
       "get": {
+        "operationId": "registryList",
         "parameters": [
           {
             "description": "Release channel (stable | next)",
@@ -3575,6 +3557,7 @@
     },
     "/v1/lists/{channel}/api/{api_version}.json.sig": {
       "get": {
+        "operationId": "registryListSig",
         "parameters": [
           {
             "description": "Release channel (stable | next)",
@@ -3618,6 +3601,7 @@
     },
     "/v1/lists/{channel}/api/{api_version}/releases.json": {
       "get": {
+        "operationId": "registryReleaseList",
         "parameters": [
           {
             "description": "Release channel (stable | next)",
@@ -3661,6 +3645,7 @@
     },
     "/v1/lists/{channel}/api/{api_version}/releases.json.sig": {
       "get": {
+        "operationId": "registryReleaseListSig",
         "parameters": [
           {
             "description": "Release channel (stable | next)",
@@ -3704,6 +3689,7 @@
     },
     "/v1/lists/{channel}/api/{api_version}/releases.signed.json": {
       "get": {
+        "operationId": "registrySignedReleaseList",
         "parameters": [
           {
             "description": "Release channel (stable | next)",
@@ -3747,6 +3733,7 @@
     },
     "/v1/node/{channel}/{target}.json": {
       "get": {
+        "operationId": "nodeList",
         "parameters": [
           {
             "description": "Node release channel (stable | nightly)",
@@ -3790,6 +3777,7 @@
     },
     "/v1/node/{channel}/{target}.json.sig": {
       "get": {
+        "operationId": "nodeListSig",
         "parameters": [
           {
             "description": "Node release channel (stable | nightly)",
@@ -3833,6 +3821,7 @@
     },
     "/v1/rank/{channel}/api/{api_version}.json": {
       "get": {
+        "operationId": "registryRank",
         "parameters": [
           {
             "description": "Release channel (stable | next)",
@@ -3876,6 +3865,7 @@
     },
     "/v1/rank/{channel}/api/{api_version}.json.sig": {
       "get": {
+        "operationId": "registryRankSig",
         "parameters": [
           {
             "description": "Release channel (stable | next)",
