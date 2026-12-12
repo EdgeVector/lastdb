@@ -212,6 +212,8 @@ pub use crate::registry_rotation::{
 #[serde(deny_unknown_fields)]
 pub struct RegistryHealthResponse {
     pub environment: String,
+    /// Deployed registry commit (full Git SHA).
+    pub revision: String,
 }
 
 /// Owner metadata block returned by `GET /v1/apps/{app_id}`.

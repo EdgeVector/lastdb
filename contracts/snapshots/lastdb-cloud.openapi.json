@@ -995,6 +995,19 @@
         ],
         "type": "object"
       },
+      "OkResponse": {
+        "additionalProperties": false,
+        "description": "Shared success body `{ \"ok\": true }` for routes that ack without other fields.",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
       "OwnerAppInterface": {
         "additionalProperties": false,
         "description": "One listed interface row returned by `GET /v1/apps/{app_id}`.",
@@ -1208,6 +1221,11 @@
           "can_manage",
           "review_required"
         ],
+        "type": "object"
+      },
+      "PaymentWebhookRequest": {
+        "additionalProperties": true,
+        "description": "Opaque Stripe thin-notification JSON for `POST /api/auth/payments/webhook`.\n\nHandlers verify `Stripe-Signature` over the exact request bytes, then decode.\nLastDB does not model Stripe's notification fields; unknown keys are kept.",
         "type": "object"
       },
       "PropValue": {
@@ -1493,10 +1511,15 @@
         "properties": {
           "environment": {
             "type": "string"
+          },
+          "revision": {
+            "description": "Deployed registry commit (full Git SHA).",
+            "type": "string"
           }
         },
         "required": [
-          "environment"
+          "environment",
+          "revision"
         ],
         "type": "object"
       },
@@ -2326,6 +2349,54 @@
           }
         ],
         "summary": "Inspect cloud subscription and billing state for the authenticated account"
+      }
+    },
+    "/api/auth/payments/webhook": {
+      "post": {
+        "operationId": "paymentsWebhook",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentWebhookRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
+                }
+              }
+            },
+            "description": "Webhook accepted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid or unsigned Stripe notification"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Rejected Stripe-Signature"
+          }
+        },
+        "summary": "Accept a Stripe thin-notification webhook; verify Stripe-Signature over the raw body"
       }
     },
     "/api/developer/api-keys": {
@@ -3406,10 +3477,10 @@
                 }
               }
             },
-            "description": "Registry environment identity"
+            "description": "Registry environment and deployed revision"
           }
         },
-        "summary": "Check app registry API health and active environment"
+        "summary": "Check app registry API health, active environment, and deployed commit"
       }
     },
     "/v1/lists/private/{prefix}/{channel}/api/{api_version}.json": {
