@@ -181,6 +181,10 @@ def read_starter_skill(source, exec_node, rev):
 def proof(directory, catalog):
     source = directory / APP
     (commands,) = guide_block("## Create an app and write a record", "sh", 1)
+    # Until npm serves the SDK version the starter pins, the starter uses this checkout's SDK.
+    helper = Path(__file__).resolve().parents[1] / "lib" / "local_sdk.py"
+    require(commands.count("\nbun install\n") == 1, "the guide no longer runs bun install once")
+    commands = commands.replace("\nbun install\n", f"\npython3 {helper} .\nbun install\n")
     try:
         require(shell(directory, commands).endswith("Hello LastDB"), "the starter did not read its first note")
         edit_schema(source)

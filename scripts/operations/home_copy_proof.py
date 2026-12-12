@@ -277,7 +277,7 @@ def cloud_first_start(args, previous, work):
     relay.start()
     old_args = _argparse.Namespace(daemon=str(previous["daemon"]), cli=str(previous["cli"]),
                                    revision=previous["source_git_oid"])
-    old = Device("old-owner", old_args, args.output, relay)
+    old = Device("old-owner", old_args, args.output, relay, node_class=PreviousBuildNode)
     old.node.version_marker = previous["version"]
     new = Device("new-owner", args, args.output, relay)
     third = Device("third-from-phrase", args, args.output, relay)
