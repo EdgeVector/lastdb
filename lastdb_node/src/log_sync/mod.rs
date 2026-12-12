@@ -57,9 +57,11 @@ use fold_db::schema::types::Schema;
 
 pub use crate::cloud::{explicit_relay_url, relay_base_url};
 #[cfg(feature = "embedded")]
+pub(crate) use personal::snapshot_uploading;
+#[cfg(feature = "embedded")]
 pub(crate) use personal::stop_snapshot_lanes_for_home;
 pub(crate) use personal::{
-    erase_database_copy, held, holds_birth, known_snapshot, last_reclaim, reclaim_status,
+    erase_database_copy, held, holds_birth, known_snapshot, last_reclaim, pending, reclaim_status,
     request_reclaim, request_snapshot, request_snapshot_erasing, snapshot_status, write_path,
     WritePath, SNAPSHOT_NOT_ADMITTED,
 };
@@ -199,6 +201,8 @@ pub(crate) fn note_database_behind(host: &crate::host::Host, database_id: &str) 
     personal::note_behind(host, database_id);
 }
 pub(crate) use waiting::{open_waiting, Waited};
+#[cfg(feature = "embedded")]
+pub(crate) use wake::await_wake;
 pub use wake::request_wake;
 pub(crate) use wake::{wake_for_read, wake_loop, wake_retry_now};
 

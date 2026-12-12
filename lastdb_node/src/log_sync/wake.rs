@@ -136,3 +136,21 @@ pub(super) async fn pause_unless_wake(home: &Path, limit: Duration) {
         }
     }
 }
+
+/// Wait until a wake arrives. No timer and no sleep: used when a caller must not burn
+/// sync turns while the snapshot lane (or another turn) finishes and signals.
+///
+/// Registers for the notify before checking pending wakes, so a wake between the check and
+/// the wait still ends it. Consumes the wake so a later wait does not return spuriously.
+#[cfg(feature = "embedded")]
+pub(crate) async fn await_wake(home: &Path) {
+    let woken = WAKE.notified();
+    tokio::pin!(woken);
+    woken.as_mut().enable();
+    if wake_pending(home) {
+        let _ = consume_wake(home);
+        return;
+    }
+    woken.await;
+    let _ = consume_wake(home);
+}

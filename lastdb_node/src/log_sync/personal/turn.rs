@@ -135,7 +135,7 @@ pub(in crate::log_sync) async fn send_spool(
 
 /// True while the spool of `database`, a snapshot request, or a sweep holds work for the
 /// sync loop.
-pub(in crate::log_sync) fn pending(host: &Host, database: &Database) -> bool {
+pub(crate) fn pending(host: &Host, database: &Database) -> bool {
     let runtime = database.store.db_ops().native_runtime();
     engine::pending_of(&host.home, &runtime, &database.id)
 }

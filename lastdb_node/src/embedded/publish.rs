@@ -8,8 +8,6 @@ use super::run_on_worker;
 use crate::host::cloud_sync::{ReclaimStatus, SnapshotState};
 use crate::host::Host;
 
-const TURNS: u32 = 40;
-
 pub(super) fn restore_peer(
     node: &super::Node,
     destination: &Path,
@@ -35,7 +33,10 @@ pub(super) fn publish_and_sweep(node: &super::Node) -> Result<(), String> {
         crate::log_sync::request_snapshot(host, None).map(|_| ())?;
         let host = Arc::clone(host);
         run_on_worker(node.runtime(), async move {
-            for _ in 0..TURNS {
+            // Event-driven: run a sync turn, then wait for the snapshot lane (or
+            // reclaim) to signal, instead of burning a fixed yield budget while
+            // the lane uploads in the background.
+            loop {
                 crate::log_sync::sync_once(&host).await;
                 if let Some(error) = blocked(&host) {
                     return Err(error);
@@ -43,9 +44,16 @@ pub(super) fn publish_and_sweep(node: &super::Node) -> Result<(), String> {
                 if swept(&host) {
                     return Ok(());
                 }
-                tokio::task::yield_now().await;
+                let database_id = host.owned.default_id();
+                if crate::log_sync::snapshot_uploading(&host.home, database_id) {
+                    crate::log_sync::await_wake(&host.home).await;
+                    continue;
+                }
+                if work_remains(&host) {
+                    continue;
+                }
+                return Err("the snapshot was not published and the log was not swept".into());
             }
-            Err("the snapshot was not published and the log was not swept".into())
         })
     })
 }
@@ -71,6 +79,16 @@ fn reclaim(host: &Host) -> Option<ReclaimStatus> {
     crate::log_sync::last_reclaim(&host.home, host.owned.default_id())
 }
 
+/// True while the default database still has spool, snapshot-request, or reclaim work
+/// for another sync turn. False while the snapshot lane is uploading (that wait is the
+/// wake path above).
+fn work_remains(host: &Host) -> bool {
+    let Some(database) = host.databases.get(host.owned.default_id()) else {
+        return false;
+    };
+    crate::log_sync::pending(host, &database)
+}
+
 impl super::Node {
     /// Copy this home's identity into a fresh `destination` and restore its
     /// database from `relay_url`. The restored home is a second device. It is
@@ -86,7 +104,8 @@ impl super::Node {
 
     /// Publish a snapshot of this home and sweep the log entries it covers.
     ///
-    /// The call runs sync turns until the sweep has finished. It does not sleep.
+    /// The call runs sync turns until the sweep has finished. While the snapshot
+    /// upload lane runs, it waits for that lane's wake instead of spinning.
     ///
     /// # Errors
     ///
