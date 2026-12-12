@@ -26,7 +26,7 @@ mod cli_errors;
 mod cloud_cmds;
 #[path = "lastdb/dev.rs"]
 mod dev;
-#[path = "lastdb/home.rs"]
+#[path = "lastdb/home/mod.rs"]
 mod home;
 #[path = "lastdb/identity_cmds.rs"]
 mod identity_cmds;

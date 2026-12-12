@@ -632,7 +632,7 @@ These describe earlier designs and are history:
 ## Moving a home to another format
 
 A home is never converted in place and no build reads two layouts. A format change is one manual copy
-into a fresh home: `lastdb home copy` of the new build (`scripts/home/copy.py`, shipped inside the CLI)
+into a fresh home: `lastdb home copy` of the new build (Rust CLI on the `lastdb_api` contract)
 reads the old node and writes the new node through the normal calls. Files that are not records
 (`identity.key`, `cloud-credentials.json`, `app-grants.json`, `programs/`, `current`, `upgrade/`) are not
 carried by the copy; [docs/home-format-change.md](home-format-change.md) is the user procedure.
