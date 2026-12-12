@@ -671,7 +671,8 @@
         "type": "object"
       },
       "InterfaceListEntry": {
-        "description": "One publisher-signed release, parameterized by the dependency wire grammar.\n\nThis object stays open. The node reads each signed catalogue entry from the\nraw JSON: a `display_*` key is ignored, and any other unknown key quarantines\nthat entry. Refusing unknown fields here would reject the whole list before\nthat classification.",
+        "additionalProperties": false,
+        "description": "One publisher-signed release, parameterized by the dependency wire grammar.\n\nClosed: unknown fields refuse the entry (and the catalogue that carries it).",
         "properties": {
           "access": {
             "oneOf": [
@@ -708,6 +709,12 @@
             },
             "type": [
               "array",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -2024,7 +2031,8 @@
         "type": "object"
       },
       "VersionedInterfaceListEntry": {
-        "description": "One publisher-signed release, parameterized by the dependency wire grammar.\n\nThis object stays open. The node reads each signed catalogue entry from the\nraw JSON: a `display_*` key is ignored, and any other unknown key quarantines\nthat entry. Refusing unknown fields here would reject the whole list before\nthat classification.",
+        "additionalProperties": false,
+        "description": "One publisher-signed release, parameterized by the dependency wire grammar.\n\nClosed: unknown fields refuse the entry (and the catalogue that carries it).",
         "properties": {
           "access": {
             "oneOf": [
@@ -2063,6 +2071,12 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "indexer": {

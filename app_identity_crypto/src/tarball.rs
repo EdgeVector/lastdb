@@ -2,24 +2,20 @@
 
 use crate::{
     canonicalize, list::valid_sha, sign, valid_app_id, verify, verify_delegation,
-    verifying_key_from_base64, ListEntry, PublisherDelegation, SigningKey, SIGNATURE_LEN,
+    verifying_key_from_base64, ListEntry, SigningKey, SIGNATURE_LEN,
 };
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 pub use lastdb_cloud_api::registry::{
-    RegistryTarballMeta, APP_TARBALL_KIND, MAX_APP_TARBALL_BYTES,
+    AppTarballStatement, RegistryTarballMeta, APP_TARBALL_KIND, MAX_APP_TARBALL_BYTES,
 };
-use serde_json::{json, Map, Value};
+use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 
-const KNOWN_TARBALL_FIELDS: &[&str] = &[
-    "sha256",
-    "size",
-    "publisher_key",
-    "publisher_sig",
-    "publisher_delegation",
-];
-const KNOWN_DELEGATION_FIELDS: &[&str] = &["delegate_key", "app_id", "root_sig"];
+fn canonicalize_typed<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
+    let as_value = serde_json::to_value(value).map_err(|e| e.to_string())?;
+    canonicalize(&as_value).map_err(|e| e.to_string())
+}
 
 /// Map key used in `list_version: 2` top-level `tarballs` objects (`<app_id>@<sha>`).
 #[must_use]
@@ -36,17 +32,16 @@ pub fn valid_sha256_hex(value: &str) -> bool {
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 
-/// Build the canonical JSON statement signed by the publisher (or delegated CI key)
+/// Build the canonical statement signed by the publisher (or delegated CI key)
 /// to authenticate a mirrored source tarball.
 #[must_use]
-pub fn tarball_statement(app_id: &str, sha: &str, tarball_sha256: &str, size: u64) -> Value {
-    json!({
-        "kind": APP_TARBALL_KIND,
-        "app_id": app_id,
-        "sha": sha,
-        "tarball_sha256": tarball_sha256,
-        "size": size,
-    })
+pub fn tarball_statement(
+    app_id: &str,
+    sha: &str,
+    tarball_sha256: &str,
+    size: u64,
+) -> AppTarballStatement {
+    AppTarballStatement::v1(app_id, sha, tarball_sha256, size)
 }
 
 /// Sign a mirrored source tarball statement with `signing_key` and return base64 signature.
@@ -58,7 +53,7 @@ pub fn sign_tarball(
     size: u64,
 ) -> Result<String, String> {
     let statement = tarball_statement(app_id, sha, tarball_sha256, size);
-    let bytes = canonicalize(&statement).map_err(|e| e.to_string())?;
+    let bytes = canonicalize_typed(&statement)?;
     Ok(BASE64.encode(sign(signing_key, &bytes)))
 }
 
@@ -88,67 +83,18 @@ pub fn verify_tarball_meta(
     let sig: [u8; SIGNATURE_LEN] = raw
         .try_into()
         .map_err(|_| format!("tarball signature must be 64 bytes for {app_id}"))?;
-    let bytes = canonicalize(&tarball_statement(app_id, sha, &meta.sha256, meta.size))
-        .map_err(|e| e.to_string())?;
+    let bytes = canonicalize_typed(&tarball_statement(app_id, sha, &meta.sha256, meta.size))?;
     verify(&key, &sig, &bytes)
         .map_err(|_| format!("tarball signature does not verify for {app_id}@{sha}"))
 }
 
-fn delegation_allows_quarantine(val: &Value) -> bool {
-    if val.as_array().is_some_and(|arr| {
-        !arr.is_empty()
-            && arr
-                .iter()
-                .all(|e| e.as_object().is_some_and(|m| !m.is_empty()))
-    }) {
-        return true;
-    }
-    val.as_object().is_some_and(|m| {
-        m.keys()
-            .any(|k| !KNOWN_DELEGATION_FIELDS.contains(&k.as_str()))
-            && m.get("delegate_key").is_none_or(Value::is_string)
-            && m.get("root_sig").is_none_or(Value::is_string)
-            && m.get("app_id").is_none_or(|v| v.is_null() || v.is_string())
-    })
-}
-
-fn tarball_semantic_unknown_fields(meta_obj: &Map<String, Value>) -> Vec<String> {
-    let mut unknown = Vec::new();
-    for (key, val) in meta_obj {
-        let allowed = KNOWN_TARBALL_FIELDS.contains(&key.as_str())
-            || (!key.contains('.') && key.starts_with("display_") && val.is_string());
-        if !allowed {
-            unknown.push(key.clone());
-        }
-    }
-    if let Some(del) = meta_obj
-        .get("publisher_delegation")
-        .filter(|v| !v.is_null())
-    {
-        if let Some(del_obj) = del.as_object() {
-            for key in del_obj.keys() {
-                if !KNOWN_DELEGATION_FIELDS.contains(&key.as_str()) {
-                    unknown.push(format!("publisher_delegation.{key}"));
-                }
-            }
-        } else if delegation_allows_quarantine(del) {
-            unknown.push("publisher_delegation".into());
-        }
-    }
-    unknown.sort();
-    unknown
-}
-
-pub(crate) type DecodedTarballs = (BTreeMap<String, RegistryTarballMeta>, Vec<(String, String)>);
-
 pub(crate) fn decode_v2_tarballs(
-    raw_tarballs: &Map<String, Value>,
+    tarballs: &BTreeMap<String, RegistryTarballMeta>,
     apps: &[ListEntry],
     releases: &[ListEntry],
-    already_quarantined: &HashSet<String>,
-) -> Result<DecodedTarballs, String> {
-    if raw_tarballs.is_empty() {
-        return Ok((BTreeMap::new(), Vec::new()));
+) -> Result<BTreeMap<String, RegistryTarballMeta>, String> {
+    if tarballs.is_empty() {
+        return Ok(BTreeMap::new());
     }
     let mut expected_publishers: BTreeMap<(&str, &str), HashSet<&str>> = BTreeMap::new();
     for entry in apps.iter().chain(releases) {
@@ -158,73 +104,24 @@ pub(crate) fn decode_v2_tarballs(
             .insert(entry.publisher_key.as_str());
     }
     let mut verified = BTreeMap::new();
-    let mut quarantined = Vec::new();
-    for (key, raw_meta) in raw_tarballs {
+    for (key, meta) in tarballs {
         let Some((app_id, sha)) = key.split_once('@') else {
             return Err("invalid registry tarball key".into());
         };
         if !valid_app_id(app_id) || !valid_sha(sha) {
             return Err("invalid registry tarball key".into());
         }
-        let Some(meta_obj) = raw_meta.as_object() else {
-            return Err(format!("invalid tarball metadata for {key}"));
-        };
-        let (Some(sha256), Some(size), Some(pub_key), Some(_sig)) = (
-            meta_obj.get("sha256").and_then(Value::as_str),
-            meta_obj.get("size").and_then(Value::as_u64),
-            meta_obj.get("publisher_key").and_then(Value::as_str),
-            meta_obj.get("publisher_sig").and_then(Value::as_str),
-        ) else {
-            return Err(format!("invalid tarball metadata for {key}"));
-        };
-        if !valid_sha256_hex(sha256) || size == 0 || size > MAX_APP_TARBALL_BYTES as u64 {
-            return Err(format!("invalid tarball metadata for {key}"));
-        }
         if let Some(publishers) = expected_publishers.get(&(app_id, sha)) {
-            if !publishers.contains(pub_key) {
+            if !publishers.contains(meta.publisher_key.as_str()) {
                 return Err(format!(
                     "tarball publisher key does not match release entry for {app_id}"
                 ));
             }
         }
-        if already_quarantined.contains(app_id) {
-            continue;
-        }
-        let unknown = tarball_semantic_unknown_fields(meta_obj);
-        let del_ok = meta_obj
-            .get("publisher_delegation")
-            .filter(|v| !v.is_null())
-            .is_none_or(|v| {
-                serde_json::from_value::<PublisherDelegation>(v.clone()).is_ok()
-                    || delegation_allows_quarantine(v)
-            });
-        match serde_json::from_value::<RegistryTarballMeta>(raw_meta.clone()) {
-            Ok(meta) => match verify_tarball_meta(app_id, sha, &meta) {
-                Ok(()) if unknown.is_empty() => {
-                    verified.insert(key.clone(), meta);
-                }
-                Ok(()) | Err(_) if !unknown.is_empty() => {
-                    quarantined.push((
-                        app_id.to_owned(),
-                        format!(
-                            "tarball metadata carries unrecognized field(s) ({})",
-                            unknown.join(", ")
-                        ),
-                    ));
-                }
-                Ok(()) => {}
-                Err(err) => return Err(err),
-            },
-            Err(de_err) if !unknown.is_empty() && del_ok => {
-                quarantined.push((
-                    app_id.to_owned(),
-                    format!("tarball metadata uses newer registry format: {de_err}"),
-                ));
-            }
-            Err(de_err) => return Err(format!("invalid registry list: {de_err}")),
-        }
+        verify_tarball_meta(app_id, sha, meta)?;
+        verified.insert(key.clone(), meta.clone());
     }
-    Ok((verified, quarantined))
+    Ok(verified)
 }
 
 pub(crate) fn valid_rfc3339(raw: &str) -> bool {

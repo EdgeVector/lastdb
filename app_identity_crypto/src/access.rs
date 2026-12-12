@@ -1,8 +1,7 @@
 //! The LastDB access a listed app declares.
 
-use serde_json::{json, Value};
-
 pub use lastdb_cloud_api::registry::{InterfaceAccess as Access, InterfaceSchemaSet as SchemaSet};
+use serde_json::Value;
 
 /// The app API extensions this build can grant to a listed app.
 pub use lastdb_api::version::EXTENSIONS as KNOWN_EXTENSIONS;
@@ -30,8 +29,8 @@ fn schema_set_entries_ok(set: &SchemaSet) -> bool {
 #[must_use]
 pub fn registration_value(set: &SchemaSet) -> Value {
     match set {
-        SchemaSet::Named(map) => json!(map.keys().collect::<Vec<_>>()),
-        SchemaSet::All(marker) => json!(marker),
+        SchemaSet::Named(map) => Value::Array(map.keys().cloned().map(Value::String).collect()),
+        SchemaSet::All(marker) => Value::String(marker.clone()),
     }
 }
 

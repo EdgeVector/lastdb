@@ -108,6 +108,7 @@ pub(super) fn listing_to_disk(entry: &ListEntry) -> ManagedListingFile {
         dependencies,
         indexers,
         indexer,
+        description: _,
     } = entry;
     ManagedListingFile {
         app_id: app_id.clone(),
@@ -171,6 +172,7 @@ pub(crate) fn listing_from_disk(file: ManagedListingFile) -> ListEntry {
         dependencies: dependencies.map(deps_from_disk),
         indexers,
         indexer,
+        description: None,
     }
 }
 

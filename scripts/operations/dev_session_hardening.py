@@ -281,6 +281,14 @@ def _verify_three_key_rotation_hardening(source, directory, exec_node, h_index, 
         ]
         write_catalog(h_index, catalog, api, seq, [e2], [e1, e2], revocations=revs, key_rotations=rots)
         seq += 1
+        future_err = run(source, *exec_node, "upgrade", app_id, "--env", "prod", "--channel", "next",
+                         "--index", str(h_index), "--json", expected=None, capture_err=True)
+        require("unsupported revocation statement kind" in future_err.lower()
+                or "lastdb:app-revocation:v2" in future_err.lower(),
+                f"future revocation kind did not refuse the closed catalogue: {future_err}")
+        write_catalog(h_index, catalog, api, seq, [e2], [e1, e2],
+                      revocations=revs[:-1], key_rotations=rots)
+        seq += 1
         out = json.loads(run(source, *exec_node, "upgrade", app_id, "--env", "prod", "--channel", "next",
                              "--index", str(h_index), "--json"))
         if use_fork:

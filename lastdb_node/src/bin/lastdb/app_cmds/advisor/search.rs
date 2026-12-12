@@ -99,8 +99,8 @@ fn load_rank_scores(client: &RegistryClient) -> BTreeMap<String, u64> {
     match client.load_rank() {
         Ok(doc) => doc
             .apps
-            .into_iter()
-            .map(|app| (app.app_id, app.score))
+            .iter()
+            .map(|app| (app.app_id.clone(), app.score))
             .collect(),
         Err(error) => {
             eprintln!("note: signed registry rank unavailable ({error})");

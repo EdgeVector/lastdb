@@ -11,31 +11,35 @@ pub use lastdb_cloud_api::registry::{
 use lastdb_cloud_api::registry::{
     AppRevocationTargetType, RotateAppKeyRequest, SignedAppRevocation,
 };
-use serde_json::{json, Value};
+use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 #[path = "rotation_path.rs"]
 mod rotation_path;
 
 pub use rotation_path::has_unrevoked_rotation_path;
-pub(crate) use rotation_path::signer_authorized_for_publisher;
 
 /// Maximum directed key-rotation chain length accepted for unattended subscriber upgrades.
 pub const MAX_KEY_ROTATION_HOPS: usize = 16;
 
-/// Build the canonical JSON statement signed by `old_publisher_key` for a v1 key rotation.
+fn canonicalize_typed<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
+    let as_value = serde_json::to_value(value).map_err(|e| e.to_string())?;
+    canonicalize(&as_value).map_err(|e| e.to_string())
+}
+
+/// Build the canonical statement signed by `old_publisher_key` for a v1 key rotation.
 #[must_use]
 pub fn key_rotation_statement(
     app_id: &str,
     old_publisher_key: &str,
     new_publisher_key: &str,
-) -> Value {
-    json!({
-        "kind": APP_KEY_ROTATION_KIND,
-        "app_id": app_id,
-        "old_publisher_key": old_publisher_key,
-        "new_publisher_key": new_publisher_key,
-    })
+) -> AppKeyRotationStatement {
+    AppKeyRotationStatement {
+        kind: APP_KEY_ROTATION_KIND.to_owned(),
+        app_id: app_id.to_owned(),
+        old_publisher_key: old_publisher_key.to_owned(),
+        new_publisher_key: new_publisher_key.to_owned(),
+    }
 }
 
 pub(crate) fn validate_canonical_key(
@@ -64,7 +68,7 @@ pub fn sign_key_rotation(
         return Err("new publisher key must differ from current publisher key".into());
     }
     let statement = key_rotation_statement(app_id, &old_publisher_key, new_publisher_key);
-    let bytes = canonicalize(&statement).map_err(|e| e.to_string())?;
+    let bytes = canonicalize_typed(&statement)?;
     let sig = sign(old_root_key, &bytes);
     Ok(RotateAppKeyRequest {
         kind: APP_KEY_ROTATION_KIND.to_owned(),
@@ -111,8 +115,7 @@ pub fn verify_key_rotation(rotation: &SignedAppKeyRotation) -> Result<(), String
     let sig: [u8; SIGNATURE_LEN] = raw_sig
         .try_into()
         .map_err(|_| "key rotation signature must be 64 bytes".to_owned())?;
-    let value = serde_json::to_value(stmt).map_err(|e| e.to_string())?;
-    let bytes = canonicalize(&value).map_err(|e| e.to_string())?;
+    let bytes = canonicalize_typed(stmt)?;
     verify(&old_vk, &sig, &bytes).map_err(|_| {
         format!(
             "key rotation signature does not verify for {}",
