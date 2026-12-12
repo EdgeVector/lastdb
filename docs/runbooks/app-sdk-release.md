@@ -25,19 +25,15 @@ The workflow cannot create accounts, scopes or tokens. Someone with the owner's 
    - A token. Create a granular access token on npmjs.com limited to the package (or scope `@lastdb`) with read and write
      permission and "bypass 2FA" for publishing, then store it as the repository secret `NPM_TOKEN`
      (Settings, Secrets and variables, Actions) in `EdgeVector/lastdb`. The workflow uses `NPM_TOKEN` when the secret exists.
-3. For crates.io, use Trusted Publishing. In the crate settings for `lastdb_api` and for `lastdb_app_client`, add a GitHub publisher for `EdgeVector/lastdb`, workflow `sdk-release.yml`, with no environment. No secret is needed. The first release used a short-lived `publish-new` token, which has since been removed and revoked. Do not create a new `CARGO_REGISTRY_TOKEN` unless Trusted Publishing is unavailable.
+3. For crates.io, use Trusted Publishing. In the crate settings for `lastdb_api` and for `lastdb_app_client`, add a GitHub publisher for `EdgeVector/lastdb`, workflow `sdk-release.yml`, with no environment. For a brand-new crate name that does not exist yet, configure a pending trusted publisher for that name under the crates.io account, or set repository secret `CARGO_REGISTRY_TOKEN` with `publish-new` for the first publish only. Do not leave a long-lived publish token after the first crate exists.
 
 ## Release the SDK
 
 1. Raise `version` in `lastdb_app_sdk/package.json` and `package-lock.json` (`npm version <v> --no-git-tag-version` in `lastdb_app_sdk`). Set the same version in `lastdb_app_client/Cargo.toml` and its entry in `Cargo.lock`. When the contract changed, raise `version` in `contracts/lastdb_api/Cargo.toml` and the client's `lastdb_api` dependency with it.
    Merge that to `main`. The version is its own number; it does not follow the node version.
-2. Tag the merge commit and push the tag: `git tag sdk-v<version> <sha> && git push origin sdk-v<version>`.
-   Pushing the `sdk-v<version>` tag is required: the `release-asset` job runs only on `sdk-v<version>` tag pushes and publishes the GitHub Release tarball (`lastdb-app-sdk-<version>.tgz`) and `SHA256SUMS` consumed by `scripts/release/stable_plan.py`.
-3. The workflow runs: build, typecheck, lint, `npm pack --dry-run` (the tarball file list is in the job summary), the version
-   check (the tag, npm manifest and lockfile, and Cargo manifest agree). It packages and builds `lastdb_api`, then `lastdb_app_client`. Then `npm publish` and the crates.io publish run independently. The crates.io job publishes `lastdb_api` first (skipped when crates.io already holds that version), waits for the sparse index, then publishes `lastdb_app_client`.
-   A version npm already holds is refused. A tag whose commit is not on `main` is refused.
-   The same tag-triggered run attaches `lastdb-app-sdk-<version>.tgz` and `SHA256SUMS` to a GitHub release named `sdk-v<version>`.
-4. For a manual retry when one registry publish failed after the `sdk-v<version>` tag push, select **SDK release** in Actions and run on `main`. Select `publish` for npm, `publish_rust` for crates.io, or neither for a dry run (`workflow_dispatch` does not run `release-asset`, so never skip pushing the `sdk-v<version>` tag in step 2).
+2. A push to `main` that touches the SDK paths runs **SDK release**. After `ci-required` passes on that commit, the workflow publishes any version that is not yet on the registry: `@lastdb/app-sdk` to npm, then `lastdb_api` and `lastdb_app_client` to crates.io (dependency order). It creates the `sdk-v<version>` tag when missing and attaches `lastdb-app-sdk-<version>.tgz` and `SHA256SUMS` to a GitHub release of that name (consumed by `scripts/release/stable_plan.py`). A version a registry already holds is skipped.
+3. Manual `sdk-v<version>` tag pushes still run the same publish path. Prefer the automatic main push; use a tag only when you need to re-run against an already-merged commit without another main push.
+4. For a manual retry of one registry after a partial failure, select **SDK release** in Actions and run on `main`. Select `publish` for npm, `publish_rust` for crates.io, or neither for a dry run (`workflow_dispatch` does not create the GitHub release; a later main push that touches the SDK paths, or a tag push, creates the release when missing).
 5. Verify `npm view @lastdb/app-sdk@<version> version`, `cargo info --registry crates-io lastdb_api@<api crate version>` and `cargo info --registry crates-io lastdb_app_client@<version>`. Check the npm package page for provenance.
 
 ### Phase 2: post-publish pins (after both registries serve `<version>`)

@@ -174,8 +174,8 @@ def packaged_sdks(node, work, log):
     node.call("/api/apps/register", {"app_api_version": v1.contract.APP_API_VERSION, "app": SDK_APP,
                                      "access": {"read": [schema], "write": [schema], "extensions": []},
                                      "data": str(data)})
-    # The shared app socket does not serve GET /api/version. The consumer's
-    # checkVersion needs the per-app socket that POST /api/apps/bind returns.
+    # Unbound apps.sock does not serve GET /api/version (Owner-only on the shared socket).
+    # A per-app capability socket from /api/apps/bind does, which is what checkVersion needs.
     bound = node.call("/api/apps/bind", {"app": SDK_APP})
     app_socket = Path(bound["socket"])
     poll_until(30, lambda: app_socket.exists() or None, interval=0.05,
