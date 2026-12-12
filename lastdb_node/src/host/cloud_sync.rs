@@ -8,7 +8,7 @@ mod tracker;
 pub(crate) mod types;
 
 use tracker::TrackerState;
-use types::{cloud_sync_status, relay_of, RelayStatus};
+use types::{cloud_sync_status, relay_of, CloudSyncFacts, RelayStatus};
 pub(crate) use types::{
     BlockedUploadStatus, CatchUpStatus, CloudSyncStatus, CloudUsage, ReclaimStatus, SnapshotState,
     SnapshotStatus,
@@ -239,17 +239,17 @@ impl CloudSyncTracker {
             .and_then(|id| guard.maintenance.get(id))
             .cloned()
             .unwrap_or_default();
-        cloud_sync_status(
-            guard.connected,
-            guard.environment.clone(),
+        cloud_sync_status(CloudSyncFacts {
+            connected: guard.connected,
+            environment: guard.environment.clone(),
             captures_accepted,
-            guard.payment_hold,
-            guard.effective_last_error(),
+            payment_hold: guard.payment_hold,
+            last_error: guard.effective_last_error(),
             databases,
-            default.snapshot,
-            default.reclaim,
-            guard.relay.clone(),
-        )
+            snapshot: default.snapshot,
+            reclaim: default.reclaim,
+            relay: guard.relay.clone(),
+        })
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, TrackerState> {

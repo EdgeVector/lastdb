@@ -19,7 +19,7 @@ pub(crate) type SnapshotStatus = StatusSnapshot;
 pub(crate) type RelayStatus = StatusRelay;
 
 /// Per-database sync progress plus whether the database is owned by this node.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DatabaseSyncStatus {
     pub(crate) upload: StatusUploadSync,
     pub(crate) download: StatusDownloadSync,
@@ -29,21 +29,6 @@ pub(crate) struct DatabaseSyncStatus {
     pub(crate) catch_up: Option<StatusCatchUp>,
     pub(crate) last_turn_error: Option<String>,
     pub(super) owned: bool,
-}
-
-impl Default for DatabaseSyncStatus {
-    fn default() -> Self {
-        Self {
-            upload: StatusUploadSync::default(),
-            download: StatusDownloadSync::default(),
-            snapshot: None,
-            cleanup: None,
-            usage: None,
-            catch_up: None,
-            last_turn_error: None,
-            owned: false,
-        }
-    }
 }
 
 impl DatabaseSyncStatus {
@@ -84,30 +69,34 @@ pub(crate) fn empty_snapshot() -> SnapshotStatus {
     }
 }
 
+/// Tracked facts that become the contract `cloud_sync` object.
+pub(super) struct CloudSyncFacts {
+    pub(super) connected: bool,
+    pub(super) environment: Option<String>,
+    pub(super) captures_accepted: bool,
+    pub(super) payment_hold: bool,
+    pub(super) last_error: Option<String>,
+    pub(super) databases: BTreeMap<String, DatabaseSyncStatus>,
+    pub(super) snapshot: SnapshotStatus,
+    pub(super) reclaim: ReclaimStatus,
+    pub(super) relay: RelayStatus,
+}
+
 /// Build the contract `cloud_sync` object from tracked rows.
-pub(crate) fn cloud_sync_status(
-    connected: bool,
-    environment: Option<String>,
-    captures_accepted: bool,
-    payment_hold: bool,
-    last_error: Option<String>,
-    databases: BTreeMap<String, DatabaseSyncStatus>,
-    snapshot: SnapshotStatus,
-    reclaim: ReclaimStatus,
-    relay: RelayStatus,
-) -> CloudSyncStatus {
+pub(super) fn cloud_sync_status(facts: CloudSyncFacts) -> CloudSyncStatus {
     CloudSyncStatus {
-        connected,
-        environment,
-        captures_accepted,
-        payment_hold,
-        last_error,
-        databases: databases
+        connected: facts.connected,
+        environment: facts.environment,
+        captures_accepted: facts.captures_accepted,
+        payment_hold: facts.payment_hold,
+        last_error: facts.last_error,
+        databases: facts
+            .databases
             .into_iter()
             .map(|(id, database)| (id, database.into_row()))
             .collect(),
-        snapshot,
-        reclaim,
-        relay,
+        snapshot: facts.snapshot,
+        reclaim: facts.reclaim,
+        relay: facts.relay,
     }
 }

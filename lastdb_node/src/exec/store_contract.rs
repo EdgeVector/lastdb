@@ -168,15 +168,15 @@ fn core_warm_bytes(bytes: CoreWarmByteStats) -> DbCoreWarmBytes {
 }
 
 pub(in crate::exec) fn storage_diagnostics(
-    diagnostics: NativeStorageDiagnostics,
+    diagnostics: &NativeStorageDiagnostics,
 ) -> DbStorageDiagnostics {
     DbStorageDiagnostics {
-        main: run_home_diagnostics(diagnostics.main),
-        cas: run_home_diagnostics(diagnostics.cas),
+        main: run_home_diagnostics(&diagnostics.main),
+        cas: run_home_diagnostics(&diagnostics.cas),
     }
 }
 
-fn run_home_diagnostics(home: RunHomeDiagnostics) -> DbRunHomeDiagnostics {
+fn run_home_diagnostics(home: &RunHomeDiagnostics) -> DbRunHomeDiagnostics {
     DbRunHomeDiagnostics {
         generation: home.generation,
         frontier: home.frontier,

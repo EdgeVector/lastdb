@@ -155,7 +155,7 @@ pub(super) async fn db_native_status(
             .await
             .map_err(|e| map_host_err("storage diagnostic failed", e.into()))?
         {
-            storage_diagnostics = Some(store_contract::storage_diagnostics(r));
+            storage_diagnostics = Some(store_contract::storage_diagnostics(&r));
         }
     }
     Ok(DbNativeStatusReply {

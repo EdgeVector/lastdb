@@ -101,7 +101,7 @@ pub(crate) fn reclaim_to_disk(status: &ReclaimStatus) -> ReclaimLastFile {
     }
 }
 
-pub(crate) fn usage_from_disk(file: CloudUsageCountsFile) -> CloudUsage {
+pub(crate) fn usage_from_disk(file: &CloudUsageCountsFile) -> CloudUsage {
     CloudUsage {
         entries: file.entries,
         entry_bytes: file.entry_bytes,
