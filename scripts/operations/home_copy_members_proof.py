@@ -1,7 +1,5 @@
 """Home copy of an owned database that other nodes follow by its id, on two real nodes with a relay.
 
-The source runs the pinned format-16 build (`previous`), the target the build under test.
-
 A new database gets a new id, so a member of an owned database would lose it. The source holds two owned
 databases: one with a grant in force (a member) and one with none. `lastdb home copy` must
 copy the one with no member, refuse the one with a member (exit 1, the database named, nothing created for it),
@@ -9,7 +7,6 @@ and, with `--accept-new-id`, copy it too, print the new id, and verify equal. Bo
 differs from the source id. Then `--erase-old-backup` erases the relay copy of the old id of the database with
 no member (nothing of it is left on the relay, and it is not uploaded again) and keeps the one with a member.
 """
-import argparse
 import json
 from pathlib import Path
 import secrets
@@ -57,14 +54,12 @@ def rows(node):
     return {d["name"]: d for d in node.call("/api/databases")[0]["databases"] if not d.get("default")}
 
 
-def prove(args, previous):
+def prove(args):
     out = args.output
     root = out / "relay-members"
     root.mkdir()
     relay = Relay(Path(args.relay_bin), root)
-    source = argparse.Namespace(daemon=str(previous["daemon"]), cli=str(previous["cli"]),
-                                revision=previous["source_git_oid"], version_marker=previous["version"])
-    a = Device("members-src", source, out, relay)
+    a = Device("members-src", args, out, relay)
     a.node.environment["LASTDB_DEV_ENVIRONMENTS_JSON"] = SYNTHETIC_DEV_ENV_JSON
     (out / "members-dst").mkdir()
     target = Node(Path(args.daemon), args.revision, out / "members-dst")
@@ -73,8 +68,7 @@ def prove(args, previous):
         relay.start()
         a.init()
         a.start()
-        # The format-16 build registers an app without an app API version.
-        credentials(a, app_api_version=None)
+        credentials(a)
         ids = {}
         for name in (MEMBER_DB, PLAIN_DB):
             ids[name] = a.node.call("/api/databases", {"name": name})[0]["database"]["id"]

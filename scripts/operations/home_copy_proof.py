@@ -198,7 +198,7 @@ def main():
         finally:
             source.close()
     cloud = cloud_first_start(args, previous, work) if run_cloud else ""
-    members = home_copy_members_proof.prove(args, previous)
+    members = home_copy_members_proof.prove(args)
     append_step_summary("## One-time home copy from the pinned format-16 build on two real nodes\n" + line + cloud + "\n" + members + "\n")
 
 
