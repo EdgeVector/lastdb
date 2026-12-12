@@ -18,9 +18,9 @@ equality, and a change to any snapshot ships with a higher `API_VERSION` in the 
 | Path | Contract | Generated Snapshot(s) |
 |---|---|---|
 | `contracts/lastdb_api/` | The LastDB wire format: every route of the app socket (`/v1/*`, `/v1/x/*`) and the owner socket (`/health`, `/api/*`, `/api/databases/{database}/*`) as a marker type in `route.rs` (`ROUTES`), every request and reply body, the one `ErrorEnvelope`, the app manifest (`AppManifest`), the launch environment (`LaunchEnvironment`), versions, capabilities, extensions, and limits | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json`, `lastdb-api-surface.json` |
-| `contracts/relay_protocol/` | LastDB Cloud Relay v1 HTTP routes, headers, bodies, errors, `SnapshotManifest`, revision/feature negotiation, and trim/drop rules | `lastdb-cloud-relay.openapi.json` |
+| `contracts/relay_protocol/` | LastDB Cloud Relay v1 HTTP routes as marker types in `ROUTES`, headers, bodies, errors, `SnapshotManifest`, revision/feature negotiation, and trim/drop rules; OpenAPI `paths` come from `ROUTES` | `lastdb-cloud-relay.openapi.json` |
 | `contracts/mutation_log/` | Signed log entry wire format (`SignedEntry`, 9 kinds), binary signing layout, `AcceptEntry`, and grant book | Embedded into `lastdb-cloud-relay.openapi.json` via feature `schema` |
-| `contracts/lastdb_cloud_api/` | Non-relay LastDB Cloud HTTP API: device self-registration, billing/payments, developer API keys, app registry publish/inspect/withdraw, signed static list/rank/node release documents, and contract-only encrypted mailbox upload (`mailbox.rs`; paid accounts; write-once `m/<address>`, owner-bound `d/<address>`, address-bound vouchers; public read URLs). | `lastdb-cloud.openapi.json` |
+| `contracts/lastdb_cloud_api/` | Non-relay LastDB Cloud HTTP API as marker types in `route.rs` (`ROUTES`): device self-registration, billing/payments, developer API keys, app registry publish/inspect/withdraw, signed static list/rank/node release documents, and contract-only encrypted mailbox upload (`mailbox.rs`; paid accounts; write-once `m/<address>`, owner-bound `d/<address>`, address-bound vouchers; public read URLs). OpenAPI `paths` come from `ROUTES`. | `lastdb-cloud.openapi.json` |
 | `contracts/encrypted_mailbox/` | Generic encrypted mailbox and Deliver: fixed object addresses, secrets, Deliver links, public node contacts, the object envelope, seal framing, and header-bound signing checks. Pure Rust, no I/O or invitation policy. | None for this crate. The upload, voucher, and legacy-named invite-upload transport routes are in `lastdb-cloud.openapi.json`. |
 | `contracts/disk_format/` | LastDB format-16 disk versions, all 6 `vendor/laststore` binary formats, 42 HKDF/HMAC/AAD crypto domains & hash tags, home directory layout, single canonical snapshot whitelist, physical collections, KV prefixes, key escaping, and versioned on-disk JSON DTO schemas | `disk-format.manifest.json` |
 
@@ -58,15 +58,12 @@ registry app.
    restates a body shape with its own struct or reads one through `serde_json::Value`. Two
    values are open JSON: record field values, and the app's own `payload` of a mailbox call
    (`AnyJson`), which LastDB carries without reading it.
-2. **Closed objects:** every request and reply object refuses unknown fields. Every refusal, at
+2. **Closed objects:** every request and reply object refuses unknown fields, except a signed catalogue entry (`RegistryReleaseEntry`). The node reads those entries as raw JSON: a `display_*` key is ignored, and any other unknown key quarantines that entry. Every refusal, at
    every status, is one `ErrorEnvelope` with a closed `ErrorCode` and a typed `ErrorDetail`.
    `ErrorCode` also names the HTTP status and the default `Retry-After` of each code; the node
    and the OpenAPI snapshot read both from there. The closed crates are `lastdb_api`,
-   `encrypted_mailbox`, and the signed proposal documents of `mutation_log`. The reply types of
-   `lastdb_cloud_api` are not closed yet: the deployed LastDB Cloud service owns them and may
-   add a field before the node is updated, so a closed client would refuse a working service.
-   The `relay_protocol` types the node both writes and reads (manifests and other documents
-   stored by digest) stay as they are.
+   `lastdb_cloud_api`, `relay_protocol`, `encrypted_mailbox`, and the signed proposal documents of
+   `mutation_log`.
 3. **Version bump on any change:** any change to `lastdb-app-api.openapi.json` or
    `lastdb-owner-api.openapi.json` bumps `API_VERSION` in the same change. `lastdb_api` has no
    old formats, no fallbacks, no minimum supported versions and no compatibility shims.

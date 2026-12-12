@@ -8,6 +8,7 @@
 //! - [`mailbox`]: Contract-only encrypted mailbox upload; paid accounts upload objects, and one invite voucher pays for a single 64 KiB request.
 //! - [`registry`]: App registry publish/inspect/withdraw/health and signed list/rank documents.
 //! - [`node_release`]: Signed node release list (`v1/node/{channel}/{target}.json`).
+//! - [`route`]: Every HTTP route as a marker type in [`route::ROUTES`]; OpenAPI paths come from that table.
 //!
 //! The `lastdb-cloud-openapi` binary (feature `schema`) emits
 //! `contracts/snapshots/lastdb-cloud.openapi.json`.
@@ -17,16 +18,9 @@ pub mod mailbox;
 pub mod node_release;
 #[cfg(feature = "schema")]
 pub mod openapi;
-#[cfg(feature = "schema")]
-mod openapi_mailbox;
-#[cfg(feature = "schema")]
-mod openapi_paths;
-#[cfg(feature = "schema")]
-mod openapi_registry;
-#[cfg(feature = "schema")]
-mod openapi_tarball;
 pub mod registry;
 mod registry_rank;
 mod registry_revocation;
 mod registry_rotation;
 pub mod registry_tarball;
+pub mod route;

@@ -36,6 +36,7 @@ pub struct SignedAppKeyRotation {
 /// Request body for `POST /v1/apps/{app_id}/rotate-key`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct RotateAppKeyRequest {
     pub kind: String,
     pub old_publisher_key: String,
@@ -46,6 +47,7 @@ pub struct RotateAppKeyRequest {
 /// 2xx response body for `POST /v1/apps/{app_id}/rotate-key`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct RotateAppKeyResponse {
     pub app_id: String,
     pub key_id: String,

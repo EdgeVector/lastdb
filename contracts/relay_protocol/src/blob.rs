@@ -35,6 +35,7 @@ pub struct BlobPutRequest {
 /// The answer to a `blob.put`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct BlobPutAnswer {
     /// The stage this answers.
     pub stage: BlobPutStage,
@@ -50,6 +51,7 @@ pub struct BlobPutAnswer {
 /// enforces), except `content-length`, which it sets itself.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct Upload {
     /// Presigned PUT.
     pub url: String,
@@ -74,6 +76,7 @@ pub struct BlobGetRequest {
 /// The answer to a `blob.get`: exactly one download path, a presigned URL.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct BlobGetAnswer {
     /// Presigned GET.
     pub url: String,
@@ -103,6 +106,7 @@ pub struct BlobListRequest {
 /// One page of a `blob.list`, at most 1,000 blobs.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct BlobListAnswer {
     /// The committed blobs of this page.
     pub blobs: Vec<BlobListed>,
@@ -114,6 +118,7 @@ pub struct BlobListAnswer {
 /// One committed blob.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct BlobListed {
     /// The SHA-256 of the blob, 64 lowercase hex.
     pub sha256: String,
@@ -161,6 +166,7 @@ impl StreamPosition {
 /// The answer to a `blob.drop`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct BlobDropAnswer {
     /// Blobs dropped.
     pub dropped: u64,

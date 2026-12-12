@@ -21,7 +21,6 @@ const KNOWN_ENTRY_FIELDS: &[&str] = &[
     "sha",
     "api_version",
     "lastdb_build",
-    "outbox_format_version",
     "publisher_account",
     "publisher_key",
     "publisher_sig",

@@ -16,6 +16,7 @@ pub const RANK_DOCUMENT_VERSION: u32 = 1;
 /// Link counts in a signed rank document.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct RankLinksDto {
     /// Legacy wire counter for deployed readers. Current producers always emit zero.
     pub dependency: u64,
@@ -29,6 +30,7 @@ pub struct RankLinksDto {
 impl<'de> Deserialize<'de> for RankLinksDto {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct Wire {
             #[serde(default)]
             dependency: u64,
@@ -52,6 +54,7 @@ impl<'de> Deserialize<'de> for RankLinksDto {
 /// One ranked app row inside [`RankDocumentDto`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct RankedAppDto {
     pub app_id: String,
     pub score: u64,
@@ -61,6 +64,7 @@ pub struct RankedAppDto {
 /// One ranked schema row inside [`RankDocumentDto`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct RankedSchemaDto {
     pub name: String,
     pub definition_hash: String,
@@ -72,6 +76,7 @@ pub struct RankedSchemaDto {
 /// Signed rank document served at `GET /v1/rank/{channel}/api/{api_version}.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct RankDocumentDto {
     pub rank_version: u32,
     pub channel: String,

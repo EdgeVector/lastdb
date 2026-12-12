@@ -98,18 +98,6 @@ fn is_valid_extensions(value: &Value) -> bool {
     })
 }
 
-fn is_future_outbox_version(value: &Value) -> bool {
-    is_nonempty_object(value)
-        || is_nonempty_str(value)
-        || value.as_array().is_some_and(|a| {
-            !a.is_empty()
-                && a.iter().all(|e| {
-                    e.as_u64()
-                        .is_some_and(|n| n > 0 && u32::try_from(n).is_ok())
-                })
-        })
-}
-
 fn check_value(
     value: &Value,
     matches_current: impl FnOnce(&Value) -> bool,
@@ -184,7 +172,7 @@ fn check_optional_field(
     check_value(value, matches_current, matches_future)
 }
 
-fn optional_field_checks(obj: &Map<String, Value>, allow_unknown_nested: bool) -> [FieldCheck; 8] {
+fn optional_field_checks(obj: &Map<String, Value>, allow_unknown_nested: bool) -> [FieldCheck; 7] {
     [
         check_optional_field(
             obj,
@@ -227,12 +215,6 @@ fn optional_field_checks(obj: &Map<String, Value>, allow_unknown_nested: bool) -
                             .all(|e| is_nonempty_str(e) || is_nonempty_object(e))
                 })
         }),
-        check_optional_field(
-            obj,
-            "outbox_format_version",
-            |v| serde_json::from_value::<u32>(v.clone()).is_ok(),
-            is_future_outbox_version,
-        ),
         check_optional_field(obj, "description", Value::is_string, |_| false),
     ]
 }
@@ -294,7 +276,6 @@ pub(crate) fn validate_entry_fields(
         || !crate::valid_app_version(&entry.app_version)
         || !valid_sha(&entry.sha)
         || !valid_source(&entry.source)
-        || entry.outbox_format_version == Some(0)
         || entry.publisher_account.is_empty()
         || entry
             .audience

@@ -12,6 +12,7 @@ pub const APP_REVOCATION_KIND: &str = "lastdb:app-revocation:v1";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[serde(deny_unknown_fields)]
 pub enum AppRevocationTargetType {
     /// Revoke one published `app_version`.
     Version,
@@ -76,6 +77,7 @@ pub struct SignedAppRevocation {
 /// 2xx response body for `POST /v1/apps/{app_id}/revoke`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct RevokeAppResponse {
     pub status: String,
 }

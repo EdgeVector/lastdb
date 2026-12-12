@@ -6,6 +6,14 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import json
 import re
+import sys
+from pathlib import Path
+
+# Import the generated OpenAPI contract (scripts/lib/lastdb_contract.py).
+_SCRIPTS_LIB = Path(__file__).resolve().parents[1] / "lib"
+if str(_SCRIPTS_LIB) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_LIB))
+import lastdb_contract as _contract  # noqa: E402
 
 # Apple silicon only (Tom, 2026-11-29). One list covers one channel and one target, so a list
 # validates on its own; no rule needs more than this one target.
@@ -17,10 +25,13 @@ HEX40 = re.compile(r"[0-9a-f]{40}\Z")
 TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
 STABLE_VERSION = re.compile(r"\d+\.\d+\.\d+\Z")
 NIGHTLY_VERSION = re.compile(r"\d+\.\d+\.\d+-nightly\.\d{8}\.g([0-9a-f]{9})\Z")
-LIST_KEYS = {"list_version", "kind", "channel", "target", "generated_at", "seq", "releases"}
-ENTRY_KEYS = {"version", "source_git_oid", "published_at", "archive_url", "archive_sha256",
-              "archive_bytes", "binaries", "signing", "rollout", "status"}
-WITHDRAWN_KEYS = {"withdrawn_reason", "withdrawn_at"}
+# Key sets come from contracts/snapshots/lastdb-cloud.openapi.json via lastdb_contract.
+LIST_KEYS = set(_contract.NODE_LIST_KEYS)
+OPTIONAL_LIST_KEYS = set(_contract.OPTIONAL_LIST_KEYS)
+ENTRY_KEYS = set(_contract.ENTRY_KEYS)
+WITHDRAWN_KEYS = set(_contract.WITHDRAWN_KEYS)
+BINARY_KEYS = set(_contract.BINARY_KEYS)
+ROLLOUT_KEYS = set(_contract.ROLLOUT_KEYS)
 
 
 class ListError(Exception):
@@ -125,7 +136,7 @@ def check_entry(entry, channel, target):
     if type(binaries) is not list or len(binaries) != 2:
         raise ListError("binaries must name exactly lastdb and lastdbd")
     for item in binaries:
-        if type(item) is not dict or set(item) != {"name", "sha256", "size"}:
+        if type(item) is not dict or set(item) != BINARY_KEYS:
             raise ListError("A binary entry has fields other than name, sha256, and size")
         if (type(item["sha256"]) is not str or not HEX64.fullmatch(item["sha256"])
                 or not is_int(item["size"]) or item["size"] <= 0):
@@ -137,7 +148,7 @@ def check_entry(entry, channel, target):
     if entry["signing"] != "developer-id":
         raise ListError(f"signing must be 'developer-id' for {target}")
     rollout = entry["rollout"]
-    if type(rollout) is not dict or set(rollout) != {"percent", "started_at"}:
+    if type(rollout) is not dict or set(rollout) != ROLLOUT_KEYS:
         raise ListError("rollout has fields other than percent and started_at")
     if not is_int(rollout["percent"]) or not 0 <= rollout["percent"] <= 100:
         raise ListError("rollout.percent is not an integer from 0 to 100")
@@ -150,9 +161,6 @@ def check_entry(entry, channel, target):
                 or any(ord(c) < 0x20 or ord(c) == 0x7F for c in reason)):
             raise ListError("withdrawn_reason must be one line of 1 to 200 characters")
         parse_time(entry["withdrawn_at"], "withdrawn_at")
-
-
-OPTIONAL_LIST_KEYS = {"environment", "expires_at"}
 
 
 def check_list(doc, channel, target):

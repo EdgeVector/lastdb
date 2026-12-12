@@ -143,6 +143,7 @@ pub struct PublisherDelegation {
 /// Request body for `POST /v1/apps`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct PublishAppRequest {
     pub app_id: String,
     pub app_version: String,
@@ -153,8 +154,6 @@ pub struct PublishAppRequest {
     pub lastdb_build: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<InterfaceAccess>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub outbox_format_version: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audience: Option<String>,
     #[serde(default)]
@@ -174,6 +173,7 @@ pub struct PublishAppRequest {
 /// 2xx response body for `POST /v1/apps`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct PublishAppResponse {
     pub status: String,
 }
@@ -181,6 +181,7 @@ pub struct PublishAppResponse {
 /// Request body for `POST /v1/apps/{app_id}/withdraw`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct WithdrawAppRequest {
     pub channel: String,
     pub api_version: u32,
@@ -191,6 +192,7 @@ pub struct WithdrawAppRequest {
 /// 2xx response body for `POST /v1/apps/{app_id}/withdraw`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct WithdrawAppResponse {
     pub status: String,
 }
@@ -207,6 +209,7 @@ pub use crate::registry_rotation::{
 /// 2xx response body for `GET /v1/health`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct RegistryHealthResponse {
     pub environment: String,
 }
@@ -214,6 +217,7 @@ pub struct RegistryHealthResponse {
 /// Owner metadata block returned by `GET /v1/apps/{app_id}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct OwnerAppMetadata {
     pub account: String,
     pub status: String,
@@ -229,6 +233,7 @@ pub struct OwnerAppMetadata {
 /// One listed interface row returned by `GET /v1/apps/{app_id}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct OwnerAppInterface {
     pub channel: String,
     pub api_version: u32,
@@ -241,6 +246,7 @@ pub struct OwnerAppInterface {
 /// One mirrored source tarball row returned by `GET /v1/apps/{app_id}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct OwnerAppTarball {
     pub sha: String,
     pub tarball_sha256: String,
@@ -251,6 +257,7 @@ pub struct OwnerAppTarball {
 /// 2xx response body for `GET /v1/apps/{app_id}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct OwnerAppResponse {
     pub metadata: OwnerAppMetadata,
     #[serde(default)]
@@ -264,6 +271,11 @@ pub struct OwnerAppResponse {
 }
 
 /// One publisher-signed release, parameterized by the dependency wire grammar.
+///
+/// This object stays open. The node reads each signed catalogue entry from the
+/// raw JSON: a `display_*` key is ignored, and any other unknown key quarantines
+/// that entry. Refusing unknown fields here would reject the whole list before
+/// that classification.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "RegistryReleaseEntry_{D}"))]
@@ -276,8 +288,6 @@ pub struct RegistryReleaseEntry<D> {
     pub sha: String,
     pub api_version: u32,
     pub lastdb_build: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub outbox_format_version: Option<u32>,
     pub publisher_account: String,
     pub publisher_key: String,
     pub publisher_sig: String,
@@ -308,6 +318,7 @@ pub type VersionedInterfaceListEntry = RegistryReleaseEntry<Dependencies>;
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "RegistryListDoc_{E}"))]
 #[serde(bound(deserialize = "E: Deserialize<'de>"))]
+#[serde(deny_unknown_fields)]
 pub struct RegistryListDoc<E> {
     pub list_version: u32,
     pub channel: String,

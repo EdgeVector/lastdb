@@ -105,6 +105,7 @@ impl SegmentAppend {
 /// The answer to a `log.append`, counted in entries.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct LogAppendAnswer {
     /// Entries of this call the relay now holds, counting those it held already; for a segment,
     /// the entries the segment holds. Equal to the entries sent when the call succeeds.
@@ -145,6 +146,7 @@ pub struct LogReadRequest {
 /// not the end of a stream: the reader follows `cursor`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct LogReadAnswer {
     /// The entries in stream order; a stored segment stands in its place as one item.
     pub entries: Vec<ReadItem>,
@@ -172,6 +174,7 @@ pub enum ReadItem {
 /// stream, in order, and that the last one's hash is `last_hash`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct SegmentRef {
     /// The writer, 64 lowercase hex.
     pub node_key: String,
@@ -211,6 +214,7 @@ pub struct LogStreamsRequest {
 /// The answer to a `log.streams`. A writer with no stream gets an empty list.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct LogStreamsAnswer {
     /// Streams sorted by writer and device. A stream whose entry 1 is not stored is not listed.
     pub streams: Vec<StreamHead>,
@@ -219,6 +223,7 @@ pub struct LogStreamsAnswer {
 /// One device stream and its contiguous head.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct StreamHead {
     /// Stream signer when listing the entire database. Implicit in a single-writer request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -247,6 +252,7 @@ pub struct LogChangedRequest {
 /// The answer to a `log.changed`, one item for each requested database in request order.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct LogChangedAnswer {
     /// The versions, in the order of the request.
     pub databases: Vec<DatabaseVersion>,
@@ -255,6 +261,7 @@ pub struct LogChangedAnswer {
 /// The version of one database.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct DatabaseVersion {
     /// The database, 64 lowercase hex.
     pub database_id: String,
@@ -312,6 +319,7 @@ pub struct LogTrimRequest {
 /// `done` is false and adds the counts of every answer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct LogTrimAnswer {
     /// Nothing more to drop.
     pub done: bool,
