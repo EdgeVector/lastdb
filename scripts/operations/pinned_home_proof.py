@@ -113,7 +113,9 @@ def run(candidate):
             require(read(host.sock, SECOND_KEY) == second, "candidate record did not read back")
 
             say("3. upgrade back to pinned nightly and read both records")
-            done = host.lastdb(candidate, "upgrade", "--rollback", "--json")
+            # The pinned build's own upgrader makes the move: a build may predate
+            # `lastdb upgrade step`, and each build checks only its own daemon.
+            done = host.lastdb(pinned, "upgrade", "--rollback", "--json")
             require(done.returncode == 0, f"upgrade back to pinned exited {done.returncode}")
             host.locate_socket(pinned)
             require(running_build(host.sock) == PINNED_VERSION, "pinned nightly did not take over the home")

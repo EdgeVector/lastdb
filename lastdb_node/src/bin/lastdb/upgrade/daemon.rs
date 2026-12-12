@@ -4,20 +4,20 @@
 use std::path::Path;
 use std::time::Duration;
 
-use lastdb_api::read::{ReadByKey, ReadItem, ReadKeyList, ReadRequest};
+use disk_format::dto_upgrade::UpgradeRecordStored;
+use lastdb_api::read::{ReadByKey, ReadItem, ReadKeyList, ReadResult};
 use lastdb_api::route::{
-    DbNativeStatusGetRoute, DbSchemasRoute, HealthRoute, ReadRoute, StatusRoute,
-    SystemAutoIdentityRoute, SystemBootIdentityRoute,
+    DbNativeStatusGetRoute, DbSchemasRoute, StatusRoute, SystemAutoIdentityRoute,
+    SystemBootIdentityRoute,
 };
-use lastdb_api::{KeyInput, NoRequest, OnlyTrue, SchemaName};
+use lastdb_api::{Key, KeyInput, OnlyTrue, SchemaName};
 use sha2::{Digest as _, Sha256};
 
-use crate::uds_client::{describe, Client};
+use crate::probe_health;
+use crate::uds_client::{describe, read_one, Client};
 
 #[path = "daemon_drain.rs"]
 mod daemon_drain;
-#[path = "daemon_peer.rs"]
-pub(super) mod peer;
 
 pub(super) use daemon_drain::{cancel_stop, prepare_stop, Drain};
 
@@ -49,52 +49,54 @@ fn client(socket: &Path) -> Client {
     Client::at(socket).timeout(SOCKET_TIMEOUT)
 }
 
-/// Route `R`, read as the view `T` (see `peer`): the daemon may be another build.
-pub(super) fn peer_get<R, T>(socket: &Path, what: &str) -> Result<T, String>
-where
-    R: lastdb_api::route::Route<Request = NoRequest>,
-    T: serde::de::DeserializeOwned,
-{
-    client(socket)
-        .get_as::<R, T>()
-        .map_err(|error| format!("{what}: {}", describe(&error)))
-}
-
-/// One `/v1/read` item of another build's daemon.
-fn peer_read(socket: &Path, item: ReadItem) -> Result<peer::ReadResult, lastdb_api::Error> {
-    let mut reply =
-        client(socket).call_as::<ReadRoute, peer::ReadReply>(&ReadRequest { reads: vec![item] })?;
-    match (reply.results.pop(), reply.results.is_empty()) {
-        (Some(peer::ReadResult::Error { error }), true) => Err(lastdb_api::Error::new(
-            lastdb_api::ErrorCode::Internal,
-            format!("the read item was refused: {error}"),
-        )),
-        (Some(page), true) => Ok(page),
-        _ => Err(lastdb_api::Error::new(
-            lastdb_api::ErrorCode::Internal,
-            "the /v1/read reply does not hold exactly one result",
-        )),
-    }
-}
-
-/// The daemon answers `/health`. Only the status counts; the body may be another build's.
 pub(super) fn health_ok(socket: &Path) -> bool {
-    Client::at(socket)
-        .timeout(Duration::from_secs(2))
-        .get_as::<HealthRoute, serde::de::IgnoredAny>()
-        .is_ok()
+    probe_health(socket).is_ok()
 }
 
 /// The pid and start time the daemon reports, and its build.
 pub(super) fn boot_identity(socket: &Path) -> Result<(u32, u64, String), String> {
-    let reply: peer::BootIdentity =
-        peer_get::<SystemBootIdentityRoute, _>(socket, "boot identity")?;
+    let reply = client(socket)
+        .get::<SystemBootIdentityRoute>()
+        .map_err(|error| format!("boot identity: {}", describe(&error)))?;
     Ok((reply.pid, reply.process_start_ts, reply.build))
 }
 
 pub(super) fn writer_failed(socket: &Path) -> Result<bool, String> {
-    peer_get::<DbNativeStatusGetRoute, peer::NativeStatus>(socket, "native status")
+    client(socket)
+        .get::<DbNativeStatusGetRoute>()
         .map(|reply| reply.native_disk.writer_failed)
+        .map_err(|error| format!("native status: {}", describe(&error)))
+}
+
+/// The owner user hash of the daemon.
+pub(super) fn user_hash(socket: &Path) -> Result<String, String> {
+    client(socket)
+        .get::<SystemAutoIdentityRoute>()
+        .map(|reply| reply.user_hash)
+        .map_err(|error| format!("identity: {}", describe(&error)))
+}
+
+/// The cloud backup reached the spool positions the old daemon had at the drain.
+pub(super) fn acked_reached(
+    socket: &Path,
+    handoff: &disk_format::dto_upgrade::UpgradeHandoff,
+) -> Result<bool, String> {
+    let status = client(socket)
+        .get::<StatusRoute>()
+        .map_err(|error| format!("status: {}", describe(&error)))?
+        .status;
+    let default_ok = handoff
+        .ack_target
+        .is_none_or(|target| status.spool.as_ref().map_or(0, |spool| spool.acked) >= target);
+    let per_db_ok = handoff.database_ack_targets.iter().all(|target| {
+        status.databases.all.iter().any(|row| match row {
+            lastdb_api::StatusDatabaseRow::Open(row) => {
+                row.id == target.database && row.spool_acked >= target.acked
+            }
+            lastdb_api::StatusDatabaseRow::Closed(_) => false,
+        })
+    });
+    Ok(default_ok && per_db_ok)
 }
 
 struct Spool {
@@ -105,7 +107,10 @@ struct Spool {
 
 /// The spool position and the cloud state.
 fn spool_and_cloud(socket: &Path) -> Result<Spool, String> {
-    let status = peer_get::<StatusRoute, peer::StatusReply>(socket, "status")?.status;
+    let status = client(socket)
+        .get::<StatusRoute>()
+        .map_err(|error| format!("status: {}", describe(&error)))?
+        .status;
     let sync = &status.cloud_sync;
     let connected = sync.connected;
     let configured = connected || sync.environment.is_some() || sync.last_error.is_some();
@@ -150,13 +155,23 @@ pub(super) fn record_hash(
         file: None,
         file_dir: None,
     });
-    let peer::ReadResult::Records { records } = peer_read(socket, item)
+    let ReadResult::Records(page) = read_one(&client(socket), item)
         .map_err(|error| format!("the sample read failed: {}", describe(&error)))?
     else {
         return Err("the sample read reply has no records".into());
     };
-    // `peer::Record` holds only `key`, `record` and `revision`, in sorted order.
-    let bytes = serde_json::to_vec(&records).map_err(|e| e.to_string())?;
+    // Both builds hash `UpgradeRecordStored`, the one definition in `disk_format`.
+    let stored: Vec<UpgradeRecordStored> = page
+        .records
+        .into_iter()
+        .map(|r| UpgradeRecordStored {
+            hash: r.key.hash,
+            range: r.key.range,
+            record: r.record.0.into_iter().collect(),
+            revision: r.revision,
+        })
+        .collect();
+    let bytes = serde_json::to_vec(&stored).map_err(|e| e.to_string())?;
     Ok(fold_db::hex::hex_lower(Sha256::digest(&bytes)))
 }
 
@@ -164,7 +179,9 @@ pub(super) fn record_hash(
 /// the hash of that record. `None` only when the home holds no record; any read error is
 /// an error, so the sample check is never dropped silently.
 fn pick_sample(socket: &Path) -> Result<Option<Sample>, String> {
-    let report = peer_get::<DbSchemasRoute, peer::SchemasReport>(socket, "schema list")?;
+    let report = client(socket)
+        .get::<DbSchemasRoute>()
+        .map_err(|error| format!("schema list: {}", describe(&error)))?;
     let mut largest: Option<(u64, &str)> = None;
     for s in &report.schema_storage.per_schema {
         let (name, count) = (s.schema_name.as_str(), s.record_count);
@@ -184,12 +201,12 @@ fn pick_sample(socket: &Path) -> Result<Option<Sample>, String> {
         limit: Some(1),
         cursor: None,
     });
-    let peer::ReadResult::Keys { keys } = peer_read(socket, item)
+    let ReadResult::Keys(page) = read_one(&client(socket), item)
         .map_err(|error| format!("the key listing failed: {}", describe(&error)))?
     else {
         return Err("the key listing of the largest schema has no keys".into());
     };
-    let peer::Key { hash, range } = keys.into_iter().next().ok_or(
+    let Key { hash, range } = page.keys.into_iter().next().ok_or(
         "the schema list counts records, but the key listing of the largest schema is empty",
     )?;
     let hash = hash.ok_or("the first key of the largest schema has no hash")?;
@@ -223,8 +240,7 @@ pub(super) fn preflight(socket: &Path, service_pid: Option<u32>) -> Result<Snaps
         return Err("the daemon's writer has failed; it needs a human before any upgrade".into());
     }
     let spool = spool_and_cloud(socket)?;
-    let user_hash =
-        peer_get::<SystemAutoIdentityRoute, peer::Identity>(socket, "identity")?.user_hash;
+    let user_hash = user_hash(socket)?;
     let sample = pick_sample(socket).map_err(|e| format!("cannot read the sample record: {e}"))?;
     Ok(Snapshot {
         pid,

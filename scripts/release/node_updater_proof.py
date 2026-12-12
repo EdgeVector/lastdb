@@ -149,9 +149,20 @@ def step_install(host, base, base_dir, bootstrap, channel, results):
     return note
 
 
-def step_upgrade(host, under, under_dir, base, bootstrap, note, results):
+def has_upgrade_step(folder):
+    """Builds from before the per-build upgrade have no `lastdb upgrade step`. A move from one is
+    made by that build's own `lastdb upgrade`, the way an installed host moves."""
+    done = subprocess.run([str(folder / "lastdb"), "upgrade", "step", "probe"],
+                          capture_output=True, text=True, timeout=60, check=False)
+    return done.returncode == 0
+
+
+def step_upgrade(host, under, under_dir, base, base_dir, bootstrap, note, results):
     say("2. lastdb upgrade finds nothing newer (bootstrap)" if bootstrap else "2. lastdb upgrade to the build under test")
-    done = host.lastdb(under_dir, "upgrade", "--json")
+    runner = under_dir if bootstrap or has_upgrade_step(base_dir) else base_dir
+    if runner is base_dir:
+        say(f"{base['version']} has no `lastdb upgrade step`: its own `lastdb upgrade` makes the move")
+    done = host.lastdb(runner, "upgrade", "--json")
     require(done.returncode == 0, f"upgrade exited {done.returncode}, not 0")
     host.locate_socket(under_dir)
     require(running_build(host.sock) == under["version"], "the build under test is not running")
@@ -162,7 +173,8 @@ def step_upgrade(host, under, under_dir, base, bootstrap, note, results):
         require(last["result"] == "upgraded" and last["to"] == under["version"] and last["from"] == base["version"],
                 f"history says {last!r}")
     require(read_record(host.sock)["note"] == note, "the known record changed")
-    results.append(f"2 upgrade to {under['version']}: ok" + (" (bootstrap: no newer release, list verified)" if bootstrap else ""))
+    by = "" if runner is under_dir else f" (by the upgrader of {base['version']})"
+    results.append(f"2 upgrade to {under['version']}: ok{by}" + (" (bootstrap: no newer release, list verified)" if bootstrap else ""))
 
 
 def step_rollback(host, under, under_dir, note, results):
@@ -222,7 +234,7 @@ def cmd_run(args):
             base, base_dir, bootstrap = under, under_dir, True
         host.prepare()
         note = step_install(host, base, base_dir, bootstrap, args.channel, results)
-        step_upgrade(host, under, under_dir, base, bootstrap, note, results)
+        step_upgrade(host, under, under_dir, base, base_dir, bootstrap, note, results)
         step_rollback(host, under, under_dir, note, results)
     except BaseException:
         host.diagnostics()

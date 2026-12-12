@@ -45,6 +45,12 @@ int main(int argc, char **argv) {
     if (!f) return 1;
     n = fread(buf, 1, sizeof buf, f); fclose(f); fwrite(buf, 1, n, stdout); return 0;
   }
+  /* `lastdb upgrade step probe`: the candidate speaks the handoff, so the upgrade starts it. */
+  for (int i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "probe") == 0) {
+      printf("{\"handoff_version\":%d,\"build\":\"%s\"}\n", HANDOFF, VERSION); return 0;
+    }
+  }
   fprintf(stderr, "deliberately broken candidate: the daemon exits at once\n");
   return 1;
 }
@@ -238,6 +244,14 @@ class Host:
             f"owned plists/links/poll state/root absent; created jobs: {', '.join(created) or 'none'}")
 
 
+def upgrade_handoff_version():
+    """`UPGRADE_HANDOFF_VERSION` of this checkout (contracts/disk_format/src/versions.rs)."""
+    versions = Path(__file__).resolve().parents[2] / "contracts/disk_format/src/versions.rs"
+    found = re.search(r"pub const UPGRADE_HANDOFF_VERSION: u32 = (\d+);", versions.read_text())
+    require(found is not None, "versions.rs has no UPGRADE_HANDOFF_VERSION")
+    return int(found[1])
+
+
 def broken_pair(host, folder, version):
     folder.mkdir()
     marker = next(
@@ -247,7 +261,8 @@ def broken_pair(host, folder, version):
     source = folder / "broken.c"
     source.write_text(BROKEN_C)
     for name in ("lastdb", "lastdbd"):
-        flags = [f'-DNAME="{name}"', f'-DVERSION="{version}"', f'-DMARKER="{marker}"']
+        flags = [f'-DNAME="{name}"', f'-DVERSION="{version}"', f'-DMARKER="{marker}"',
+                 f"-DHANDOFF={upgrade_handoff_version()}"]
         done = subprocess.run(["cc", "-O1", *flags, "-o", str(folder / name), str(source)],
                               capture_output=True, text=True, timeout=120, check=False)
         require(done.returncode == 0, f"cc failed: {done.stderr[-500:]}")

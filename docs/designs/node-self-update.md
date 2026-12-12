@@ -267,6 +267,20 @@ read or a probe that already failed on the old build is noted and is not held ag
 new build. `lastdb app status --check` makes the same reads, so an app whose reads the
 node refuses is `red`.
 
+Each build talks only to its own daemon, through its own closed API contract (since
+2026-12-12). The program that runs `lastdb upgrade` moves programs, links and the service;
+it makes no call to a daemon of another build. It asks the old build's `lastdb` (the one
+next to the daemon the job runs) to preflight and drain its daemon and record the apps
+(`lastdb upgrade step before`), and writes what that program reports to
+`~/.lastdb/upgrade/handoff.json`. After the start, the new build's `lastdb` verifies its own
+daemon against the handoff, checks the apps and soaks (`step after`). After a rollback the
+old build's `lastdb` checks the old daemon again (`step after --readable`). The handoff and
+the step replies are `disk_format::dto_upgrade`; every program in one upgrade must speak the
+same `UPGRADE_HANDOFF_VERSION`, checked before anything changes (`step probe`). A build
+that has no `lastdb upgrade step`, or another handoff version, is left with that build's
+own `lastdb upgrade` (the one `~/.local/bin/lastdb` runs while it is current); this build
+refuses with exit 2.
+
 ## 11. Service
 
 - **macOS:** `~/Library/LaunchAgents/<service_label>.plist`, `ProgramArguments` =

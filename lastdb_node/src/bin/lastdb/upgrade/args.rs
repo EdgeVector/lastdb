@@ -49,6 +49,65 @@ pub(crate) struct UpgradeArgs {
     /// Print one JSON object on stdout.
     #[arg(long)]
     pub json: bool,
+    #[command(subcommand)]
+    pub internal: Option<UpgradeInternal>,
+}
+
+/// What one upgrade runs in the program of each build.
+#[derive(Subcommand, Debug)]
+pub(crate) enum UpgradeInternal {
+    /// One step of an upgrade, run by the program of the build whose daemon it checks.
+    /// `lastdb upgrade` runs it; a person does not.
+    #[command(hide = true)]
+    Step {
+        #[command(subcommand)]
+        step: StepCommand,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum StepCommand {
+    /// Print the handoff version and this build.
+    Probe,
+    /// Preflight and drain this build's daemon; print the handoff.
+    Before {
+        #[arg(long)]
+        label: String,
+        #[arg(long)]
+        accept_backup_behind: bool,
+    },
+    /// Check this build's daemon after a start against the handoff.
+    After(AfterArgs),
+    /// Let this build's daemon take writes again after a drain.
+    CancelStop,
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct AfterArgs {
+    #[arg(long)]
+    pub label: String,
+    #[arg(long)]
+    pub handoff: PathBuf,
+    /// The version the daemon must report.
+    #[arg(long)]
+    pub expect: String,
+    /// The daemon must be another process than the one in the handoff.
+    #[arg(long)]
+    pub must_differ: bool,
+    /// The sample key must read; its record may differ (the old build after a rollback).
+    #[arg(long)]
+    pub readable: bool,
+    /// Check that the installed apps still work.
+    #[arg(long)]
+    pub apps: bool,
+    #[arg(long, default_value_t = 180)]
+    pub verify_secs: u64,
+    /// 0: no soak.
+    #[arg(long, default_value_t = 0)]
+    pub soak_secs: u64,
+    /// 0: no memory limit.
+    #[arg(long, default_value_t = 0)]
+    pub rss_limit_mb: u64,
 }
 
 #[derive(Subcommand, Debug)]

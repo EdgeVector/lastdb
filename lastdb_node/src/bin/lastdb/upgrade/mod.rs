@@ -22,6 +22,8 @@ mod setup_service;
 mod stage;
 mod state;
 mod status;
+mod step;
+mod step_run;
 mod switch;
 mod switch_post;
 mod switch_pre;

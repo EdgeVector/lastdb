@@ -5,11 +5,12 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use disk_format::dto_upgrade::UpgradeHandoff;
+
 use super::config::Config;
-use super::daemon::{Sample, Snapshot};
 use super::service;
 use super::state::{self, Attempt, Paths};
-use super::switch_post::{SampleCheck, StopFail};
+use super::switch_post::StopFail;
 
 /// The exit codes of contract section 10, and what to write in `history.jsonl`.
 pub(super) struct Outcome {
@@ -73,12 +74,11 @@ pub(super) struct Switch<'a> {
 }
 
 pub(super) struct Progress {
-    pub(super) snap: Snapshot,
-    pub(super) sample: Option<Sample>,
-    /// The `acked` the new daemon must reach when cloud sync is on.
-    pub(super) ack_target: Option<u64>,
-    /// Per-database `(id, head)` spool targets recorded at drain when `cloud == "current"`.
-    pub(super) db_ack_targets: Vec<(String, u64)>,
+    /// What the old build's program reported after its drain; the new build checks against it.
+    pub(super) handoff: UpgradeHandoff,
+    pub(super) handoff_file: PathBuf,
+    /// The old build's `lastdb`, which checks the old daemon again after a rollback.
+    pub(super) old_program: PathBuf,
     /// What the links named before the switch, to put back on a rollback.
     pub(super) old_current: Option<PathBuf>,
     pub(super) old_previous: Option<PathBuf>,
@@ -88,8 +88,6 @@ pub(super) struct Progress {
     pub(super) rewrote: bool,
     /// The new build was started, so a failure from here on is the new build's.
     pub(super) started_new: bool,
-    /// What the installed apps could do on the old build, read before the drain.
-    pub(super) apps: super::apps::AppsBefore,
 }
 
 pub(super) fn poll<T>(
@@ -165,7 +163,7 @@ impl Switch<'_> {
         if let Err(e) = service::stop(self.label, self.stop_wait()) {
             note(&format!("{e}; waiting for the daemon to exit"));
         }
-        match self.wait_stopped(&progress.snap) {
+        match self.wait_stopped(&progress.handoff) {
             Ok(()) => {}
             Err(StopFail::StillRunning(m)) => return self.restart_old(&progress, &m),
             Err(StopFail::NoReceipt(m)) => {
@@ -183,24 +181,22 @@ impl Switch<'_> {
             return self.roll_back(&progress, &e, "switch");
         }
 
-        // Step 7: verify.
-        let verified = poll(Duration::from_secs(180), Duration::from_secs(2), || {
-            self.verify_once(&progress, &self.to, true, SampleCheck::SameHash)
-        });
-        let new_pid = match verified {
-            Ok(pid) => pid,
+        // Steps 7, 7b and 8: the new build's own program verifies its daemon against the
+        // handoff, checks the installed apps, and soaks.
+        let checked = self.check_after(&self.new_program(), &progress, &self.to, true);
+        match checked {
+            Ok(reply) if reply.ok => {
+                note(&format!("verified and soaked: {}", reply.message));
+            }
+            Ok(reply) => {
+                let step = match reply.step.as_str() {
+                    "apps" => "apps",
+                    "soak" => "soak",
+                    _ => "verify",
+                };
+                return self.roll_back(&progress, &reply.message, step);
+            }
             Err(e) => return self.roll_back(&progress, &format!("verify failed: {e}"), "verify"),
-        };
-        note(&format!("verified: pid {new_pid} runs {}", self.to));
-
-        // Step 7b: the installed apps. What worked on the old build still works.
-        if let Err(e) = super::apps::still_work(&self.paths.home, &progress.apps) {
-            return self.roll_back(&progress, &format!("apps: {e}"), "apps");
-        }
-
-        // Step 8: soak.
-        if let Err(e) = self.soak(&progress, new_pid) {
-            return self.roll_back(&progress, &format!("soak: {e}"), "soak");
         }
 
         // Step 9: finish.

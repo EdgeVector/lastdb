@@ -16,6 +16,7 @@ pub mod dto_store;
 pub mod dto_store_replay;
 mod dto_store_spool;
 pub mod dto_sync;
+pub mod dto_upgrade;
 pub mod kv;
 pub mod layout;
 #[cfg(feature = "schema")]

@@ -67,10 +67,6 @@ registry app.
    add a field before the node is updated, so a closed client would refuse a working service.
    The `relay_protocol` types the node both writes and reads (manifests and other documents
    stored by digest) stay as they are.
-   One reader is exempt: `lastdb upgrade` talks to a daemon of another build (the old one
-   before the stop, the new one after the start), so it reads those replies through the
-   narrow views in `lastdb_node/src/bin/lastdb/upgrade/daemon_peer.rs`, which name only the
-   members it reads. Its requests are still the contract's request types.
 3. **Version bump on any change:** any change to `lastdb-app-api.openapi.json` or
    `lastdb-owner-api.openapi.json` bumps `API_VERSION` in the same change. `lastdb_api` has no
    old formats, no fallbacks, no minimum supported versions and no compatibility shims.

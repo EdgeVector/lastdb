@@ -81,6 +81,9 @@ pub const NODE_CLEANUP_VERSION: u32 = 1;
 /// `.shutdown_flush_ready` marker JSON version.
 pub const SHUTDOWN_FLUSH_READY_VERSION: u32 = 1;
 
+/// `lastdb upgrade step` handoff version (`dto_upgrade`). Every type there bumps it.
+pub const UPGRADE_HANDOFF_VERSION: u32 = 1;
+
 /// At-rest AES-256-GCM envelope version byte (`0x01`).
 pub const ENVELOPE_VERSION: u8 = 0x01;
 /// AES-256-GCM nonce length in bytes.
