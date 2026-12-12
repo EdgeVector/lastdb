@@ -62,7 +62,7 @@ def edit_schema(source):
     path.write_text(json.dumps(manifest, indent=2) + "\n")
     path = source / "app.ts"
     app = path.read_text()
-    app, writes = re.subn(r"(?ms)^  const write = await db\.write\(\[.*?^  \]\);$", lambda _: indent(write), app)
+    app, writes = re.subn(r"(?ms)^  const write = await db\.write\(\{.*?^  \}\);$", lambda _: indent(write), app)
     app, reads = re.subn(r"(?ms)^  if \(note === undefined.*?^  console\.log\(note\.record\.note_text\);$", lambda _: indent(read), app)
     require(writes == reads == 1, "the documented schema edit no longer applies to the starter")
     path.write_text(app)
