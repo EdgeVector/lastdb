@@ -125,16 +125,13 @@ pub(super) async fn run(
     );
     let (host, base) = (Arc::clone(host), client.base.clone());
     let target = Arc::clone(&ctx.target);
-    let done_key = lane_key.clone();
-    lane::start_for(&lane_key, move |lane_id| {
+    lane::start_for(&lane_key, &ctx.database_id, move |_lane_id| {
         Box::pin(async move {
             let ctx = Ctx {
                 host: &host,
                 target,
             };
             upload(&ctx, base, frozen, request).await;
-            lane::finish_for(&done_key, lane_id);
-            crate::log_sync::wake::wake_loop(&ctx.database_id);
         })
     });
     Ok(())

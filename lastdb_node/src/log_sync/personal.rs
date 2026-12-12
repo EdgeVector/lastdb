@@ -83,6 +83,11 @@ pub(crate) use snapshot_known::known as known_snapshot;
 pub(crate) use snapshot_lane::stop as stop_snapshot_lane;
 #[cfg(feature = "embedded")]
 pub(crate) use snapshot_lane::stop_for_home as stop_snapshot_lanes_for_home;
+/// True while this database's snapshot upload lane is running.
+#[cfg(feature = "embedded")]
+pub(crate) fn snapshot_uploading(home: &std::path::Path, database_id: &str) -> bool {
+    snapshot_lane::busy_for(&snapshot_lane::key_for(home, database_id))
+}
 pub use snapshot_restore::SnapshotBase;
 pub(crate) use snapshot_state::{
     reclaim_status, request as request_snapshot, request_reclaim, status as snapshot_status,
@@ -91,7 +96,8 @@ pub(crate) use snapshot_state::{
 pub(super) use startup::{
     catch_up_at_start, pull_joined, settle_replacing_at_start, start_joined, JoinError,
 };
-pub(super) use turn::{pending, send_spool, turn, waits_for_first_snapshot};
+pub(crate) use turn::pending;
+pub(super) use turn::{send_spool, turn, waits_for_first_snapshot};
 
 use std::sync::Arc;
 

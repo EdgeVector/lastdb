@@ -40,20 +40,55 @@ pub(super) fn busy_for(lane_key: &Path) -> bool {
 }
 
 /// Start the lane for `lane_key` with `work`. The caller checked [`busy_for`] first.
-pub(super) fn start_for(lane_key: &Path, work: impl FnOnce(u64) -> PinBoxFuture) {
+/// When `work` ends (ok, error, panic, or abort), the lane entry is cleared and the sync
+/// loop is woken so an embedded wait on the lane cannot hang.
+pub(super) fn start_for(
+    lane_key: &Path,
+    database_id: &str,
+    work: impl FnOnce(u64) -> PinBoxFuture,
+) {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let task = tokio::spawn(work(id).in_current_span());
-    lock().insert(lane_key.to_path_buf(), LaneEntry { id, task });
+    let done_key = lane_key.to_path_buf();
+    let database_id = database_id.to_owned();
+    let work = work(id);
+    // Hold the map lock across spawn and insert. A task that ends first blocks in
+    // FinishWake until this insert is visible, then removes its own entry.
+    let mut lanes = lock();
+    let task = tokio::spawn(
+        async move {
+            let _done = FinishWake {
+                key: done_key,
+                id,
+                database_id,
+            };
+            work.await;
+        }
+        .in_current_span(),
+    );
+    lanes.insert(lane_key.to_path_buf(), LaneEntry { id, task });
 }
 
 pub(super) type PinBoxFuture = std::pin::Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 
 /// Mark lane `id` of `lane_key` finished before waking the sync loop, so the woken turn never
 /// observes its own lane as still busy.
-pub(super) fn finish_for(lane_key: &Path, id: u64) {
+fn finish_for(lane_key: &Path, id: u64) {
     let mut lanes = lock();
     if lanes.get(lane_key).is_some_and(|held| held.id == id) {
         lanes.remove(lane_key);
+    }
+}
+
+struct FinishWake {
+    key: PathBuf,
+    id: u64,
+    database_id: String,
+}
+
+impl Drop for FinishWake {
+    fn drop(&mut self) {
+        finish_for(&self.key, self.id);
+        crate::log_sync::wake::wake_loop(&self.database_id);
     }
 }
 
