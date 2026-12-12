@@ -61,10 +61,13 @@ pub(crate) use personal::snapshot_uploading;
 #[cfg(feature = "embedded")]
 pub(crate) use personal::stop_snapshot_lanes_for_home;
 pub(crate) use personal::{
-    erase_database_copy, held, holds_birth, known_snapshot, last_reclaim, pending, reclaim_status,
+    erase_database_copy, held, holds_birth, known_snapshot, last_reclaim, reclaim_status,
     request_reclaim, request_snapshot, request_snapshot_erasing, snapshot_status, write_path,
     WritePath, SNAPSHOT_NOT_ADMITTED,
 };
+// publish_and_sweep is the only caller. The shipping lib has no embedded feature.
+#[cfg(feature = "embedded")]
+pub(crate) use personal::pending;
 pub use personal::{restore_databases, RestoreReport, SnapshotBase};
 // A member's proposal: the owner socket's write call, and the embedded node's record write.
 pub(crate) use proposal::submit as submit_share_write;
