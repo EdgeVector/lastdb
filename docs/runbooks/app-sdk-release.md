@@ -12,20 +12,45 @@ there is no older-node compatibility proof. The app contract check of
 
 ## One time, by the owner
 
-The workflow cannot create accounts, scopes or tokens. Someone with the owner's npm login does this once.
+The workflow cannot create accounts, scopes or tokens. Someone with the owner's npm and crates.io login does this once.
 
 1. On npmjs.com create the organisation (or user) `lastdb`, so the scope `@lastdb` is yours. Check with
    `https://www.npmjs.com/org/lastdb`. A free organisation can publish public packages.
-2. Choose one way for the workflow to authenticate.
-   - Trusted publishing (no secret, preferred). npm requires the package to exist first, so publish the first version
-     from the GitHub release tarball after checking its `SHA256SUMS`. For 0.27.0, run
-     `npm publish ./lastdb-app-sdk-0.27.0.tgz --access public --provenance=false` while logged in as an owner of `@lastdb`. Then open the package settings on npmjs.com, "Trusted Publisher", choose GitHub Actions,
-     and enter organisation `EdgeVector`, repository `lastdb`, workflow filename `sdk-release.yml`, no environment.
-     Later releases need no secret.
-   - A token. Create a granular access token on npmjs.com limited to the package (or scope `@lastdb`) with read and write
-     permission and "bypass 2FA" for publishing, then store it as the repository secret `NPM_TOKEN`
-     (Settings, Secrets and variables, Actions) in `EdgeVector/lastdb`. The workflow uses `NPM_TOKEN` when the secret exists.
-3. For crates.io, use Trusted Publishing. In the crate settings for `lastdb_api` and for `lastdb_app_client`, add a GitHub publisher for `EdgeVector/lastdb`, workflow `sdk-release.yml`, with no environment. For a brand-new crate name that does not exist yet, configure a pending trusted publisher for that name under the crates.io account, or set repository secret `CARGO_REGISTRY_TOKEN` with `publish-new` for the first publish only. Do not leave a long-lived publish token after the first crate exists.
+2. Authenticate the workflow with npm **trusted publishing only** (OIDC, no secret). The package must
+   exist first; for the first version, publish from the GitHub release tarball after checking its
+   `SHA256SUMS` (for 0.27.0 that was
+   `npm publish ./lastdb-app-sdk-0.27.0.tgz --access public --provenance=false` while logged in as an
+   owner of `@lastdb`). Then open the package settings on npmjs.com → Trusted Publisher → GitHub Actions,
+   and enter organisation `EdgeVector`, repository `lastdb`, workflow filename `sdk-release.yml`, no
+   environment, and allow `npm publish`. Later releases need no secret. Do not rely on repository
+   secret `NPM_TOKEN` for publish: when that secret is present in an `.npmrc`, npm uses it instead of
+   OIDC, and an unauthorized token fails the registry PUT with a masked `E404`.
+3. For crates.io, use Trusted Publishing. In the crate settings for `lastdb_api` and for
+   `lastdb_app_client`, add a GitHub publisher for `EdgeVector/lastdb`, workflow `sdk-release.yml`,
+   with no environment.
+
+### Bootstrap a brand-new crates.io crate (for example `lastdb_api` 1.0.0)
+
+Trusted Publishing tokens cannot create a crate that does not exist yet unless a **pending** trusted
+publisher for that exact name is already configured. Repository secret `CARGO_REGISTRY_TOKEN` is
+empty in this repo today, so CI cannot bootstrap with `publish-new` either.
+
+Minimal owner step (preferred):
+
+1. Check out `main` at a commit that holds `contracts/lastdb_api` version `1.0.0` (for example
+   `8e223462b147ea0edeb804db2aba07c146c24033`, the merge of #2470).
+2. With your own crates.io API token (not a trusted-publishing token):
+   `cargo publish --locked --registry crates-io -p lastdb_api`
+3. On https://crates.io/crates/lastdb_api/settings → Trusted Publishing, add GitHub
+   `EdgeVector/lastdb`, workflow `sdk-release.yml`, no environment.
+4. Let the next **SDK release** run on `main` finish. It skips `lastdb_api@1.0.0` (already present),
+   publishes `lastdb_app_client@1.0.0` through the existing trusted publisher for that crate, and
+   publishes `@lastdb/app-sdk@1.0.0` through npm OIDC once the trusted publisher on the npm package
+   is configured.
+
+Alternatives to step 2 only: configure a pending trusted publisher for the name `lastdb_api` before
+CI runs, or temporarily set repository secret `CARGO_REGISTRY_TOKEN` with `publish-new` and remove
+it after the first publish. Do not leave a long-lived publish token after the crate exists.
 
 ## Release the SDK
 

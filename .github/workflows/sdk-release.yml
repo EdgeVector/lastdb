@@ -11,10 +11,12 @@ name: SDK release
 # - workflow_dispatch: independently select npm or crates.io publishing from main (gated on `ci-required`).
 # A version a registry already holds is skipped (idempotent), never overwritten.
 #
-# Credentials (owner-created, see the runbook): either npm "trusted publishing" for this
-# repository and workflow (no secret), or the repository secret NPM_TOKEN. The workflow uses
-# NPM_TOKEN when it exists and the GitHub OIDC token otherwise. The Rust job (both crates)
-# uses crates.io trusted publishing (no secret). CARGO_REGISTRY_TOKEN is only a fallback if set.
+# Credentials (owner-created, see the runbook): npm "trusted publishing" for this repository
+# and workflow (OIDC, no secret). Do not set NPM_TOKEN for publish — a present but
+# unauthorized token takes precedence over OIDC and fails the PUT with a masked E404.
+# The Rust job uses crates.io trusted publishing (no secret). CARGO_REGISTRY_TOKEN is only
+# a bootstrap fallback for a brand-new crate name (publish-new); prefer a one-time manual
+# `cargo publish -p lastdb_api` or a pending trusted publisher instead.
 on:
   pull_request:
     paths:
@@ -215,6 +217,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24' # npm 11.5.1 or later is required for trusted publishing
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+      - name: Toolchain
+        run: |
+          node --version
+          npm --version
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: sdk-npm-tarball-${{ github.run_id }}-${{ github.run_attempt }}
@@ -249,21 +257,17 @@ jobs:
           fi
           echo "present=false" >> "$GITHUB_OUTPUT"
           echo "$name@$version is not on npm yet"
+      # OIDC only. A long-lived NPM_TOKEN in npmrc wins over trusted publishing and, when it
+      # lacks write access, npm returns a masked E404 on PUT (seen on 1.0.0 after 0.29.1 still
+      # published with the same secret). Do not write _authToken here.
       - name: Publish exact tarball
         if: steps.npm_state.outputs.present != 'true'
         working-directory: lastdb_app_sdk
         env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           TARBALL_NAME: ${{ needs.check.outputs.tarball_name }}
         run: |
           set -euo pipefail
-          if [ -n "${NPM_TOKEN:-}" ]; then
-            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$RUNNER_TEMP/npmrc"
-            export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/npmrc"
-            echo "Publishing with the NPM_TOKEN secret"
-          else
-            echo "Publishing with trusted publishing (GitHub OIDC)"
-          fi
+          echo "Publishing with trusted publishing (GitHub OIDC)"
           npm publish "$RUNNER_TEMP/sdk-artifact/$TARBALL_NAME" --provenance --access public
       - name: Summary
         working-directory: lastdb_app_sdk
@@ -324,6 +328,8 @@ jobs:
             echo "lastdb_api@$API_VERSION is already on crates.io; not published again"
             exit 0
           fi
+          # New crate names need a pending trusted publisher, CARGO_REGISTRY_TOKEN with
+          # publish-new, or a one-time manual `cargo publish -p lastdb_api` (see the runbook).
           cargo publish --locked --registry crates-io -p lastdb_api
           verified=false
           for attempt in 1 2 3 4 5 6; do
