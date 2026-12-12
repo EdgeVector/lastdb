@@ -178,15 +178,3 @@ impl From<HostError> for Error {
         super::app_api::error_envelope(&error).error
     }
 }
-
-/// A store report as its contract type. The store's report types serialize in the contract's
-/// shape; a report that does not read as the contract type is an internal error.
-pub(in crate::exec) fn contract<T: serde::de::DeserializeOwned>(
-    report: &impl Serialize,
-) -> Result<T, HostError> {
-    serde_json::to_vec(report)
-        .and_then(|bytes| serde_json::from_slice(&bytes))
-        .map_err(|error| {
-            HostError::internal(format!("store report does not match the contract: {error}"))
-        })
-}

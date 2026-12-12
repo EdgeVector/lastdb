@@ -111,7 +111,7 @@ pub(super) async fn run(
                     home,
                     database_id,
                     nonce,
-                    &disk_format::dto_sync::ReclaimLastFile::from(status.as_ref()),
+                    &crate::host::cloud_sync::disk_convert::reclaim_to_disk(status.as_ref()),
                 ),
                 None => Ok(()),
             }

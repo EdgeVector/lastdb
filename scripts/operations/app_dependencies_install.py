@@ -20,7 +20,16 @@ from app_dependencies_install_isolation import catalog_entry_isolation
 from dev_session_quickstart import encode, json_bytes, require
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from dev.processes import socket_request  # noqa: E402
+from harness import send_unix_request  # noqa: E402
+
+
+def socket_request(path, route, body=None):
+    """One contract-checked exchange on a node socket."""
+    method = "GET" if body is None else "POST"
+    status, raw, _, _, _ = send_unix_request(path, method, route, body, timeout=30)
+    if status >= 300:
+        raise RuntimeError(f"{route} returned HTTP {status}")
+    return json.loads(raw) if raw else {}
 
 PEOPLE, ORG, LEAF = "dependency-people", "dependency-org", "dependency-leaf"
 

@@ -132,7 +132,7 @@ pub(super) fn clear_due(ctx: &Ctx<'_>) {
 
 /// Keep what the relay held after a finished sweep, on disk and in the status of the node.
 pub(super) fn record_last(ctx: &Ctx<'_>, status: &ReclaimStatus) {
-    let file = ReclaimLastFile::from(status);
+    let file = crate::host::cloud_sync::disk_convert::reclaim_to_disk(status);
     if let Err(error) = write(&ctx.host.home, &ctx.database_id, LAST, &file) {
         tracing::warn!(target: "lastdbd::log_sync", %error, "the record of the sweep for status could not be saved");
     }
@@ -145,8 +145,8 @@ pub(super) fn record_last(ctx: &Ctx<'_>, status: &ReclaimStatus) {
 /// that is due waits, if either is recorded.
 pub(crate) fn last(home: &Path, database_id: &str) -> Option<ReclaimStatus> {
     let held = due(home, database_id).and_then(|due| due.held);
-    let last: Option<ReclaimStatus> =
-        read::<ReclaimLastFile>(&file_of(home, database_id, LAST)).map(ReclaimStatus::from);
+    let last: Option<ReclaimStatus> = read::<ReclaimLastFile>(&file_of(home, database_id, LAST))
+        .map(crate::host::cloud_sync::disk_convert::reclaim_from_disk);
     if last.is_none() && held.is_none() {
         return None;
     }

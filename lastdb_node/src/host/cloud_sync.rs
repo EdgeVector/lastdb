@@ -3,117 +3,20 @@
 //! Upload, download, snapshot, cleanup, and turn-wide errors are tracked independently so a
 //! successful pull never overwrites or clears an unresolved upload failure or blocked queue.
 
-mod disk_convert;
+pub(crate) mod disk_convert;
+mod tracker;
 pub(crate) mod types;
 
+use tracker::TrackerState;
+use types::{cloud_sync_status, relay_of, CloudSyncFacts, RelayStatus};
 pub(crate) use types::{
     BlockedUploadStatus, CatchUpStatus, CloudSyncStatus, CloudUsage, ReclaimStatus, SnapshotState,
     SnapshotStatus,
 };
-use types::{DatabaseSyncStatus, RelayStatus};
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
-
-struct TrackerState {
-    home: PathBuf,
-    booted_without_relay: bool,
-    connected: bool,
-    environment: Option<String>,
-    payment_hold: bool,
-    boot_error: Option<String>,
-    turn_error: Option<String>,
-    personal_database_id: Option<String>,
-    databases: BTreeMap<String, DatabaseSyncStatus>,
-    /// The snapshot and the sweep of each database, by id.
-    maintenance: BTreeMap<String, Maintenance>,
-    relay: RelayStatus,
-}
-
-/// The snapshot and the sweep of one database.
-#[derive(Clone, Default)]
-struct Maintenance {
-    snapshot: SnapshotStatus,
-    reclaim: ReclaimStatus,
-}
-
-impl TrackerState {
-    fn has_payment_error(&self) -> bool {
-        self.boot_error.as_deref().is_some_and(is_payment_refusal)
-            || self.turn_error.as_deref().is_some_and(is_payment_refusal)
-            || self.databases.values().filter(|db| db.owned).any(|db| {
-                [
-                    db.upload.last_error.as_deref(),
-                    db.download.last_error.as_deref(),
-                    db.last_turn_error.as_deref(),
-                ]
-                .into_iter()
-                .flatten()
-                .any(is_payment_refusal)
-            })
-    }
-
-    fn maintenance(&mut self, database_id: &str) -> &mut Maintenance {
-        self.maintenance.entry(database_id.to_owned()).or_default()
-    }
-
-    fn attach(&self, databases: &mut BTreeMap<String, DatabaseSyncStatus>) {
-        // Every entry holds both: the facts this node kept, or the empty state before it
-        // kept any.
-        for (id, db) in databases {
-            let kept = self.maintenance.get(id).cloned().unwrap_or_default();
-            db.snapshot = Some(kept.snapshot);
-            db.cleanup = Some(kept.reclaim);
-        }
-    }
-
-    fn refresh_payment_hold(&mut self) {
-        self.payment_hold = self.has_payment_error();
-    }
-
-    fn refresh_connection_if_disconnected(&mut self) {
-        if !self.connected {
-            let (connected, environment, boot_error) = read_home_connection(&self.home);
-            if connected || boot_error != self.boot_error {
-                self.connected = connected;
-                self.environment = environment;
-                self.boot_error = boot_error;
-                self.refresh_payment_hold();
-            }
-        }
-    }
-
-    fn personal_owned(&self) -> Option<&DatabaseSyncStatus> {
-        self.personal_database_id
-            .as_ref()
-            .and_then(|id| self.databases.get(id))
-            .filter(|db| db.owned)
-    }
-
-    /// Derive the top-level connection error without letting a clean pull mask a blocked upload
-    /// or letting a foreign `ReadKey::Given` database override this node's own cloud health.
-    fn effective_last_error(&self) -> Option<String> {
-        self.boot_error
-            .as_ref()
-            .or_else(|| self.personal_owned()?.upload.last_error.as_ref())
-            .or_else(|| {
-                self.databases
-                    .values()
-                    .filter(|db| db.owned)
-                    .find_map(|db| db.upload.last_error.as_ref())
-            })
-            .or(self.turn_error.as_ref())
-            .or_else(|| self.personal_owned()?.download.last_error.as_ref())
-            .or_else(|| {
-                self.databases
-                    .values()
-                    .filter(|db| db.owned)
-                    .find_map(|db| db.download.last_error.as_ref())
-            })
-            .cloned()
-    }
-}
 
 pub(crate) struct CloudSyncTracker {
     state: Mutex<TrackerState>,
@@ -311,15 +214,16 @@ impl CloudSyncTracker {
     /// The contract revision the relay named on its last answer of a sync turn.
     pub(crate) fn record_relay_revision(&self, revision: u32) {
         let mut guard = self.lock();
+        let revision = u64::from(revision);
         if guard.relay.revision != Some(revision) {
-            guard.relay = RelayStatus::of(revision);
+            guard.relay = relay_of(revision as u32);
         }
     }
 
     /// Attach the snapshot and cleanup status of each database to its entry, once the entry
     /// exists. A database that ran no turn has no entry, and gets none here.
     pub(crate) fn attach_maintenance(&self, status: &mut CloudSyncStatus) {
-        self.lock().attach(&mut status.databases);
+        self.lock().attach_rows(&mut status.databases);
     }
 
     /// The status of the node. The snapshot and the sweep at its top are the ones of the
@@ -328,14 +232,14 @@ impl CloudSyncTracker {
         let mut guard = self.lock();
         guard.refresh_connection_if_disconnected();
         let mut databases = guard.databases.clone();
-        guard.attach(&mut databases);
+        guard.attach_tracked(&mut databases);
         let default = guard
             .personal_database_id
             .as_ref()
             .and_then(|id| guard.maintenance.get(id))
             .cloned()
             .unwrap_or_default();
-        CloudSyncStatus {
+        cloud_sync_status(CloudSyncFacts {
             connected: guard.connected,
             environment: guard.environment.clone(),
             captures_accepted,
@@ -345,7 +249,7 @@ impl CloudSyncTracker {
             snapshot: default.snapshot,
             reclaim: default.reclaim,
             relay: guard.relay.clone(),
-        }
+        })
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, TrackerState> {

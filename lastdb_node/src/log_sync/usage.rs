@@ -330,7 +330,7 @@ impl Ledger {
 fn read(home: &Path, database_id: &str, spool_acked: u64) -> Option<CloudUsage> {
     load_existing(home, database_id, spool_acked)
         .ok()?
-        .map(|saved| CloudUsage::from(saved.usage))
+        .map(|saved| crate::host::cloud_sync::disk_convert::usage_from_disk(&saved.usage))
 }
 
 /// Put the totals of every database of `home` into the status of the node.

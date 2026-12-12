@@ -7,7 +7,8 @@ use lastdb_api::{
 };
 
 use super::admin_routes::require_owner;
-use super::reply::{contract, map_host_err, HostError};
+use super::reply::{map_host_err, HostError};
+use super::store_contract;
 use crate::host::Host;
 
 /// `POST /api/db/alternate-index {"action": "check" | "rebuild", "schema": "<name>"}`
@@ -54,7 +55,7 @@ pub(super) async fn db_alternate_index(
             .alternate_index(name, rebuild)
             .await
             .map_err(|e| map_host_err("alternate-key index failed", e.into()))?;
-        reports.push(contract(&report)?);
+        reports.push(store_contract::alternate_index_schema(report));
     }
     // The keys the store is still filling or removing (`key_fill`). A
     // check during a fill reports the rows the fill has not written yet.
@@ -68,7 +69,10 @@ pub(super) async fn db_alternate_index(
         alternate_index: AlternateIndexBody {
             action: request.action,
             schemas: reports,
-            work: contract(&work)?,
+            work: work
+                .into_iter()
+                .map(store_contract::alternate_index_work)
+                .collect(),
         },
     })
 }

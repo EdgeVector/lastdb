@@ -11,6 +11,7 @@ use crate::db_operations::{DbOperations, KeyFills};
 use crate::schema::key_work::KeyWorkStep;
 use crate::schema::types::{Schema, SchemaError};
 use crate::schema::SchemaCore;
+use disk_format::dto_store_replay::KeyWorkRow;
 use lastdb_model::field_key_id::alternate_field_key_id;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -66,9 +67,8 @@ impl FoldDB {
     /// key it is filling and for each key whose entries it is removing. A row
     /// goes when its work is done, so an empty list means every key is filled
     /// and no entry of a removed or changed key is left.
-    pub async fn alternate_key_work(&self) -> Result<serde_json::Value, SchemaError> {
-        let rows = self.db_ops.records().key_work_rows().await?;
-        serde_json::to_value(rows).map_err(|e| SchemaError::InvalidData(e.to_string()))
+    pub async fn alternate_key_work(&self) -> Result<Vec<KeyWorkRow>, SchemaError> {
+        self.db_ops.records().key_work_rows().await
     }
 }
 
