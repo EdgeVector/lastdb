@@ -30,13 +30,13 @@ the same checks run against the reference relay and against a deployed one:
 4. The sweep dropped. Each round the relay released at least the sealed files that the round's entries
    named, and from the second round on the manifest of the snapshot before.
 
-After the last round the writer attaches one more file. A sweep asked with `lastdb backup reclaim --wait`
+After the last round the writer attaches one more file. A sweep asked with `lastdb cloud reclaim --wait`
 keeps it: it is the one sealed file on the relay. A `blob/drop` that the proof signs itself and that leaves
 one stream of the publisher out of `heads` is answered 409 `heads` and drops nothing
 (`personal_proof_blobs.py`). A home restored from the recovery phrase then installs
 the last snapshot, replays that one entry and equals the writer, file included.
 
-The node's own account must say what the relay says: the report of `lastdb backup reclaim --wait`, the
+The node's own account must say what the relay says: the report of `lastdb cloud reclaim --wait`, the
 `cloud_sync.reclaim` object of `/api/status`, and the `Cloud storage:` line of `lastdb status`. On the
 reference relay the proof also reads the relay's disk: every stored object is one the database owns, and
 no pending record of an upload is left after its commit.
@@ -223,7 +223,7 @@ def check_node(label, device, view, stored, sealed, sealed_bytes, report):
                 "named_files": len(sealed), "named_bytes": sealed_bytes, "missing_files": 0, "entries": view["entries"],
                 "cloud_files": len(view["blobs"]), "cloud_bytes": stored, "message": None}
     require({name: report.get(name) for name in expected} == expected,
-            f"{label}: `backup reclaim` reports {report!r}, the relay holds {expected!r}")
+            f"{label}: `cloud reclaim` reports {report!r}, the relay holds {expected!r}")
     shown = device.sync_status()["reclaim"]
     require({name: shown.get(name) for name in expected} == expected,
             f"{label}: /api/status shows {shown!r}, the relay holds {expected!r}")

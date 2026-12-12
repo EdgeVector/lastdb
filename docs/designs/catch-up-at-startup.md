@@ -23,7 +23,7 @@ Before this work:
 
 | Device | What happened when it was behind |
 |---|---|
-| A new device, or one that never wrote to the database | Shared: restores in place. Personal: `lastdb backup restore` into a new home |
+| A new device, or one that never wrote to the database | Shared: restores in place. Personal: `lastdb cloud restore` into a new home |
 | A device that already signed anything on the database (an owner device that wrote, a member that ever proposed) | Refused. It is told to open the database in a new home |
 
 The refusal exists because the snapshot is the owner's copy of the store. Swapping it in loses
@@ -63,7 +63,7 @@ shared database it received. No kind has a path of its own.
    serving and it does not download in the background. Startup does the download.
 3. **Only one store is ever open for a database.** There is no second copy loaded beside the
    first, and no in-process swap.
-4. **The existing home is kept.** Same home, same device ID, same stream. `lastdb backup
+4. **The existing home is kept.** Same home, same device ID, same stream. `lastdb cloud
    restore` into a new home stays for what it is for: a new device, or a lost home.
 
 ## 3. The startup step: "open this database caught up"

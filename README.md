@@ -405,13 +405,11 @@ catalogue, not cached history. Each `*.signed.json` bundle delivers `payload`
 and `signature` in one atomic object, so a concurrent publication cannot mix the
 payload of one document with the signature of another.
 
-Browse and inspect public registry apps with `lastdb app search [query]` and
-`lastdb app info <id>`. Scaffold a new app with `lastdb app new <id>`. Design
-schemas with `lastdb app review` (and `plan` / `recommend` / `rank`): the CLI
+Browse public registry apps with `lastdb app search [query]`. Scaffold a new
+app with `lastdb app new <id>`. Check schemas with `lastdb app review`: the CLI
 runs the advisor in-process, fetches and verifies the signed registry rank file
 for `--env`, and orders similar schemas by rank (falling back to offline built-in
-vocabulary advice for `review`/`plan`/`recommend` when offline or before a rank
-file is published; `rank` always requires a verified rank file). `lastdb app
+vocabulary advice when offline or before a rank file is published). `lastdb app
 publish` and `--prepare` print the same advice as warnings plus the listing
 links (dependencies, reads of other apps' schemas, and indexer opt-ins when
 `indexers` is present); advice never blocks a publish.
@@ -457,8 +455,7 @@ the records.
 Personal and shared databases sync through signed log (AcceptEntry) and a
 grant-gating relay. Connect a home with `lastdb cloud connect` (defaults to
 `prod`; pass `--dev` for DEV). `lastdb cloud restore`, `lastdb cloud snapshot`, and
-`lastdb cloud reclaim` manage restore and relay checkpoints; the equivalent
-`lastdb backup` commands remain available for existing scripts and guidance.
+`lastdb cloud reclaim` manage restore and relay checkpoints.
 The personal database is sealed: the relay stores the
 streams of every device of the owner and cannot read them, and a new device
 or a restore needs only the recovery phrase

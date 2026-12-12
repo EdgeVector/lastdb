@@ -7,7 +7,7 @@ as its own stream and applies the other streams through the store's last-writer 
 
 1. A writes records in two schemas: singles and batches. The relay then holds one signed entry
    for each write, and the spool of A is empty.
-2. B starts from the recovery phrase alone (`lastdb backup restore`) and holds every record.
+2. B starts from the recovery phrase alone (`lastdb cloud restore`) and holds every record.
 3. Order by edit time. With the relay stopped, A makes more writes than B and edits a record,
    and B edits the same record later. Both hold the value of B afterwards, whichever of the two
    syncs first. A record that A deleted does not come back when an older edit of B arrives after.
@@ -73,7 +73,7 @@ as its own stream and applies the other streams through the store's last-writer 
     and new files with a snapshot each, with data of the same size: after every sweep the relay holds exactly
     the files of the newest snapshot, its manifest and the files that entries after it name; files and entries
     together are not above the local store's files plus the manifest and the entries; and the relay does not
-    grow from the first round to the last. `lastdb backup reclaim`, `/api/status` and `lastdb status` say what
+    grow from the first round to the last. `lastdb cloud reclaim`, `/api/status` and `lastdb status` say what
     the relay says.
 24. A lost home is rebuilt by database id (`personal_proof_by_id.py`). One restore call names the default database
     and a shared database this node made, with the recovery phrase and the relay alone. Both come back with their

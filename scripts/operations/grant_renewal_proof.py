@@ -42,7 +42,7 @@ def now_ms():
 
 
 def connect_dev(pub):
-    """Enroll the publisher's fresh identity with the DEV cloud (`backup connect --dev`), as People does.
+    """Enroll the publisher's fresh identity with the DEV cloud (`cloud connect --dev`), as People does.
 
     Loopback reference relays need no cloud credentials (`LASTDB_DEV_LOCAL_RELAY=1`).
     For a deployed relay, the node key signs a zero-PII registration and the home saves a
@@ -52,10 +52,10 @@ def connect_dev(pub):
         return
     pub.node.stop()
     result = subprocess.run(
-        [str(pub.cli), "--data-dir", str(pub.node.home), "backup", "connect", "--dev", "--json"],
+        [str(pub.cli), "--data-dir", str(pub.node.home), "cloud", "connect", "--dev", "--json"],
         capture_output=True, text=True, timeout=90, check=False,
         env={**os.environ, **pub.node.daemon_env()})
-    require(result.returncode == 0, f"backup connect --dev exited {result.returncode}: {result.stderr[-400:]}")
+    require(result.returncode == 0, f"cloud connect --dev exited {result.returncode}: {result.stderr[-400:]}")
     pub.node.start()
 
 

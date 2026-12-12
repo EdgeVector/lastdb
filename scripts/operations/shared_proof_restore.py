@@ -1,7 +1,7 @@
 """Step 8 of shared_database_proof.py: the owner's one snapshot, the sweep, and the catch-ups it serves.
 
 The publisher takes a snapshot of the shared database and sweeps the relay
-(`lastdb backup snapshot --database` and `lastdb backup reclaim --database`, the
+(`lastdb cloud snapshot --database` and `lastdb cloud reclaim --database`, the
 personal commands). The relay then drops every entry the snapshot covers. A device
 that needs those entries is behind (HTTP 410). It catches up when its node starts,
 before it serves: it takes the snapshot in place of its store, in the same home.
@@ -142,12 +142,12 @@ def prove_restore(pub, pub3, c, d, nodes, kit):
     c.node.stop()
     write(pub, kit.schema, "s1", "before-sweep")
     kit.converge([node for node in nodes if node is not c], "s1", "before-sweep", pub.key, pub.key)
-    snapshot = cli(pub, "backup", "snapshot", "--database", pub.db, "--wait")
+    snapshot = cli(pub, "cloud", "snapshot", "--database", pub.db, "--wait")
     taken = known(pub)
     require(taken and taken.get("state") == "published", f"publisher snapshot record: {taken!r}")
     seq = taken["snapshot_seq"]
     require(taken.get("streams", 0) > 1, f"the snapshot names only {taken.get('streams')} stream(s)")
-    reclaim = cli(pub, "backup", "reclaim", "--database", pub.db, "--wait")
+    reclaim = cli(pub, "cloud", "reclaim", "--database", pub.db, "--wait")
     print(f"8. publisher snapshot {seq} of the shared database over {taken['streams']} streams; "
           f"sweep {reclaim!r}", flush=True)
 
@@ -236,9 +236,9 @@ def prove_own_stream(pub, pub2, a, nodes, kit, relay):
     # The publisher writes, snapshots and sweeps: both devices are now behind what the relay kept.
     write(pub, kit.schema, "s5", "while-away")
     kit.converge(others, "s5", "while-away", pub.key, pub.key)
-    cli(pub, "backup", "snapshot", "--database", pub.db, "--wait")
+    cli(pub, "cloud", "snapshot", "--database", pub.db, "--wait")
     seq = known(pub)["snapshot_seq"]
-    cli(pub, "backup", "reclaim", "--database", pub.db, "--wait")
+    cli(pub, "cloud", "reclaim", "--database", pub.db, "--wait")
     held_now = {device.name: stream_head(relay, device, pub.db) for device in away}
     require(held_now == before, f"an unsent entry reached the relay early: {before!r} then {held_now!r}")
     # Each starts behind and catches up before it serves, in the same home. The relay answers the
@@ -296,11 +296,11 @@ def after_the_second_open(pub, pub2, a, nodes, kit, seq):
     proposes; and the turns after it run: every node holds what both wrote next, and none falls behind.
     """
     starts = {device.name: boots(device) for device in nodes}
-    cli(pub2, "backup", "snapshot", "--database", pub.db, "--wait")
+    cli(pub2, "cloud", "snapshot", "--database", pub.db, "--wait")
     taken = known(pub2)
     require(taken and taken.get("state") == "published" and taken.get("snapshot_seq", 0) > seq,
             f"the second publisher device did not publish the next snapshot after {seq}: {taken!r}")
-    reclaim = cli(pub2, "backup", "reclaim", "--database", pub.db, "--wait")
+    reclaim = cli(pub2, "cloud", "reclaim", "--database", pub.db, "--wait")
     kit.proposals["a-create-k6b"] = (a, a.propose("create", "k6b", {"id": "k6b", "note": "a6b"}, {"type": "absent"}))
     kit.settle({"a-create-k6b": kit.proposals["a-create-k6b"]}, {"a-create-k6b": "published"})
     write(pub2, kit.schema, "w6b", "pub2-after-its-snapshot")

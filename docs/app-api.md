@@ -1017,8 +1017,7 @@ teammate machines without GitHub credentials and external developers need zero
 AWS or S3 setup. Before publishing, `lastdb app install --from-checkout <dir>`
 stages and activates an unlisted local checkout through the same managed pipeline
 (`trust: "local-checkout"`). Public catalogue listings can be browsed with
-`lastdb app search [query]` and inspected (including optional rank scores) with
-`lastdb app info <app>`.
+`lastdb app search [query]`.
 
 `lastdb app withdraw <app> --env <dev|prod> --channel <channel> --api-version <n> [--version <ver>]`
 uses the connected owner's temporary publishing credential and the typed

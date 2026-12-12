@@ -27,7 +27,7 @@ lint does not match because it is a different name. A bare `Map<String, Value>` 
 allowed: wrap it in `FieldValues`.
 
 One more kind of open JSON is not a request or reply: a user's draft schema that the
-`lastdb app plan` / `recommend` / `review` advisor reads before it is a declaration (it may
+`lastdb app review` advisor reads before it is a declaration (it may
 lack `record_keys` and may carry install options). It is named by exactly one type alias,
 `DraftDocument = serde_json::Value`. App-chosen mailbox payload JSON is named
 `AnyJson = serde_json::Value`. The value-alias rule accepts an alias with one of those

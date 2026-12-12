@@ -3,7 +3,7 @@
 //! `snapshot-request` holds the nonce of a request that waits, `snapshot-result`
 //! the answer to the last request, `snapshot-error` why it failed, and
 //! `snapshot-last.json` the manifest and positions of the last snapshot this
-//! device published. A request for a sweep (`lastdb backup reclaim`) has the
+//! device published. A request for a sweep (`lastdb cloud reclaim`) has the
 //! same three files under the name `reclaim`. `snapshot-unverified` exists from
 //! the append of a `snapshot` entry until the snapshot is recorded as published.
 //! None of them is part of the store, so a restored device starts with none.
@@ -60,7 +60,7 @@ pub(super) struct RequestFiles {
     operation: Operation<'static>,
 }
 
-/// A request for a snapshot now (`lastdb backup snapshot`).
+/// A request for a snapshot now (`lastdb cloud snapshot`).
 pub(super) const SNAPSHOT: RequestFiles = RequestFiles {
     request: disk_format::layout::LOG_SYNC_SNAPSHOT_REQUEST_FILE,
     result: disk_format::layout::LOG_SYNC_SNAPSHOT_RESULT_FILE,
@@ -69,7 +69,7 @@ pub(super) const SNAPSHOT: RequestFiles = RequestFiles {
     operation: Operation::DepositSegment,
 };
 
-/// A request for a sweep now (`lastdb backup reclaim`).
+/// A request for a sweep now (`lastdb cloud reclaim`).
 pub(super) const RECLAIM: RequestFiles = RequestFiles {
     request: disk_format::layout::LOG_SYNC_RECLAIM_REQUEST_FILE,
     result: disk_format::layout::LOG_SYNC_RECLAIM_RESULT_FILE,

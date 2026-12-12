@@ -14,7 +14,7 @@ use crate::host::Host;
 /// personal database now, or of a shared database this node owns when `database` is
 /// its id, and returns the nonce of the request. `GET` with that nonce (and the same
 /// `database`, the personal database by default) reports whether it is done. With `"reclaim": true` the request is for a
-/// sweep instead (`lastdb backup reclaim`): the relay drops every stored file that
+/// sweep instead (`lastdb cloud reclaim`): the relay drops every stored file that
 /// the newest snapshot and the entries after it do not name. `GET` with
 /// `reclaim=<nonce>` reports on that request.
 pub(super) fn snapshot_status(

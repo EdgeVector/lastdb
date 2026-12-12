@@ -293,7 +293,7 @@ fn too_large(client: &RelayClient, entry: &FileEntry, first: bool) -> String {
         .unwrap_or("a data file");
     let detail = if first {
         "Cloud sync waits for this first snapshot before uploading entries. \
-         Reduce the stored data and run `lastdb backup snapshot` (or wait for the automatic retry) \
+         Reduce the stored data and run `lastdb cloud snapshot` (or wait for the automatic retry) \
          to re-cut the initial snapshot, or publish once the relay's limit is raised."
     } else {
         "Writes and entries are not affected. \

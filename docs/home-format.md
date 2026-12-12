@@ -566,7 +566,7 @@ one is.
 | `disk-cas`, `cas_blobs` | The file blob store. Keyed by record and write. |
 | `portable-local-author` | The local author stream. The other `portable-*` keys are retired and the store refuses them. |
 | `owner.sock` | The owner socket of the daemon. |
-| "cloud sync", `lastdb cloud` (alias `lastdb backup`), "relay", LastDB Cloud | One connection. The copy of the streams and snapshots on the relay is the backup, and reading it is the sync. |
+| "cloud sync", `lastdb cloud`, "relay", LastDB Cloud | One connection. The copy of the streams and snapshots on the relay is the backup, and reading it is the sync. |
 
 ## Version numbers
 

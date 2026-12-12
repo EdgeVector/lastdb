@@ -18,7 +18,7 @@
 //!
 //! A sweep runs inside a sync turn, after the send step, when the snapshot lane marked one as due
 //! on this relay and the newest snapshot on the relay is at or past it, or when
-//! `lastdb backup reclaim` asked for one. It finishes `log.trim` for that snapshot before dropping
+//! `lastdb cloud reclaim` asked for one. It finishes `log.trim` for that snapshot before dropping
 //! any file, and drops nothing while the relay lacks any file of that snapshot or its manifest.
 
 use std::collections::{BTreeMap, HashMap};
@@ -50,7 +50,7 @@ const DROP_CALLS_PER_PASS: usize = 16;
 /// sweep stops trying and holds the mark.
 const REFUSED_TURNS: u32 = 30;
 /// Why the sweep stopped trying, as the status and the answer to a request say it.
-const REFUSED: &str = "the relay refused every drop: a stream of this database kept changing, or it holds an entry above its head. The next snapshot tries again, and so does `lastdb backup reclaim`";
+const REFUSED: &str = "the relay refused every drop: a stream of this database kept changing, or it holds an entry above its head. The next snapshot tries again, and so does `lastdb cloud reclaim`";
 
 /// Turns in a row that ended with a refused or incomplete pass, for each home and database.
 static REFUSALS: LazyLock<Mutex<HashMap<(PathBuf, String), u32>>> =
@@ -133,7 +133,7 @@ pub(super) async fn run(
             files,
         }) => {
             let reason = format!(
-                "the relay does not list {files} files of the newest snapshot, so the sweep dropped nothing. Take a snapshot with `lastdb backup snapshot`; the sweep runs after it"
+                "the relay does not list {files} files of the newest snapshot, so the sweep dropped nothing. Take a snapshot with `lastdb cloud snapshot`; the sweep runs after it"
             );
             retry_or_stop(ctx, client, snapshot_seq, request.as_deref(), &reason);
             Ok(())
@@ -274,7 +274,7 @@ async fn pass(
         .await?;
     let Some((head, snapshot)) = snapshot_head(ctx, client, &streams).await? else {
         if turn.asked {
-            return Err("the relay holds no snapshot of this database, so a sweep has nothing to keep; take one with `lastdb backup snapshot`".into());
+            return Err("the relay holds no snapshot of this database, so a sweep has nothing to keep; take one with `lastdb cloud snapshot`".into());
         }
         settle_not_due(ctx, counter).await?;
         return Ok(Pass::NotDue);

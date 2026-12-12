@@ -104,14 +104,14 @@ def main():
         converge((pub,), "seed", "snapshot-content", pub.key, pub.key)
 
         link = pub.act(action="share_link", database=db)["link"]
-        cli(pub, "backup", "snapshot", "--database", db, "--wait")
+        cli(pub, "cloud", "snapshot", "--database", db, "--wait")
         published = known_snapshot(pub)
         require(published and published.get("state") == "published",
                 f"owner snapshot was not published: {published!r}")
         snapshot_seq = published["snapshot_seq"]
         require(published.get("streams", 0) >= 1,
                 f"owner snapshot named no streams: {published!r}")
-        reclaim = cli(pub, "backup", "reclaim", "--database", db, "--wait")
+        reclaim = cli(pub, "cloud", "reclaim", "--database", db, "--wait")
         # Issue grant before writing `tail` so `seq(grant) < seq(tail)` on publisher's
         # stream; converging on `tail` then guarantees receiver already holds `submit`.
         pub.act(action="grant", database=db, grantee=receiver.key, role="submit",

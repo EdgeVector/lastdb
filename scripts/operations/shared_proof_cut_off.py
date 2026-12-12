@@ -53,9 +53,9 @@ def behind_the_gates(pub, cut, rest, kit, relay, gates):
     floor = {device.name: stream_head(relay, device, pub.db) for device in cut}
     write(pub, kit.schema, "s10", "in-the-snapshot")
     kit.converge(rest, "s10", "in-the-snapshot", pub.key, pub.key)
-    cli(pub, "backup", "snapshot", "--database", pub.db, "--wait")
+    cli(pub, "cloud", "snapshot", "--database", pub.db, "--wait")
     seq = known(pub)["snapshot_seq"]
-    cli(pub, "backup", "reclaim", "--database", pub.db, "--wait")
+    cli(pub, "cloud", "reclaim", "--database", pub.db, "--wait")
     sent, before = sent_past_the_snapshot(pub, b, pub3, kit, relay, "10s", floor)
     for gate in gates.values():
         gate.open = False

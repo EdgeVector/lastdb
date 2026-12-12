@@ -4,7 +4,7 @@
 //! writes it as soon as it has named a snapshot, and the sweep removes it when nothing is left to
 //! drop. When the relay refused the drops turn after turn, the mark stays and says why the sweep
 //! stopped trying. `reclaim-last.json` is what the relay held after the last finished sweep, which
-//! `lastdb status` shows. A request of `lastdb backup reclaim` uses the request files of
+//! `lastdb status` shows. A request of `lastdb cloud reclaim` uses the request files of
 //! `snapshot_state`. None of them is part of the store, so a restored device starts with none.
 
 use std::path::Path;
@@ -33,7 +33,7 @@ pub(super) fn pending(home: &Path, database_id: &str) -> bool {
 
 /// Mark a trim and sweep as due for the snapshot `snapshot_seq` on the relay at `relay_base`.
 /// A failure to write is logged and does not fail the published snapshot: the next snapshot marks
-/// again, and `lastdb backup reclaim` asks for a sweep without the mark.
+/// again, and `lastdb cloud reclaim` asks for a sweep without the mark.
 pub(super) fn mark_due(ctx: &Ctx<'_>, relay_base: &str, snapshot_seq: u64) {
     let due = Due {
         snapshot_seq,

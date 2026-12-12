@@ -1,4 +1,4 @@
-//! `lastdb backup snapshot --erase-old-backup`: the first snapshot of a home copied with
+//! `lastdb cloud snapshot --erase-old-backup`: the first snapshot of a home copied with
 //! `lastdb home` erases the old home's copy on the relay first (`database.reset`).
 //!
 //! The request is a snapshot request like any other (`snapshot-request`), and

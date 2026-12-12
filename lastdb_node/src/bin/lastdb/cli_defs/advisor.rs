@@ -1,4 +1,4 @@
-//! Schema Advisor and public registry inspection arguments for `lastdb app`.
+//! Schema review, registry search and scaffold arguments for `lastdb app`.
 
 use clap::Args;
 use std::path::PathBuf;
@@ -18,54 +18,6 @@ pub(crate) struct AppReviewArgs {
     /// Path to a LastDB app manifest or a standalone draft, or `-` for stdin.
     pub input: String,
     /// Print structured findings.
-    #[arg(long)]
-    pub json: bool,
-    #[command(flatten)]
-    pub registry: AdvisorRegistryArgs,
-}
-
-#[derive(Args, Debug)]
-pub(crate) struct AppPlanArgs {
-    /// Path to a standalone schema draft, or `-` for stdin.
-    pub input: String,
-    /// Stable, unique string field to use as the primary hash.
-    #[arg(long, value_name = "FIELD")]
-    pub id: String,
-    /// Hash field and order_by field for an alternate key mark. Repeat for multiple marks.
-    #[arg(long, num_args = 2, value_names = ["HASH_FIELD", "ORDER_BY_FIELD"])]
-    pub ordered: Vec<String>,
-    #[command(flatten)]
-    pub registry: AdvisorRegistryArgs,
-}
-
-#[derive(Args, Debug)]
-pub(crate) struct AppRecommendArgs {
-    /// Path to a standalone schema draft, or `-` for stdin.
-    pub input: String,
-    /// Path to a JSON array of query needs, or `-` for stdin.
-    #[arg(long, value_name = "FILE")]
-    pub queries: String,
-    /// Choose a compatible query whose fields are stable and unique.
-    #[arg(long, value_name = "QUERY")]
-    pub primary: Option<String>,
-    #[command(flatten)]
-    pub registry: AdvisorRegistryArgs,
-}
-
-#[derive(Args, Debug)]
-pub(crate) struct AppRankArgs {
-    /// Print the verified rank document as JSON.
-    #[arg(long)]
-    pub json: bool,
-    #[command(flatten)]
-    pub registry: AdvisorRegistryArgs,
-}
-
-#[derive(Args, Debug)]
-pub(crate) struct AppInfoArgs {
-    /// Public app id to inspect in the signed registry catalog.
-    pub app_id: String,
-    /// Print structured JSON instead of a human-readable summary.
     #[arg(long)]
     pub json: bool,
     #[command(flatten)]

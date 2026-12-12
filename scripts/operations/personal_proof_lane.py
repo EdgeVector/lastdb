@@ -41,7 +41,7 @@ SLOW_UPLOAD_MS = 5000
 def request_snapshot(device):
     """Queue a snapshot and return at once. The daemon freezes it in its next turn."""
     env = {**device.cli_env(), "LASTDB_SOCKET_PATH": str(device.node.socket), "LASTDB_HOME": str(device.node.home)}
-    result = subprocess.run([str(device.cli), "backup", "snapshot"], capture_output=True, text=True, timeout=120,
+    result = subprocess.run([str(device.cli), "cloud", "snapshot"], capture_output=True, text=True, timeout=120,
                             check=False, env=env)
     require(result.returncode == 0, f"{device.name}: backup snapshot failed: {result.stderr[-500:]}")
 

@@ -245,9 +245,7 @@ fn run_command(cli: Cli) -> Result<(), String> {
             Ok(())
         }
         Command::Setup(args) => setup::run(cli.data_dir, &args),
-        Command::Backup(b) | Command::Cloud(CloudCommand::Backup(b)) => {
-            backup_command(cli.data_dir, b)
-        }
+        Command::Cloud(CloudCommand::Backup(b)) => backup_command(cli.data_dir, b),
         Command::Cloud(CloudCommand::Account(c)) => cloud_account_command(cli.data_dir, c),
         Command::Identity(c) => identity_cmds::run(cli.data_dir, &c),
         Command::Pair(c) => pair_cmds::run(cli.data_dir, c),
