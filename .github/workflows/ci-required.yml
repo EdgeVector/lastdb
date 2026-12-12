@@ -346,6 +346,8 @@ jobs:
             --bin disk-format-manifest >"$out/disk-format.manifest.json"
           cargo run --locked --quiet -p lastdb_cloud_api --features schema \
             --bin lastdb-cloud-openapi >"$out/lastdb-cloud.openapi.json"
+      - name: Cloud JSON replies decode by HTTP status (mocked bodies)
+        run: cargo run --locked --quiet -p lastdb_cloud_api --bin cloud-decode-proof
       - name: Keep the generated contract snapshots
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

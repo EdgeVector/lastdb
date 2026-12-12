@@ -17,8 +17,10 @@
    package versions must also change in the same change (`@lastdb/app-sdk`,
    `lastdb_app_client`, and `lastdb_api`). A node and an SDK agree on exact `api_version`
    equality, so an unpublished SDK for a new contract strands every app.
-
-A summary table goes to `$GITHUB_STEP_SUMMARY`.
+6. Cloud JSON replies decode by HTTP status: CLI `decode_ok` calls
+   `lastdb_cloud_api::decode::decode_json_reply` and does not probe a 2xx body as
+   `CloudApiError`. The contracts job also runs `cloud-decode-proof`.
+A summary goes to `$GITHUB_STEP_SUMMARY`.
 """
 
 from __future__ import annotations
@@ -74,6 +76,8 @@ TOML_API_DEP_VERSION_RE = re.compile(
 NPM_VERSION_RE = re.compile(r'(?m)^\s*"version":\s*"([^"]+)"')
 VERSIONED_DOCS = ("lastdb-app-api.openapi.json", "lastdb-owner-api.openapi.json")
 OPS_SCAN = "lastdb_node/src/host/ops/scan.rs"
+CLOUD_DECODE_OK = "lastdb_node/src/bin/lastdb/cloud_cmds/account.rs"
+CLOUD_DECODE_HELPER = "contracts/lastdb_cloud_api/src/decode.rs"
 
 
 def has_base_commit(base: str) -> bool:
@@ -288,6 +292,34 @@ def check_documents(generated_dir: Path) -> bool:
     return ok
 
 
+def check_cloud_status_decode() -> bool:
+    """CLI cloud replies decode by HTTP status; no CloudApiError probe on 2xx bodies."""
+    helper = Path(CLOUD_DECODE_HELPER).read_text(encoding="utf-8")
+    cli = Path(CLOUD_DECODE_OK).read_text(encoding="utf-8")
+    ok = True
+    ready = "fn decode_json_reply" in helper and "200..300" in helper and "CloudApiError" in helper
+    if not ready:
+        print(f"::error::{CLOUD_DECODE_HELPER} must decode 2xx as R and non-2xx as CloudApiError")
+        ok = False
+    decode_ok = re.search(
+        r"pub\(super\) fn decode_ok[\s\S]*?\n\}\n\npub\(super\) fn clean_str",
+        cli,
+    )
+    if decode_ok is None:
+        print(f"::error::{CLOUD_DECODE_OK}: could not locate decode_ok")
+        return False
+    body = decode_ok.group(0)
+    if "lastdb_cloud_api::decode::decode_json_reply" not in body:
+        print(f"::error::{CLOUD_DECODE_OK}: decode_ok must call decode_json_reply")
+        ok = False
+    if re.search(r"\bapi_error\s*\(", body) or "CloudApiError" in body:
+        print(f"::error::{CLOUD_DECODE_OK}: decode_ok must not probe the error envelope")
+        ok = False
+    if ok:
+        print("cloud status decode: decode_ok uses decode_json_reply")
+    return ok
+
+
 def run_gate(cmd: list[str], name: str) -> bool:
     print(f"\n=== {name} ===", flush=True)
     return subprocess.run(cmd, check=False).returncode == 0
@@ -332,6 +364,8 @@ def main() -> int:
     sdk_release_ok, sdk_release_note = check_sdk_release_rule(args.base, has_base)
     print("\n=== App and owner documents ===", flush=True)
     docs_ok = check_documents(args.generated_dir)
+    print("\n=== Cloud status decode ===", flush=True)
+    cloud_decode_ok = check_cloud_status_decode()
     surface_ok = run_gate([sys.executable, "scripts/lints/api_surface.py", "--check"], "Socket surface")
     sdk_ok = run_gate([sys.executable, "scripts/lints/sdk_interface.py"], "SDK method sets and versions")
 
@@ -345,6 +379,8 @@ def main() -> int:
     rows.append(("SDK interface", "method sets + versions", "n/a", "pass" if sdk_ok else "FAIL"))
     rows.append(("SDK release rule", "API_VERSION => package bump", "n/a",
                  "pass" if sdk_release_ok else "FAIL"))
+    rows.append(("Cloud status decode", "decode_json_reply", "n/a",
+                 "pass" if cloud_decode_ok else "FAIL"))
     write_summary(rows, f"{version_note}; {sdk_release_note}", version_ok and sdk_release_ok)
     ok = (
         orphans_ok
@@ -352,6 +388,7 @@ def main() -> int:
         and version_ok
         and sdk_release_ok
         and docs_ok
+        and cloud_decode_ok
         and surface_ok
         and sdk_ok
     )

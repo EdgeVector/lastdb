@@ -15,6 +15,7 @@
 //! `contracts/snapshots/lastdb-cloud.openapi.json`.
 
 pub mod auth;
+pub mod decode;
 pub mod mailbox;
 pub mod node_release;
 #[cfg(feature = "schema")]

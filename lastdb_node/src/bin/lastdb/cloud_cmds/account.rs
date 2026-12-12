@@ -308,32 +308,34 @@ pub(super) fn api_error(bytes: &[u8]) -> Option<CloudApiError> {
     serde_json::from_slice(bytes).ok()
 }
 
-/// Decode a successful reply as its contract type. A non-2xx status, or a reply without
-/// `ok: true`, is an error that carries the server's message.
+/// Decode a successful reply as its contract type by HTTP status.
+///
+/// 2xx bodies are the route success type. Non-2xx bodies are [`CloudApiError`].
+/// Do not probe a success body as the closed error envelope.
 pub(super) fn decode_ok<R: serde::de::DeserializeOwned>(
     status: u16,
     bytes: &[u8],
     label: &str,
 ) -> Result<R, String> {
-    let envelope = api_error(bytes).unwrap_or_default();
-    if (200..300).contains(&status) && envelope.ok == Some(true) {
-        return serde_json::from_slice(bytes)
-            .map_err(|_| format!("{label} response had unexpected shape"));
+    match lastdb_cloud_api::decode::decode_json_reply(status, bytes) {
+        Ok(value) => Ok(value),
+        Err(lastdb_cloud_api::decode::CloudReplyError::Shape) => {
+            Err(format!("{label} response had unexpected shape"))
+        }
+        Err(lastdb_cloud_api::decode::CloudReplyError::Http {
+            status: 401,
+            detail: _,
+        }) => Err(
+            "cloud API key was rejected (HTTP 401) — reconnect this home with 'lastdb cloud connect'"
+                .into(),
+        ),
+        Err(lastdb_cloud_api::decode::CloudReplyError::Http { status, detail }) => {
+            Err(detail.map_or_else(
+                || format!("{label} failed with HTTP status {status}"),
+                |msg| format!("{label} failed (HTTP {status}): {msg}"),
+            ))
+        }
     }
-    if status == 401 {
-        return Err(
-            "cloud API key was rejected (HTTP 401) — reconnect this home with 'lastdb cloud connect'".into(),
-        );
-    }
-    let msg = envelope
-        .error
-        .or(envelope.message)
-        .map(|m| m.trim().to_owned())
-        .filter(|m| !m.is_empty() && m.len() <= 256 && !m.chars().any(char::is_control));
-    Err(msg.map_or_else(
-        || format!("{label} failed with HTTP status {status}"),
-        |detail| format!("{label} failed (HTTP {status}): {detail}"),
-    ))
 }
 
 pub(super) fn clean_str(raw: &str, key: &str, label: &str) -> Result<String, String> {
