@@ -1,0 +1,137 @@
+//! Build OpenAPI `paths` from [`crate::route::ROUTES`]. Only prose lives here; every method,
+//! path, auth, body and schema name comes from the route table.
+
+use serde_json::{json, Map, Value};
+
+use crate::mailbox::{
+    ALREADY_EXISTS_CODE, MAX_DELIVER_UPLOAD_BYTES, MAX_MAILBOX_UPLOAD_BYTES,
+    MAX_VOUCHER_LIFETIME_MS, PRESIGN_TTL_SECONDS, QUOTA_BYTES_FIELD, RATE_LIMITED_CODE,
+};
+use crate::route::{Auth, Body, ResponseBody, RouteInfo, ROUTES};
+
+fn schema_ref(name: &str) -> Value {
+    json!({ "$ref": format!("#/components/schemas/{name}") })
+}
+
+fn response_content(body: ResponseBody) -> Option<Value> {
+    match body {
+        ResponseBody::Json(name) => Some(json!({
+            "application/json": { "schema": schema_ref(name) }
+        })),
+        ResponseBody::Error => Some(json!({
+            "application/json": { "schema": schema_ref("CloudApiError") }
+        })),
+        ResponseBody::Binary => Some(json!({
+            "application/octet-stream": { "schema": { "type": "string", "format": "binary" } }
+        })),
+        ResponseBody::Empty => None,
+    }
+}
+
+fn response_object(_route: &RouteInfo, response: &crate::route::RouteResponse) -> Value {
+    let mut obj = Map::new();
+    obj.insert("description".to_owned(), json!(response.description));
+    if let Some(content) = response_content(response.body) {
+        obj.insert("content".to_owned(), content);
+    }
+    Value::Object(obj)
+}
+
+fn path_param(param: &crate::route::PathParam) -> Value {
+    let mut schema = Map::new();
+    schema.insert("type".to_owned(), json!("string"));
+    if let Some(pattern) = param.pattern {
+        schema.insert("pattern".to_owned(), json!(pattern));
+    }
+    json!({
+        "name": param.name,
+        "in": "path",
+        "required": true,
+        "description": param.description,
+        "schema": Value::Object(schema)
+    })
+}
+
+fn description(route: &RouteInfo) -> Option<String> {
+    match route.operation_id {
+        "mailboxUpload" => Some(format!(
+            "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned HTTPS PUT for the object key of `kind` and `address`. The URL is valid for {PRESIGN_TTL_SECONDS} seconds and is bound to `size` and `sha256`. Mailbox objects are at most {MAX_MAILBOX_UPLOAD_BYTES} bytes, use key `m/<address>`, and are write-once: any upload to an `m/<address>` that already exists is rejected atomically with HTTP 409 `{ALREADY_EXISTS_CODE}`, and presigned `m/` PUTs enforce `If-None-Match: *`. A deliver object is at most {MAX_DELIVER_UPLOAD_BYTES} bytes, uses key `d/<address>`, and while live is bound to its creating account: same-account uploads overwrite the object and restart its retention window, while a cross-account overwrite is rejected with HTTP 403. Over quota answers HTTP 429 `{RATE_LIMITED_CODE}` with field `{QUOTA_BYTES_FIELD}`. Public reads use GET /m/{{address}} and GET /d/{{address}} against the environment's `mailbox_origin` (`lastdb_node/environments.json` and runtime DEV config)."
+        )),
+        "mailboxVoucher" => Some(format!(
+            "Contract only. An authenticated account that is currently paid registers the hash of a 32-byte voucher bound exclusively to one invite request address (`m/<address>`). LastDB Cloud stores the hash and bound address, not the raw voucher. The end is at most {MAX_VOUCHER_LIFETIME_MS} milliseconds after the request. Single use: the matching invite upload burns the hash for that bound `m/<address>` only."
+        )),
+        "mailboxInviteUpload" => Some(format!(
+            "Contract only. No account. The caller presents the raw voucher and request address. LastDB Cloud hashes the voucher, verifies that the stored hash is unused, unexpired, and bound to `address`, atomically burns it and reserves write-once `m/<address>`, and returns one presigned PUT for `m/<address>` with `If-None-Match: *`, at most {MAX_MAILBOX_UPLOAD_BYTES} bytes, bound to `size` and `sha256`, valid for {PRESIGN_TTL_SECONDS} seconds. A later upload with the same voucher is rejected, and an existing object at `m/<address>` answers HTTP 409 `{ALREADY_EXISTS_CODE}`."
+        )),
+        "mailboxPublicRead" => Some(
+            "https://{mailbox_host}/m/{address} (environments.json: mailbox_origin). Missing and empty are both 404. No account and no listing.".to_owned(),
+        ),
+        "deliverPublicRead" => Some(
+            "https://{mailbox_host}/d/{address} (environments.json: mailbox_origin). Missing and empty are both 404. No account and no listing.".to_owned(),
+        ),
+        _ => None,
+    }
+}
+
+fn operation(route: &RouteInfo) -> Value {
+    let mut op = Map::new();
+    op.insert("operationId".to_owned(), json!(route.operation_id));
+    op.insert("summary".to_owned(), json!(route.summary));
+    if let Some(text) = description(route) {
+        op.insert("description".to_owned(), json!(text));
+    }
+    if route.contract_only {
+        op.insert("x-lastdb-cloud-status".to_owned(), json!("contract-only"));
+    }
+    if route.mailbox_origin {
+        op.insert(
+            "servers".to_owned(),
+            json!([{
+                "url": "https://{mailbox_host}",
+                "description": "Public mailbox object origin (environments.json: mailbox_origin). Reads need no account. Listing is not a route.",
+                "variables": { "mailbox_host": { "default": "mailbox.lastdb-cloud.example" } }
+            }]),
+        );
+    }
+    match route.auth {
+        Auth::Bearer => {
+            op.insert("security".to_owned(), json!([{ "bearerAuth": [] }]));
+        }
+        Auth::None => {}
+    }
+    if !route.path_params.is_empty() {
+        op.insert(
+            "parameters".to_owned(),
+            Value::Array(route.path_params.iter().map(path_param).collect()),
+        );
+    }
+    if route.body == Body::Json {
+        op.insert(
+            "requestBody".to_owned(),
+            json!({
+                "required": true,
+                "content": { "application/json": { "schema": schema_ref(route.request) } }
+            }),
+        );
+    }
+    let mut responses = Map::new();
+    for response in route.responses {
+        responses.insert(response.status.to_owned(), response_object(route, response));
+    }
+    op.insert("responses".to_owned(), Value::Object(responses));
+    Value::Object(op)
+}
+
+/// The `paths` object of the LastDB Cloud OpenAPI document.
+pub(super) fn paths() -> Map<String, Value> {
+    let mut paths = Map::new();
+    for route in ROUTES {
+        let item = paths
+            .entry(route.path.to_owned())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if let Value::Object(item) = item {
+            item.insert(route.method.as_str().to_owned(), operation(route));
+        }
+    }
+    paths
+}

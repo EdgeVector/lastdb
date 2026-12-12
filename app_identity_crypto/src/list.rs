@@ -38,9 +38,6 @@ fn entry_signed_fields(entry: &ListEntry) -> Value {
         "source": entry.source, "sha": entry.sha, "api_version": entry.api_version,
         "lastdb_build": entry.lastdb_build,
     });
-    if let Some(version) = entry.outbox_format_version {
-        fields["outbox_format_version"] = json!(version);
-    }
     if let Some(audience) = &entry.audience {
         fields["audience"] = json!(audience);
     }

@@ -1,13 +1,11 @@
-//! The OpenAPI document of the protocol, built from the types (feature `schema`). It is what
-//! `contracts/snapshots/lastdb-cloud-relay.openapi.json` holds; nothing else writes that file.
+//! The OpenAPI document of the protocol, built from [`crate::ROUTES`] (feature `schema`).
+//! It is what `contracts/snapshots/lastdb-cloud-relay.openapi.json` holds; nothing else writes
+//! that file.
 
 use schemars::JsonSchema;
 use serde_json::{json, Map, Value};
 
-use crate::{
-    answer_headers, headers, revision, BlobDrop, BlobGet, BlobList, BlobPut, DatabaseReset,
-    Endpoint, ErrorAnswer, LogAppend, LogChanged, LogRead, LogStreams, LogTrim, PROTOCOL,
-};
+use crate::{answer_headers, headers, revision, ErrorAnswer, RouteInfo, PROTOCOL, ROUTES};
 
 /// Every request and answer type, so one schema run collects them all as named definitions.
 #[derive(JsonSchema)]
@@ -49,30 +47,8 @@ pub fn document() -> Value {
         }
     }
     let mut paths = Map::new();
-    for (path, item) in [
-        operation::<LogAppend>(
-            "logAppend",
-            "Store signed entries, or one log segment, on the caller's stream.",
-        ),
-        operation::<LogRead>("logRead", "Read one writer's entries."),
-        operation::<LogStreams>("logStreams", "List stream heads by writer and device."),
-        operation::<LogTrim>(
-            "logTrim",
-            "Drop what a snapshot entry covers (publisher only).",
-        ),
-        operation::<BlobPut>("blobPut", "Begin or commit the upload of one blob."),
-        operation::<BlobGet>("blobGet", "Get a presigned download of one blob."),
-        operation::<BlobList>("blobList", "List the committed blobs of a database."),
-        operation::<BlobDrop>("blobDrop", "Drop named blobs (publisher only)."),
-        operation::<DatabaseReset>(
-            "databaseReset",
-            "Erase a personal database with no tombstone (publisher only).",
-        ),
-        operation::<LogChanged>(
-            "logChanged",
-            "One version for each of up to 64 databases the caller reads.",
-        ),
-    ] {
+    for info in ROUTES {
+        let (path, item) = operation(info);
         paths.insert(path, item);
     }
     json!({
@@ -80,7 +56,7 @@ pub fn document() -> Value {
         "info": {
             "title": "LastDB relay protocol",
             "version": revision(),
-            "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types under `contracts/relay_protocol` or `contracts/mutation_log`. Behavior: docs/designs/relay-protocol.md."
+            "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types under `contracts/relay_protocol` or `contracts/mutation_log`. Behavior: docs/designs/relay-protocol.md. Every request object and every answer object is closed: an unknown field is refused."
         },
         "x-relay-limits": {
             "list_page": crate::LIST_PAGE,
@@ -99,11 +75,11 @@ fn header_param(name: &str, schema: &Value) -> Value {
     json!({ "name": name, "in": "header", "required": true, "schema": schema })
 }
 
-fn operation<E: Endpoint>(id: &str, summary: &str) -> (String, Value)
-where
-    E::Request: JsonSchema,
-    E::Answer: JsonSchema,
-{
+fn schema_ref(name: &str) -> Value {
+    json!({ "$ref": format!("#/components/schemas/{name}") })
+}
+
+fn operation(info: &RouteInfo) -> (String, Value) {
     let revision_pattern = format!("^{PROTOCOL}\\.[0-9]+$");
     let announced = json!({
         (answer_headers::REVISION): {
@@ -118,16 +94,16 @@ where
         json!({
             "description": "OK",
             "headers": announced,
-            "content": { "application/json": { "schema": reference::<E::Answer>() } }
+            "content": { "application/json": { "schema": schema_ref(info.answer) } }
         }),
     );
-    for status in E::ROUTE.error_statuses() {
+    for status in info.route.error_statuses() {
         responses.insert(
             status.to_string(),
             json!({
                 "description": "Refused",
                 "headers": announced,
-                "content": { "application/json": { "schema": reference::<ErrorAnswer>() } }
+                "content": { "application/json": { "schema": schema_ref("ErrorAnswer") } }
             }),
         );
     }
@@ -151,24 +127,20 @@ where
         ),
     ];
     (
-        E::ROUTE.path().to_owned(),
+        info.route.path().to_owned(),
         json!({
             "post": {
-                "operationId": id,
-                "summary": summary,
+                "operationId": info.operation_id,
+                "summary": info.summary,
                 "parameters": parameters,
                 "requestBody": {
                     "required": true,
-                    "content": { "application/json": { "schema": reference::<E::Request>() } }
+                    "content": { "application/json": { "schema": schema_ref(info.request) } }
                 },
                 "responses": responses,
             }
         }),
     )
-}
-
-fn reference<T: JsonSchema>() -> Value {
-    json!({ "$ref": format!("#/components/schemas/{}", T::schema_name()) })
 }
 
 fn rewrite_refs(value: &mut Value) {

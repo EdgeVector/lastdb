@@ -18,6 +18,7 @@ pub const APP_TARBALL_KIND: &str = "lastdb:app-tarball:v1";
 /// Request body for `POST /v1/apps/{app_id}/tarballs`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct UploadTarballRequest {
     pub sha: String,
     pub tarball_b64: String,
@@ -34,6 +35,7 @@ pub struct UploadTarballRequest {
 /// 2xx response body for `POST /v1/apps/{app_id}/tarballs`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct UploadTarballResponse {
     pub app_id: String,
     pub sha: String,
@@ -46,6 +48,7 @@ pub struct UploadTarballResponse {
 /// on `list_version: 2` (`releases.signed.json`), keyed by `"<app_id>@<sha>"`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct RegistryTarballMeta {
     pub sha256: String,
     pub size: u64,

@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -15,9 +16,14 @@ import urllib.request
 
 from node_list_rules import ListError, canonical, check_list
 
+_SCRIPTS_LIB = Path(__file__).resolve().parents[1] / "lib"
+if str(_SCRIPTS_LIB) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_LIB))
+import lastdb_contract as _contract  # noqa: E402
+
 PROFILE = Path(__file__).resolve().parents[2] / "lastdb_node" / "environments.json"
 MAX_OBJECT = 256 * 1024
-ENVELOPE_KEYS = {"alg", "key_id", "payload_sha256", "sig"}
+ENVELOPE_KEYS = set(_contract.ENVELOPE_KEYS)
 
 
 def _unwrap_dev_profile(doc):

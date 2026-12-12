@@ -166,8 +166,6 @@ pub struct ManagedListingFile {
     pub sha: String,
     pub api_version: u32,
     pub lastdb_build: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub outbox_format_version: Option<u32>,
     pub publisher_account: String,
     pub publisher_key: String,
     pub publisher_sig: String,

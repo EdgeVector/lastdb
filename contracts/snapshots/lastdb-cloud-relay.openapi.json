@@ -2,6 +2,7 @@
   "components": {
     "schemas": {
       "BlobDropAnswer": {
+        "additionalProperties": false,
         "description": "The answer to a `blob.drop`.",
         "properties": {
           "absent": {
@@ -66,6 +67,7 @@
         "type": "object"
       },
       "BlobGetAnswer": {
+        "additionalProperties": false,
         "description": "The answer to a `blob.get`: exactly one download path, a presigned URL.",
         "properties": {
           "bytes": {
@@ -125,6 +127,7 @@
         "type": "object"
       },
       "BlobListAnswer": {
+        "additionalProperties": false,
         "description": "One page of a `blob.list`, at most 1,000 blobs.",
         "properties": {
           "blobs": {
@@ -169,6 +172,7 @@
         "type": "object"
       },
       "BlobListed": {
+        "additionalProperties": false,
         "description": "One committed blob.",
         "properties": {
           "bytes": {
@@ -189,6 +193,7 @@
         "type": "object"
       },
       "BlobPutAnswer": {
+        "additionalProperties": false,
         "description": "The answer to a `blob.put`.",
         "properties": {
           "sha256": {
@@ -264,6 +269,7 @@
         ]
       },
       "DatabaseResetAnswer": {
+        "additionalProperties": false,
         "description": "The answer to a `database.reset`.",
         "properties": {
           "blobs_deleted": {
@@ -320,6 +326,7 @@
         "type": "object"
       },
       "DatabaseVersion": {
+        "additionalProperties": false,
         "description": "The version of one database.",
         "properties": {
           "database_id": {
@@ -365,6 +372,7 @@
         "type": "object"
       },
       "ErrorAnswer": {
+        "additionalProperties": false,
         "description": "The body of every answer other than 200.",
         "properties": {
           "code": {
@@ -468,6 +476,7 @@
         ]
       },
       "GrantDenial": {
+        "additionalProperties": false,
         "description": "The grant index a relay consulted for a 403 with field `grant`.",
         "properties": {
           "any_read": {
@@ -530,6 +539,7 @@
         "type": "object"
       },
       "GrantSubject": {
+        "additionalProperties": false,
         "description": "One grant record a relay consulted.",
         "properties": {
           "grantee": {
@@ -593,6 +603,7 @@
         "type": "object"
       },
       "LogAppendAnswer": {
+        "additionalProperties": false,
         "description": "The answer to a `log.append`, counted in entries.",
         "properties": {
           "duplicate": {
@@ -647,6 +658,7 @@
         "type": "object"
       },
       "LogChangedAnswer": {
+        "additionalProperties": false,
         "description": "The answer to a `log.changed`, one item for each requested database in request order.",
         "properties": {
           "databases": {
@@ -685,6 +697,7 @@
         "type": "object"
       },
       "LogReadAnswer": {
+        "additionalProperties": false,
         "description": "One page of a `log.read`. A page stops before the answer would pass 6 MB, so a short page is\nnot the end of a stream: the reader follows `cursor`.",
         "properties": {
           "cursor": {
@@ -761,6 +774,7 @@
         "type": "object"
       },
       "LogStreamsAnswer": {
+        "additionalProperties": false,
         "description": "The answer to a `log.streams`. A writer with no stream gets an empty list.",
         "properties": {
           "streams": {
@@ -798,6 +812,7 @@
         "type": "object"
       },
       "LogTrimAnswer": {
+        "additionalProperties": false,
         "description": "The answer to a `log.trim`. A call does a bounded amount of work; the caller repeats while\n`done` is false and adds the counts of every answer.",
         "properties": {
           "done": {
@@ -969,6 +984,7 @@
         "type": "object"
       },
       "SegmentRef": {
+        "additionalProperties": false,
         "description": "A stored log segment as `log.read` names it, with the `blob.get` answer for its blob. The\nreader checks that the blob holds exactly entries `first_seq` through `last_seq` of the\nstream, in order, and that the last one's hash is `last_hash`.",
         "properties": {
           "bytes": {
@@ -1969,6 +1985,7 @@
         "type": "object"
       },
       "StreamHead": {
+        "additionalProperties": false,
         "description": "One device stream and its contiguous head.",
         "properties": {
           "device_id": {
@@ -2044,6 +2061,7 @@
         "type": "object"
       },
       "Upload": {
+        "additionalProperties": false,
         "description": "A presigned upload. The client sends exactly `headers` (they carry the checksum the store\nenforces), except `content-length`, which it sets itself.",
         "properties": {
           "expires_at_ms": {
@@ -2074,9 +2092,9 @@
     }
   },
   "info": {
-    "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types under `contracts/relay_protocol` or `contracts/mutation_log`. Behavior: docs/designs/relay-protocol.md.",
+    "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types under `contracts/relay_protocol` or `contracts/mutation_log`. Behavior: docs/designs/relay-protocol.md. Every request object and every answer object is closed: an unknown field is refused.",
     "title": "LastDB relay protocol",
-    "version": "1.11"
+    "version": "1.12"
   },
   "openapi": "3.1.0",
   "paths": {

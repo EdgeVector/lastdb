@@ -29,6 +29,7 @@ pub const MAX_AUTH_JSON_BYTES: usize = 65_536;
 /// Empty JSON object body (`{}`) sent to POST endpoints with no parameters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct EmptyRequest {}
 
 /// Request body for `POST /api/auth/payments/checkout`.
@@ -36,6 +37,7 @@ pub struct EmptyRequest {}
 /// `{}` starts a normal checkout; setting `origin_app` attributes the $1/month Origin App share.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct PaymentCheckoutRequest {
     /// Optional publicly listed registry app id (`[a-z0-9-]{1,40}`) credited as Origin App.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -51,6 +53,7 @@ pub struct PaymentCheckoutRequest {
 /// Every value is checked against the `usage_events` allowlist; none is free text.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct UsageLink {
     /// The random install id (UUID v4) of this home's usage counts.
     pub install_id: String,
@@ -69,6 +72,7 @@ pub struct UsageLink {
 /// Request body for `POST /api/auth/cli/register`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct CliRegisterRequest {
     /// 64 lowercase hex Ed25519 verifying key of the node identity.
     pub public_key: String,
@@ -83,6 +87,7 @@ pub struct CliRegisterRequest {
 /// 2xx response body for `POST /api/auth/cli/register`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct CliRegisterResponse {
     pub ok: bool,
     #[serde(default)]
@@ -94,6 +99,7 @@ pub struct CliRegisterResponse {
 /// 2xx response body for `GET /api/auth/payments/status`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct PaymentStatusResponse {
     pub ok: bool,
     pub user_hash: String,
@@ -107,6 +113,7 @@ pub struct PaymentStatusResponse {
 /// 2xx response body for `POST /api/auth/payments/checkout` and `POST /api/auth/payments/portal`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct PaymentHostedUrlResponse {
     pub ok: bool,
     pub url: String,
@@ -118,6 +125,7 @@ pub struct PaymentHostedUrlResponse {
 /// `delegate_key` (with optional `app_id`) binds a delegated CI publish key.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct DeveloperKeyCreateRequest {
     /// Optional canonical base64 32-byte Ed25519 delegate verifying key bound to this API key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -130,6 +138,7 @@ pub struct DeveloperKeyCreateRequest {
 /// 2xx response body for `POST /api/developer/api-keys`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct DeveloperKeyCreateResponse {
     pub ok: bool,
     /// Full newly minted developer API key (`ldc_<48 hex>`; older keys `em_<48 hex>`).
@@ -149,6 +158,7 @@ pub struct DeveloperKeyCreateResponse {
 /// One key metadata row inside [`DeveloperKeyListResponse`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct DeveloperKeyRow {
     pub prefix: String,
     pub created_at: i64,
@@ -164,6 +174,7 @@ pub struct DeveloperKeyRow {
 /// 2xx response body for `GET /api/developer/api-keys`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct DeveloperKeyListResponse {
     pub ok: bool,
     pub keys: Vec<DeveloperKeyRow>,
@@ -172,6 +183,7 @@ pub struct DeveloperKeyListResponse {
 /// Request body for `DELETE /api/developer/api-keys`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct DeveloperKeyRevokeRequest {
     pub prefix: String,
 }
@@ -179,6 +191,7 @@ pub struct DeveloperKeyRevokeRequest {
 /// 2xx response body for `DELETE /api/developer/api-keys`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct DeveloperKeyRevokeResponse {
     pub ok: bool,
 }
@@ -186,6 +199,7 @@ pub struct DeveloperKeyRevokeResponse {
 /// 2xx response body for `GET /api/developer/earnings`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct DeveloperEarningsResponse {
     pub ok: bool,
     pub origin_referrals: u64,
@@ -203,6 +217,7 @@ pub struct DeveloperEarningsResponse {
 /// `{}` applies all available cleared cents; setting `amount_cents` applies an exact amount.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct DeveloperBillCreditRequest {
     /// Optional exact amount in USD cents (>= 100) to apply toward this account's LastDB Cloud bill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -212,6 +227,7 @@ pub struct DeveloperBillCreditRequest {
 /// 2xx response body for `POST /api/developer/earnings/credit`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct DeveloperBillCreditResponse {
     pub ok: bool,
     pub credit_id: String,
@@ -222,6 +238,7 @@ pub struct DeveloperBillCreditResponse {
 /// Shared non-2xx / refusal JSON error envelope returned by LastDB Cloud account and registry APIs.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct CloudApiError {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ok: Option<bool>,

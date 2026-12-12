@@ -830,9 +830,9 @@ request field, a new answer field, a new error code. A removed or renamed field,
 made required, a changed type or a removed route is a breaking change and needs protocol
 `2` under `/relay/v2/`, served beside v1 until no client sends v1.
 
-- Answer types accept fields they do not know, so an older node reads a newer relay's
-  answer. Request types refuse fields they do not know (`deny_unknown_fields`), so a relay
-  never silently drops what a newer node asked for.
+- Request and answer types refuse fields they do not know (`deny_unknown_fields`). A relay
+  never silently drops what a newer node asked for, and a node never silently drops what a
+  newer relay answered; an added field raises the revision and ships with the node.
 - Every change to the contract raises its revision, `relay_protocol::REVISION`. The OpenAPI
   `info.version` is `<protocol>.<revision>` (for example `1.1`), and every answer of a relay,
   a refusal included, names the revision it serves in `X-LastDB-Relay-Revision`. A relay from

@@ -25,6 +25,15 @@ def socket_request(path, route, body=None):
     return json.loads(raw) if raw else {}
 
 
+def socket_request(path, route, body=None):
+    """One contract-checked exchange on a node socket."""
+    method = "GET" if body is None else "POST"
+    status, raw, _, _, _ = send_unix_request(path, method, route, body, timeout=10)
+    if status >= 300:
+        raise RuntimeError(f"{route} returned HTTP {status}")
+    return json.loads(raw) if raw else {}
+
+
 def http_status(path, route):
     """The status of a request that must be refused: proves the app socket is served."""
     status, _, _, _, _ = send_unix_request(path, "GET", route, timeout=10, unchecked=True)

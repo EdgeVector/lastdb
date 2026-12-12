@@ -78,7 +78,6 @@ fn build_resolution(
         sha,
         api_version,
         lastdb_build: build,
-        outbox_format_version: None,
         publisher_account: "local-checkout".to_owned(),
         publisher_key: "local-checkout".to_owned(),
         publisher_sig: String::new(),

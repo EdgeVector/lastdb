@@ -264,7 +264,6 @@ pub(super) fn build_publish_payload_steps(
                 api_version,
                 lastdb_build: build.clone(),
                 access: Some(declared_access(&listed, &m.access)?),
-                outbox_format_version: None,
                 audience: Some(
                     match m.audience {
                         AppAudience::Public => "public",
