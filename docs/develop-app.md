@@ -106,19 +106,19 @@ disposable node is removed afterward.
 ### Add the SDK to an existing app
 
 Keep the dependency pin and lockfile in the app checkout. These are the
-install paths for SDK version 1.0.0. The SDK speaks exactly one LastDB
+install paths for SDK version 2.0.0. The SDK speaks exactly one LastDB
 `api_version`; pin the SDK release that matches the LastDB you target.
 
 **TypeScript** uses the published npm package.
 
 ```sh
-bun add --exact @lastdb/app-sdk@1.0.0
+bun add --exact @lastdb/app-sdk@2.0.0
 ```
 
 **Rust** uses this entry under `[dependencies]` in `Cargo.toml`.
 
 ```toml
-lastdb_app_client = "=1.0.0"
+lastdb_app_client = "=2.0.0"
 ```
 
 Commit `Cargo.lock` for a Rust app. Run `lastdb dev check` from the app
