@@ -18,6 +18,12 @@ required-features = ["schema"]
 test = false
 bench = false
 
+[[bin]]
+name = "cloud-decode-proof"
+path = "src/bin/cloud_decode_proof.rs"
+test = false
+bench = false
+
 [features]
 default = []
 schema = ["dep:schemars", "dep:openapi_emit", "usage_events/schema"]
