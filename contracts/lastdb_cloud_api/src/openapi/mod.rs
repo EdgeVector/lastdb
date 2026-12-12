@@ -35,7 +35,7 @@ pub fn document() -> Value {
         "openapi": "3.1.0",
         "info": {
             "title": "LastDB Cloud API (non-relay)",
-            "version": "1",
+            "version": crate::CLOUD_API_VERSION.to_string(),
             "description": format!(
                 "{GENERATED_MARK} by `cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi`. Do not edit: change the types under `contracts/lastdb_cloud_api`. Covers LastDB Cloud account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{{address}}` and `GET /d/{{address}}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration. Every request object and every reply object is closed: an unknown field is refused."
             )

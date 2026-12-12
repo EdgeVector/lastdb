@@ -10,15 +10,12 @@ use crate::http;
 
 @@REEXPORTS@@
 
-/// The api version this client is generated for (`info.version` of the OpenAPI documents).
-pub const GENERATED_API_VERSION: u32 = @@API_VERSION@@;
+/// The app API version this client is generated for (`x-lastdb-app-api-version` of the app
+/// document). It is the only version an app checks; `api_version` belongs to one LastDB build.
+pub const GENERATED_APP_API_VERSION: u32 = @@APP_API_VERSION@@;
 
 const _: () = assert!(
-    lastdb_api::API_VERSION == GENERATED_API_VERSION,
-    "the lastdb_api crate is not the contract version of the OpenAPI snapshots this client was generated from"
-);
-const _: () = assert!(
-    lastdb_api::APP_API_VERSION == @@APP_API_VERSION@@,
+    lastdb_api::APP_API_VERSION == GENERATED_APP_API_VERSION,
     "the lastdb_api crate is not the contract version of the OpenAPI snapshots this client was generated from"
 );
 
@@ -150,7 +147,7 @@ pub enum Error {
     /// A list split over its limit failed in one part. The parts before it are committed;
     /// `completed` counts their items.
     Split { completed: usize, error: Box<Self> },
-    /// The node speaks another version than this client.
+    /// The node serves another app API version than this client.
     VersionMismatch {
         field: &'static str,
         client: u32,

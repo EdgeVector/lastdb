@@ -54,9 +54,9 @@ pub use segment::*;
 /// The protocol version every request names in [`headers::PROTOCOL`].
 pub const PROTOCOL: &str = "1";
 
-/// The contract revision within [`PROTOCOL`]. CI refuses a change to the generated contract
-/// that does not raise it. A relay names the revision it serves on every answer in
-/// [`answer_headers::REVISION`] as [`revision`]. A node speaks only this revision and does not
+/// The contract revision within [`PROTOCOL`]. No check reads it: the gate holds the contract
+/// to [`PROTOCOL`] (what exists never changes within one protocol). A relay names the
+/// revision it serves on every answer in [`answer_headers::REVISION`] as [`revision`]. A node speaks only this revision and does not
 /// negotiate: every route and field of the contract is used against every relay.
 pub const REVISION: u32 = 13;
 

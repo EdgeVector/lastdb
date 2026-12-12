@@ -312,8 +312,8 @@ def action_model(op, where, schemas, op_id):
 def build(app, owner):
     """The whole SDK model of the two documents."""
     version = (app.get("info") or {}).get("version")
-    if version != (owner.get("info") or {}).get("version") or not str(version).isdigit():
-        fail("info.version", "the app and owner documents must carry one decimal api version")
+    if not str(version).isdigit() or int(version) != app.get("x-lastdb-app-api-version"):
+        fail("info.version", "the app document must carry x-lastdb-app-api-version as its decimal version")
     schemas = merged_schemas(app, owner)
     operations = []
     for doc, surface in ((app, "app"), (owner, "owner")):
@@ -334,7 +334,6 @@ def build(app, owner):
             if header["source"] == "caller":
                 caller.setdefault(header["name"], (header["ts_option"], header["rust_option"]))
     return {
-        "api_version": int(version),
         "app_api_version": app.get("x-lastdb-app-api-version"),
         "limits": app.get("x-lastdb-limits") or {},
         "max_body_bytes": app.get("x-lastdb-app-socket-max-body-bytes"),

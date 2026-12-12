@@ -186,8 +186,10 @@ def load_cloud_schemas():
 
 def contract(documents):
     versions = {surface: str(doc.get("info", {}).get("version")) for surface, doc in documents.items()}
-    if len(set(versions.values())) != 1 or not versions["app"].isdigit():
-        fail("info.version", f"the app and owner documents disagree or are not numeric: {versions}")
+    if not all(version.isdigit() for version in versions.values()):
+        fail("info.version", f"the app and owner documents must each carry a decimal version: {versions}")
+    if int(versions["app"]) != documents["app"].get("x-lastdb-app-api-version"):
+        fail("info.version", f"the app document's version is not x-lastdb-app-api-version: {versions}")
     schemas, routes = {}, {}
     for surface, document in documents.items():
         merge_schemas(schemas, document, surface)
@@ -220,7 +222,7 @@ def contract(documents):
     if envelope_optional or binary_optional or rollout_optional:
         fail("cloud", "IndexSignatureEnvelope, Binary, and Rollout must have no optional fields")
     return {
-        "API_VERSION": int(versions["app"]),
+        "API_VERSION": int(versions["owner"]),
         "APP_API_VERSION": documents["app"].get("x-lastdb-app-api-version"),
         "OWNER_SOCKET_FILE": (documents["owner"].get("x-lastdb-socket") or {}).get("owner_socket"),
         "APP_SOCKET_FILE": (documents["owner"].get("x-lastdb-socket") or {}).get("app_socket"),

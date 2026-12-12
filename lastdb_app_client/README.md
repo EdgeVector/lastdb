@@ -31,9 +31,11 @@ the part that failed. After a read reply, `read` sends again only the items whos
 `Retry` policy, and puts each new result in the item's place; after the last run the refusal
 stays in the reply.
 
-The node and the client speak one `API_VERSION`: `Client::check_version` refuses
-any other. An app declares `"app_api_version": 2` (`APP_API_VERSION`) in
-`lastdb-app.json`; a node binds no app that declares another version.
+The node and the client agree on `APP_API_VERSION`: `Client::check_version` refuses
+a node that serves another one, and does not compare `api_version`. An app declares
+`"app_api_version": 2` in `lastdb-app.json`; a node binds no app that declares
+another version. The client's major version is the app API version, and it names its
+`lastdb_api` contract crate exactly.
 
 Add a released version to your Cargo dependencies and commit the app's
 `Cargo.lock`. LastDB's app launcher and `lastdb dev exec --as-app` supply

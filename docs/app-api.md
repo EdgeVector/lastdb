@@ -27,12 +27,13 @@ Versions:
 
 | Constant | Value | Meaning |
 |---|---|---|
-| `API_VERSION` | 65 | The version of the socket API, the CLI and the SDKs. The node, the CLI and the SDKs speak exactly one version; a client refuses a node of another version. |
-| `APP_API_VERSION` | 2 | The version of the app contract (`/v1/read`, `/v1/write`, the extension mechanism). An app declares it as `app_api_version` in `lastdb-app.json`; a node registers no app that declares another version. |
+| `API_VERSION` | 65 | The version of the owner socket and the CLI of one LastDB build. The `lastdb` CLI and the daemon are one build and agree on it. An app and an SDK do not check it. |
+| `APP_API_VERSION` | 2 | The version of the app contract (`/v1/read`, `/v1/write`, the extension mechanism). An app declares it as `app_api_version` in `lastdb-app.json`; a node registers no app that declares another version. It is the only version an app or an SDK checks. |
 
 Both live in `contracts/lastdb_api/src/version.rs`. There is no supported range
-and no minimum: a change to the generated documents is a new `API_VERSION` in the
-same change (see [Versions and listings](#versions-and-listings)).
+and no minimum. Within one `APP_API_VERSION` what exists in the app document never
+changes; a new route, action or type is an addition (see
+[Versions and listings](#versions-and-listings)).
 
 The app API is the interface for apps installed through the app registry. It has
 two core routes (`/v1/read` and `/v1/write`) plus the `app_bind`, `changes`,
@@ -435,8 +436,8 @@ by name.
   member.
 - A node lists the extensions it has in `extensions` on `GET /api/version`.
   An installer reads that list.
-- An extension is a route of the contract. Adding, changing or removing one
-  changes the generated documents and so `API_VERSION`.
+- An extension is a route of the contract. Adding one is an addition: it needs no
+  new `APP_API_VERSION`. Changing or removing one needs a higher `APP_API_VERSION`.
 
 ### app_bind
 
@@ -935,14 +936,19 @@ adds it to the list and proves it from then on.
 }
 ```
 
-- There is one version of each and no supported range. The node, the CLI and the
-  SDKs speak exactly `API_VERSION`; a client refuses a node of another version.
-- A change to any generated contract document
-  (`contracts/snapshots/*.json`) changes `API_VERSION` in the same pull request,
-  and a change of `API_VERSION` changes a document. `API_VERSION` only rises.
-  The `contracts` job of `ci-required` enforces both directions.
-- `APP_API_VERSION` changes only when `/v1/read`, `/v1/write`, or the extension
-  mechanism changes in a way that breaks an installed app. An app declares
+- There is one version of each and no supported range. An app and an SDK check
+  `app_api_version` only: `checkVersion()` and `check_version` refuse a node that
+  serves another one. `api_version` names the owner socket and the CLI of one
+  build; nothing outside that build compares it.
+- Each contract has its own number, and the `contracts` job of `ci-required`
+  holds each to its rule against the base commit. The owner socket and CLI
+  (`API_VERSION`) and the home (`HOME_FORMAT`): the snapshot changed if and only
+  if the number changed. The app socket (`APP_API_VERSION`), the relay
+  (`PROTOCOL`) and the cloud API (`CLOUD_API_VERSION`): what exists never
+  changes; a new path, schema or action needs no new number; a change to
+  something that exists, or a removal, needs a higher number. A number only rises.
+- `APP_API_VERSION` therefore changes exactly when a route, a type or a document
+  value an installed app may already use changes or goes away. An app declares
   `"app_api_version": 2` in `lastdb-app.json`; the installer sends it in the
   `AppRegisterRequest`, and the node registers only an app that declares the
   version it serves (otherwise 409 `version_mismatch`).

@@ -75,14 +75,17 @@ How they work now:
 - There is one version of each and no supported range. A node registers only an
   app that declares its `app_api_version`, and reads registry listings filed under
   that version only.
-- The `lastdb` CLI and the SDKs speak exactly one `api_version`. The Rust client's
-  `check_version` and the TypeScript SDK refuse a node of another version.
+- An app and an SDK check `app_api_version` only. The Rust client's `check_version`
+  and the TypeScript SDK's `checkVersion()` refuse a node that serves another one.
+  The `lastdb` CLI and the daemon are one build and share one `api_version`; an app
+  does not compare it.
 - Every request, reply and error is a closed contract type. A node refuses a
   request with a member the type does not name.
-- `app_api_version` changes only when `/v1/read`, `/v1/write` or the extension
-  mechanism changes in a way that breaks an installed app. The socket
-  `api_version` moves more often, and it does not move your app's listing in the
-  registry.
+- Within one `app_api_version`, every route and type of the app API that exists
+  stays as it is; LastDB only adds routes, actions and types. `app_api_version`
+  changes when something that exists changes or goes away. The socket
+  `api_version` moves more often. It does not move your app's listing in the
+  registry, and your app does not have to move with it.
 - A node lists its extensions in `extensions` on `GET /api/version`.
 - The behaviors in [What an app may rely on](app-api.md#what-an-app-may-rely-on)
   are checked on every build. Within one app API version that list only grows.

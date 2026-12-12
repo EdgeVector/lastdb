@@ -3,11 +3,12 @@
 //! These constants are the only hand-edited interface version numbers.
 //! `scripts/lints/api_surface.py` and the release workflows read them from this file.
 
-/// The `lastdbd` Unix-socket protocol version.
+/// The version of the owner socket and the CLI of one LastDB build.
 ///
-/// There is exactly one version. Any change to a request, reply, error or route type in
-/// this crate (any change to the generated OpenAPI documents) changes this number in the
-/// same change. A client and a node agree on it; there is no supported range.
+/// Any change to the owner document or the socket surface changes this number in the same
+/// change, and the number changes with nothing else. The `lastdb` CLI and the daemon are one
+/// build and agree on it. Nothing outside that build compares it: an app and an SDK check
+/// [`APP_API_VERSION`] only.
 pub const API_VERSION: u32 = 65;
 
 /// The app API version an installed app is built against.
@@ -15,6 +16,10 @@ pub const API_VERSION: u32 = 65;
 /// An app declares it as `app_api_version` in `lastdb-app.json`. The registry files a
 /// listing under it. A node binds only an app that declares this exact version; any
 /// other value is refused with `version_mismatch`.
+///
+/// Within one version, every route and type of the app document that exists stays as it
+/// is; a new route, action or type is an addition. A change to something that exists, or
+/// a removal, raises this number in the same change.
 pub const APP_API_VERSION: u32 = 2;
 
 /// Sorted capability names advertised by `/health` and `/api/version`.

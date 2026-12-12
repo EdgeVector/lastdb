@@ -576,8 +576,7 @@ def render_constants(model):
     if not model["launch_environment"]:
         fail("x-lastdb-launcher-environment", "missing object")
     lines = [
-        number_const_line("LASTDB_API_VERSION", model["api_version"], "The `lastdbd` socket protocol version (`info.version`). A client and a node agree on exactly this number."),
-        number_const_line("LASTDB_APP_API_VERSION", model["app_api_version"], "`x-lastdb-app-api-version`: the one app API version a node binds."),
+        number_const_line("LASTDB_APP_API_VERSION", model["app_api_version"], "`x-lastdb-app-api-version`: the one app API version a node binds, and the only version an app checks."),
     ]
     lines += [number_const_line(LIMITS[key], value, f"`x-lastdb-limits.{key}`.") for key, value in limits.items()]
     lines.append(number_const_line("APP_API_MAX_BODY_BYTES", model["max_body_bytes"], "`x-lastdb-app-socket-max-body-bytes`."))
@@ -607,7 +606,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import type * as C from './contract.generated.js';
-import { LASTDB_API_VERSION, LASTDB_APP_API_VERSION } from './contract.generated.js';
+import { LASTDB_APP_API_VERSION } from './contract.generated.js';
 import { SCHEMAS, type ContractSchema } from './contract.schemas.generated.js';
 import { send, type Reply } from './transport.js';
 
@@ -669,10 +668,10 @@ export class ContractMismatchError extends LastDbError {
   }
 }
 
-/** The node speaks another version than this SDK. There is one version and no supported range. */
+/** The node serves another app API version than this SDK. There is no supported range. */
 export class NodeVersionError extends LastDbError {
   constructor(
-    readonly field: 'api_version' | 'app_api_version',
+    readonly field: 'app_api_version',
     readonly expected: number,
     readonly reported: number,
     readonly build: string,
@@ -887,12 +886,12 @@ export class LastDbClient {
     return new LastDbClient({ ...this.options, socketPath: this.socketPath, appId });
   }
 
-  /** `GET /api/version`, and a {@link NodeVersionError} when the node's versions are not this SDK's. */
+  /**
+   * `GET /api/version`, and a {@link NodeVersionError} when the node's `app_api_version` is not
+   * this SDK's. `api_version` belongs to one LastDB build and is not compared.
+   */
   async checkVersion(): Promise<C.VersionReply> {
     const node = await this.version();
-    if (node.api_version !== LASTDB_API_VERSION) {
-      throw new NodeVersionError('api_version', LASTDB_API_VERSION, node.api_version, node.build);
-    }
     if (node.app_api_version !== LASTDB_APP_API_VERSION) {
       throw new NodeVersionError('app_api_version', LASTDB_APP_API_VERSION, node.app_api_version, node.build);
     }

@@ -18,7 +18,7 @@ use lastdb_app_client::lastdb_api::{
     MailboxSignRequest, MailboxVerifyRequest, Role,
 };
 use lastdb_app_client::{
-    AppBindExtensionRequest, CallOptions, Client, Error, GENERATED_API_VERSION,
+    AppBindExtensionRequest, CallOptions, Client, Error, GENERATED_APP_API_VERSION,
 };
 use serde_json::{Map, Value};
 
@@ -125,7 +125,7 @@ pub fn child_bind_and_mailbox() -> Result<(), String> {
     let child = Client::at(bound_path, "child-proof").with_app_id("clientproof-child");
     let ver = child.check_version().map_err(|e| text(&e))?;
     check(
-        ver.api_version == GENERATED_API_VERSION,
+        ver.app_api_version == GENERATED_APP_API_VERSION,
         "with_app_id connects to child app_bind socket and answers /api/version",
     )?;
     let cleared_bound = Client::at(bound_path, "worker-label").with_app_id("");
