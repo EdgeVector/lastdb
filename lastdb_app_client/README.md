@@ -40,45 +40,114 @@ Add a released version to your Cargo dependencies and commit the app's
 `LASTDB_APP` and `LASTDB_SOCKET_PATH` to the process. Without
 `LASTDB_SOCKET_PATH`, the client uses `<LASTDB_HOME or ~/.lastdb>/owner.sock`.
 
+## Write and read a record
+
+This example uses the hash-key schema `notes-demo/Note` from the
+[app developer guide](https://github.com/EdgeVector/lastdb/blob/main/docs/develop-app.md).
+Start the guide's dev session and install its manifest on the owner node.
+In a Rust binary package named `notes-rust` in that app directory, add
+the matching `lastdb_app_client` release and `serde_json` to `Cargo.toml`,
+and save this as `src/main.rs`.
+
 ```rust
 use lastdb_app_client::lastdb_api::write::OpCreate;
-use lastdb_app_client::lastdb_api::{KeyInput, ReadByKey, SchemaName, WriteCreate};
-use lastdb_app_client::{CallOptions, Client, FieldValues, ReadItem, ReadRequest, WriteItem, WriteRequest};
+use lastdb_app_client::lastdb_api::{
+    FieldValues, KeyInput, OnlyTrue, ReadByKey, ReadItem, ReadKeyList, ReadRequest, ReadResult,
+    SchemaName, WriteCreate, WriteItem, WriteReply, WriteRequest,
+};
+use lastdb_app_client::{CallOptions, Client};
 
-let client = Client::connect("my-app")?;
-let key = KeyInput { hash: "n1".into(), range: None };
-let record = FieldValues(serde_json::from_str(r#"{"text":"hi"}"#)?);
-client.write(
-    &WriteRequest {
-        mutations: vec![WriteItem::Create(WriteCreate {
-            database: None,
-            schema: SchemaName("my/Note".into()),
-            op: OpCreate,
-            key: key.clone(),
-            record,
-            file: None,
-            inline_file: None,
-        })],
-    },
-    &CallOptions::NONE,
-)?;
-let reply = client.read(
-    &ReadRequest {
-        reads: vec![ReadItem::ByKey(ReadByKey {
-            database: None,
-            schema: SchemaName("my/Note".into()),
-            key,
-            via: None,
-            limit: None,
-            cursor: None,
-            keys_only: None,
-            file: None,
-            file_dir: None,
-        })],
-    },
-    &CallOptions::NONE,
-)?;
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = Client::connect("notes-rust")?;
+    let schema = SchemaName("notes-demo/Note".into());
+    let id = std::env::args().nth(1).ok_or("supply an unused note ID")?;
+    let key = KeyInput {
+        hash: id.clone(),
+        range: None,
+    };
+    let mut fields = serde_json::Map::new();
+    fields.insert("note_id".into(), id.into());
+    fields.insert("note_text".into(), "Hello LastDB".into());
+    let record = FieldValues(fields);
+    let write = client.write(
+        &WriteRequest {
+            mutations: vec![WriteItem::Create(WriteCreate {
+                database: None,
+                schema: schema.clone(),
+                op: OpCreate,
+                key: key.clone(),
+                record,
+                file: None,
+                inline_file: None,
+            })],
+        },
+        &CallOptions::NONE,
+    )?;
+    if !matches!(write, WriteReply::Applied(_)) {
+        return Err("write is pending; retry the read when it is applied".into());
+    }
+
+    let reply = client.read(
+        &ReadRequest {
+            reads: vec![
+                ReadItem::ByKey(ReadByKey {
+                    database: None,
+                    schema: schema.clone(),
+                    key,
+                    via: None,
+                    limit: None,
+                    cursor: None,
+                    keys_only: None,
+                    file: None,
+                    file_dir: None,
+                }),
+                ReadItem::KeyList(ReadKeyList {
+                    database: None,
+                    schema,
+                    keys_only: OnlyTrue,
+                    limit: Some(10),
+                    cursor: None,
+                }),
+            ],
+        },
+        &CallOptions::NONE,
+    )?;
+    let [ReadResult::Records(records), ReadResult::Keys(keys)] = reply.results.as_slice() else {
+        if let Some(error) = reply.results.iter().find_map(|result| match result {
+            ReadResult::Error(reply) => Some(&reply.error),
+            _ => None,
+        }) {
+            return Err(format!("{:?}: {}", error.code, error.message).into());
+        }
+        return Err("expected a record page and a key page".into());
+    };
+    let note = records.records.first().ok_or("note not found")?;
+    let text = note
+        .record
+        .0
+        .get("note_text")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("missing note_text")?;
+    println!("{text}");
+    println!("First page of keys: {:?}", keys.keys);
+    Ok(())
+}
 ```
+
+From the app directory, build and run the binary as the installed app:
+
+```sh
+cargo build
+lastdb dev exec --as-app notes-demo owner -- ./target/debug/notes-rust rust-example
+```
+
+The program prints `Hello LastDB` and the first page of primary keys.
+Pass an unused note ID on each run: `Create` does not replace a record.
+For another page, pass `ReadKeysPage::next_cursor` as the next key-list
+item's `cursor`. See the [app API](https://github.com/EdgeVector/lastdb/blob/main/docs/app-api.md#read)
+for the request and response shapes.
+
+## Request options and child sockets
 
 A route that reads `Idempotency-Key` takes it in `CallOptions { idempotency_key: Some(..), ..CallOptions::NONE }`.
 
