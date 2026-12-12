@@ -41,7 +41,7 @@ pub(super) fn busy_for(lane_key: &Path) -> bool {
 
 /// Start the lane for `lane_key` with `work`. The caller checked [`busy_for`] first.
 /// When `work` ends (ok, error, panic, or abort), the lane entry is cleared and the sync
-/// loop is woken so an embedded wait on [`crate::log_sync::await_wake`] cannot hang.
+/// loop is woken so an embedded wait on the lane cannot hang.
 pub(super) fn start_for(
     lane_key: &Path,
     database_id: &str,
@@ -51,6 +51,9 @@ pub(super) fn start_for(
     let done_key = lane_key.to_path_buf();
     let database_id = database_id.to_owned();
     let work = work(id);
+    // Hold the map lock across spawn and insert. A task that ends first blocks in
+    // FinishWake until this insert is visible, then removes its own entry.
+    let mut lanes = lock();
     let task = tokio::spawn(
         async move {
             let _done = FinishWake {
@@ -62,7 +65,7 @@ pub(super) fn start_for(
         }
         .in_current_span(),
     );
-    lock().insert(lane_key.to_path_buf(), LaneEntry { id, task });
+    lanes.insert(lane_key.to_path_buf(), LaneEntry { id, task });
 }
 
 pub(super) type PinBoxFuture = std::pin::Pin<Box<dyn Future<Output = ()> + Send + 'static>>;

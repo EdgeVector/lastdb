@@ -46,8 +46,16 @@ pub(super) fn publish_and_sweep(node: &super::Node) -> Result<(), String> {
                 }
                 let database_id = host.owned.default_id();
                 if crate::log_sync::snapshot_uploading(&host.home, database_id) {
-                    crate::log_sync::await_wake(&host.home).await;
+                    crate::log_sync::await_until(&host.home, || {
+                        crate::log_sync::snapshot_uploading(&host.home, database_id)
+                    })
+                    .await;
                     continue;
+                }
+                // A failed turn leaves the snapshot request pending. Another immediate
+                // turn repeats the same failure, so return the recorded error.
+                if let Some(error) = turn_error(&host) {
+                    return Err(error);
                 }
                 if work_remains(&host) {
                     continue;
@@ -87,6 +95,14 @@ fn work_remains(host: &Host) -> bool {
         return false;
     };
     crate::log_sync::pending(host, &database)
+}
+
+fn turn_error(host: &Host) -> Option<String> {
+    host.cloud_sync
+        .snapshot(false)
+        .databases
+        .get(host.owned.default_id())
+        .and_then(|row| row.last_turn_error.clone())
 }
 
 impl super::Node {
