@@ -75,7 +75,7 @@ registry app.
 5. **CLI `--json` is contract:** a CLI `--json` output that programs read is a closed type of
    `contracts/lastdb_api/` and is in `lastdb-owner-api.openapi.json`, so a change to it bumps
    `API_VERSION` like any socket type. The outputs live in `cli/` (`app`, `app_local`, `cloud`,
-   `developer`, `node`, `upgrade`), plus `CliStatusJson`, `CliOpsJson` (also served as
+   `developer`, `home`, `node`, `upgrade`), plus `CliStatusJson`, `CliOpsJson` (also served as
    `GET /api/ops`) and `CliOpsSinceJson` in `sdk_routes.rs`. The CLI prints these types and
    defines no output struct of its own named `*Json`, `*Report` or `*Output`
    (`scripts/lints/contract_use.py`). The only CLI outputs outside the contract are the ones that

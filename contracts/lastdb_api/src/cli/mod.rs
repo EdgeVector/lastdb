@@ -13,6 +13,7 @@ pub mod app;
 pub mod app_local;
 pub mod cloud;
 pub mod developer;
+pub mod home;
 pub mod node;
 pub mod upgrade;
 
@@ -25,6 +26,7 @@ pub(crate) fn register_schemas(generator: &mut schemars::SchemaGenerator) {
     app_local::register_schemas(generator);
     cloud::register_schemas(generator);
     developer::register_schemas(generator);
+    home::register_schemas(generator);
     node::register_schemas(generator);
     upgrade::register_schemas(generator);
 }

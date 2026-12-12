@@ -12,7 +12,7 @@ use super::catalog::{
 };
 use super::ops::{erase_old_copies, precheck, verify_records};
 use super::records::write_all;
-use super::report::{DatabaseIds, JoinedDatabase, Report, SchemaCounts};
+use super::report::{self, DatabaseIds, JoinedDatabase, Report, SchemaCounts};
 use super::{Args, Mode};
 
 pub(super) fn run(args: &Args) -> Result<i32, String> {
@@ -64,11 +64,11 @@ pub(super) fn run(args: &Args) -> Result<i32, String> {
         problems.extend(erase_old_copies(args, src, dst, &units, &mut report)?);
     }
     report.problems = problems;
-    report.finish(moved, started);
+    report::finish(&mut report, moved, started);
     if let Some(path) = &args.report {
-        report.write_file(path)?;
+        report::write_file(&report, path)?;
     }
-    report.print_summary();
+    report::print_summary(&report);
     if !failed.is_empty() {
         println!(
             "INCOMPLETE: these databases were not copied: {}",

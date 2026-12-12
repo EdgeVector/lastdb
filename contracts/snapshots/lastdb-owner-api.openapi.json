@@ -4557,6 +4557,221 @@
         ],
         "type": "object"
       },
+      "HomeCopyDatabaseIdsJson": {
+        "additionalProperties": false,
+        "description": "Source and target ids of one owned database, with grant members kept on the source.",
+        "properties": {
+          "members": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "target",
+          "members"
+        ],
+        "type": "object"
+      },
+      "HomeCopyErasedDatabaseJson": {
+        "additionalProperties": false,
+        "description": "An old-backup database this run erased.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "id"
+        ],
+        "type": "object"
+      },
+      "HomeCopyJoinedDatabaseJson": {
+        "additionalProperties": false,
+        "description": "A joined (received) database that `home copy` does not move.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "publisher": {
+            "type": "string"
+          },
+          "rejoin": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "publisher",
+          "rejoin"
+        ],
+        "type": "object"
+      },
+      "HomeCopyKeptDatabaseJson": {
+        "additionalProperties": false,
+        "description": "An old-backup database this run kept, with the reason.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "id",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "HomeCopyReportJson": {
+        "additionalProperties": false,
+        "description": "Full report of one `lastdb home copy` or `verify` run.",
+        "properties": {
+          "database_ids": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/HomeCopyDatabaseIdsJson"
+            },
+            "type": "object"
+          },
+          "databases": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "erased_old_databases": {
+            "items": {
+              "$ref": "#/components/schemas/HomeCopyErasedDatabaseJson"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "joined_databases": {
+            "items": {
+              "$ref": "#/components/schemas/HomeCopyJoinedDatabaseJson"
+            },
+            "type": "array"
+          },
+          "kept_old_databases": {
+            "items": {
+              "$ref": "#/components/schemas/HomeCopyKeptDatabaseJson"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "problems": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "records_copied": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "records_per_second": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "records_total": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "schemas": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/HomeCopySchemaCountsJson"
+            },
+            "type": "object"
+          },
+          "seconds": {
+            "type": "number"
+          },
+          "source_api": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "target_api": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source_api",
+          "target_api",
+          "databases",
+          "joined_databases",
+          "database_ids",
+          "schemas",
+          "records_total",
+          "records_copied",
+          "seconds",
+          "problems"
+        ],
+        "type": "object"
+      },
+      "HomeCopySchemaCountsJson": {
+        "additionalProperties": false,
+        "description": "Record counts for one schema name on the source and target.",
+        "properties": {
+          "copied": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
+          "source": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "target": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source",
+          "target"
+        ],
+        "type": "object"
+      },
       "NodeStatusBody": {
         "additionalProperties": false,
         "description": "`status` object inside [`StatusReply`].",
@@ -7359,7 +7574,7 @@
   "info": {
     "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api --features schema --bin lastdb-api-openapi -- --owner`. Do not edit: change the types under `contracts/lastdb_api`. Owner-only control and maintenance API served on `owner.sock`. info.version is the node api_version; any change to this document changes it. The owner socket also serves every `/v1/*` route of `contracts/snapshots/lastdb-app-api.openapi.json` without requiring `X-LastDB-App` or enforcing the app body cap (an `X-LastDB-App` header is honored on `declare_schema`, `/api/apps/declare-schema`, and `/api/databases/{database}/apps/declare-schema` to apply cross-namespace `retention` and `field_keys` limits when it differs from `app_id`). Every request object and every reply object is closed, and every refusal is an ErrorEnvelope.",
     "title": "LastDB owner socket API",
-    "version": "58"
+    "version": "59"
   },
   "openapi": "3.1.0",
   "paths": {
