@@ -106,7 +106,7 @@ developers get stuck. It never holds your data.
     below), `backup_snapshot_done`, `restore_done`.
   - Apps: `app_publish_dry_run`, `app_publish`, `app_install`, `app_upgrade`,
     `app_uninstall`.
-  - Sharing: `share_link_created`, `share_joined`, `device_paired`.
+  - Pairing: `device_paired`.
   - Upgrades: `upgrade_rolled_back` (only when you run `lastdb upgrade --rollback`).
   - Health: `command_failed` (the command name and a coarse class such as
     `network` or `auth`, never the error text).

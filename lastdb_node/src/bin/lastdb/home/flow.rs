@@ -44,7 +44,7 @@ pub(super) fn run(args: &Args) -> Result<i32, String> {
     for row in &report.joined_databases {
         let label = row.name.as_deref().unwrap_or(row.id.as_str());
         println!(
-            "NOT COPIED: database {label} is joined from {}; its data stays with the publisher. Ask them for a new link, then run: {}",
+            "NOT COPIED: database {label} is joined from {}; its data stays with the publisher. To join it again: {}",
             row.publisher, row.rejoin
         );
     }
@@ -156,7 +156,9 @@ fn joined_line(row: &DatabasesListItem) -> JoinedDatabase {
         id: row.id.clone(),
         name,
         publisher: row.publisher.clone().unwrap_or_default(),
-        rejoin: format!("lastdb share accept --link <link from the publisher> --name {label}"),
+        rejoin: format!(
+            "accept a new invitation to {label} from the publisher, in the app you share with"
+        ),
     }
 }
 
@@ -201,7 +203,7 @@ fn prepare_owned(
     if !followers.is_empty() {
         if let Some(ddb) = &target_db {
             println!(
-                "NEW ID: database {name} has {} member(s). Old id {}, new id {ddb}. After the swap, grant each member again on the new database and send a new link: lastdb share link --database {name}",
+                "NEW ID: database {name} has {} member(s). Old id {}, new id {ddb}. After the swap, share the new database with each member again from the app you share with; that grants them access and sends them a new invitation",
                 followers.len(),
                 row.id
             );

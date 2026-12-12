@@ -1,67 +1,18 @@
-//! Share contacts and local open-link mint/accept over the owner socket.
+//! The contact file: export this node's public contact, or check one against a trusted key.
 //!
-//! Sealed invitations and LastDB Cloud share/members are deleted. Access is the
-//! signed grant chain; People wraps the open link in a hand-off consent code.
+//! Access to a shared database is the signed grant chain, and an app (People) mints and
+//! accepts database links through `POST /v1/x/databases`. This CLI has no link command.
 
-use super::{describe, require_reachable, write_new_private_file, DatabaseTarget, ShareCommand};
+use super::{write_new_private_file, ShareCommand};
 use cloud_backup_protocol::Digest;
 use lastdb_api::cli::node::{ShareContactJson, ShareVerifiedContactJson};
-use lastdb_api::route::{DatabaseShareLinkRoute, DatabasesAcceptRoute};
-use lastdb_api::{
-    AcceptDatabaseLinkRequest, DatabasesListRequest, DatabasesReply, DatabasesRequest,
-};
+use lastdb_api::{DatabasesListRequest, DatabasesReply, DatabasesRequest};
 use lastdb_node::lastdb_uds::handler_timeout;
 use lastdb_node::share_invitation::{self, ShareContact};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 pub(super) fn run(data_dir: Option<PathBuf>, action: ShareCommand) -> Result<(), String> {
-    match action {
-        ShareCommand::Accept { link, name } => {
-            post_accept(data_dir, &AcceptDatabaseLinkRequest { link, name })
-        }
-        ShareCommand::Link { database } => mint_link(data_dir, &database),
-        action => run_offline(data_dir, action),
-    }
-}
-
-fn post_accept(data_dir: Option<PathBuf>, body: &AcceptDatabaseLinkRequest) -> Result<(), String> {
-    let target = DatabaseTarget::open(data_dir, None)?;
-    require_reachable(&target.socket)?;
-    let reply = target
-        .client()
-        .timeout(Duration::from_secs(10))
-        .call::<DatabasesAcceptRoute>(body)
-        .map_err(|error| format!("database registration: {}", describe(&error)))?;
-    print_json_line(&reply)?;
-    eprintln!(
-        "Note: 'lastdb cloud restore' recovers only your default personal database from your recovery phrase; keep this share link or ask the owner to re-invite you if you ever restore a new home."
-    );
-    Ok(())
-}
-
-fn mint_link(data_dir: Option<PathBuf>, database: &str) -> Result<(), String> {
-    let target = DatabaseTarget::open(data_dir, Some(database))?;
-    require_reachable(&target.socket)?;
-    let selector = target
-        .selector
-        .clone()
-        .ok_or("open read link needs a database")?;
-    let reply = target
-        .client()
-        .timeout(handler_timeout())
-        .param("database", selector)
-        .get::<DatabaseShareLinkRoute>()
-        .map_err(|error| format!("open read link: {}", describe(&error)))?;
-    print_json_line(&reply)?;
-    eprintln!(
-        "Note: 'lastdb cloud restore' recovers the default personal database from your recovery phrase; record the database id ('--database <id>') to restore owned non-default databases, and recipients need a share link or re-invitation to rejoin after home loss."
-    );
-    Ok(())
-}
-
-fn run_offline(data_dir: Option<PathBuf>, action: ShareCommand) -> Result<(), String> {
     let data_dir = data_dir
         .map(lastdb_node::profile::paths::expand_tilde_path)
         .transpose()?;
@@ -91,7 +42,6 @@ fn run_offline(data_dir: Option<PathBuf>, action: ShareCommand) -> Result<(), St
                 node_key: verified.identity_public_key().as_str().to_owned(),
             })
         }
-        _ => unreachable!("online share commands are routed to the node"),
     }
 }
 

@@ -150,9 +150,10 @@ FAILED database team-notes: it has members (1: 3fa9c01d2b4e) and the copy gets a
 Every other database is still copied. To copy a shared database anyway, run the copy again with
 `--accept-new-id`. Then, after the swap (step 8), for each such database:
 
-1. Make a new link: `lastdb share link --database <name>`.
-2. Grant each member again on the new database, and send them the new link. They join it with
-   `lastdb share accept --link <link>`. Their old copy of the database stops receiving changes.
+1. Share the new database with each member again from the app you share with (People). That grants
+   them access and gives you a new invitation to send.
+2. Each member accepts the new invitation in that app. Their old copy of the database stops
+   receiving changes.
 
 If `lastdb home` cannot read the members of a database, it refuses that database too, for the same reason.
 
@@ -160,7 +161,7 @@ A database you joined from someone else (an invitation or share link) keeps its 
 `lastdb home` does not copy it. `plan`, `copy` and `verify` print one line for each, for example:
 
 ```
-NOT COPIED: database team-notes is joined from <publisher key>; its data stays with the publisher. Ask them for a new link, then run: lastdb share accept --link <link from the publisher> --name team-notes
+NOT COPIED: database team-notes is joined from <publisher key>; its data stays with the publisher. To join it again: accept a new invitation to team-notes from the publisher, in the app you share with
 ```
 
 After the swap, ask each publisher for a new link and run that command on the new home. The old

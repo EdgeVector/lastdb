@@ -105,7 +105,7 @@ pub(super) enum Command {
     /// Enable, disable, or inspect opt-in crash reports and the anonymous usage counts.
     #[command(subcommand)]
     Telemetry(crate::telemetry_cmds::TelemetryCommand),
-    /// Export or verify contacts, and make or accept database links.
+    /// Export or verify a contact file.
     #[command(subcommand)]
     Share(ShareCommand),
     /// Create and list the databases of this node.
@@ -222,19 +222,5 @@ pub(crate) enum ShareCommand {
         contact: PathBuf,
         #[arg(long)]
         recipient_key: String,
-    },
-    /// Register an open read link as a received database on this node.
-    Accept {
-        /// Open read link from the publisher (People wraps this in a consent code).
-        #[arg(long)]
-        link: String,
-        /// Optional local database name.
-        #[arg(long)]
-        name: Option<String>,
-    },
-    /// Make an open read link for one shareable database (local; LastDB Cloud is not called).
-    Link {
-        /// Database id or name.
-        database: String,
     },
 }

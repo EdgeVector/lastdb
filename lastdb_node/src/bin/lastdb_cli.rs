@@ -59,7 +59,6 @@ mod usage_line;
 #[path = "lastdb/usage_ping.rs"]
 mod usage_ping;
 
-pub(crate) use admin_cmds::DatabaseTarget;
 use admin_cmds::*;
 use alternate_index_cmd::alternate_index;
 use cli_defs::*;
