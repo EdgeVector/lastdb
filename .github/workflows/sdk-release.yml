@@ -5,11 +5,11 @@ name: SDK release
 # Runbook: docs/runbooks/app-sdk-release.md.
 #
 # - pull_request (SDK or this file changed): check, pack one exact .tgz artifact, and package both crates.
-# - push of a tag `sdk-v<version>`: the same checks, then publish that exact .tgz to npm and the crate
-#   to crates.io after verifying the commit is on main with a passed `ci-required` check, then attach
-#   the same .tgz and SHA256SUMS to the GitHub release.
+# - push to main (same path filter): the same checks, then publish when the version is not on the
+#   registry yet, create `sdk-v<version>` if missing, and attach the .tgz to a GitHub release.
+# - push of a tag `sdk-v<version>`: the same publish path (manual tag still works).
 # - workflow_dispatch: independently select npm or crates.io publishing from main (gated on `ci-required`).
-# A version that npm already holds is never published again.
+# A version a registry already holds is skipped (idempotent), never overwritten.
 #
 # Credentials (owner-created, see the runbook): either npm "trusted publishing" for this
 # repository and workflow (no secret), or the repository secret NPM_TOKEN. The workflow uses
@@ -28,6 +28,7 @@ on:
       - 'scripts/ci/ts_sdk_gen.py'
       - 'scripts/lints/sdk_interface.py'
       - 'scripts/release/sdk_package_check.py'
+      - 'scripts/release/sdk_publish_gate.py'
       - 'scripts/release/nightly_package.py'
       - 'scripts/release/nightly_probe.py'
       - 'scripts/release/packaged_sdks.py'
@@ -37,6 +38,27 @@ on:
       - 'contracts/lastdb_api/**'
       - '.github/workflows/sdk-release.yml'
   push:
+    branches: [main]
+    paths:
+      - 'lastdb_app_sdk/**'
+      - 'lastdb_app_client/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'LICENSE'
+      - 'scripts/ci/sdk_model.py'
+      - 'scripts/ci/ts_sdk_gen.py'
+      - 'scripts/lints/sdk_interface.py'
+      - 'scripts/release/sdk_package_check.py'
+      - 'scripts/release/sdk_publish_gate.py'
+      - 'scripts/release/nightly_package.py'
+      - 'scripts/release/nightly_probe.py'
+      - 'scripts/release/packaged_sdks.py'
+      - 'scripts/release/sdk_contract_copy.sh'
+      - 'contracts/snapshots/lastdb-app-api.openapi.json'
+      - 'contracts/snapshots/lastdb-owner-api.openapi.json'
+      - 'contracts/lastdb_api/**'
+      - '.github/workflows/sdk-release.yml'
     tags: ['sdk-v*']
   workflow_dispatch:
     inputs:
@@ -173,9 +195,10 @@ jobs:
     if: >-
       github.repository == 'EdgeVector/lastdb' &&
       (github.ref_type == 'tag' ||
+       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
        (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
       checks: read
@@ -188,44 +211,7 @@ jobs:
       - name: Require a commit on main with passed ci-required
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          git fetch origin main
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::$GITHUB_SHA is not on main; the SDK is published from main only"
-            exit 1
-          fi
-          python3 - <<'PY'
-          import json
-          import os
-          import subprocess
-          import time
-
-          repo = os.environ["GITHUB_REPOSITORY"]
-          sha = os.environ["GITHUB_SHA"]
-          deadline = time.monotonic() + 300
-          while True:
-              raw = subprocess.check_output(
-                  ["gh", "api", f"repos/{repo}/commits/{sha}/check-runs?check_name=ci-required&per_page=100"],
-                  text=True,
-              )
-              runs = [
-                  r for r in json.loads(raw).get("check_runs", [])
-                  if r.get("name") == "ci-required"
-              ]
-              if any(r.get("status") == "completed" and r.get("conclusion") == "success" for r in runs):
-                  print(f"Verified passed ci-required check on {sha}")
-                  break
-              pending = any(r.get("status") in ("queued", "in_progress") for r in runs)
-              if pending and time.monotonic() < deadline:
-                  print(f"Waiting for running ci-required check on {sha}...")
-                  time.sleep(15)
-                  continue
-              observed = [(r.get("status"), r.get("conclusion")) for r in runs]
-              raise SystemExit(
-                  f"::error::ci-required has not succeeded on {sha} (observed={observed!r}); refusing SDK publish"
-              )
-          PY
+        run: python3 scripts/release/sdk_publish_gate.py
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24' # npm 11.5.1 or later is required for trusted publishing
@@ -242,24 +228,29 @@ jobs:
           (cd "$RUNNER_TEMP/sdk-artifact" && shasum -a 256 --check SHA256SUMS)
           actual="$(shasum -a 256 "$RUNNER_TEMP/sdk-artifact/$TARBALL_NAME" | awk '{print $1}')"
           test "$actual" = "$TARBALL_SHA256"
-      - name: Refuse a version that already exists
+      - name: Skip when the version is already on npm
+        id: npm_state
         working-directory: lastdb_app_sdk
         run: |
+          set -euo pipefail
           name="$(node -p "require('./package.json').name")"
           version="$(node -p "require('./package.json').version")"
           out="$RUNNER_TEMP/npm-view.out"
           err="$RUNNER_TEMP/npm-view.err"
           if npm view "$name@$version" version > "$out" 2> "$err" && [ -s "$out" ]; then
-            echo "::error::$name@$version is already on npm; raise the version in lastdb_app_sdk/package.json"
-            exit 1
+            echo "present=true" >> "$GITHUB_OUTPUT"
+            echo "$name@$version is already on npm; not published again"
+            exit 0
           fi
           if ! grep -q "E404" "$err"; then
             echo "::error::npm view failed for a reason other than 'not found':"
             cat "$err"
             exit 1
           fi
+          echo "present=false" >> "$GITHUB_OUTPUT"
           echo "$name@$version is not on npm yet"
       - name: Publish exact tarball
+        if: steps.npm_state.outputs.present != 'true'
         working-directory: lastdb_app_sdk
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -276,10 +267,16 @@ jobs:
           npm publish "$RUNNER_TEMP/sdk-artifact/$TARBALL_NAME" --provenance --access public
       - name: Summary
         working-directory: lastdb_app_sdk
+        env:
+          ALREADY: ${{ steps.npm_state.outputs.present }}
         run: |
           name="$(node -p "require('./package.json').name")"
           version="$(node -p "require('./package.json').version")"
-          echo "Published $name@$version: https://www.npmjs.com/package/$name/v/$version" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$ALREADY" = "true" ]; then
+            echo "Already on npm: $name@$version" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Published $name@$version: https://www.npmjs.com/package/$name/v/$version" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   publish-rust:
     name: Publish lastdb_api and lastdb_app_client to crates.io
@@ -287,9 +284,10 @@ jobs:
     if: >-
       github.repository == 'EdgeVector/lastdb' &&
       (github.ref_type == 'tag' ||
+       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
        (github.event_name == 'workflow_dispatch' && inputs.publish_rust && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
       checks: read
@@ -302,44 +300,7 @@ jobs:
       - name: Require a commit on main with passed ci-required
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          git fetch origin main
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::$GITHUB_SHA is not on main; the SDK is published from main only"
-            exit 1
-          fi
-          python3 - <<'PY'
-          import json
-          import os
-          import subprocess
-          import time
-
-          repo = os.environ["GITHUB_REPOSITORY"]
-          sha = os.environ["GITHUB_SHA"]
-          deadline = time.monotonic() + 300
-          while True:
-              raw = subprocess.check_output(
-                  ["gh", "api", f"repos/{repo}/commits/{sha}/check-runs?check_name=ci-required&per_page=100"],
-                  text=True,
-              )
-              runs = [
-                  r for r in json.loads(raw).get("check_runs", [])
-                  if r.get("name") == "ci-required"
-              ]
-              if any(r.get("status") == "completed" and r.get("conclusion") == "success" for r in runs):
-                  print(f"Verified passed ci-required check on {sha}")
-                  break
-              pending = any(r.get("status") in ("queued", "in_progress") for r in runs)
-              if pending and time.monotonic() < deadline:
-                  print(f"Waiting for running ci-required check on {sha}...")
-                  time.sleep(15)
-                  continue
-              observed = [(r.get("status"), r.get("conclusion")) for r in runs]
-              raise SystemExit(
-                  f"::error::ci-required has not succeeded on {sha} (observed={observed!r}); refusing crate publish"
-              )
-          PY
+        run: python3 scripts/release/sdk_publish_gate.py
       - uses: ./.github/actions/setup-rust
       - name: Check bootstrap credential
         id: bootstrap
@@ -384,6 +345,10 @@ jobs:
           CRATE_VERSION: ${{ needs.check-rust.outputs.version }}
         run: |
           set -euo pipefail
+          if cargo info --registry crates-io "lastdb_app_client@$CRATE_VERSION" > /dev/null 2>&1; then
+            echo "lastdb_app_client@$CRATE_VERSION is already on crates.io; not published again"
+            exit 0
+          fi
           scripts/release/sdk_contract_copy.sh
           # The copy is ignored by Git; Cargo counts an ignored file in the package as a change.
           cargo publish --locked --allow-dirty --registry crates-io -p lastdb_app_client
@@ -404,8 +369,11 @@ jobs:
 
   release-asset:
     name: GitHub release with the tarball
-    needs: [check, publish, publish-rust]
-    if: github.repository == 'EdgeVector/lastdb' && github.ref_type == 'tag'
+    needs: [check, check-rust, publish, publish-rust]
+    if: >-
+      github.repository == 'EdgeVector/lastdb' &&
+      (github.ref_type == 'tag' ||
+       (github.event_name == 'push' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -435,19 +403,35 @@ jobs:
           (cd "$RUNNER_TEMP/sdk-artifact" && shasum -a 256 --check SHA256SUMS)
           actual="$(shasum -a 256 "$RUNNER_TEMP/sdk-artifact/$TARBALL_NAME" | awk '{print $1}')"
           test "$actual" = "$TARBALL_SHA256"
-      - name: Create the release
+      - name: Create the sdk-v tag and GitHub release when missing
         env:
           GH_TOKEN: ${{ github.token }}
           TARBALL_NAME: ${{ needs.check.outputs.tarball_name }}
+          SDK_VERSION: ${{ needs.check-rust.outputs.version }}
         run: |
           set -euo pipefail
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            echo "::error::release $GITHUB_REF_NAME already exists; a release is never overwritten"
-            exit 1
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag="sdk-v${SDK_VERSION}"
+            if ! git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null 2>&1; then
+              # API create does not re-trigger workflows (unlike git push with a PAT).
+              gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
+                -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" > /dev/null
+              echo "Created tag $tag at $GITHUB_SHA"
+            else
+              echo "Tag $tag already exists"
+            fi
           fi
-          gh release create "$GITHUB_REF_NAME" \
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "Release $tag already exists; leaving its assets unchanged"
+            exit 0
+          fi
+          # --verify-tag needs the tag object locally when we just created it via the API.
+          git fetch origin "refs/tags/$tag:refs/tags/$tag"
+          gh release create "$tag" \
             "$RUNNER_TEMP/sdk-artifact/$TARBALL_NAME" \
             "$RUNNER_TEMP/sdk-artifact/SHA256SUMS" \
-            --title "@lastdb/app-sdk ${GITHUB_REF_NAME#sdk-v}" \
+            --title "@lastdb/app-sdk ${tag#sdk-v}" \
             --notes "TypeScript SDK tarball. The npm and crates.io packages of the same version were published by the same workflow run." \
             --latest=false --verify-tag
