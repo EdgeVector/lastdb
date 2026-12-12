@@ -1,12 +1,10 @@
 """The node side of the updater proof: a fresh synthetic home, the launchd service, the owner
 socket, and the broken candidate. Used by node_updater_proof.py. macOS only: Apple silicon is
 the one release target (Tom, 2026-11-29)."""
-import http.client
 import json
 import os
 from pathlib import Path
 import re
-import socket
 import subprocess
 import sys
 import tempfile
@@ -16,7 +14,7 @@ from launchd_labels import label_for
 from node_updater_cleanup import OwnedCleanup
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from v1_records import contract  # noqa: E402
+from harness import send_unix_request  # noqa: E402
 
 LABEL = "com.edgevector.lastdbd"
 SCHEMA = "updaterproof"
@@ -57,34 +55,18 @@ int main(int argc, char **argv) {
 """
 
 
-
 # ---------------------------------------------------------------- the node
-
-class Unix(http.client.HTTPConnection):
-    def __init__(self, path):
-        super().__init__("localhost", timeout=60)
-        self.path = path
-
-    def connect(self):
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.settimeout(60)
-        self.sock.connect(str(self.path))
-
 
 def call(sock, path, body=None):
     """One owner-socket call; the request and the reply are checked against the contract."""
     method = "GET" if body is None else "POST"
-    conn = Unix(sock)
-    try:
-        conn.request(method, path, None if body is None else json.dumps(body),
-                     {"Content-Type": "application/json", "X-LastDB-Client": "node-updater-proof"})
-        reply = conn.getresponse()
-        raw = reply.read()
-    finally:
-        conn.close()
-    doc = contract.check_exchange(method, path, body, reply.status, raw)
-    require(reply.status == 200, f"{path}: HTTP {reply.status}: {raw[:300]!r}")
-    return doc
+    status, raw, _, _, _ = send_unix_request(
+        sock, method, path, body,
+        {"Content-Type": "application/json", "X-LastDB-Client": "node-updater-proof"},
+        timeout=60,
+    )
+    require(status == 200, f"{path}: HTTP {status}: {raw[:300]!r}")
+    return json.loads(raw) if raw else {}
 
 
 def seed_and_write(sock, value):

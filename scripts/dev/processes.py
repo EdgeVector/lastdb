@@ -2,8 +2,17 @@
 
 This module is also embedded into `lastdb dev` (`python3 -I -c`), so it must stay
 stdlib-only: no `__file__`, no imports of `harness` or the generated contract.
-Proof scripts that need a contract-checked exchange call `harness.send_unix_request`
-themselves.
+
+Why there is no generated stdlib contract check here: `lastdb_contract` is built
+from the OpenAPI snapshots at import time (`scripts/lib/lastdb_contract.py`) and
+pulls in `scripts/ci/python_contract.py` plus the generated validator. That path
+needs the repo on disk and cannot run inside `python3 -I -c` with no `__file__`.
+Embedding the full generated module in the CLI binary would also couple every
+`lastdb` release to a large regenerated Python blob. Ready checks only need
+`GET /api/version` (and `dev check` uses `POST /api/apps/bind`); proof and ops
+scripts that require a checked exchange call `harness.send_unix_request` /
+`node.call` themselves. The `contract_use` lint allowlists this file for that
+reason.
 """
 
 import ctypes
@@ -39,7 +48,8 @@ def launch_process(argv, env, output, *, detached=False, stderr=None):
 
 
 def socket_request(path, route, body=None, *, headers=None, timeout=4):
-    """One HTTP exchange on a node socket (stdlib only; not contract-checked)."""
+    """One HTTP exchange on a node socket (stdlib only; not contract-checked — see module doc)."""
+    # contract-raw: embedded lastdb dev cannot import harness/lastdb_contract
     connection = http.client.HTTPConnection("localhost", timeout=timeout)
     try:
         stream = socket.socket(socket.AF_UNIX)
@@ -61,7 +71,8 @@ def socket_request(path, route, body=None, *, headers=None, timeout=4):
 
 
 def socket_status(path, route, *, timeout=10):
-    """The HTTP status of one exchange (stdlib only; not contract-checked)."""
+    """The HTTP status of one exchange (stdlib only; not contract-checked — see module doc)."""
+    # contract-raw: embedded lastdb dev cannot import harness/lastdb_contract
     connection = http.client.HTTPConnection("localhost", timeout=timeout)
     try:
         stream = socket.socket(socket.AF_UNIX)

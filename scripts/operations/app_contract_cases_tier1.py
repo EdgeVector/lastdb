@@ -22,6 +22,7 @@ LAUNCHER_APP = "contract-launcher"
 LAUNCHER_SCHEMA = f"{LAUNCHER_APP}/Note"
 ROUND_BANDS = {"first": 0, "clean": 1, "crash": 2}
 
+# Managed launcher app under test speaks the socket API itself (no harness on its path).
 LAUNCHER_BIN = """\
 import http.client, json, os, socket, sys
 

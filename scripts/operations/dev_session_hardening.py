@@ -1,17 +1,15 @@
 """Round-9 app extension, automatic access-widening upgrade, reserved owner id, rotation, and upgrade proofs."""
 
-import base64
 from datetime import datetime, timezone
-import http.client
 import json
 from pathlib import Path
 import re
-import socket
 import sys
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from harness import send_unix_request  # noqa: E402
 from v1_records import contract  # noqa: E402
 from dev_session_security import sign_revocation_entry, sign_rotation_entry
 
@@ -19,6 +17,7 @@ MAILBOX_APP = "mailbox-managed"
 CONSENT_APP = "consent-app"
 ROT3_APP = "rot3-app"
 
+# The managed app under test speaks the socket API itself (no harness on its path).
 MAILBOX_APP_SCRIPT = """#!/usr/bin/env python3
 import base64, http.client, json, os, socket, sys
 
@@ -65,17 +64,10 @@ print("MAILBOX_MANAGED_OK")
 
 
 def _uds_post(sock_path, route, payload, headers=None):
-    conn = http.client.HTTPConnection("localhost", timeout=15)
-    conn.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    conn.sock.settimeout(15)
-    conn.sock.connect(str(sock_path))
-    try:
-        hdrs = {"Content-Type": "application/json", **(headers or {})}
-        conn.request("POST", route, json.dumps(payload), hdrs)
-        resp = conn.getresponse()
-        return resp.status, json.loads(resp.read())
-    finally:
-        conn.close()
+    """One contract-checked POST on a node socket."""
+    hdrs = {"Content-Type": "application/json", **(headers or {})}
+    status, raw, _, _, _ = send_unix_request(sock_path, "POST", route, payload, hdrs, timeout=15)
+    return status, json.loads(raw) if raw else {}
 
 
 def _init_repo(repo_dir, origin, app_id, version, access, script_text, schemas=None):
