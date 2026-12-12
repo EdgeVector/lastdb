@@ -58,6 +58,8 @@ use lastdb_app_client::lastdb_api::{
 use lastdb_app_client::{CallOptions, Client};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // "notes-rust" names the client (X-LastDB-Client), not the app.
+    // --as-app notes-demo sets LASTDB_APP (X-LastDB-App) and LASTDB_SOCKET_PATH.
     let client = Client::connect("notes-rust")?;
     let schema = SchemaName("notes-demo/Note".into());
     let id = std::env::args().nth(1).ok_or("supply an unused note ID")?;
