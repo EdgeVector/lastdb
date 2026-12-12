@@ -123,7 +123,7 @@ impl Store {
                 // A segment that ends here holds the entry: a repeat, as on the LastDB Cloud relay.
                 match existing {
                     StoredLogItem::Segment { .. } => Ok(PreparedEntry::BatchDuplicate),
-                    StoredLogItem::Entry(existing) if &existing == entry => {
+                    StoredLogItem::Entry(existing) if existing.as_ref() == entry => {
                         Ok(PreparedEntry::DiskDuplicate {
                             meta: meta.clone(),
                             hash: hash.to_owned(),

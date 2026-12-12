@@ -24,8 +24,8 @@ pub(crate) enum StoredLogItem {
         /// The stored segment fields.
         segment: StoredSegment,
     },
-    /// One signed entry.
-    Entry(SignedEntry),
+    /// One signed entry (boxed: the enum would otherwise trip `large_enum_variant`).
+    Entry(Box<SignedEntry>),
 }
 
 /// The `segment` of a stored segment item (storage, not the wire): the appended segment and its

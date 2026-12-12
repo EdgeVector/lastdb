@@ -48,7 +48,10 @@ pub(crate) struct Plan {
 }
 
 fn is_grant(item: &StoredLogItem) -> bool {
-    matches!(item, StoredLogItem::Entry(SignedEntry::Grant { .. }))
+    matches!(
+        item,
+        StoredLogItem::Entry(entry) if matches!(entry.as_ref(), SignedEntry::Grant { .. })
+    )
 }
 
 fn permits(is_snapshot: bool, item: &StoredLogItem) -> ApiResult<bool> {
@@ -238,7 +241,7 @@ pub(crate) async fn apply(
                 if let Some(StoredLogItem::Entry(grant)) =
                     item.as_ref().filter(|item| is_grant(item))
                 {
-                    keep_grant(scope, grant).await?;
+                    keep_grant(scope, grant.as_ref()).await?;
                 }
                 match item.as_ref().and_then(segment::span) {
                     Some(span) => (span.last_seq - span.first_seq + 1, 0),

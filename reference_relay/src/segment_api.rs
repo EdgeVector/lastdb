@@ -59,7 +59,7 @@ fn read_item(
     item: StoredLogItem,
 ) -> ApiResult<ReadItem> {
     match item {
-        StoredLogItem::Entry(entry) => Ok(ReadItem::Entry(Box::new(entry))),
+        StoredLogItem::Entry(entry) => Ok(ReadItem::Entry(entry)),
         StoredLogItem::Segment { segment: stored } => {
             if !state
                 .store
