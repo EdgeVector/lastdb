@@ -84,6 +84,28 @@ def records_read(schema, keys, db=None, file_dir=None):
     return {"reads": [{"schema": schema, "key": key_input(k), **extra, **selector(db)} for k in keys]}
 
 
+def catalog(sock, db=None):
+    path = SCHEMAS if db is None else f"/api/databases/{db}/schemas?" + SCHEMAS.split("?", 1)[1]
+    rows = call(sock, path)["schemas"]
+    return {row["name"]: row for row in rows if row.get("definition")}
+
+
+def database_rows(sock):
+    return call(sock, "/api/databases").get("databases", [])
+
+
+def keys_of(sock, schema, db=None):
+    found, cursor = [], None
+    while True:
+        page = call(sock, "/v1/read", keys_read(schema, db, cursor))["results"][0]
+        if "error" in page:
+            raise RuntimeError(f"{schema}: {page['error']}")
+        found.extend((k["hash"], k.get("range")) for k in page["keys"])
+        cursor = page.get("next_cursor")
+        if not cursor:
+            return found
+
+
 def create_item(schema, key, record, db=None, file=None, inline_file=None):
     """One create mutation of a `/v1/write` request."""
     return {"schema": schema, "op": "create", "key": key_input(key), "record": record, **selector(db),
