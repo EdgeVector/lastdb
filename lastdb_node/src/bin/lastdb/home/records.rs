@@ -45,15 +45,11 @@ pub(super) fn read_records(
                 (Some(_), Some(dir)) => {
                     let placed = read_one_with_file(socket, schema, key, database, dir)?;
                     let info = placed.file.as_ref().ok_or_else(|| {
-                        format!("{schema} {:?}: the file has no path on the source", key)
+                        format!("{schema} {key:?}: the file has no path on the source")
                     })?;
-                    let path = info
-                        .path
-                        .clone()
-                        .flatten()
-                        .ok_or_else(|| {
-                            format!("{schema} {:?}: the file has no path on the source", key)
-                        })?;
+                    let path = info.path.clone().flatten().ok_or_else(|| {
+                        format!("{schema} {key:?}: the file has no path on the source")
+                    })?;
                     Some(file_link(info, Some(path))?)
                 }
             };
@@ -77,21 +73,23 @@ fn read_one_with_file(
     database: Option<&str>,
     files: &Path,
 ) -> Result<Record, String> {
-    let items = read_by_keys(socket, schema, std::slice::from_ref(key), database, Some(files))?;
+    let items = read_by_keys(
+        socket,
+        schema,
+        std::slice::from_ref(key),
+        database,
+        Some(files),
+    )?;
     let reply = catalog::client(socket)
         .call::<ReadRoute>(&ReadRequest { reads: items })
         .map_err(|error| format!("{schema}: {}", describe(&error)))?;
     take_records(schema, std::slice::from_ref(key), reply)?
         .into_iter()
         .next()
-        .ok_or_else(|| format!("{schema} {:?}: missing record", key))
+        .ok_or_else(|| format!("{schema} {key:?}: missing record"))
 }
 
-fn take_records(
-    schema: &str,
-    keys: &[RecordKey],
-    reply: ReadReply,
-) -> Result<Vec<Record>, String> {
+fn take_records(schema: &str, keys: &[RecordKey], reply: ReadReply) -> Result<Vec<Record>, String> {
     if reply.results.len() != keys.len() {
         return Err(format!(
             "{schema}: read returned {} results for {} keys",
@@ -106,10 +104,12 @@ fn take_records(
                 out.push(page.records.into_iter().next().expect("len 1"));
             }
             ReadResult::Error(envelope) => {
-                return Err(format!("{schema} {:?}: {}", key, describe(&envelope.error)));
+                return Err(format!("{schema} {key:?}: {}", describe(&envelope.error)));
             }
             other => {
-                return Err(format!("{schema} {:?}: unexpected read result {other:?}", key));
+                return Err(format!(
+                    "{schema} {key:?}: unexpected read result {other:?}"
+                ));
             }
         }
     }
@@ -151,17 +151,8 @@ pub(super) fn write_all(
                 })
             }
         });
-        let item = create_mutation(
-            schema,
-            key,
-            sourced.record.clone(),
-            database,
-            file,
-            inline,
-        );
-        let cost = serde_json::to_vec(&item)
-            .map(|bytes| bytes.len())
-            .unwrap_or(0);
+        let item = create_mutation(schema, key, sourced.record.clone(), database, file, inline);
+        let cost = serde_json::to_vec(&item).map_or(0, |bytes| bytes.len());
         if !batch.is_empty() && (batch.len() >= WRITE_BATCH || size + cost > WRITE_BYTES) {
             write_mutations(socket, std::mem::take(&mut batch))?;
             size = 0;
@@ -175,10 +166,8 @@ pub(super) fn write_all(
 }
 
 fn stage_dir() -> Result<PathBuf, String> {
-    let path = std::env::temp_dir().join(format!(
-        "lastdb-home-copy-inline-{}",
-        uuid::Uuid::new_v4()
-    ));
+    let path =
+        std::env::temp_dir().join(format!("lastdb-home-copy-inline-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&path).map_err(|error| format!("stage inline files: {error}"))?;
     Ok(path)
 }
@@ -192,17 +181,16 @@ fn stage_inline(
 ) -> Result<FileLink, String> {
     let raw = STANDARD
         .decode(inline.data.as_bytes())
-        .map_err(|error| format!("{schema} {:?}: inline file data: {error}", key))?;
+        .map_err(|error| format!("{schema} {key:?}: inline file data: {error}"))?;
     let digest = format!("{:x}", Sha256::digest(&raw));
     if raw.len() as u64 != inline.size || digest != inline.sha256 {
         return Err(format!(
-            "{schema} {:?}: inline file data differs from its marker",
-            key
+            "{schema} {key:?}: inline file data differs from its marker"
         ));
     }
     let path = stage.join(format!("inline-{index}.bin"));
     std::fs::write(&path, &raw)
-        .map_err(|error| format!("{schema} {:?}: write staged inline: {error}", key))?;
+        .map_err(|error| format!("{schema} {key:?}: write staged inline: {error}"))?;
     Ok(FileLink {
         path: path.display().to_string(),
         name: inline.name.clone(),

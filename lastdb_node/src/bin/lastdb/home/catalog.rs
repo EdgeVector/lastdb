@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use lastdb_api::databases_req::ActionGrants;
 use lastdb_api::limits::headers::IDEMPOTENCY_KEY;
-use lastdb_api::limits::{READ_PAGE_CAP, READS_PER_REQUEST};
+use lastdb_api::limits::{READS_PER_REQUEST, READ_PAGE_CAP};
 use lastdb_api::read::{ReadByKey, ReadItem, ReadKeyList, ReadResult};
 use lastdb_api::route::{
     AppsDeclareSchemaRoute, DatabaseAppsDeclareSchemaRoute, DatabaseListSchemasRoute,
@@ -22,7 +22,6 @@ use lastdb_api::{
     ErrorCode, Key, KeyInput, ListSchemasQuery, SchemaDefinition, SchemaFieldKey, SchemaListRow,
     SchemaName, VersionReply,
 };
-
 
 use crate::uds_client::{describe, Client};
 
@@ -131,9 +130,7 @@ fn read_keys_page(
     schema: &str,
 ) -> Result<lastdb_api::read::ReadKeysPage, String> {
     let reply = client(socket)
-        .call::<ReadRoute>(&lastdb_api::read::ReadRequest {
-            reads: vec![item],
-        })
+        .call::<ReadRoute>(&lastdb_api::read::ReadRequest { reads: vec![item] })
         .map_err(|error| format!("{schema}: {}", describe(&error)))?;
     match reply.results.into_iter().next() {
         Some(ReadResult::Keys(page)) => Ok(page),
@@ -202,8 +199,7 @@ pub(super) fn declare_schema(
 ) -> Result<(), String> {
     let app_id = schema_name
         .split_once('/')
-        .map(|(app, _)| app.to_owned())
-        .unwrap_or_else(|| schema_name.to_owned());
+        .map_or_else(|| schema_name.to_owned(), |(app, _)| app.to_owned());
     let request = AppDeclareSchemaRequest {
         app_id,
         schema: to_declared(definition)?,
@@ -281,10 +277,7 @@ pub(super) fn read_by_keys(
         .collect())
 }
 
-pub(super) fn write_mutations(
-    socket: &Path,
-    mutations: Vec<WriteItem>,
-) -> Result<(), String> {
+pub(super) fn write_mutations(socket: &Path, mutations: Vec<WriteItem>) -> Result<(), String> {
     if mutations.is_empty() {
         return Ok(());
     }

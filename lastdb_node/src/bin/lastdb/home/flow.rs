@@ -50,7 +50,15 @@ pub(super) fn run(args: &Args) -> Result<i32, String> {
     }
     let files = prepare_files_dir(args)?;
     let (units, mut failed) = collect_units(args, src, dst, &owned, &mut report);
-    let (moved, mut problems) = copy_units(args, src, dst, &units, files.as_deref(), &mut report, &mut failed);
+    let (moved, mut problems) = copy_units(
+        args,
+        src,
+        dst,
+        &units,
+        files.as_deref(),
+        &mut report,
+        &mut failed,
+    );
     problems.extend(failed.iter().map(|f| format!("database {f}")));
     if args.erase_old_backup && problems.is_empty() {
         problems.extend(erase_old_copies(args, src, dst, &units, &mut report)?);
@@ -148,9 +156,7 @@ fn joined_line(row: &DatabasesListItem) -> JoinedDatabase {
         id: row.id.clone(),
         name,
         publisher: row.publisher.clone().unwrap_or_default(),
-        rejoin: format!(
-            "lastdb share accept --link <link from the publisher> --name {label}"
-        ),
+        rejoin: format!("lastdb share accept --link <link from the publisher> --name {label}"),
     }
 }
 
@@ -175,10 +181,10 @@ fn prepare_owned(
     report: &mut Report,
 ) -> Result<Unit, String> {
     let name = row.name.clone().unwrap_or_else(|| row.id.clone());
-    let followers = if args.mode != Mode::Verify {
-        members_of(src, &row.id)?
-    } else {
+    let followers = if args.mode == Mode::Verify {
         Vec::new()
+    } else {
+        members_of(src, &row.id)?
     };
     if !followers.is_empty() && !args.accept_new_id {
         let preview = followers

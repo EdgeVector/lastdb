@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use lastdb_api::route::BackupSnapshotRequestRoute;
-use lastdb_api::{BackupSnapshotRequest, ErrorCode};
+use lastdb_api::BackupSnapshotRequest;
 
 use super::catalog::{self, keys_of, split_databases, READ_OUTER};
 use super::flow::Unit;
@@ -152,9 +152,7 @@ pub(super) fn erase_old_copies(
                         "{name}: the source node is too old to erase a cloud copy; run the source on a build that does, then erase by hand"
                     ));
                 } else {
-                    problems.push(format!(
-                        "{name}: the old cloud copy was not erased: {text}"
-                    ));
+                    problems.push(format!("{name}: the old cloud copy was not erased: {text}"));
                 }
             }
         }
@@ -174,11 +172,5 @@ fn erase_relay_copy(src: &Path, database_id: &str) -> Result<(), String> {
     catalog::client(src)
         .call::<BackupSnapshotRequestRoute>(&body)
         .map(|_| ())
-        .map_err(|error| {
-            if error.code == ErrorCode::InvalidRequest {
-                describe(&error)
-            } else {
-                describe(&error)
-            }
-        })
+        .map_err(|error| describe(&error))
 }
