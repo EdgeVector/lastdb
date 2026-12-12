@@ -30,6 +30,8 @@ members = [
     "contracts/lastdb_cloud_api",
     # The LastDB Unix-socket API contract: versions, capabilities, extensions, limits, and DTOs. No I/O.
     "contracts/lastdb_api",
+    # Dev-only OpenAPI generator for the lastdb_api snapshots. Not published.
+    "contracts/lastdb_api_openapi",
     # Shared OpenAPI route-table helpers and schemars normalizer for the contract snapshot emitters. No I/O.
     "contracts/openapi_emit",
     # The one allowlist of anonymous usage events: names, property keys, allowed values, validation. No I/O.
@@ -81,6 +83,7 @@ default-members = [
     "contracts/encrypted_mailbox",
     "contracts/lastdb_cloud_api",
     "contracts/lastdb_api",
+    "contracts/lastdb_api_openapi",
     "contracts/openapi_emit",
     "contracts/usage_events",
     "contracts/relay_protocol",

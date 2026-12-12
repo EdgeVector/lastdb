@@ -1,0 +1,38 @@
+[package]
+name = "lastdb_api_openapi"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+license = "Apache-2.0"
+repository = "https://github.com/EdgeVector/lastdb"
+autotests = false
+description = "Dev-only OpenAPI generator for the lastdb_api snapshots. Not a published crate."
+
+[dependencies]
+lastdb_api = { path = "../lastdb_api", features = ["schema"] }
+openapi_emit = { path = "../openapi_emit" }
+schemars = { version = "1.0", optional = true }
+serde_json = { workspace = true }
+
+[features]
+# Schema derives live on lastdb_api. This crate's default features stay off schemars.
+default = []
+schema = ["dep:schemars"]
+
+[lints]
+workspace = true
+
+[lib]
+test = false
+doctest = false
+bench = false
+
+# Emits contracts/snapshots/lastdb-app-api.openapi.json (default) and
+# contracts/snapshots/lastdb-owner-api.openapi.json (--owner).
+[[bin]]
+name = "lastdb-api-openapi"
+path = "src/bin/lastdb_api_openapi.rs"
+required-features = ["schema"]
+test = false
+doctest = false
+bench = false

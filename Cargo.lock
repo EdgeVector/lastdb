@@ -1484,9 +1484,18 @@ dependencies = [
 name = "lastdb_api"
 version = "1.0.0"
 dependencies = [
- "openapi_emit",
  "schemars",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "lastdb_api_openapi"
+version = "0.1.0"
+dependencies = [
+ "lastdb_api",
+ "openapi_emit",
+ "schemars",
  "serde_json",
 ]
 

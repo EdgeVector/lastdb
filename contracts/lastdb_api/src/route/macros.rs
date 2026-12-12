@@ -114,7 +114,7 @@ macro_rules! routes {
 
         /// Register the request and response schemas of every route of `surface`.
         #[cfg(feature = "schema")]
-        pub(crate) fn register_schemas(generator: &mut schemars::SchemaGenerator, surface: Surface) {
+        pub fn register_schemas(generator: &mut schemars::SchemaGenerator, surface: Surface) {
             $(
                 if Surface::$surface == surface {
                     route_register_request!(generator, $body, $req);
@@ -126,7 +126,7 @@ macro_rules! routes {
 
         /// The query parameter schema of a route whose body is [`Body::Query`].
         #[cfg(feature = "schema")]
-        pub(crate) fn query_schema(operation_id: &str) -> Option<schemars::Schema> {
+        pub fn query_schema(operation_id: &str) -> Option<schemars::Schema> {
             $( route_query_schema!(operation_id, $id, $body, $req); )+
             None
         }

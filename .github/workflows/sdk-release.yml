@@ -1,8 +1,8 @@
 name: SDK release
 
-# Releases @lastdb/app-sdk to npm, and the contract crates openapi_emit then lastdb_api then
-# lastdb_app_client to crates.io. lastdb_api depends on openapi_emit (schema feature); the client
-# depends on lastdb_api; package and publish in that order.
+# Releases @lastdb/app-sdk to npm, and lastdb_api then lastdb_app_client to crates.io.
+# openapi_emit is an unpublished generator and is not a crates.io dependency.
+# The client depends on lastdb_api; package and publish in that order.
 # Runbook: docs/runbooks/app-sdk-release.md.
 #
 # - pull_request (SDK or this file changed): check, pack one exact .tgz artifact, and package both crates.
@@ -39,6 +39,7 @@ on:
       - 'contracts/snapshots/lastdb-app-api.openapi.json'
       - 'contracts/snapshots/lastdb-owner-api.openapi.json'
       - 'contracts/lastdb_api/**'
+      - 'contracts/lastdb_api_openapi/**'
       - 'contracts/openapi_emit/**'
       - '.github/workflows/sdk-release.yml'
       - 'docs/runbooks/app-sdk-release.md'
@@ -63,6 +64,7 @@ on:
       - 'contracts/snapshots/lastdb-app-api.openapi.json'
       - 'contracts/snapshots/lastdb-owner-api.openapi.json'
       - 'contracts/lastdb_api/**'
+      - 'contracts/lastdb_api_openapi/**'
       - 'contracts/openapi_emit/**'
       - '.github/workflows/sdk-release.yml'
       - 'docs/runbooks/app-sdk-release.md'
@@ -193,8 +195,8 @@ jobs:
       # packaged predecessor before any is on crates.io. The client's build.rs generates the
       # client from the copied snapshots. --allow-dirty: the copy is ignored by Git and Cargo
       # counts an ignored file in the package as a change.
-      - name: Package and build openapi_emit, lastdb_api, then lastdb_app_client
-        run: cargo package --locked --allow-dirty --registry crates-io -p openapi_emit -p lastdb_api -p lastdb_app_client
+      - name: Package and build lastdb_api, then lastdb_app_client
+        run: cargo package --locked --allow-dirty --registry crates-io -p lastdb_api -p lastdb_app_client
 
   publish:
     name: Publish to npm
@@ -323,38 +325,6 @@ jobs:
         if: steps.bootstrap.outputs.available != 'true'
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: crates
-      - name: Publish openapi_emit first and verify
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}
-        run: |
-          set -euo pipefail
-          OPENAPI_VERSION="$(python3 - <<'PY'
-          import tomllib
-          from pathlib import Path
-          print(tomllib.loads(Path("contracts/openapi_emit/Cargo.toml").read_text())["package"]["version"])
-          PY
-          )"
-          if cargo info --registry crates-io "openapi_emit@$OPENAPI_VERSION" > /dev/null 2>&1; then
-            echo "openapi_emit@$OPENAPI_VERSION is already on crates.io; not published again"
-            exit 0
-          fi
-          # New crate names need a pending trusted publisher, CARGO_REGISTRY_TOKEN with
-          # publish-new, or a one-time manual `cargo publish -p openapi_emit` (see the runbook).
-          cargo publish --locked --registry crates-io -p openapi_emit
-          verified=false
-          for attempt in 1 2 3 4 5 6; do
-            if cargo info --registry crates-io "openapi_emit@$OPENAPI_VERSION"; then
-              verified=true
-              break
-            fi
-            echo "Waiting for crates.io sparse index propagation (attempt $attempt/6)..."
-            sleep 3
-          done
-          if [ "$verified" != "true" ]; then
-            echo "::error::openapi_emit@$OPENAPI_VERSION did not appear in crates.io sparse index after 6 attempts"
-            exit 1
-          fi
-          echo "Published openapi_emit@$OPENAPI_VERSION: https://crates.io/crates/openapi_emit/$OPENAPI_VERSION" >> "$GITHUB_STEP_SUMMARY"
       - name: Publish lastdb_api and verify
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}

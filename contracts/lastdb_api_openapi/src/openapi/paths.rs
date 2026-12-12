@@ -1,15 +1,15 @@
-//! Build OpenAPI `paths` from [`crate::route::ROUTES`], plus the shared security scheme and
+//! Build OpenAPI `paths` from [`lastdb_api::route::ROUTES`], plus the shared security scheme and
 //! error response. Only prose lives here; every method, path, header, body and schema name
 //! comes from the route table.
 
 use openapi_emit::{insert_operation, schema_ref};
 use serde_json::{json, Map, Value};
 
-use crate::limits::headers::{
+use lastdb_api::limits::headers::{
     IDEMPOTENCY_KEY, RETRY_AFTER, X_LASTDB_APP, X_LASTDB_CLIENT, X_LASTDB_CONSUMER_PID,
     X_LASTDB_LAUNCHER_DIR, X_LASTDB_REGISTER_ONLY,
 };
-use crate::route::{Body, Method, RouteHeader, RouteInfo, Surface, ROUTES};
+use lastdb_api::route::{Body, Method, RouteHeader, RouteInfo, Surface, ROUTES};
 
 /// Error statuses an app route answers with. Every one carries an `ErrorEnvelope`.
 const APP_ERROR_STATUSES: &[&str] = &["400", "403", "404", "409", "413", "500", "503", "507"];
@@ -119,7 +119,7 @@ fn path_params(path: &str) -> Vec<Value> {
 }
 
 fn query_params(route: &RouteInfo) -> Vec<Value> {
-    let Some(schema) = crate::route::query_schema(route.operation_id) else {
+    let Some(schema) = lastdb_api::route::query_schema(route.operation_id) else {
         return Vec::new();
     };
     let schema = schema.to_value();
@@ -150,8 +150,8 @@ fn query_params(route: &RouteInfo) -> Vec<Value> {
 /// and the reply schema of each action.
 fn action_tables(operation_id: &str) -> Option<(Value, Value)> {
     let table = match operation_id {
-        "databases" => crate::DATABASES_ACTION_REPLIES,
-        "mailbox" => crate::MAILBOX_ACTION_REPLIES,
+        "databases" => lastdb_api::DATABASES_ACTION_REPLIES,
+        "mailbox" => lastdb_api::MAILBOX_ACTION_REPLIES,
         _ => return None,
     };
     let requests: Map<String, Value> = table

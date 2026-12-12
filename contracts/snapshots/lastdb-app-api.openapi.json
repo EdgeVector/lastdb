@@ -4326,9 +4326,9 @@
     }
   },
   "info": {
-    "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api --features schema --bin lastdb-api-openapi`. Do not edit: change the types under `contracts/lastdb_api`. The app API lastdbd serves: POST /v1/read, POST /v1/write, and the extensions under /v1/x/<name>, each a POST. info.version is the node api_version; any change to this document changes it. x-lastdb-app-api-version is the one app API version the node binds. The app socket accepts a request body of at most 8388608 bytes. The owner socket does not use that cap. Every request object and every reply object is closed: an unknown field is refused. Every refusal is an ErrorEnvelope. A read that fails one item returns HTTP 200 and puts the same error envelope in that item.",
+    "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api_openapi --features schema --bin lastdb-api-openapi`. Do not edit: change the types under `contracts/lastdb_api`. The app API lastdbd serves: POST /v1/read, POST /v1/write, and the extensions under /v1/x/<name>, each a POST. info.version is the node api_version; any change to this document changes it. x-lastdb-app-api-version is the one app API version the node binds. The app socket accepts a request body of at most 8388608 bytes. The owner socket does not use that cap. Every request object and every reply object is closed: an unknown field is refused. Every refusal is an ErrorEnvelope. A read that fails one item returns HTTP 200 and puts the same error envelope in that item.",
     "title": "LastDB app API",
-    "version": "61"
+    "version": "62"
   },
   "openapi": "3.1.0",
   "paths": {

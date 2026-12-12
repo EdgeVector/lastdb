@@ -1,18 +1,18 @@
 //! OpenAPI 3.1.0 generators for the app socket (`contracts/snapshots/lastdb-app-api.openapi.json`)
 //! and the owner socket (`contracts/snapshots/lastdb-owner-api.openapi.json`).
 //!
-//! `paths` come from [`crate::route::ROUTES`]; `components.schemas` come from the request and
+//! `paths` come from [`lastdb_api::route::ROUTES`]; `components.schemas` come from the request and
 //! reply types of those routes. Nothing here restates a shape by hand.
 
 use schemars::SchemaGenerator;
 use serde_json::{json, Map, Value};
 
-use crate::limits::{
+use lastdb_api::limits::{
     APP_MAX_BODY_BYTES, CHANGES_KEPT, CHANGES_PAGE_CAP, CHANGES_PAGE_DEFAULT,
     MANIFEST_ACCESS_ENTRIES, MAX_MUTATIONS, READS_PER_REQUEST, READ_PAGE_CAP, READ_PAGE_DEFAULT,
 };
-use crate::route::Surface;
-use crate::version::{API_VERSION, APP_API_VERSION};
+use lastdb_api::route::Surface;
+use lastdb_api::version::{API_VERSION, APP_API_VERSION};
 
 mod normalize;
 mod owner;
@@ -27,15 +27,15 @@ pub const GENERATED_MARK: &str = "Generated from the lastdb_api crate";
 /// envelope, and `extra`.
 fn component_schemas(surface: Surface, extra: fn(&mut SchemaGenerator)) -> Map<String, Value> {
     let mut generator = SchemaGenerator::default();
-    crate::route::register_schemas(&mut generator, surface);
-    let _ = generator.subschema_for::<crate::ErrorEnvelope>();
+    lastdb_api::route::register_schemas(&mut generator, surface);
+    let _ = generator.subschema_for::<lastdb_api::ErrorEnvelope>();
     extra(&mut generator);
     normalize::schemas(generator.definitions().clone())
 }
 
-/// `x-lastdb-launcher-environment`: variable name to description, from [`crate::LaunchEnvironment`].
+/// `x-lastdb-launcher-environment`: variable name to description, from [`lastdb_api::LaunchEnvironment`].
 fn launcher_environment() -> Map<String, Value> {
-    let schema = schemars::schema_for!(crate::LaunchEnvironment).to_value();
+    let schema = schemars::schema_for!(lastdb_api::LaunchEnvironment).to_value();
     schema
         .get("properties")
         .and_then(Value::as_object)
@@ -52,9 +52,9 @@ fn launcher_environment() -> Map<String, Value> {
 }
 
 /// `x-lastdb-socket`: how a client finds the socket and its app id, from
-/// [`crate::limits::sockets::SOCKET_RULE`].
+/// [`lastdb_api::limits::sockets::SOCKET_RULE`].
 fn socket_rule() -> Value {
-    let rule = crate::limits::sockets::SOCKET_RULE;
+    let rule = lastdb_api::limits::sockets::SOCKET_RULE;
     json!({
         "description": "The socket path is path_env when set and not empty. Else it is <home>/owner_socket, where <home> is home_env when set and not empty, else default_home under the user's home directory. A leading ~/ in either variable is the user's home directory. The app id sent as X-LastDB-App is the caller's choice, else app_env when set and not empty.",
         "path_env": rule.path_env,
@@ -67,10 +67,10 @@ fn socket_rule() -> Value {
 }
 
 fn app_extra_schemas(generator: &mut SchemaGenerator) {
-    let _ = generator.subschema_for::<crate::ManifestAccess>();
-    let _ = generator.subschema_for::<crate::ListingAccess>();
-    let _ = generator.subschema_for::<crate::AppManifest>();
-    let _ = generator.subschema_for::<crate::LaunchEnvironment>();
+    let _ = generator.subschema_for::<lastdb_api::ManifestAccess>();
+    let _ = generator.subschema_for::<lastdb_api::ListingAccess>();
+    let _ = generator.subschema_for::<lastdb_api::AppManifest>();
+    let _ = generator.subschema_for::<lastdb_api::LaunchEnvironment>();
 }
 
 /// Build the complete OpenAPI 3.1.0 document for `contracts/snapshots/lastdb-app-api.openapi.json`.
@@ -83,7 +83,7 @@ pub fn app_api_document() -> Value {
             "title": "LastDB app API",
             "version": API_VERSION.to_string(),
             "description": format!(
-                "{GENERATED_MARK} by `cargo run -p lastdb_api --features schema --bin lastdb-api-openapi`. Do not edit: change the types under `contracts/lastdb_api`. The app API lastdbd serves: POST /v1/read, POST /v1/write, and the extensions under /v1/x/<name>, each a POST. info.version is the node api_version; any change to this document changes it. x-lastdb-app-api-version is the one app API version the node binds. The app socket accepts a request body of at most {APP_MAX_BODY_BYTES} bytes. The owner socket does not use that cap. Every request object and every reply object is closed: an unknown field is refused. Every refusal is an ErrorEnvelope. A read that fails one item returns HTTP 200 and puts the same error envelope in that item."
+                "{GENERATED_MARK} by `cargo run -p lastdb_api_openapi --features schema --bin lastdb-api-openapi`. Do not edit: change the types under `contracts/lastdb_api`. The app API lastdbd serves: POST /v1/read, POST /v1/write, and the extensions under /v1/x/<name>, each a POST. info.version is the node api_version; any change to this document changes it. x-lastdb-app-api-version is the one app API version the node binds. The app socket accepts a request body of at most {APP_MAX_BODY_BYTES} bytes. The owner socket does not use that cap. Every request object and every reply object is closed: an unknown field is refused. Every refusal is an ErrorEnvelope. A read that fails one item returns HTTP 200 and puts the same error envelope in that item."
             )
         },
         "x-lastdb-app-api-version": APP_API_VERSION,

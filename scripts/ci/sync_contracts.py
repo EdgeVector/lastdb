@@ -26,8 +26,8 @@ SNAP_DIR = ROOT / "contracts" / "snapshots"
 
 CRATE_GENERATORS = (
     ("lastdb-cloud-relay.openapi.json", ["cargo", "run", "--locked", "--quiet", "-p", "relay_protocol", "--features", "schema", "--bin", "relay-protocol-openapi"]),
-    ("lastdb-app-api.openapi.json", ["cargo", "run", "--locked", "--quiet", "-p", "lastdb_api", "--features", "schema", "--bin", "lastdb-api-openapi"]),
-    ("lastdb-owner-api.openapi.json", ["cargo", "run", "--locked", "--quiet", "-p", "lastdb_api", "--features", "schema", "--bin", "lastdb-api-openapi", "--", "--owner"]),
+    ("lastdb-app-api.openapi.json", ["cargo", "run", "--locked", "--quiet", "-p", "lastdb_api_openapi", "--features", "schema", "--bin", "lastdb-api-openapi"]),
+    ("lastdb-owner-api.openapi.json", ["cargo", "run", "--locked", "--quiet", "-p", "lastdb_api_openapi", "--features", "schema", "--bin", "lastdb-api-openapi", "--", "--owner"]),
     ("disk-format.manifest.json", ["cargo", "run", "--locked", "--quiet", "-p", "disk_format", "--features", "schema", "--bin", "disk-format-manifest"]),
     ("lastdb-cloud.openapi.json", ["cargo", "run", "--locked", "--quiet", "-p", "lastdb_cloud_api", "--features", "schema", "--bin", "lastdb-cloud-openapi"]),
 )

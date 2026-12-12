@@ -37,12 +37,12 @@ CRATE_SNAPSHOTS = (
     (
         "lastdb-app-api.openapi.json",
         "LastDB App API",
-        "cargo run -p lastdb_api --features schema --bin lastdb-api-openapi",
+        "cargo run -p lastdb_api_openapi --features schema --bin lastdb-api-openapi",
     ),
     (
         "lastdb-owner-api.openapi.json",
         "LastDB Owner Socket API",
-        "cargo run -p lastdb_api --features schema --bin lastdb-api-openapi -- --owner",
+        "cargo run -p lastdb_api_openapi --features schema --bin lastdb-api-openapi -- --owner",
     ),
     (
         "disk-format.manifest.json",

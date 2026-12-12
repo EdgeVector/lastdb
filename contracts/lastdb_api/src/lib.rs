@@ -16,9 +16,8 @@
 //!   is no supported range and no compatibility shape.
 //!
 //! The crate is pure data and pure validation: no filesystem, network, clock, randomness
-//! or runtime dependencies. With feature `schema`, the `lastdb-api-openapi` binary emits
-//! `contracts/snapshots/lastdb-app-api.openapi.json` and (`--owner`)
-//! `contracts/snapshots/lastdb-owner-api.openapi.json`.
+//! or runtime dependencies. Feature `schema` adds the JsonSchema derives. The unpublished
+//! `lastdb_api_openapi` crate emits the app and owner OpenAPI snapshots from those types.
 
 mod absent;
 /// The short path the contract types name in `deserialize_with`: see [`absent::present`].
@@ -37,8 +36,6 @@ pub mod limits;
 mod literal_tag;
 pub mod local;
 pub mod mailbox;
-#[cfg(feature = "schema")]
-pub mod openapi;
 pub mod owner;
 pub mod owner_admin;
 pub mod owner_db;

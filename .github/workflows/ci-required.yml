@@ -160,15 +160,15 @@ jobs:
       - name: cargo clippy (domain & canonical contract libs)
         run: >-
           cargo clippy --locked -p schema_service_core -p app_identity_crypto -p cloud_backup_protocol
-          -p mutation_log -p disk_format -p encrypted_mailbox -p lastdb_cloud_api -p lastdb_api -p openapi_emit -p relay_protocol -p usage_events --lib
+          -p mutation_log -p disk_format -p encrypted_mailbox -p lastdb_cloud_api -p lastdb_api -p lastdb_api_openapi -p openapi_emit -p relay_protocol -p usage_events --lib
           -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
       - name: cargo clippy (canonical contracts with optional features)
         run: |
           cargo clippy --locked -p disk_format -p lastdb_cloud_api -p lastdb_api \
-            -p mutation_log -p relay_protocol -p usage_events --features schema --lib \
+            -p lastdb_api_openapi -p mutation_log -p relay_protocol -p usage_events --features schema --lib \
             -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
           cargo clippy --locked -p disk_format -p lastdb_cloud_api -p lastdb_api \
-            -p relay_protocol --features schema --bins \
+            -p lastdb_api_openapi -p relay_protocol --features schema --bins \
             -- -D warnings -A clippy::disallowed_methods -A clippy::disallowed_types
           cargo clippy --locked -p relay_protocol --features presigned --lib \
             -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
@@ -338,9 +338,9 @@ jobs:
           mkdir -p "$out"
           cargo run --locked --quiet -p relay_protocol --features schema \
             --bin relay-protocol-openapi >"$out/lastdb-cloud-relay.openapi.json"
-          cargo run --locked --quiet -p lastdb_api --features schema \
+          cargo run --locked --quiet -p lastdb_api_openapi --features schema \
             --bin lastdb-api-openapi >"$out/lastdb-app-api.openapi.json"
-          cargo run --locked --quiet -p lastdb_api --features schema \
+          cargo run --locked --quiet -p lastdb_api_openapi --features schema \
             --bin lastdb-api-openapi -- --owner >"$out/lastdb-owner-api.openapi.json"
           cargo run --locked --quiet -p disk_format --features schema \
             --bin disk-format-manifest >"$out/disk-format.manifest.json"
