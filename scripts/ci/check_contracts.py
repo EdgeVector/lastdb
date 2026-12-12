@@ -17,11 +17,10 @@
    package versions must also change in the same change (`@lastdb/app-sdk`,
    `lastdb_app_client`, and `lastdb_api`). A node and an SDK agree on exact `api_version`
    equality, so an unpublished SDK for a new contract strands every app.
-6. Cloud JSON replies decode by HTTP status: CLI `decode_ok` must call
-   `lastdb_cloud_api::decode::decode_json_reply` and must not probe a 2xx body as
-   `CloudApiError` first. The contracts job also runs `cloud-decode-proof`.
-
-A summary table goes to `$GITHUB_STEP_SUMMARY`.
+6. Cloud JSON replies decode by HTTP status: CLI `decode_ok` calls
+   `lastdb_cloud_api::decode::decode_json_reply` and does not probe a 2xx body as
+   `CloudApiError`. The contracts job also runs `cloud-decode-proof`.
+A summary goes to `$GITHUB_STEP_SUMMARY`.
 """
 
 from __future__ import annotations
@@ -298,10 +297,8 @@ def check_cloud_status_decode() -> bool:
     helper = Path(CLOUD_DECODE_HELPER).read_text(encoding="utf-8")
     cli = Path(CLOUD_DECODE_OK).read_text(encoding="utf-8")
     ok = True
-    if "fn decode_json_reply" not in helper:
-        print(f"::error::{CLOUD_DECODE_HELPER} must define decode_json_reply")
-        ok = False
-    if "200..300" not in helper or "CloudApiError" not in helper:
+    ready = "fn decode_json_reply" in helper and "200..300" in helper and "CloudApiError" in helper
+    if not ready:
         print(f"::error::{CLOUD_DECODE_HELPER} must decode 2xx as R and non-2xx as CloudApiError")
         ok = False
     decode_ok = re.search(
@@ -315,15 +312,11 @@ def check_cloud_status_decode() -> bool:
     if "lastdb_cloud_api::decode::decode_json_reply" not in body:
         print(f"::error::{CLOUD_DECODE_OK}: decode_ok must call decode_json_reply")
         ok = False
-    # The regression: probing the closed error envelope before the success type.
     if re.search(r"\bapi_error\s*\(", body) or "CloudApiError" in body:
-        print(
-            f"::error::{CLOUD_DECODE_OK}: decode_ok must not probe api_error/CloudApiError "
-            "before decoding the 2xx success type"
-        )
+        print(f"::error::{CLOUD_DECODE_OK}: decode_ok must not probe the error envelope")
         ok = False
     if ok:
-        print("cloud status decode: decode_ok uses decode_json_reply; no error-envelope probe")
+        print("cloud status decode: decode_ok uses decode_json_reply")
     return ok
 
 

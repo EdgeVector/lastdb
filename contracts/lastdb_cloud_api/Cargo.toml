@@ -20,7 +20,7 @@ bench = false
 
 [[bin]]
 name = "cloud-decode-proof"
-path = "src/bin/cloud_decode_proof.rs"
+path = "src/bin/cloud_decode_proof/main.rs"
 test = false
 bench = false
 
