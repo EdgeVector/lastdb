@@ -248,10 +248,6 @@
         "accepted_entries",
         "accepted_state"
       ],
-      "disk_run_legacy_cleared": [
-        "accepted_ids",
-        "accepted_id_order"
-      ],
       "namespace_routing": {
         "main": "records"
       },
@@ -376,7 +372,6 @@
       "accepted_files_dir": "accepted-files",
       "cas_dir": "disk-cas",
       "creation_intent": "laststore-run-initializing",
-      "legacy_local_file_refs_file": "local-file-refs.json",
       "local_dir": "local",
       "local_file_refs_file": "local-file-refs.enc",
       "lock_file": "LOCK",
@@ -408,12 +403,6 @@
       "log_sync_wake_file": "wake",
       "logs_dir": "logs",
       "mailbox_disabled": "mailbox-disabled",
-      "mailbox_grant_suffix": ".grant",
-      "mailbox_invites_dir": "mailbox-invites",
-      "mailbox_join_suffix": ".join",
-      "mailbox_joins_dir": "mailbox-joins",
-      "mailbox_requests_dir": "mailbox-requests",
-      "mailbox_upload_suffix": ".upload",
       "metadata_never_index": ".metadata_never_index",
       "native_backup_device_id": ".native_backup_device_id",
       "native_backup_lock": ".native_backup_enrollment.lock",
@@ -510,10 +499,6 @@
       "properties": {
         "action": {
           "type": "string"
-        },
-        "alternates": {
-          "description": "Legacy pre-marked-field alternate map accepted on read and omitted on write.",
-          "writeOnly": true
         },
         "contribution": true,
         "definition": true,
@@ -1866,13 +1851,6 @@
     "ManagedDependenciesFile": {
       "anyOf": [
         {
-          "description": "Historical app ids without version requirements. Read only.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        {
           "additionalProperties": {
             "type": "string"
           },
@@ -1880,7 +1858,7 @@
           "type": "object"
         }
       ],
-      "description": "Dependency declaration stored inside [`ManagedListingFile`]. Receipts written by\nolder CLIs hold the app-id list form; it is read as each id at any version and\nnever written: writers store only the range map."
+      "description": "Dependency declaration stored inside [`ManagedListingFile`]: app ids mapped to\nnpm-compatible version ranges."
     },
     "ManagedListingFile": {
       "additionalProperties": false,
@@ -2815,22 +2793,6 @@
       ],
       "type": "object"
     },
-    "ReclaimNamedStoredFile": {
-      "anyOf": [
-        {
-          "$ref": "#/schemas/ReclaimNamedFile"
-        },
-        {
-          "additionalProperties": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "object"
-        }
-      ],
-      "description": "Accepted on-disk grammar for `<home>/log-sync/<id>/reclaim-named.json`,\ncovering both the current struct form and legacy bare digest-to-length maps."
-    },
     "RecordDeleteLedgerRow": {
       "description": "Delete audit ledger entry stored under `records/dellog\\0<ts:020>:<uuid>`.",
       "properties": {
@@ -2916,9 +2878,6 @@
             "string",
             "null"
           ]
-        },
-        "spec": {
-          "description": "Legacy pre-format-16 field accepted on read and omitted on write."
         }
       },
       "required": [
@@ -3111,9 +3070,6 @@
       "additionalProperties": false,
       "description": "Winning record payload held under `metadata/signed-replay-fields:record:<hash>`\nwhile a `file_required` record awaits its file.",
       "properties": {
-        "alternates": {
-          "writeOnly": true
-        },
         "created_by": {
           "type": [
             "string",
@@ -3693,6 +3649,7 @@
       "type": "object"
     },
     "SpoolEntryMetaRow": {
+      "additionalProperties": false,
       "description": "JSON header prefixed to each `accepted_entries/<sequence:020>` value.",
       "properties": {
         "file_bytes": {
@@ -3862,10 +3819,6 @@
       "additionalProperties": false,
       "description": "Record value row stored under `records/rk:<schema>:<key>` (version `v = 3`).",
       "properties": {
-        "alternates": {
-          "description": "Legacy pre-marked-field alternate map accepted on read and omitted on write.",
-          "writeOnly": true
-        },
         "fields": {
           "additionalProperties": true,
           "type": "object"
@@ -4404,7 +4357,7 @@
       "tag_size": 16,
       "version": 1
     },
-    "home_format": 16,
+    "home_format": 17,
     "identity_hash_algo_version": 4,
     "key_format_value": {
       "hex": "74797065642d72616e676573",
@@ -4415,8 +4368,8 @@
     "node_cleanup_version": 1,
     "private_lists_version": 1,
     "record_node_bytes": {
-      "hex": "666f726d61743d31360a686f6d653d6469736b2d72756e0a6361733d6469736b2d6361730a",
-      "utf8": "format=16\nhome=disk-run\ncas=disk-cas\n"
+      "hex": "666f726d61743d31370a686f6d653d6469736b2d72756e0a6361733d6469736b2d6361730a",
+      "utf8": "format=17\nhome=disk-run\ncas=disk-cas\n"
     },
     "record_profile": 14,
     "record_value_version": 3,

@@ -39,13 +39,16 @@ SYNTHETIC_DEV_CLOUD_API = "https://dev-proof.invalid"
 SYNTHETIC_DEV_ENV_JSON = json.dumps({"cloud_api": SYNTHETIC_DEV_CLOUD_API})
 
 
-def credentials(device):
-    """Saved credentials make the grant and link routes available. No cloud call is made."""
+def credentials(device, app_api_version=contract.APP_API_VERSION):
+    """Saved credentials make the grant and link routes available. No cloud call is made.
+
+    `app_api_version` None registers the app as a build before app API 2 does (no version)."""
     body = {"api_url": SYNTHETIC_DEV_CLOUD_API,
             "api_key": "ldc_" + secrets.token_hex(24)}
     with os.fdopen(os.open(device.node.home / "cloud-credentials.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle:
         json.dump(body, handle)
-    device.node.call("/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": APP, "access": {"read": [SHARED], "write": [SHARED], "extensions": ["databases"]}})
+    version = {} if app_api_version is None else {"app_api_version": app_api_version}
+    device.node.call("/api/apps/register", {**version, "app": APP, "access": {"read": [SHARED], "write": [SHARED], "extensions": ["databases"]}})
 
 
 def act(device, expect=200, **body):

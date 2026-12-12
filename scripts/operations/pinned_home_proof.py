@@ -1,20 +1,30 @@
 #!/usr/bin/env python3
-"""Prove two-way encrypted-home compatibility with the pinned 2026-12-11 nightly.
+"""Prove what `lastdb upgrade` does between the pinned 2026-12-11 nightly and the build under test.
+
+When both builds open the same home format, the home passes both ways: the pinned build writes, the
+candidate reads it and writes, and after a rollback the pinned build reads both records. When the
+candidate opens a newer home format (the pin is format 16), the upgrade is refused as a format change
+at `download`, the pinned build keeps serving, and the home is byte for byte as it was. A home moves
+across a format change only by the one-time copy (`lastdb home`, `home_copy_proof.py`).
 
 Run only in CI with a fresh synthetic home: `pinned_home_proof.py CANDIDATE_PAIR`.
 """
+import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tarfile
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from node_updater_host import (Fail, Host, KEY, SCHEMA, call, read_record, require, running_build,
                                say, seed_and_write)
+from upgrade_cross_format import prove_cross_format  # noqa: E402
 
 FORMAT_MANIFEST = Path(__file__).resolve().parents[2] / "contracts/snapshots/disk-format.manifest.json"
 # The pin is the nightly the primary ran when the strict contract landed: its upgrader checks
@@ -26,6 +36,8 @@ PIN = {
     "archive": "lastdb-aarch64-apple-darwin.tar.gz",
     "sha256": "53922f7620acee1cde610bdba4bca98e923cef7c2e17e39fd88da1e767390618",
 }
+# The home format the pinned nightly opens: its `--accepted-home-format` bytes.
+PINNED_MARKER = b"format=16\nhome=disk-run\ncas=disk-cas\n"
 PINNED_VERSION = PIN["version"]
 SECOND_KEY = "candidate-record"
 
@@ -68,17 +80,36 @@ def pinned_pair(folder):
     return folder
 
 
+def home_format(marker):
+    found = re.match(rb"format=(\d+)\n", marker)
+    require(found is not None, f"{marker!r} names no home format")
+    return int(found[1])
+
+
 def inspect(candidate, pinned):
+    """(candidate version, whether the candidate opens the pinned home format)."""
     def query(pair, flag):
         return subprocess.check_output([str(pair / "lastdbd"), flag], timeout=30)
 
     versions = json.loads(FORMAT_MANIFEST.read_bytes())["versions"]
     marker = bytes.fromhex(versions["record_node_bytes"]["hex"])
-    require(query(pinned, "--accepted-home-format") == marker,
-            "pinned nightly marker differs from the canonical disk format")
+    require(query(pinned, "--accepted-home-format") == PINNED_MARKER,
+            "pinned nightly marker differs from the format it was pinned for")
     require(query(candidate, "--accepted-home-format") == marker,
             "candidate marker differs from the canonical disk format")
-    return query(candidate, "--version").decode().split()[-1]
+    same = marker == PINNED_MARKER
+    require(same or home_format(marker) > home_format(PINNED_MARKER),
+            "a changed home marker must raise the home format number")
+    return query(candidate, "--version").decode().split()[-1], same
+
+
+def refused(candidate, pinned, candidate_version):
+    """The pinned build refuses the candidate as a format change and its home is unchanged."""
+    lines = []
+    shim = argparse.Namespace(daemon=str(candidate / "lastdbd"), cli=str(candidate / "lastdb"),
+                              revision=candidate_version)
+    prove_cross_format(None, {"daemon": pinned / "lastdbd", "tag": PIN["tag"]}, shim, lines)
+    return " ".join(lines)
 
 
 def run(candidate):
@@ -87,8 +118,13 @@ def run(candidate):
             f"candidate pair is incomplete: {candidate}")
     with tempfile.TemporaryDirectory(prefix="pinned-home-") as tmp:
         pinned = pinned_pair(Path(tmp) / "pinned")
-        candidate_version = inspect(candidate, pinned)
+        candidate_version, same_format = inspect(candidate, pinned)
         require(candidate_version != PINNED_VERSION, "expected a distinct build")
+        if not same_format:
+            result = refused(candidate, pinned, candidate_version)
+            say(result)
+            report(result)
+            return
         host = Host()
         host.env["LASTDB_APPS_ROOT"] = str(host.root / "apps")
         try:
@@ -128,9 +164,13 @@ def run(candidate):
         finally:
             host.cleanup()
         say(result)
-        if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
-            with open(summary, "a") as stream:
-                print(result, file=stream)
+        report(result)
+
+
+def report(result):
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a") as stream:
+            print(result, file=stream)
 
 
 if __name__ == "__main__":
