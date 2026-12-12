@@ -7,7 +7,9 @@ and report no queue-full refusal.
 import json
 import socket
 from pathlib import Path
+import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from v1_records import contract  # noqa: E402
 from record_app_api_calls import BY_ID
 from record_runs import require
@@ -73,10 +75,13 @@ def ok_read(reply):
 
 
 def exchange(sock, app):
-    payload = request_bytes(app)
+    body = {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}}]}
+    contract.check_request(contract.operation_for("POST", "/v1/read"), body)
+    payload = request_bytes(app, body)
     conns = []
     try:
         for _ in range(COUNT):
+            # contract-raw: hold forty connections open together to fill the app pool
             conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             conn.settimeout(30)
             conn.connect(str(sock))
@@ -86,29 +91,26 @@ def exchange(sock, app):
                 conn.sendall(payload)
             except OSError:
                 pass
-        return [read_reply(conn) for conn in conns]
+        return [read_reply(conn, body) for conn in conns]
     finally:
         for conn in conns:
             conn.close()
 
 
-def request_bytes(app):
-    body = json.dumps(
-        {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}}]},
-        separators=(",", ":"),
-    ).encode()
+def request_bytes(app, body):
+    raw_body = json.dumps(body, separators=(",", ":")).encode()
     head = (
         "POST /v1/read HTTP/1.1\r\n"
         "Content-Type: application/json\r\n"
-        f"Content-Length: {len(body)}\r\n"
+        f"Content-Length: {len(raw_body)}\r\n"
         f"X-LastDB-App: {app}\r\n"
         "Connection: close\r\n"
         "\r\n"
     )
-    return head.encode() + body
+    return head.encode() + raw_body
 
 
-def read_reply(conn):
+def read_reply(conn, request_body):
     raw = b""
     try:
         while len(raw) < 1_000_000:
@@ -121,8 +123,5 @@ def read_reply(conn):
     head, _, body = raw.partition(b"\r\n\r\n")
     parts = head.split(b"\r\n", 1)[0].split()
     status = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
-    try:
-        payload = json.loads(body) if body else {}
-    except json.JSONDecodeError:
-        payload = {}
+    payload = contract.check_exchange("POST", "/v1/read", request_body, status, body)
     return status, payload

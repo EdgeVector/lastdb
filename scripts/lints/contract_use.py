@@ -42,13 +42,23 @@ DatabasesSchema, or a contract request type.
 Comments and string literals are ignored. A file that imports a different type named
 `Value` (for example `toml::Value`) is checked only for the rules that do not depend on
 that name.
+
+Python scripts under `scripts/` are checked by `contract_scripts.py` (raw Unix
+HTTP to the node must go through the harness unless allowlisted). `main()` here
+runs that check after the Rust rules so CI keeps one entry point.
 """
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import re
 import sys
 from pathlib import Path
+
+_SCRIPTS_LINT = importlib.util.spec_from_file_location(
+    "contract_scripts", Path(__file__).resolve().with_name("contract_scripts.py"))
+contract_scripts = importlib.util.module_from_spec(_SCRIPTS_LINT)
+_SCRIPTS_LINT.loader.exec_module(contract_scripts)
 
 ROOT = Path(__file__).resolve().parents[2]
 DIRS = (
@@ -367,7 +377,9 @@ def main() -> int:
         return 1
     note = f" ({skipped} allowlisted)" if skipped else ""
     print(f"contract-use: OK {len(files)} files{note}")
-    return 0
+    if args.paths:
+        return 0
+    return contract_scripts.run()
 
 
 if __name__ == "__main__":
