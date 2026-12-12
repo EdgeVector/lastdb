@@ -47,7 +47,7 @@ impl FoldDB {
         let fills = self.db_ops.records().key_fills();
         let keys = schema.record_keys.as_ref();
         keys.into_iter()
-            .flat_map(|keys| &keys.alternates)
+            .flat_map(|keys| &keys.marked)
             .filter_map(|(name, key)| Some((name, key.fields.as_ref()?)))
             .map(|(name, key)| {
                 let fill = fills.state(&alternate_field_key_id(&schema.name, name, key));

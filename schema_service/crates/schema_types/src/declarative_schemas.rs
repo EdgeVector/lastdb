@@ -53,6 +53,23 @@ pub struct DeclarativeSchemaDefinition {
     pub owner_app_id: Option<String>,
 }
 
+/// The record-key bytes the identity hash covers: `{"primary":..,"alternates":{}}`.
+/// The empty `alternates` is part of the hash recipe only (no stored or wire form
+/// carries it), so every identity, and every app interface published with one,
+/// stays equal to the one a format-16 node computed.
+fn identity_keys_bytes(primary: &crate::record_keys::RecordKeyDefinition) -> Vec<u8> {
+    #[derive(Serialize)]
+    struct IdentityKeys<'a> {
+        primary: &'a crate::record_keys::RecordKeyDefinition,
+        alternates: lastdb_api::EmptyObject,
+    }
+    serde_json::to_vec(&IdentityKeys {
+        primary,
+        alternates: lastdb_api::EmptyObject,
+    })
+    .expect("record key definitions serialize")
+}
+
 impl DeclarativeSchemaDefinition {
     pub fn validate_field_name(name: &str) -> Result<(), String> {
         if matches!(name, "\u{1f}record" | "__record") {
@@ -184,7 +201,7 @@ impl DeclarativeSchemaDefinition {
         let mut hash = Sha256::new();
         hash.update(disk_format::crypto::SCHEMA_IDENTITY_DOMAIN);
         hash.update(format!("{:x}", hasher.finalize()).as_bytes());
-        hash.update(serde_json::to_vec(keys).expect("record key definitions serialize"));
+        hash.update(identity_keys_bytes(&keys.primary));
         if self.file_required {
             hash.update(b"\0file-required");
         }

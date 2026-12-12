@@ -93,7 +93,7 @@ impl Draft {
         mapping: SuppliesOnWrite<'m>,
     ) -> Result<Proposal<'m>, String> {
         keys.validate()?;
-        // Deserialize applies field_keys into record_keys.alternates, so compare
+        // Deserialize applies field_keys into record_keys.marked, so compare
         // the primary and the marks (plus any explicit Range alternates).
         let primary_differs = self
             .definition
@@ -106,7 +106,7 @@ impl Draft {
                 .as_ref()
                 .is_some_and(|existing| {
                     existing
-                        .alternates
+                        .marked
                         .values()
                         .any(|alternate| alternate.fields.is_none())
                 });
@@ -215,7 +215,7 @@ pub(crate) fn schema<'a>(
                 allow_absent: false,
                 fields: None,
             },
-            alternates: BTreeMap::new(),
+            marked: BTreeMap::new(),
         },
         &field_keys,
         SuppliesOnWrite {

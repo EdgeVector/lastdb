@@ -212,7 +212,7 @@ pub mod field_key_id {
     #[must_use]
     pub fn schema_key_id(schema: &crate::schema::types::Schema, name: &str) -> Option<String> {
         let keys = schema.record_keys.as_ref()?;
-        let key = keys.alternates.get(name)?.fields.as_ref()?;
+        let key = keys.marked.get(name)?.fields.as_ref()?;
         Some(alternate_field_key_id(&schema.name, name, key))
     }
 }

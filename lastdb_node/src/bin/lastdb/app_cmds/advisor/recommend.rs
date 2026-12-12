@@ -259,7 +259,7 @@ impl<'a, 'q> Layout<'a, 'q> {
         draft.proposal(
             RecordKeys {
                 primary: self.primary.key.clone(),
-                alternates: BTreeMap::new(),
+                marked: BTreeMap::new(),
             },
             &field_keys,
             SuppliesOnWrite {

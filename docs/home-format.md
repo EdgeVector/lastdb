@@ -230,7 +230,7 @@ database's.
 
 A format 17 home is made new and filled by the one-time copy, so it holds no
 file or row of an older build. Nothing in it is read in an older form: a schema
-whose `record_keys.alternates` names a key, a record, replay or spool row with an
+with an `alternates` member in `record_keys` (even an empty one), a record, replay or spool row with an
 `alternates` member, a registry row with `spec`, a bare `reclaim-named.json`
 map, a plaintext `local-file-refs.json` and a receipt that lists its
 dependencies without versions are each refused, not read past. The checks that
