@@ -56,7 +56,7 @@ around a red proof; fix the cause or the proof.
 The cloud matches the local store. For a personal database the relay
 holds the newest snapshot, the entries after its positions, and the files they name.
 After each snapshot the node asks the relay to drop what it covers (`log/trim`) and then
-sweeps every stored file that nothing names (`blob/list`, `blob/drop`; `lastdb backup
+sweeps every stored file that nothing names (`blob/list`, `blob/drop`; `lastdb cloud
 reclaim` asks for a sweep now). While a new snapshot uploads, the relay holds the old and
 the new one, and at no other time. The proof (`scripts/operations/personal_proof_reclaim.py`,
 step 23 of `personal_database_proof.py`, reference relay and DEV relay) fails when the
@@ -246,7 +246,7 @@ Rules:
 ### Scoped extension: Schema Advisor in the lastdb CLI
 
 Schema Advisor is built into the lastdb CLI rather than shipped as
-a separate registry app. This authorizes `lastdb app review|plan|recommend|rank|info|search|new`,
+a separate registry app. This authorizes `lastdb app review|search|new`,
 publish-time advice/links printing, the README/SDK pointers, and the CI proof:
 
 - `scripts/operations/app_advisor_proof.py`

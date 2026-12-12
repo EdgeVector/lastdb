@@ -44,7 +44,7 @@
 //! and digests in the manifest, and stream positions in the entry. It sees no
 //! key, value or schema name.
 //!
-//! When a snapshot is taken: on request (`lastdb backup snapshot`), and
+//! When a snapshot is taken: on request (`lastdb cloud snapshot`), and
 //! automatically once [`AUTO_SNAPSHOT_ENTRIES`] entries have been applied
 //! across all streams of this database since the last snapshot it took.
 
@@ -182,7 +182,7 @@ async fn upload(ctx: &Ctx<'_>, base: String, frozen: Frozen, request: Option<Str
 /// ends. A relay limit is not a failed turn: entries and writes go on, and the status names
 /// the problem. No new automatic attempt starts for a while.
 ///
-/// The status is recorded before the error file exists. `lastdb backup snapshot --wait`
+/// The status is recorded before the error file exists. `lastdb cloud snapshot --wait`
 /// returns as soon as that file is there, and a reader of `/api/status` in that moment
 /// must already see `blocked` rather than the state from before the attempt.
 fn failed(ctx: &Ctx<'_>, request: Option<&str>, error: String) -> Result<(), String> {

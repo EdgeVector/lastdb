@@ -2,7 +2,7 @@
 //! non-default databases once the data has been copied to another home.
 //!
 //! The copy gets a new database id, so nothing else holds this database's key. The node signs
-//! the same `database.reset` that `lastdb backup snapshot --erase-old-backup` sends for the
+//! the same `database.reset` that `lastdb cloud snapshot --erase-old-backup` sends for the
 //! default database, then stops syncing the database so no turn uploads it again. A database
 //! with members is refused: they read the relay copy.
 
@@ -15,7 +15,7 @@ use super::{cited, database::held_birth, Ctx, SyncDatabase};
 use crate::host::Host;
 use crate::log_sync::relay::RelayClient;
 
-const DEFAULT: &str = "the default database is erased with `lastdb backup snapshot --erase-old-backup` on the new home; name another database";
+const DEFAULT: &str = "the default database is erased with `lastdb cloud snapshot --erase-old-backup` on the new home; name another database";
 const SHARED: &str = "the database has members who read this relay copy; it was not erased";
 
 /// Erase what the relay holds of the owned database `selector` names. The database stops

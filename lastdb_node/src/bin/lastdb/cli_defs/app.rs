@@ -1,9 +1,6 @@
 //! App subcommands for the `lastdb` CLI.
 
-use super::{
-    AppInfoArgs, AppNewArgs, AppPlanArgs, AppRankArgs, AppRecommendArgs, AppReviewArgs,
-    AppSearchArgs,
-};
+use super::{AppNewArgs, AppReviewArgs, AppSearchArgs};
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
 
@@ -239,8 +236,6 @@ pub(crate) enum AppCommand {
     DevInstall(super::super::dev::InstallArgs),
     /// Show an app you own in the registry, including its private list location.
     Show(OwnerAppArgs),
-    /// Inspect a public app's signed registry listing and optional rank score.
-    Info(AppInfoArgs),
     /// Search public apps in the signed registry catalog.
     Search(AppSearchArgs),
     /// Discover and read an app's versioned agent instructions.
@@ -342,12 +337,6 @@ pub(crate) enum AppCommand {
     },
     /// Review a LastDB app manifest or a standalone schema draft.
     Review(AppReviewArgs),
-    /// Plan keys for a draft and print the declaration and app-side key mapping.
-    Plan(AppPlanArgs),
-    /// Recommend a key layout for the queries a new schema needs.
-    Recommend(AppRecommendArgs),
-    /// Print the verified signed registry ranking for a channel.
-    Rank(AppRankArgs),
     /// Inspect Origin App developer earnings or apply cleared balances as LastDB Cloud billing credits.
     Earnings(AppEarningsArgs),
     /// Scaffold a minimal LastDB app checkout.

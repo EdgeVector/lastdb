@@ -7,7 +7,7 @@ relay consumes even when it refuses the request, so a retry that reused the nonc
 The reference relay refuses a nonce it has seen when it is run for this step.
 
     daemon:   a sync turn meets the 429, sends the request again, and the turn does not fail.
-    restore:  `lastdb backup restore` meets the 429 and still restores every entry.
+    restore:  `lastdb cloud restore` meets the 429 and still restores every entry.
     quota:    the same 429 with the field `quota.bytes` is final: one request, one failure that
               carries the relay's message, and no home.
 """

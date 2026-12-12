@@ -88,8 +88,8 @@ def prove_cleaned(relay, pub, writers, databases, cli):
     """9. The publisher snapshots and sweeps every database of the run; the relay keeps exactly the newest snapshot."""
     cleaned = {}
     for name, database in databases.items():
-        snapshot = cli(pub, "backup", "snapshot", "--database", database, "--wait")
-        reclaim = cli(pub, "backup", "reclaim", "--database", database, "--wait")
+        snapshot = cli(pub, "cloud", "snapshot", "--database", database, "--wait")
+        reclaim = cli(pub, "cloud", "reclaim", "--database", database, "--wait")
         view = view_of(relay, pub, writers if database == pub.db else (pub,), database)
         stored, sealed, _ = check_exact(f"{name} after the last sweep", view)
         cleaned[name] = {"snapshot_seq": view["snapshot"]["writer_seq"], "relay_files": len(view["blobs"]),

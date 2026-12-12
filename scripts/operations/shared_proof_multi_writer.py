@@ -262,7 +262,7 @@ def deferred_bad_sig_reclaim(args, owner, a, b, reader, restored):
     applied(plain(b, "after-deferred-bad-sig", "honest B after deferred bad sig", b.db))
     converge((owner, a, b, reader, restored), "after-deferred-bad-sig",
              "honest B after deferred bad sig", b.key, b.key)
-    cli(owner, "backup", "reclaim", "--database", owner.db, "--wait")
+    cli(owner, "cloud", "reclaim", "--database", owner.db, "--wait")
     status_doc = owner.node.call("/api/status")[0]["status"]
     db_sync = (status_doc.get("cloud_sync") or {}).get("databases", {}).get(owner.db, {})
     require(not db_sync.get("last_turn_error"), f"owner sync turn errored after reclaim: {db_sync!r}")
@@ -304,10 +304,10 @@ def exercise(args, owner, a, b, reader, restored, joined_writer, expiring):
     converge((reader,), "attachment", "file", b.key, b.key)
     owner.node.start()
     converge((owner,), "attachment", "file", b.key, b.key)
-    cli(owner, "backup", "snapshot", "--database", owner.db, "--wait")
+    cli(owner, "cloud", "snapshot", "--database", owner.db, "--wait")
     snapshot = known(owner)
     require(snapshot and snapshot.get("streams", 0) >= 3, "the snapshot missed member positions")
-    cli(owner, "backup", "reclaim", "--database", owner.db, "--wait")
+    cli(owner, "cloud", "reclaim", "--database", owner.db, "--wait")
     join(owner, restored, "read")
     join(owner, joined_writer, "write")
     owner.node.stop()

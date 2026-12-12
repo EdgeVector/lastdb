@@ -136,7 +136,7 @@ class Relay:
 
 
 class Device:
-    """One real node. `home` is made by `backup init` or by `backup restore`, then the daemon starts on it."""
+    """One real node. `home` is made by `backup init` or by `cloud restore`, then the daemon starts on it."""
 
     def __init__(self, name, args, out, relay, node_class=Node):  # PreviousBuildNode for an older build
         self.name, self.args, self.relay = name, args, relay
@@ -172,7 +172,7 @@ class Device:
         return {**found[0], "databases": found, "peak_memory_bytes": report.get("peak_memory_bytes")}
 
     def restore_arguments(self, databases=()):
-        return ["backup", "restore", "--recovery-phrase-stdin", "--relay-url", self.relay.url, "--into",
+        return ["cloud", "restore", "--recovery-phrase-stdin", "--relay-url", self.relay.url, "--into",
                 str(self.node.home), "--json", *(a for database in databases for a in ("--database", database))]
 
     def restore_killed(self, phrase, delay):
@@ -191,7 +191,7 @@ class Device:
 
     def snapshot_now(self):
         """Ask the running daemon for a snapshot and wait until its entry is on the relay. Returns the report."""
-        return self.run(["backup", "snapshot", "--wait"],
+        return self.run(["cloud", "snapshot", "--wait"],
                         env={"LASTDB_SOCKET_PATH": str(self.node.socket), "LASTDB_HOME": str(self.node.home)})
 
     def start(self):

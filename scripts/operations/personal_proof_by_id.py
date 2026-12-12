@@ -71,7 +71,7 @@ def uploaded(device, database):
 def snapshot_of(device, database):
     """Ask the daemon for a snapshot of `database` and wait until its entry is on the relay."""
     env = {**device.cli_env(), "LASTDB_SOCKET_PATH": str(device.node.socket), "LASTDB_HOME": str(device.node.home)}
-    result = subprocess.run([str(device.cli), "backup", "snapshot", "--database", database, "--wait"],
+    result = subprocess.run([str(device.cli), "cloud", "snapshot", "--database", database, "--wait"],
                             capture_output=True, text=True, timeout=600, check=False, env=env)
     require(result.returncode == 0, f"{device.name}: backup snapshot of {database[:12]} failed: {result.stderr[-500:]}")
 

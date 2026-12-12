@@ -27,7 +27,7 @@ On the stable channel:
   back at any step. The steps are in [home-format-change.md](home-format-change.md).
 - **LastDB Cloud backup moves with the copy.** After the copy, the new home takes
   over the old home's cloud backup with
-  `lastdb backup snapshot --erase-old-backup --wait`. This erases the old
+  `lastdb cloud snapshot --erase-old-backup --wait`. This erases the old
   backup on the relay and cannot be undone, so keep the old home folder until a
   restore of the new backup works for you. Other databases you own get a new id
   in the copy; `lastdb home copy --erase-old-backup` erases their old copies (see

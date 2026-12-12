@@ -255,7 +255,7 @@ impl Node {
 
 /// Restore `database_ids` into a fresh home from `phrase`.
 ///
-/// Equivalent to `lastdb backup restore --recovery-phrase-stdin --into
+/// Equivalent to `lastdb cloud restore --recovery-phrase-stdin --into
 /// <home> --database <id>`. The destination mints a new device id. The phrase
 /// is not logged.
 ///

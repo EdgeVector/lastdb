@@ -190,7 +190,7 @@ once, after the copy and before it writes anything new:
 2. Start the new home with its cloud connection (step 9), then run:
 
    ```bash
-   lastdb backup snapshot --erase-old-backup --wait
+   lastdb cloud snapshot --erase-old-backup --wait
    ```
 
    The new home erases the old home's copy on the relay and publishes its own
@@ -212,9 +212,9 @@ you, [open an issue](https://github.com/EdgeVector/lastdb/issues/new/choose).
 The steps above handle the default database. Every other owned database has a new id on the new home, so:
 
 - **New backup.** Each copied database publishes its own first snapshot on the new home. After step 9, run
-  `lastdb backup snapshot --database <name> --wait` for each one and check `lastdb status`. That makes
+  `lastdb cloud snapshot --database <name> --wait` for each one and check `lastdb status`. That makes
   sure the database is backed up before you rely on a restore.
-- **Record the new ids.** A restore needs the id of each non-default database (`lastdb backup restore ... --database <id>`).
+- **Record the new ids.** A restore needs the id of each non-default database (`lastdb cloud restore ... --database <id>`).
   Use the new ids from the `copy` report, not the old ones.
 - **Erase the old copies.** `--erase-old-backup` on `lastdb home copy` erases the LastDB Cloud copy of each other
   database under its old id. The new home cannot do this (the copy has a new id), so the old node does it, and it

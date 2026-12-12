@@ -15,14 +15,10 @@ use usage_events::PropValue;
 /// sent before the home holds credentials (`cloud_signup_started`) go to that environment.
 pub(crate) fn hint_environment(home: Option<&Path>, cmd: Option<&Command>) {
     let flag = match cmd {
-        Some(
-            Command::Backup(BackupCommand::Connect(a))
-            | Command::Cloud(CloudCommand::Backup(BackupCommand::Connect(a))),
-        ) => a.dev.then_some("dev").or(a.env.as_deref()),
-        Some(
-            Command::Backup(BackupCommand::Restore(a))
-            | Command::Cloud(CloudCommand::Backup(BackupCommand::Restore(a))),
-        ) => a.env.as_deref(),
+        Some(Command::Cloud(CloudCommand::Backup(BackupCommand::Connect(a)))) => {
+            a.dev.then_some("dev").or(a.env.as_deref())
+        }
+        Some(Command::Cloud(CloudCommand::Backup(BackupCommand::Restore(a)))) => a.env.as_deref(),
         Some(Command::App(AppCommand::Publish(a))) => a.env.as_deref(),
         Some(Command::Setup(a)) => a.source.env.as_deref(),
         _ => None,
@@ -42,7 +38,7 @@ pub(crate) fn command_word(cmd: Option<&Command>) -> &'static str {
         Some(Command::Setup(_)) => "setup",
         Some(Command::Dev { .. }) => "dev",
         Some(Command::App(_)) => "app",
-        Some(Command::Cloud(CloudCommand::Backup(_)) | Command::Backup(_)) => "backup",
+        Some(Command::Cloud(CloudCommand::Backup(_))) => "backup",
         Some(Command::Cloud(_)) => "cloud",
         Some(Command::Upgrade(_) | Command::Service(_)) => "upgrade",
         Some(Command::Home { .. }) => "home",
@@ -150,7 +146,7 @@ type Event = (&'static str, Vec<(&'static str, PropValue)>);
 
 /// The event a command reports when it begins. Only a funnel start has one.
 pub(crate) fn start_event(cmd: Option<&Command>) -> Option<Event> {
-    let (Command::Backup(backup) | Command::Cloud(CloudCommand::Backup(backup))) = cmd? else {
+    let Command::Cloud(CloudCommand::Backup(backup)) = cmd? else {
         return None;
     };
     matches!(backup, BackupCommand::Connect(_)).then(|| ("cloud_signup_started", vec![]))
@@ -212,7 +208,7 @@ pub(crate) fn outcome_event(cmd: Option<&Command>, ok: bool) -> Option<Event> {
         return None;
     }
     match cmd {
-        Command::Backup(b) | Command::Cloud(CloudCommand::Backup(b)) => backup_event(b),
+        Command::Cloud(CloudCommand::Backup(b)) => backup_event(b),
         Command::Cloud(CloudCommand::Account(CloudAccountCommand::Payment(
             CloudPaymentCommand::Checkout { .. },
         ))) => Some(("cloud_checkout_started", vec![])),

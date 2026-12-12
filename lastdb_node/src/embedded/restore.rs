@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 use super::{run_on_worker, runtime, Node};
 
 /// Restore `database_ids` into a fresh `destination`, the way
-/// `lastdb backup restore --recovery-phrase-stdin --into <home> --database <id>`
+/// `lastdb cloud restore --recovery-phrase-stdin --into <home> --database <id>`
 /// does. The default database is included. The phrase is not logged.
 ///
 /// # Errors

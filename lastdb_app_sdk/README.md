@@ -46,16 +46,11 @@ advisor:
 ```sh
 lastdb app new my-app
 lastdb app review lastdb-app.json --env prod
-lastdb app plan examples/schema-advisor/issue.json --id issue_id \
-  --ordered project_id issue_created_at --env prod
-lastdb app recommend examples/schema-advisor/issue.json \
-  --queries examples/schema-advisor/issue-queries.json --env prod
 ```
 
 `lastdb app review` fetches and verifies the signed registry rank file (falling
 back to offline built-in vocabulary advice if the rank file cannot be reached),
-then reviews field names and types against the canonical vocabulary. Put the
-resulting declaration in `lastdb-app.json`. Publish prints the same advice as
+then reviews field names and types against the canonical vocabulary. Publish prints the same advice as
 warnings; it never blocks on them.
 
 ## Quickstart

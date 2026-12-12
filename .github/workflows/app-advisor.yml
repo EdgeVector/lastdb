@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   advisor:
-    name: lastdb app review / plan / recommend / rank / new
+    name: lastdb app review / search / new
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:

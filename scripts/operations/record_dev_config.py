@@ -33,7 +33,7 @@ def exercise(node, cli):
         ({**base, "registry_list_key_shared_with_prod": True}, "", True),
     ]
     for config, reason, allowed in cases:
-        result = subprocess.run([str(cli), "--data-dir", str(home), "backup", "connect",
+        result = subprocess.run([str(cli), "--data-dir", str(home), "cloud", "connect",
             "--existing", "--env", "dev", "--api-key-stdin", "--json"],
             input="synthetic-ci-only-not-a-cloud-key\n", env={**env, "LASTDB_DEV_ENVIRONMENTS_JSON": json.dumps(config)},
             capture_output=True, text=True, timeout=30, check=False)

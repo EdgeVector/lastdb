@@ -243,10 +243,6 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
         AppCommand::PublishKey { action } => publish_key::run(&home, action),
         AppCommand::DevInstall(args) => dev_install::install(&home, &args),
         AppCommand::Show(args) => owner_app::show_owned_app(&home, &args),
-        AppCommand::Info(args) => {
-            pin_app_env(&home, args.registry.env.as_deref())?;
-            advisor::info(&args)
-        }
         AppCommand::Search(args) => {
             pin_app_env(&home, args.registry.env.as_deref())?;
             advisor::search(&args)
@@ -289,18 +285,6 @@ pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Resu
         AppCommand::Review(args) => {
             pin_app_env(&home, args.registry.env.as_deref())?;
             advisor::review(&args)
-        }
-        AppCommand::Plan(args) => {
-            pin_app_env(&home, args.registry.env.as_deref())?;
-            advisor::plan(&args)
-        }
-        AppCommand::Recommend(args) => {
-            pin_app_env(&home, args.registry.env.as_deref())?;
-            advisor::recommend(&args)
-        }
-        AppCommand::Rank(args) => {
-            pin_app_env(&home, args.registry.env.as_deref())?;
-            advisor::rank(&args)
         }
         AppCommand::Earnings(args) => match args.action {
             Some(AppEarningsAction::Credit { amount_cents, json }) => {

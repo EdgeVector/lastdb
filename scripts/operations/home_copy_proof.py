@@ -218,7 +218,7 @@ def relay_streams(relay, database):
 def wait_for_device_trim(relay, database, device_id, seconds=90):
     """Wait until the old device stream's post-snapshot trim stops changing.
 
-    `backup snapshot --wait` returns once the snapshot entry is on the relay. A later sync
+    `cloud snapshot --wait` returns once the snapshot entry is on the relay. A later sync
     turn of the still-running node calls `log/trim` and drops the entries that snapshot
     covers. The floor moves, then the stored count falls (to zero when nothing was written
     after the snapshot). Two matching reads after the floor has moved means that call has
@@ -273,7 +273,7 @@ def cloud_first_start(args, previous, work):
         device.node.environment.update(synthetic_dev_env)
     try:
         phrase = old.init()
-        old.run(["--data-dir", str(old.node.home), "backup", "connect", "--existing", "--env", "dev",
+        old.run(["--data-dir", str(old.node.home), "cloud", "connect", "--existing", "--env", "dev",
                  "--api-key-stdin", "--json"], text=PLACEHOLDER_KEY, env=synthetic_dev_env)
         old.start()
         media = work / "cloud-media"
@@ -301,7 +301,7 @@ def cloud_first_start(args, previous, work):
         new.stop()
         print(f"C2. copied {copied['records_copied']} records to a new home with the same identity, "
               f"database {new.database[:12]}, no relay", flush=True)
-        new.run(["--data-dir", str(new.node.home), "backup", "connect", "--existing", "--env", "dev",
+        new.run(["--data-dir", str(new.node.home), "cloud", "connect", "--existing", "--env", "dev",
                  "--api-key-stdin", "--json"], text=PLACEHOLDER_KEY, env=synthetic_dev_env)
         started = time.monotonic()
         new.point_at(relay.url)
@@ -342,7 +342,7 @@ def cloud_first_start(args, previous, work):
             # The supported path: the old home is stopped, and the new home erases the old relay
             # copy (`database.reset`, relay protocol 9) and publishes its own first snapshot.
             old.stop()
-            report = new.run(["backup", "snapshot", "--wait", "--erase-old-backup"],
+            report = new.run(["cloud", "snapshot", "--wait", "--erase-old-backup"],
                              env={"LASTDB_SOCKET_PATH": str(new.node.socket), "LASTDB_HOME": str(new.node.home)})
             # The copy wrote nothing new, so the spool is empty: the proof is the first snapshot
             # this home published and what the relay holds now.

@@ -104,8 +104,8 @@ def swept(device, snapshot_seq, seconds=150):
 
 
 def reclaim_now(device):
-    """`lastdb backup reclaim --wait`: ask the running daemon for a sweep now. Returns its report."""
-    return device.run(["backup", "reclaim", "--wait"],
+    """`lastdb cloud reclaim --wait`: ask the running daemon for a sweep now. Returns its report."""
+    return device.run(["cloud", "reclaim", "--wait"],
                       env={"LASTDB_SOCKET_PATH": str(device.node.socket), "LASTDB_HOME": str(device.node.home)})
 
 
@@ -164,7 +164,7 @@ def refused_snapshot(relay, device):
     wait("the refusing home to upload its writes", uploaded)
     env = {k: v for k, v in os.environ.items() if not k.startswith("LASTDB")}
     env.update(LASTDB_SOCKET_PATH=str(device.node.socket), LASTDB_HOME=str(device.node.home))
-    asked = subprocess.run([str(device.cli), "backup", "snapshot", "--wait"], capture_output=True, text=True,
+    asked = subprocess.run([str(device.cli), "cloud", "snapshot", "--wait"], capture_output=True, text=True,
                            timeout=600, check=False, env=env)
     require(asked.returncode != 0 and "snapshot cannot be published" in asked.stderr,
             f"the snapshot request did not fail with the report: {asked.returncode} {asked.stderr[-800:]!r}")

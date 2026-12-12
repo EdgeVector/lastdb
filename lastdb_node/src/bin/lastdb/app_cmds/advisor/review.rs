@@ -1,15 +1,11 @@
-//! Review, plan, recommend, and rank entry points for `lastdb app`.
+//! The `lastdb app review` entry point and the advice a publish prints.
 
-use super::plan::DraftDocument;
 use super::registry::{prepare_definition, resolve_environment, RegistryClient, RegistrySnapshot};
-use crate::cli_defs::{
-    AdvisorRegistryArgs, AppPlanArgs, AppRankArgs, AppRecommendArgs, AppReviewArgs,
-};
+use crate::cli_defs::{AdvisorRegistryArgs, AppReviewArgs};
 use fold_db::schema::{schema_superset::incompatible_declaration_diffs, Schema};
 use lastdb_api::DatabasesSchema;
 use schema_service_core::{
     advice::{AdviceEvidence, AdviceFinding, AdviceKind, SchemaAdviceRequest},
-    ranking::RankDocument,
     SchemaServiceState,
 };
 use schema_types::DeclarativeSchemaDefinition;
@@ -20,13 +16,8 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::time::Duration;
 
-/// A command's output with the advisor findings for its draft added.
-#[derive(Serialize)]
-struct WithFindings<T> {
-    #[serde(flatten)]
-    body: T,
-    findings: Vec<AdviceFinding>,
-}
+/// A draft schema or app manifest as the author wrote it: any JSON value.
+type DraftDocument = serde_json::Value;
 
 /// One schema's findings in `lastdb app review --json`.
 #[derive(Serialize)]
@@ -190,16 +181,6 @@ fn advise_schema(
     Ok(advice.findings)
 }
 
-fn findings_for_draft(
-    draft: &DraftDocument,
-    registry: &AdvisorRegistryArgs,
-) -> Result<Vec<AdviceFinding>, String> {
-    let state = SchemaServiceState::from_builtin()?;
-    let snapshot = load_optional_snapshot(registry)?;
-    let dev_schemas = BTreeMap::new();
-    advise_schema(&state, snapshot.as_ref(), &dev_schemas, None, draft)
-}
-
 fn review_document(
     input: &DraftDocument,
     machine_readable: bool,
@@ -255,82 +236,6 @@ fn review_document(
 pub(crate) fn review(args: &AppReviewArgs) -> Result<(), String> {
     let input: DraftDocument = read_input(&args.input)?;
     review_document(&input, args.json, &args.registry)
-}
-
-pub(crate) fn plan(args: &AppPlanArgs) -> Result<(), String> {
-    let draft: DraftDocument = read_input(&args.input)?;
-    let proposal = super::plan::schema(&draft, &args.id, &args.ordered)?;
-    let findings = findings_for_draft(&draft, &args.registry)?;
-    let output = WithFindings {
-        body: proposal,
-        findings,
-    };
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?
-    );
-    Ok(())
-}
-
-pub(crate) fn recommend(args: &AppRecommendArgs) -> Result<(), String> {
-    if args.input == "-" && args.queries == "-" {
-        return Err("supply either the draft or the queries on standard input, not both".into());
-    }
-    let draft: DraftDocument = read_input(&args.input)?;
-    let queries: Vec<super::recommend::QueryInput> = read_input(&args.queries)?;
-    let recommendation = super::recommend::schema(&draft, &queries, args.primary.as_deref())?;
-    let findings = findings_for_draft(&draft, &args.registry)?;
-    let output = WithFindings {
-        body: recommendation,
-        findings,
-    };
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?
-    );
-    Ok(())
-}
-
-pub(crate) fn rank(args: &AppRankArgs) -> Result<(), String> {
-    let rank = client(&args.registry)?.load_rank()?;
-    if args.json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&rank).map_err(|error| error.to_string())?
-        );
-    } else {
-        print_rank(&rank);
-    }
-    Ok(())
-}
-
-fn print_rank(rank: &RankDocument) {
-    println!(
-        "channel={} api_version={} seq={} generated_at={} apps={} schemas={}",
-        rank.channel,
-        rank.api_version,
-        rank.seq,
-        rank.generated_at,
-        rank.apps.len(),
-        rank.schemas.len()
-    );
-    for app in &rank.apps {
-        println!(
-            "  app {} score={} indexer={} reader_writer={} adoption={}",
-            app.app_id, app.score, app.links.indexer, app.links.reader_writer, app.links.adoption
-        );
-    }
-    for schema in &rank.schemas {
-        println!(
-            "  schema {} score={} apps={} indexer={} reader_writer={} adoption={}",
-            schema.name,
-            schema.score,
-            schema.apps.len(),
-            schema.links.indexer,
-            schema.links.reader_writer,
-            schema.links.adoption
-        );
-    }
 }
 
 /// Run advisor findings for a manifest without failing the caller when rank

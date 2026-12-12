@@ -68,9 +68,9 @@ def cut_off(pub, cut, c, d, rest, kit, relay, gate):
     blocked.chmod(0o500)
     write(pub, kit.schema, "s7", "while-cut-off")
     kit.converge(rest, "s7", "while-cut-off", pub.key, pub.key)
-    cli(pub, "backup", "snapshot", "--database", pub.db, "--wait")
+    cli(pub, "cloud", "snapshot", "--database", pub.db, "--wait")
     seq = known(pub)["snapshot_seq"]
-    cli(pub, "backup", "reclaim", "--database", pub.db, "--wait")
+    cli(pub, "cloud", "reclaim", "--database", pub.db, "--wait")
     sent, before = sent_past_the_snapshot(pub, b, pub3, kit, relay, "7s", floor)
     gate.open = False
     time.sleep(2.5)

@@ -688,7 +688,7 @@ Revision 9 (`Feature::DatabaseReset`). `POST /relay/v1/database/reset` with
 keeps no tombstone, so the next `birth` of the same id is a first birth. It exists for a
 home copied across a home format change (`lastdb home`): the copy keeps the node identity
 and the database id, and the old home's streams on the relay would refuse its first
-snapshot. The node calls it only for `lastdb backup snapshot --erase-old-backup`, and
+snapshot. The node calls it only for `lastdb cloud snapshot --erase-old-backup`, and
 only as the first step of a first snapshot.
 
 - The form is `DatabaseResetRequest::check`: a 64-hex id, at most `MAX_RESET_HEADS`
