@@ -62,7 +62,7 @@ impl Stage<'_> {
                     answer.entries.len()
                 ));
             };
-            paged.extend(entry["device_id"].as_str().map(str::to_owned));
+            paged.insert(entry.header().device_id.to_hex());
             cursor = answer.cursor;
         }
         if paged != devices {

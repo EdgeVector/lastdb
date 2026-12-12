@@ -8,7 +8,7 @@
 /// There is exactly one version. Any change to a request, reply, error or route type in
 /// this crate (any change to the generated OpenAPI documents) changes this number in the
 /// same change. A client and a node agree on it; there is no supported range.
-pub const API_VERSION: u32 = 59;
+pub const API_VERSION: u32 = 60;
 
 /// The app API version an installed app is built against.
 ///

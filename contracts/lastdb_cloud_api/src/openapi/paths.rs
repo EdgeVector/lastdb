@@ -1,6 +1,7 @@
 //! Build OpenAPI `paths` from [`crate::route::ROUTES`]. Only prose lives here; every method,
 //! path, auth, body and schema name comes from the route table.
 
+use openapi_emit::{insert_operation, schema_ref};
 use serde_json::{json, Map, Value};
 
 use crate::mailbox::{
@@ -8,10 +9,6 @@ use crate::mailbox::{
     MAX_VOUCHER_LIFETIME_MS, PRESIGN_TTL_SECONDS, QUOTA_BYTES_FIELD, RATE_LIMITED_CODE,
 };
 use crate::route::{Auth, Body, ResponseBody, RouteInfo, ROUTES};
-
-fn schema_ref(name: &str) -> Value {
-    json!({ "$ref": format!("#/components/schemas/{name}") })
-}
 
 fn response_content(body: ResponseBody) -> Option<Value> {
     match body {
@@ -126,12 +123,12 @@ fn operation(route: &RouteInfo) -> Value {
 pub(super) fn paths() -> Map<String, Value> {
     let mut paths = Map::new();
     for route in ROUTES {
-        let item = paths
-            .entry(route.path.to_owned())
-            .or_insert_with(|| Value::Object(Map::new()));
-        if let Value::Object(item) = item {
-            item.insert(route.method.as_str().to_owned(), operation(route));
-        }
+        insert_operation(
+            &mut paths,
+            route.path,
+            route.method.as_str(),
+            operation(route),
+        );
     }
     paths
 }

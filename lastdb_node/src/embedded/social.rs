@@ -15,7 +15,7 @@ use fold_db::record_replacement::RecordTarget;
 use fold_db::record_value::stamp_revision;
 use fold_db::schema::types::field::HashRangeFilter;
 use fold_db::schema::types::{CasExpectation, KeyValue, Mutation, MutationType};
-use serde_json::Value;
+use lastdb_api::FieldValues;
 
 use super::member_write::{self, Path};
 use super::setup;
@@ -324,18 +324,15 @@ async fn mutation(
             record_json.len()
         ));
     }
-    let value: Value =
+    let fields: FieldValues =
         serde_json::from_str(record_json).map_err(|_| "the record is a JSON object".to_owned())?;
-    let Value::Object(map) = value else {
-        return Err("the record is a JSON object".into());
-    };
     Ok(Mutation::with_uuid(
         uuid::Uuid::new_v4().to_string(),
         RecordTarget {
             schema: schema.to_owned(),
             key: key.clone(),
         },
-        map.into_iter().collect::<HashMap<_, _>>(),
+        fields.0.into_iter().collect::<HashMap<_, _>>(),
         kind,
         expected,
     ))

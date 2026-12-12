@@ -10,8 +10,8 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use encrypted_mailbox::{
     AppEnvelope, ContractError, Hex32, ObjectHeader, Signed, StandaloneBody, StatementBody,
 };
+use lastdb_api::AnyJson;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use zeroize::Zeroizing;
 
 use super::MailboxError;
@@ -27,7 +27,7 @@ const STATEMENT_ENVELOPE_RESERVE: usize = 1024;
 pub(crate) struct AppStatement {
     pub(crate) app: String,
     pub(crate) purpose: String,
-    pub(crate) payload: Value,
+    pub(crate) payload: AnyJson,
 }
 
 impl StatementBody for AppStatement {
@@ -98,7 +98,7 @@ pub(crate) fn sign(
     key: &SigningKey,
     app: &str,
     purpose: &str,
-    payload: &Value,
+    payload: &AnyJson,
 ) -> Result<Zeroizing<Vec<u8>>, StatementError> {
     let mut counter = BoundedCount {
         used: 0,
@@ -132,7 +132,7 @@ pub(crate) fn verify(
     bytes: &[u8],
     app: &str,
     purpose: &str,
-) -> Result<(String, Value), StatementError> {
+) -> Result<(String, AnyJson), StatementError> {
     let signed: Signed<AppStatement> = serde_json::from_slice(bytes)
         .map_err(|_| StatementError::Invalid("invalid mailbox statement"))?;
     signed

@@ -2,6 +2,7 @@
 //! It is what `contracts/snapshots/lastdb-cloud-relay.openapi.json` holds; nothing else writes
 //! that file.
 
+use openapi_emit::{insert_operation, normalize_schemas, schema_ref, NormalizeOptions};
 use schemars::JsonSchema;
 use serde_json::{json, Map, Value};
 
@@ -34,22 +35,22 @@ struct Contract {
 pub fn document() -> Value {
     let root = serde_json::to_value(schemars::schema_for!(Contract))
         .expect("a JSON Schema is a JSON value");
-    let mut schemas = root
+    let raw = root
         .get("$defs")
         .or_else(|| root.get("definitions"))
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    for schema in schemas.values_mut() {
-        rewrite_refs(schema);
-        if let Some(object) = schema.as_object_mut() {
-            object.remove("$schema");
-        }
-    }
+    let schemas = normalize_schemas(raw, &NormalizeOptions::relay());
     let mut paths = Map::new();
     for info in ROUTES {
         let (path, item) = operation(info);
-        paths.insert(path, item);
+        // Each relay route is POST-only; the path item already holds the method.
+        if let Value::Object(methods) = item {
+            for (method, op) in methods {
+                insert_operation(&mut paths, &path, &method, op);
+            }
+        }
     }
     json!({
         "openapi": "3.1.0",
@@ -73,10 +74,6 @@ pub fn document() -> Value {
 
 fn header_param(name: &str, schema: &Value) -> Value {
     json!({ "name": name, "in": "header", "required": true, "schema": schema })
-}
-
-fn schema_ref(name: &str) -> Value {
-    json!({ "$ref": format!("#/components/schemas/{name}") })
 }
 
 fn operation(info: &RouteInfo) -> (String, Value) {
@@ -141,31 +138,4 @@ fn operation(info: &RouteInfo) -> (String, Value) {
             }
         }),
     )
-}
-
-fn rewrite_refs(value: &mut Value) {
-    match value {
-        Value::Object(object) => {
-            for (key, inner) in object.iter_mut() {
-                if key == "$ref" {
-                    if let Value::String(target) = inner {
-                        for prefix in ["#/$defs/", "#/definitions/"] {
-                            if let Some(name) = target.strip_prefix(prefix) {
-                                *target = format!("#/components/schemas/{name}");
-                                break;
-                            }
-                        }
-                    }
-                } else {
-                    rewrite_refs(inner);
-                }
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                rewrite_refs(item);
-            }
-        }
-        _ => {}
-    }
 }

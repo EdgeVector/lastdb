@@ -91,12 +91,11 @@ pub(crate) async fn log_append(
         }
         Err(field) => return Err(ApiError::invalid(field)),
     };
-    let signed = gate::parse_entries(entries)?;
     let mut grants = state.grants.lock().await;
-    let plan = gate::authorize_append(&grants, &db, &caller, &signed)?;
+    let plan = gate::authorize_append(&grants, &db, &caller, entries)?;
     let birth = grants.birth(&db).or(plan.birth());
-    check_member_lamport(birth, &caller, &signed)?;
-    crate::blob_reclaim::check_record_files(&state.store, &db, &req.database_id, &signed).await?;
+    check_member_lamport(birth, &caller, entries)?;
+    crate::blob_reclaim::check_record_files(&state.store, &db, &req.database_id, entries).await?;
     let (stored, duplicate) = state
         .store
         .append_entries(&req.database_id, entries)
@@ -277,11 +276,11 @@ fn fit_response(
             Some(segment.last_seq),
         ),
         ReadItem::Entry(entry) => {
-            let field = |name: &str| entry.get(name).and_then(Value::as_str).map(str::to_owned);
+            let header = entry.header();
             (
-                field("node_key"),
-                field("device_id"),
-                entry.get("writer_seq").and_then(Value::as_u64),
+                Some(header.node_key.to_hex()),
+                Some(header.device_id.to_hex()),
+                Some(header.writer_seq),
             )
         }
     };

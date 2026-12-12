@@ -1,71 +1,25 @@
-//! Normalize `schemars 1.x` output into the strict JSON Schema subset enforced by
-//! `scripts/ci/sdk_model.py` (the generated SDKs) and `scripts/operations/app_api_schema.py`.
+//! Normalize schemars output through the shared [`openapi_emit`] normalizer and attach
+//! LastDB-specific `x-lastdb-status-codes` on the Error schema.
 
 use std::collections::BTreeMap;
 
+use openapi_emit::{normalize_schema as shared_normalize, normalize_schemas, NormalizeOptions};
 use serde_json::{Map, Value};
 
 use crate::ErrorCode;
 
-/// A union whose branches may overlap sets this key to keep `anyOf`; every other `anyOf`
-/// becomes `oneOf`. The key itself is removed.
-const KEEP_ANY_OF: &str = "x-lastdb-keep-any-of";
-
 /// Normalize all component schemas and attach LastDB-specific vendor metadata (`x-lastdb-status-codes`).
-pub(super) fn schemas(mut raw: Map<String, Value>) -> Map<String, Value> {
-    for value in raw.values_mut() {
-        schema(value);
-    }
-    if let Some(Value::Object(error)) = raw.get_mut("Error") {
+pub(super) fn schemas(raw: Map<String, Value>) -> Map<String, Value> {
+    let mut out = normalize_schemas(raw, &NormalizeOptions::lastdb_api());
+    if let Some(Value::Object(error)) = out.get_mut("Error") {
         error.insert("x-lastdb-status-codes".to_owned(), error_status_codes());
     }
-    raw
+    out
 }
 
-/// Normalize one schema in place.
+/// Normalize one schema in place (query-parameter schemas).
 pub(super) fn schema(value: &mut Value) {
-    let Value::Object(obj) = value else {
-        return;
-    };
-    obj.remove("$schema");
-    obj.remove("format");
-    obj.remove("default");
-    let keep_any_of = obj.remove(KEEP_ANY_OF).is_some();
-    if !keep_any_of {
-        if let Some(branches) = obj.remove("anyOf") {
-            obj.insert("oneOf".to_owned(), branches);
-        }
-    }
-    if let Some(Value::String(target)) = obj.get_mut("$ref") {
-        for prefix in ["#/$defs/", "#/definitions/"] {
-            if let Some(name) = target.strip_prefix(prefix) {
-                *target = format!("#/components/schemas/{name}");
-                break;
-            }
-        }
-        // Only `$ref`, `description`, `title`, and `x-*` may sit beside `$ref`.
-        obj.retain(|key, _| {
-            matches!(key.as_str(), "$ref" | "description" | "title") || key.starts_with("x-")
-        });
-        return;
-    }
-    if let Some(Value::Object(props)) = obj.get_mut("properties") {
-        for prop in props.values_mut() {
-            schema(prop);
-        }
-    }
-    for key in ["items", "additionalProperties"] {
-        if let Some(inner) = obj.get_mut(key) {
-            schema(inner);
-        }
-    }
-    for key in ["oneOf", "anyOf", "allOf"] {
-        if let Some(Value::Array(branches)) = obj.get_mut(key) {
-            for branch in branches {
-                schema(branch);
-            }
-        }
-    }
+    shared_normalize(value, &NormalizeOptions::lastdb_api());
 }
 
 /// The codes of each HTTP status, read from [`ErrorCode::http_status`], with what each code means.

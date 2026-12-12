@@ -5,7 +5,6 @@
 //! Types that can carry plaintext or a secret do not implement `Debug`.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::define_literal_tag;
 use crate::tags::ConstTrue;
@@ -124,7 +123,7 @@ pub struct MailboxSignRequest {
     pub purpose: String,
     /// Any JSON value chosen by the app. Its JSON encoding must fit the signed statement cap.
     #[cfg_attr(feature = "schema", schemars(with = "AnyJson"))]
-    pub payload: Value,
+    pub payload: crate::AnyJson,
 }
 
 /// Verify a statement signed for the calling app and purpose.
@@ -276,7 +275,7 @@ pub struct MailboxVerifyReply {
     pub signer: String,
     /// The signed JSON value.
     #[cfg_attr(feature = "schema", schemars(with = "AnyJson"))]
-    pub payload: Value,
+    pub payload: crate::AnyJson,
 }
 
 /// seal reply.

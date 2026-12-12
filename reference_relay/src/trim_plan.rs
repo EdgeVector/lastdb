@@ -8,16 +8,16 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use mutation_log::SignedEntry;
 use relay_protocol::{
     error_fields, trim_keeps_birth, trim_permits, trim_refused, trim_stop, Holder, TrimItem,
 };
-use serde_json::Value;
 use tokio::fs;
 
 use crate::error::{ApiError, ApiResult};
 use crate::heads::{FloorFile, FLOOR_FILE};
-use crate::segment;
-use crate::store::{atomic_write, read_json, Store};
+use crate::segment::{self, StoredLogItem};
+use crate::store::{atomic_write, read_log_item, Store};
 
 pub(crate) struct TrimScope<'a> {
     pub(crate) store: &'a Store,
@@ -47,8 +47,31 @@ pub(crate) struct Plan {
     covered: Vec<u64>,
 }
 
-fn is_grant(entry: &Value) -> bool {
-    entry.get("kind").and_then(Value::as_str) == Some("grant")
+fn is_grant(item: &StoredLogItem) -> bool {
+    matches!(item, StoredLogItem::Entry(SignedEntry::Grant { .. }))
+}
+
+fn permits(is_snapshot: bool, item: &StoredLogItem) -> ApiResult<bool> {
+    match item {
+        StoredLogItem::Segment { .. } => Ok(trim_permits(is_snapshot, TrimItem::Segment)),
+        StoredLogItem::Entry(entry) => {
+            let value = serde_json::to_value(entry)
+                .map_err(|_| ApiError::invalid(error_fields::ENTRIES))?;
+            Ok(trim_permits(is_snapshot, TrimItem::of(&value)))
+        }
+    }
+}
+
+fn keeps_birth(first: Option<&StoredLogItem>, stop: u64) -> ApiResult<bool> {
+    match first {
+        None => Ok(trim_keeps_birth(None, stop)?),
+        Some(StoredLogItem::Segment { .. }) => Ok(trim_keeps_birth(Some(TrimItem::Segment), stop)?),
+        Some(StoredLogItem::Entry(entry)) => {
+            let value = serde_json::to_value(entry)
+                .map_err(|_| ApiError::invalid(error_fields::ENTRIES))?;
+            Ok(trim_keeps_birth(Some(TrimItem::of(&value)), stop)?)
+        }
+    }
 }
 
 pub(crate) async fn plan(
@@ -82,10 +105,10 @@ pub(crate) async fn plan(
     let floor = if through > current_floor {
         match fs::read(dir.join(format!("{through}.json"))).await {
             Ok(bytes) => {
-                let last: Value = serde_json::from_slice(&bytes)
+                let last: StoredLogItem = serde_json::from_slice(&bytes)
                     .map_err(|_| ApiError::invalid(error_fields::THROUGH))?;
                 let hash = segment::last_hash(&last)?;
-                let (first_seq, last_seq) = segment::covers(through, &last)?;
+                let (first_seq, last_seq) = segment::covers(through, &last);
                 let holder = Holder {
                     first_seq,
                     last_seq,
@@ -118,11 +141,11 @@ pub(crate) async fn plan(
     // read from 1 still finds it); a stream where the birth would go with later entries is
     // refused, because the floor would hide it.
     let first = if covered.first() == Some(&1) {
-        Some(read_json(&dir.join("1.json")).await?)
+        Some(read_log_item(&dir.join("1.json")).await?)
     } else {
         None
     };
-    if trim_keeps_birth(first.as_ref().map(TrimItem::of), dropped_through)? {
+    if keeps_birth(first.as_ref(), dropped_through)? {
         return Ok(Plan {
             writer: scope.writer.to_owned(),
             device: device.to_owned(),
@@ -132,8 +155,8 @@ pub(crate) async fn plan(
         });
     }
     for seq in &covered {
-        let item = read_json(&dir.join(format!("{seq}.json"))).await?;
-        if !trim_permits(is_snapshot, TrimItem::of(&item)) {
+        let item = read_log_item(&dir.join(format!("{seq}.json"))).await?;
+        if !permits(is_snapshot, &item)? {
             return Err(trim_refused().into());
         }
     }
@@ -157,8 +180,8 @@ async fn inside_segment(
     let above = stored_seqs(dir, through + 1, u64::MAX).await?;
     let holder = match above.first() {
         Some(key) => {
-            let item = read_json(&dir.join(format!("{key}.json"))).await?;
-            let (first_seq, last_seq) = segment::covers(*key, &item)?;
+            let item = read_log_item(&dir.join(format!("{key}.json"))).await?;
+            let (first_seq, last_seq) = segment::covers(*key, &item);
             Some(Holder {
                 first_seq,
                 last_seq,
@@ -172,7 +195,7 @@ async fn inside_segment(
     let Some(last) = below.last() else {
         return Ok(None);
     };
-    let item = read_json(&dir.join(format!("{last}.json"))).await?;
+    let item = read_log_item(&dir.join(format!("{last}.json"))).await?;
     Ok(Some((*last, segment::last_hash(&item)?)))
 }
 
@@ -210,12 +233,14 @@ pub(crate) async fn apply(
         let file = plan.dir.join(format!("{seq}.json"));
         let (entries, length) = match fs::read(&file).await {
             Ok(bytes) => {
-                let item = serde_json::from_slice::<Value>(&bytes).ok();
+                let item = serde_json::from_slice::<StoredLogItem>(&bytes).ok();
                 // A grant goes from the log, not from admission: keep it before the delete.
-                if let Some(grant) = item.as_ref().filter(|item| is_grant(item)) {
+                if let Some(StoredLogItem::Entry(grant)) =
+                    item.as_ref().filter(|item| is_grant(item))
+                {
                     keep_grant(scope, grant).await?;
                 }
-                match item.and_then(|item| segment::span(&item).ok().flatten()) {
+                match item.as_ref().and_then(segment::span) {
                     Some(span) => (span.last_seq - span.first_seq + 1, 0),
                     None => (1, bytes.len() as u64),
                 }
@@ -241,7 +266,7 @@ pub(crate) fn kept_grants_dir(root: &Path, database_id: &str) -> PathBuf {
     root.join("grants").join(database_id)
 }
 
-async fn keep_grant(scope: &TrimScope<'_>, grant: &Value) -> ApiResult<()> {
+async fn keep_grant(scope: &TrimScope<'_>, grant: &SignedEntry) -> ApiResult<()> {
     let dir = kept_grants_dir(&scope.store.root, scope.database_id);
     fs::create_dir_all(&dir)
         .await

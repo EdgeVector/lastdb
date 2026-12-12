@@ -4,7 +4,6 @@ use mutation_log::{
     verify_birth, verify_publisher_grant, DatabaseId, GrantState, Hex32, NodeKey, Operation,
     Refused, SignedEntry,
 };
-use serde_json::Value;
 
 use relay_protocol::error_fields;
 
@@ -36,16 +35,6 @@ impl AppendPlan {
 /// Parse a lowercase-hex id from a request or header.
 pub(crate) fn parse_id(s: &str, field: &str) -> ApiResult<Hex32> {
     Hex32::from_hex(&s.to_ascii_lowercase()).map_err(|_| ApiError::invalid(field))
-}
-
-/// Decode opaque entry JSON into signed entries (needed to read kind/stream).
-pub(crate) fn parse_entries(entries: &[Value]) -> ApiResult<Vec<SignedEntry>> {
-    entries
-        .iter()
-        .map(|v| {
-            serde_json::from_value(v.clone()).map_err(|_| ApiError::invalid(error_fields::ENTRIES))
-        })
-        .collect()
 }
 
 /// Ask the one admission rule (`mutation_log::admit`) with this relay's birth and grants, at

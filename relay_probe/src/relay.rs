@@ -75,20 +75,44 @@ impl RelayClient {
 
     /// `log.append`, split into relay-sized batches.
     pub async fn append(&self, entries: &[SignedEntry]) -> Result<(), String> {
-        let values = entries
-            .iter()
-            .map(serde_json::to_value)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("encode body: {e}"))?;
-        self.append_values(&values).await
-    }
-
-    /// `log.append` of entries as JSON, for an entry the product's types cannot express (a grant
-    /// with no `until_ms`).
-    pub async fn append_values(&self, values: &[Value]) -> Result<(), String> {
-        for chunk in values.chunks(APPEND_BATCH) {
+        for chunk in entries.chunks(APPEND_BATCH) {
             let request = LogAppendRequest::entries(self.database_hex.clone(), chunk.to_vec());
             self.call::<LogAppend>(&request).await?;
+        }
+        Ok(())
+    }
+
+    /// Probe-only quarantine: `log.append` of raw JSON that cannot deserialize as
+    /// `SignedEntry` (retired kinds, missing fields). Posts outside the typed request.
+    pub async fn append_values(&self, values: &[Value]) -> Result<(), String> {
+        let path = LogAppend::ROUTE.path();
+        for chunk in values.chunks(APPEND_BATCH) {
+            let body = serde_json::json!({
+                "database_id": self.database_hex,
+                "entries": chunk,
+            });
+            let raw = serde_json::to_vec(&body).map_err(|e| format!("encode body: {e}"))?;
+            let mut last = String::new();
+            let mut ok = false;
+            for attempt in 0..ATTEMPTS {
+                if attempt > 0 {
+                    backoff(attempt).await;
+                }
+                match self.post_once(path, &raw).await {
+                    Ok(_) => {
+                        ok = true;
+                        break;
+                    }
+                    Err(failure) if failure.retryable => {
+                        eprintln!("relay {path} try {}: {}", attempt + 1, failure.message);
+                        last = failure.message;
+                    }
+                    Err(failure) => return Err(failure.message),
+                }
+            }
+            if !ok {
+                return Err(last);
+            }
         }
         Ok(())
     }
@@ -140,8 +164,7 @@ impl RelayClient {
             .entries
             .into_iter()
             .map(|item| match item {
-                ReadItem::Entry(value) => serde_json::from_value::<SignedEntry>(value)
-                    .map_err(|e| format!("log.read entries: {e}")),
+                ReadItem::Entry(entry) => Ok(entry),
                 ReadItem::Segment { .. } => {
                     Err("log.read entries: a log segment, which this client does not read".into())
                 }

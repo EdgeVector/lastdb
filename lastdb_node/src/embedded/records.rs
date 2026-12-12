@@ -4,7 +4,7 @@
 //! string. `list` returns those primary keys. It is the key list of that
 //! schema, not a field filter.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use fold_db::fold_db_core::FoldDB;
@@ -12,7 +12,11 @@ use fold_db::record_replacement::RecordTarget;
 use fold_db::record_value::stamp_revision;
 use fold_db::schema::types::field::HashRangeFilter;
 use fold_db::schema::types::{CasExpectation, KeyValue, Mutation, MutationType, Schema};
-use serde_json::{json, Value};
+use lastdb_api::{
+    AppDeclareSchemaRequest, DatabasesSchema, DeclaredSchemaType, FieldValues,
+    SchemaFieldValueType, SchemaRecordKeyDefinition, SchemaRecordKeyKind, SchemaRecordKeys,
+};
+use serde_json::Value;
 
 use crate::host::Host;
 
@@ -74,16 +78,20 @@ async fn write(host: &Arc<Host>, namespace: &str, key: &str, body: &str) -> Resu
         ),
         None => (MutationType::Create, CasExpectation::Absent),
     };
-    let mut fields = HashMap::new();
-    fields.insert("id".to_owned(), Value::String(key.to_owned()));
-    fields.insert("body".to_owned(), Value::String(body.to_owned()));
+    let mut fields = FieldValues::default();
+    fields
+        .0
+        .insert("id".to_owned(), Value::String(key.to_owned()));
+    fields
+        .0
+        .insert("body".to_owned(), Value::String(body.to_owned()));
     let mutation = Mutation::with_uuid(
         uuid::Uuid::new_v4().to_string(),
         RecordTarget {
             schema: name,
             key: KeyValue::new(Some(key.to_owned()), None),
         },
-        fields,
+        fields.0.into_iter().collect::<HashMap<_, _>>(),
         kind,
         expected,
     );
@@ -164,8 +172,8 @@ async fn ensure_schema(store: &FoldDB, namespace: &str) -> Result<String, String
     {
         return Ok(name);
     }
-    let schema: Schema = serde_json::from_value(schema_json(&name, namespace))
-        .map_err(|error| format!("the app schema could not be built: {error}"))?;
+    let request = declare_request(&name, namespace);
+    let schema = prepared(request.schema, namespace, &name)?;
     store
         .schema_manager()
         .load_schema_internal(schema)
@@ -187,17 +195,58 @@ fn schema_name(namespace: &str) -> Result<String, String> {
     }
 }
 
-fn schema_json(name: &str, namespace: &str) -> Value {
-    json!({
-        "name": name,
-        "schema_type": "Hash",
-        "owner_app_id": namespace,
-        "record_keys": { "primary": { "kind": "hash" } },
-        "fields": ["id", "body"],
-        "field_types": { "id": "String", "body": "String" },
-        "field_descriptions": { "id": "record id", "body": "record body" },
-        "field_versions": { "id": 1, "body": 1 }
-    })
+fn declare_request(name: &str, namespace: &str) -> AppDeclareSchemaRequest {
+    AppDeclareSchemaRequest {
+        app_id: namespace.to_owned(),
+        schema: item_schema(name, namespace),
+        intent: None,
+        retention: None,
+    }
+}
+
+fn item_schema(name: &str, namespace: &str) -> DatabasesSchema {
+    DatabasesSchema {
+        name: name.to_owned(),
+        descriptive_name: None,
+        purpose_statement: None,
+        schema_type: Some(DeclaredSchemaType::Hash),
+        record_keys: SchemaRecordKeys {
+            primary: SchemaRecordKeyDefinition {
+                kind: SchemaRecordKeyKind::Hash,
+                allow_absent: None,
+                range_type: None,
+            },
+        },
+        file_required: false,
+        fields: vec!["id".into(), "body".into()],
+        field_classifications: BTreeMap::new(),
+        field_descriptions: BTreeMap::from([
+            ("id".into(), "record id".into()),
+            ("body".into(), "record body".into()),
+        ]),
+        field_interest_categories: BTreeMap::new(),
+        field_types: BTreeMap::from([
+            ("id".into(), SchemaFieldValueType::String),
+            ("body".into(), SchemaFieldValueType::String),
+        ]),
+        field_keys: BTreeMap::new(),
+        field_hashes: BTreeMap::new(),
+        field_versions: BTreeMap::from([("id".into(), 1), ("body".into(), 1)]),
+        field_declarations: BTreeMap::new(),
+        identity_hash: None,
+        identity_hash_algo_version: None,
+        owner_app_id: Some(namespace.to_owned()),
+    }
+}
+
+fn prepared(declared: DatabasesSchema, app_id: &str, name: &str) -> Result<Schema, String> {
+    let wire = schema_types::DeclarativeSchemaDefinition::from_declared(declared)
+        .map_err(|error| format!("{name}: {error}"))?;
+    let mut schema = Schema::from(wire);
+    schema
+        .normalize_owned_declaration("app_id", app_id)
+        .map_err(|error| format!("{name}: {error}"))?;
+    Ok(schema)
 }
 
 fn require_key(key: &str) -> Result<&str, String> {

@@ -6,14 +6,12 @@ use std::collections::BTreeMap;
 use axum::Json;
 use mutation_log::{DatabaseId, NodeKey, Operation};
 use relay_protocol::{error_fields, LogAppendAnswer, ReadItem, SegmentAppend, SegmentRef};
-use serde::Deserialize;
-use serde_json::Value;
 
 use crate::error::{ApiError, ApiResult};
 use crate::gate;
 use crate::handlers::AppState;
 use crate::presign;
-use crate::segment::{Appended, StoredSegment};
+use crate::segment::{Appended, StoredLogItem};
 use crate::store::now_ms;
 
 /// `log.append` of a segment: only the publisher, in order, naming a committed blob.
@@ -46,7 +44,7 @@ pub(crate) fn read_items(
     state: &AppState,
     origin: &str,
     database_id: &str,
-    stored: Vec<Value>,
+    stored: Vec<StoredLogItem>,
 ) -> ApiResult<Vec<ReadItem>> {
     stored
         .into_iter()
@@ -58,35 +56,35 @@ fn read_item(
     state: &AppState,
     origin: &str,
     database_id: &str,
-    item: Value,
+    item: StoredLogItem,
 ) -> ApiResult<ReadItem> {
-    let Some(stored) = item.get("segment") else {
-        return Ok(ReadItem::Entry(item));
-    };
-    let stored =
-        StoredSegment::deserialize(stored).map_err(|_| ApiError::invalid(error_fields::SEGMENT))?;
-    if !state
-        .store
-        .blob_exists(database_id, &stored.sha256, stored.bytes)
-    {
-        return Err(ApiError::not_found(error_fields::SEGMENT_SHA256));
+    match item {
+        StoredLogItem::Entry(entry) => Ok(ReadItem::Entry(entry)),
+        StoredLogItem::Segment { segment: stored } => {
+            if !state
+                .store
+                .blob_exists(database_id, &stored.sha256, stored.bytes)
+            {
+                return Err(ApiError::not_found(error_fields::SEGMENT_SHA256));
+            }
+            let (url, expires_at_ms) =
+                presign::make_get_url(origin, &state.secret, database_id, &stored.sha256, now_ms());
+            Ok(ReadItem::Segment {
+                segment: SegmentRef {
+                    node_key: stored.node_key,
+                    device_id: stored.device_id,
+                    first_seq: stored.first_seq,
+                    last_seq: stored.last_seq,
+                    last_hash: stored.last_hash,
+                    sha256: stored.sha256,
+                    bytes: stored.bytes,
+                    url,
+                    headers: BTreeMap::new(),
+                    expires_at_ms,
+                },
+            })
+        }
     }
-    let (url, expires_at_ms) =
-        presign::make_get_url(origin, &state.secret, database_id, &stored.sha256, now_ms());
-    Ok(ReadItem::Segment {
-        segment: SegmentRef {
-            node_key: stored.node_key,
-            device_id: stored.device_id,
-            first_seq: stored.first_seq,
-            last_seq: stored.last_seq,
-            last_hash: stored.last_hash,
-            sha256: stored.sha256,
-            bytes: stored.bytes,
-            url,
-            headers: BTreeMap::new(),
-            expires_at_ms,
-        },
-    })
 }
 
 /// The entries the items of a read hold: one for an entry, every entry of a segment.

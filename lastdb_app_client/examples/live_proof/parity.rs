@@ -20,7 +20,7 @@ use lastdb_app_client::lastdb_api::{
 use lastdb_app_client::{
     AppBindExtensionRequest, CallOptions, Client, Error, GENERATED_API_VERSION,
 };
-use serde_json::json;
+use serde_json::{Map, Value};
 
 use super::extras::{reply, Spy};
 use super::{check, first, get, records, text};
@@ -165,12 +165,17 @@ fn check_mailbox(parent: &Client, child: &Client) -> Result<(), String> {
         id.encryption_key.len() == 64 && id.node_key.len() == 64,
         "mailbox identity returns the typed identity reply",
     )?;
+    let greeting = {
+        let mut map = Map::new();
+        map.insert("msg".into(), Value::String("hello".into()));
+        Value::Object(map)
+    };
     let signed = child
         .mailbox_sign_action(
             &MailboxSignRequest {
                 action: MailboxActionSign,
                 purpose: "proof.greeting".into(),
-                payload: json!({ "msg": "hello" }),
+                payload: greeting.clone(),
             },
             &CallOptions::NONE,
         )
@@ -185,7 +190,7 @@ fn check_mailbox(parent: &Client, child: &Client) -> Result<(), String> {
         .map_err(|e| text(&e))?;
     let cross_verify = parent.mailbox_verify_action(&verify, &CallOptions::NONE);
     check(
-        verified.payload == json!({ "msg": "hello" }) && cross_verify.is_err(),
+        verified.payload == greeting && cross_verify.is_err(),
         "mailbox sign + verify succeeds in-app and refuses cross-app verification",
     )?;
 

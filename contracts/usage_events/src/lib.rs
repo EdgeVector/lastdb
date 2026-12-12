@@ -158,6 +158,7 @@ pub const EVENTS: &[EventSpec] = &[
 
 /// One property value: a bool, or a word from the property's fixed list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 pub enum PropValue {
     Bool(bool),
@@ -178,6 +179,7 @@ impl From<&str> for PropValue {
 
 /// The request body of `POST /v1/usage`: one event in its envelope.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct UsageEvent {
     pub install_id: String,

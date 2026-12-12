@@ -7,19 +7,16 @@
         "properties": {
           "absent": {
             "description": "Named digests with no committed blob.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "dropped": {
             "description": "Blobs dropped.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "released_bytes": {
             "description": "Their summed length, released from the publisher's stored bytes.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           }
@@ -72,13 +69,11 @@
         "properties": {
           "bytes": {
             "description": "The length of the blob.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "expires_at_ms": {
             "description": "When `url` stops working, unix milliseconds.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -86,7 +81,6 @@
             "additionalProperties": {
               "type": "string"
             },
-            "default": {},
             "description": "Headers to send with the GET, exactly as given.",
             "type": "object"
           },
@@ -177,7 +171,6 @@
         "properties": {
           "bytes": {
             "description": "The length of the blob.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -205,15 +198,15 @@
             "description": "The stage this answers."
           },
           "upload": {
-            "anyOf": [
+            "description": "On a begin for a blob the relay does not hold: where to upload it. Absent when the blob is\ncommitted already, and on a commit.",
+            "oneOf": [
               {
                 "$ref": "#/components/schemas/Upload"
               },
               {
                 "type": "null"
               }
-            ],
-            "description": "On a begin for a blob the relay does not hold: where to upload it. Absent when the blob is\ncommitted already, and on a commit."
+            ]
           }
         },
         "required": [
@@ -228,7 +221,6 @@
         "properties": {
           "bytes": {
             "description": "The length of the blob. A relay that holds a limit on one blob answers a larger begin with\n400 `invalid_request`, field `bytes`.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -274,7 +266,6 @@
         "properties": {
           "blobs_deleted": {
             "description": "Blobs this call erased.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -284,13 +275,11 @@
           },
           "entries_deleted": {
             "description": "Entries this call erased, those of erased segments included.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "released_bytes": {
             "description": "The stored bytes this call released from the publisher's account.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           }
@@ -359,7 +348,6 @@
           },
           "writer_seq": {
             "description": "Tip writer_seq.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           }
@@ -380,24 +368,22 @@
             "description": "The class of the refusal."
           },
           "field": {
-            "default": "",
             "description": "What it is about: a request field (`segment.first_seq`), a gate (`publisher`, `grant`), or\na provider (`provider.dynamo`).",
             "type": "string"
           },
           "grant": {
-            "anyOf": [
+            "description": "On 403 with field `grant`: the grant index the relay consulted, for diagnosis. A relay may\nleave it out.",
+            "oneOf": [
               {
                 "$ref": "#/components/schemas/GrantDenial"
               },
               {
                 "type": "null"
               }
-            ],
-            "description": "On 403 with field `grant`: the grant index the relay consulted, for diagnosis. A relay may\nleave it out."
+            ]
           },
           "minimum_version": {
             "description": "On 426: the lowest protocol version the relay serves.",
-            "format": "uint32",
             "minimum": 0,
             "type": [
               "integer",
@@ -521,7 +507,6 @@
             ]
           },
           "subjects": {
-            "default": [],
             "description": "The grant records consulted.",
             "items": {
               "$ref": "#/components/schemas/GrantSubject"
@@ -589,7 +574,6 @@
           },
           "writer_seq": {
             "description": "Proposal writer_seq.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           }
@@ -612,7 +596,6 @@
           },
           "stored": {
             "description": "Entries of this call the relay now holds, counting those it held already; for a segment,\nthe entries the segment holds. Equal to the entries sent when the call succeeds.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           }
@@ -631,7 +614,7 @@
             "type": "string"
           },
           "entries": {
-            "description": "Signed entries, each the JSON of a `mutation_log::SignedEntry`, in stream order.",
+            "description": "Signed entries, each a `mutation_log::SignedEntry`, in stream order.",
             "items": {
               "$ref": "#/components/schemas/SignedEntry"
             },
@@ -641,15 +624,15 @@
             ]
           },
           "segment": {
-            "anyOf": [
+            "description": "A log segment: entries whose bytes the caller put on the relay as one blob.",
+            "oneOf": [
               {
                 "$ref": "#/components/schemas/SegmentAppend"
               },
               {
                 "type": "null"
               }
-            ],
-            "description": "A log segment: entries whose bytes the caller put on the relay as one blob."
+            ]
           }
         },
         "required": [
@@ -744,7 +727,6 @@
           },
           "from_seq": {
             "description": "The first sequence number to read (default 1). A read of one device stream from a\nposition a trim dropped answers 410 `trimmed`.",
-            "format": "uint64",
             "minimum": 0,
             "type": [
               "integer",
@@ -753,7 +735,6 @@
           },
           "limit": {
             "description": "At most this many items (an entry or a segment each).",
-            "format": "uint32",
             "minimum": 0,
             "type": [
               "integer",
@@ -821,13 +802,11 @@
           },
           "entries_deleted": {
             "description": "Entries this call dropped, those of dropped segments included.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "released_bytes": {
             "description": "The stored length of the inline entries this call dropped.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           }
@@ -853,7 +832,6 @@
           },
           "writer_seq": {
             "description": "The sequence number of the snapshot entry.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           }
@@ -884,7 +862,8 @@
         "type": "object"
       },
       "ReadItem": {
-        "anyOf": [
+        "description": "One item of a `log.read` page.",
+        "oneOf": [
           {
             "description": "A stored log segment, in its place in the stream.",
             "properties": {
@@ -900,10 +879,9 @@
           },
           {
             "$ref": "#/components/schemas/SignedEntry",
-            "description": "One signed entry, the JSON of a `mutation_log::SignedEntry`."
+            "description": "One signed entry."
           }
-        ],
-        "description": "One item of a `log.read` page."
+        ]
       },
       "RelayUrl": {
         "description": "One relay URL object (OpenAPI).",
@@ -944,7 +922,6 @@
         "properties": {
           "bytes": {
             "description": "The length of the blob, at least 1.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -954,7 +931,6 @@
           },
           "first_seq": {
             "description": "The first entry's sequence number, at least 1.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -964,7 +940,6 @@
           },
           "last_seq": {
             "description": "The last entry's sequence number, at least `first_seq`.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -989,7 +964,6 @@
         "properties": {
           "bytes": {
             "description": "The length of the blob.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -999,13 +973,11 @@
           },
           "expires_at_ms": {
             "description": "When `url` stops working, unix milliseconds.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "first_seq": {
             "description": "The first entry's sequence number.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -1013,7 +985,6 @@
             "additionalProperties": {
               "type": "string"
             },
-            "default": {},
             "description": "Headers to send with the GET, exactly as given.",
             "type": "object"
           },
@@ -1023,7 +994,6 @@
           },
           "last_seq": {
             "description": "The last entry's sequence number.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -1061,7 +1031,6 @@
             "properties": {
               "authored_at_ms": {
                 "description": "Wall clock of the write, in milliseconds. Display only.",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -1087,7 +1056,6 @@
               },
               "lamport": {
                 "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -1120,7 +1088,6 @@
               },
               "writer_seq": {
                 "description": "Gapless sequence within the stream (≥ 1).",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1148,7 +1115,6 @@
             "properties": {
               "authored_at_ms": {
                 "description": "Wall clock of the write, in milliseconds. Display only.",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -1161,30 +1127,29 @@
                 "description": "Device stream id."
               },
               "file": {
-                "anyOf": [
+                "description": "Optional file ref.",
+                "oneOf": [
                   {
                     "$ref": "#/components/schemas/MutationFileRef"
                   },
                   {
                     "type": "null"
                   }
-                ],
-                "description": "Optional file ref."
+                ]
               },
               "grant_at_device": {
-                "anyOf": [
+                "description": "Grant device binding. Rejected on a proposal and unused on direct entries.",
+                "oneOf": [
                   {
                     "$ref": "#/components/schemas/Hex32"
                   },
                   {
                     "type": "null"
                   }
-                ],
-                "description": "Grant device binding. Rejected on a proposal and unused on direct entries."
+                ]
               },
               "grant_at_seq": {
                 "description": "Grant seq binding. Rejected on a proposal and unused on direct entries.",
-                "format": "uint64",
                 "minimum": 0,
                 "type": [
                   "integer",
@@ -1192,15 +1157,15 @@
                 ]
               },
               "incorporated_from": {
-                "anyOf": [
+                "description": "Optional incorporation of a proposal.",
+                "oneOf": [
                   {
                     "$ref": "#/components/schemas/IncorporatedFrom"
                   },
                   {
                     "type": "null"
                   }
-                ],
-                "description": "Optional incorporation of a proposal."
+                ]
               },
               "kind": {
                 "const": "data",
@@ -1208,7 +1173,6 @@
               },
               "lamport": {
                 "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -1245,7 +1209,6 @@
               },
               "writer_seq": {
                 "description": "Gapless sequence within the stream (≥ 1).",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1272,7 +1235,6 @@
             "properties": {
               "authored_at_ms": {
                 "description": "Wall clock of the write, in milliseconds. Display only.",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -1282,13 +1244,11 @@
               },
               "blob_size": {
                 "description": "Encrypted blob length in bytes.",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               },
               "change_count": {
                 "description": "Inner direct data changes (must match decrypted body).",
-                "format": "uint32",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -1301,19 +1261,18 @@
                 "description": "Device stream id."
               },
               "grant_at_device": {
-                "anyOf": [
+                "description": "Grant device binding. Bundles are the publisher's, so this is absent.",
+                "oneOf": [
                   {
                     "$ref": "#/components/schemas/Hex32"
                   },
                   {
                     "type": "null"
                   }
-                ],
-                "description": "Grant device binding. Bundles are the publisher's, so this is absent."
+                ]
               },
               "grant_at_seq": {
                 "description": "Grant seq binding. Bundles are the publisher's, so this is absent.",
-                "format": "uint64",
                 "minimum": 0,
                 "type": [
                   "integer",
@@ -1326,7 +1285,6 @@
               },
               "lamport": {
                 "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -1355,7 +1313,6 @@
               },
               "writer_seq": {
                 "description": "Gapless sequence within the stream (≥ 1).",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1383,7 +1340,6 @@
             "properties": {
               "authored_at_ms": {
                 "description": "Wall clock of the write, in milliseconds. Display only.",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -1405,7 +1361,6 @@
               },
               "lamport": {
                 "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -1423,7 +1378,6 @@
               },
               "renew_until_ms": {
                 "description": "Renew-until: the owner's intent, in milliseconds since the epoch. An owner\ndevice renews the grant while this is ahead; removing a member sets it to\nnow. Nothing enforces it; only `until_ms` counts. Absent: the grant carries\nno renewal intent, and its signed bytes are those of a grant without it.",
-                "format": "uint64",
                 "minimum": 0,
                 "type": [
                   "integer",
@@ -1447,13 +1401,11 @@
               },
               "until_ms": {
                 "description": "The grant end: milliseconds since the epoch (exclusive). Every grant has\none; a grant without it does not decode. A relay stops serving the\ngrantee at this time by its own clock. Renewal is a later grant.",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               },
               "writer_seq": {
                 "description": "Gapless sequence within the stream (≥ 1).",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1481,7 +1433,6 @@
             "properties": {
               "authored_at_ms": {
                 "description": "Wall clock of the write, in milliseconds. Display only.",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -1503,7 +1454,6 @@
               },
               "lamport": {
                 "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -1532,7 +1482,6 @@
               },
               "writer_seq": {
                 "description": "Gapless sequence within the stream (≥ 1).",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1558,7 +1507,6 @@
             "properties": {
               "authored_at_ms": {
                 "description": "Wall clock of the write, in milliseconds. Display only.",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -1576,7 +1524,6 @@
               },
               "lamport": {
                 "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -1609,7 +1556,6 @@
               },
               "writer_seq": {
                 "description": "Gapless sequence within the stream (≥ 1).",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1635,7 +1581,6 @@
             "properties": {
               "authored_at_ms": {
                 "description": "Wall clock of the write, in milliseconds. Display only.",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -1653,7 +1598,6 @@
               },
               "lamport": {
                 "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -1689,7 +1633,6 @@
               },
               "writer_seq": {
                 "description": "Gapless sequence within the stream (≥ 1).",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1715,7 +1658,6 @@
             "properties": {
               "authored_at_ms": {
                 "description": "Wall clock of the write, in milliseconds. Display only.",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -1733,7 +1675,6 @@
               },
               "lamport": {
                 "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -1769,7 +1710,6 @@
               },
               "writer_seq": {
                 "description": "Gapless sequence within the stream (≥ 1).",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1795,7 +1735,6 @@
             "properties": {
               "authored_at_ms": {
                 "description": "Wall clock of the write, in milliseconds. Display only.",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -1813,13 +1752,11 @@
               },
               "lamport": {
                 "description": "The order value: a time in milliseconds, above the previous entry of the\nstream and every cited entry, and below [`crate::LAMPORT_LIMIT`].",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               },
               "manifest_bytes": {
                 "description": "Length of the manifest blob in bytes.",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               },
@@ -1859,7 +1796,6 @@
               },
               "writer_seq": {
                 "description": "Gapless sequence within the stream (≥ 1).",
-                "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1890,7 +1826,6 @@
         "properties": {
           "bytes": {
             "description": "Length of the file in bytes (strictly positive; relays do not store empty blobs).",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -1927,7 +1862,6 @@
           },
           "version": {
             "description": "Format version. Writers always name [`MANIFEST_VERSION`]; manifests stored by earlier\nnodes omit it and read as that version. Their bytes are kept as stored, since a snapshot\nentry names the manifest by digest.",
-            "format": "uint32",
             "minimum": 0,
             "type": [
               "integer",
@@ -1954,24 +1888,22 @@
           },
           "order": {
             "description": "Order value (`lamport`) of that entry.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "writer_key": {
-            "anyOf": [
+            "description": "Signer of this stream. Omitted for a stream signed by the snapshot publisher.",
+            "oneOf": [
               {
                 "$ref": "#/components/schemas/Hex32"
               },
               {
                 "type": "null"
               }
-            ],
-            "description": "Signer of this stream. Omitted for a stream signed by the snapshot publisher."
+            ]
           },
           "writer_seq": {
             "description": "Last `writer_seq` of that stream that the snapshot holds.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           }
@@ -1998,7 +1930,6 @@
           },
           "head_seq": {
             "description": "The highest sequence number such that every one from 1 up to it is stored.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -2049,7 +1980,6 @@
           },
           "writer_seq": {
             "description": "The sequence number.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           }
@@ -2066,7 +1996,6 @@
         "properties": {
           "expires_at_ms": {
             "description": "When `url` stops working, unix milliseconds.",
-            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -2074,7 +2003,6 @@
             "additionalProperties": {
               "type": "string"
             },
-            "default": {},
             "description": "Headers to send with the PUT.",
             "type": "object"
           },
@@ -2094,7 +2022,7 @@
   "info": {
     "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types under `contracts/relay_protocol` or `contracts/mutation_log`. Behavior: docs/designs/relay-protocol.md. Every request object and every answer object is closed: an unknown field is refused.",
     "title": "LastDB relay protocol",
-    "version": "1.12"
+    "version": "1.13"
   },
   "openapi": "3.1.0",
   "paths": {

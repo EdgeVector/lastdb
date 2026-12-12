@@ -13,14 +13,15 @@ use std::sync::Arc;
 use axum::body::Bytes;
 use axum::extract::{Extension, State};
 use axum::Json;
-use mutation_log::{verify_named_snapshot, NodeKey, Operation, SignedEntry, SnapshotBody};
+use mutation_log::{verify_named_snapshot, NodeKey, Operation, SnapshotBody};
 use relay_protocol::{error_fields, trim_permits, LogTrim, LogTrimAnswer, TrimItem};
 
 use crate::auth::Caller;
 use crate::error::{ApiError, ApiResult};
 use crate::gate;
 use crate::handlers::{parse_verified, AppState};
-use crate::store::{read_json, Store};
+use crate::segment::StoredLogItem;
+use crate::store::{read_log_item, Store};
 use crate::trim_plan::{apply, plan, TrimScope};
 
 pub(crate) async fn log_trim(
@@ -46,13 +47,15 @@ pub(crate) async fn log_trim(
         let retained = scope
             .stream_dir(&req.device_id)
             .join(format!("{}.json", snap_floor + 1));
-        let entry = read_json(&retained)
+        let item = read_log_item(&retained)
             .await
             .map_err(|_| ApiError::invalid(error_fields::KIND))?;
-        if entry.get("segment").is_some() {
+        let StoredLogItem::Entry(entry) = &item else {
             return Err(ApiError::forbidden(error_fields::NAMESPACE));
-        }
-        if !trim_permits(true, TrimItem::of(&entry)) {
+        };
+        let value =
+            serde_json::to_value(entry).map_err(|_| ApiError::invalid(error_fields::KIND))?;
+        if !trim_permits(true, TrimItem::of(&value)) {
             return Err(ApiError::invalid(error_fields::KIND));
         }
         return Ok(Json(LogTrimAnswer {
@@ -169,15 +172,13 @@ pub(crate) async fn snapshot_entry(
     let (entries, _) = store
         .read_entries(req.database_id, writer, req.device_id, req.writer_seq, 1)
         .await?;
-    let value = entries
+    let item = entries
         .into_iter()
         .next()
         .ok_or_else(|| ApiError::not_found(error_fields::WRITER_SEQ))?;
-    if value.get("segment").is_some() {
+    let StoredLogItem::Entry(entry) = item else {
         return Err(ApiError::forbidden(error_fields::NAMESPACE));
-    }
-    let entry: SignedEntry =
-        serde_json::from_value(value).map_err(|_| ApiError::invalid(error_fields::ENTRIES))?;
+    };
     let db = gate::parse_id(req.database_id, error_fields::KIND)?;
     let publisher = gate::parse_id(writer, error_fields::KIND)?;
     let device = gate::parse_id(req.device_id, error_fields::KIND)?;

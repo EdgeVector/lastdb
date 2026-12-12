@@ -14,6 +14,10 @@ pub const PAYMENTS_CHECKOUT_PATH: &str = "/api/auth/payments/checkout";
 pub const PAYMENTS_PORTAL_PATH: &str = "/api/auth/payments/portal";
 /// Developer API keys CRUD endpoint (`POST`, `GET`, `DELETE`).
 pub const DEVELOPER_API_KEYS_PATH: &str = "/api/developer/api-keys";
+/// Developer API key validation endpoint used by the app registry (`POST`).
+pub const DEVELOPER_VALIDATE_KEY_PATH: &str = "/api/developer/validate-key";
+/// Anonymous usage event ingest endpoint (`POST`).
+pub const USAGE_PATH: &str = "/v1/usage";
 /// Developer Origin App earnings summary endpoint (`GET`).
 pub const DEVELOPER_EARNINGS_PATH: &str = "/api/developer/earnings";
 /// Developer LastDB Cloud billing credit application endpoint (`POST`).
@@ -117,6 +121,37 @@ pub struct PaymentStatusResponse {
 pub struct PaymentHostedUrlResponse {
     pub ok: bool,
     pub url: String,
+}
+
+/// Request body for `POST /api/developer/validate-key`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct DeveloperKeyValidateRequest {
+    /// Developer API key (`ldc_<48 hex>`; older keys `em_<48 hex>`).
+    pub api_key: String,
+}
+
+/// 2xx response body for `POST /api/developer/validate-key`.
+///
+/// `ok` is always true on HTTP 200. `valid` is whether the key may publish.
+/// When `valid` is true, `user_hash` is set and optional `delegate_key` /
+/// `app_id` bindings are echoed. When `valid` is false, `error` names the
+/// refusal and the binding fields are absent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct DeveloperKeyValidateResponse {
+    pub ok: bool,
+    pub valid: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegate_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_id: Option<String>,
 }
 
 /// Request body for `POST /api/developer/api-keys`.

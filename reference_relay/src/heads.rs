@@ -286,14 +286,14 @@ impl Heads {
             let Ok(bytes) = fs::read(&path).await else {
                 continue;
             };
-            let Ok(item) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            let Ok(item) = serde_json::from_slice::<crate::segment::StoredLogItem>(&bytes) else {
                 continue;
             };
-            if let Ok(Some(span)) = crate::segment::span(&item) {
+            if let Some(span) = crate::segment::span(&item) {
                 self.record_segment(&db, &writer, &device, span);
                 continue;
             }
-            let Ok(entry) = serde_json::from_value::<SignedEntry>(item) else {
+            let crate::segment::StoredLogItem::Entry(entry) = item else {
                 continue;
             };
             if let Ok(hash) = entry_hash(&entry) {
@@ -335,11 +335,9 @@ impl Heads {
     }
 }
 
-/// The entry hash of an opaque stored entry, as 64 lowercase hex characters.
-pub(crate) fn hash_of(entry: &serde_json::Value) -> ApiResult<String> {
-    let signed: SignedEntry = serde_json::from_value(entry.clone())
-        .map_err(|_| ApiError::invalid(error_fields::ENTRIES))?;
-    entry_hash(&signed)
+/// The entry hash of a signed entry, as 64 lowercase hex characters.
+pub(crate) fn hash_of(entry: &SignedEntry) -> ApiResult<String> {
+    entry_hash(entry)
         .map(|hash| hash.to_hex())
         .map_err(|_| ApiError::invalid(error_fields::ENTRIES))
 }

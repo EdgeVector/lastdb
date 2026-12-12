@@ -1,0 +1,21 @@
+[package]
+autotests = false
+name = "openapi_emit"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+description = "Shared route-table-to-OpenAPI helpers: schema $ref, path merge, and one schemars normalizer (anyOf→oneOf, x-lastdb-* keep flag, $ref rewrite). No I/O."
+
+[lib]
+test = false
+doctest = false
+bench = false
+
+[features]
+default = []
+
+[dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

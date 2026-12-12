@@ -17,7 +17,7 @@ use lastdb_app_client::{
     ApiError, CallOptions, ChangesRequest, Client, Error, ErrorReason, ReadItem, ReadRequest,
     ReadResult, WriteItem, WriteReply, WriteRequest,
 };
-use serde_json::{json, Map};
+use serde_json::{Map, Number, Value};
 
 #[path = "live_proof/extras.rs"]
 mod extras;
@@ -48,9 +48,9 @@ fn key(hash: &str) -> KeyInput {
 
 fn item(id: &str, state: &str, n: u32) -> FieldValues {
     let mut fields = Map::new();
-    fields.insert("id".into(), json!(id));
-    fields.insert("state".into(), json!(state));
-    fields.insert("n".into(), json!(n));
+    fields.insert("id".into(), Value::String(id.to_owned()));
+    fields.insert("state".into(), Value::String(state.to_owned()));
+    fields.insert("n".into(), Value::Number(Number::from(n)));
     FieldValues(fields)
 }
 
