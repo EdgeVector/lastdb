@@ -1,7 +1,7 @@
 """Generate an SDK app that uses the same manifest in development and in the registry."""
 
 
-STARTER_SDK_VERSION = "1.0.0"
+STARTER_SDK_VERSION = "2.0.0"
 STARTER_SKILL_DIR = "skills/notes-usage"
 
 STARTER_APP = """\

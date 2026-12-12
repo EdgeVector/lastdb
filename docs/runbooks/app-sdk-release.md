@@ -79,10 +79,10 @@ Changes to either SDK run the packaging checks on pull requests.
 ## Pin and update the SDK in an app
 
 Pin the published npm package exactly in `package.json`. This command adds
-version 1.0.0 and updates `bun.lock`.
+version 2.0.0 and updates `bun.lock`.
 
 ```sh
-bun add --exact @lastdb/app-sdk@1.0.0
+bun add --exact @lastdb/app-sdk@2.0.0
 ```
 
 Commit `package.json` and `bun.lock` together. The app registry installs with
@@ -92,7 +92,7 @@ For Rust, pin the published crates.io release under `[dependencies]` in
 `Cargo.toml`.
 
 ```toml
-lastdb_app_client = "=1.0.0"
+lastdb_app_client = "=2.0.0"
 ```
 
 Commit `Cargo.toml` and `Cargo.lock` together. Use the same exact pin format
