@@ -134,7 +134,10 @@ async fn owner<T>(
     if !ctx.is_owner {
         return Err(Refusal::Owner(Error::new(ErrorCode::NotFound, "not found")));
     }
-    within_budget(ctx, budget, handler)
+    // The owner handlers' futures are large (create and accept run the log-sync birth and
+    // catch-up). Inline in this handler's future they overflow the stack of the app socket
+    // task; on the heap they do not, as on the owner route's own path.
+    within_budget(ctx, budget, Box::pin(handler))
         .await
         .map_err(Refusal::Owner)
 }

@@ -4080,6 +4080,120 @@
       ],
       "type": "object"
     },
+    "UpgradeAckTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "acked": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "database": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "database",
+        "acked"
+      ],
+      "type": "object"
+    },
+    "UpgradeApp": {
+      "additionalProperties": false,
+      "description": "One installed app: the reads through a declared key that the old build served, and\nwhether its own probe passed.",
+      "properties": {
+        "app": {
+          "type": "string"
+        },
+        "probe_ok": {
+          "type": "boolean"
+        },
+        "served": {
+          "items": {
+            "$ref": "#/schemas/UpgradeKeyRead"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "app",
+        "served",
+        "probe_ok"
+      ],
+      "type": "object"
+    },
+    "UpgradeHandoff": {
+      "additionalProperties": false,
+      "description": "The state of the old daemon after the drain, written by the old program.",
+      "properties": {
+        "ack_target": {
+          "description": "The `acked` of the default database the new daemon must reach, when cloud sync is current.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "apps": {
+          "description": "What each installed app could do on the old build.",
+          "items": {
+            "$ref": "#/schemas/UpgradeApp"
+          },
+          "type": "array"
+        },
+        "build": {
+          "description": "The build the old daemon reported.",
+          "type": "string"
+        },
+        "database_ack_targets": {
+          "description": "The spool head of each other synced database, which its `acked` must reach.",
+          "items": {
+            "$ref": "#/schemas/UpgradeAckTarget"
+          },
+          "type": "array"
+        },
+        "handoff_version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pid": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sample": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/UpgradeSample"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "One record of the largest schema, read after the drain. `None` when the home holds no record."
+        },
+        "start_ts": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "user_hash": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "handoff_version",
+        "build",
+        "pid",
+        "start_ts",
+        "user_hash",
+        "database_ack_targets",
+        "apps"
+      ],
+      "type": "object"
+    },
     "UpgradeHistoryEntry": {
       "description": "One JSONL record in `<home>/upgrade/history.jsonl`.",
       "properties": {
@@ -4117,6 +4231,160 @@
         "result",
         "step",
         "detail"
+      ],
+      "type": "object"
+    },
+    "UpgradeKeyRead": {
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "schema": {
+          "type": "string"
+        },
+        "sorted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "schema",
+        "key",
+        "sorted",
+        "hash"
+      ],
+      "type": "object"
+    },
+    "UpgradeProbe": {
+      "additionalProperties": false,
+      "description": "`lastdb upgrade step probe`: the handoff version and the build of this program.",
+      "properties": {
+        "build": {
+          "type": "string"
+        },
+        "handoff_version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "handoff_version",
+        "build"
+      ],
+      "type": "object"
+    },
+    "UpgradeRecordStored": {
+      "additionalProperties": false,
+      "description": "The stored part of a record, hashed for [`UpgradeSample::record_digest`]: what a write\nchanges, not the shape of a read reply. Members serialize in sorted order and `record` is\na sorted map, so both builds hash the same bytes for the same record.",
+      "properties": {
+        "hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "range": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "record": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "record",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "UpgradeSample": {
+      "additionalProperties": false,
+      "description": "The sample record: its key and the digest of [`UpgradeRecordStored`].",
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "range": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "record_digest": {
+          "description": "Lower-case hex SHA-256 of the JSON of [`UpgradeRecordStored`].",
+          "type": "string"
+        },
+        "schema": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema",
+        "hash",
+        "record_digest"
+      ],
+      "type": "object"
+    },
+    "UpgradeStepReply": {
+      "additionalProperties": false,
+      "description": "The one stdout line of a step.",
+      "properties": {
+        "handoff": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/UpgradeHandoff"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "From `step before` when `ok`."
+        },
+        "handoff_version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "may_hold": {
+          "description": "From `step before` when the drain was refused: whether the daemon may hold writes.",
+          "type": "boolean"
+        },
+        "message": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "pid": {
+          "description": "The pid of the daemon the step checked.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "step": {
+          "description": "`ok`, or the step that failed: `preflight`, `drain`, `verify`, `apps` or `soak`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "handoff_version",
+        "step",
+        "ok",
+        "message",
+        "may_hold"
       ],
       "type": "object"
     }
