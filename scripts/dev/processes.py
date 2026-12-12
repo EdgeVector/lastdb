@@ -12,6 +12,11 @@ import subprocess
 import sys
 import time
 
+_SCRIPTS = Path(__file__).resolve().parents[1]
+if str(_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS))
+from harness import send_unix_request  # noqa: E402
+
 
 _PROC_PIDTBSDINFO = 3
 _PROC_BSDINFO_SIZE = 136
@@ -32,23 +37,26 @@ def launch_process(argv, env, output, *, detached=False, stderr=None):
                             stderr=output if stderr is None else stderr, start_new_session=detached)
 
 
-def socket_request(path, route, body=None):
-    connection = http.client.HTTPConnection("localhost", timeout=4)
-    try:
-        stream = socket.socket(socket.AF_UNIX)
-        connection.sock = stream
-        stream.settimeout(4)
-        stream.connect(str(path))
-        payload = None if body is None else json.dumps(body).encode()
-        connection.request("GET" if body is None else "POST", route, body=payload,
-                           headers={"Content-Type": "application/json"})
-        response = connection.getresponse()
-        data = response.read()
-        if response.status >= 300:
-            raise RuntimeError(f"{route} returned HTTP {response.status}")
-        return json.loads(data) if data else {}
-    finally:
-        connection.close()
+def socket_request(path, route, body=None, *, headers=None, timeout=4):
+    """One HTTP exchange on a node socket, checked against the contract."""
+    method = "GET" if body is None else "POST"
+    sent = {"Content-Type": "application/json"}
+    if headers:
+        sent.update(headers)
+    status, raw, _, _, _ = send_unix_request(
+        path, method, route, body, sent, timeout=timeout
+    )
+    if status >= 300:
+        raise RuntimeError(f"{route} returned HTTP {status}")
+    return json.loads(raw) if raw else {}
+
+
+def socket_status(path, route, *, timeout=10, unchecked=False):
+    """The HTTP status of one exchange. unchecked=True is for a deliberate refusal."""
+    status, _, _, _, _ = send_unix_request(
+        path, "GET", route, timeout=timeout, unchecked=unchecked
+    )
+    return status
 
 
 def write_state(path, data):

@@ -3,14 +3,14 @@
 //! Upload, download, snapshot, cleanup, and turn-wide errors are tracked independently so a
 //! successful pull never overwrites or clears an unresolved upload failure or blocked queue.
 
-mod disk_convert;
+pub(crate) mod disk_convert;
 pub(crate) mod types;
 
+use types::{cloud_sync_status, empty_snapshot, relay_of, DatabaseSyncStatus, RelayStatus};
 pub(crate) use types::{
     BlockedUploadStatus, CatchUpStatus, CloudSyncStatus, CloudUsage, ReclaimStatus, SnapshotState,
     SnapshotStatus,
 };
-use types::{DatabaseSyncStatus, RelayStatus};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -32,10 +32,19 @@ struct TrackerState {
 }
 
 /// The snapshot and the sweep of one database.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Maintenance {
     snapshot: SnapshotStatus,
     reclaim: ReclaimStatus,
+}
+
+impl Default for Maintenance {
+    fn default() -> Self {
+        Self {
+            snapshot: empty_snapshot(),
+            reclaim: ReclaimStatus::default(),
+        }
+    }
 }
 
 impl TrackerState {
@@ -58,9 +67,17 @@ impl TrackerState {
         self.maintenance.entry(database_id.to_owned()).or_default()
     }
 
-    fn attach(&self, databases: &mut BTreeMap<String, DatabaseSyncStatus>) {
+    fn attach_rows(&self, databases: &mut BTreeMap<String, lastdb_api::StatusCloudSyncDatabase>) {
         // Every entry holds both: the facts this node kept, or the empty state before it
         // kept any.
+        for (id, db) in databases {
+            let kept = self.maintenance.get(id).cloned().unwrap_or_default();
+            db.snapshot = Some(kept.snapshot);
+            db.cleanup = Some(kept.reclaim);
+        }
+    }
+
+    fn attach_tracked(&self, databases: &mut BTreeMap<String, DatabaseSyncStatus>) {
         for (id, db) in databases {
             let kept = self.maintenance.get(id).cloned().unwrap_or_default();
             db.snapshot = Some(kept.snapshot);
@@ -311,15 +328,16 @@ impl CloudSyncTracker {
     /// The contract revision the relay named on its last answer of a sync turn.
     pub(crate) fn record_relay_revision(&self, revision: u32) {
         let mut guard = self.lock();
+        let revision = u64::from(revision);
         if guard.relay.revision != Some(revision) {
-            guard.relay = RelayStatus::of(revision);
+            guard.relay = relay_of(revision as u32);
         }
     }
 
     /// Attach the snapshot and cleanup status of each database to its entry, once the entry
     /// exists. A database that ran no turn has no entry, and gets none here.
     pub(crate) fn attach_maintenance(&self, status: &mut CloudSyncStatus) {
-        self.lock().attach(&mut status.databases);
+        self.lock().attach_rows(&mut status.databases);
     }
 
     /// The status of the node. The snapshot and the sweep at its top are the ones of the
@@ -328,24 +346,24 @@ impl CloudSyncTracker {
         let mut guard = self.lock();
         guard.refresh_connection_if_disconnected();
         let mut databases = guard.databases.clone();
-        guard.attach(&mut databases);
+        guard.attach_tracked(&mut databases);
         let default = guard
             .personal_database_id
             .as_ref()
             .and_then(|id| guard.maintenance.get(id))
             .cloned()
             .unwrap_or_default();
-        CloudSyncStatus {
-            connected: guard.connected,
-            environment: guard.environment.clone(),
+        cloud_sync_status(
+            guard.connected,
+            guard.environment.clone(),
             captures_accepted,
-            payment_hold: guard.payment_hold,
-            last_error: guard.effective_last_error(),
+            guard.payment_hold,
+            guard.effective_last_error(),
             databases,
-            snapshot: default.snapshot,
-            reclaim: default.reclaim,
-            relay: guard.relay.clone(),
-        }
+            default.snapshot,
+            default.reclaim,
+            guard.relay.clone(),
+        )
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, TrackerState> {

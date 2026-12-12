@@ -39,6 +39,7 @@ mod schema_declare;
 mod schema_names;
 mod schema_routes;
 mod status_reply;
+mod store_contract;
 mod store_errors;
 mod uds_conn;
 mod uds_server;

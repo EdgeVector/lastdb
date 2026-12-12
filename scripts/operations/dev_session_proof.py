@@ -1,18 +1,16 @@
 """What app CI relies on from `lastdb dev`, run against the shipped CLI on a macOS runner."""
 
-import http.client
 import json
 import os
 from pathlib import Path
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
-from dev.processes import socket_request  # noqa: E402
+from dev.processes import socket_request, socket_status  # noqa: E402
 from v1_records import contract  # noqa: E402
 
 NODE_FIELDS = {"name", "role", "home", "socket", "app_socket", "database", "default_database",
@@ -20,32 +18,23 @@ NODE_FIELDS = {"name", "role", "home", "socket", "app_socket", "database", "defa
 
 
 def http_status(path, route):
-    """The status line of a raw request: a refusal still proves the socket is served."""
-    connection = http.client.HTTPConnection("localhost", timeout=10)
-    connection.sock = socket.socket(socket.AF_UNIX)
-    connection.sock.settimeout(10)
-    connection.sock.connect(str(path))
-    try:
-        connection.request("GET", route)
-        return connection.getresponse().status
-    finally:
-        connection.close()
+    """The status of a request that must be refused: proves the app socket is served."""
+    return socket_status(path, route, unchecked=True)
 
 
 def post(path, route, body, app):
     """One app API call on a socket, as an app does: the app id in X-LastDB-App."""
-    connection = http.client.HTTPConnection("localhost", timeout=30)
-    connection.sock = socket.socket(socket.AF_UNIX)
-    connection.sock.settimeout(30)
-    connection.sock.connect(str(path))
-    try:
-        connection.request("POST", route, body=json.dumps(body),
-                           headers={"Content-Type": "application/json", "X-LastDB-App": app})
-        response = connection.getresponse()
-        data = response.read()
-        return response.status, json.loads(data) if data else {}
-    finally:
-        connection.close()
+    from harness import send_unix_request
+
+    status, raw, _, _, _ = send_unix_request(
+        path,
+        "POST",
+        route,
+        body,
+        {"Content-Type": "application/json", "X-LastDB-App": app},
+        timeout=30,
+    )
+    return status, json.loads(raw) if raw else {}
 
 
 def refused(status, body):

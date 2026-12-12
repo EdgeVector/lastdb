@@ -14,7 +14,8 @@ use lastdb_api::{
     SeedSystemSchemaReply, SeedSystemSchemaRequest, ShedOutcome,
 };
 
-use super::reply::{contract, map_host_err, HostError};
+use super::reply::{map_host_err, HostError};
+use super::store_contract;
 use crate::host::Host;
 
 pub(super) fn require_owner(ctx: &AccessContext, msg: &'static str) -> Result<(), HostError> {
@@ -58,7 +59,7 @@ pub(super) async fn db_schemas(ctx: &AccessContext, host: &Host) -> Result<DbSch
     Ok(DbSchemasReply {
         ok: true,
         user_hash: ctx.user_id.clone(),
-        schema_storage: contract(&report)?,
+        schema_storage: store_contract::schema_storage_report(report),
     })
 }
 
@@ -73,7 +74,7 @@ pub(super) fn db_cleanup_status(ctx: &AccessContext, host: &Host) -> Result<DbCl
     Ok(DbCleanupReply {
         ok: true,
         user_hash: ctx.user_id.clone(),
-        cleanup: contract(&rt.status_cleanup())?,
+        cleanup: store_contract::cleanup_status(rt.status_cleanup()),
     })
 }
 
@@ -107,7 +108,7 @@ pub(super) async fn db_cleanup_request(
     Ok(DbCleanupReply {
         ok: true,
         user_hash: ctx.user_id.clone(),
-        cleanup: contract(&cleanup)?,
+        cleanup: store_contract::cleanup_status(cleanup),
     })
 }
 
@@ -130,7 +131,7 @@ pub(super) async fn db_flush(ctx: &AccessContext, host: &Host) -> Result<DbFlush
         ok: true,
         user_hash: ctx.user_id.clone(),
         durable: true,
-        native_flush: contract(&r)?,
+        native_flush: store_contract::native_flush(&r),
     })
 }
 
@@ -154,13 +155,13 @@ pub(super) async fn db_native_status(
             .await
             .map_err(|e| map_host_err("storage diagnostic failed", e.into()))?
         {
-            storage_diagnostics = Some(contract(&r)?);
+            storage_diagnostics = Some(store_contract::storage_diagnostics(r));
         }
     }
     Ok(DbNativeStatusReply {
         ok: true,
         user_hash: ctx.user_id.clone(),
-        native_disk: contract(&rt.status_native())?,
+        native_disk: store_contract::native_disk(rt.status_native()),
         storage_diagnostics,
     })
 }
@@ -184,7 +185,10 @@ pub(super) async fn db_delete_ledger(
                 format!("delete-ledger failed: {e}"),
             )
         })?;
-    let entries = rows.iter().map(contract).collect::<Result<Vec<_>, _>>()?;
+    let entries: Vec<_> = rows
+        .into_iter()
+        .map(store_contract::delete_ledger_entry)
+        .collect();
     Ok(DbDeleteLedgerReply {
         ok: true,
         user_hash: ctx.user_id.clone(),
@@ -294,7 +298,7 @@ pub(super) async fn db_retention(
                 .map_err(ret_err)?
         }
     };
-    let retention_policy = policy.as_ref().map(contract).transpose()?;
+    let retention_policy = policy.map(store_contract::retention_policy);
     Ok(DbSchemaRetentionReply::Policy(
         DbSchemaRetentionPolicyReply {
             ok: true,

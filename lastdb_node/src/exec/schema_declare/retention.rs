@@ -14,7 +14,7 @@ use lastdb_api::{
 };
 
 use super::Proposal;
-use crate::exec::reply::contract;
+use crate::exec::store_contract;
 use crate::host::Host;
 
 pub(super) struct ManifestRetentionLayout {
@@ -241,7 +241,7 @@ pub(super) async fn finish_retention(
         ManifestRetentionStatus::Unchanged => RetentionStatus::Unchanged,
         ManifestRetentionStatus::OperatorOverride => RetentionStatus::OperatorOverride,
     };
-    let effective = contract(&out.effective).map_err(|error| error.message)?;
+    let effective = store_contract::retention_policy(out.effective);
     Ok(Some(AppDeclareRetention::Applied(
         AppDeclareRetentionApplied {
             ttl_seconds: ttl,

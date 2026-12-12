@@ -13,6 +13,7 @@ use crate::host::cloud_sync::CatchUpStatus;
 use crate::host::Host;
 use crate::log_sync::relay::not_reached;
 use crate::profile::private_fs as disk;
+use lastdb_api::StatusCatchUpPhase;
 
 /// The mark of a database that is behind, beside its sync state.
 pub(super) const MARK: &str = disk_format::layout::LOG_SYNC_RESTORE_PENDING_FILE;
@@ -177,15 +178,23 @@ pub(super) fn write_mark(host: &Host, database_id: &str, mark: &Mark) -> Result<
         format!("the catch-up mark of this database cannot be written: {error}")
     })?;
     show(host, database_id, mark);
-    say(database_id, phase(mark));
+    say(database_id, phase_name(phase(mark)));
     Ok(())
 }
 
-fn phase(mark: &Mark) -> &'static str {
+fn phase(mark: &Mark) -> StatusCatchUpPhase {
     match mark {
-        Mark::Behind { .. } => "behind",
-        Mark::Replacing { .. } => "replacing",
-        Mark::Applying { .. } => "applying",
+        Mark::Behind { .. } => StatusCatchUpPhase::Behind,
+        Mark::Replacing { .. } => StatusCatchUpPhase::Replacing,
+        Mark::Applying { .. } => StatusCatchUpPhase::Applying,
+    }
+}
+
+fn phase_name(phase: StatusCatchUpPhase) -> &'static str {
+    match phase {
+        StatusCatchUpPhase::Behind => "behind",
+        StatusCatchUpPhase::Replacing => "replacing",
+        StatusCatchUpPhase::Applying => "applying",
     }
 }
 
@@ -211,7 +220,7 @@ pub(super) fn show(host: &Host, database_id: &str, mark: &Mark) {
 /// Record the cause in `/api/status` without overwriting the preserved mark.
 pub(super) fn replacing_failed(host: &Host, database_id: &str, error: &str) {
     let status = CatchUpStatus {
-        phase: "replacing",
+        phase: StatusCatchUpPhase::Replacing,
         own_through: None,
         cause: Some(error.to_owned()),
         relay_reached: Some(!not_reached(error)),
@@ -224,7 +233,7 @@ pub(super) fn replacing_failed(host: &Host, database_id: &str, error: &str) {
 /// whether the relay was reached.
 pub(super) fn waits(host: &Host, database_id: &str, through: u64, error: &str) {
     let status = CatchUpStatus {
-        phase: "applying",
+        phase: StatusCatchUpPhase::Applying,
         own_through: Some(through),
         cause: Some(error.to_owned()),
         relay_reached: Some(!not_reached(error)),

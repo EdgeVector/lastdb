@@ -4,7 +4,7 @@ use super::error::{StorageError, StorageResult};
 use crate::resident::CoreWarmSet;
 use crate::storage::{disk_cleanup::CleanupJob, format::CREATION_INTENT};
 use lastdb_model::storage_policy::native_read::EAGER_WORK_BYTES;
-use laststore::disk_run::home::{HomeMutation, ReadBudget, RunHomeDiagnostics};
+use laststore::disk_run::home::{HomeMutation, ReadBudget};
 use laststore::space::{SpacePolicy, SpaceReservation};
 use serde::Serialize;
 use std::fs::{self, File};
@@ -28,10 +28,11 @@ pub use user_data::path_holds_user_data;
 
 pub use super::disk_backup::{snapshot, NativeCloudWorkGuard};
 pub use crate::storage::disk_cleanup::{
-    NativeCleanupBoundary, NativeCleanupPhase, NativeCleanupStatus,
+    NativeCleanupBoundary, NativeCleanupHome, NativeCleanupPhase, NativeCleanupStatus,
 };
 pub use crate::storage::format::{HOME_FORMAT, NODE_MARKER, RECORD_NODE_BYTES};
 pub use cas_delete::{CasDeleteRecovery, CasDeleteRecoveryOutcome};
+pub use laststore::disk_run::home::{LogicalInventory, RunHomeDiagnostics};
 pub(crate) use physical::CAS_COLLECTION;
 pub use {
     physical::NativeDiskStatus, run_commit::NativeFlushReceipt, run_node::store_is_released,

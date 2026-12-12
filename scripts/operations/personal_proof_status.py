@@ -15,12 +15,18 @@ accepts is reported with what a person can do, once, and is not retried in a loo
 """
 from datetime import datetime
 import os
+from pathlib import Path
 import subprocess
+import sys
 import time
 
 from personal_proof_nodes import ALPHA, FIELDS as RECORD_FIELDS, require, wait
 from record_runs import definition, system_seed
 import v1_records as v1
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS / "lib"))
+import lastdb_contract  # noqa: E402
 
 NONE_YET = "Snapshot: none yet"
 # The reference relay for the refusal takes no blob larger than this. It must take every log segment of the
@@ -33,8 +39,8 @@ RELAY_LIMIT_BYTES = 192 * 1024
 BIG_RECORDS, BIG_NOTE_BYTES = 1000, 600
 # The refused snapshot is not tried again while this long passes, many sync turns.
 QUIET_SECONDS = 12
-FIELDS = ("state", "taken_at_ms", "files", "bytes", "relay", "manifest_sha256", "through_seq", "snapshot_seq",
-          "streams", "message")
+# Field names of cloud_sync.snapshot from the owner OpenAPI contract (StatusSnapshot).
+FIELDS = tuple(lastdb_contract.SCHEMAS["StatusSnapshot"]["properties"])
 
 
 def status_lines(device):
@@ -112,7 +118,11 @@ def storage_line(reclaim):
 def prove_none_yet(device):
     """A fresh home: no snapshot yet, in the text and in the JSON."""
     snapshot = snapshot_object(device)
-    require(snapshot["state"] == "none" and all(snapshot[name] is None for name in FIELDS[1:]), f"fresh: {snapshot!r}")
+    require(
+        snapshot["state"] == "none"
+        and all(snapshot[name] is None for name in FIELDS if name != "state"),
+        f"fresh: {snapshot!r}",
+    )
     require(snapshot_lines(device) == [NONE_YET], f"fresh status lines: {snapshot_lines(device)!r}")
     reclaim = device.sync_status()["reclaim"]
     require(all(value is None for value in reclaim.values()), f"fresh: a sweep is reported: {reclaim!r}")

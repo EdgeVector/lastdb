@@ -66,7 +66,7 @@ pub(super) fn record(ctx: &Ctx<'_>, taken: &Taken<'_>) {
         message: None,
     };
     let path = file_of(&ctx.host.home, &ctx.database_id, FILE);
-    let file = disk_format::dto_sync::SnapshotKnownFile::from(&status);
+    let file = crate::host::cloud_sync::disk_convert::snapshot_to_disk(&status);
     let written = serde_json::to_vec(&file)
         .map_err(|error| error.to_string())
         .and_then(|bytes| disk::write_private(&path, &bytes).map_err(|error| error.to_string()));
@@ -93,7 +93,7 @@ pub(crate) fn known(home: &Path, database_id: &str) -> Option<SnapshotStatus> {
         .flatten()?;
     serde_json::from_slice::<disk_format::dto_sync::SnapshotKnownFile>(&bytes)
         .ok()
-        .map(SnapshotStatus::from)
+        .map(crate::host::cloud_sync::disk_convert::snapshot_from_disk)
 }
 
 /// The origin (scheme, host and port) of a relay URL. Another URL form is kept as it is.
