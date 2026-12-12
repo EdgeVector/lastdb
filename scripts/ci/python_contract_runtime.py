@@ -11,8 +11,14 @@ Scripts import it as `lastdb_contract`, which regenerates it when stale.
 """
 
 import json
+import os
 import re
 import urllib.parse
+
+# The speed benchmark measures the node, so it sets LASTDB_CONTRACT_CHECKS=off: validating each
+# 128-record request and reply in Python inside the timed span measured the checker. Every other
+# script checks every exchange.
+CHECKS = os.environ.get("LASTDB_CONTRACT_CHECKS", "on") != "off"
 
 # --- generated data ---
 
@@ -33,6 +39,8 @@ class ApiError(RuntimeError):
 
 def validate(schema, value, path="$"):
     """Return value when it matches schema (a component name or a schema); raise ContractError."""
+    if not CHECKS:
+        return value
     problem = mismatch(SCHEMAS[schema] if isinstance(schema, str) else schema, value, path)
     if problem:
         raise ContractError(problem)

@@ -68,6 +68,7 @@ jobs:
       BENCH_BASELINE_WORKERS: ${{ inputs.baseline_workers }}
       BENCH_CANDIDATE_WORKERS: ${{ inputs.candidate_workers }}
       SPEED_TIMEOUT: ${{ inputs.profile == 'nightly' && '90m' || '65m' }}
+      LASTDB_CONTRACT_CHECKS: off
     steps:
       - name: Prepare external result directory
         run: |
@@ -351,6 +352,7 @@ jobs:
       BENCH_PROFILE: ${{ inputs.profile }}
       BENCH_CANDIDATE_WORKERS: ${{ inputs.candidate_workers }}
       SPEED_TIMEOUT: ${{ inputs.profile == 'nightly' && '60m' || '45m' }}
+      LASTDB_CONTRACT_CHECKS: off
     steps:
       - name: Prepare external result directory
         run: |
