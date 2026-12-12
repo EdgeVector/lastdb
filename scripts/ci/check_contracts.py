@@ -55,11 +55,8 @@ CRATE_SNAPSHOTS = (
         "LastDB Disk Format",
         "cargo run -p disk_format --features schema --bin disk-format-manifest",
     ),
-    (
-        "lastdb-cloud.openapi.json",
-        "LastDB Cloud API",
-        "cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi",
-    ),
+    ("lastdb-cloud.openapi.json", "LastDB Cloud API",
+     "cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi"),
     ("schema-ids.json", "LastDB Schema Ids", "cargo run -p schema_types --bin schema-id-examples"),
 )
 SURFACE_SNAPSHOT = "lastdb-api-surface.json"
