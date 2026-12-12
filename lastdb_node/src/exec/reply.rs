@@ -15,11 +15,6 @@ use crate::lastdb_uds::uds_http::UdsResponse;
 pub(in crate::exec) use super::store_errors::map_host_err;
 pub(in crate::exec) use crate::lastdb_uds::uds_http::reason_phrase as status_reason;
 
-/// A reply with a status and no body.
-pub(in crate::exec) fn content_free(status: u16, reason: &'static str) -> UdsResponse {
-    UdsResponse::new(status, reason, reason.as_bytes().to_vec())
-}
-
 /// A 200 reply with a JSON body.
 pub(in crate::exec) fn json_ok<T: Serialize + ?Sized>(body: &T) -> UdsResponse {
     serde_json::to_vec(body).map_or_else(

@@ -217,7 +217,7 @@ pub(in crate::exec) async fn node_route(
             SystemPrepareStopRoute,
             optional_json,
             req,
-            async |request| { prepare_stop_routes::prepare_stop(request, ctx, host) }
+            async |request| prepare_stop_routes::prepare_stop(request, ctx, host)
         );
     }
     if matched.is::<SystemPrepareStopCancelRoute>() {
@@ -337,7 +337,7 @@ async fn db_maintenance_route(
             DatabaseDbCleanupRequestRoute,
             optional_json,
             req,
-            async |request| { admin_routes::db_cleanup_request(request, ctx, host) }
+            async |request| admin_routes::db_cleanup_request(request, ctx, host)
         );
     }
     if matched.is::<DbNativeStatusGetRoute>() || matched.is::<DatabaseDbNativeStatusGetRoute>() {
@@ -359,7 +359,7 @@ async fn db_maintenance_route(
             DatabaseDbNativeStatusPostRoute,
             optional_json,
             req,
-            async |request| { admin_routes::db_native_status(request, ctx, host) }
+            async |request| admin_routes::db_native_status(request, ctx, host)
         );
     }
     if matched.is::<DbDeleteLedgerRoute>() || matched.is::<DatabaseDbDeleteLedgerRoute>() {
@@ -367,7 +367,7 @@ async fn db_maintenance_route(
             DatabaseDbDeleteLedgerRoute,
             query_params,
             req,
-            async |request| { admin_routes::db_delete_ledger(request, ctx, host) }
+            async |request| admin_routes::db_delete_ledger(request, ctx, host)
         );
     }
     if matched.is::<DbSchemaRetentionRoute>() || matched.is::<DatabaseDbSchemaRetentionRoute>() {
