@@ -13,6 +13,10 @@
 4. The socket surface snapshot is current, and both SDKs have one method set and one version.
    The SDK clients and the Python script contract module are generated from the snapshots at
    build time and are not committed, so there is nothing generated to compare.
+5. The SDK release rule: when `API_VERSION` changes against the base commit, the published
+   package versions must also change in the same change (`@lastdb/app-sdk`,
+   `lastdb_app_client`, and `lastdb_api`). A node and an SDK agree on exact `api_version`
+   equality, so an unpublished SDK for a new contract strands every app.
 
 A summary table goes to `$GITHUB_STEP_SUMMARY`.
 """
@@ -59,7 +63,15 @@ SURFACE_SNAPSHOT = "lastdb-api-surface.json"
 SNAPSHOT_FILES = tuple(name for name, _, _ in CRATE_SNAPSHOTS) + (SURFACE_SNAPSHOT,)
 SNAP_DIR = Path("contracts/snapshots")
 VERSION_RS = "contracts/lastdb_api/src/version.rs"
+API_CRATE_TOML = "contracts/lastdb_api/Cargo.toml"
+CLIENT_TOML = "lastdb_app_client/Cargo.toml"
+NPM_PACKAGE = "lastdb_app_sdk/package.json"
 API_VERSION_RE = re.compile(r"pub const API_VERSION: u32 = ([0-9]+);")
+TOML_PKG_VERSION_RE = re.compile(r'(?m)^version\s*=\s*"([^"]+)"')
+TOML_API_DEP_VERSION_RE = re.compile(
+    r'(?m)^lastdb_api\s*=\s*\{[^}]*version\s*=\s*"([^"]+)"'
+)
+NPM_VERSION_RE = re.compile(r'(?m)^\s*"version":\s*"([^"]+)"')
 VERSIONED_DOCS = ("lastdb-app-api.openapi.json", "lastdb-owner-api.openapi.json")
 OPS_SCAN = "lastdb_node/src/host/ops/scan.rs"
 
@@ -179,6 +191,74 @@ def check_version_rule(base: str, has_base: bool, deltas: dict[str, str]) -> tup
     return True, f"unchanged, API_VERSION {head_version}"
 
 
+def _first_match(pattern: re.Pattern[str], text: str | None) -> str | None:
+    if text is None:
+        return None
+    match = pattern.search(text)
+    return match.group(1) if match else None
+
+
+def _read_path(rel_path: str) -> str:
+    return Path(rel_path).read_text(encoding="utf-8")
+
+
+def check_sdk_release_rule(base: str, has_base: bool) -> tuple[bool, str]:
+    """When API_VERSION changes, the published SDK and lastdb_api crate versions must too."""
+    head_api = api_version(_read_path(VERSION_RS))
+    head_npm = _first_match(NPM_VERSION_RE, _read_path(NPM_PACKAGE))
+    head_client = _first_match(TOML_PKG_VERSION_RE, _read_path(CLIENT_TOML))
+    head_api_crate = _first_match(TOML_PKG_VERSION_RE, _read_path(API_CRATE_TOML))
+    head_api_dep = _first_match(TOML_API_DEP_VERSION_RE, _read_path(CLIENT_TOML))
+    for label, value in (
+        ("API_VERSION", head_api),
+        (NPM_PACKAGE, head_npm),
+        (CLIENT_TOML, head_client),
+        (API_CRATE_TOML, head_api_crate),
+        (f"{CLIENT_TOML} lastdb_api dependency", head_api_dep),
+    ):
+        if value is None:
+            print(f"::error::sdk release rule: missing version in {label}")
+            return False, f"missing {label}"
+    if head_api_dep != head_api_crate:
+        print(
+            f"::error::{CLIENT_TOML} depends on lastdb_api {head_api_dep}, but "
+            f"{API_CRATE_TOML} is {head_api_crate}"
+        )
+        return False, f"lastdb_api dep {head_api_dep} != crate {head_api_crate}"
+    if not has_base:
+        return True, f"API_VERSION {head_api}, SDK {head_npm} (no base)"
+    base_api = api_version(git_show(base, VERSION_RS))
+    if base_api is None:
+        print(f"sdk release rule: {base} has no {VERSION_RS}; first baseline")
+        return True, f"API_VERSION {head_api}, SDK {head_npm} (first baseline)"
+    if head_api == base_api:
+        print(f"sdk release rule: API_VERSION {head_api} unchanged; SDK {head_npm}")
+        return True, f"API_VERSION {head_api}, SDK {head_npm}"
+    base_npm = _first_match(NPM_VERSION_RE, git_show(base, NPM_PACKAGE))
+    base_client = _first_match(TOML_PKG_VERSION_RE, git_show(base, CLIENT_TOML))
+    base_api_crate = _first_match(TOML_PKG_VERSION_RE, git_show(base, API_CRATE_TOML))
+    stuck = []
+    if head_npm == base_npm:
+        stuck.append(f"{NPM_PACKAGE} still {head_npm}")
+    if head_client == base_client:
+        stuck.append(f"{CLIENT_TOML} still {head_client}")
+    if head_api_crate == base_api_crate:
+        stuck.append(f"{API_CRATE_TOML} still {head_api_crate}")
+    if stuck:
+        print(
+            f"::error::API_VERSION changed ({base_api} -> {head_api}) but the published SDK "
+            "versions did not. Raise @lastdb/app-sdk, lastdb_app_client, and lastdb_api in the "
+            "same change so the release pipeline publishes a client that speaks the new "
+            f"api_version. Still unchanged: {', '.join(stuck)}"
+        )
+        return False, f"API_VERSION {base_api} -> {head_api} without an SDK version bump"
+    print(
+        f"sdk release rule: API_VERSION {base_api} -> {head_api}; "
+        f"SDK {base_npm} -> {head_npm}; lastdb_api {base_api_crate} -> {head_api_crate}"
+    )
+    return True, f"API_VERSION {base_api} -> {head_api}, SDK {base_npm} -> {head_npm}"
+
+
 def check_documents(generated_dir: Path) -> bool:
     """info.version is API_VERSION, and the telemetry labels come from ROUTES."""
     ok = True
@@ -248,6 +328,8 @@ def main() -> int:
     print("\n=== Version rule ===", flush=True)
     deltas = snapshot_deltas(args.base, has_base)
     version_ok, version_note = check_version_rule(args.base, has_base, deltas)
+    print("\n=== SDK release rule ===", flush=True)
+    sdk_release_ok, sdk_release_note = check_sdk_release_rule(args.base, has_base)
     print("\n=== App and owner documents ===", flush=True)
     docs_ok = check_documents(args.generated_dir)
     surface_ok = run_gate([sys.executable, "scripts/lints/api_surface.py", "--check"], "Socket surface")
@@ -261,8 +343,18 @@ def main() -> int:
                  "current" if surface_ok else "FAIL"))
     rows.append(("App and owner documents", "info.version + route labels", "n/a", "pass" if docs_ok else "FAIL"))
     rows.append(("SDK interface", "method sets + versions", "n/a", "pass" if sdk_ok else "FAIL"))
-    write_summary(rows, version_note, version_ok)
-    ok = orphans_ok and all(matched.values()) and version_ok and docs_ok and surface_ok and sdk_ok
+    rows.append(("SDK release rule", "API_VERSION => package bump", "n/a",
+                 "pass" if sdk_release_ok else "FAIL"))
+    write_summary(rows, f"{version_note}; {sdk_release_note}", version_ok and sdk_release_ok)
+    ok = (
+        orphans_ok
+        and all(matched.values())
+        and version_ok
+        and sdk_release_ok
+        and docs_ok
+        and surface_ok
+        and sdk_ok
+    )
     return 0 if ok else 1
 
 
