@@ -295,7 +295,7 @@ def exercise_security_controls(source, directory, prefix, exec_node, index, cata
         outer_err = run(source, *prefix, "exec", "owner", "--", "sandbox-exec", "-p", "(version 1)(allow default)", "lastdb", "app", "run", APP, APP, "roundtrip", "Hello", expected=None, capture_err=True)
         require("outer macos seatbelt sandbox" in outer_err.lower(), f"permissive outer Seatbelt did not fail closed: {outer_err}")
 
-    # Key rotation K1 -> K2 where K2 revokes K1 upgrades notes-demo smoothly, while future rotation quarantines only its app.
+    # Unknown fields on a key_rotation refuse the whole catalogue (closed contract decode).
     publisher2 = Ed25519PrivateKey.generate()
     rev3, listing3, gz3 = prepare_tarball_release(source, "0.2.0", commit, preview, run)
     (tar_dir / f"{rev3}.tar.gz").write_bytes(gz3)
@@ -311,8 +311,15 @@ def exercise_security_controls(source, directory, prefix, exec_node, index, cata
                   tarballs=tar_meta23, revocations=[rev_k1_by_k2], key_rotations=[rot_k1_k2, fut_rot])
     seq += 1
     fut_err = run(source, *exec_node, "install", "future-rot-app", "--env", "prod", "--channel", "next", "--index", str(index), "--accept-install", "--json", expected=None, capture_err=True)
-    require("newer registry format" in fut_err.lower(), f"future rotation app was not quarantined: {fut_err}")
+    require(
+        "invalid registry list" in fut_err.lower() or "unknown field" in fut_err.lower(),
+        f"future rotation catalog was not refused closed: {fut_err}",
+    )
 
+    # K1 -> K2 where K2 revokes K1 upgrades notes-demo on a closed catalogue (no unknown fields).
+    write_catalog(index, catalog, api, seq, [entry3_k2], [entry1, entry2_nogit, entry3_k2],
+                  tarballs=tar_meta23, revocations=[rev_k1_by_k2], key_rotations=[rot_k1_k2])
+    seq += 1
     upg3 = json.loads(run(source, *exec_node, "upgrade", APP, "--env", "prod", "--channel", "next", "--index", str(index), "--json"))
     require(upg3[0]["state"] == "current" and upg3[0]["receipt"]["sha"] == rev3, f"K1->K2 rotation with K1 revoked did not upgrade cleanly: {upg3}")
     require(run(source, *exec_node, "run", APP, APP, "roundtrip", "Hello LastDB") == TITLE, "K2 release roundtrip failed")

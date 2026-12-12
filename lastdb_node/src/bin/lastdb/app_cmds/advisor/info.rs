@@ -59,7 +59,7 @@ pub(crate) fn info(args: &AppInfoArgs) -> Result<(), String> {
             )
         })?;
     let rank = match client.load_rank() {
-        Ok(doc) => doc.apps.into_iter().find(|app| app.app_id == args.app_id),
+        Ok(doc) => doc.apps.iter().find(|app| app.app_id == args.app_id).cloned(),
         Err(error) => {
             eprintln!("note: signed registry rank unavailable ({error})");
             None

@@ -201,22 +201,6 @@ impl<'a> RevokerSearch<'a> {
     }
 }
 
-pub(crate) fn signer_authorized_for_publisher(
-    app_id: &str,
-    entry_publisher_key: &str,
-    signer_key: &str,
-    rotations: &[SignedAppKeyRotation],
-    revocations: &[SignedAppRevocation],
-) -> bool {
-    has_unrevoked_rotation_path(
-        app_id,
-        entry_publisher_key,
-        signer_key,
-        rotations,
-        revocations,
-    )
-}
-
 /// Return whether a valid, loop-free directed rotation path (up to [`MAX_KEY_ROTATION_HOPS`])
 /// connects `from_key` to `to_key` for `app_id`, allowing successor revocations signed along
 /// (or downstream of) the path to `to_key` while rejecting self-revoked keys, revoked `to_key`,

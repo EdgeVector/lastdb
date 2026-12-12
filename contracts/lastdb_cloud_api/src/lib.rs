@@ -24,5 +24,6 @@ pub mod registry;
 mod registry_rank;
 mod registry_revocation;
 mod registry_rotation;
+mod registry_statements;
 pub mod registry_tarball;
 pub mod route;

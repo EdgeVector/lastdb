@@ -3,8 +3,9 @@
 
 The LastDB socket API has one contract: the types of `contracts/lastdb_api`. The server
 (`lastdb_node`), the FFI (`lastdb_ffi`), the Rust client (`lastdb_app_client`), the
-reference relay, and the relay probe send and receive those types (and `relay_protocol`
-where that is the wire) and nothing else. This lint refuses, in those directories:
+reference relay, the relay probe, and signed-registry helpers (`app_identity_crypto`)
+send and receive those types (and `relay_protocol` / `lastdb_cloud_api` where that is the
+wire) and nothing else. This lint refuses, in those directories:
 
   json-macro    any `json!` / `serde_json::json!` call. Build a contract type instead.
   value-decode  wire bytes decoded into `serde_json::Value` (`from_slice::<Value>`,
@@ -68,6 +69,7 @@ DIRS = (
     "relay_probe/src",
     "lastdb_app_client/src",
     "lastdb_app_client/examples",
+    "app_identity_crypto/src",
 )
 WIRE_SUFFIXES = ("Request", "Reply", "Response", "Body", "Item", "Json", "Report", "Output")
 # Type alias names that may name `serde_json::Value`. See the docstring.
@@ -114,6 +116,18 @@ ALLOWLIST: tuple[tuple[str, str], ...] = (
     (
         "relay_probe/src",
         "CI probe report JSON and append_values quarantine for malformed entries",
+    ),
+    (
+        "app_identity_crypto/src/lib.rs",
+        "RFC 8785 JCS canonicalize takes serde_json::Value by design",
+    ),
+    (
+        "app_identity_crypto/src/access.rs",
+        "registration_value returns Value for FieldValues-shaped schema-set embedding",
+    ),
+    (
+        "app_identity_crypto/src/bin/signed_statement_proof.rs",
+        "legacy json! vectors proving typed statement JCS byte-identity",
     ),
 )
 

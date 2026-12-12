@@ -48,7 +48,7 @@ CRATE_ALLOWED_DEPS: dict[str, frozenset[str]] = {
     "mutation_log": frozenset({"app_identity_crypto", "base64", "schemars", "serde", "serde_json", "sha2", "thiserror"}),
     "openapi_emit": frozenset({"serde_json"}),
     "relay_protocol": frozenset({"app_identity_crypto", "base64", "mutation_log", "openapi_emit", "schemars", "serde", "serde_json", "sha2", "url"}),
-    "app_identity_crypto": frozenset({"base64", "ed25519-dalek", "lastdb_api", "lastdb_cloud_api", "json-canon", "node-semver", "serde_json", "sha2", "thiserror"}),
+    "app_identity_crypto": frozenset({"base64", "ed25519-dalek", "lastdb_api", "lastdb_cloud_api", "json-canon", "node-semver", "serde", "serde_json", "sha2", "thiserror"}),
     "cloud_backup_protocol": frozenset({"json-canon", "serde", "serde_json", "sha2"}),
     "usage_events": frozenset({"schemars", "serde", "serde_json"}),
 }

@@ -5,6 +5,9 @@ pub use crate::registry_rank::{
     RankDocumentDto, RankLinksDto, RankedAppDto, RankedSchemaDto, RANK_DOCUMENT_VERSION,
     REGISTRY_RANK_PATH_TEMPLATE,
 };
+pub use crate::registry_statements::{
+    AppTarballStatement, EntrySignedFields, PublisherDelegationStatement,
+};
 pub use crate::registry_tarball::{
     RegistryTarballMeta, UploadTarballRequest, UploadTarballResponse, APP_TARBALL_KIND,
     MAX_APP_TARBALL_BYTES, MAX_APP_TARBALL_UNCOMPRESSED_BYTES, REGISTRY_APP_TARBALLS_PATH_TEMPLATE,
@@ -274,14 +277,12 @@ pub struct OwnerAppResponse {
 
 /// One publisher-signed release, parameterized by the dependency wire grammar.
 ///
-/// This object stays open. The node reads each signed catalogue entry from the
-/// raw JSON: a `display_*` key is ignored, and any other unknown key quarantines
-/// that entry. Refusing unknown fields here would reject the whole list before
-/// that classification.
+/// Closed: unknown fields refuse the entry (and the catalogue that carries it).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "RegistryReleaseEntry_{D}"))]
 #[serde(bound(deserialize = "D: Deserialize<'de>"))]
+#[serde(deny_unknown_fields)]
 pub struct RegistryReleaseEntry<D> {
     pub app_id: String,
     pub channel: String,
@@ -307,6 +308,8 @@ pub struct RegistryReleaseEntry<D> {
     pub indexers: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub indexer: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 /// Legacy list entries retain array-shaped dependency declarations.

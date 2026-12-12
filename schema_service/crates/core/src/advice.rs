@@ -22,6 +22,9 @@ pub use catalog::CatalogSchema;
 const MAX_ADVICE_FIELDS: usize = 512;
 
 /// One draft declaration: one entry of `lastdb-app.json` `schemas`.
+///
+/// Not a LastDB Cloud or socket route body. The CLI advisor builds this in-process;
+/// nothing serves it over HTTP. Left as a local shape (not a `lastdb_cloud_api` DTO).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SchemaAdviceRequest {
@@ -87,6 +90,7 @@ pub struct AdviceFinding {
     pub evidence: AdviceEvidence,
 }
 
+/// Advisor findings for one draft. Same note as [`SchemaAdviceRequest`]: not a served route body.
 #[derive(Debug, Serialize)]
 pub struct SchemaAdviceResponse {
     pub findings: Vec<AdviceFinding>,

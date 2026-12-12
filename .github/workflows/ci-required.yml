@@ -348,6 +348,8 @@ jobs:
             --bin lastdb-cloud-openapi >"$out/lastdb-cloud.openapi.json"
       - name: Cloud JSON replies decode by HTTP status (mocked bodies)
         run: cargo run --locked --quiet -p lastdb_cloud_api --bin cloud-decode-proof
+      - name: Signed catalogue statement JCS matches typed Serialize vectors
+        run: cargo run --locked --quiet -p app_identity_crypto --bin signed-statement-proof
       - name: Keep the generated contract snapshots
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
