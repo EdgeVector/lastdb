@@ -3,12 +3,12 @@
 use super::publish_credentials::{self, RegistryAuth};
 use crate::app_registry_index as registry;
 use crate::cli_defs::WithdrawAppArgs;
+use lastdb_api::cli::app::AppWithdrawJson;
 use lastdb_cloud_api::registry::{
     WithdrawAppRequest, WithdrawAppResponse, REGISTRY_APP_WITHDRAW_PATH_TEMPLATE,
 };
 use lastdb_node::cloud_backup_client::build_shared_http_client;
 use lastdb_node::net_error;
-use serde::Serialize;
 use std::path::Path;
 use std::time::Duration;
 
@@ -48,13 +48,13 @@ pub(super) fn run(home: &Path, args: &WithdrawAppArgs) -> Result<(), String> {
         return Err("registry did not confirm withdrawal".into());
     }
     if args.json {
-        super::print_pretty_json(&WithdrawOutput {
+        super::print_pretty_json(&AppWithdrawJson {
             api_version: args.api_version,
-            app_id: &args.app_id,
-            app_version: args.version.as_deref(),
-            channel: &args.channel,
-            environment: target.target_env.as_str(),
-            status: &reply.status,
+            app_id: args.app_id.clone(),
+            app_version: args.version.clone(),
+            channel: args.channel.clone(),
+            environment: target.target_env.as_str().to_owned(),
+            status: reply.status,
         });
     } else if let Some(version) = &args.version {
         println!(
@@ -100,18 +100,4 @@ async fn post(
         None,
     )
     .await
-}
-
-/// What `lastdb app withdraw --json` prints. Fields are in sorted order, the key order the
-/// output had when it was built as a JSON object. `app_version` is present only when one
-/// version was withdrawn.
-#[derive(Serialize)]
-struct WithdrawOutput<'a> {
-    api_version: u32,
-    app_id: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    app_version: Option<&'a str>,
-    channel: &'a str,
-    environment: &'static str,
-    status: &'a str,
 }

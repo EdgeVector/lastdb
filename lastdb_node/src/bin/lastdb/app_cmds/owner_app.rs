@@ -3,9 +3,10 @@
 use super::publish_credentials::{self, RegistryAuth, RegistryTarget};
 use super::{print_pretty_json, OwnerAppArgs};
 use crate::app_registry_index as registry;
+use lastdb_api::cli::app::AppPublishJson;
 use lastdb_cloud_api::registry::{
-    OwnerAppInterface, OwnerAppResponse, OwnerAppTarball, PublishAppRequest, PublishAppResponse,
-    SignedAppKeyRotation, SignedAppRevocation,
+    OwnerAppInterface, OwnerAppResponse, OwnerAppTarball, PublishAppRequest, SignedAppKeyRotation,
+    SignedAppRevocation,
 };
 use lastdb_node::profile::endpoints::{
     environment_for_registry_api_url, registry_index_url_for, Environment,
@@ -13,35 +14,12 @@ use lastdb_node::profile::endpoints::{
 use serde::Serialize;
 use std::path::Path;
 
-/// What `lastdb app publish` prints: the registry reply and where the listing lives.
-#[derive(Debug, Serialize)]
-pub(super) struct PublishOutput {
-    pub(super) status: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) audience: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) index: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) private_list_path: Option<String>,
-}
-
-impl From<PublishAppResponse> for PublishOutput {
-    fn from(reply: PublishAppResponse) -> Self {
-        Self {
-            status: reply.status,
-            audience: None,
-            index: None,
-            private_list_path: None,
-        }
-    }
-}
-
 pub(super) fn record_published_location(
     target: &RegistryTarget,
     api_key: &str,
     key_source: &str,
     payload: &PublishAppRequest,
-    out: &mut PublishOutput,
+    out: &mut AppPublishJson,
 ) -> Result<Option<String>, String> {
     let audience = payload.audience.as_deref().unwrap_or("public");
     out.audience = Some(audience.to_owned());
@@ -76,10 +54,11 @@ pub(super) fn record_published_location(
     Ok(Some(format!("Listed privately under {path}")))
 }
 
-/// What `lastdb app show --json` prints. Fields are declared in sorted order so the output
-/// keeps the key order it had when it was built as a JSON object.
+/// What `lastdb app show --json` prints: the owner's registry documents as the registry sent
+/// them. Fields are declared in sorted order so the output keeps the key order it had when it
+/// was built as a JSON object.
 #[derive(Debug, Serialize)]
-struct AppShowOutput {
+struct AppShowSummary {
     account: String,
     app_id: String,
     audience: String,
@@ -134,7 +113,7 @@ fn build_summary(
     reg_env: Option<Environment>,
     owned: OwnerAppResponse,
     save_only: bool,
-) -> Result<AppShowOutput, String> {
+) -> Result<AppShowSummary, String> {
     let meta = owned.metadata;
     let audience = meta.audience.unwrap_or_else(|| "public".to_owned());
     let mut index: Option<String> = None;
@@ -173,7 +152,7 @@ fn build_summary(
             .cmp(&b.channel)
             .then_with(|| a.api_version.cmp(&b.api_version))
     });
-    Ok(AppShowOutput {
+    Ok(AppShowSummary {
         account: meta.account,
         app_id: app_id.to_owned(),
         audience,
@@ -191,7 +170,7 @@ fn build_summary(
     })
 }
 
-fn print_human_summary(summary: &AppShowOutput) {
+fn print_human_summary(summary: &AppShowSummary) {
     println!("App:           {}", summary.app_id);
     println!("Environment:   {}", summary.environment);
     println!("Status:        {}", summary.status);
@@ -220,7 +199,7 @@ fn print_human_summary(summary: &AppShowOutput) {
     print_owner_supply_chain(summary);
 }
 
-fn print_owner_supply_chain(summary: &AppShowOutput) {
+fn print_owner_supply_chain(summary: &AppShowSummary) {
     println!("Tarballs:      {}", summary.tarballs.len());
     for row in &summary.tarballs {
         println!(

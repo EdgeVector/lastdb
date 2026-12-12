@@ -1,9 +1,8 @@
 //! Read app-provided agent instructions without launching the app.
 
 use crate::app_registry_index::managed::ReceiptExt;
+use lastdb_api::cli::app_local::{AppSkillShowJson, AppSkillsJson};
 use std::path::{Path, PathBuf};
-
-use serde::Serialize;
 
 use super::{list_command, pin_app_env, print_pretty_json, AppSkillsCommand, CatalogSource};
 use crate::app_registry_index::{skill_exports, skills, ListEntry, Resolution};
@@ -55,13 +54,14 @@ pub(crate) fn run(data_dir: Option<PathBuf>, action: AppSkillsCommand) -> Result
                 .find(|entry| entry.details.name == skill)
                 .ok_or_else(|| format!("app '{app_id}' has no installed skill '{skill}'"))?;
             if json {
-                print_pretty_json(&SkillShowOutput {
-                    app_id: &app_id,
-                    app_version: &receipt.version,
-                    directory: Some(source.join("skills").join(&entry.details.name)),
-                    markdown: &entry.markdown,
-                    sha: &receipt.sha,
-                    skill: &entry.details,
+                let directory = source.join("skills").join(&entry.details.name);
+                print_pretty_json(&AppSkillShowJson {
+                    app_id,
+                    app_version: receipt.version,
+                    directory: Some(directory.display().to_string()),
+                    markdown: entry.markdown,
+                    sha: receipt.sha,
+                    skill: entry.details,
                 });
             } else {
                 print!("{}", entry.markdown);
@@ -81,19 +81,6 @@ pub(crate) fn run(data_dir: Option<PathBuf>, action: AppSkillsCommand) -> Result
     Ok(())
 }
 
-/// What `lastdb app skills show --json` prints. Fields are in sorted order, the key order the
-/// output had when it was built as a JSON object. `directory` is null for a skill read from a
-/// sandbox export.
-#[derive(Serialize)]
-struct SkillShowOutput<'a> {
-    app_id: &'a str,
-    app_version: &'a str,
-    directory: Option<PathBuf>,
-    markdown: &'a str,
-    sha: &'a str,
-    skill: &'a skills::SkillDetails,
-}
-
 fn exported(app_id: &str) -> Result<skill_exports::Export, String> {
     skill_exports::installed(app_id)?
         .ok_or_else(|| format!("app '{app_id}' has no available agent skill export"))
@@ -103,17 +90,17 @@ fn show_exported(app_id: &str, name: &str, json: bool) -> Result<(), String> {
     let export = exported(app_id)?;
     let skill = export
         .skills
-        .iter()
+        .into_iter()
         .find(|entry| entry.details.name == name)
         .ok_or_else(|| format!("app '{app_id}' has no installed skill '{name}'"))?;
     if json {
-        print_pretty_json(&SkillShowOutput {
-            app_id: &export.app_id,
-            app_version: &export.app_version,
+        print_pretty_json(&AppSkillShowJson {
+            app_id: export.app_id,
+            app_version: export.app_version,
             directory: None,
-            markdown: &skill.markdown,
-            sha: &export.sha,
-            skill: &skill.details,
+            markdown: skill.markdown,
+            sha: export.sha,
+            skill: skill.details,
         });
     } else {
         print!("{}", skill.markdown);
@@ -149,7 +136,7 @@ fn catalog_resolution(
 
 fn print_list(entry: &ListEntry, skills: &[skills::Skill], json: bool) {
     print_app(
-        &skills::AppSkills {
+        &AppSkillsJson {
             app_id: entry.app_id.clone(),
             app_version: entry.app_version.clone(),
             sha: entry.sha.clone(),
@@ -159,7 +146,7 @@ fn print_list(entry: &ListEntry, skills: &[skills::Skill], json: bool) {
     );
 }
 
-fn print_app(app: &skills::AppSkills, json: bool) {
+fn print_app(app: &AppSkillsJson, json: bool) {
     if json {
         print_pretty_json(app);
     } else if app.skills.is_empty() {

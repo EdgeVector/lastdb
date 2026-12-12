@@ -28,7 +28,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use lastdb_api::cli::app_local::{AppRemoveJson, AppRemoveStepsJson};
 
 use super::managed::{self, ManagedAppReceiptFile};
 use super::managed_manifest::InstallPlan;
@@ -59,7 +59,7 @@ pub(crate) fn remove(
     home: &Path,
     delete_data: bool,
     post_install_stopped: bool,
-) -> Result<RemoveReport, String> {
+) -> Result<AppRemoveJson, String> {
     let _set_lock = super::dependency_state::lock()?;
     super::dependency_transaction::recover(home)?;
     super::dependency_state::check_change(app, None)?;
@@ -101,38 +101,13 @@ pub(crate) fn remove(
     body.post_install_steps_covered = Some(
         covered
             .iter()
-            .map(|(sha, steps)| StepsRun {
+            .map(|(sha, steps)| AppRemoveStepsJson {
                 sha: sha.clone(),
                 steps: steps.iter().map(ToString::to_string).collect(),
             })
             .collect(),
     );
     Ok(body)
-}
-
-/// What `lastdb app remove` prints.
-#[derive(Serialize)]
-pub(crate) struct RemoveReport {
-    app: String,
-    state: &'static str,
-    grant: &'static str,
-    data: String,
-    commands_removed: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    message: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    post_install_stopped: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    uninstall_ran: Option<Option<StepsRun>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    post_install_steps_covered: Option<Vec<StepsRun>>,
-}
-
-/// The steps one version ran.
-#[derive(Serialize)]
-pub(super) struct StepsRun {
-    pub(super) sha: String,
-    pub(super) steps: Vec<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -145,7 +120,7 @@ fn installed(root: &Path) -> bool {
     root.join("current").join(RECEIPT_FILE).is_file()
 }
 
-fn finish_grant(app: &str, home: &Path, root: &Path) -> Result<RemoveReport, String> {
+fn finish_grant(app: &str, home: &Path, root: &Path) -> Result<AppRemoveJson, String> {
     // The files are already gone. `--delete-data` applied on the first run.
     match drop_grant(app, home)? {
         Grant::Removed => Ok(report(app, Grant::Removed, data_word(root), &[])),
@@ -165,16 +140,16 @@ fn drop_grant(app: &str, home: &Path) -> Result<Grant, String> {
     }
 }
 
-fn report(app: &str, grant: Grant, data: &str, commands: &[String]) -> RemoveReport {
+fn report(app: &str, grant: Grant, data: &str, commands: &[String]) -> AppRemoveJson {
     let grant_text = match &grant {
         Grant::Removed => "removed",
         Grant::Absent => "absent",
         Grant::NotRemoved(_) => "not_removed",
     };
-    let mut body = RemoveReport {
+    let mut body = AppRemoveJson {
         app: app.to_owned(),
-        state: "removed",
-        grant: grant_text,
+        state: "removed".to_owned(),
+        grant: grant_text.to_owned(),
         data: data.to_owned(),
         commands_removed: commands.to_vec(),
         message: None,

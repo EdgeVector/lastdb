@@ -4,14 +4,13 @@
 use std::path::Path;
 
 use disk_format::dto_ops::UpgradeHistoryEntry;
+use lastdb_api::cli::upgrade::{UpgradeAttemptJson, UpgradeAvailableJson, UpgradeStatusJson};
 use lastdb_node::profile::endpoints::Environment;
-use serde::Serialize;
 
 use super::config::Config;
 use super::fetch::cached_list;
 use super::list::{parse_time, NodeList};
 use super::select::{in_share, is_newer, withdrawn_running, Running};
-use super::service::StopWindow;
 use super::stage::read_release;
 use super::state::{self, Paths};
 
@@ -162,46 +161,15 @@ fn upgrade_running(paths: &Paths) -> bool {
     )
 }
 
-/// A newer release in the last verified list, in the `--status` report.
-#[derive(Serialize)]
-pub(super) struct AvailableRelease {
-    version: String,
-    published_at: String,
-    rollout_percent: u64,
-    in_share: bool,
-}
-
-/// The `lastdb upgrade --status` report; `--json` prints it as is.
-#[derive(Serialize)]
-pub(super) struct UpgradeStatusReport {
-    home: String,
-    current: Option<String>,
-    release_record: Option<bool>,
-    previous: Option<String>,
-    configured: bool,
-    channel: String,
-    auto: String,
-    window: String,
-    service_label: Option<String>,
-    stop_window: Option<StopWindow>,
-    list_seq: Option<u64>,
-    list_generated_at: Option<String>,
-    available: Option<AvailableRelease>,
-    upgrade_running: bool,
-    last_attempt: Option<UpgradeHistoryEntry>,
-    rejected: Vec<String>,
-    summary: String,
-}
-
 /// The full `--status` report.
-pub(super) fn report(paths: &Paths, cfg: &Config, configured: bool) -> UpgradeStatusReport {
+pub(super) fn report(paths: &Paths, cfg: &Config, configured: bool) -> UpgradeStatusJson {
     let running = running_of(paths);
     let previous = paths.link_version(&paths.previous());
     let env = Environment::for_upgrade().unwrap_or(Environment::Prod);
     let rejected = state::rejected(paths);
     let list = cached_list(paths, env, &cfg.channel);
     let available = match (&list, &running) {
-        (Some(list), Some(r)) => newest_candidate(list, r, &rejected).map(|c| AvailableRelease {
+        (Some(list), Some(r)) => newest_candidate(list, r, &rejected).map(|c| UpgradeAvailableJson {
             version: c.version.clone(),
             published_at: c.published_at.clone(),
             rollout_percent: c.rollout.percent,
@@ -209,7 +177,7 @@ pub(super) fn report(paths: &Paths, cfg: &Config, configured: bool) -> UpgradeSt
         }),
         _ => None,
     };
-    UpgradeStatusReport {
+    UpgradeStatusJson {
         home: paths.home.display().to_string(),
         current: running.as_ref().map(|r| r.version.clone()),
         release_record: running.as_ref().map(|r| r.release.is_some()),
@@ -227,13 +195,26 @@ pub(super) fn report(paths: &Paths, cfg: &Config, configured: bool) -> UpgradeSt
         list_generated_at: list.as_ref().map(|l| l.generated_at.clone()),
         available,
         upgrade_running: upgrade_running(paths),
-        last_attempt: state::last_history(paths),
+        last_attempt: state::last_history(paths).map(attempt_json),
         rejected,
         summary: status_line(&paths.home),
     }
 }
 
-pub(super) fn print_report(v: &UpgradeStatusReport) {
+fn attempt_json(entry: UpgradeHistoryEntry) -> UpgradeAttemptJson {
+    UpgradeAttemptJson {
+        started_at: entry.started_at,
+        finished_at: entry.finished_at,
+        from: entry.from,
+        to: entry.to,
+        trigger: entry.trigger,
+        result: entry.result,
+        step: entry.step,
+        detail: entry.detail,
+    }
+}
+
+pub(super) fn print_report(v: &UpgradeStatusJson) {
     let text = |value: Option<&String>| value.map_or_else(|| "-".to_owned(), Clone::clone);
     println!(
         "Current:  {} (release record: {})",

@@ -87,7 +87,7 @@ pub(crate) fn info(args: &AppInfoArgs) -> Result<(), String> {
 
 /// `lastdb app info --json`: one public listing with its supply chain and rank.
 #[derive(serde::Serialize)]
-struct AppInfoJson<'a> {
+struct AppInfoListing<'a> {
     app_id: &'a str,
     environment: &'a str,
     channel: &'a str,
@@ -112,7 +112,7 @@ struct AppInfoJson<'a> {
     releases: Vec<AppInfoRelease<'a>>,
 }
 
-/// One release row of [`AppInfoJson`].
+/// One release row of [`AppInfoListing`].
 #[derive(serde::Serialize)]
 struct AppInfoRelease<'a> {
     app_version: &'a str,
@@ -128,7 +128,7 @@ fn info_json<'a>(
     rank: Option<&'a RankedApp>,
     releases: &[&'a ListEntry],
     supply_chain: &'a AppSupplyChain<'a>,
-) -> AppInfoJson<'a> {
+) -> AppInfoListing<'a> {
     let releases = releases
         .iter()
         .map(|row| AppInfoRelease {
@@ -141,7 +141,7 @@ fn info_json<'a>(
                 .contains_key(&tarball_key(&row.app_id, &row.sha)),
         })
         .collect();
-    AppInfoJson {
+    AppInfoListing {
         app_id: &entry.app_id,
         environment: env,
         channel: &entry.channel,

@@ -13,8 +13,7 @@ sys.path.insert(0, str(SCRIPTS))
 from harness import send_unix_request  # noqa: E402
 from v1_records import contract  # noqa: E402
 
-NODE_FIELDS = {"name", "role", "home", "socket", "app_socket", "database", "default_database",
-               "running", "ready", "build", "account", "relay_url"}
+NODE_FIELDS = set(contract.SCHEMAS["DevSessionNodeJson"]["properties"])
 
 
 def socket_request(path, route, body=None):
@@ -332,6 +331,7 @@ def status_proof(dev):
     check(status["relay"]["running"], "the relay is not running")
     node = status["nodes"][0]
     check(set(node) == NODE_FIELDS, f"unexpected node fields {sorted(node)}")
+    contract.validate("DevSessionNodeJson", node)
     check(node["name"] == "owner" and node["role"] == "owner" and node["ready"] and node["running"], str(node))
     check(node["build"] and node["database"] and node["database"] == node["default_database"], str(node))
     home = Path(node["home"])

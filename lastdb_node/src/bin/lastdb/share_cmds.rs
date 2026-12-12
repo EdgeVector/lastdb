@@ -5,6 +5,7 @@
 
 use super::{describe, require_reachable, write_new_private_file, DatabaseTarget, ShareCommand};
 use cloud_backup_protocol::Digest;
+use lastdb_api::cli::node::{ShareContactJson, ShareVerifiedContactJson};
 use lastdb_api::route::{DatabaseShareLinkRoute, DatabasesAcceptRoute};
 use lastdb_api::{
     AcceptDatabaseLinkRequest, DatabasesListRequest, DatabasesReply, DatabasesRequest,
@@ -85,7 +86,7 @@ fn run_offline(data_dir: Option<PathBuf>, action: ShareCommand) -> Result<(), St
             recipient_key,
         } => {
             let verified = read_contact(&contact, recipient_key)?;
-            print_json_line(&VerifiedContactJson {
+            print_json_line(&ShareVerifiedContactJson {
                 contact_code: verified.encode(),
                 node_key: verified.identity_public_key().as_str().to_owned(),
             })
@@ -151,9 +152,9 @@ fn contact_via_socket(socket: &Path, out: &Path) -> Result<(), String> {
 
 fn write_contact_out(out: &Path, encoded: &[u8], recipient_public_key: &str) -> Result<(), String> {
     write_new_private_file(out, encoded, "share output")?;
-    print_json_line(&ContactOutJson {
-        contact: out,
-        recipient_public_key,
+    print_json_line(&ShareContactJson {
+        contact: out.display().to_string(),
+        recipient_public_key: recipient_public_key.to_owned(),
     })
 }
 
@@ -162,21 +163,6 @@ fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
         .ok()
         .flatten()
         .ok_or_else(|| "cannot read share input file".into())
-}
-
-/// `lastdb share verify-contact` output.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct VerifiedContactJson {
-    contact_code: String,
-    node_key: String,
-}
-
-/// `lastdb share contact` output.
-#[derive(Serialize)]
-struct ContactOutJson<'a> {
-    contact: &'a Path,
-    recipient_public_key: &'a str,
 }
 
 fn print_json_line<T: Serialize>(value: &T) -> Result<(), String> {

@@ -6,49 +6,12 @@ use super::dev_keys::{
     revoke_normalized_developer_key, IssuedDeveloperKey,
 };
 use super::{print_pretty_json, CloudDeveloperKeyCommand};
+use lastdb_api::cli::developer::{
+    DevKeyListJson, DevKeyRevokedJson, DevKeySavedJson, DevKeyShownJson,
+};
 use lastdb_node::cloud::save_developer_key;
-use serde::Serialize;
 use std::path::Path;
-
-/// `lastdb cloud developer-key create --save --json`.
-#[derive(Serialize)]
-struct DevKeySavedJson<'a> {
-    ok: bool,
-    saved: bool,
-    key_file: &'a Path,
-    prefix: &'a str,
-    created_at: i64,
-    environment: &'a str,
-}
-
-/// `lastdb cloud developer-key create --json` without `--save`: the key itself is printed.
-#[derive(Serialize)]
-struct DevKeyShownJson<'a> {
-    ok: bool,
-    saved: bool,
-    key: &'a str,
-    prefix: &'a str,
-    created_at: i64,
-    environment: &'a str,
-}
-
-/// `lastdb cloud developer-key list --json`.
-#[derive(Serialize)]
-struct DevKeyListJson<'a> {
-    ok: bool,
-    environment: &'a str,
-    keys: &'a [lastdb_cloud_api::auth::DeveloperKeyRow],
-}
-
-/// `lastdb cloud developer-key revoke --json`.
-#[derive(Serialize)]
-struct DevKeyRevokedJson<'a> {
-    ok: bool,
-    prefix: &'a str,
-    revoked: bool,
-    removed_saved_key: bool,
-    environment: &'a str,
-}
+use zeroize::Zeroize as _;
 
 pub(super) fn run_developer_key(
     home: &Path,
@@ -84,10 +47,10 @@ fn dev_key_create(
             print_pretty_json(&DevKeySavedJson {
                 ok: true,
                 saved: true,
-                key_file: &key_file,
-                prefix: &prefix,
+                key_file: key_file.display().to_string(),
+                prefix,
                 created_at,
-                environment: session.env.as_str(),
+                environment: session.env.as_str().to_owned(),
             });
         } else {
             println!(
@@ -98,14 +61,16 @@ fn dev_key_create(
         return Ok(());
     }
     if json {
-        print_pretty_json(&DevKeyShownJson {
+        let mut shown = DevKeyShownJson {
             ok: true,
             saved: false,
-            key: raw_key.as_str(),
-            prefix: &prefix,
+            key: raw_key.to_string(),
+            prefix,
             created_at,
-            environment: session.env.as_str(),
-        });
+            environment: session.env.as_str().to_owned(),
+        };
+        print_pretty_json(&shown);
+        shown.key.zeroize();
     } else {
         println!("Key:        {}", raw_key.as_str());
         println!("Prefix:     {prefix}");
@@ -119,8 +84,8 @@ fn dev_key_list(session: &CloudSession, json: bool) -> Result<(), String> {
     if json {
         print_pretty_json(&DevKeyListJson {
             ok: true,
-            environment: session.env.as_str(),
-            keys: &keys,
+            environment: session.env.as_str().to_owned(),
+            keys,
         });
         return Ok(());
     }
@@ -161,10 +126,10 @@ fn dev_key_revoke(
     if json {
         print_pretty_json(&DevKeyRevokedJson {
             ok: true,
-            prefix: &prefix,
+            prefix,
             revoked: true,
             removed_saved_key,
-            environment: session.env.as_str(),
+            environment: session.env.as_str().to_owned(),
         });
     } else if removed_saved_key {
         println!("Revoked developer API key {prefix} and removed saved developer-api-key file.");

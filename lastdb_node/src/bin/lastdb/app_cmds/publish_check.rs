@@ -38,7 +38,7 @@ struct Step {
 /// What `lastdb app publish --check --json` prints. Fields are in sorted order, the key
 /// order the output had when it was built as a JSON object.
 #[derive(Serialize)]
-struct PublishCheckOutput<'a> {
+struct PublishCheckSummary<'a> {
     checks: &'a [Step],
     /// The exact canonical listing bytes that were signed; null when planning failed.
     listing: Option<Box<RawValue>>,
@@ -248,7 +248,7 @@ pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
     }
     let failed = steps.count(Status::Fail);
     if args.json {
-        print_pretty_json(&PublishCheckOutput {
+        print_pretty_json(&PublishCheckSummary {
             checks: &steps.0,
             listing,
             listing_canonical: &canonical,

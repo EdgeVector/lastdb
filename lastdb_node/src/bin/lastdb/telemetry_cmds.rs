@@ -2,8 +2,8 @@
 //! anonymous usage count switch (`usage on|off`, `reset-id`).
 
 use clap::Subcommand;
+use lastdb_api::cli::node::{TelemetryStatusJson, UsageStatusJson};
 use observability::{user_telemetry_opted_in, USER_TELEMETRY_ENV, USER_TELEMETRY_OPT_IN_FILE};
-use serde::Serialize;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
@@ -37,26 +37,6 @@ pub(crate) enum TelemetryCommand {
         #[arg(long = "prop", value_name = "KEY=VALUE")]
         props: Vec<String>,
     },
-}
-
-/// `lastdb telemetry status --json`.
-#[derive(Serialize)]
-struct TelemetryStatusJson<'a> {
-    enabled: bool,
-    source: &'a str,
-    opt_in_file: String,
-    opt_in_file_present: bool,
-    env_var: &'a str,
-    env_set: bool,
-    usage: UsageStatusJson<'a>,
-}
-
-/// The `usage` object of [`TelemetryStatusJson`]. `install_id` is null until one is made.
-#[derive(Serialize)]
-struct UsageStatusJson<'a> {
-    enabled: bool,
-    source: &'a str,
-    install_id: Option<&'a str>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -196,15 +176,15 @@ fn status(home: &Path, json_out: bool) -> Result<(), String> {
     if json_out {
         let out = TelemetryStatusJson {
             enabled,
-            source,
+            source: source.to_owned(),
             opt_in_file: path.display().to_string(),
             opt_in_file_present: file_present,
-            env_var: USER_TELEMETRY_ENV,
+            env_var: USER_TELEMETRY_ENV.to_owned(),
             env_set: env_val.is_some(),
             usage: UsageStatusJson {
                 enabled: usage.enabled,
-                source: usage.source,
-                install_id: install_id.as_deref(),
+                source: usage.source.to_owned(),
+                install_id,
             },
         };
         println!("{}", serde_json::to_string(&out).unwrap_or_default());

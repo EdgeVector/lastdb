@@ -165,7 +165,7 @@ fn manifest(app_id: &str) -> AppManifest {
 
 /// The scaffold's `package.json`.
 #[derive(Serialize)]
-struct PackageJson {
+struct PackageManifest {
     name: String,
     version: &'static str,
     private: bool,
@@ -174,8 +174,8 @@ struct PackageJson {
     dependencies: BTreeMap<&'static str, &'static str>,
 }
 
-fn package_json(app_id: &str) -> PackageJson {
-    PackageJson {
+fn package_json(app_id: &str) -> PackageManifest {
+    PackageManifest {
         name: app_id.to_owned(),
         version: "0.1.0",
         private: true,

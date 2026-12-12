@@ -8,15 +8,7 @@
 use super::interface_publish::{declared_access, listed_schemas};
 use super::*;
 use crate::dev::{CheckPhase, InstallArgs};
-use serde::Serialize;
-
-/// What a checkout install prints.
-#[derive(Serialize)]
-struct DevInstallOutput {
-    app: String,
-    schemas: Vec<String>,
-    data: std::path::PathBuf,
-}
+use lastdb_api::cli::app_local::AppDevInstallJson;
 
 pub(super) fn install(home: &Path, args: &InstallArgs) -> Result<(), String> {
     let dir = args.dir.as_path();
@@ -48,11 +40,10 @@ pub(super) fn install(home: &Path, args: &InstallArgs) -> Result<(), String> {
     registry::place_manifest_schemas(dir, app_id, home, &access)?;
     registry::register_access(home, app_id, &access)?;
     let data = host::app_root(app_id)?.join("data");
-    let out = DevInstallOutput {
+    print_pretty_json(&AppDevInstallJson {
         app: app_id.to_owned(),
         schemas: listed.iter().map(|l| l.name.clone()).collect(),
-        data,
-    };
-    print_pretty_json(&out);
+        data: data.display().to_string(),
+    });
     Ok(())
 }

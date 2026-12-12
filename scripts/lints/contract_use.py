@@ -17,7 +17,8 @@ This lint refuses, in those directories:
   value-alias   a type alias that names `serde_json::Value`.
   local-wire    a struct or enum that derives `Serialize` or `Deserialize` and is named
                 `*Request`, `*Reply`, `*Response`, `*Body` or `*Item`: a local copy of a
-                request or reply type. Use the contract type.
+                request or reply type; or `*Json`, `*Report` or `*Output`: a local CLI
+                `--json` output. Use the contract type (`contracts/lastdb_api/src/cli`).
 
 Record field values are the one place the contract holds `serde_json::Value`. They are
 allowed only as the contract type `FieldValues` (a map of field name to value), which this
@@ -49,7 +50,7 @@ DIRS = (
     "lastdb_node/src/bin/lastdb",
     "lastdb_app_client/src",
 )
-WIRE_SUFFIXES = ("Request", "Reply", "Response", "Body", "Item")
+WIRE_SUFFIXES = ("Request", "Reply", "Response", "Body", "Item", "Json", "Report", "Output")
 # Type alias names that may name `serde_json::Value`. See the docstring.
 OPEN_JSON_ALIASES = frozenset({"DraftDocument"})
 
