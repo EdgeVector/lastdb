@@ -301,6 +301,17 @@ pub(in crate::exec) async fn store_route(
             schema_routes::drop_schema(request, ctx, host)
         });
     }
+    db_maintenance_route(matched, req, ctx, host).await
+}
+
+/// Shed, flush, cleanup, native status, the delete ledger, retention, and the
+/// alternate-key index. They act on the database the request runs in.
+async fn db_maintenance_route(
+    matched: &Matched,
+    req: &UdsRequest,
+    ctx: &AccessContext,
+    host: &Host,
+) -> UdsResponse {
     if matched.is::<AdminShedRoute>() || matched.is::<DatabaseAdminShedRoute>() {
         return call!(DatabaseAdminShedRoute, no_body, req, async |_request| {
             admin_routes::admin_shed(ctx, host)
@@ -369,6 +380,6 @@ pub(in crate::exec) async fn store_route(
             alternate_index_route::db_alternate_index(request, ctx, host)
         });
     }
-    // Health, the binds and the app API are answered before a request reaches here.
+    // Health, the binds, the app API and the schema routes are answered before a request reaches here.
     crate::lastdb_uds::uds_router::not_found_response()
 }
