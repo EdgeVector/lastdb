@@ -196,7 +196,7 @@ class Node:
                  version_marker=None):
         self.binary, self.revision, self.output = binary, revision, output
         self.api_version = 0
-        self.app_api_version = 0
+        self.app_api_version = None
         # What the daemon's /api/version must contain. A build under test carries `bench-<revision>`;
         # a published build is named by the caller's explicit version.
         self.version_marker = f"bench-{revision}" if version_marker is None else version_marker
@@ -234,9 +234,20 @@ class Node:
             return self.record_protocol.call(self._exchange, path, body, **options)
         return self._exchange(path, body, **options)
 
+    def read_version(self):
+        """Identify the daemon after either direct launch or service installation."""
+        version = self.call("/api/version")[0]
+        self.api_version = version["api_version"]
+        self.app_api_version = version["app_api_version"]
+        return version
+
     def wire_path(self, path):
         """Use the namespace advertised by the daemon, including previous releases."""
-        if path.startswith("/app/") and self.app_api_version < APP_API_FIRST_NAMESPACED_VERSION:
+        if not path.startswith("/app/"):
+            return path
+        if self.app_api_version is None:
+            raise RuntimeError("read the daemon version before using app routes")
+        if self.app_api_version < APP_API_FIRST_NAMESPACED_VERSION:
             return path.replace("/app/", "/v1/", 1)
         return path
 
@@ -308,11 +319,9 @@ class Node:
                 health, _, _ = self.call("/health")
                 if health["status"] != "ok":
                     return False
-                version, _, _ = self.call("/api/version")
+                version = self.read_version()
             except (OSError, http.client.HTTPException):
                 return False
-            self.api_version = version["api_version"]
-            self.app_api_version = version.get("app_api_version", 0)
             save(self.output / "version.json", version)
             if self.version_marker not in json.dumps(version):
                 raise RuntimeError(f"Daemon identity mismatch for {self.output.name}: expected marker "
