@@ -157,12 +157,11 @@ impl RequestFiles {
                 });
             }
         }
-        let error = read(self.error).and_then(|bytes| {
-            match serde_json::from_slice::<disk_format::dto_sync::AsyncOpErrorFile>(&bytes) {
-                Ok(entry) => (entry.request == nonce).then_some(entry.error),
-                Err(_) => String::from_utf8(bytes).ok(),
-            }
-        });
+        let error = read(self.error)
+            .and_then(|bytes| {
+                serde_json::from_slice::<disk_format::dto_sync::AsyncOpErrorFile>(&bytes).ok()
+            })
+            .and_then(|entry| (entry.request == nonce).then_some(entry.error));
         Ok(lastdb_api::BackupSnapshotGetReply {
             ok: true,
             user_hash,

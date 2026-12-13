@@ -6,9 +6,11 @@ and `HOME_FORMAT` moves when it changes. That rule covers a stored shape only wh
 in the manifest. The crate builds the manifest from its own items; this check reads the source
 and refuses an item the manifest does not hold:
 
-1. Every `pub struct` and `pub enum` of a `dto_*.rs` file is a key of the manifest's `schemas`.
-   A type is there when a file or row of `stored.rs` reaches it, so a type that no stored file
-   or row names fails here.
+1. Every serde type of a `dto_*.rs` file (a `pub struct` with members or a `pub enum` that
+   derives `Serialize` or `Deserialize`) is a key of the manifest's `schemas`. A type is there
+   when a file or row of `stored.rs` reaches it, so a type that no stored file or row names
+   fails here. A tuple struct around one scalar has the shape of that scalar and no schema of
+   its own, and a type without a serde derive is not stored.
 2. Every `pub const` of `binary.rs`, `crypto.rs`, `kv.rs`, `layout.rs` and `versions.rs` is a
    member of that module's manifest section. A constant is there when it is declared inside the
    module's `manifest_consts!` block.
@@ -29,7 +31,9 @@ SECTIONS = {
     "binary.rs": "binary_formats", "crypto.rs": "crypto_domains", "kv.rs": "kv",
     "layout.rs": "layout", "versions.rs": "versions",
 }
-TYPE = re.compile(r"^pub (?:struct|enum) ([A-Za-z0-9_]+)", re.MULTILINE)
+TYPE = re.compile(r"((?:^(?:#\[|///|//).*\n|^    .*\n|^\)\]\n)*)^pub (?:struct|enum) ([A-Za-z0-9_]+)(?!\w|\()",
+                  re.MULTILINE)
+SERDE = re.compile(r"\b(?:Serialize|Deserialize)\b")
 CONST = re.compile(r"^\s*pub const ([A-Z0-9_]+)\s*:", re.MULTILINE)
 
 
@@ -37,8 +41,8 @@ def missing(manifest: dict) -> list[str]:
     found = []
     schemas = manifest.get("schemas", {})
     for path in sorted(SOURCE.glob("dto_*.rs")):
-        for name in TYPE.findall(path.read_text(encoding="utf-8")):
-            if name not in schemas:
+        for attributes, name in TYPE.findall(path.read_text(encoding="utf-8")):
+            if SERDE.search(attributes) and name not in schemas:
                 found.append(f"{path.name}: type {name} is in no stored file or row of stored.rs")
     for filename, section in SECTIONS.items():
         held = manifest.get(section, {})
