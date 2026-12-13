@@ -1775,3 +1775,6 @@ Use `status, reply = client.call_with_status("write", request)` when the outcome
 matters. HTTP 200 confirms the write. HTTP 202 means the node submitted a
 proposal. Check its outcome with the `write_status` action before reporting it
 as committed. Both call methods raise `ApiError` on a declared refusal.
+If no app ID is supplied, the Python client reads `LASTDB_APP`. An explicit
+empty string suppresses that fallback for owner operations on the owner socket.
+It does not change permissions or the identity of a bound socket.

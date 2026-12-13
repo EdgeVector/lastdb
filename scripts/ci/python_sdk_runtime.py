@@ -146,7 +146,9 @@ class LastDbClient:
             path = str(Path(home or (Path.home() / SOCKET_RULE["default_home"])) /
                        SOCKET_RULE["owner_socket"])
         self.socket_path = str(Path(path).expanduser())
-        self.app_id = app_id or env.get(SOCKET_RULE["app_env"])
+        # Like the TypeScript SDK, distinguish inheritance from an explicit empty identity.
+        selected = env.get(SOCKET_RULE["app_env"]) if app_id is None else app_id
+        self.app_id = selected if selected and selected.strip() else None
         self.timeout = timeout
 
     def call(self, operation_id: str, request: Optional[Mapping[str, Any]] = None, *,
