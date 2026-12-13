@@ -32,8 +32,9 @@ fn props_of(spec: &EventSpec) -> Value {
         };
         properties.insert(prop.key.to_owned(), value);
     }
+    // The server reads `props: null` as no properties, as before.
     json!({
-        "type": "object",
+        "type": ["object", "null"],
         "additionalProperties": false,
         "properties": properties,
     })
@@ -60,7 +61,7 @@ impl JsonSchema for UsageEvent {
         let names: Vec<&str> = EVENTS.iter().map(|spec| spec.name).collect();
         let branches: Vec<Value> = EVENTS.iter().map(branch).collect();
         json_schema!({
-            "description": "The request body of `POST /v1/usage`: one event in its envelope. Every value comes from the usage event allowlist: the event name, the channel, os and arch, and for each event the property keys it may carry and their values. `props` is absent when the event has no properties.",
+            "description": "The request body of `POST /v1/usage`: one event in its envelope. Every value comes from the usage event allowlist: the event name, the channel, os and arch, and for each event the property keys it may carry and their values. `props` is absent or null when the event has no properties.",
             "type": "object",
             "additionalProperties": false,
             "x-lastdb-max-body-bytes": MAX_BODY_BYTES,
@@ -79,7 +80,7 @@ impl JsonSchema for UsageEvent {
                 "os": words(OS_NAMES),
                 "os_major": { "type": "integer", "minimum": 0, "maximum": OS_MAJOR_LIMIT - 1 },
                 "arch": words(ARCHES),
-                "props": { "type": "object" }
+                "props": { "type": ["object", "null"] }
             },
             "oneOf": branches
         })
