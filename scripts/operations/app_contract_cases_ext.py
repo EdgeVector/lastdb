@@ -95,6 +95,10 @@ def bound_capability_socket(app, tag, kept=False):
     require(shared_ver_status == 200 and shared_ver == ver,
             f"apps.sock did not serve the same GET /app/version: {shared_ver_status} {shared_ver!r}")
     for sock, app_id in ((parent_sock, None), (app.sock, APP)):
+        status, features = _sock_json(sock, "GET", "/app/features", app_id=app_id)
+        operations = sorted(name for name, route in contract.ROUTES.items() if route["surface"] == "app")
+        require(status == 200 and features["operations"] == operations,
+                "feature discovery must list exactly the app operations")
         owner_status, owner_ver = _sock_json(sock, "GET", "/api/version", app_id=app_id)
         require(owner_status == 404 and (owner_ver.get("error") or {}).get("code") == "not_found",
                 f"an app socket served the owner route /api/version: {owner_status} {owner_ver!r}")

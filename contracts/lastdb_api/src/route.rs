@@ -1,10 +1,6 @@
 //! Every route of the app socket and the owner socket, as types.
 //!
-//! Each route is one zero-sized marker type that implements [`Route`]: method, path, request
-//! type and success reply type. [`ROUTES`] lists the same facts as plain data. A server
-//! handler, the CLI and both SDKs bind to the markers; the OpenAPI generator reads [`ROUTES`].
-//! A marker is the PascalCase operation id plus `Route` (`read` is [`ReadRoute`]); under
-//! `/api/databases/{database}/` it is the unscoped operation id with the prefix `database`.
+//! [`Route`] ties each operation to its request and reply. [`ROUTES`] supplies the generator.
 
 use crate::limits::{MAX_MUTATIONS, READS_PER_REQUEST};
 
@@ -155,7 +151,7 @@ use crate::sdk_routes::{
     AcceptDatabaseLinkRequest, AutoIdentityReply, CliOpsJson, CreateDatabaseRequest,
     SchemaDetailReply, SchemasListReply, VersionReply,
 };
-use crate::version::AppVersionReply;
+use crate::version::{AppFeaturesReply, AppVersionReply};
 #[cfg(feature = "schema")]
 use crate::write::{WritePending, WriteResult};
 use crate::write::{WriteReply, WriteRequest};
@@ -189,6 +185,10 @@ routes! {
         Json(MailboxRequest) => MailboxReply,
         headers [APP_HEADER],
         "App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension.";
+    AppFeaturesRoute: App Get "/app/features", "appFeatures",
+        None(NoRequest) => AppFeaturesReply,
+        headers [APP_HEADER],
+        "List app operation IDs supported by this node. Ignore unfamiliar IDs.",
     AppVersionRoute: App Get "/app/version", "appVersion",
         None(NoRequest) => AppVersionReply,
         headers [APP_HEADER],

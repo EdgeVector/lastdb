@@ -1614,25 +1614,23 @@
         ],
         "type": "object"
       },
+      "TarballAudience": {
+        "description": "Omission selects the publisher default. A present audience must name a visibility.",
+        "enum": [
+          "public",
+          "private"
+        ],
+        "type": "string"
+      },
       "UploadTarballRequest": {
         "additionalProperties": false,
         "description": "Request body for `POST /v1/apps/{app_id}/tarballs`.",
         "properties": {
           "audience": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "$ref": "#/components/schemas/TarballAudience"
           },
           "publisher_delegation": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/PublisherDelegation"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/PublisherDelegation"
           },
           "publisher_key": {
             "type": "string"
@@ -1641,16 +1639,20 @@
             "type": "string"
           },
           "sha": {
+            "pattern": "^[0-9a-f]{40}$",
             "type": "string"
           },
           "size": {
-            "minimum": 0,
+            "maximum": 5242880,
+            "minimum": 1,
             "type": "integer"
           },
           "tarball_b64": {
+            "minLength": 1,
             "type": "string"
           },
           "tarball_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
             "type": "string"
           }
         },
@@ -4027,7 +4029,7 @@
   "info": {
     "description": "Generated from the lastdb_cloud_api crate by `cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi`. Do not edit: change the types under `contracts/lastdb_cloud_api`. Covers LastDB Cloud account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{address}` and `GET /d/{address}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration. Every request object and every reply object is closed: an unknown field is refused.",
     "title": "LastDB Cloud API (non-relay)",
-    "version": "3"
+    "version": "4"
   },
   "openapi": "3.1.0",
   "paths": {

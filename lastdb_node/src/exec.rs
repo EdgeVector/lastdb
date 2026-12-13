@@ -128,6 +128,11 @@ async fn dispatch(
     if matched.is::<MailboxRoute>() {
         return app_api::mailbox_route(req, ctx, host).await;
     }
+    if matched.is::<AppFeaturesRoute>() {
+        return call!(AppFeaturesRoute, no_body, req, |_request| Ok::<_, Error>(
+            app_api::app_features()
+        ));
+    }
     if matched.is::<AppVersionRoute>() {
         return call!(AppVersionRoute, no_body, req, |_request| Ok::<_, Error>(
             app_api::app_version(host)

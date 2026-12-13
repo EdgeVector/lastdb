@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 /// change, and the number changes with nothing else. The `lastdb` CLI and the daemon are one
 /// build and agree on it. Nothing outside that build compares it: an app and an SDK check
 /// [`APP_API_VERSION`] only.
-pub const API_VERSION: u32 = 71;
+pub const API_VERSION: u32 = 72;
 
 /// The app API version an installed app is built against.
 ///
@@ -75,6 +75,16 @@ closed_names! {
         Databases => "databases",
         Mailbox => "mailbox",
     }
+}
+
+/// Optional discovery. Operation IDs are open-ended so older clients can ignore new names.
+/// This is a list of implemented operations. Each call still needs the appropriate grant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AppFeaturesReply {
+    /// Sorted app operation IDs from the route table. Owner-only operations never appear.
+    pub operations: Vec<String>,
 }
 
 /// `GET /app/version` reply body: what an app checks before it calls the node. It carries the

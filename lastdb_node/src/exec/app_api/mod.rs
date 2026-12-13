@@ -33,6 +33,16 @@ pub(in crate::exec) use propose::mutation_id;
 pub(in crate::exec) use read::read_route;
 pub(in crate::exec) use write::write_route;
 
+pub(in crate::exec) fn app_features() -> lastdb_api::AppFeaturesReply {
+    let mut operations: Vec<_> = lastdb_api::ROUTES
+        .iter()
+        .filter(|route| route.surface == lastdb_api::route::Surface::App)
+        .map(|route| route.operation_id.to_owned())
+        .collect();
+    operations.sort_unstable();
+    lastdb_api::AppFeaturesReply { operations }
+}
+
 /// `GET /app/version`: the app API version, this node's key and build, and the closed lists
 /// of capabilities and extensions.
 pub(in crate::exec) fn app_version(host: &Host) -> lastdb_api::AppVersionReply {

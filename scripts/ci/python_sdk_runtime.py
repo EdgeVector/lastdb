@@ -8,9 +8,12 @@ import os
 import re
 import socket
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Literal, Mapping, NotRequired, TypedDict
+from urllib.parse import quote, urlencode
 
 # --- generated contract data ---
+
+# --- generated type declarations ---
 
 
 class ContractError(ValueError):
@@ -70,7 +73,17 @@ def _mismatch(schema: Any, value: Any, where: str) -> str | None:
             problem = _mismatch(child, item, f"{where}.{name}")
             if problem:
                 return problem
+        if len(value) < schema.get("minProperties", 0):
+            return f"{where}: too few fields"
+        if "maxProperties" in schema and len(value) > schema["maxProperties"]:
+            return f"{where}: too many fields"
     elif isinstance(value, list):
+        if len(value) < schema.get("minItems", 0):
+            return f"{where}: too few items"
+        if "maxItems" in schema and len(value) > schema["maxItems"]:
+            return f"{where}: too many items"
+        if schema.get("uniqueItems") and len({json.dumps(item, sort_keys=True) for item in value}) != len(value):
+            return f"{where}: items must be unique"
         for index, item in enumerate(value):
             problem = _mismatch(schema.get("items", True), item, f"{where}[{index}]")
             if problem:
@@ -80,6 +93,11 @@ def _mismatch(schema: Any, value: Any, where: str) -> str | None:
             return f"{where}: string length is outside the contract"
         if "pattern" in schema and not re.search(schema["pattern"], value):
             return f"{where}: string does not match {schema['pattern']}"
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        if "minimum" in schema and value < schema["minimum"]:
+            return f"{where}: value is below {schema['minimum']}"
+        if "maximum" in schema and value > schema["maximum"]:
+            return f"{where}: value is above {schema['maximum']}"
     return None
 
 
@@ -135,17 +153,26 @@ class LastDbClient:
         if route is None:
             raise ContractError(f"unknown app operation {operation_id!r}")
         body = dict(request) if request is not None else None
+        if route["request_required"] and body is None:
+            raise ContractError(f"{operation_id}: request body is required")
         if self.validate and route["request"] and body is not None:
             problem = _mismatch(SCHEMAS[route["request"]], body, f"{operation_id} request")
             if problem:
                 raise ContractError(problem)
         path = route["path"]
+        supplied_paths = set(path_params or {})
+        missing_paths = set(route["path_params"]) - supplied_paths
+        extra_paths = supplied_paths - set(route["path_params"])
+        if missing_paths or extra_paths:
+            raise ContractError(f"{operation_id}: path parameters missing={sorted(missing_paths)} extra={sorted(extra_paths)}")
         for name in route["path_params"]:
             if path_params is None or name not in path_params:
                 raise ContractError(f"{operation_id}: missing path parameter {name}")
-            path = path.replace("{" + name + "}", str(path_params[name]))
+            path = path.replace("{" + name + "}", quote(str(path_params[name]), safe=""))
         if query:
-            from urllib.parse import urlencode
+            extra_query = set(query) - set(route["query_params"])
+            if extra_query:
+                raise ContractError(f"{operation_id}: unknown query parameters {sorted(extra_query)}")
             path += "?" + urlencode(query, doseq=True)
         sent_headers = {"Accept": "application/json"}
         if self.app_id:
@@ -160,7 +187,7 @@ class LastDbClient:
             response = connection.getresponse()
             raw = response.read()
             status = response.status
-        except OSError as error:
+        except (OSError, http.client.HTTPException) as error:
             raise TransportError(f"{route['method']} {path}: {error}") from error
         finally:
             connection.close()
@@ -175,6 +202,11 @@ class LastDbClient:
                 if problem:
                     raise ContractError(problem)
             raise ApiError(operation_id, status, decoded)
+        action = body.get("action") if isinstance(body, dict) else None
+        if status < 400 and action in route["action_replies"]:
+            reply = route["action_replies"][action]
+        if status < 400 and reply is None:
+            raise ContractError(f"{operation_id}: HTTP {status} is not a declared success response")
         if reply and self.validate:
             problem = _mismatch(SCHEMAS[reply], decoded, f"{operation_id} reply")
             if problem:
@@ -182,7 +214,7 @@ class LastDbClient:
         return decoded
 
     def check_version(self) -> Any:
-        reply = self.call("version")
+        reply = self.call("appVersion")
         actual = reply.get("app_api_version") if isinstance(reply, dict) else None
         if actual != APP_API_VERSION:
             raise ContractError(f"node app API version {actual!r} does not match client {APP_API_VERSION}")
