@@ -332,7 +332,7 @@ fn parse_mapped<Wire: DeserializeOwned, Reply: From<Wire>>(
     route: &RouteFacts,
     reply: &http::Response,
 ) -> Result<Reply> {
-    parse(route, reply).map(Into::into)
+    parse::<Wire>(route, reply).map(Reply::from)
 }
 
 /// The joined reply of a split list, as the route's reply type.
