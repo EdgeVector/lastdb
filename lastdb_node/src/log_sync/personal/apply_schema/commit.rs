@@ -6,10 +6,10 @@ use fold_db::fold_db_core::mutation_manager::{ReplayStamp, SchemaReplayFieldWinn
 use fold_db::schema::types::{Schema, SchemaError};
 
 use super::super::Ctx;
-use super::PreparedReconcile;
 use super::drop_ops::reconcile_fenced_fields;
-use super::plan::{SchemaPlan, classify_in_scope};
+use super::plan::{classify_in_scope, SchemaPlan};
 use super::recover::LoweredWindowData;
+use super::PreparedReconcile;
 
 type WindowMatch<'a> = Option<(&'a ReplayStamp, &'a ReplayStamp, &'a LoweredWindowData)>;
 

@@ -10,14 +10,6 @@ use crate::define_literal_tag;
 use crate::tags::ConstTrue;
 use crate::unions::action_contract;
 
-define_literal_tag!(const MailboxActionIdentity = "identity");
-define_literal_tag!(const MailboxActionSign = "sign");
-define_literal_tag!(const MailboxActionVerify = "verify");
-define_literal_tag!(const MailboxActionSeal = "seal");
-define_literal_tag!(const MailboxActionOpen = "open");
-define_literal_tag!(const MailboxActionRegisterVoucher = "register_voucher");
-define_literal_tag!(const MailboxActionUpload = "upload");
-define_literal_tag!(const MailboxActionFetch = "fetch");
 define_literal_tag!(int MailboxHeaderVersion = 1);
 
 #[cfg(feature = "schema")]
@@ -225,14 +217,14 @@ action_contract! {
         /// POST /v1/x/mailbox. Requires the mailbox extension. One closed object per action.
         #[derive(Clone, PartialEq)]
         pub enum MailboxRequest by "action" {
-            Identity(MailboxIdentityRequest) = "identity" => MailboxIdentityReply,
-            Sign(MailboxSignRequest) = "sign" => MailboxSignReply,
-            Verify(MailboxVerifyRequest) = "verify" => MailboxVerifyReply,
-            Seal(MailboxSealRequest) = "seal" => MailboxSealReply,
-            Open(MailboxOpenRequest) = "open" => MailboxOpenReply,
-            RegisterVoucher(MailboxRegisterVoucherRequest) = "register_voucher" => MailboxRegisterVoucherReply,
-            Upload(MailboxUploadRequest) = "upload" => MailboxUploadReply,
-            Fetch(MailboxFetchRequest) = "fetch" => MailboxFetchReply,
+            Identity(MailboxIdentityRequest) = MailboxActionIdentity("identity") => MailboxIdentityReply,
+            Sign(MailboxSignRequest) = MailboxActionSign("sign") => MailboxSignReply,
+            Verify(MailboxVerifyRequest) = MailboxActionVerify("verify") => MailboxVerifyReply,
+            Seal(MailboxSealRequest) = MailboxActionSeal("seal") => MailboxSealReply,
+            Open(MailboxOpenRequest) = MailboxActionOpen("open") => MailboxOpenReply,
+            RegisterVoucher(MailboxRegisterVoucherRequest) = MailboxActionRegisterVoucher("register_voucher") => MailboxRegisterVoucherReply,
+            Upload(MailboxUploadRequest) = MailboxActionUpload("upload") => MailboxUploadReply,
+            Fetch(MailboxFetchRequest) = MailboxActionFetch("fetch") => MailboxFetchReply,
         }
     }
     /// `(action, request schema name, reply schema name)` for every mailbox action.

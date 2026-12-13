@@ -3,11 +3,11 @@
 use std::collections::BTreeSet;
 
 use fold_db::fold_db_core::mutation_manager::{ReplayStamp, SchemaReplayFieldWinners};
-use fold_db::schema::SchemaCore;
 use fold_db::schema::types::{Schema, SchemaError};
+use fold_db::schema::SchemaCore;
 
-use super::Ctx;
 use super::drop_ops::{effective_declarations, effective_epoch_floor, zero_fence_stamp};
+use super::Ctx;
 
 pub(super) enum SchemaPlan {
     NoOp,

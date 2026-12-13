@@ -1,8 +1,8 @@
 //! Schema drop lifecycle, shutdown drain, and crash-interrupted drop recovery.
 
 use super::{SchemaCatalog, SchemaCore, SchemaError, SchemaState};
-use crate::db_operations::DbOperations;
 use crate::db_operations::schema_store::SchemaDrop;
+use crate::db_operations::DbOperations;
 use crate::storage::format::metadata::{ReplayStamp, SchemaReplayDrop};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, RwLock};

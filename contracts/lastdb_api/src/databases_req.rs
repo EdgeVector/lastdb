@@ -16,20 +16,6 @@ use crate::tags::Role;
 use crate::types::DatabaseSelector;
 use crate::unions::action_contract;
 
-define_literal_tag!(const ActionList = "list");
-define_literal_tag!(const ActionCreate = "create");
-define_literal_tag!(const ActionAccept = "accept");
-define_literal_tag!(const ActionSchemas = "schemas");
-define_literal_tag!(const ActionDeclareSchema = "declare_schema");
-define_literal_tag!(const ActionGrant = "grant");
-define_literal_tag!(const ActionRemoveMember = "remove_member");
-define_literal_tag!(const ActionGrants = "grants");
-define_literal_tag!(const ActionHeads = "heads");
-define_literal_tag!(const ActionRelays = "relays");
-define_literal_tag!(const ActionBootstrapRelay = "bootstrap_relay");
-define_literal_tag!(const ActionShareLink = "share_link");
-define_literal_tag!(const ActionWriteStatus = "write_status");
-define_literal_tag!(const ActionPublicationStatus = "publication_status");
 define_literal_tag!(const IntentCatalogSync = "catalog_sync");
 
 #[cfg(feature = "schema")]
@@ -310,20 +296,20 @@ action_contract! {
         /// One action, selected by action. A field from another action is invalid_request.
         #[derive(Debug, Clone, PartialEq, Eq)]
         pub enum DatabasesRequest by "action" {
-            List(DatabasesListRequest) = "list" => DatabasesListReply,
-            Create(DatabasesCreateRequest) = "create" => DatabasesDatabaseReply,
-            Accept(DatabasesAcceptLinkRequest) = "accept" => DatabasesDatabaseReply,
-            Schemas(DatabasesSchemasRequest) = "schemas" => SchemasListReply,
-            DeclareSchema(DatabasesDeclareRequest) = "declare_schema" => AppDeclareSchemaReply,
-            Grant(DatabasesGrantRequest) = "grant" => DatabasesGrantReply,
-            RemoveMember(DatabasesRemoveMemberRequest) = "remove_member" => DatabasesGrantReply,
-            Grants(DatabasesGrantsRequest) = "grants" => DatabasesGrantsReply,
-            Heads(DatabasesHeadsRequest) = "heads" => DatabasesHeadsReply,
-            Relays(DatabasesRelaysRequest) = "relays" => DatabasesRelaysReply,
-            BootstrapRelay(DatabasesBootstrapRelayRequest) = "bootstrap_relay" => DatabasesBootstrapRelayReply,
-            ShareLink(DatabasesShareLinkRequest) = "share_link" => DatabasesShareLinkReply,
-            WriteStatus(DatabasesWriteStatusRequest) = "write_status" => DatabasesStatusReply,
-            PublicationStatus(DatabasesPublicationStatusRequest) = "publication_status" => DatabasesGrantReply,
+            List(DatabasesListRequest) = ActionList("list") => DatabasesListReply,
+            Create(DatabasesCreateRequest) = ActionCreate("create") => DatabasesDatabaseReply,
+            Accept(DatabasesAcceptLinkRequest) = ActionAccept("accept") => DatabasesDatabaseReply,
+            Schemas(DatabasesSchemasRequest) = ActionSchemas("schemas") => SchemasListReply,
+            DeclareSchema(DatabasesDeclareRequest) = ActionDeclareSchema("declare_schema") => AppDeclareSchemaReply,
+            Grant(DatabasesGrantRequest) = ActionGrant("grant") => DatabasesGrantReply,
+            RemoveMember(DatabasesRemoveMemberRequest) = ActionRemoveMember("remove_member") => DatabasesGrantReply,
+            Grants(DatabasesGrantsRequest) = ActionGrants("grants") => DatabasesGrantsReply,
+            Heads(DatabasesHeadsRequest) = ActionHeads("heads") => DatabasesHeadsReply,
+            Relays(DatabasesRelaysRequest) = ActionRelays("relays") => DatabasesRelaysReply,
+            BootstrapRelay(DatabasesBootstrapRelayRequest) = ActionBootstrapRelay("bootstrap_relay") => DatabasesBootstrapRelayReply,
+            ShareLink(DatabasesShareLinkRequest) = ActionShareLink("share_link") => DatabasesShareLinkReply,
+            WriteStatus(DatabasesWriteStatusRequest) = ActionWriteStatus("write_status") => DatabasesStatusReply,
+            PublicationStatus(DatabasesPublicationStatusRequest) = ActionPublicationStatus("publication_status") => DatabasesGrantReply,
         }
     }
     /// `(action, request schema name, reply schema name)` for every databases action.

@@ -141,12 +141,14 @@ macro_rules! action_contract {
             #[doc = $request_doc:literal]
             $(#[$request_meta:meta])*
             pub enum $request_union:ident by $tag_field:literal {
-                $( $variant:ident($request:ident) = $action:literal => $reply:ident ),+ $(,)?
+                $( $variant:ident($request:ident) = $tag:ident($action:literal) => $reply:ident ),+ $(,)?
             }
         }
         $(#[$table_meta:meta])*
         pub const $table:ident;
     ) => {
+        $( $crate::define_literal_tag!(const $tag = $action); )+
+
         $crate::unions::tagged_union! {
             #[doc = $request_doc]
             $(#[$request_meta])*

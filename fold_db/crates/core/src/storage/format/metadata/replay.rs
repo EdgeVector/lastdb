@@ -13,10 +13,10 @@
 //! row is final from the commit on. An entry of another device is compared
 //! with these rows when it arrives, in any order.
 
-use super::{Metadata, read_err};
+use super::{read_err, Metadata};
 use crate::schema::types::SchemaError;
 use crate::storage::disk_backup::accepted::LocalEntry;
-use crate::storage::disk_pack::{PackRuntime, transaction};
+use crate::storage::disk_pack::{transaction, PackRuntime};
 use crate::storage::{KvMutation, StorageError};
 use disk_format::kv as dk;
 use lastdb_model::hex::{hex_decode_array, hex_lower, sha256_hex};
@@ -51,8 +51,8 @@ mod saved;
 mod schema_fence;
 mod schema_fields;
 pub(crate) use creation::ReplayCreation;
-pub(crate) use saved::SavedReplayFields;
 pub(in crate::storage::format) use saved::saved_fields_schema_prefix;
+pub(crate) use saved::SavedReplayFields;
 pub(crate) use schema_fence::SchemaReplayDrop;
 pub use schema_fields::{FieldMetaStamps, SchemaReplayFieldWinners};
 

@@ -5,15 +5,15 @@ use std::collections::BTreeSet;
 use fold_db::fold_db_core::mutation_manager::{
     ReplayStamp, ReplayStreamHead, SchemaReplayFieldWinners,
 };
-use fold_db::schema::SchemaCore;
 use fold_db::schema::types::{Schema, SchemaError};
+use fold_db::schema::SchemaCore;
 use mutation_log::EntryHeader;
 use sha2::{Digest, Sha256};
 
-use super::super::Ctx;
 use super::super::apply::{failed, stamp_of};
+use super::super::Ctx;
 use super::recover::{
-    LoweredWindowData, ReconcileOutcome, collect_window_recovery, reconcile_with_recovery,
+    collect_window_recovery, reconcile_with_recovery, LoweredWindowData, ReconcileOutcome,
 };
 use crate::log_sync::relay::RelayClient;
 

@@ -7,7 +7,7 @@
 //! declarations strictly above this fence still merge cleanly into the winning
 //! schema regardless of stream arrival order.
 
-use super::{Metadata, ReplayStamp, Res, read_err};
+use super::{read_err, Metadata, ReplayStamp, Res};
 use crate::schema::types::SchemaError;
 use disk_format::kv as dk;
 use lastdb_model::hex::sha256_hex;
