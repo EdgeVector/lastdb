@@ -228,6 +228,9 @@ struct ArgOut {
     name: String,
     /// `flag` (takes no value), `option` (takes a value) or `positional`.
     kind: &'static str,
+    /// The place of a positional argument, from 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    index: Option<usize>,
     required: bool,
     multiple: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -278,6 +281,7 @@ fn arg_out(arg: &Arg) -> ArgOut {
     ArgOut {
         name,
         kind,
+        index: arg.get_index(),
         required: arg.is_required_set(),
         multiple: matches!(arg.get_action(), ArgAction::Append),
         values: if takes_value {

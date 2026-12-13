@@ -11,8 +11,8 @@ apart from the build it calls. What exists at the base commit never changes:
 
 - a frozen command stays, with its exit codes, its `--json` types and whether it hands over
   to another program;
-- every argument of a frozen command stays as it is (name, kind, required, repeatable,
-  allowed values), and so does every global argument of `lastdb`;
+- every argument of a frozen command stays as it is (name, kind, place, required,
+  repeatable, allowed values), and so does every global argument of `lastdb`;
 - the schema of every `--json` type that a contract document holds stays as it is, with
   every schema it refers to.
 
