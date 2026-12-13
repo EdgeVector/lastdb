@@ -243,18 +243,7 @@ pub(crate) async fn apply(
                 {
                     keep_grant(scope, grant.as_ref()).await?;
                 }
-                match item.as_ref().and_then(segment::span) {
-                    Some(span) => (span.last_seq - span.first_seq + 1, 0),
-                    // What a trim releases is the signed entry, as an append counted it: the
-                    // row it is stored under adds nothing to it.
-                    None => {
-                        let entry = match &item {
-                            Some(StoredLogItem::Entry(entry)) => serde_json::to_vec(entry).ok(),
-                            _ => None,
-                        };
-                        (1, entry.map_or(bytes.len(), |entry| entry.len()) as u64)
-                    }
-                }
+                released(item.as_ref(), bytes.len())
             }
             Err(_) => (1, 0),
         };
@@ -275,6 +264,20 @@ pub(crate) async fn apply(
 /// from the grants still in the log (`grant_load.rs`), so admission does not depend on the log.
 pub(crate) fn kept_grants_dir(root: &Path, database_id: &str) -> PathBuf {
     root.join("grants").join(database_id)
+}
+
+/// The entries and the bytes a trim releases for one stored item of `stored` bytes. An entry
+/// weighs as the signed entry an append counted: the row it is stored under adds nothing. The
+/// entries of a segment weigh as its blob.
+fn released(item: Option<&StoredLogItem>, stored: usize) -> (u64, u64) {
+    match item {
+        Some(StoredLogItem::Segment { segment }) => (segment.last_seq - segment.first_seq + 1, 0),
+        Some(StoredLogItem::Entry(entry)) => {
+            let entry = serde_json::to_vec(entry).map_or(stored, |entry| entry.len());
+            (1, entry as u64)
+        }
+        None => (1, stored as u64),
+    }
 }
 
 async fn keep_grant(scope: &TrimScope<'_>, grant: &SignedEntry) -> ApiResult<()> {
