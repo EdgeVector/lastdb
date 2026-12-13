@@ -61,7 +61,7 @@ pub(super) fn rows(
             });
             Ok(accepted
                 .filter(|_| decides_for(ctx, from.node_key))
-                .map(|(proposal, meta)| decision(ctx, proposal, meta, "published"))
+                .map(|(proposal, meta)| decision(ctx, proposal, meta, cited::PUBLISHED))
                 .into_iter()
                 .flatten()
                 .collect())
@@ -73,7 +73,8 @@ pub(super) fn rows(
                 .filter_map(|seen| {
                     let meta = cites.get(seen)?;
                     let proposer = meta.proposal.as_ref()?.node_key;
-                    decides_for(ctx, proposer).then(|| decision(ctx, seen, meta, "not_accepted"))
+                    decides_for(ctx, proposer)
+                        .then(|| decision(ctx, seen, meta, cited::NOT_ACCEPTED))
                 })
                 .flatten()
                 .collect();

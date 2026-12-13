@@ -3,7 +3,8 @@
 
 The strict `lastdb home copy` reads its source through this build's contract types, so it cannot read a
 pre-strict node (0.1.0-nightly.20261211.gf42f42d8d: home format 16, API 55). This script reads that node as
-plain JSON over its owner socket and writes the new node over its own. It is run by hand, once per home
+plain JSON over its owner socket and writes the new node (home format 18, a fresh home) over its own. No home
+stops at format 17: the move is from 16 to the current format. It is run by hand, once per home
 (decision-2026-12-12-first-strict-move-one-time-local-script); it is not part of the `lastdb` program.
 Later moves use the strict `lastdb home` of the build being left.
 

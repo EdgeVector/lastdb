@@ -2,7 +2,8 @@
 //! versioned on-disk DTOs (`contracts/disk_format::dto_sync`).
 
 use disk_format::dto_sync::{
-    CloudUsageCountsFile, ReclaimLastFile, SnapshotKnownFile, SnapshotKnownState,
+    AsyncOpResultFile, CloudUsageCountsFile, ReclaimLastFile, SnapshotKnownFile,
+    SnapshotKnownState, SnapshotReportFile,
 };
 
 use super::types::{CloudUsage, ReclaimStatus, SnapshotState, SnapshotStatus};
@@ -115,5 +116,70 @@ pub(crate) fn usage_from_disk(file: &CloudUsageCountsFile) -> CloudUsage {
         unconfirmed_blob_bytes: file.unconfirmed_blob_bytes,
         since_ms: file.since_ms,
         complete: file.complete,
+    }
+}
+
+/// A report the result file of a snapshot or sweep request can hold.
+pub(crate) trait AsyncReport {
+    /// The result file of the request `request` that this report answers.
+    fn result(&self, request: &str) -> AsyncOpResultFile;
+}
+
+impl AsyncReport for SnapshotReportFile {
+    fn result(&self, request: &str) -> AsyncOpResultFile {
+        AsyncOpResultFile::Snapshot {
+            request: request.to_owned(),
+            report: self.clone(),
+        }
+    }
+}
+
+impl AsyncReport for ReclaimLastFile {
+    fn result(&self, request: &str) -> AsyncOpResultFile {
+        AsyncOpResultFile::Reclaim {
+            request: request.to_owned(),
+            report: Box::new(self.clone()),
+        }
+    }
+}
+
+/// The report a `GET /api/backup/snapshot` reply carries for a stored result file.
+pub(crate) fn report_from_disk(file: AsyncOpResultFile) -> lastdb_api::BackupReport {
+    match file {
+        AsyncOpResultFile::Snapshot { request, report } => {
+            lastdb_api::BackupReport::Snapshot(lastdb_api::BackupSnapshotReport {
+                request,
+                snapshot_seq: report.snapshot_seq,
+                files: report.files as u64,
+                snapshot_bytes: report.snapshot_bytes,
+                uploaded_files: report.uploaded_files as u64,
+                uploaded_bytes: report.uploaded_bytes,
+                streams: report.streams as u64,
+                capture_ms: report.capture_ms,
+                upload_ms: report.upload_ms,
+            })
+        }
+        AsyncOpResultFile::Reclaim { request, report } => {
+            lastdb_api::BackupReport::Reclaim(lastdb_api::BackupReclaimReport {
+                request,
+                swept_at_ms: report.swept_at_ms,
+                snapshot_seq: report.snapshot_seq,
+                snapshot_files: report.snapshot_files,
+                snapshot_bytes: report.snapshot_bytes,
+                snapshot_blobs: report.snapshot_blobs,
+                snapshot_blob_bytes: report.snapshot_blob_bytes,
+                manifest_bytes: report.manifest_bytes,
+                named_files: report.named_files,
+                named_bytes: report.named_bytes,
+                missing_files: report.missing_files,
+                entries: report.entries,
+                entry_bytes: report.entry_bytes,
+                cloud_files: report.cloud_files,
+                cloud_bytes: report.cloud_bytes,
+                dropped_files: report.dropped_files,
+                released_bytes: report.released_bytes,
+                message: report.message,
+            })
+        }
     }
 }

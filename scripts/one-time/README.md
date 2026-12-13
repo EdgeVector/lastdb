@@ -16,7 +16,7 @@ python3 strict_move.py verify --source-socket "$SRC" --target-socket "$DST"
 python3 strict_move.py apps
 ```
 
-- `$BIN` is the strict build you move to; `$SRC` is your running node's socket (`lastdb status`); the rest
+- `$BIN` is the strict build you move to (home format 18; no home stops at format 17); `$SRC` is your running node's socket (`lastdb status`); the rest
   is as that page says. The script needs only `python3` (standard library); keep the three files in one folder.
 - The script reads the old node and never writes it. It refuses a source that is already strict, and a
   target that is not.

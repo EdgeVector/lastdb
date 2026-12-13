@@ -33,7 +33,9 @@ pub struct ReplayStampRow {
 #[serde(deny_unknown_fields)]
 pub struct ReplayCreationRow {
     pub stamp: ReplayStampRow,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub created_by: Option<String>,
 }
 
@@ -45,13 +47,21 @@ pub struct ReplayCreationRow {
 pub struct SavedReplayFieldsRow {
     pub fields: BTreeMap<String, Value>,
     pub writer: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub created_by: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "RecordMetadataRow"))]
     pub meta: Option<RecordMetadataRow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub ordering_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "InlineFileRow"))]
     pub inline_file: Option<InlineFileRow>,
 }
 
@@ -79,11 +89,14 @@ pub struct KeyWorkRow {
     pub schema: String,
     pub name: String,
     pub phase: KeyWorkPhaseRow,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub after: Option<String>,
-    #[serde(default)]
     pub done: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub total: Option<u64>,
 }
 
@@ -138,6 +151,7 @@ pub enum SchemaStateRow {
 /// and `schema_states/\0retention_age_latest\0...`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct SchemaRetentionAgeRow {
     pub key: KeyValueRow,
     pub written_at: u64,
@@ -146,6 +160,7 @@ pub struct SchemaRetentionAgeRow {
 /// Retention hash-partition marker stored under `schema_states/\0retention_hash_partition\0...`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct SchemaRetentionHashPartitionRow {
     pub hash: String,
 }
@@ -153,6 +168,7 @@ pub struct SchemaRetentionHashPartitionRow {
 /// Member proposal idempotency row stored under `metadata/signed-log:share/mine/<key>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct ShareMineRow {
     pub writer_seq: u64,
     pub entry_hash: String,
@@ -163,18 +179,27 @@ pub struct ShareMineRow {
 /// and `metadata/signed-log:share/grant/<grantee>/<hash>`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct ShareStubRow {
     pub lamport: u64,
     pub node_key: String,
     pub device_id: String,
     pub publisher: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "Value"))]
     pub grant: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "Value"))]
     pub proposal: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub writer_seq: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub authored_at_ms: Option<u64>,
 }
 
@@ -203,7 +228,6 @@ pub enum OrderPartRow {
 #[serde(deny_unknown_fields)]
 pub struct OrderedFieldRow {
     pub field: String,
-    #[serde(default)]
     pub order: FieldOrderRow,
 }
 
@@ -229,9 +253,13 @@ pub struct OrderByRow {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FieldKeyRow {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "AlternateKeyMarkRow"))]
     pub alternate_key: Option<AlternateKeyMarkRow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "FieldOrderRow"))]
     pub sorted: Option<FieldOrderRow>,
 }
 
@@ -241,18 +269,31 @@ pub struct FieldKeyRow {
 /// `field_descriptions` inside [`SchemaReplayFieldWinnersRow`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct FieldMetaStampsRow {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "ReplayStampRow"))]
     pub version: Option<ReplayStampRow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "ReplayStampRow"))]
     pub declaration: Option<ReplayStampRow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "ReplayStampRow"))]
     pub classification: Option<ReplayStampRow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "ReplayStampRow"))]
     pub interest_category: Option<ReplayStampRow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "ReplayStampRow"))]
     pub field_type: Option<ReplayStampRow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "ReplayStampRow"))]
     pub description: Option<ReplayStampRow>,
 }
 
@@ -273,13 +314,13 @@ impl FieldMetaStampsRow {
 /// `metadata/signed-replay-winner:schema-fields:<sha256(schema)>`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct SchemaReplayFieldWinnersRow {
-    #[serde(default)]
     pub fields: BTreeMap<String, ReplayStampRow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "ReplayStampRow"))]
     pub purpose: Option<ReplayStampRow>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub deferred_keys: BTreeMap<String, FieldKeyRow>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub meta: BTreeMap<String, FieldMetaStampsRow>,
 }

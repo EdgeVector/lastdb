@@ -296,7 +296,7 @@ def bloat(home):
         used.add(ident)
         doc["databases"].append({
             "id": ident, "name": f"pad{number:04d}",
-            "read_key": {"source": "derived"}, "relay": None,
+            "read_key": {"source": "derived"},
         })
     fd = os.open(path, os.O_WRONLY | os.O_TRUNC, 0o600)
     os.write(fd, json.dumps(doc).encode())

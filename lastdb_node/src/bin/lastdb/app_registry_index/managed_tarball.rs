@@ -11,23 +11,16 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use serde::{Deserialize, Serialize};
-
 use super::managed_tarball_extract::{unpack_tar_stream, EntryKind, TarballManifestEntry};
 use super::{str_err, ListEntry, Resolution};
 
-pub(super) const TARBALL_MANIFEST_FILE: &str = ".lastdb-tarball-manifest.json";
+pub(super) const TARBALL_MANIFEST_FILE: &str = disk_format::layout::TARBALL_MANIFEST_FILE;
 /// Marker that `.git` is the LastDB detached-HEAD stub, not a cloned repository.
 const TARBALL_HEAD_STUB: &str = "lastdb-tarball-head";
 const MAX_TAR_STREAM_BYTES: usize =
     lastdb_cloud_api::registry::MAX_APP_TARBALL_UNCOMPRESSED_BYTES + 4 * 1024 * 1024;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct TarballManifest {
-    pub(super) sha: String,
-    pub(super) tarball_sha256: String,
-    pub(super) entries: Vec<TarballManifestEntry>,
-}
+pub(super) use disk_format::dto_home::TarballManifestFile as TarballManifest;
 
 pub(super) fn write_manifest(
     stage: &Path,
