@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from benchmarks.node import Node  # noqa: E402
-from harness import poll_until, send_unix_request  # noqa: E402
+from harness import node_key, poll_until, send_unix_request  # noqa: E402
 from record_runs import definition, held, require  # noqa: E402
 import v1_records as v1  # noqa: E402
 
@@ -236,7 +236,7 @@ def prepare(cli, publisher, owner):
     write_record(owner, owner.db, "owned-1", "from-owner")
     link = act(publisher, action="share_link", database=publisher.db)["link"]
     act(owner, action="accept", link=link)
-    owner.key = contact_key(cli, owner)
+    owner.key = node_key(owner.socket)
     act(publisher, action="grant", database=publisher.db, grantee=owner.key, role="read",
         until_ms=int(time.time() * 1000) + 3_600_000)
     wait_record(owner, publisher.db, "shared-1", "from-publisher")
@@ -252,17 +252,6 @@ def act(node, **body):
     reply = json.loads(raw) if raw else {}
     require(status == 200, f"{body.get('action')}: HTTP {status} {reply!r}")
     return reply
-
-
-def contact_key(cli, node):
-    result = subprocess.run(
-        [cli, "--data-dir", str(node.home), "share", "contact", "--out", str(node.root / "contact.txt")],
-        capture_output=True, text=True, timeout=60, check=False,
-        env={**os.environ, "LASTDB_HOME": str(node.home)})
-    require(result.returncode == 0, f"share contact failed: {result.stderr}")
-    key = json.loads(result.stdout)["recipient_public_key"]
-    require(len(key) == 64, "node key length")
-    return key
 
 
 def write_record(node, database, key, note):

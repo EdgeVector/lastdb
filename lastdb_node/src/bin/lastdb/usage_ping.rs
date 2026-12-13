@@ -41,7 +41,6 @@ pub(crate) fn command_word(cmd: Option<&Command>) -> &'static str {
         Some(Command::Cloud(_)) => "cloud",
         Some(Command::Upgrade(_) | Command::Service(_)) => "upgrade",
         Some(Command::Home { .. }) => "home",
-        Some(Command::Share(_)) => "share",
         Some(Command::Pair(_)) => "pair",
         _ => "other",
     }

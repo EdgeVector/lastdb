@@ -1,8 +1,7 @@
-"""Exercise `app prepare` and `share contact` from inside a sandboxed app via `/v1/x/databases`."""
+"""Exercise `app prepare` from inside a sandboxed app via `/v1/x/databases`."""
 
 import json
 import os
-from pathlib import Path
 import subprocess
 
 from v1_records import contract  # noqa: E402
@@ -25,7 +24,7 @@ DB_ADMIN_SCRIPT = """#!/usr/bin/env python3
 import json, os, socket, subprocess, sys
 from pathlib import Path
 
-home, cli, contact_out, expected_pubkey = sys.argv[1:5]
+home, cli = sys.argv[1:3]
 sock_path = os.environ["LASTDB_SOCKET_PATH"]
 assert not Path(sock_path).resolve().is_relative_to(Path(home).resolve()), f"socket inside home: {sock_path}"
 if sys.platform == "darwin":
@@ -52,22 +51,6 @@ for attempt in (1, 2):
         capture_output=True, text=True, check=False,
     )
     assert prep.returncode == 0, f"sandbox app prepare #{attempt} failed: {prep.stdout}\\n{prep.stderr}"
-
-contact_env = dict(os.environ)
-if sys.platform != "darwin":
-    contact_env["LASTDB_DISABLE_APP_SANDBOX"] = "1"
-res = subprocess.run(
-    [cli, "--data-dir", home, "share", "contact", "--out", contact_out],
-    env=contact_env, capture_output=True, text=True, check=False,
-)
-assert res.returncode == 0, f"sandbox share contact failed: {res.stdout}\\n{res.stderr}"
-reply = json.loads(res.stdout)
-assert reply.get("contact") == contact_out and reply.get("recipient_public_key") == expected_pubkey, reply
-verify = subprocess.run(
-    [cli, "--data-dir", home, "share", "verify-contact", "--recipient-key", expected_pubkey, contact_out],
-    capture_output=True, text=True, check=False,
-)
-assert verify.returncode == 0, f"share verify-contact failed: {verify.stdout}\\n{verify.stderr}"
 """
 
 # App under test: proves an ungranted databases call is refused (no harness on its path).
@@ -75,7 +58,7 @@ NO_DBS_SCRIPT = """#!/usr/bin/env python3
 import http.client, json, os, socket, subprocess, sys
 from pathlib import Path
 
-home, cli, denied_out, list_body, reply_out = sys.argv[1:6]
+home, cli, list_body, reply_out = sys.argv[1:5]
 sock_path = os.environ["LASTDB_SOCKET_PATH"]
 conn = http.client.HTTPConnection("localhost")
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -91,16 +74,6 @@ conn.close()
 
 if sys.platform != "darwin":
     (Path(home) / "owner.sock").unlink(missing_ok=True)
-contact_env = dict(os.environ)
-if sys.platform != "darwin":
-    contact_env["LASTDB_DISABLE_APP_SANDBOX"] = "1"
-c_res = subprocess.run(
-    [cli, "--data-dir", home, "share", "contact", "--out", denied_out],
-    env=contact_env, capture_output=True, text=True, check=False,
-)
-assert c_res.returncode != 0, f"ungranted app share contact succeeded: {c_res.stdout}"
-assert not Path(denied_out).exists(), "ungranted app wrote contact output"
-assert "did not declare the extension databases" in c_res.stderr, c_res.stderr
 
 p_res = subprocess.run(
     [cli, "--data-dir", home, "--db", "work", "app", "prepare", "targetprepare"],
@@ -150,19 +123,8 @@ def exercise(node, cli, work_id, install_local_app):
         "access": {"read": "*", "write": "*", "extensions": []},
     })
 
-    owner_contact = node.root / "owner.contact"
-    owner_res = subprocess.run(
-        [str(cli), "--data-dir", str(node.home), "share", "contact", "--out", str(owner_contact)],
-        capture_output=True, text=True, timeout=30, check=False,
-    )
-    require(owner_res.returncode == 0, f"owner share contact failed: {owner_res.stderr}")
-    expected_pubkey = json.loads(owner_res.stdout)["recipient_public_key"]
-
-    sandbox_contact = d_data / "sandbox.contact"
-    admin_res = _run_app(node, cli, DB_ADMIN_APP, str(sandbox_contact), expected_pubkey)
+    admin_res = _run_app(node, cli, DB_ADMIN_APP)
     require(admin_res.returncode == 0, f"sandbox db-admin proof failed: {admin_res.stdout}\n{admin_res.stderr}")
-    require(sandbox_contact.read_text() == owner_contact.read_text(),
-            "sandbox share contact differed from owner share contact")
 
     work_schemas = {row["name"] for row in node.call(f"/api/databases/{work_id}/schemas")[0]["schemas"]}
     require(PREP_SCHEMA_NAME in work_schemas, f"app prepare schema missing from work: {work_schemas}")
@@ -172,7 +134,7 @@ def exercise(node, cli, work_id, install_local_app):
     # The sandboxed app cannot import the contract module: the body is built here and the reply checked here.
     list_body = json.dumps(contract.action_request("databases", "list"))
     reply_out = n_data / "list.reply"
-    denied_res = _run_app(node, cli, NO_DBS_APP, str(n_data / "denied.contact"), list_body, str(reply_out))
+    denied_res = _run_app(node, cli, NO_DBS_APP, list_body, str(reply_out))
     require(denied_res.returncode == 0, f"ungranted refusal proof failed: {denied_res.stdout}\n{denied_res.stderr}")
     listed = json.loads(reply_out.read_text())
     refusal = contract.check_exchange("POST", "/v1/x/databases", list_body, listed["status"], listed["raw"])

@@ -27,9 +27,9 @@ import time
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from benchmarks.node import Node  # noqa: E402
-from harness import send_unix_request  # noqa: E402
+from harness import node_key, send_unix_request  # noqa: E402
 from pairing_proof import (  # noqa: E402
-    Mailbox, contact_key, mailbox_get, pair_json, start_relay, stop_node,
+    Mailbox, mailbox_get, pair_json, start_relay, stop_node,
 )
 from record_runs import definition, require  # noqa: E402
 import v1_records as v1  # noqa: E402
@@ -282,7 +282,7 @@ def fresh_home(root, name):
 
 
 def check_preview(args, owner, fingerprint, name, names):
-    key = contact_key(args.cli, owner)
+    key = node_key(owner.socket)
     expect = hashlib.sha256(bytes.fromhex(key)).hexdigest()[:16]
     require(fingerprint == expect, f"preview fingerprint {fingerprint} != {expect}")
     require(name == "personal", f"preview name {name}")

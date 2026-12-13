@@ -105,9 +105,6 @@ pub(super) enum Command {
     /// Enable, disable, or inspect opt-in crash reports and the anonymous usage counts.
     #[command(subcommand)]
     Telemetry(crate::telemetry_cmds::TelemetryCommand),
-    /// Export or verify a contact file.
-    #[command(subcommand)]
-    Share(ShareCommand),
     /// Create and list the databases of this node.
     #[command(subcommand)]
     Db(DatabaseCommand),
@@ -206,21 +203,5 @@ pub(super) enum DatabaseCommand {
     List {
         #[arg(long)]
         json: bool,
-    },
-}
-
-#[derive(Subcommand, Debug)]
-pub(crate) enum ShareCommand {
-    /// Export this LastDB identity's public contact code.
-    Contact {
-        /// New path for the public contact file.
-        #[arg(long)]
-        out: PathBuf,
-    },
-    /// Verify a contact file against an independently trusted node key.
-    VerifyContact {
-        contact: PathBuf,
-        #[arg(long)]
-        recipient_key: String,
     },
 }
