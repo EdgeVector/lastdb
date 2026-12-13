@@ -110,12 +110,8 @@ ALLOWLIST: tuple[tuple[str, str], ...] = (
         "on-disk blob metadata JSON, not relay_protocol request bodies",
     ),
     (
-        "reference_relay/src/bin/entry_audit.rs",
+        "reference_relay/src/bin/entry_audit",
         "offline disk audit report JSON for operators, not live wire DTOs",
-    ),
-    (
-        "reference_relay/src/bin/entry_audit/",
-        "offline closed-form audit of exported entries for operators, not live wire DTOs",
     ),
     (
         "relay_probe/src",

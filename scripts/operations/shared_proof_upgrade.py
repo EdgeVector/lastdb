@@ -99,8 +99,12 @@ def prove_newer_kind_hold(owner, peer, relay, wait):
         def error():
             return status(owner)["cloud_sync"]["databases"][database].get("last_turn_error") or ""
 
-        wait("the database to report that it needs a newer LastDB",
-             lambda: "Upgrade LastDB" in error() and "needs a newer LastDB" in error())
+        try:
+            wait("the database to report that it needs a newer LastDB",
+                 lambda: "Upgrade LastDB" in error() and "needs a newer LastDB" in error())
+        except Exception as failure:
+            raise RuntimeError(f"{failure}; last_turn_error {error()!r}, answers with the unknown kind "
+                               f"{gate.newer_kind_answers}, the entry arrived: {owner.row('from-a-newer-lastdb') is not None}") from failure
         require("`tally`" in error(), f"the status does not name the kind: {error()!r}")
         _, shown = status_of(owner)
         require("needs a newer LastDB" in shown, "lastdb status did not say that the database needs a newer LastDB")
