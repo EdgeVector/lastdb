@@ -358,11 +358,7 @@ async fn publish_cut(
     }
     require_covers_latest(ctx, client, &streams, &through).await?;
     ensure_birth(ctx, client, &streams).await?;
-    let list = Manifest {
-        version: Some(relay_protocol::MANIFEST_VERSION),
-        upload_id: uuid::Uuid::new_v4().to_string(),
-        files,
-    };
+    let list = Manifest::new(uuid::Uuid::new_v4().to_string(), files);
     let (entry, sha256, uploaded_files, uploaded_bytes) = upload_and_name(
         ctx,
         client,

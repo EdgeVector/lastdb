@@ -12,13 +12,22 @@
 //!   as `log/read` returned them, from the first one after the floor) and reports the same for them,
 //!   with the hash of every entry. A read has no floor hash on a relay that does not show it, so the
 //!   first entry is then not linked to the one before it.
+//! - `entry_audit closed PATH...` reads exported entries and reports every one that is not in
+//!   the closed form of its kind (`mutation_log::read_closed_entry`). A PATH is a file or a
+//!   directory (read to a depth of 8). A file holds one entry, a JSON list of entries, a
+//!   `log/read` answer, or one entry on each line (the bytes of a log segment). It exits 1
+//!   when an entry is not closed, is of a kind this build does not know, or is no entry.
+//!
+//! `disk` and `chain` also report an entry that is not in its closed form as a problem.
 
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
 
-use mutation_log::{entry_hash, verify_entry_signature, SignedEntry};
+use mutation_log::{entry_hash, read_closed_entry, read_entry, verify_entry_signature};
 use serde_json::{json, Value};
+
+mod closed;
 
 const ZERO_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
@@ -50,13 +59,13 @@ fn check(stream: &Stream) -> Value {
         }
     }
     for (index, (seq, value)) in stream.entries.iter().enumerate() {
-        let signed: SignedEntry = match serde_json::from_value(value.clone()) {
-            Ok(signed) => signed,
-            Err(error) => {
-                problems.push(format!("entry {seq} does not parse: {error}"));
-                previous = None;
-                continue;
-            }
+        let read = read_closed_entry(value).or_else(|error| {
+            problems.push(format!("entry {seq}: {error}"));
+            read_entry(value.clone())
+        });
+        let Ok(signed) = read else {
+            previous = None;
+            continue;
         };
         let header = signed.header();
         kinds.insert(value["kind"].as_str().unwrap_or("?").to_owned());
@@ -253,15 +262,25 @@ fn expand_segment(data_dir: &Path, key: u64, segment: &Value) -> Result<Vec<(u64
         expires_at_ms: 0,
     };
     let entries = relay_protocol::decode_segment(&seg_ref, &bytes)?;
-    entries
-        .into_iter()
-        .map(|entry| {
-            let seq = entry.header().writer_seq;
-            let value = serde_json::to_value(&entry)
-                .map_err(|error| format!("segment {key} entry encode: {error}"))?;
-            Ok((seq, value))
-        })
-        .collect()
+    // The lines as stored, so the check sees the bytes the node wrote and not a second encoding.
+    let lines: Vec<Value> = bytes
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(serde_json::from_slice)
+        .collect::<Result<_, _>>()
+        .map_err(|error| format!("segment {key}: {error}"))?;
+    if lines.len() != entries.len() {
+        return Err(format!(
+            "segment {key} holds {} lines and {} entries",
+            lines.len(),
+            entries.len()
+        ));
+    }
+    Ok(entries
+        .iter()
+        .map(|entry| entry.header().writer_seq)
+        .zip(lines)
+        .collect())
 }
 
 fn floor_of(value: &Value) -> Result<Option<(u64, String)>, String> {
@@ -303,8 +322,18 @@ fn main() {
     let result = match (args.get(1).map(String::as_str), args.get(2)) {
         (Some("disk"), Some(dir)) => disk(Path::new(dir)),
         (Some("chain"), None) => chain(),
+        (Some("closed"), Some(_)) => match closed::closed(&args[2..]) {
+            Ok((report, true)) => Ok(report),
+            Ok((report, false)) => {
+                println!("{report}");
+                std::process::exit(1);
+            }
+            Err(error) => Err(error),
+        },
         _ => {
-            eprintln!("usage: entry_audit disk DATA_DIR | entry_audit chain < entries.json");
+            eprintln!(
+                "usage: entry_audit disk DATA_DIR | entry_audit chain < entries.json | entry_audit closed PATH..."
+            );
             std::process::exit(2);
         }
     };

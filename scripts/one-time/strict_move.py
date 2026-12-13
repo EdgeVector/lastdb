@@ -64,15 +64,17 @@ REQUESTS = {  # operation id -> builder of its request body
 # The members of the strict declare form (`DatabasesSchema` in contracts/lastdb_api/src/schema_def.rs).
 STRICT_DEFINITION = {"name", "descriptive_name", "purpose_statement", "schema_type", "record_keys", "file_required",
                      "fields", "field_classifications", "field_descriptions", "field_interest_categories", "field_types",
-                     "field_keys", "field_hashes", "field_versions", "field_declarations", "identity_hash",
-                     "identity_hash_algo_version", "owner_app_id"}
+                     "field_keys", "field_hashes", "field_versions", "field_declarations"}
+# What an old listing definition also carries and a declaration does not: the node computes the identity
+# and takes the owner app from the request.
+COMPUTED = {"identity_hash", "identity_hash_algo_version", "owner_app_id"}
 
 
 def strict_definition(name, old):
     """The strict declare form of one old listing definition. The old form carried `record_keys.alternates`, always
     empty on a pre-strict home (named alternate keys are declared as field marks in `field_keys`); anything else
     with no strict form is refused, never dropped."""
-    unknown = sorted(set(old) - STRICT_DEFINITION)
+    unknown = sorted(set(old) - STRICT_DEFINITION - COMPUTED)
     if unknown:
         raise RuntimeError(f"{name}: the definition has members with no strict form: {unknown}")
     keys = dict(old.get("record_keys") or {})
@@ -81,7 +83,7 @@ def strict_definition(name, old):
         raise RuntimeError(f"{name}: record_keys.alternates is not empty ({sorted(alternates)}); it has no strict form")
     if set(keys) != {"primary"}:
         raise RuntimeError(f"{name}: record_keys has members with no strict form: {sorted(set(keys) - {'primary'})}")
-    new = {k: v for k, v in old.items() if v not in (None, {}, [])}
+    new = {k: v for k, v in old.items() if k not in COMPUTED and v not in (None, {}, [])}
     new["record_keys"] = keys
     if new.get("file_required") is False:
         del new["file_required"]

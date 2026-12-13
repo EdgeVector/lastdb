@@ -96,8 +96,8 @@ console.log('ok: withAppId overrides and clears LASTDB_APP, and mailboxIdentityA
 const spySocket = join(process.env.TS_SDK_SCRATCH_DIR, 'spy.sock');
 let observedPid = '';
 let versionCalls = 0;
-// The shared app socket serves /api/version only to a bound socket; the child's is one.
-const version = await child.version();
+// Every app socket serves GET /v1/version to a registered app.
+const version = await child.appVersion();
 const spyServer = http.createServer((req, res) => {
   if (req.url === '/v1/x/app_bind') {
     observedPid = String(req.headers['x-lastdb-consumer-pid'] ?? '');
@@ -105,7 +105,7 @@ const spyServer = http.createServer((req, res) => {
     res.end(JSON.stringify({ socket: '/tmp/spy-bound', data_dir: '/tmp/spy-data' }));
     return;
   }
-  if (req.url === '/api/version') {
+  if (req.url === '/v1/version') {
     versionCalls += 1;
     if (versionCalls <= 2) {
       res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '0' });
@@ -132,11 +132,11 @@ try {
       err.code === 'too_large' &&
       err.error.message === 'request body exceeds 8388608 bytes',
   );
-  assert.deepEqual(await spyClient.version(), version);
+  assert.deepEqual(await spyClient.appVersion(), version);
   assert.equal(versionCalls, 3);
   versionCalls = 0;
   await assert.rejects(
-    () => spyClient.version({ retry: { attempts: 2, firstDelayMs: 1, maxWaitSecs: 1 } }),
+    () => spyClient.appVersion({ retry: { attempts: 2, firstDelayMs: 1, maxWaitSecs: 1 } }),
     (err) => err instanceof BusyError && err.retryable,
   );
   assert.equal(versionCalls, 2);

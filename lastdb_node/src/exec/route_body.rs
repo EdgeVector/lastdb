@@ -13,14 +13,20 @@ fn invalid(message: impl Into<String>) -> Error {
     Error::new(ErrorCode::InvalidRequest, message)
 }
 
+/// The code of a serde refusal, on every route of both sockets: `unknown_fields` when the
+/// request names a field or a variant its type does not have, `invalid_request` otherwise.
+pub(in crate::exec) fn refusal_code(message: &str) -> ErrorCode {
+    if message.contains("unknown field") || message.contains("unknown variant") {
+        ErrorCode::UnknownFields
+    } else {
+        ErrorCode::InvalidRequest
+    }
+}
+
 /// A serde refusal: `unknown_fields` when the request names a field its type does not have.
 fn refused(what: &str, path: &str, error: &impl std::fmt::Display) -> Error {
     let message = format!("invalid {path} {what}: {error}");
-    if message.contains("unknown field") || message.contains("unknown variant") {
-        Error::new(ErrorCode::UnknownFields, message)
-    } else {
-        invalid(message)
-    }
+    Error::new(refusal_code(&message), message)
 }
 
 fn path(req: &UdsRequest) -> &str {

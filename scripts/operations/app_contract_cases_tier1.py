@@ -57,8 +57,8 @@ app_id = os.environ["LASTDB_APP"]
 data_dir = os.environ["LASTDB_APP_DATA"]
 assert app_id == "contract-launcher", app_id
 assert os.path.isdir(data_dir), data_dir
-st, ver = call(sock, "GET", "/api/version")
-assert st == 200 and isinstance(ver.get("api_version"), int) and ver["api_version"] > 0, (st, ver)
+st, ver = call(sock, "GET", "/v1/version")
+assert st == 200 and isinstance(ver.get("app_api_version"), int) and ver["app_api_version"] > 0, (st, ver)
 dst, denied = call(sock, "POST", "/v1/read", {"reads": [{"schema": "contract-other/Thing", "key": {"hash": "x"}}]})
 assert dst == 200 and (denied["results"][0].get("error") or {}).get("code") == "permission_denied", (dst, denied)
 mode, key = sys.argv[1], sys.argv[2]

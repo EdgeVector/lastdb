@@ -3,7 +3,6 @@
 use fold_db::access::AccessContext;
 use fold_db::schema::types::Schema;
 use fold_db::schema::SchemaState;
-use lastdb_api::tags::NullValue;
 use lastdb_api::{
     DropSchemaReply, DropSchemaRequest, Error, ListSchemasQuery, SchemaDetailReply, SchemaListRow,
     SchemasListReply,
@@ -52,8 +51,6 @@ fn list_row(schema: &Schema, state: SchemaState, full: bool) -> SchemaListRow {
         owner_app_id: definition.owner_app_id,
         field_keys,
         state: api_state(state),
-        record_count: NullValue,
-        has_data: NullValue,
         definition_id: None,
         definition: None,
         key_states: None,

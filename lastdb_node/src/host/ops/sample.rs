@@ -23,7 +23,7 @@ pub(super) struct CallMark {
     count: u64,
     items: u64,
     total_ns: u64,
-    refused: [u64; 8],
+    refused: [u64; 7],
     pub(super) recent_slowest_ns: u64,
 }
 

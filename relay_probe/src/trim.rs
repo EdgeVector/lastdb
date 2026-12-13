@@ -225,13 +225,9 @@ async fn after_trim(
 }
 
 async fn put_empty_manifest(client: &RelayClient, upload_id: &str) -> Result<(Hex32, u64), String> {
-    let manifest = relay_protocol::SnapshotManifest {
-        version: Some(relay_protocol::MANIFEST_VERSION),
-        upload_id: upload_id.to_owned(),
-        files: Vec::new(),
-    };
-    let bytes =
-        serde_json::to_vec(&manifest).map_err(|e| format!("encode snapshot manifest: {e}"))?;
+    let bytes = relay_protocol::SnapshotManifest::new(upload_id.to_owned(), Vec::new())
+        .upload_bytes()
+        .map_err(|e| format!("encode snapshot manifest: {e}"))?;
     let digest = put_blob(client, &bytes).await?;
     Ok((digest, bytes.len() as u64))
 }

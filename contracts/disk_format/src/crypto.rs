@@ -53,8 +53,6 @@ manifest_consts! {
 
     /// Moderated proposal owner-seal AES-key HKDF salt (`lastdb_node/src/owner_seal.rs`).
     pub const PROPOSAL_OWNER_SEAL_DOMAIN: &[u8] = b"lastdb:proposal-owner-seal:v1";
-    /// Share recipient X25519 key HKDF info (`lastdb_node/src/share_invitation/contact.rs`).
-    pub const SHARE_RECIPIENT_X25519_INFO: &[u8] = b"lastdb:share-recipient-x25519:v1";
 
     /// App-registry publisher signing key HKDF info (`lastdb_node/src/cloud/enrollment.rs`).
     pub const APP_PUBLISHER_KEY_INFO: &[u8] = b"lastdb:app-registry:publisher-key:v1";
@@ -101,10 +99,6 @@ manifest_consts! {
     /// Alternate-key query cursor prefix.
     pub const ALTERNATE_CURSOR_PREFIX: &str = "ak2:";
 
-    /// Signed share contact domain tag.
-    pub const SHARE_CONTACT_DOMAIN: &[u8] = b"lastdb:share-contact:v1";
-    /// Signed share contact wire prefix.
-    pub const SHARE_CONTACT_PREFIX: &str = "lastdb-share-contact-v1.";
     /// Share read-link wire prefix.
     pub const SHARE_LINK_PREFIX: &str = "lastdb-read-v1.";
 }

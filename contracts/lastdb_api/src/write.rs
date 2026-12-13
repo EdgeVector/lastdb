@@ -104,15 +104,6 @@ impl schemars::JsonSchema for FilePatch {
     }
 }
 
-/// Operation kind of a `/v1/write` mutation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WriteOp {
-    Create,
-    Replace,
-    Delete,
-}
-
 /// A create. It carries a record and no revision. A revision on a create is HTTP 400. A create may also link a file and an inline file by path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

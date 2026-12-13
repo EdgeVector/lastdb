@@ -122,7 +122,7 @@ pub(crate) async fn read(
     }
 }
 
-/// `{databaseId, members, any?, any_until_ms?, entryHash?, writerSeq?}` from the folded
+/// `{database_id, members, any?, any_until_ms?, entry_hash?, writer_seq?}` from the folded
 /// grants. Each member has its strongest role in force now and `until_ms`, the
 /// latest end among its grants of that role or stronger, plus `period_ms` and
 /// `renew_until_ms` from its newest grant. A grant's fields carry the names the

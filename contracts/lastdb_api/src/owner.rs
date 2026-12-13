@@ -1,6 +1,6 @@
 //! Owner Socket API types: health, app management, schema admin, identity, and prepare-stop.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
@@ -45,8 +45,8 @@ const fn default_prepare_stop_hold_ms() -> u64 {
 pub struct HealthOkReply {
     pub status: HealthStatusOk,
     pub api_version: u32,
-    pub capabilities: BTreeMap<String, bool>,
-    pub extensions: Vec<String>,
+    pub capabilities: Vec<crate::version::Capability>,
+    pub extensions: Vec<crate::version::Extension>,
     pub instance_id: String,
 }
 

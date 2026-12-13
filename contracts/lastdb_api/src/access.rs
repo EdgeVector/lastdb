@@ -23,7 +23,12 @@ impl schemars::JsonSchema for ManifestNameList {
         schemars::json_schema!({
             "type": "array",
             "maxItems": crate::limits::MANIFEST_ACCESS_ENTRIES,
-            "items": { "type": "string" }
+            "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": crate::limits::MAX_SCHEMA_NAME_BYTES,
+                "pattern": crate::limits::MANIFEST_NAME_PATTERN
+            }
         })
     }
 }

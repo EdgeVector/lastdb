@@ -63,7 +63,7 @@ def checkout(parent, app, name):
     directory = parent / app
     directory.mkdir()
     field = {"text": "String"}
-    schema = {"name": name, "owner_app_id": app, "descriptive_name": name, "purpose_statement": "Proof note.",
+    schema = {"name": name, "descriptive_name": name, "purpose_statement": "Proof note.",
               "schema_type": "Hash", "record_keys": {"primary": {"kind": "hash"}},
               "fields": ["text"], "field_types": field, "field_descriptions": {"text": "Note text."},
               "field_versions": {"text": 1}}
@@ -224,8 +224,9 @@ def check_app_identity(marker_path, caller_home_str):
         and resolved_sock.name.isdigit(),
         f"check used the wrong socket or app: {app} {path}",
     )
-    ver = socket_request(path, "/api/version")
-    check(isinstance(ver.get("api_version"), int) and ver["api_version"] >= 1, f"bound socket /api/version failed: {ver}")
+    ver = socket_request(path, "/v1/version")
+    check(isinstance(ver.get("app_api_version"), int) and ver["app_api_version"] >= 1 and "api_version" not in ver,
+          f"bound socket /v1/version failed: {ver}")
     probe_home = Path(os.environ["LASTDB_HOME"])
     check(
         os.environ.get("LASTDB_DATA_DIR") == str(probe_home)

@@ -48,7 +48,6 @@ pub struct DatabasesPublish {
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
     pub pending: Option<u64>,
     /// Null until a publish attempt, and null again after a restart.
-    #[serde(rename = "lastAttempt")]
     #[cfg_attr(
         feature = "schema",
         schemars(with = "Nullable<DatabasesPublishAttempt>")
@@ -146,16 +145,6 @@ pub struct DatabasesListReply {
     pub ok: bool,
     pub user_hash: String,
     pub databases: Vec<DatabasesListItem>,
-    /// This node's public share contact (populated on `POST /v1/x/databases` `action = "list"`).
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    pub contact: Option<String>,
-    /// 64 lowercase hex public Ed25519 node identity key matching `contact`.
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    pub recipient_public_key: Option<String>,
 }
 
 /// create and accept. database is the owner row.
@@ -168,19 +157,20 @@ pub struct DatabasesDatabaseReply {
     pub database: DatabasesListItem,
 }
 
-/// grant and remove_member. entryHash and writerSeq name the signed entry on this node's publisher stream. The grant fields carry the names of the request and of the signed entry: until_ms is the grant end, period_ms the time from signing to that end, and renew_until_ms the renew-until when the grant has one.
+/// grant and remove_member. entry_hash and writer_seq name the signed entry on this node's publisher stream. The grant fields carry the names of the request and of the signed entry: until_ms is the grant end, period_ms the time from signing to that end, and renew_until_ms the renew-until when the grant has one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DatabasesGrantReply {
     pub ok: bool,
     pub user_hash: String,
-    #[serde(rename = "databaseId")]
     pub database_id: String,
     /// 64 lowercase hex characters.
-    #[serde(rename = "entryHash")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(extend("pattern" = crate::limits::HEX_64_PATTERN))
+    )]
     pub entry_hash: String,
-    #[serde(rename = "writerSeq")]
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
     pub writer_seq: u64,
     pub role: Role,
@@ -204,7 +194,10 @@ pub struct DatabasesGrantReply {
 #[serde(deny_unknown_fields)]
 pub struct DatabasesGrantMember {
     /// 64 lowercase hex characters.
-    #[serde(rename = "nodeKey")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(extend("pattern" = crate::limits::HEX_64_PATTERN))
+    )]
     pub node_key: String,
     pub role: Role,
     /// The latest end among this member's grants of this role or stronger.
@@ -222,14 +215,13 @@ pub struct DatabasesGrantMember {
     pub renew_until_ms: Option<u64>,
 }
 
-/// The folded grants: each member with its strongest role in force now. Members whose grants have all ended, and never-granted keys, are absent. any is present only while public read is in force. entryHash and writerSeq name the latest signed grant.
+/// The folded grants: each member with its strongest role in force now. Members whose grants have all ended, and never-granted keys, are absent. any is present only while public read is in force. entry_hash and writer_seq name the latest signed grant.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DatabasesGrantsReply {
     pub ok: bool,
     pub user_hash: String,
-    #[serde(rename = "databaseId")]
     pub database_id: String,
     pub members: Vec<DatabasesGrantMember>,
     #[serde(default, deserialize_with = "crate::some")]
@@ -249,11 +241,11 @@ pub struct DatabasesGrantsReply {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
     pub any_renew_until_ms: Option<u64>,
-    #[serde(rename = "entryHash", default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     #[serde(deserialize_with = "crate::some")]
     pub entry_hash: Option<String>,
-    #[serde(rename = "writerSeq", default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
     #[serde(deserialize_with = "crate::some")]
     pub writer_seq: Option<u64>,
@@ -264,12 +256,9 @@ pub struct DatabasesGrantsReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DatabasesHead {
-    #[serde(rename = "deviceId")]
     pub device_id: String,
-    #[serde(rename = "writerSeq")]
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
     pub writer_seq: u64,
-    #[serde(rename = "entryHash")]
     pub entry_hash: String,
 }
 
@@ -280,7 +269,6 @@ pub struct DatabasesHead {
 pub struct DatabasesHeadsReply {
     pub ok: bool,
     pub user_hash: String,
-    #[serde(rename = "databaseId")]
     pub database_id: String,
     pub heads: Vec<DatabasesHead>,
 }
@@ -292,7 +280,6 @@ pub struct DatabasesHeadsReply {
 pub struct DatabasesRelaysReply {
     pub ok: bool,
     pub user_hash: String,
-    #[serde(rename = "databaseId")]
     pub database_id: String,
     pub urls: Vec<String>,
 }
@@ -304,7 +291,6 @@ pub struct DatabasesRelaysReply {
 pub struct DatabasesBootstrapRelayReply {
     pub ok: bool,
     pub user_hash: String,
-    #[serde(rename = "databaseId")]
     pub database_id: String,
     pub url: String,
 }
@@ -316,7 +302,6 @@ pub struct DatabasesBootstrapRelayReply {
 pub struct DatabasesShareLinkReply {
     pub ok: bool,
     pub user_hash: String,
-    #[serde(rename = "databaseId")]
     pub database_id: String,
     pub link: String,
 }

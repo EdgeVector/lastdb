@@ -246,9 +246,6 @@ fn to_declared(definition: &SchemaDefinition) -> Result<DatabasesSchema, String>
         field_hashes: definition.field_hashes.clone(),
         field_versions: definition.field_versions.clone(),
         field_declarations: definition.field_declarations.clone(),
-        identity_hash: definition.identity_hash.clone(),
-        identity_hash_algo_version: definition.identity_hash_algo_version,
-        owner_app_id: definition.owner_app_id.clone(),
     })
 }
 

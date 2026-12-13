@@ -36,6 +36,11 @@ fn key(host: &Host) -> SigningKey {
     statement::signing_key(&seed)
 }
 
+/// This node's signing key (Ed25519) as 64 lowercase hex characters.
+pub(super) fn node_key(host: &Host) -> String {
+    app_identity_crypto::hex_lower(key(host).verifying_key().as_bytes())
+}
+
 pub(super) fn identity(host: &Host) -> Result<MailboxIdentityReply, HostError> {
     let key = key(host);
     let device = crate::device_identity::device_id(&host.home)

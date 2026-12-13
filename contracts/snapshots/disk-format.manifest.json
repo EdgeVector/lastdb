@@ -194,16 +194,7 @@
       "hex": "6c61737464623a736368656d612d69643a763200",
       "utf8": "lastdb:schema-id:v2\u0000"
     },
-    "SHARE_CONTACT_DOMAIN": {
-      "hex": "6c61737464623a73686172652d636f6e746163743a7631",
-      "utf8": "lastdb:share-contact:v1"
-    },
-    "SHARE_CONTACT_PREFIX": "lastdb-share-contact-v1.",
     "SHARE_LINK_PREFIX": "lastdb-read-v1.",
-    "SHARE_RECIPIENT_X25519_INFO": {
-      "hex": "6c61737464623a73686172652d726563697069656e742d7832353531393a7631",
-      "utf8": "lastdb:share-recipient-x25519:v1"
-    },
     "STORAGE_HASH_PREFIX": {
       "hex": "686b7c763100",
       "utf8": "hk|v1\u0000"

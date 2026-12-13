@@ -24,7 +24,7 @@ path = "src/main.rs"
 bench = false
 test = false
 name = "entry_audit"
-path = "src/bin/entry_audit.rs"
+path = "src/bin/entry_audit/main.rs"
 
 # Local-only ceiling: `reference_relay` is strictly a single-process,
 # local-filesystem harness for `lastdb dev` and isolated CI proofs. Never add

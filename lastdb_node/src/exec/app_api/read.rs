@@ -102,7 +102,7 @@ pub(in crate::exec) async fn read_route(
 /// and refuses the request with HTTP 400.
 fn parse(body: &[u8]) -> Result<Vec<ReadItem>, HostError> {
     let parsed: ReadRequest = serde_json::from_slice(body)
-        .map_err(|error| bad(format!("invalid /v1/read body: {error}")))?;
+        .map_err(|error| super::refused_body(format!("invalid /v1/read body: {error}")))?;
     if parsed.reads.is_empty() {
         return Err(bad("reads must hold at least one read"));
     }

@@ -126,7 +126,7 @@ pub fn child_bind_and_mailbox() -> Result<(), String> {
     let ver = child.check_version().map_err(|e| text(&e))?;
     check(
         ver.app_api_version == GENERATED_APP_API_VERSION,
-        "with_app_id connects to child app_bind socket and answers /api/version",
+        "with_app_id connects to child app_bind socket and answers /v1/version",
     )?;
     let cleared_bound = Client::at(bound_path, "worker-label").with_app_id("");
     let (uninherited_bound_ok, shared_fallback_ok) = {

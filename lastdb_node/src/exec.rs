@@ -128,6 +128,11 @@ async fn dispatch(
     if matched.is::<MailboxRoute>() {
         return app_api::mailbox_route(req, ctx, host).await;
     }
+    if matched.is::<AppVersionRoute>() {
+        return call!(AppVersionRoute, no_body, req, |_request| Ok::<_, Error>(
+            app_api::app_version(host)
+        ));
+    }
     if matched.is::<AppBindRoute>() {
         // The servers answer this route with their app bindings before they dispatch.
         return error_reply(Error::new(

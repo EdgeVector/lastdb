@@ -323,18 +323,6 @@ pub(super) async fn seed_system(
         )
         .into());
     }
-    if request
-        .schema
-        .owner_app_id
-        .as_deref()
-        .is_some_and(|o| !o.trim().is_empty())
-    {
-        return Err(HostError::new(
-            lastdb_api::ErrorCode::InvalidRequest,
-            "system seed setup requires a schema without owner_app_id",
-        )
-        .into());
-    }
     let schema = schema_types::DeclarativeSchemaDefinition::from_declared(request.schema)
         .map(DeclarativeSchemaDefinition::from)
         .map_err(|e| {

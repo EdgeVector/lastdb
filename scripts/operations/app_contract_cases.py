@@ -356,10 +356,13 @@ def errors(app, tag, kept=False):
     row = app.one(ITEM, {"hash": name})
     require(row and row["revision"] == revision, "a refused write changed the record")
     for path, body in [("/v1/read", {"reads": []}), ("/v1/write", {"mutations": []}),
-                       ("/v1/write", {"mutations": [{**item(f"err-op-{tag}", None), "op": "put"}]}),
                        ("/v1/write", {"mutations": [{"schema": ITEM, "op": "create", "key": {"hash": "x"}}]})]:
         # Each body breaks the contract on purpose.
         app.refused(path, body, 400, "invalid_request", unchecked=True)
+    # A name the contract does not have, a field or an operation, is unknown_fields on both sockets.
+    for path, body in [("/v1/write", {"mutations": [{**item(f"err-op-{tag}", None), "op": "put"}]}),
+                       ("/v1/read", {"reads": [{"schema": ITEM, "key": {"hash": "x"}, "nope": 1}]})]:
+        app.refused(path, body, 400, "unknown_fields", unchecked=True)
     # A well formed write that names a field the schema does not have.
     app.refused("/v1/write", {"mutations": [create(ITEM, {"hash": f"err-field-{tag}"}, {"nope": "x"})]},
                 400, "unknown_fields")

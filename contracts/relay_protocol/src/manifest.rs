@@ -40,6 +40,30 @@ pub struct SnapshotManifest {
 }
 
 impl SnapshotManifest {
+    /// A manifest for a new upload. It names [`MANIFEST_VERSION`].
+    #[must_use]
+    pub const fn new(upload_id: String, files: Vec<SnapshotFileEntry>) -> Self {
+        Self {
+            version: Some(MANIFEST_VERSION),
+            upload_id,
+            files,
+        }
+    }
+
+    /// The bytes of a manifest a node uploads. A new manifest names its version: only a
+    /// manifest already stored may have none, and its stored bytes are never written again.
+    ///
+    /// # Errors
+    ///
+    /// A message when the manifest names no version, or fails [`Self::validate_structure`].
+    pub fn upload_bytes(&self) -> Result<Vec<u8>, String> {
+        if self.version != Some(MANIFEST_VERSION) {
+            return Err("a new snapshot manifest names its format version".into());
+        }
+        self.validate_structure()?;
+        serde_json::to_vec(self).map_err(|_| "cannot encode the manifest".to_owned())
+    }
+
     /// Total byte length across all listed files.
     #[must_use]
     pub fn bytes(&self) -> u64 {

@@ -288,37 +288,6 @@ impl schemars::JsonSchema for ConstFalse {
     }
 }
 
-/// JSON `null` and nothing else. Used for a reply field the node always sends as null.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct NullValue;
-
-impl Serialize for NullValue {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_unit()
-    }
-}
-
-impl<'de> Deserialize<'de> for NullValue {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        <()>::deserialize(d).map(|()| Self)
-    }
-}
-
-#[cfg(feature = "schema")]
-impl schemars::JsonSchema for NullValue {
-    fn inline_schema() -> bool {
-        true
-    }
-
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "NullValue".into()
-    }
-
-    fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({ "type": "null" })
-    }
-}
-
 /// The empty JSON object `{}` and nothing else.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct EmptyObject;
