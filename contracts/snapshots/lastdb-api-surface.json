@@ -511,13 +511,13 @@
             "when": "--check --json",
             "type": "PublishCheckSummary",
             "list": false,
-            "document": null
+            "document": "owner"
           },
           {
             "when": "--dry-run --json",
             "type": "PreviewSummary",
             "list": false,
-            "document": null
+            "document": "owner"
           }
         ],
         "passes_through": false
@@ -621,7 +621,7 @@
             "when": "--json",
             "type": "SchemaFindings",
             "list": true,
-            "document": null
+            "document": "owner"
           }
         ],
         "passes_through": false
@@ -764,7 +764,7 @@
             "when": "--json",
             "type": "AppShowSummary",
             "list": false,
-            "document": null
+            "document": "owner"
           }
         ],
         "passes_through": false
@@ -909,7 +909,7 @@
             "when": "--json, or stdout is not a terminal and --table is absent",
             "type": "StatusRow",
             "list": true,
-            "document": null
+            "document": "owner"
           }
         ],
         "passes_through": false
@@ -993,7 +993,7 @@
             "when": "--json",
             "type": "UpgradeRow",
             "list": true,
-            "document": null
+            "document": "owner"
           }
         ],
         "passes_through": false
