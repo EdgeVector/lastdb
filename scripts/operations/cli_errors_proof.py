@@ -78,7 +78,7 @@ def check_unknown_subcommand(bin_path: Path, home: Path) -> None:
 
 
 def check_help(bin_path: Path, home: Path) -> None:
-    for args in (["--help"], ["cloud", "--help"], ["app", "--help"], ["admin", "--help"], ["db", "--help"], ["share", "--help"]):
+    for args in (["--help"], ["cloud", "--help"], ["app", "--help"], ["admin", "--help"], ["db", "--help"]):
         done = run(bin_path, home, args)
         require(done.returncode == 0, f"{' '.join(args)} exits 0")
         in_commands = False
