@@ -27,8 +27,11 @@ pub const DEVELOPER_EARNINGS_CREDIT_PATH: &str = "/api/developer/earnings/credit
 
 /// Subscription status value denoting an active paid plan.
 pub const PAYMENT_ACTIVE_STATUS: &str = "active";
-/// Bounded response byte limit enforced by clients on account/billing JSON responses (64 KiB).
+/// Default client limit for account and billing replies, including refusals.
 pub const MAX_AUTH_JSON_BYTES: usize = 65_536;
+/// A successful developer key inventory includes revoked metadata as well as active rows.
+/// Bound this unpaged reply separately from individual account acknowledgements.
+pub const MAX_DEVELOPER_KEY_LIST_JSON_BYTES: usize = 6 * 1024 * 1024;
 
 /// Empty JSON object body (`{}`) sent to POST endpoints with no parameters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

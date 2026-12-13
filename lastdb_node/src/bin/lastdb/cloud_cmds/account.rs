@@ -3,7 +3,7 @@ use super::{dev_keys, print_pretty_json, CloudAccountCommand, CloudPaymentComman
 use lastdb_cloud_api::scalar::AccountId;
 use lastdb_api::cli::cloud::{CloudPaymentStatusJson, CloudPaymentUrlJson};
 use lastdb_node::cloud::load_verified_cloud_credentials;
-use lastdb_node::cloud_backup_client::{build_shared_http_client, read_bounded_bytes};
+use lastdb_node::cloud_backup_client::{build_shared_http_client, read_bounded_bytes, BackupTransportError};
 use lastdb_node::profile::endpoints::Environment;
 use reqwest::{Method, Url};
 use std::path::{Path, PathBuf};
@@ -273,6 +273,7 @@ pub(super) async fn exchange<B: serde::Serialize + ?Sized>(
     path: &str,
     body: Option<&B>,
 ) -> Result<(u16, Vec<u8>), String> {
+    let is_inventory = method == Method::GET && path == lastdb_cloud_api::auth::DEVELOPER_API_KEYS_PATH;
     let full = format!("{}{path}", session.api_url.trim_end_matches('/'));
     let url = Url::parse(&full).map_err(|_| "invalid LastDB Cloud API URL")?;
     if url.scheme() != "https" || url.host_str().is_none() {
@@ -296,9 +297,22 @@ pub(super) async fn exchange<B: serde::Serialize + ?Sized>(
         return Err("cloud API request redirected unexpectedly".into());
     }
     let status = resp.status().as_u16();
-    let bytes = read_bounded_bytes(resp, MAX_JSON_BYTES)
-        .await
-        .map_err(|_| "cloud API response exceeded limit or failed")?;
+    let limit = if is_inventory && status == 200 {
+        lastdb_cloud_api::auth::MAX_DEVELOPER_KEY_LIST_JSON_BYTES as u64
+    } else {
+        MAX_JSON_BYTES
+    };
+    let bytes = read_bounded_bytes(resp, limit).await.map_err(|error| {
+        let reason = match error {
+            BackupTransportError::InvalidResponse("response bytes") => {
+                format!("response exceeds {limit} bytes")
+            }
+            BackupTransportError::Transport => "response stream failed".to_owned(),
+            BackupTransportError::InvalidResponse(_) => "invalid response body".to_owned(),
+            BackupTransportError::Configuration(_) => "client configuration error".to_owned(),
+        };
+        format!("cloud API HTTP {status}: {reason}")
+    })?;
     Ok((status, bytes))
 }
 
