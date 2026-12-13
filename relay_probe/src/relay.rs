@@ -1,6 +1,5 @@
-//! Relay client: OpenAPI `nodeSignature` over `log.*` and `blob.*`. The presigned transfers go
-//! through [`relay_transfer`], the node's own uploader and downloader, so this probe measures
-//! what users run.
+//! Relay client: OpenAPI `nodeSignature` over `log.*` and `blob.*`. Presigned transfers go through
+//! [`relay_transfer`], the node's own uploader and downloader: what users run.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -35,12 +34,9 @@ pub fn http_client() -> Result<reqwest::Client, String> {
         .map_err(|e| format!("http client: {e}"))
 }
 
-// One line of `log.streams`.
-pub use relay_protocol::StreamHead;
+pub use relay_protocol::StreamHead; // One line of `log.streams`.
 
-/// The relay protocol the probe speaks: `LASTDB_RELAY_PROBE_PROTOCOL` `3` or `2`, else `1`,
-/// which every deployed relay serves. Only the path and the signed protocol differ; answers are
-/// the same.
+/// `LASTDB_RELAY_PROBE_PROTOCOL` `3` or `2`, else `1`; only path and signed protocol differ.
 fn protocol() -> &'static str {
     match std::env::var("LASTDB_RELAY_PROBE_PROTOCOL").as_deref() {
         Ok("3") => relay_protocol::PROTOCOL,

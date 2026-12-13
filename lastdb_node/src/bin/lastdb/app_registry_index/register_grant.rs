@@ -14,7 +14,7 @@ use lastdb_api::{
 use crate::uds_client::{describe, Client};
 
 use super::managed::ManagedAppReceiptFile;
-use super::managed_manifest::InstallPlan;
+use super::managed_manifest::{InstallPlan, InstallPlanExt as _};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 

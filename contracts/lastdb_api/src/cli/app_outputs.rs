@@ -86,7 +86,7 @@ pub struct UpgradeRowReceipt<Receipt, Revocation> {
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<Receipt>"))]
     pub receipt: Option<Receipt>,
     /// The signed revocation that made the node leave a release; absent when none.
-    #[serde(default = "Option::default", skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revocation: Option<Revocation>,
     /// `current`, `rolled_back` or `deactivated`.
     pub state: String,
@@ -257,7 +257,7 @@ pub struct AdviceEvidence<RankLinks> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub rank_score: Option<u64>,
-    #[serde(default = "Option::default", skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "RankLinks"))]
     pub rank_links: Option<RankLinks>,
     #[serde(default, deserialize_with = "crate::some")]

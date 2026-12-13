@@ -40,7 +40,10 @@ fn props_of(spec: &EventSpec) -> Value {
 }
 
 fn branch(spec: &EventSpec) -> Value {
+    // A branch names only the two members it ties together; the envelope members are
+    // checked by the outer object, so the branch leaves them open.
     json!({
+        "additionalProperties": true,
         "properties": {
             "event": { "const": spec.name },
             "props": props_of(spec),

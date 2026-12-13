@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use super::managed::{activate, app_root, lock, receipt, ManagedAppReceiptFile, ReceiptExt};
-use super::managed_manifest::InstallPlan;
+use super::managed_manifest::{InstallPlan, InstallPlanExt as _};
 use super::{str_err, RECEIPT_FILE};
 
 pub(crate) fn is_rejected_source(root: &Path, sha: &str) -> bool {
