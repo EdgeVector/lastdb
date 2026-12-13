@@ -32,8 +32,8 @@ impl Client {
 
     /// Use the old app-route namespace for a migration source that advertises app API < 5.
     #[must_use]
-    pub(crate) fn legacy_app_routes(mut self) -> Self {
-        self.legacy_app_routes = true;
+    pub(crate) fn legacy_app_routes(mut self, current: &str, legacy: &str) -> Self {
+        self.legacy_app_routes = Some((current.to_owned(), legacy.to_owned()));
         self
     }
 }

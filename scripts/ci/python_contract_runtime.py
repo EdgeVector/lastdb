@@ -193,7 +193,7 @@ def reply_schema(operation_id, status, request=None):
     """The component name of the reply to one status, or of one action's reply."""
     entry = route(operation_id)
     replies = entry["replies"]
-    name = replies.get(str(status), replies.get("default"))
+    name = replies.get(str(status), replies.get("default") if 400 <= status < 600 else None)
     if name is None:
         raise ContractError(f"{operation_id}: status {status} is not in the contract")
     action = request.get("action") if isinstance(request, dict) else None
@@ -225,7 +225,14 @@ def check_exchange(method, path, request, status, raw):
     except ContractError:
         if status < 400:
             raise
-        return validate("ErrorEnvelope", reply, f"{method} {path} {status} reply")
+        try:
+        operation = operation_for(method, path)
+    except ContractError:
+        # Unknown paths and methods have no operation-specific reply table.
+        operation = None
+    if operation is not None:
+        return check_reply(operation, status, reply)
+    return validate("ErrorEnvelope", reply, f"{method} {path} {status} reply")
     decoded = json.loads(request) if isinstance(request, (bytes, bytearray, str)) else request
     check_request(operation_id, decoded)
     return check_reply(operation_id, status, reply, decoded)
@@ -245,6 +252,13 @@ def check_refusal(method, path, status, raw):
         raise ContractError(f"{method} {path}: HTTP {status} reply is not JSON: {raw[:200]!r}") from error
     if status < 400:
         raise ContractError(f"{method} {path}: a request that breaks the contract was accepted with HTTP {status}")
+    try:
+        operation = operation_for(method, path)
+    except ContractError:
+        # Unknown paths and methods have no operation-specific reply table.
+        operation = None
+    if operation is not None:
+        return check_reply(operation, status, reply)
     return validate("ErrorEnvelope", reply, f"{method} {path} {status} reply")
 
 

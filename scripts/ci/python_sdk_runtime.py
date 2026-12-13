@@ -8,7 +8,7 @@ import os
 import re
 import socket
 from pathlib import Path
-from typing import Any, Literal, Mapping, NotRequired, TypedDict
+from typing import Any, Literal, Mapping, Optional, TypedDict, Union
 from urllib.parse import quote, urlencode
 
 # --- generated contract data ---
@@ -37,7 +37,7 @@ class ApiError(RuntimeError):
         super().__init__(f"{operation_id}: HTTP {status} {self.code}: {self.message}")
 
 
-def _mismatch(schema: Any, value: Any, where: str) -> str | None:
+def _mismatch(schema: Any, value: Any, where: str) -> Optional[str]:
     if schema is True:
         return None
     if schema is False:
@@ -134,7 +134,7 @@ class _UnixConnection(http.client.HTTPConnection):
 class LastDbClient:
     """Synchronous client with an operation-id API; it never accepts raw app paths."""
 
-    def __init__(self, *, socket_path: str | None = None, app_id: str | None = None,
+    def __init__(self, *, socket_path: Optional[str] = None, app_id: Optional[str] = None,
                  timeout: float = 30.0):
         env = os.environ
         path = socket_path or env.get(SOCKET_RULE["path_env"])
@@ -147,9 +147,9 @@ class LastDbClient:
         self.timeout = timeout
 
     def call(self, operation_id: str, request: Mapping[str, Any] | None = None, *,
-             path_params: Mapping[str, str] | None = None,
-             query: Mapping[str, Any] | None = None,
-             headers: Mapping[str, str] | None = None) -> Any:
+             path_params: Optional[Mapping[str, str]] = None,
+             query: Optional[Mapping[str, Any]] = None,
+             headers: Optional[Mapping[str, str]] = None) -> Any:
         route = ROUTES.get(operation_id)
         if route is None:
             raise ContractError(f"unknown app operation {operation_id!r}")
@@ -250,6 +250,6 @@ class LastDbClient:
         return reply
 
 
-def connect(*, socket_path: str | None = None, app_id: str | None = None,
+def connect(*, socket_path: Optional[str] = None, app_id: Optional[str] = None,
             timeout: float = 30.0) -> LastDbClient:
     return LastDbClient(socket_path=socket_path, app_id=app_id, timeout=timeout)

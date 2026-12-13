@@ -18,6 +18,7 @@ _SCRIPTS = str(Path(__file__).resolve().parents[1])
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 
+import app_namespace  # noqa: E402
 from dev.processes import launch_process  # noqa: E402
 from harness import (  # noqa: E402
     append_step_summary, file_sha256 as file_hash, marker_format,
@@ -29,7 +30,6 @@ from v1_records import contract  # noqa: E402
 
 CATEGORIES = ("database", "other_home")
 SIZES = ("logical_bytes", "allocated_bytes")
-APP_API_FIRST_NAMESPACED_VERSION = 5  # API 5 moved app-socket routes from /v1 to /app.
 
 
 def has_drafts(body):
@@ -243,13 +243,7 @@ class Node:
 
     def wire_path(self, path):
         """Use the namespace advertised by the daemon, including previous releases."""
-        if not path.startswith("/app/"):
-            return path
-        if self.app_api_version is None:
-            raise RuntimeError("read the daemon version before using app routes")
-        if self.app_api_version < APP_API_FIRST_NAMESPACED_VERSION:
-            return path.replace("/app/", "/v1/", 1)
-        return path
+        return app_namespace.wire_path(path, self.app_api_version)
 
     def _exchange(self, path, body=None, receipt=False, request_id=None, transport=None, timeout=60,
                   method=None, check=True):

@@ -14,12 +14,12 @@ from launchd_labels import label_for
 from node_updater_cleanup import OwnedCleanup
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import app_namespace  # noqa: E402
 from harness import _contract, send_unix_request  # noqa: E402
 
 LABEL = "com.edgevector.lastdbd"
 SCHEMA = "updaterproof"
 KEY = "known-record"
-APP_API_FIRST_NAMESPACED_VERSION = 5  # API 5 moved app-socket routes from /v1 to /app.
 
 
 class Fail(Exception):
@@ -64,12 +64,11 @@ def call(sock, path, body=None):
     wire_path = path
     operation = None
     contract = _contract()
-    if path.startswith("/app/"):
+    if path.startswith(app_namespace.CURRENT):
         operation = contract.operation_for(method, path)
         contract.check_request(operation, body)
         app_api_version = _app_api_version(sock)
-        if app_api_version < APP_API_FIRST_NAMESPACED_VERSION:
-            wire_path = path.replace("/app/", "/v1/", 1)
+        wire_path = app_namespace.wire_path(path, app_api_version)
     status, raw, _, _, _ = send_unix_request(
         sock, method, wire_path, body,
         {"Content-Type": "application/json", "X-LastDB-Client": "node-updater-proof"},
@@ -93,7 +92,7 @@ def _app_api_version(sock):
     reply = json.loads(raw)
     version = reply.get("app_api_version")
     require(type(version) is int and version > 0, "missing or invalid app API version")
-    if version >= APP_API_FIRST_NAMESPACED_VERSION:
+    if version >= app_namespace.FIRST_CURRENT:
         _contract().check_exchange("GET", "/api/version", None, status, raw)
     return version
 

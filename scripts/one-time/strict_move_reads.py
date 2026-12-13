@@ -6,10 +6,15 @@ Standard library only.
 import http.client
 import json
 import socket
+import sys
+from pathlib import Path
+
+if not Path(__file__).with_name("app_namespace.py").is_file():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import app_namespace  # noqa: E402
 
 KEYS_PAGE = 1000
 SCHEMAS = "/api/schemas?include_full=true&include_definitions=true&include_definition_ids=true"
-APP_API_FIRST_NAMESPACED_VERSION = 5  # API 5 moved app-socket routes from /v1 to /app.
 _APP_API_VERSIONS = {}
 
 
@@ -26,10 +31,9 @@ class UnixConnection(http.client.HTTPConnection):  # contract-raw: reads a pre-s
 
 def call(sock, path, body=None, headers=None):
     wire_path = path
-    if path.startswith("/app/"):
+    if path.startswith(app_namespace.CURRENT):
         app_api_version = _APP_API_VERSIONS[str(sock)]
-        if app_api_version < APP_API_FIRST_NAMESPACED_VERSION:
-            wire_path = path.replace("/app/", "/v1/", 1)
+        wire_path = app_namespace.wire_path(path, app_api_version)
     payload = None if body is None else json.dumps(body, separators=(",", ":")).encode()
     connection = UnixConnection(sock, timeout=300)
     try:

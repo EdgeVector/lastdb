@@ -1749,3 +1749,25 @@ fields. Ordinary grant acknowledgements omit `status`. It point-reads that exact
 metadata, verifies this node/device/sequence, and checks the identity-bound
 durable relay upload checkpoint. It makes no cloud request. Unknown hashes,
 another device's grant, and mismatched sequences are refused with 404.
+
+## Discover optional operations
+
+Check the exact app API with `GET /app/version` first. Within that version,
+`GET /app/features` returns an `operations` array of OpenAPI operation IDs.
+Ignore unfamiliar IDs. An older API 5 node can return 404 for discovery.
+Use only the baseline operations in that case. Other errors still need handling.
+The list describes what the node implements. Each call still needs its own grants.
+
+An optional operation gets its own route and reply type. Keep existing request
+and reply shapes closed and unchanged so installed clients continue to work.
+Only migration clients translate paths for older nodes, using the namespace
+history in `scripts/app_namespace.json`.
+
+## Python apps
+
+From a pinned LastDB checkout, run
+`python3 scripts/ci/python_sdk_gen.py --write --output /path/to/lastdb_app_python.py`.
+Ship the generated module with the app. Use Python 3.11 or newer and repeat
+the command with `--check` in CI. Call `connect(app_id=...)`, then
+`client.check_version()` and `client.call(operation_id, request=...)`.
+The client validates requests, status codes and replies against the snapshot.
