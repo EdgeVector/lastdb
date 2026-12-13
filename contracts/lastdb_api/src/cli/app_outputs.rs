@@ -138,6 +138,7 @@ impl PublishCheckStatus {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PublishCheckStep {
+    #[serde(rename = "details")]
     pub detail: String,
     pub name: String,
     pub status: PublishCheckStatus,

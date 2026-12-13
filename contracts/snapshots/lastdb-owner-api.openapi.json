@@ -6144,7 +6144,7 @@
         "additionalProperties": false,
         "description": "One stage of a publish. Fields are in sorted order, the key order of the output.",
         "properties": {
-          "detail": {
+          "details": {
             "type": "string"
           },
           "name": {
@@ -6155,7 +6155,7 @@
           }
         },
         "required": [
-          "detail",
+          "details",
           "name",
           "status"
         ],
