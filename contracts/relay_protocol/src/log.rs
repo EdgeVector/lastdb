@@ -6,20 +6,26 @@ use mutation_log::SignedEntry;
 use serde::{Deserialize, Serialize};
 
 /// `log.append`: signed entries on the caller's streams, or one log segment on the caller's
-/// stream. Exactly one of `entries` and `segment` (else 400 `invalid_request`, field `segment`);
-/// [`LogAppendRequest::body`] reads which.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// stream. The untagged variants require exactly one body form, reject `null`, and deny unknown
+/// siblings.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct LogAppendRequest {
-    /// The database, 64 lowercase hex.
-    pub database_id: String,
-    /// Signed entries, each a `mutation_log::SignedEntry`, in stream order.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entries: Option<Vec<SignedEntry>>,
-    /// A log segment: entries whose bytes the caller put on the relay as one blob.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub segment: Option<SegmentAppend>,
+#[serde(untagged, deny_unknown_fields)]
+pub enum LogAppendRequest {
+    /// The append contains inline entries.
+    Entries {
+        /// The database, 64 lowercase hex.
+        database_id: String,
+        /// Signed entries, each a `mutation_log::SignedEntry`, in stream order.
+        entries: Vec<SignedEntry>,
+    },
+    /// The append contains one log segment.
+    Segment {
+        /// The database, 64 lowercase hex.
+        database_id: String,
+        /// A log segment: entries whose bytes the caller put on the relay as one blob.
+        segment: SegmentAppend,
+    },
 }
 
 /// What a `log.append` carries.
@@ -35,34 +41,35 @@ impl LogAppendRequest {
     /// An append of inline entries.
     #[must_use]
     pub const fn entries(database_id: String, entries: Vec<SignedEntry>) -> Self {
-        Self {
+        Self::Entries {
             database_id,
-            entries: Some(entries),
-            segment: None,
+            entries,
         }
     }
 
     /// An append of one log segment.
     #[must_use]
     pub const fn segment(database_id: String, segment: SegmentAppend) -> Self {
-        Self {
+        Self::Segment {
             database_id,
-            entries: None,
-            segment: Some(segment),
+            segment,
         }
     }
 
-    /// The entries or the segment. `Err` names the field of the 400 answer when the request
-    /// carries both or neither.
-    ///
-    /// # Errors
-    ///
-    /// `"segment"` when the request has both or neither.
-    pub fn body(&self) -> Result<AppendBody<'_>, &'static str> {
-        match (&self.entries, &self.segment) {
-            (Some(entries), None) => Ok(AppendBody::Entries(entries)),
-            (None, Some(segment)) => Ok(AppendBody::Segment(segment)),
-            _ => Err("segment"),
+    /// The database named by this append.
+    #[must_use]
+    pub fn database_id(&self) -> &str {
+        match self {
+            Self::Entries { database_id, .. } | Self::Segment { database_id, .. } => database_id,
+        }
+    }
+
+    /// The entries or the segment.
+    #[must_use]
+    pub fn body(&self) -> AppendBody<'_> {
+        match self {
+            Self::Entries { entries, .. } => AppendBody::Entries(entries),
+            Self::Segment { segment, .. } => AppendBody::Segment(segment),
         }
     }
 }
@@ -154,7 +161,7 @@ pub struct LogReadAnswer {
 /// One item of a `log.read` page.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum ReadItem {
     /// A stored log segment, in its place in the stream.
     Segment {

@@ -34,6 +34,7 @@ pub(crate) fn merge_replay_schemas(
     stored_fields: &SchemaReplayFieldWinners,
     incoming_stamp: &ReplayStamp,
 ) -> Result<Option<(Schema, SchemaReplayFieldWinners)>, SchemaError> {
+    stored_fields.validate_for_schema(stored)?;
     if check_immutable_core(stored, incoming).is_err() {
         return Ok(None);
     }
@@ -55,7 +56,6 @@ pub(crate) fn merge_replay_schemas(
         incoming,
         sf,
         inf,
-        stored_winner,
         stored_fields,
         incoming_stamp,
         stored_wins_schema,
@@ -89,7 +89,6 @@ struct ReplayMergeCtx<'a> {
     incoming: &'a Schema,
     sf: BTreeSet<&'a str>,
     inf: BTreeSet<&'a str>,
-    stored_winner: Option<&'a ReplayStamp>,
     stored_fields: &'a SchemaReplayFieldWinners,
     incoming_stamp: &'a ReplayStamp,
     stored_wins_schema: bool,
@@ -104,8 +103,8 @@ impl ReplayMergeCtx<'_> {
             return true;
         }
         self.stored_fields
-            .stamp_of(field, self.stored_winner)
-            .is_none_or(|st| self.incoming_stamp > st)
+            .stamp_of(field)
+            .is_some_and(|st| self.incoming_stamp > st)
     }
 
     fn apply(&self, merged: &mut Schema) -> SchemaReplayFieldWinners {
@@ -147,9 +146,7 @@ impl ReplayMergeCtx<'_> {
             let stamp = if inc_wins {
                 Some(self.incoming_stamp.clone())
             } else {
-                self.stored_fields
-                    .stamp_of(field, self.stored_winner)
-                    .cloned()
+                self.stored_fields.stamp_of(field).cloned()
             };
             if let Some(stamp) = stamp {
                 next_fields.insert(field.to_owned(), stamp);
@@ -239,9 +236,6 @@ impl ReplayMergeCtx<'_> {
     fn merge_field_metadata(&self, merged: &mut Schema, field: &str) -> FieldMetaStamps {
         let meta = self.stored_fields.meta.get(field);
         let (in_s, in_i) = (self.sf.contains(field), self.inf.contains(field));
-        let fallback = in_s
-            .then(|| self.stored_fields.stamp_of(field, self.stored_winner))
-            .flatten();
         let concrete =
             |s: &Schema, has: bool| has && *s.get_field_type(field) != FieldValueType::Any;
         let has_desc =
@@ -253,7 +247,7 @@ impl ReplayMergeCtx<'_> {
                     self.stored.field_versions.get(field),
                     self.incoming.field_versions.get(field),
                 ),
-                meta.and_then(|m| m.version.as_ref()).or(fallback),
+                meta.and_then(|m| m.version.as_ref()),
                 field,
             ),
             declaration: self.merge_meta_slot(
@@ -262,7 +256,7 @@ impl ReplayMergeCtx<'_> {
                     self.stored.field_declarations.get(field),
                     self.incoming.field_declarations.get(field),
                 ),
-                meta.and_then(|m| m.declaration.as_ref()).or(fallback),
+                meta.and_then(|m| m.declaration.as_ref()),
                 field,
             ),
             classification: self.merge_meta_slot(
@@ -271,7 +265,7 @@ impl ReplayMergeCtx<'_> {
                     self.stored.field_classifications.get(field),
                     self.incoming.field_classifications.get(field),
                 ),
-                meta.and_then(|m| m.classification.as_ref()).or(fallback),
+                meta.and_then(|m| m.classification.as_ref()),
                 field,
             ),
             interest_category: self.merge_meta_slot(
@@ -280,18 +274,18 @@ impl ReplayMergeCtx<'_> {
                     self.stored.field_interest_categories.get(field),
                     self.incoming.field_interest_categories.get(field),
                 ),
-                meta.and_then(|m| m.interest_category.as_ref()).or(fallback),
+                meta.and_then(|m| m.interest_category.as_ref()),
                 field,
             ),
             field_type: self.merge_present_stamp(
                 concrete(self.stored, in_s),
                 concrete(self.incoming, in_i),
-                meta.and_then(|m| m.field_type.as_ref()).or(fallback),
+                meta.and_then(|m| m.field_type.as_ref()),
             ),
             description: self.merge_present_stamp(
                 has_desc(self.stored, in_s),
                 has_desc(self.incoming, in_i),
-                meta.and_then(|m| m.description.as_ref()).or(fallback),
+                meta.and_then(|m| m.description.as_ref()),
             ),
         }
     }
@@ -348,9 +342,7 @@ impl ReplayMergeCtx<'_> {
     fn merge_purpose(&self, merged: &mut Schema) -> Option<ReplayStamp> {
         let sp = non_empty(self.stored.purpose_statement.as_ref());
         let ip = non_empty(self.incoming.purpose_statement.as_ref());
-        let sp_stamp = self
-            .stored_fields
-            .purpose_stamp(sp.is_some(), self.stored_winner);
+        let sp_stamp = self.stored_fields.purpose_stamp(sp.is_some());
         match (sp, ip) {
             (Some(s), Some(i)) => {
                 if sp_stamp.is_none_or(|st| self.incoming_stamp > st) {

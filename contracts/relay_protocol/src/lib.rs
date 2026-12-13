@@ -19,8 +19,8 @@
 //! does a signed entry. A relay serves every protocol a released LastDB speaks and answers any
 //! other with 426 `upgrade_required`.
 //!
-//! Protocol 1 (`/relay/v1/`) is [`v1`] and protocol 2 (`/relay/v2/`) is [`v2`]: each frozen,
-//! and deleted once no released LastDB speaks it. The crate root is protocol 3 (`/relay/v3/`).
+//! Protocols 1, 2 and 3 are frozen in [`v1`], [`v2`] and [`v3`]. The crate root is protocol 4
+//! (`/relay/v4/`).
 //!
 //! Signed log entries are defined in `contracts/mutation_log` (`mutation_log::SignedEntry`) and
 //! included in the generated OpenAPI document under feature `schema`. There is no `lease` kind:
@@ -43,6 +43,7 @@ mod segment;
 mod stored;
 pub mod v1;
 pub mod v2;
+pub mod v3;
 mod validate;
 
 pub use auth::*;
@@ -59,7 +60,7 @@ pub use stored::*;
 
 /// The protocol version every request names in [`headers::PROTOCOL`]. It is the one version of
 /// this contract: there is no revision within a protocol, and a relay announces none.
-pub const PROTOCOL: &str = "3";
+pub const PROTOCOL: &str = "4";
 
 /// The request headers. Every request carries all of them: the relay checks the signature over
 /// [`signed_message`] before it reads the body.
@@ -153,16 +154,16 @@ impl Route {
     #[must_use]
     pub const fn path(self) -> &'static str {
         match self {
-            Self::LogAppend => "/relay/v3/log/append",
-            Self::LogRead => "/relay/v3/log/read",
-            Self::LogStreams => "/relay/v3/log/streams",
-            Self::LogTrim => "/relay/v3/log/trim",
-            Self::BlobPut => "/relay/v3/blob/put",
-            Self::BlobGet => "/relay/v3/blob/get",
-            Self::BlobList => "/relay/v3/blob/list",
-            Self::BlobDrop => "/relay/v3/blob/drop",
-            Self::DatabaseReset => "/relay/v3/database/reset",
-            Self::LogChanged => "/relay/v3/log/changed",
+            Self::LogAppend => "/relay/v4/log/append",
+            Self::LogRead => "/relay/v4/log/read",
+            Self::LogStreams => "/relay/v4/log/streams",
+            Self::LogTrim => "/relay/v4/log/trim",
+            Self::BlobPut => "/relay/v4/blob/put",
+            Self::BlobGet => "/relay/v4/blob/get",
+            Self::BlobList => "/relay/v4/blob/list",
+            Self::BlobDrop => "/relay/v4/blob/drop",
+            Self::DatabaseReset => "/relay/v4/database/reset",
+            Self::LogChanged => "/relay/v4/log/changed",
         }
     }
 
@@ -215,6 +216,8 @@ pub trait Endpoint {
 }
 
 macro_rules! endpoint {
+    (@database_id LogAppend, $req:ident) => { $req.database_id() };
+    (@database_id $route:ident, $req:ident) => { &$req.database_id };
     ($(#[$doc:meta])* $name:ident, $route:ident, $id:literal, $summary:literal, $request:ty, $answer:ty) => {
         $(#[$doc])*
         #[derive(Clone, Copy, Debug)]
@@ -232,7 +235,7 @@ macro_rules! endpoint {
             type Request = $request;
             type Answer = $answer;
             fn database_id(request: &Self::Request) -> &str {
-                &request.database_id
+                endpoint!(@database_id $route, request)
             }
         }
     };

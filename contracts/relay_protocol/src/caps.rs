@@ -8,7 +8,7 @@ pub use mutation_log::{BUNDLE_BLOB_SIZE_MAX, BUNDLE_CHANGE_COUNT_MAX};
 use crate::{decode_hex32, error_fields, Refusal};
 
 /// The protocol version a 426 `upgrade_required` answer names as the minimum.
-pub const MINIMUM_PROTOCOL_VERSION: u32 = 3;
+pub const MINIMUM_PROTOCOL_VERSION: u32 = 4;
 
 /// Maximum clock skew accepted on `X-LastDB-Issued-At`, in seconds.
 pub const SKEW_SECS: u64 = 60;
@@ -82,8 +82,8 @@ pub fn checksum_sha256_header(sha256_hex: &str) -> Option<String> {
 
 /// Refuse a `bundle` entry of a `log.append` whose `blob_size` or `change_count` is zero or above
 /// its cap ([`BUNDLE_BLOB_SIZE_MAX`], [`BUNDLE_CHANGE_COUNT_MAX`], the caps every node applies to
-/// a bundle it accepts). Every relay asks this for each entry of a protocol 3 `log.append`, and
-/// the protocol 3 document carries the same caps as the schema bounds of the two members. Any
+/// a bundle it accepts). Every relay asks this for each entry of a protocol 4 `log.append`, and
+/// the protocol 4 document carries the same caps as the schema bounds of the two members. Any
 /// other kind passes.
 ///
 /// # Errors

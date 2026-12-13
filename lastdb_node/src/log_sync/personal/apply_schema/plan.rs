@@ -97,7 +97,12 @@ pub(super) async fn classify_in_scope(
         return Ok(SchemaPlan::NoOp);
     }
     if let Some(stored) = ctx.store.schema_manager().get_schema_metadata(name)? {
-        let stored_fields = manager.replay_schema_field_winners(name).await?;
+        let stored_fields = manager
+            .replay_schema_field_winners(name)
+            .await?
+            .ok_or_else(|| {
+                SchemaError::InvalidData("missing schema field provenance row".into())
+            })?;
         let stored_epoch = manager.replay_schema_epoch(name).await?;
         let stored_decls = manager.replay_schema_declarations(name).await?;
         let zero = zero_fence_stamp();
@@ -124,6 +129,11 @@ pub(super) async fn classify_in_scope(
     }
     if drop_held.as_ref().is_some_and(beats_entry) || held.as_ref().is_some_and(beats_entry) {
         return Ok(SchemaPlan::NoOp);
+    }
+    if manager.replay_schema_field_winners(name).await?.is_some() {
+        return Err(SchemaError::InvalidData(
+            "schema field provenance exists without a stored schema".into(),
+        ));
     }
     let field_winners = SchemaCore::replay_field_winners_for(definition, stamp);
     let effective_fence = fence_held.clone();

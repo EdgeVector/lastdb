@@ -1,15 +1,11 @@
-//! The relay protocols this relay serves side by side: protocol 3 (`/relay/v3/`) and, until no
-//! released LastDB speaks them, protocol 2 (`/relay/v2/`, [`relay_protocol::v2`]) and protocol 1
-//! (`/relay/v1/`, [`relay_protocol::v1`]). A request that names another protocol than the one of
-//! its path is answered 426 `upgrade_required`.
+//! The relay protocols this relay serves side by side: protocol 4 (`/relay/v4/`) and, until no
+//! released LastDB speaks them, protocols 3, 2 and 1. A request that names another protocol than
+//! the one of its path is answered 426 `upgrade_required`.
 //!
-//! Protocol 2 differs from protocol 3 in the path and protocol value a request signature covers,
-//! the `minimum_version` of a 426 (2, as protocol 2 always answered), and the bundle caps a
-//! protocol 3 `log.append` is held to ([`relay_protocol::check_bundle_caps`]). Protocol 1 differs
-//! as protocol 2 does, and also in the revision header on every answer and the open reading of
-//! the entries of a `log.append`. An answer is written the same under all three.
+//! Protocols 1 through 3 retain their locked request shapes and signature versions. Protocol 4
+//! adds strict append alternatives and strict segment wrappers in `log.read`.
 
-use relay_protocol::{v1, v2, Refusal, Route};
+use relay_protocol::{error_fields, v1, v2, Refusal, Route};
 
 use crate::error::ApiError;
 
@@ -22,32 +18,43 @@ pub(crate) enum Served {
     V2,
     /// `/relay/v3/`.
     V3,
+    /// `/relay/v4/`.
+    V4,
 }
 
 /// The protocol and route a request path names, or `None` for a path that is no protocol route.
 pub(crate) fn served(path: &str) -> Option<(Served, Route)> {
     Route::from_path(path)
-        .map(|route| (Served::V3, route))
+        .map(|route| (Served::V4, route))
+        .or_else(|| relay_protocol::v3::route_from_path(path).map(|route| (Served::V3, route)))
         .or_else(|| v2::route_from_path(path).map(|route| (Served::V2, route)))
         .or_else(|| v1::route_from_path(path).map(|route| (Served::V1, route)))
 }
 
 /// The answer to a refusal by a protocol rule under `served`. A 426 of protocols 1 and 2 names
-/// `minimum_version` 2, as it did before protocol 3; one of protocol 3 names 3.
+/// `minimum_version` 2 for protocols 1 and 2, 3 for protocol 3 and 4 for protocol 4.
 pub(crate) fn refusal(served: Option<Served>, refused: Refusal) -> ApiError {
     match served {
         Some(Served::V1 | Served::V2) => ApiError::answer(v2::error_answer(refused)),
+        Some(Served::V3) => ApiError::answer(relay_protocol::v3::error_answer(refused)),
         _ => ApiError::from(refused),
     }
 }
 
-/// Hold every entry of a protocol 3 `log.append` to the bundle caps of the protocol. A body that
+/// Hold every entry of a protocol 4 `log.append` to the bundle caps of the protocol. A body that
 /// is not a `log.append` is passed on, and refused where it is parsed.
-pub(crate) fn check_append(body: &[u8]) -> Result<(), ApiError> {
-    let Ok(request) = serde_json::from_slice::<relay_protocol::LogAppendRequest>(body) else {
-        return Ok(());
+pub(crate) fn check_append(served: Served, body: &[u8]) -> Result<(), ApiError> {
+    let entries = match served {
+        Served::V3 => serde_json::from_slice::<relay_protocol::v3::LogAppendRequest>(body)
+            .ok()
+            .and_then(|request| request.entries),
+        Served::V4 => match serde_json::from_slice::<relay_protocol::LogAppendRequest>(body) {
+            Ok(relay_protocol::LogAppendRequest::Entries { entries, .. }) => Some(entries),
+            _ => None,
+        },
+        Served::V1 | Served::V2 => None,
     };
-    for entry in request.entries.iter().flatten() {
+    for entry in entries.iter().flatten() {
         relay_protocol::check_bundle_caps(entry).map_err(ApiError::from)?;
     }
     Ok(())
@@ -58,9 +65,23 @@ pub(crate) fn check_append(body: &[u8]) -> Result<(), ApiError> {
 /// it.
 /// A body that is not a protocol 1 `log.append` is passed on as it is, and refused where it is
 /// parsed.
-pub(crate) fn append_body(body: Vec<u8>) -> Vec<u8> {
-    serde_json::from_slice::<v1::LogAppendRequest>(&body)
-        .ok()
-        .and_then(|request| serde_json::to_vec(&request.into_current()).ok())
-        .unwrap_or(body)
+pub(crate) fn append_body(served: Served, body: Vec<u8>) -> Result<Vec<u8>, ApiError> {
+    let request = match served {
+        Served::V1 => match serde_json::from_slice::<v1::LogAppendRequest>(&body) {
+            Ok(request) => request
+                .into_current()
+                .ok_or_else(|| ApiError::invalid(error_fields::SEGMENT))?,
+            Err(_) => return Ok(body),
+        },
+        Served::V2 | Served::V3 => {
+            match serde_json::from_slice::<relay_protocol::v3::LogAppendRequest>(&body) {
+                Ok(request) => request
+                    .into_current()
+                    .ok_or_else(|| ApiError::invalid(error_fields::SEGMENT))?,
+                Err(_) => return Ok(body),
+            }
+        }
+        Served::V4 => return Ok(body),
+    };
+    serde_json::to_vec(&request).map_err(|_| ApiError::invalid(error_fields::BODY))
 }

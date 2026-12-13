@@ -36,10 +36,11 @@ pub fn http_client() -> Result<reqwest::Client, String> {
 
 pub use relay_protocol::StreamHead; // One line of `log.streams`.
 
-/// `LASTDB_RELAY_PROBE_PROTOCOL` `3` or `2`, else `1`; only path and signed protocol differ.
+/// `LASTDB_RELAY_PROBE_PROTOCOL` `4`, `3`, or `2`, else `1`; only path and signed protocol differ.
 fn protocol() -> &'static str {
     match std::env::var("LASTDB_RELAY_PROBE_PROTOCOL").as_deref() {
-        Ok("3") => relay_protocol::PROTOCOL,
+        Ok("4") => relay_protocol::PROTOCOL,
+        Ok("3") => relay_protocol::v3::PROTOCOL,
         Ok("2") => relay_protocol::v2::PROTOCOL,
         _ => relay_protocol::v1::PROTOCOL,
     }
@@ -49,6 +50,7 @@ fn protocol() -> &'static str {
 fn route_path(route: Route) -> &'static str {
     match protocol() {
         relay_protocol::PROTOCOL => route.path(),
+        relay_protocol::v3::PROTOCOL => relay_protocol::v3::path(route),
         relay_protocol::v2::PROTOCOL => relay_protocol::v2::path(route),
         _ => relay_protocol::v1::path(route),
     }
@@ -373,6 +375,7 @@ impl RelayClient {
         let nonce = nonce_hex();
         let sign = match protocol() {
             relay_protocol::PROTOCOL => relay_protocol::sign_request_headers,
+            relay_protocol::v3::PROTOCOL => relay_protocol::v3::sign_request_headers,
             relay_protocol::v2::PROTOCOL => relay_protocol::v2::sign_request_headers,
             _ => relay_protocol::v1::sign_request_headers,
         };

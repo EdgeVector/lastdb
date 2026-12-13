@@ -215,7 +215,7 @@ pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
             listing_canonical: canonical,
             ok: failed == 0,
             publisher_sig: listing_sig,
-            sent: false,
+            sent: lastdb_api::ConstFalse,
             tarball_sig,
         });
     } else {

@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 use app_identity_crypto::SigningKey;
 use mutation_log::{DatabaseId, DeviceId, SignedEntry};
 use relay_protocol::{
-    LogAppend, LogAppendAnswer, LogAppendRequest, LogStreams, LogStreamsRequest, LogTrim,
-    LogTrimRequest,
+    v2::{LogAppend, LogAppendRequest},
+    LogAppendAnswer, LogStreams, LogStreamsRequest, LogTrim, LogTrimRequest,
 };
 
 /// Bound a hung peer so the sync loop can return and re-push the log.

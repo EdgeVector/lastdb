@@ -159,7 +159,7 @@ pub struct PublishCheckSummary<Listing> {
     pub ok: bool,
     pub publisher_sig: String,
     /// Always false: a check sends nothing.
-    pub sent: bool,
+    pub sent: crate::tags::ConstFalse,
     pub tarball_sig: String,
 }
 
@@ -212,7 +212,7 @@ pub struct PreviewTarball {
 #[cfg_attr(feature = "schema", schemars(rename = "PreviewSummary"))]
 #[serde(deny_unknown_fields)]
 pub struct PreviewSummary<Listing> {
-    pub ok: bool,
+    pub ok: crate::tags::ConstTrue,
     pub node_checked: bool,
     pub listing: Listing,
     pub skills: Vec<AppSkillJson>,

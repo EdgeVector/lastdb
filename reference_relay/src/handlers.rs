@@ -81,24 +81,23 @@ pub(crate) async fn log_append(
     body: Bytes,
 ) -> ApiResult<Json<LogAppendAnswer>> {
     let req = parse_verified::<LogAppend>(&verified, &body)?;
-    require_hex64(&req.database_id, error_fields::DATABASE_ID)?;
+    require_hex64(req.database_id(), error_fields::DATABASE_ID)?;
     let caller = verified.node_key;
-    let db = gate::parse_id(&req.database_id, error_fields::DATABASE_ID)?;
+    let db = gate::parse_id(req.database_id(), error_fields::DATABASE_ID)?;
     let entries = match req.body() {
-        Ok(AppendBody::Entries(entries)) => entries,
-        Ok(AppendBody::Segment(segment)) => {
+        AppendBody::Entries(entries) => entries,
+        AppendBody::Segment(segment) => {
             return append_segment(&state, &db, &caller, segment).await;
         }
-        Err(field) => return Err(ApiError::invalid(field)),
     };
     let mut grants = state.grants.lock().await;
     let plan = gate::authorize_append(&grants, &db, &caller, entries)?;
     let birth = grants.birth(&db).or(plan.birth());
     check_member_lamport(birth, &caller, entries)?;
-    crate::blob_reclaim::check_record_files(&state.store, &db, &req.database_id, entries).await?;
+    crate::blob_reclaim::check_record_files(&state.store, &db, req.database_id(), entries).await?;
     let (stored, duplicate) = state
         .store
-        .append_entries(&req.database_id, entries)
+        .append_entries(req.database_id(), entries)
         .await?;
     plan.commit(&mut grants, db);
     Ok(Json(LogAppendAnswer {

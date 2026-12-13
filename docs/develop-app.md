@@ -106,19 +106,19 @@ disposable node is removed afterward.
 ### Add the SDK to an existing app
 
 Keep the dependency pin and lockfile in the app checkout. These are the
-install paths for SDK version 3.0.0. The SDK speaks exactly one LastDB
+install paths for SDK version 4.0.0. The SDK speaks exactly one LastDB
 `api_version`; pin the SDK release that matches the LastDB you target.
 
 **TypeScript** uses the published npm package.
 
 ```sh
-bun add --exact @lastdb/app-sdk@3.0.0
+bun add --exact @lastdb/app-sdk@4.0.0
 ```
 
 **Rust** uses this entry under `[dependencies]` in `Cargo.toml`.
 
 ```toml
-lastdb_app_client = "=3.0.0"
+lastdb_app_client = "=4.0.0"
 ```
 
 Commit `Cargo.lock` for a Rust app. Run `lastdb dev check` from the app
@@ -128,7 +128,7 @@ manifest probe against an isolated node before publishing. See the
 [Rust client](../lastdb_app_client/src/lib.rs). Neither defines a wire type:
 every request, reply and error is a type of the `lastdb_api` contract crate
 (the Rust client re-exports it). Both speak the [same app API](app-api.md).
-The manifest declares `"app_api_version": 3`; a node registers no app that
+The manifest declares `"app_api_version": 4`; a node registers no app that
 declares another version. To exercise sharing, see
 the [multi-node Org recipe](../lastdb_app_sdk/README.md#run-a-local-org).
 
@@ -227,7 +227,11 @@ preserves existing skill files at these paths.
    launcher. The dry run uses local validation and requires no registry
    credential. The registry verifies publisher ownership when you publish.
 
-   If `lastdb app publish --help` lists `--check`, you can also check signing
+   To save the unsigned declaration, replace `--dry-run` with
+   `--prepare ../declaration.json`. Choose a new file outside the checkout.
+   With `--json`, the command also prints the declaration to standard output.
+
+   Use `--check` to check signing
    and publication prerequisites without submitting a release.
 
    ```sh

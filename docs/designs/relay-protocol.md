@@ -101,20 +101,20 @@ rejects any **member** (non-owner) `data` entry whose
 ## Surface
 
 ```
-POST /relay/v3/log/append
-POST /relay/v3/log/read
-POST /relay/v3/log/streams
-POST /relay/v3/log/trim
-POST /relay/v3/blob/put
-POST /relay/v3/blob/get
-POST /relay/v3/blob/list
-POST /relay/v3/blob/drop
-POST /relay/v3/database/reset
-POST /relay/v3/log/changed
+POST /relay/v4/log/append
+POST /relay/v4/log/read
+POST /relay/v4/log/streams
+POST /relay/v4/log/trim
+POST /relay/v4/blob/put
+POST /relay/v4/blob/get
+POST /relay/v4/blob/list
+POST /relay/v4/blob/drop
+POST /relay/v4/database/reset
+POST /relay/v4/log/changed
 ```
 
-These are the routes of protocol 3. Protocols 1 and 2 have the same routes under `/relay/v1/`
-and `/relay/v2/`; see "Protocol 1" and "Protocol 2" under "Contract rule" for what differs. A request names the protocol of its path.
+Protocols 1 through 3 have the same routes under their own version prefixes.
+Each request names the protocol of its path.
 
 Batching/caps match cloud-api. **Every** relay request is signed
 (`nodeSignature` + `X-LastDB-Relay-Protocol`), including reads.
@@ -131,7 +131,7 @@ is computed by `relay_protocol::sign_request_headers` and verified by `relay_pro
 
 | Header | Role |
 |---|---|
-| `X-LastDB-Relay-Protocol` | the protocol of the path: `"3"` (`relay_protocol::PROTOCOL`) under `/relay/v3/`, `"2"` under `/relay/v2/`, `"1"` under `/relay/v1/`; any other value → **426** `upgrade_required` |
+| `X-LastDB-Relay-Protocol` | the protocol of the path: `"4"` (`relay_protocol::PROTOCOL`) under `/relay/v4/`, `"3"` under `/relay/v3/`, `"2"` under `/relay/v2/`, `"1"` under `/relay/v1/`; any other value → **426** `upgrade_required` |
 | `X-LastDB-Node-Key` | caller’s non-weak Ed25519 public key (64 lowercase hex) |
 | `X-LastDB-Database-Id` | target database id (64 lowercase hex, must match body `database_id`) |
 | `X-LastDB-Device-Id` | caller’s device stream id (64 lowercase hex; required header, not signed or grant-gated) |
@@ -829,7 +829,7 @@ digest and length answers like the first.
 
 ## Contract rule
 
-The protocol is `relay_protocol::PROTOCOL`, `3`, under `/relay/v3/`. Within one protocol a
+The protocol is `relay_protocol::PROTOCOL`, `4`, under `/relay/v4/`. Within one protocol a
 change may only add: a new route, a new optional request field, a new answer field, a new error
 code. A removed or renamed field, a field made required, a changed type or a removed route is
 the next protocol under its own path prefix, served beside the one before it until no released
@@ -854,6 +854,14 @@ LastDB speaks that one.
   "segment": {...}}`. The one exception is a row stored before rows named a version (a bare
   entry, or `{"segment": {...}}`), which `StoredRow::read_stored` reads.
 
+### Protocol 3
+
+Protocol 3 is frozen in `relay_protocol::v3`. The contracts job runs
+`relay-v3-pin-proof` to compare its generated document with
+`contracts/relay_protocol/v3/lastdb-cloud-relay-v3.openapi.json`.
+Protocol 4 closes the segment wrapper in a read and requires exactly one
+non-null payload in an append, either `entries` or `segment`.
+
 ### Protocol 2
 
 Protocol 2 (`/relay/v2/`, `X-LastDB-Relay-Protocol: 2`) is `relay_protocol::v2`. It is frozen:
@@ -862,7 +870,7 @@ protocol 3 began, and `relay-v2-pin-proof` (job `contracts`) fails when the `v2`
 gives it. It differs from protocol 3 only in the path prefix and protocol value, and in the
 bundle caps: its schema has no maximums for `blob_size` and `change_count`, and a relay keeps the
 limits it had for protocol 2. The node of this release speaks protocol 2 through
-`relay_protocol::v2` until LastDB Cloud serves protocol 3; the next release speaks protocol 3.
+`relay_protocol::v2` while newer relay versions await rollout.
 
 ### Protocol 1
 

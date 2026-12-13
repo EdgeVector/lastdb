@@ -214,6 +214,7 @@ pub struct AppInstall {
 /// `install` block; the consent hash covers that form.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct InstallPlan {
     pub uses: Vec<String>,
     #[serde(flatten)]

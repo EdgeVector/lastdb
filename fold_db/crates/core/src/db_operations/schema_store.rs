@@ -153,11 +153,10 @@ impl SchemaStore {
                 let next = schema_field_key_profiles(schema)?;
                 let input = schema_input(schema_name, schema)?;
                 let existing = self.get_schema(schema_name).await?;
-                let was_absent = existing.is_none();
-                if let Some(existing) = existing {
-                    require_compatible_schema_update(&existing, schema)?;
+                if let Some(previous) = existing.as_ref() {
+                    require_compatible_schema_update(previous, schema)?;
                     let prev: HashMap<_, _> =
-                        schema_field_key_profiles(&existing)?.into_iter().collect();
+                        schema_field_key_profiles(previous)?.into_iter().collect();
                     if next
                         .iter()
                         .any(|(k, p)| prev.get(k).is_some_and(|s| s != p))
@@ -167,12 +166,12 @@ impl SchemaStore {
                                 .into(),
                         ));
                     }
-                    if existing == *schema {
+                    if previous == schema {
                         return Ok(());
                     }
                 }
                 self.format.put_schema(input).await?;
-                self.capture_local_change(schema_name, Some(schema), was_absent)
+                self.capture_local_change(schema_name, Some(schema), existing.as_ref())
                     .await
             }),
         )
@@ -215,7 +214,7 @@ impl SchemaStore {
         &self,
         schema: &str,
         definition: Option<&Schema>,
-        was_absent: bool,
+        previous_schema: Option<&Schema>,
     ) -> Result<(), SchemaError> {
         if accepted::is_replaying(&self.runtime) {
             return Ok(());
@@ -255,7 +254,7 @@ impl SchemaStore {
             .metadata
             .local_replay_stamp(&self.writer_id, seq, stamp_order)?;
         let fences_prior = definition.is_none();
-        self.stage_local_field_winners(schema, definition, was_absent, &stamp)
+        self.stage_local_field_winners(schema, definition, previous_schema, &stamp)
             .await?;
         if definition.is_none() {
             self.metadata

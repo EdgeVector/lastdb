@@ -3,8 +3,9 @@
 
 use mutation_log::SignedEntry;
 use relay_protocol::{
-    decode_segment, LogAppend, LogAppendRequest, LogRead, LogReadAnswer, LogReadRequest, ReadItem,
-    SegmentAppend, SegmentRef, MAX_SEGMENT_BYTES,
+    decode_segment,
+    v2::{LogAppend, LogAppendRequest, LogRead, LogReadAnswer, ReadItem},
+    LogReadRequest, SegmentAppend, SegmentRef, MAX_SEGMENT_BYTES,
 };
 
 use futures::{FutureExt, StreamExt, TryStreamExt};

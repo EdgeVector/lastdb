@@ -38,6 +38,9 @@ pub(crate) fn verify_request(map: &HeaderMap, path: &str, body: &[u8]) -> ApiRes
         Some(crate::protocols::Served::V2) => {
             relay_protocol::v2::verify_request(&hdrs, path, body, now_secs)
         }
+        Some(crate::protocols::Served::V3) => {
+            relay_protocol::v3::verify_request(&hdrs, path, body, now_secs)
+        }
         _ => relay_protocol::verify_request(&hdrs, path, body, now_secs),
     };
     verified.map_err(|refusal| crate::protocols::refusal(served, refusal))

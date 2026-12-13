@@ -6,7 +6,8 @@ use super::http_metrics::record_attempt;
 
 use app_identity_crypto::{hex_lower, SigningKey};
 use relay_protocol::{
-    v2::sign_request_headers, Endpoint, ErrorAnswer, ErrorCode, LogRead, LogReadRequest, SignInput,
+    v2::{sign_request_headers, LogRead},
+    Endpoint, ErrorAnswer, ErrorCode, LogReadRequest, SignInput,
 };
 
 use super::RelayClient;

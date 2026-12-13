@@ -97,6 +97,21 @@ def load(snapshots=None):
     return docs["app"], docs["owner"]
 
 
+def check_object_fields(schema, where):
+    """Every record must say how to handle unknown fields, including inline variants."""
+    if not isinstance(schema, dict):
+        return
+    if "properties" in schema and "additionalProperties" not in schema:
+        fail(where, "declare additionalProperties explicitly so SDK validators agree on unknown fields")
+    for name, field in schema.get("properties", {}).items():
+        check_object_fields(field, f"{where}.{name}")
+    for key in ("items", "additionalProperties"):
+        check_object_fields(schema.get(key), f"{where}.{key}")
+    for key in ("oneOf", "anyOf", "allOf", "prefixItems"):
+        for i, variant in enumerate(schema.get(key, [])):
+            check_object_fields(variant, f"{where}.{key}[{i}]")
+
+
 def merged_schemas(app, owner):
     merged = {}
     for doc, label in ((app, APP_API), (owner, OWNER_API)):
@@ -106,6 +121,7 @@ def merged_schemas(app, owner):
         for name, schema in schemas.items():
             if name in merged and merged[name] != schema:
                 fail(name, "the app and owner documents define this schema differently")
+            check_object_fields(schema, name)
             merged[name] = schema
     return merged
 

@@ -33,7 +33,7 @@ For a new app, start with [Build and publish a LastDB app](https://github.com/Ed
 For an existing app, install the exact version from npm and commit the lockfile.
 
 ```bash
-bun add --exact @lastdb/app-sdk@3.0.0
+bun add --exact @lastdb/app-sdk@4.0.0
 ```
 
 See the [SDK release runbook](https://github.com/EdgeVector/lastdb/blob/main/docs/runbooks/app-sdk-release.md)
@@ -261,6 +261,10 @@ The other limits are exported as `APP_API_READ_PAGE_DEFAULT`, `APP_API_READ_PAGE
 `APP_API_CHANGES_PAGE_DEFAULT`, `APP_API_CHANGES_PAGE_CAP`, `APP_API_CHANGES_KEPT`,
 `APP_API_MANIFEST_ACCESS_ENTRIES` and `APP_API_MAX_BODY_BYTES`. Every value of a closed string
 enum is exported as `<Name>Values`, for example `ErrorCodeValues`.
+
+JSON integer fields use TypeScript `number`. The client accepts only JavaScript safe integers
+(`Number.isSafeInteger`) in requests and replies. It rejects larger integer values because
+JavaScript cannot represent them exactly.
 
 ## Errors
 
