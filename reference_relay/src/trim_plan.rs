@@ -245,7 +245,15 @@ pub(crate) async fn apply(
                 }
                 match item.as_ref().and_then(segment::span) {
                     Some(span) => (span.last_seq - span.first_seq + 1, 0),
-                    None => (1, bytes.len() as u64),
+                    // What a trim releases is the signed entry, as an append counted it: the
+                    // row it is stored under adds nothing to it.
+                    None => {
+                        let entry = match &item {
+                            Some(StoredLogItem::Entry(entry)) => serde_json::to_vec(entry).ok(),
+                            _ => None,
+                        };
+                        (1, entry.map_or(bytes.len(), |entry| entry.len()) as u64)
+                    }
                 }
             }
             Err(_) => (1, 0),
