@@ -3,11 +3,9 @@
 
 use std::time::Duration;
 
-use lastdb_cloud_api::auth::{CloudApiError, PAID_ACCOUNT_REQUIRED_CODE};
-use lastdb_cloud_api::mailbox::{
-    MailboxUploadKind, CROSS_ACCOUNT_CODE, QUOTA_BYTES_FIELD, RATE_LIMITED_CODE,
-    SIZE_EXCEEDED_FIELD,
-};
+use lastdb_cloud_api::decode::{decode_refusal, CloudReplyError};
+use lastdb_cloud_api::error::CloudErrorCode;
+use lastdb_cloud_api::mailbox::{MailboxUploadKind, CROSS_ACCOUNT_FIELD, SIZE_EXCEEDED_FIELD};
 use reqwest::header::{CONTENT_LENGTH, IF_NONE_MATCH, USER_AGENT};
 use reqwest::{Client, Response, Url};
 use serde::Serialize;
@@ -145,38 +143,30 @@ pub(super) async fn get_object(
     }
 }
 
+/// A LastDB Cloud refusal of a mailbox route: the one closed error type, matched by code.
+/// An answer that is not that type is reported by its status only.
 pub(super) fn classify_api(
     kind: Option<MailboxUploadKind>,
     status: u16,
     body: &[u8],
 ) -> MailboxError {
-    let parsed = serde_json::from_slice::<CloudApiError>(body).ok();
-    let code = parsed
-        .as_ref()
-        .and_then(|err| err.code.as_deref().or(err.error.as_deref()));
-    let field = parsed.as_ref().and_then(|err| err.field.as_deref());
-    if matches!(status, 409 | 412) && kind == Some(MailboxUploadKind::Mailbox) {
-        return MailboxError::WriteOnce;
+    let CloudReplyError::Refused { error, .. } = decode_refusal(status, body) else {
+        return MailboxError::Status(status);
+    };
+    match (error.code, error.field.as_deref()) {
+        (CloudErrorCode::AlreadyExists, _) if kind == Some(MailboxUploadKind::Mailbox) => {
+            MailboxError::WriteOnce
+        }
+        (CloudErrorCode::PaidAccountRequired, _) => MailboxError::PaymentRequired,
+        (CloudErrorCode::Forbidden, Some(CROSS_ACCOUNT_FIELD))
+            if kind == Some(MailboxUploadKind::DeliverObject) =>
+        {
+            MailboxError::CrossAccount
+        }
+        (CloudErrorCode::InvalidRequest, Some(SIZE_EXCEEDED_FIELD)) => MailboxError::SizeExceeded,
+        (CloudErrorCode::RateLimited, _) => MailboxError::RateLimited,
+        _ => MailboxError::Status(status),
     }
-    if status == 403 && code == Some(PAID_ACCOUNT_REQUIRED_CODE) {
-        return MailboxError::PaymentRequired;
-    }
-    if status == 403
-        && kind == Some(MailboxUploadKind::DeliverObject)
-        && (matches!(
-            code,
-            Some(CROSS_ACCOUNT_CODE | "owner_mismatch" | "not_owner")
-        ) || field == Some("address"))
-    {
-        return MailboxError::CrossAccount;
-    }
-    if status == 413 || field == Some(SIZE_EXCEEDED_FIELD) {
-        return MailboxError::SizeExceeded;
-    }
-    if status == 429 || code == Some(RATE_LIMITED_CODE) || field == Some(QUOTA_BYTES_FIELD) {
-        return MailboxError::RateLimited;
-    }
-    MailboxError::Status(status)
 }
 
 fn classify_storage(kind: MailboxUploadKind, is_put: bool, status: u16) -> MailboxError {

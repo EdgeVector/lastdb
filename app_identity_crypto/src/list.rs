@@ -145,11 +145,8 @@ fn validate_and_decode_list(
     channel: &str,
     api_version: u32,
 ) -> Result<LoadedInterfaceList, String> {
-    if !matches!(
-        list.list_version,
-        lastdb_cloud_api::registry::INTERFACE_LIST_VERSION
-            | lastdb_cloud_api::registry::INTERFACE_RELEASE_LIST_VERSION
-    ) || list.channel != channel
+    if list.list_version != lastdb_cloud_api::registry::INTERFACE_RELEASE_LIST_VERSION
+        || list.channel != channel
         || list.api_version != api_version
         || api_version == 0
     {
@@ -167,9 +164,6 @@ fn validate_and_decode_list(
     if list.apps.len() > MAX_LIST_APPS || list.releases.len() > 4096 {
         return Err("registry list exceeds 500 apps".into());
     }
-    if list.list_version == 1 {
-        return decode_v1_list(list, channel, api_version);
-    }
     for rotation in &list.key_rotations {
         verify_key_rotation(rotation)?;
     }
@@ -181,7 +175,7 @@ fn validate_and_decode_list(
         if !seen_apps.insert(entry.app_id.clone()) {
             return Err("registry list has an invalid or duplicate app entry".into());
         }
-        validate_entry_fields(2, entry, channel, api_version)?;
+        validate_entry_fields(entry, channel, api_version)?;
         verify_entry(entry)?;
     }
     let mut seen_releases = HashSet::new();
@@ -192,42 +186,11 @@ fn validate_and_decode_list(
         if !seen_releases.insert((entry.app_id.clone(), entry.app_version.clone())) {
             return Err("registry release history contains duplicate versions".into());
         }
-        validate_entry_fields(2, entry, channel, api_version)?;
+        validate_entry_fields(entry, channel, api_version)?;
         verify_entry(entry)?;
     }
     check_release_identities(&list.apps, &list.releases)?;
     list.tarballs = decode_v2_tarballs(&list.tarballs, &list.apps, &list.releases)?;
-    Ok(LoadedInterfaceList {
-        list,
-        incompatible: Vec::new(),
-    })
-}
-
-fn decode_v1_list(
-    list: InterfaceList,
-    channel: &str,
-    api_version: u32,
-) -> Result<LoadedInterfaceList, String> {
-    if !list.releases.is_empty() {
-        return Err("release history requires registry list version 2".into());
-    }
-    if !list.tarballs.is_empty() {
-        return Err("tarballs require registry list version 2".into());
-    }
-    if !list.revocations.is_empty() {
-        return Err("revocations require registry list version 2".into());
-    }
-    if !list.key_rotations.is_empty() {
-        return Err("key_rotations require registry list version 2".into());
-    }
-    let mut seen = HashSet::new();
-    for entry in &list.apps {
-        if !seen.insert(entry.app_id.clone()) {
-            return Err("registry list has an invalid or duplicate app entry".into());
-        }
-        validate_entry_fields(1, entry, channel, api_version)?;
-        verify_entry(entry)?;
-    }
     Ok(LoadedInterfaceList {
         list,
         incompatible: Vec::new(),
@@ -298,12 +261,6 @@ pub fn validate_channel(channel: &str) -> Result<(), String> {
             "invalid channel '{channel}' (expected stable or next)"
         ))
     }
-}
-
-/// The path of one interface list: `<channel>/api/<app API version>.json`.
-#[must_use]
-pub fn interface_list_path(channel: &str, api_version: u32) -> String {
-    format!("{channel}/api/{api_version}.json")
 }
 
 /// Largest dependency declaration accepted by a publisher or reader.

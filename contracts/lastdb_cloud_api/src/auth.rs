@@ -25,8 +25,6 @@ pub const DEVELOPER_EARNINGS_PATH: &str = "/api/developer/earnings";
 /// Developer LastDB Cloud billing credit application endpoint (`POST`).
 pub const DEVELOPER_EARNINGS_CREDIT_PATH: &str = "/api/developer/earnings/credit";
 
-/// Machine-readable error code returned on HTTP 403 when a paid subscription is required.
-pub const PAID_ACCOUNT_REQUIRED_CODE: &str = "PAID_ACCOUNT_REQUIRED";
 /// Subscription status value denoting an active paid plan.
 pub const PAYMENT_ACTIVE_STATUS: &str = "active";
 /// Bounded response byte limit enforced by clients on account/billing JSON responses (64 KiB).
@@ -287,23 +285,4 @@ pub struct DeveloperBillCreditResponse {
     pub credit_id: String,
     pub amount_cents: u64,
     pub remaining_cleared_cents: u64,
-}
-
-/// Shared non-2xx / refusal JSON error envelope returned by LastDB Cloud account and registry APIs.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct CloudApiError {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ok: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub code: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub field: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub check: Option<String>,
 }

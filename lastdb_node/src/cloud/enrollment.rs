@@ -4,9 +4,9 @@ use crate::cloud_backup_client::{build_shared_http_client, https, read_bounded_b
 use crate::profile::endpoints::{self, cloud_api_url_for, Environment};
 use crate::profile::user_hash_from_pubkey;
 use app_identity_crypto::SigningKey;
-use cloud_backup_protocol::AccountId;
 use fold_db::security::Ed25519KeyPair;
 use hkdf::Hkdf;
+use lastdb_cloud_api::scalar::AccountId;
 use sha2::Sha256;
 use std::path::Path;
 use std::time::Duration;
@@ -199,17 +199,14 @@ pub async fn register_native_device(
     if resp.status().is_redirection() || resp.url() != &url {
         return Err("native registration redirected".into());
     }
-    if !resp.status().is_success() {
-        return Err(format!(
-            "native registration ({environment}) HTTP status {}",
-            resp.status().as_u16()
-        ));
-    }
+    let status = resp.status().as_u16();
     let bytes = read_bounded_bytes(resp, lastdb_cloud_api::auth::MAX_AUTH_JSON_BYTES as u64)
         .await
         .map_err(|_| "cannot read native registration response")?;
     let parsed: lastdb_cloud_api::auth::CliRegisterResponse =
-        serde_json::from_slice(&bytes).map_err(|_| "Register response was not valid JSON")?;
+        lastdb_cloud_api::decode::decode_json_reply(status, &bytes).map_err(|refusal| {
+            super::describe_cloud_refusal(&format!("native registration ({environment})"), &refusal)
+        })?;
     if !parsed.ok {
         return Err("Register request was rejected".into());
     }

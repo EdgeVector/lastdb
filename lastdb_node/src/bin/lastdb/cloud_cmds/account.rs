@@ -1,8 +1,7 @@
 //! Pseudonymous Stripe payment commands and shared cloud session client for a LastDB home.
 use super::{dev_keys, print_pretty_json, CloudAccountCommand, CloudPaymentCommand};
-use cloud_backup_protocol::AccountId;
+use lastdb_cloud_api::scalar::AccountId;
 use lastdb_api::cli::cloud::{CloudPaymentStatusJson, CloudPaymentUrlJson};
-use lastdb_cloud_api::auth::CloudApiError;
 use lastdb_node::cloud::load_verified_cloud_credentials;
 use lastdb_node::cloud_backup_client::{build_shared_http_client, read_bounded_bytes};
 use lastdb_node::profile::endpoints::Environment;
@@ -303,39 +302,17 @@ pub(super) async fn exchange<B: serde::Serialize + ?Sized>(
     Ok((status, bytes))
 }
 
-/// The refusal envelope of a reply, when the reply is one.
-pub(super) fn api_error(bytes: &[u8]) -> Option<CloudApiError> {
-    serde_json::from_slice(bytes).ok()
-}
-
 /// Decode a successful reply as its contract type by HTTP status.
 ///
-/// 2xx bodies are the route success type. Non-2xx bodies are [`CloudApiError`].
-/// Do not probe a success body as the closed error envelope.
+/// 2xx bodies are the route success type. Non-2xx bodies are the one closed refusal type,
+/// matched by its code. Do not probe a success body as the refusal type.
 pub(super) fn decode_ok<R: serde::de::DeserializeOwned>(
     status: u16,
     bytes: &[u8],
     label: &str,
 ) -> Result<R, String> {
-    match lastdb_cloud_api::decode::decode_json_reply(status, bytes) {
-        Ok(value) => Ok(value),
-        Err(lastdb_cloud_api::decode::CloudReplyError::Shape) => {
-            Err(format!("{label} response had unexpected shape"))
-        }
-        Err(lastdb_cloud_api::decode::CloudReplyError::Http {
-            status: 401,
-            detail: _,
-        }) => Err(
-            "cloud API key was rejected (HTTP 401) — reconnect this home with 'lastdb cloud connect'"
-                .into(),
-        ),
-        Err(lastdb_cloud_api::decode::CloudReplyError::Http { status, detail }) => {
-            Err(detail.map_or_else(
-                || format!("{label} failed with HTTP status {status}"),
-                |msg| format!("{label} failed (HTTP {status}): {msg}"),
-            ))
-        }
-    }
+    lastdb_cloud_api::decode::decode_json_reply(status, bytes)
+        .map_err(|refusal| lastdb_node::cloud::describe_cloud_refusal(label, &refusal))
 }
 
 pub(super) fn clean_str(raw: &str, key: &str, label: &str) -> Result<String, String> {

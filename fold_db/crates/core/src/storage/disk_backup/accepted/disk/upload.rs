@@ -2,8 +2,8 @@
 //! acknowledgement it confirms are one write.
 
 use super::Error;
-use cloud_backup_protocol::{AccountId, CloudScope, DecimalU64};
 use disk_format::dto_store::{CloudScopeRow, SpoolUploadCheckpointRow as Checkpoint};
+use lastdb_cloud_api::scalar::{AccountId, CloudScope, DecimalU64};
 
 /// Identity of the destination this home publishes to.
 #[derive(Clone)]

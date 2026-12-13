@@ -1,6 +1,6 @@
 //! Descriptor-pinned home guards for self-serve cloud backup enrollment and fresh homes.
 use super::setup::{canonical_backup_endpoint, encode_connected_credentials, PHRASE_FILE};
-use cloud_backup_protocol::AccountId;
+use lastdb_cloud_api::scalar::AccountId;
 use lastdb_node::cloud::{SavedCredentials, CLOUD_CREDENTIALS_FILE};
 use lastdb_node::offline_home::{
     dir_entry_names, entry_present, open_directory, open_private_at, read_identity_seed_at,

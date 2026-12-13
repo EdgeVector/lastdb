@@ -4,6 +4,7 @@
 //! Environment-specific origins (including `mailbox_origin`) and pinned keys
 //! live in `lastdb_node/environments.json` and runtime DEV configuration.
 //! Covers:
+//! - [`error`]: the one refusal type, [`error::CloudApiError`], with the closed [`error::CloudErrorCode`].
 //! - [`auth`]: CLI device registration, payments status/checkout/portal/webhook, developer API keys, and key validation.
 //! - [`mailbox`]: Contract-only encrypted mailbox upload; paid accounts upload objects, and one invite voucher pays for a single 64 KiB request.
 //! - [`registry`]: App registry publish/inspect/withdraw/health and signed list/rank documents.
@@ -20,10 +21,11 @@
 /// type that exists stays as it is; a new route or type is an addition. A change to
 /// anything that exists, or a removal, raises this number
 /// (`scripts/ci/check_contracts.py`).
-pub const CLOUD_API_VERSION: u32 = 1;
+pub const CLOUD_API_VERSION: u32 = 2;
 
 pub mod auth;
 pub mod decode;
+pub mod error;
 pub mod mailbox;
 pub mod node_release;
 #[cfg(feature = "schema")]
@@ -35,3 +37,4 @@ mod registry_rotation;
 mod registry_statements;
 pub mod registry_tarball;
 pub mod route;
+pub mod scalar;

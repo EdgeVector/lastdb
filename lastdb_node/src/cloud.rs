@@ -9,9 +9,8 @@ pub use enrollment::{
 
 use crate::offline_home::read_private_named;
 use crate::profile::endpoints::{environment_for_cloud_api_url, Environment};
-use cloud_backup_protocol::v2::limits::CONTROL_JSON_MAX_BYTES;
-use cloud_backup_protocol::{AccountId, Id, ProtocolError};
 use disk_format::dto_home::{SavedCloudConnectionFile, SavedCloudCredentialsFile};
+use lastdb_cloud_api::scalar::{AccountId, Id};
 use rustix::fs::{self as rfs, AtFlags, Mode, OFlags};
 use std::fs::File;
 use std::io::Write;
@@ -21,14 +20,39 @@ use zeroize::{Zeroize as _, Zeroizing};
 
 pub const CLOUD_CREDENTIALS_FILE: &str = disk_format::layout::CLOUD_CREDENTIALS_FILE;
 pub const DEVELOPER_API_KEY_FILE: &str = disk_format::layout::DEVELOPER_API_KEY_FILE;
+/// Largest saved credential file this home reads.
+const CONTROL_JSON_MAX_BYTES: u64 = 256 * 1024;
 pub const PAYMENT_REQUIRED_MESSAGE: &str =
     "active paid cloud subscription required — run 'lastdb cloud payment checkout' first";
 
+/// What a person reads for a LastDB Cloud API reply that is not the route's success type.
+///
+/// The decision is the closed refusal code. The refusal's own text is shown, never matched.
 #[must_use]
-pub fn is_payment_subscription_error(status: u16, body: &[u8]) -> bool {
-    status == 403
-        && serde_json::from_slice::<ProtocolError>(body)
-            .is_ok_and(|err| err.is_payment_subscription())
+pub fn describe_cloud_refusal(
+    label: &str,
+    refusal: &lastdb_cloud_api::decode::CloudReplyError,
+) -> String {
+    use lastdb_cloud_api::decode::CloudReplyError;
+    use lastdb_cloud_api::error::CloudErrorCode;
+    match refusal {
+        CloudReplyError::Shape => format!("{label} response had unexpected shape"),
+        CloudReplyError::Undeclared { status } => {
+            format!("{label} failed with HTTP status {status}")
+        }
+        CloudReplyError::Refused { status, error } => match error.code {
+            CloudErrorCode::AuthFailed => format!(
+                "cloud API key was rejected (HTTP {status}) — reconnect this home with 'lastdb cloud connect'"
+            ),
+            CloudErrorCode::PaidAccountRequired => {
+                format!("{label} failed (HTTP {status}): {PAYMENT_REQUIRED_MESSAGE}")
+            }
+            code => error.text().map_or_else(
+                || format!("{label} failed ({code}, HTTP {status})"),
+                |text| format!("{label} failed ({code}, HTTP {status}): {text}"),
+            ),
+        },
+    }
 }
 
 /// The relay that `LASTDB_RELAY_URL` names, if it names one.

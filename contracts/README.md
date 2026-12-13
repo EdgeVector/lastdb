@@ -56,7 +56,7 @@ Who checks which number:
 | `contracts/lastdb_api/` | The LastDB wire format: every route of the app socket (`/v1/*`, `/v1/x/*`) and the owner socket (`/health`, `/api/*`, `/api/databases/{database}/*`) as a marker type in `route.rs` (`ROUTES`), every request and reply body, the one `ErrorEnvelope`, the app manifest (`AppManifest`), the launch environment (`LaunchEnvironment`), versions, capabilities, extensions, and limits | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json`, `lastdb-api-surface.json` |
 | `contracts/relay_protocol/` | LastDB Cloud Relay v1 HTTP routes as marker types in `ROUTES`, headers, bodies, errors, `SnapshotManifest`, the revision a relay announces, and trim/drop rules; OpenAPI `paths` come from `ROUTES` | `lastdb-cloud-relay.openapi.json` |
 | `contracts/mutation_log/` | Signed log entry wire format (`SignedEntry`, 9 kinds), binary signing layout, `AcceptEntry`, and grant book | Embedded into `lastdb-cloud-relay.openapi.json` via feature `schema` |
-| `contracts/lastdb_cloud_api/` | Non-relay LastDB Cloud HTTP API as marker types in `route.rs` (`ROUTES`): device self-registration, billing/payments, developer API keys (including `POST /api/developer/validate-key`), anonymous `POST /v1/usage` (`usage_events::UsageEvent`), app registry publish/inspect/withdraw, signed static list/rank/node release documents, and contract-only encrypted mailbox upload (`mailbox.rs`; paid accounts; write-once `m/<address>`, owner-bound `d/<address>`, address-bound vouchers; public read URLs). OpenAPI `paths` come from `ROUTES`. | `lastdb-cloud.openapi.json` |
+| `contracts/lastdb_cloud_api/` | Non-relay LastDB Cloud HTTP API as marker types in `route.rs` (`ROUTES`): device self-registration, billing/payments, developer API keys (including `POST /api/developer/validate-key`), anonymous `POST /v1/usage` (`usage_events::UsageEvent`), app registry publish/inspect/withdraw, signed static list/rank/node release documents, and contract-only encrypted mailbox upload (`mailbox.rs`; paid accounts; write-once `m/<address>`, owner-bound `d/<address>`, address-bound vouchers; public read URLs). Every refusal is the one `CloudApiError` (`error.rs`). The validated account scalars (`scalar.rs`: account identity, 64-hex id and digest, decimal integer) have no route of their own. OpenAPI `paths` come from `ROUTES`. | `lastdb-cloud.openapi.json` |
 | `contracts/usage_events/` | The one allowlist of anonymous usage events: each event, key and value comes from a fixed list, and nothing holds free text. The client builds every event through it and LastDB Cloud rejects any other. | In `lastdb-cloud.openapi.json` as the body of `POST /v1/usage` |
 | `contracts/lastdb_api_openapi/` | Unpublished generator that emits the app and owner OpenAPI snapshots from `lastdb_api` types and `ROUTES`. | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json` |
 | `contracts/openapi_emit/` | Shared route-table-to-OpenAPI helpers and the one schemars normalizer (`anyOf`→`oneOf`, `x-lastdb-keep-any-of`, `$ref` rewrite) used by `lastdb_api_openapi`, `lastdb_cloud_api`, and `relay_protocol`. Not published. | None; consumed by the three OpenAPI emitters |
@@ -99,9 +99,15 @@ registry app.
    values are open JSON: record field values, and the app's own `payload` of a mailbox call
    (`AnyJson`), which LastDB carries without reading it.
 2. **Closed objects:** every request and reply object refuses unknown fields, including a signed
-   catalogue entry (`RegistryReleaseEntry`). An unknown field refuses that entry (and the list that
+   catalogue entry (`VersionedInterfaceListEntry`). An unknown field refuses that entry (and the list that
    carries it). Every refusal, at
    every status, is one `ErrorEnvelope` with a closed `ErrorCode` and a typed `ErrorDetail`.
+   The Cloud API has the same rule with its own type: every refusal is one `CloudApiError` with
+   a closed `CloudErrorCode` (`contracts/lastdb_cloud_api/src/error.rs`). The node and the CLI
+   decode that type and match the code; they never match the text of a refusal or infer a
+   meaning from a status alone. A non-2xx answer that is not that type is the undeclared
+   refusal (`CloudReplyError::Undeclared`): the status is reported and nothing is read from
+   the body.
    `ErrorCode` also names the HTTP status and the default `Retry-After` of each code; the node
    and the OpenAPI snapshot read both from there. The closed crates are `lastdb_api`,
    `lastdb_cloud_api`, `relay_protocol`, `encrypted_mailbox`, and the signed proposal documents of
@@ -172,7 +178,13 @@ changes a snapshot, so each moves its contract's number when it lands:
   defined outcome for an entry kind a node does not know.
 - The signing layouts have no committed vectors.
 - `relay_protocol::REVISION` is announced on the wire and no check reads it.
-- `cloud_backup_protocol` holds contract types outside this directory and has no snapshot.
+- A developer API key has two spellings, `ldc_` and the older `em_`. The node and LastDB Cloud
+  accept both until every `em_` key in use is replaced; then the `em_` spelling is removed
+  from both in one Cloud API version.
+- The app registry does not put a `CloudErrorCode` on every refusal yet. A refusal without one
+  reaches the CLI as the undeclared refusal, with its status and no text.
+- The diagnostic `releases.json` and `releases.json.sig` routes serve the catalogue a second
+  time beside `releases.signed.json`. No node reads them.
 - Some `disk_format` stored types accept unknown fields or default a missing one, a few stored
   rows have no `disk_format` type, and the manifest sections are listed by hand.
 - The app API mixes two field casings and carries a few fields nothing reads.
@@ -188,9 +200,9 @@ opaque 32-byte object addresses, vouchers, Deliver links, public node contacts, 
 headers and seal framing, and header-bound signing checks. Application invitation protocols live
 in the calling app; this crate performs no seal decryption or network I/O. `POST /mailbox/v1/upload`,
 `POST /mailbox/v1/voucher`, and the legacy-named `POST /mailbox/v1/invite-upload` voucher upload route
-are documented on the LastDB Cloud API. `m/<address>` is write-once (HTTP 409 `already_exists`, presigned `If-None-Match: *`); live
-`d/<address>` objects are bound to their creating account (HTTP 403 on cross-account
-overwrite); vouchers are bound exclusively to their registered `m/<address>`. Public reads use
+are documented on the LastDB Cloud API. `m/<address>` is write-once (refusal code `already_exists`, presigned `If-None-Match: *`); live
+`d/<address>` objects are bound to their creating account (refusal code `forbidden` with field
+`address` on a cross-account overwrite); vouchers are bound exclusively to their registered `m/<address>`. Public reads use
 `GET /m/<hex>` and `GET /d/<hex>` on the environment's `mailbox_origin` (PROD in
 `lastdb_node/environments.json`; DEV in runtime `LASTDB_DEV_ENVIRONMENTS_JSON` /
 `~/.config/lastdb/dev-environments.json`).
@@ -220,7 +232,7 @@ python3 scripts/ci/sync_contracts.py --local
 
 ## Purity Rules
 
-Every library crate under `contracts/`, plus `app_identity_crypto` and `cloud_backup_protocol`,
+Every library crate under `contracts/`, plus `app_identity_crypto`,
 is checked by `scripts/lints/contracts_purity.py` (invoked by `source_lints.py`) and a
 crate-local `clippy.toml`
 (`-F clippy::disallowed_methods -F clippy::disallowed_types`). Existing contracts

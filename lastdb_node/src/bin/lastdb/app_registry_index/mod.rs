@@ -131,8 +131,10 @@ impl IndexLocation {
         }
     }
 
-    pub(super) fn fetch_address(&self, channel: &str, api: u32) -> String {
-        let path = app_identity_crypto::interface_list_path(channel, api);
+    /// The name a catalogue's local cache is keyed by. It is a name, not a fetched address:
+    /// the catalogue itself is fetched from [`Self::releases_address`].
+    pub(super) fn cache_name(&self, channel: &str, api: u32) -> String {
+        let path = format!("{channel}/api/{api}.json");
         match self {
             Self::Url { base, .. } => format!("{base}/{path}"),
             Self::Dir(dir) => dir.join(path).display().to_string(),

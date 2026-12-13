@@ -1,8 +1,8 @@
 use super::{verify_signature, Result, ShareInvitationError};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use cloud_backup_protocol::Digest;
 use fold_db::canonical::CanonicalWriter;
 use hkdf::Hkdf;
+use lastdb_cloud_api::scalar::Digest;
 use sha2::Sha256;
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;

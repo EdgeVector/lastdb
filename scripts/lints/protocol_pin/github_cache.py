@@ -1,23 +1,18 @@
 """Authenticated GitHub HTTP client with ETag/304, bounded retry, and disk cache for protocol_pin."""
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
 import os
 import re
-import secrets
 import tempfile
 import time
 import urllib.error
 import urllib.request
-import zlib
 from pathlib import Path
 
 HEX40_RE = re.compile(r"[0-9a-f]{40}")
 MAX_ATTEMPTS = 3
 MAX_RATE_LIMIT_WAIT_SECS = 90.0
-_CACHE_MAGIC = b"LDBPIN1\x00"
 
 
 def gh_tokens() -> list[tuple[str, str]]:
@@ -152,69 +147,3 @@ def write_cached_pin(source_sha: str, fold_sha: str) -> None:
     if root is None or not HEX40_RE.fullmatch(source_sha) or not HEX40_RE.fullmatch(fold_sha):
         return
     _atomic_write(root / "pins" / f"{source_sha}.txt", f"{fold_sha}\n".encode("utf-8"))
-
-
-def _xor_keystream(enc_key: bytes, nonce: bytes, data: bytes) -> bytes:
-    out = bytearray(len(data))
-    offset = 0
-    counter = 0
-    while offset < len(data):
-        block = hmac.new(enc_key, nonce + counter.to_bytes(8, "big"), hashlib.sha256).digest()
-        chunk = data[offset : offset + 32]
-        for idx, byte in enumerate(chunk):
-            out[offset + idx] = byte ^ block[idx]
-        offset += len(chunk)
-        counter += 1
-    return bytes(out)
-
-
-def _derive_keys(token: str, salt: bytes) -> tuple[bytes, bytes]:
-    km = hashlib.pbkdf2_hmac("sha256", token.encode("utf-8"), salt, 10_000, dklen=64)
-    return km[:32], km[32:]
-
-
-def write_cached_services(source_sha: str, token: str, sources: list[str]) -> None:
-    """Cache normalized service sources sealed with the private token so public CI caches leak nothing."""
-    root = _cache_dir()
-    if root is None or not token or not HEX40_RE.fullmatch(source_sha):
-        return
-    plain = zlib.compress(json.dumps(sources).encode("utf-8"))
-    salt = secrets.token_bytes(16)
-    nonce = secrets.token_bytes(16)
-    enc_key, mac_key = _derive_keys(token, salt)
-    cipher = _xor_keystream(enc_key, nonce, plain)
-    header = _CACHE_MAGIC + salt + nonce
-    tag = hmac.new(mac_key, header + source_sha.encode("ascii") + cipher, hashlib.sha256).digest()
-    _atomic_write(root / "services" / f"{source_sha}.bin", header + tag + cipher)
-
-
-def read_cached_services(source_sha: str, tokens: list[tuple[str, str]]) -> list[str] | None:
-    root = _cache_dir()
-    if root is None or not HEX40_RE.fullmatch(source_sha):
-        return None
-    try:
-        blob = (root / "services" / f"{source_sha}.bin").read_bytes()
-    except OSError:
-        return None
-    header_len = len(_CACHE_MAGIC) + 32
-    if len(blob) <= header_len + 32 or not blob.startswith(_CACHE_MAGIC):
-        return None
-    salt = blob[len(_CACHE_MAGIC) : len(_CACHE_MAGIC) + 16]
-    nonce = blob[len(_CACHE_MAGIC) + 16 : header_len]
-    tag = blob[header_len : header_len + 32]
-    cipher = blob[header_len + 32 :]
-    header = blob[:header_len]
-    for _name, token in tokens:
-        if not token:
-            continue
-        enc_key, mac_key = _derive_keys(token, salt)
-        expected = hmac.new(mac_key, header + source_sha.encode("ascii") + cipher, hashlib.sha256).digest()
-        if not hmac.compare_digest(tag, expected):
-            continue
-        try:
-            items = json.loads(zlib.decompress(_xor_keystream(enc_key, nonce, cipher)).decode("utf-8"))
-        except (ValueError, zlib.error, UnicodeDecodeError):
-            return None
-        if isinstance(items, list) and items and all(isinstance(s, str) for s in items):
-            return items
-    return None

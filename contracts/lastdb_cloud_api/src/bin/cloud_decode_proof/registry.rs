@@ -4,10 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use lastdb_cloud_api::node_release::NodeList;
 use lastdb_cloud_api::registry::{
-    IndexSignatureEnvelope, InterfaceListDoc, OwnerAppMetadata, OwnerAppResponse,
-    PublishAppResponse, RankDocumentDto, RegistryHealthResponse, RevokeAppResponse,
-    RotateAppKeyResponse, SignedInterfaceListEnvelope, UploadTarballResponse,
-    VersionedInterfaceListDoc, WithdrawAppResponse,
+    IndexSignatureEnvelope, OwnerAppMetadata, OwnerAppResponse, PublishAppResponse,
+    RankDocumentDto, RegistryHealthResponse, RevokeAppResponse, RotateAppKeyResponse,
+    SignedInterfaceListEnvelope, UploadTarballResponse, VersionedInterfaceListDoc,
+    WithdrawAppResponse,
 };
 
 use crate::cover::cover;
@@ -84,24 +84,6 @@ pub fn cover_registry(covered: &mut BTreeSet<String>) {
 }
 
 fn cover_lists(covered: &mut BTreeSet<String>) {
-    cover(
-        covered,
-        "InterfaceListDoc",
-        &InterfaceListDoc {
-            list_version: 1,
-            channel: "stable".into(),
-            api_version: 1,
-            generated_at: "2026-01-01T00:00:00Z".into(),
-            expires_at: None,
-            environment: None,
-            seq: 1,
-            apps: vec![],
-            releases: vec![],
-            tarballs: BTreeMap::new(),
-            revocations: vec![],
-            key_rotations: vec![],
-        },
-    );
     let sig = IndexSignatureEnvelope {
         alg: "ed25519".into(),
         key_id: "a".repeat(64),

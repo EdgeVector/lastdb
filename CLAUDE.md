@@ -48,7 +48,7 @@ pure domain model, and telemetry), `schema_service/crates/{schema_types,core}`
 `lastdb_node` (the `lastdb`/`lastdbd` Mini daemon — the shipped product,
 including the `host`, `lastdb_uds`, `profile`, `personal_identity`,
 `author_identity`, and `device_identity` modules), plus shared `app_identity_crypto`,
-`cloud_backup_protocol`, `mutation_log`, and `vendor/laststore`. (The `fold_db_node`
+`mutation_log`, and `vendor/laststore`. (The `fold_db_node`
 desktop node, Tauri app, and `file_to_markdown` were deleted in the Mini-only
 cutover 2026-07-12; restore point: branch `archive/desktop-dmg-pre-removal`.)
 

@@ -1,5 +1,5 @@
 //! Developer API keys on LastDB Cloud: issue, list, revoke, and the publishing credential.
-use super::account::{api_error, clean_str, decode_ok, exchange, load_cloud_session, CloudSession};
+use super::account::{clean_str, decode_ok, exchange, load_cloud_session, CloudSession};
 use lastdb_api::cli::developer::DevKeyRowJson;
 use lastdb_node::cloud::{
     developer_key_prefix, is_valid_developer_key, is_valid_key_prefix,
@@ -37,9 +37,9 @@ pub(super) fn issue_developer_key(
             Some(&payload),
         ),
     )?;
-    if status == 403
-        && api_error(&body).and_then(|e| e.code).as_deref()
-            == Some(lastdb_cloud_api::auth::PAID_ACCOUNT_REQUIRED_CODE)
+    if !(200..300).contains(&status)
+        && lastdb_cloud_api::decode::decode_refusal(status, &body).code()
+            == Some(lastdb_cloud_api::error::CloudErrorCode::PaidAccountRequired)
     {
         return Err(
             "this Cloud account cannot issue a developer API key. For the App Registry alpha, confirm the enrollment for this account. For paid publishing, run 'lastdb cloud payment checkout'".into(),

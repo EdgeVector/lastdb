@@ -63,7 +63,7 @@ pub enum ResponseBody {
     Json(&'static str),
     /// Raw object bytes (`application/octet-stream`).
     Binary,
-    /// Shared [`crate::auth::CloudApiError`] envelope.
+    /// Shared [`crate::error::CloudApiError`] envelope.
     Error,
     /// Status with no response body.
     Empty,

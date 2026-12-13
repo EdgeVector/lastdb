@@ -38,7 +38,6 @@ pub(crate) fn check_release_identities(
 }
 
 pub(crate) fn validate_entry_fields(
-    list_version: u32,
     entry: &ListEntry,
     channel: &str,
     api: u32,
@@ -71,12 +70,6 @@ pub(crate) fn validate_entry_fields(
             .is_some_and(|ids| !crate::valid_dependencies(&entry.app_id, ids))
     {
         return Err("invalid signed indexer declaration".into());
-    }
-    if list_version == 1 && entry.dependencies.is_some() {
-        return Err("versioned dependencies require registry list version 2".into());
-    }
-    if list_version == 1 && entry.publisher_delegation.is_some() {
-        return Err("delegated publisher signatures require registry list version 2".into());
     }
     Ok(())
 }

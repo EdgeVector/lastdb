@@ -4,9 +4,10 @@
 use openapi_emit::{insert_operation, schema_ref};
 use serde_json::{json, Map, Value};
 
+use crate::error::CloudErrorCode;
 use crate::mailbox::{
-    ALREADY_EXISTS_CODE, MAX_DELIVER_UPLOAD_BYTES, MAX_MAILBOX_UPLOAD_BYTES,
-    MAX_VOUCHER_LIFETIME_MS, PRESIGN_TTL_SECONDS, QUOTA_BYTES_FIELD, RATE_LIMITED_CODE,
+    CROSS_ACCOUNT_FIELD, MAX_DELIVER_UPLOAD_BYTES, MAX_MAILBOX_UPLOAD_BYTES,
+    MAX_VOUCHER_LIFETIME_MS, PRESIGN_TTL_SECONDS, QUOTA_BYTES_FIELD, SIZE_EXCEEDED_FIELD,
 };
 use crate::route::{Auth, Body, ResponseBody, RouteInfo, ROUTES};
 
@@ -50,15 +51,19 @@ fn path_param(param: &crate::route::PathParam) -> Value {
 }
 
 fn description(route: &RouteInfo) -> Option<String> {
+    let exists = CloudErrorCode::AlreadyExists;
+    let limited = CloudErrorCode::RateLimited;
+    let forbidden = CloudErrorCode::Forbidden;
+    let invalid = CloudErrorCode::InvalidRequest;
     match route.operation_id {
         "mailboxUpload" => Some(format!(
-            "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned HTTPS PUT for the object key of `kind` and `address`. The URL is valid for {PRESIGN_TTL_SECONDS} seconds and is bound to `size` and `sha256`. Mailbox objects are at most {MAX_MAILBOX_UPLOAD_BYTES} bytes, use key `m/<address>`, and are write-once: any upload to an `m/<address>` that already exists is rejected atomically with HTTP 409 `{ALREADY_EXISTS_CODE}`, and presigned `m/` PUTs enforce `If-None-Match: *`. A deliver object is at most {MAX_DELIVER_UPLOAD_BYTES} bytes, uses key `d/<address>`, and while live is bound to its creating account: same-account uploads overwrite the object and restart its retention window, while a cross-account overwrite is rejected with HTTP 403. Over quota answers HTTP 429 `{RATE_LIMITED_CODE}` with field `{QUOTA_BYTES_FIELD}`. Public reads use GET /m/{{address}} and GET /d/{{address}} against the environment's `mailbox_origin` (`lastdb_node/environments.json` and runtime DEV config)."
+            "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned HTTPS PUT for the object key of `kind` and `address`. The URL is valid for {PRESIGN_TTL_SECONDS} seconds and is bound to `size` and `sha256`. Mailbox objects are at most {MAX_MAILBOX_UPLOAD_BYTES} bytes, use key `m/<address>`, and are write-once: any upload to an `m/<address>` that already exists is refused atomically with code `{exists}`, and presigned `m/` PUTs enforce `If-None-Match: *`. A deliver object is at most {MAX_DELIVER_UPLOAD_BYTES} bytes, uses key `d/<address>`, and while live is bound to its creating account: same-account uploads overwrite the object and restart its retention window, while a cross-account overwrite is refused with code `{forbidden}` and field `{CROSS_ACCOUNT_FIELD}`. Over quota is refused with code `{limited}` and field `{QUOTA_BYTES_FIELD}`. A `size` over the cap is refused with code `{invalid}` and field `{SIZE_EXCEEDED_FIELD}`. Public reads use GET /m/{{address}} and GET /d/{{address}} against the environment's `mailbox_origin` (`lastdb_node/environments.json` and runtime DEV config)."
         )),
         "mailboxVoucher" => Some(format!(
             "Contract only. An authenticated account that is currently paid registers the hash of a 32-byte voucher bound exclusively to one invite request address (`m/<address>`). LastDB Cloud stores the hash and bound address, not the raw voucher. The end is at most {MAX_VOUCHER_LIFETIME_MS} milliseconds after the request. Single use: the matching invite upload burns the hash for that bound `m/<address>` only."
         )),
         "mailboxInviteUpload" => Some(format!(
-            "Contract only. No account. The caller presents the raw voucher and request address. LastDB Cloud hashes the voucher, verifies that the stored hash is unused, unexpired, and bound to `address`, atomically burns it and reserves write-once `m/<address>`, and returns one presigned PUT for `m/<address>` with `If-None-Match: *`, at most {MAX_MAILBOX_UPLOAD_BYTES} bytes, bound to `size` and `sha256`, valid for {PRESIGN_TTL_SECONDS} seconds. A later upload with the same voucher is rejected, and an existing object at `m/<address>` answers HTTP 409 `{ALREADY_EXISTS_CODE}`."
+            "Contract only. No account. The caller presents the raw voucher and request address. LastDB Cloud hashes the voucher, verifies that the stored hash is unused, unexpired, and bound to `address`, atomically burns it and reserves write-once `m/<address>`, and returns one presigned PUT for `m/<address>` with `If-None-Match: *`, at most {MAX_MAILBOX_UPLOAD_BYTES} bytes, bound to `size` and `sha256`, valid for {PRESIGN_TTL_SECONDS} seconds. A later upload with the same voucher is rejected, and an existing object at `m/<address>` is refused with code `{exists}`."
         )),
         "mailboxPublicRead" => Some(
             "https://{mailbox_host}/m/{address} (environments.json: mailbox_origin). Missing and empty are both 404. No account and no listing.".to_owned(),
