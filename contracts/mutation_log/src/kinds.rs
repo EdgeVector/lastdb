@@ -50,6 +50,58 @@ pub enum EntryKind {
 }
 
 impl EntryKind {
+    /// Every kind this build knows, in the order of the wire documents.
+    pub const ALL: [Self; 9] = [
+        Self::Birth,
+        Self::Data,
+        Self::Bundle,
+        Self::Grant,
+        Self::Schema,
+        Self::BlobDelete,
+        Self::Heads,
+        Self::Relays,
+        Self::Snapshot,
+    ];
+
+    /// The wire `kind` string.
+    #[must_use]
+    pub const fn wire(self) -> &'static str {
+        match self {
+            Self::Birth => "birth",
+            Self::Data => "data",
+            Self::Bundle => "bundle",
+            Self::Grant => "grant",
+            Self::Schema => "schema",
+            Self::BlobDelete => "blob_delete",
+            Self::Heads => "heads",
+            Self::Relays => "relays",
+            Self::Snapshot => "snapshot",
+        }
+    }
+
+    /// The kind a wire `kind` string names. `None` for a kind this build does not know.
+    #[must_use]
+    pub fn from_wire(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.wire() == name)
+    }
+
+    /// The `namespace` every entry of this kind carries: the kind's own name. `None` for
+    /// `data` and `schema`, whose namespace is the application's (or
+    /// [`crate::SEALED_NAMESPACE`]) and is part of the signed bytes.
+    #[must_use]
+    pub const fn fixed_namespace(self) -> Option<&'static str> {
+        match self {
+            Self::Data | Self::Schema => None,
+            Self::Birth
+            | Self::Bundle
+            | Self::Grant
+            | Self::BlobDelete
+            | Self::Heads
+            | Self::Relays
+            | Self::Snapshot => Some(self.wire()),
+        }
+    }
+
     /// Domain string for this kind.
     #[must_use]
     pub const fn domain(self) -> &'static str {

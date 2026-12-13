@@ -163,7 +163,7 @@ async fn put_manifest(
     client: &RelayClient,
     list: &Manifest,
 ) -> Result<(String, u64), String> {
-    let bytes = serde_json::to_vec(list).map_err(|_| "cannot encode the manifest")?;
+    let bytes = list.upload_bytes()?;
     let sha256 = app_identity_crypto::hex_lower(&Sha256::digest(&bytes));
     client
         .blob_put_bytes(&ctx.database_id, &sha256, &bytes)

@@ -78,19 +78,9 @@ fn blocked_upload_lines(sync: &StatusCloudSync) -> Vec<String> {
     lines
 }
 
-/// Blocked upload, usage, and relay contract lines of `lastdb status`.
+/// Blocked upload and usage lines of `lastdb status`.
 pub(crate) fn status_tail_lines(sync: &StatusCloudSync) -> Vec<String> {
     let mut lines = blocked_upload_lines(sync);
     push_usage_lines(sync, &mut lines);
-    lines.extend(relay_contract_line(sync));
     lines
-}
-
-/// `Relay contract: 1.2` from `cloud_sync.relay`, once the relay answered.
-fn relay_contract_line(sync: &StatusCloudSync) -> Option<String> {
-    let revision = sync.relay.revision?;
-    Some(format!(
-        "Relay contract: {}.{revision}",
-        relay_protocol::PROTOCOL
-    ))
 }

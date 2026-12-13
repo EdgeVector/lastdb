@@ -55,7 +55,7 @@ Who checks which number:
 |---|---|---|
 | `contracts/lastdb_api/` | The LastDB wire format: every route of the app socket (`/v1/*`, `/v1/x/*`) and the owner socket (`/health`, `/api/*`, `/api/databases/{database}/*`) as a marker type in `route.rs` (`ROUTES`), every request and reply body, the one `ErrorEnvelope`, the app manifest (`AppManifest`), the launch environment (`LaunchEnvironment`), versions, capabilities, extensions, and limits | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json`, `lastdb-api-surface.json` |
 | `contracts/relay_protocol/` | LastDB Cloud Relay v1 HTTP routes as marker types in `ROUTES`, headers, bodies, errors, `SnapshotManifest`, the revision a relay announces, and trim/drop rules; OpenAPI `paths` come from `ROUTES` | `lastdb-cloud-relay.openapi.json` |
-| `contracts/mutation_log/` | Signed log entry wire format (`SignedEntry`, 9 kinds), binary signing layout, `AcceptEntry`, and grant book | Embedded into `lastdb-cloud-relay.openapi.json` via feature `schema` |
+| `contracts/mutation_log/` | Signed log entry wire format (`SignedEntry`, 9 kinds), its closed form and the one outcome of an unknown kind (`read_closed_entry`, `EntryReadError::NewerLastDb`), binary signing layout (vectors in `contracts/relay_protocol/vectors/signing.json`), `AcceptEntry`, and grant book | Embedded into `lastdb-cloud-relay.openapi.json` via feature `schema` |
 | `contracts/lastdb_cloud_api/` | Non-relay LastDB Cloud HTTP API as marker types in `route.rs` (`ROUTES`): device self-registration, billing/payments, developer API keys (including `POST /api/developer/validate-key`), anonymous `POST /v1/usage` (`usage_events::UsageEvent`), app registry publish/inspect/withdraw, signed static list/rank/node release documents, and contract-only encrypted mailbox upload (`mailbox.rs`; paid accounts; write-once `m/<address>`, owner-bound `d/<address>`, address-bound vouchers; public read URLs). OpenAPI `paths` come from `ROUTES`. | `lastdb-cloud.openapi.json` |
 | `contracts/usage_events/` | The one allowlist of anonymous usage events: each event, key and value comes from a fixed list, and nothing holds free text. The client builds every event through it and LastDB Cloud rejects any other. | In `lastdb-cloud.openapi.json` as the body of `POST /v1/usage` |
 | `contracts/lastdb_api_openapi/` | Unpublished generator that emits the app and owner OpenAPI snapshots from `lastdb_api` types and `ROUTES`. | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json` |
@@ -168,10 +168,13 @@ These exist, and no others:
 The rules above are the target. These parts of this repository do not meet them yet; each
 changes a snapshot, so each moves its contract's number when it lands:
 
-- `SignedEntry` and the snapshot body in `mutation_log` accept unknown fields, and there is no
-  defined outcome for an entry kind a node does not know.
-- The signing layouts have no committed vectors.
-- `relay_protocol::REVISION` is announced on the wire and no check reads it.
+- The readers of `SignedEntry` and the snapshot body in `mutation_log` accept unknown fields.
+  The closed form is defined and checked (`mutation_log::read_closed_entry`, `entry_audit
+  closed`); the wire type and its schema are not closed.
+- `relay_protocol::REVISION` and the `X-LastDB-Relay-Revision` answer header are still declared
+  and sent. No node reads them.
+- The schema of `SnapshotManifest` lists `version` as optional. A node writes it on every new
+  manifest (`SnapshotManifest::upload_bytes`).
 - `cloud_backup_protocol` holds contract types outside this directory and has no snapshot.
 - Some `disk_format` stored types accept unknown fields or default a missing one, a few stored
   rows have no `disk_format` type, and the manifest sections are listed by hand.

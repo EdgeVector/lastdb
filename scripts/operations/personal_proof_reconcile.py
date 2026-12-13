@@ -12,6 +12,8 @@ On the reference relay (`reconcile_reference`), for the one database of the proo
   signature and its `prev_hash` is the hash of the entry before it (`entry_audit`, which uses the
   `mutation_log` code that the nodes and the relay use); the hash of the last entry is the head that
   the relay's `log/streams` reports; the head of A's stream is the confirmed position A keeps on disk;
+  every stored entry, and every line of a stored segment, is in the closed form of its kind
+  (`entry_audit closed` over an export of the stored bytes: no field its kind does not have);
 - blobs: every blob on the relay has the SHA-256 in its name; the relay holds one snapshot entry, and
   its blobs are exactly the manifest of that snapshot, the files the manifest names and the files that
   stored entries name, each with the named length. A blob that nothing names fails the proof: the
@@ -30,8 +32,11 @@ names, returns the named length and SHA-256. That the relay holds no other blob 
 """
 import hashlib
 import json
+import shutil
 import subprocess
+import tempfile
 import time
+from pathlib import Path
 import urllib.error
 import urllib.request
 
@@ -209,6 +214,26 @@ def check_blobs(relay, audit, pending):
 
 # Reference relay --------------------------------------------------------------------------
 
+def check_closed(relay, database, count):
+    """Export the stored bytes of every entry of `database` (inline entries as one line each, segment
+    blobs as stored) and hold them against the closed form of their kinds. Returns the kinds found."""
+    with tempfile.TemporaryDirectory(prefix="entry-export-") as export:
+        export = Path(export)
+        for directory in stream_dirs(relay, database):
+            lines = []
+            for key, value in stored_items(directory):
+                if "segment" in value and "kind" not in value:
+                    digest = value["segment"]["sha256"]
+                    shutil.copyfile(relay.data / "blobs" / digest, export / f"segment-{digest}.ndjson")
+                else:
+                    lines.append((directory / f"{key}.json").read_bytes().strip())
+            (export / f"stream-{directory.name}.ndjson").write_bytes(b"\n".join(lines) + b"\n")
+        report = run_audit(audit_binary(relay), "closed", str(export))
+    require(not report["problems"], f"stored entries are not in their closed form: {report['problems'][:3]}")
+    require(report["entries"] == count, f"the closed-form check read {report['entries']} entries, the relay holds {count}")
+    return report["kinds"]
+
+
 def reconcile_reference(relay, a, devices, label):
     """Hold the disk of the reference relay against the accounts of every device of the database."""
     started = time.monotonic()
@@ -217,6 +242,7 @@ def reconcile_reference(relay, a, devices, label):
     require_complete(devices)
     audit = run_audit(audit_binary(relay), "disk", str(relay.data))
     count, size, seen = check_entries(relay, database, audit, streams_through)
+    kinds = check_closed(relay, database, count)
     check_heads(relay, database, a, seen)
     check_positions(devices, streams_through)
     blobs = check_blobs(relay, audit, pending)
@@ -239,7 +265,7 @@ def reconcile_reference(relay, a, devices, label):
           f"{total['released_entries']} released, {total['blobs']} blobs put, {total['released_blobs']} released, "
           f"{blobs['cut_off_on_the_relay']} cut off and on the relay); {seconds}s", flush=True)
     return {"label": label, "seconds": seconds, "streams": seen, "entries": count, "entry_bytes": size,
-            "blobs": blobs, "accounts": total, "cut_off_blobs_recorded": len(pending)}
+            "blobs": blobs, "accounts": total, "cut_off_blobs_recorded": len(pending), "closed_form_kinds": kinds}
 
 
 # Deployed relay ---------------------------------------------------------------------------
