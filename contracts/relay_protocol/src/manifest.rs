@@ -28,9 +28,11 @@ pub struct SnapshotFileEntry {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SnapshotManifest {
-    /// Format version. Writers always name [`MANIFEST_VERSION`]; manifests stored by earlier
-    /// nodes omit it and read as that version. Their bytes are kept as stored, since a snapshot
-    /// entry names the manifest by digest.
+    /// Format version. A new manifest names [`MANIFEST_VERSION`]: [`Self::upload_bytes`] is
+    /// the one way a node makes the bytes it uploads, and it refuses a manifest without it.
+    /// Manifests stored by earlier nodes omit it and read as that version (the one declared
+    /// exception). Their bytes are kept as stored, since a snapshot entry names the manifest by
+    /// digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<u32>,
     /// Unique identifier for this upload. Two manifests of equal files still differ by it.
@@ -40,6 +42,30 @@ pub struct SnapshotManifest {
 }
 
 impl SnapshotManifest {
+    /// A manifest for a new upload. It names [`MANIFEST_VERSION`].
+    #[must_use]
+    pub const fn new(upload_id: String, files: Vec<SnapshotFileEntry>) -> Self {
+        Self {
+            version: Some(MANIFEST_VERSION),
+            upload_id,
+            files,
+        }
+    }
+
+    /// The bytes of a manifest a node uploads. A new manifest names its version: only a
+    /// manifest already stored may have none, and its stored bytes are never written again.
+    ///
+    /// # Errors
+    ///
+    /// A message when the manifest names no version, or fails [`Self::validate_structure`].
+    pub fn upload_bytes(&self) -> Result<Vec<u8>, String> {
+        if self.version != Some(MANIFEST_VERSION) {
+            return Err("a new snapshot manifest names its format version".into());
+        }
+        self.validate_structure()?;
+        serde_json::to_vec(self).map_err(|_| "cannot encode the manifest".to_owned())
+    }
+
     /// Total byte length across all listed files.
     #[must_use]
     pub fn bytes(&self) -> u64 {

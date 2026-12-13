@@ -12,12 +12,19 @@
 //!   as `log/read` returned them, from the first one after the floor) and reports the same for them,
 //!   with the hash of every entry. A read has no floor hash on a relay that does not show it, so the
 //!   first entry is then not linked to the one before it.
+//! - `entry_audit closed PATH...` reads exported entries and reports every one that is not in
+//!   the closed form of its kind (`mutation_log::read_closed_entry`). A PATH is a file or a
+//!   directory (read to a depth of 8). A file holds one entry, a JSON list of entries, a
+//!   `log/read` answer, or one entry on each line (the bytes of a log segment). It exits 1
+//!   when an entry is not closed, is of a kind this build does not know, or is no entry.
+//!
+//! `disk` and `chain` also report an entry that is not in its closed form as a problem.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::Path;
 
-use mutation_log::{entry_hash, verify_entry_signature, SignedEntry};
+use mutation_log::{entry_hash, read_closed_entry, read_entry, verify_entry_signature};
 use serde_json::{json, Value};
 
 const ZERO_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
@@ -50,13 +57,13 @@ fn check(stream: &Stream) -> Value {
         }
     }
     for (index, (seq, value)) in stream.entries.iter().enumerate() {
-        let signed: SignedEntry = match serde_json::from_value(value.clone()) {
-            Ok(signed) => signed,
-            Err(error) => {
-                problems.push(format!("entry {seq} does not parse: {error}"));
-                previous = None;
-                continue;
-            }
+        let read = read_closed_entry(value).or_else(|error| {
+            problems.push(format!("entry {seq}: {error}"));
+            read_entry(value.clone())
+        });
+        let Ok(signed) = read else {
+            previous = None;
+            continue;
         };
         let header = signed.header();
         kinds.insert(value["kind"].as_str().unwrap_or("?").to_owned());
@@ -253,15 +260,124 @@ fn expand_segment(data_dir: &Path, key: u64, segment: &Value) -> Result<Vec<(u64
         expires_at_ms: 0,
     };
     let entries = relay_protocol::decode_segment(&seg_ref, &bytes)?;
-    entries
-        .into_iter()
-        .map(|entry| {
-            let seq = entry.header().writer_seq;
-            let value = serde_json::to_value(&entry)
-                .map_err(|error| format!("segment {key} entry encode: {error}"))?;
-            Ok((seq, value))
-        })
-        .collect()
+    // The lines as stored, so the check sees the bytes the node wrote and not a second encoding.
+    let lines: Vec<Value> = bytes
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(serde_json::from_slice)
+        .collect::<Result<_, _>>()
+        .map_err(|error| format!("segment {key}: {error}"))?;
+    if lines.len() != entries.len() {
+        return Err(format!(
+            "segment {key} holds {} lines and {} entries",
+            lines.len(),
+            entries.len()
+        ));
+    }
+    Ok(entries
+        .iter()
+        .map(|entry| entry.header().writer_seq)
+        .zip(lines)
+        .collect())
+}
+
+/// What `closed` found.
+#[derive(Default)]
+struct Closed {
+    files: u64,
+    entries: u64,
+    segment_items: u64,
+    kinds: BTreeMap<String, u64>,
+    problems: Vec<String>,
+}
+
+impl Closed {
+    fn entry(&mut self, place: &str, value: &Value) {
+        if value.get("segment").is_some() && value.get("kind").is_none() {
+            // A `log/read` item that names a segment: its entries are in the segment's blob.
+            self.segment_items += 1;
+            return;
+        }
+        self.entries += 1;
+        match read_closed_entry(value) {
+            Ok(entry) => {
+                *self
+                    .kinds
+                    .entry(entry.kind().wire().to_owned())
+                    .or_default() += 1;
+            }
+            Err(error) => self.problems.push(format!("{place}: {error}")),
+        }
+    }
+
+    fn file(&mut self, path: &Path) -> Result<(), String> {
+        let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let name = path.display().to_string();
+        self.files += 1;
+        let Ok(whole) = serde_json::from_slice::<Value>(&bytes) else {
+            let lines = bytes
+                .split(|byte| *byte == b'\n')
+                .enumerate()
+                .filter(|(_, line)| !line.iter().all(u8::is_ascii_whitespace));
+            for (index, line) in lines {
+                let place = format!("{name} line {}", index + 1);
+                match serde_json::from_slice::<Value>(line) {
+                    Ok(value) => self.entry(&place, &value),
+                    Err(_) => self.problems.push(format!("{place}: not JSON")),
+                }
+            }
+            return Ok(());
+        };
+        let listed = whole
+            .as_array()
+            .or_else(|| whole.get("entries").and_then(Value::as_array));
+        match listed {
+            Some(entries) => {
+                for (index, value) in entries.iter().enumerate() {
+                    self.entry(&format!("{name} entry {}", index + 1), value);
+                }
+            }
+            None => self.entry(&name, &whole),
+        }
+        Ok(())
+    }
+
+    fn path(&mut self, path: &Path, depth: u32) -> Result<(), String> {
+        if !path.is_dir() {
+            return self.file(path);
+        }
+        if depth == 0 {
+            return Err(format!("{}: deeper than 8 directories", path.display()));
+        }
+        let mut inside: Vec<std::path::PathBuf> = std::fs::read_dir(path)
+            .map_err(|error| format!("{}: {error}", path.display()))?
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        inside.sort();
+        inside
+            .iter()
+            .try_for_each(|inner| self.path(inner, depth - 1))
+    }
+}
+
+/// The report of `closed` and whether every entry is in its closed form.
+fn closed(paths: &[String]) -> Result<(Value, bool), String> {
+    let mut found = Closed::default();
+    for path in paths {
+        found.path(Path::new(path), 8)?;
+    }
+    let clean = found.problems.is_empty();
+    Ok((
+        json!({
+            "files": found.files,
+            "entries": found.entries,
+            "segment_items": found.segment_items,
+            "kinds": found.kinds,
+            "problems": found.problems,
+        }),
+        clean,
+    ))
 }
 
 fn floor_of(value: &Value) -> Result<Option<(u64, String)>, String> {
@@ -303,8 +419,18 @@ fn main() {
     let result = match (args.get(1).map(String::as_str), args.get(2)) {
         (Some("disk"), Some(dir)) => disk(Path::new(dir)),
         (Some("chain"), None) => chain(),
+        (Some("closed"), Some(_)) => match closed(&args[2..]) {
+            Ok((report, true)) => Ok(report),
+            Ok((report, false)) => {
+                println!("{report}");
+                std::process::exit(1);
+            }
+            Err(error) => Err(error),
+        },
         _ => {
-            eprintln!("usage: entry_audit disk DATA_DIR | entry_audit chain < entries.json");
+            eprintln!(
+                "usage: entry_audit disk DATA_DIR | entry_audit chain < entries.json | entry_audit closed PATH..."
+            );
             std::process::exit(2);
         }
     };

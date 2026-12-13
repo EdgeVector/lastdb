@@ -23,6 +23,9 @@
 //! snapshot=`lastdb-snapshot-v1`. There is no lease kind: an entry of kind
 //! `lease` does not decode and is refused.
 //!
+//! An entry of a kind this build does not know has one outcome, [`EntryReadError::NewerLastDb`]:
+//! see [`read_entry`]. The closed form of an entry is what [`read_closed_entry`] accepts.
+//!
 //! A `bundle` entry is a wire kind that no node authors. [`evaluate`] answers it as pending on
 //! its blob, and a node refuses it.
 //!
@@ -64,6 +67,7 @@ mod kinds;
 mod named_blobs;
 mod payload;
 mod proposal;
+mod read;
 mod record_key;
 mod sealed;
 mod snapshot_body;
@@ -105,6 +109,7 @@ pub use proposal::{
     AbsentTag, ExpectAbsent, ExpectRevision, IntentExpected, IntentMutation, IntentStamp,
     ProposalChange, ProposalDocument, ProposalIntent, ProposalKey, ProposalKind, StampTag,
 };
+pub use read::{read_closed_entry, read_entry, unknown_kind, EntryReadError};
 pub use record_key::{join_record_key, split_record_key, RANGE_SEPARATOR};
 pub use sealed::{pack_hiding_namespace, unpack_hiding_namespace, SealOpener, SEALED_NAMESPACE};
 pub use wire::{

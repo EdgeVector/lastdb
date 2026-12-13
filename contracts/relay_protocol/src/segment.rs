@@ -108,6 +108,21 @@ pub fn decode_segment(segment: &SegmentRef, bytes: &[u8]) -> Result<Vec<SignedEn
     Ok(entries)
 }
 
+/// The `kind` of the first entry in the bytes of a log segment that this build does not know,
+/// reduced for display. A reader whose [`decode_segment`] failed asks this, and on `Some`
+/// reports `mutation_log::EntryReadError::NewerLastDb` instead of a damaged segment. `None`
+/// when every line that is JSON is an entry of a known kind.
+#[must_use]
+pub fn newer_kind_in_segment(bytes: &[u8]) -> Option<String> {
+    bytes
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .find_map(|line| {
+            let entry: serde_json::Value = serde_json::from_slice(line).ok()?;
+            mutation_log::unknown_kind(&entry)
+        })
+}
+
 impl SegmentAppend {
     /// Validate the fields of a `log.append` segment request.
     ///

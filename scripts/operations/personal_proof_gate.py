@@ -1,5 +1,6 @@
 """A relay address that the proofs can shut, to cut one node off from its relay while it runs."""
 import http.server
+import json
 import threading
 import time
 import urllib.error
@@ -27,6 +28,10 @@ class Gate:
     passes. With `("/log/read",)` a node lists the streams and sends its entries, and cannot read the
     entries of any stream, so it does not learn that it is behind.
 
+    It can answer as a relay that holds an entry from a newer LastDB: while `newer_kind_database` names a
+    database, the first entry of each `log/read` answer for it that holds entries names a kind no LastDB
+    knows. `newer_kind_answers` counts them.
+
     It can shut itself: `shut_when` is asked before each request, and the gate shuts when it says so.
     With a test of the node's log, the relay goes away at a known step of the node, and not a moment later.
     """
@@ -38,6 +43,7 @@ class Gate:
         self.hang = False
         self.refused, self.shut_when = (), None
         self.upgrade_database, self.upgrade_refusals = None, 0
+        self.newer_kind_database, self.newer_kind_answers = None, 0
         self.own_urls = self.upstream.startswith("http://")
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -70,6 +76,9 @@ class Gate:
                         found = reply.read()
                         if gate.own_urls:
                             found = found.replace(gate.upstream.encode(), gate.url.encode())
+                        if (gate.newer_kind_database is not None and self.path.endswith("/log/read")
+                                and self.headers.get("X-LastDB-Database-Id") == gate.newer_kind_database):
+                            found = gate.with_newer_kind(found)
                         return self.answer(reply.status, reply.headers, found)
                 except urllib.error.HTTPError as error:
                     return self.answer(error.code, error.headers, error.read())
@@ -105,6 +114,16 @@ class Gate:
 
             do_GET = do_POST = do_PUT = do_HEAD = do_DELETE = pass_on
 
+        def with_newer_kind(found):
+            answer = json.loads(found)
+            entry = next((item for item in answer.get("entries") or [] if "kind" in item), None)
+            if entry is None:
+                return found
+            entry["kind"] = "tally"
+            gate.newer_kind_answers += 1
+            return json.dumps(answer).encode()
+
+        self.with_newer_kind = with_newer_kind
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()

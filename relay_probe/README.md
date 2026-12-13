@@ -124,4 +124,3 @@ nodes, or by this probe where a node cannot make the call.
 | e2e `log.streams` steps | Probe, `log.streams` |
 | e2e large file with bounded relay memory | Probe, large file (job `blob_stream`) |
 | e2e cleanup with read-back | Probe, cleanup |
-| Relay contract revision | `personal_proof_revision.py` (real node, both relays) |

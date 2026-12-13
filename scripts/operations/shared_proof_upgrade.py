@@ -1,4 +1,5 @@
-"""A protocol refusal holds one database while the other uploads, then a compatible start drains it."""
+"""A protocol refusal holds one database while the other uploads, then a compatible start drains it.
+An entry of a kind the node does not know holds its database the same way."""
 import time
 
 from harness import poll_until
@@ -70,6 +71,53 @@ def prove_upgrade_hold(owner, peer, healthy, relay, wait):
         print("A protocol upgrade refusal held one database. The other uploaded, and the original write "
               "reached the peer after a compatible restart.", flush=True)
         return {"refusals": gate.upgrade_refusals, "queued_through": through, "healthy_pair_seconds": pair_times}
+    finally:
+        try:
+            owner.node.stop()
+        finally:
+            owner.node.environment["LASTDB_RELAY_URL"] = old_url
+            gate.server.shutdown()
+            gate.server.server_close()
+        owner.node.start()
+
+
+def prove_newer_kind_hold(owner, peer, relay, wait):
+    """An entry of a kind this LastDB does not know: the node applies nothing of it, holds the database,
+    and says that the database needs a newer LastDB. A start against a relay that serves known kinds
+    takes the same entry."""
+    database = owner.db
+    gate = Gate(relay.url)
+    old_url = owner.node.environment["LASTDB_RELAY_URL"]
+    owner.node.stop()
+    owner.node.environment["LASTDB_RELAY_URL"] = gate.url
+    try:
+        owner.node.start()
+        wait("the spool to drain before the newer entry", lambda: spool(owner, database)[0] == spool(owner, database)[1])
+        gate.newer_kind_database = database
+        write(peer, "from-a-newer-lastdb", (database,))
+
+        def error():
+            return status(owner)["cloud_sync"]["databases"][database].get("last_turn_error") or ""
+
+        wait("the database to report that it needs a newer LastDB",
+             lambda: "Upgrade LastDB" in error() and "needs a newer LastDB" in error())
+        require("`tally`" in error(), f"the status does not name the kind: {error()!r}")
+        _, shown = status_of(owner)
+        require("needs a newer LastDB" in shown, "lastdb status did not say that the database needs a newer LastDB")
+        asked = gate.newer_kind_answers
+        # Keep the hold through more than one normal two-second poll.
+        time.sleep(5.0)
+        require(gate.newer_kind_answers == asked, f"the node read the held database again: {gate.newer_kind_answers} > {asked}")
+        require(owner.row("from-a-newer-lastdb") is None, "the node applied an entry it reported as unknown")
+        owner.node.stop()
+        gate.newer_kind_database = None
+        owner.node.start()
+        wait("the entry to arrive once its kind is known",
+             lambda: held((owner.row("from-a-newer-lastdb") or {}).get("record") or {}).get("note") == "followed")
+        require("Upgrade LastDB" not in status_of(owner)[1], "the hold survived the start that knows the kind")
+        print("An entry of an unknown kind held its database with 'this database needs a newer LastDB'; "
+              "nothing of it was applied, and a start that knows the kind took it.", flush=True)
+        return {"answers_with_the_unknown_kind": asked}
     finally:
         try:
             owner.node.stop()

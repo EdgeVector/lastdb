@@ -1,0 +1,434 @@
+{
+  "about": "Signing vectors of the relay and signed entry contract. `entries`: for each signed entry, the bytes its signature covers (`signed_bytes`, hex) and its entry hash, SHA-256 of those bytes and the 64 raw signature bytes. `requests`: for each relay request, the message its signature covers and the signature. Ed25519 signatures are deterministic, so a key and a message give one signature. The keys are public test seeds. `relay-signing-vectors-proof` checks this file against the contract crates in the contracts job; a value here changes only with a new protocol.",
+  "keys": {
+    "node_seed": "1111111111111111111111111111111111111111111111111111111111111111",
+    "node_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+    "member_seed": "2222222222222222222222222222222222222222222222222222222222222222",
+    "member_key": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+    "database_seed": "3333333333333333333333333333333333333333333333333333333333333333",
+    "database_id": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce"
+  },
+  "entries": [
+    {
+      "name": "birth",
+      "signer": "node",
+      "entry": {
+        "kind": "birth",
+        "database_id": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+        "node_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "writer_seq": 1,
+        "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "authored_at_ms": 1765500001000,
+        "lamport": 1765500001000,
+        "seen_heads": [],
+        "signature": "m5nfL_DAjz1ANxPI_UbV8rTyx2Ix8ZfEwewG4oAW657K_DYDqEfY_k2uzmT2WKoVqv__-rQEFwGMbpqOvfSHAg",
+        "namespace": "birth",
+        "owner": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "db_salt": "4444444444444444444444444444444444444444444444444444444444444444",
+        "birth_signature": "PI5lxSCUDXX-P5o5GtKF8Lj7lZcyJquNC9B_Cz2sVtbOvcRt4e0LX0heA_2tZovazaCh_z5ul4JXbRTHj282Aw"
+      },
+      "signed_bytes": "6c61737464622d62697274682d76310017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ced04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1000000000000000100000000000000000000000000000000000000000000000000000000000000000000019b10001ae80000019b10001ae80000d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c977873744444444444444444444444444444444444444444444444444444444444444443c8e65c520940d75fe3f9a391ad285f0b8fb95973226ab8d0bd07f0b3dac56d6cebdc46de1ed0b5f485e03fdad668bdacda0a1ff3e6e9782576d14c78f6f3603",
+      "entry_hash": "17e73322a33458e41fb0b539e47e83362629ce8dcbe643913bd117c66f1ad6b0"
+    },
+    {
+      "name": "grant to a member, write, no renewal",
+      "signer": "node",
+      "entry": {
+        "kind": "grant",
+        "database_id": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+        "node_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "writer_seq": 2,
+        "prev_hash": "17e73322a33458e41fb0b539e47e83362629ce8dcbe643913bd117c66f1ad6b0",
+        "authored_at_ms": 1765500002000,
+        "lamport": 1765500002000,
+        "seen_heads": [],
+        "signature": "eew9x0A7ZcGd5t9eBR2EbHZjswd16I5JMKKGHXe-OkjDsMY2AaOXL5UYjiiGXHBEQWNnQWPBrXQalPuzf-Y-BA",
+        "namespace": "grant",
+        "grantee": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+        "role": "write",
+        "until_ms": 1765586400000
+      },
+      "signed_bytes": "6c61737464622d6772616e742d76310017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ced04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1000000000000000217e73322a33458e41fb0b539e47e83362629ce8dcbe643913bd117c66f1ad6b00000019b10001ed00000019b10001ed0000001a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0020000010000019b15267300",
+      "entry_hash": "17cd1c6bb5616bd358e280de32d0200b03034d4167e471402175883c0d552494"
+    },
+    {
+      "name": "grant to anyone, read, with renewal",
+      "signer": "node",
+      "entry": {
+        "kind": "grant",
+        "database_id": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+        "node_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "writer_seq": 3,
+        "prev_hash": "17cd1c6bb5616bd358e280de32d0200b03034d4167e471402175883c0d552494",
+        "authored_at_ms": 1765500003000,
+        "lamport": 1765500003000,
+        "seen_heads": [],
+        "signature": "zrogSqler9KE3iE6rznAdENRkzRM1DiMi6FHW97vtyzC96mR9-NIDIn62cU8m2hsAw7UiYSNJj3nYRp25Yg0Cg",
+        "namespace": "grant",
+        "grantee": "any",
+        "role": "read",
+        "until_ms": 1765586400000,
+        "renew_until_ms": 1768092000000
+      },
+      "signed_bytes": "6c61737464622d6772616e742d76310017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ced04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1000000000000000317cd1c6bb5616bd358e280de32d0200b03034d4167e471402175883c0d5524940000019b100022b80000019b100022b8000000000000010000019b15267300020000019baa7edf00",
+      "entry_hash": "0de105928240831c6d16ebdf47a225169920ea6f5734363a474f180d3d62ca4b"
+    },
+    {
+      "name": "schema",
+      "signer": "node",
+      "entry": {
+        "kind": "schema",
+        "database_id": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+        "node_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "writer_seq": 4,
+        "prev_hash": "0de105928240831c6d16ebdf47a225169920ea6f5734363a474f180d3d62ca4b",
+        "authored_at_ms": 1765500004000,
+        "lamport": 1765500004000,
+        "seen_heads": [],
+        "signature": "4Z_hbWJ6Wzz4dUa_byeVRZh5KcMDZJqV76Lk1hzSRRit8qKw3FO02bFxvqaGorB3mGYL0T-uxEiBBDuaW5ljAw",
+        "namespace": "notes/Note",
+        "definition_b64": "eyJuYW1lIjoibm90ZXMvTm90ZSIsImZpZWxkcyI6eyJ0ZXh0Ijoic3RyaW5nIn19"
+      },
+      "signed_bytes": "6c61737464622d736368656d612d76310017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ced04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a100000000000000040de105928240831c6d16ebdf47a225169920ea6f5734363a474f180d3d62ca4b0000019b100026a00000019b100026a00000000a6e6f7465732f4e6f7465000000307b226e616d65223a226e6f7465732f4e6f7465222c226669656c6473223a7b2274657874223a22737472696e67227d7d",
+      "entry_hash": "d1c6098da57288aeaf2f0986395ffed85536ae56d844ea8b2e566fdfcf4230ad"
+    },
+    {
+      "name": "data, direct, no optional part",
+      "signer": "node",
+      "entry": {
+        "kind": "data",
+        "database_id": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+        "node_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "writer_seq": 5,
+        "prev_hash": "d1c6098da57288aeaf2f0986395ffed85536ae56d844ea8b2e566fdfcf4230ad",
+        "authored_at_ms": 1765500005000,
+        "lamport": 1765500005000,
+        "seen_heads": [],
+        "signature": "CHcZK2Dx50Fvt1ZyCp6DP-fuj5Q9CUTQbV4QuImczHEGbDbg7l04X0ffL8kvQKSSojPzmMNumYDDgGVnsHAyDQ",
+        "stream": "direct",
+        "namespace": "notes/Note",
+        "payload_b64": "AAZub3RlLTF7InRleHQiOiJoZWxsbyJ9"
+      },
+      "signed_bytes": "6c61737464622d6d75746174696f6e2d76310017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ced04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a10000000000000005d1c6098da57288aeaf2f0986395ffed85536ae56d844ea8b2e566fdfcf4230ad0000019b10002a880000019b10002a88000000000a6e6f7465732f4e6f74650000001800066e6f74652d317b2274657874223a2268656c6c6f227d00",
+      "entry_hash": "848913279337c5e0c2a4da78a1e514cb089ac8db9ce16bd1a136fbbd076d5409"
+    },
+    {
+      "name": "data, proposal by a member",
+      "signer": "member",
+      "entry": {
+        "kind": "data",
+        "database_id": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+        "node_key": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+        "device_id": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+        "writer_seq": 1,
+        "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "authored_at_ms": 1765500006000,
+        "lamport": 1765500006000,
+        "seen_heads": [
+          "17e73322a33458e41fb0b539e47e83362629ce8dcbe643913bd117c66f1ad6b0",
+          "848913279337c5e0c2a4da78a1e514cb089ac8db9ce16bd1a136fbbd076d5409"
+        ],
+        "signature": "Ea_PVrfXJ1THuOf31dUBI2zQvsxj3U8fcGNcdrKXkurGPmYKzPogGF4iq5aTg12ijJIVNLUtN5pZ8UC2qJ38Dg",
+        "stream": "proposal",
+        "namespace": "notes/Note",
+        "payload_b64": "AAZub3RlLTJ7InRleHQiOiJmcm9tIGEgbWVtYmVyIn0"
+      },
+      "signed_bytes": "6c61737464622d6d75746174696f6e2d76310017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080cea09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2000000000000000100000000000000000000000000000000000000000000000000000000000000000000019b10002e700000019b10002e70000217e73322a33458e41fb0b539e47e83362629ce8dcbe643913bd117c66f1ad6b0848913279337c5e0c2a4da78a1e514cb089ac8db9ce16bd1a136fbbd076d540901000a6e6f7465732f4e6f74650000002000066e6f74652d327b2274657874223a2266726f6d2061206d656d626572227d00",
+      "entry_hash": "01dd9a30b27ad2d6912b8ddb3c64d8690a1930f75f01df927874b4cb92b65815"
+    },
+    {
+      "name": "data, direct, with a file, an incorporated proposal and a grant position",
+      "signer": "node",
+      "entry": {
+        "kind": "data",
+        "database_id": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+        "node_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "writer_seq": 6,
+        "prev_hash": "848913279337c5e0c2a4da78a1e514cb089ac8db9ce16bd1a136fbbd076d5409",
+        "authored_at_ms": 1765500007000,
+        "lamport": 1765500007000,
+        "seen_heads": [
+          "01dd9a30b27ad2d6912b8ddb3c64d8690a1930f75f01df927874b4cb92b65815"
+        ],
+        "signature": "EMqusLn5ul9FlOdPjgWkCmySUjzaNV8rY8vVMgPSdrUDrvxsqUpiQEcT8Uz3Oc4EF14SpE4siWO3z2gRT2KzDQ",
+        "stream": "direct",
+        "namespace": "notes/Note",
+        "payload_b64": "AAZub3RlLTJ7InRleHQiOiJmcm9tIGEgbWVtYmVyIn0",
+        "file": {
+          "file_handle": "attachments/photo.jpg",
+          "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+        },
+        "incorporated_from": {
+          "node_key": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+          "device_id": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+          "writer_seq": 1,
+          "signature_sha256": "68f3e70dbde2a1f7a29ea8bf7aa5148d2bf4acf2f50ccd01263e27612e795d24"
+        },
+        "grant_at_device": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "grant_at_seq": 2
+      },
+      "signed_bytes": "6c61737464622d6d75746174696f6e2d76310017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ced04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a10000000000000006848913279337c5e0c2a4da78a1e514cb089ac8db9ce16bd1a136fbbd076d54090000019b100032580000019b10003258000101dd9a30b27ad2d6912b8ddb3c64d8690a1930f75f01df927874b4cb92b6581500000a6e6f7465732f4e6f74650000002000066e6f74652d327b2274657874223a2266726f6d2061206d656d626572227d0700156174746163686d656e74732f70686f746f2e6a70675555555555555555555555555555555555555555555555555555555555555555a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2000000000000000168f3e70dbde2a1f7a29ea8bf7aa5148d2bf4acf2f50ccd01263e27612e795d24a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a10000000000000002",
+      "entry_hash": "253a3397798294ae3e7f2f77885f8f71c8aa8bdbf956699d4fff09609a6ce12c"
+    },
+    {
+      "name": "data, tombstone under the sealed namespace",
+      "signer": "node",
+      "entry": {
+        "kind": "data",
+        "database_id": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+        "node_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "writer_seq": 7,
+        "prev_hash": "253a3397798294ae3e7f2f77885f8f71c8aa8bdbf956699d4fff09609a6ce12c",
+        "authored_at_ms": 1765500008000,
+        "lamport": 1765500008000,
+        "seen_heads": [],
+        "signature": "ahyvunWRbyWvp6sKaYhN0R9Bphmv7DXDY3MMG5mXCWtog7ss7Ul-3UcOINJK1a_jGkdBZoZ3cEMTIeYzT5gnCQ",
+        "stream": "direct",
+        "namespace": "sealed",
+        "payload_b64": "AAZub3RlLTE"
+      },
+      "signed_bytes": "6c61737464622d6d75746174696f6e2d76310017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ced04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a10000000000000007253a3397798294ae3e7f2f77885f8f71c8aa8bdbf956699d4fff09609a6ce12c0000019b100036400000019b1000364000000000067365616c65640000000800066e6f74652d3100",
+      "entry_hash": "ba8025fbfc117e9b2efc4ef6a63292c8f22cf60858057f6094c12d58dafcd8c1"
+    },
+    {
+      "name": "bundle, no grant position",
+      "signer": "node",
+      "entry": {
+        "kind": "bundle",
+        "database_id": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+        "node_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "writer_seq": 8,
+        "prev_hash": "ba8025fbfc117e9b2efc4ef6a63292c8f22cf60858057f6094c12d58dafcd8c1",
+        "authored_at_ms": 1765500009000,
+        "lamport": 1765500009000,
+        "seen_heads": [],
+        "signature": "OZ4bxxqEqf_tYdX7uC2RT3UxKgqlAU3Vp470InHCDVihzGu-i_VQjzdI42X_4WmAdnYm5anXdcqxqZk1kTDXDA",
+        "namespace": "bundle",
+        "blob_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+        "blob_size": 4096,
+        "change_count": 12
+      },
+      "signed_bytes": "6c61737464622d62756e646c652d76310017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ced04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a10000000000000008ba8025fbfc117e9b2efc4ef6a63292c8f22cf60858057f6094c12d58dafcd8c10000019b10003a280000019b10003a280000666666666666666666666666666666666666666666666666666666666666666600000000000010000000000c00",
+      "entry_hash": "e649f0df099e9fc97838588a74a7e6cc20988cbfcc69e822db38d3b2a006d8db"
+    },
+    {
+      "name": "bundle, with a grant position",
+      "signer": "node",
+      "entry": {
+        "kind": "bundle",
+        "database_id": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+        "node_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "writer_seq": 9,
+        "prev_hash": "e649f0df099e9fc97838588a74a7e6cc20988cbfcc69e822db38d3b2a006d8db",
+        "authored_at_ms": 1765500010000,
+        "lamport": 1765500010000,
+        "seen_heads": [],
+        "signature": "uU7GfZ6GF-QUKWtT_1RZ4l3AW4kAEL_EoVa9nPFARyPLXTV0yK2HSwKeO3nopkU5urfRIFL97L61GfYaft9FBQ",
+        "namespace": "bundle",
+        "blob_sha256": "6767676767676767676767676767676767676767676767676767676767676767",
+        "blob_size": 1,
+        "change_count": 1,
+        "grant_at_device": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "grant_at_seq": 2
+      },
+      "signed_bytes": "6c61737464622d62756e646c652d76310017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ced04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a10000000000000009e649f0df099e9fc97838588a74a7e6cc20988cbfcc69e822db38d3b2a006d8db0000019b10003e100000019b10003e100000676767676767676767676767676767676767676767676767676767676767676700000000000000010000000104a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a10000000000000002",
+      "entry_hash": "512af3fd30e2d48cea25b21831583e5432041778ca82fd2eb1814634e44f92a3"
+    },
+    {
+      "name": "blob_delete",
+      "signer": "node",
+      "entry": {
+        "kind": "blob_delete",
+        "database_id": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+        "node_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "writer_seq": 10,
+        "prev_hash": "512af3fd30e2d48cea25b21831583e5432041778ca82fd2eb1814634e44f92a3",
+        "authored_at_ms": 1765500011000,
+        "lamport": 1765500011000,
+        "seen_heads": [],
+        "signature": "SqAX1N9oNiBSggMMMwB6oHKXnM3T6JcQ1ccA1nq8H6sMO8OEKM6K925YDlJd81cmvtjPGhEpmTxee9qvYAM9Ag",
+        "namespace": "blob_delete",
+        "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+      },
+      "signed_bytes": "6c61737464622d626c6f622d64656c6574652d76310017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ced04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1000000000000000a512af3fd30e2d48cea25b21831583e5432041778ca82fd2eb1814634e44f92a30000019b100041f80000019b100041f800005555555555555555555555555555555555555555555555555555555555555555",
+      "entry_hash": "a979d9852e8c2c0c1dca8b2a1271a57379a409bb3f3fde003ef31f906a527f4d"
+    },
+    {
+      "name": "heads, two tips",
+      "signer": "node",
+      "entry": {
+        "kind": "heads",
+        "database_id": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+        "node_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "writer_seq": 11,
+        "prev_hash": "a979d9852e8c2c0c1dca8b2a1271a57379a409bb3f3fde003ef31f906a527f4d",
+        "authored_at_ms": 1765500012000,
+        "lamport": 1765500012000,
+        "seen_heads": [],
+        "signature": "-1jD1sh5cuz3GkY1CJx-RKBMGtW2rziusRtw3u9SVaP6K143Hjqyyqdu13oamYrysNKcOmYQhgtv7bLxrjyJBg",
+        "namespace": "heads",
+        "publisher_heads": [
+          {
+            "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "writer_seq": 5,
+            "entry_hash": "848913279337c5e0c2a4da78a1e514cb089ac8db9ce16bd1a136fbbd076d5409"
+          },
+          {
+            "device_id": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+            "writer_seq": 1,
+            "entry_hash": "01dd9a30b27ad2d6912b8ddb3c64d8690a1930f75f01df927874b4cb92b65815"
+          }
+        ]
+      },
+      "signed_bytes": "6c61737464622d68656164732d76310017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ced04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1000000000000000ba979d9852e8c2c0c1dca8b2a1271a57379a409bb3f3fde003ef31f906a527f4d0000019b100045e00000019b100045e000000002a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a10000000000000005848913279337c5e0c2a4da78a1e514cb089ac8db9ce16bd1a136fbbd076d5409a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2000000000000000101dd9a30b27ad2d6912b8ddb3c64d8690a1930f75f01df927874b4cb92b65815",
+      "entry_hash": "69ff9636c254af2ccdf04d9105c2a8077add77408aba2cc0a19db007d866e1ba"
+    },
+    {
+      "name": "relays, two addresses",
+      "signer": "node",
+      "entry": {
+        "kind": "relays",
+        "database_id": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+        "node_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "writer_seq": 12,
+        "prev_hash": "69ff9636c254af2ccdf04d9105c2a8077add77408aba2cc0a19db007d866e1ba",
+        "authored_at_ms": 1765500013000,
+        "lamport": 1765500013000,
+        "seen_heads": [],
+        "signature": "ExVhjVE-k5yXtMsA5LeAS2eBKX-uHn55YnwesfwTVkH_kXZDBo9_EYJ1ZhN0zwSwz271R7vXNh02qktdGVCaBQ",
+        "namespace": "relays",
+        "relays": [
+          {
+            "url": "https://relay.example"
+          },
+          {
+            "url": "https://relay-2.example/base"
+          }
+        ]
+      },
+      "signed_bytes": "6c61737464622d72656c6179732d76310017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ced04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1000000000000000c69ff9636c254af2ccdf04d9105c2a8077add77408aba2cc0a19db007d866e1ba0000019b100049c80000019b100049c800000002001568747470733a2f2f72656c61792e6578616d706c65001c68747470733a2f2f72656c61792d322e6578616d706c652f62617365",
+      "entry_hash": "7a210ac4ebe3e9ebb5841c8d5cfc916b6460347a9a08d000a9624dbc16a4b9e2"
+    },
+    {
+      "name": "snapshot, publisher streams only",
+      "signer": "node",
+      "entry": {
+        "kind": "snapshot",
+        "database_id": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+        "node_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "writer_seq": 13,
+        "prev_hash": "7a210ac4ebe3e9ebb5841c8d5cfc916b6460347a9a08d000a9624dbc16a4b9e2",
+        "authored_at_ms": 1765500014000,
+        "lamport": 1765500014000,
+        "seen_heads": [],
+        "signature": "Vl_srQvGLcThVUxm13U55vkmRb2d3-GVEvAjWWdeLUgmJDy7U-JvqFilxMGNzRcw-ifzaUUvC19AIO6SlYvyDw",
+        "namespace": "snapshot",
+        "manifest_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+        "manifest_bytes": 512,
+        "through": [
+          {
+            "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "writer_seq": 5,
+            "entry_hash": "848913279337c5e0c2a4da78a1e514cb089ac8db9ce16bd1a136fbbd076d5409",
+            "order": 1765500005000
+          },
+          {
+            "device_id": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+            "writer_seq": 3,
+            "entry_hash": "7878787878787878787878787878787878787878787878787878787878787878",
+            "order": 1765500000005
+          }
+        ]
+      },
+      "signed_bytes": "6c61737464622d736e617073686f742d76310017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ced04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1000000000000000d7a210ac4ebe3e9ebb5841c8d5cfc916b6460347a9a08d000a9624dbc16a4b9e20000019b10004db00000019b10004db00000777777777777777777777777777777777777777777777777777777777777777700000000000002000002a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a10000000000000005848913279337c5e0c2a4da78a1e514cb089ac8db9ce16bd1a136fbbd076d54090000019b10002a88a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2000000000000000378787878787878787878787878787878787878787878787878787878787878780000019b10001705",
+      "entry_hash": "2f7987a3703d00481b23434310ef0e5581c68db1e928843efefd47e1242f7f5e"
+    },
+    {
+      "name": "snapshot, with a member stream",
+      "signer": "node",
+      "entry": {
+        "kind": "snapshot",
+        "database_id": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+        "node_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "writer_seq": 14,
+        "prev_hash": "2f7987a3703d00481b23434310ef0e5581c68db1e928843efefd47e1242f7f5e",
+        "authored_at_ms": 1765500015000,
+        "lamport": 1765500015000,
+        "seen_heads": [],
+        "signature": "_K8Q2g8pzFY7_2Z7S7Oqwlm8hzmhUedK2tPfSKvCk5m1jqc97fayPkndfijNeORMAQQXKtONUgrOgWieN_9QCg",
+        "namespace": "snapshot",
+        "manifest_sha256": "7979797979797979797979797979797979797979797979797979797979797979",
+        "manifest_bytes": 2048,
+        "through": [
+          {
+            "writer_key": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+            "device_id": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+            "writer_seq": 1,
+            "entry_hash": "01dd9a30b27ad2d6912b8ddb3c64d8690a1930f75f01df927874b4cb92b65815",
+            "order": 1765500006000
+          },
+          {
+            "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "writer_seq": 5,
+            "entry_hash": "848913279337c5e0c2a4da78a1e514cb089ac8db9ce16bd1a136fbbd076d5409",
+            "order": 1765500005000
+          }
+        ]
+      },
+      "signed_bytes": "6c61737464622d736e617073686f742d76310017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ced04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1000000000000000e2f7987a3703d00481b23434310ef0e5581c68db1e928843efefd47e1242f7f5e0000019b100051980000019b100051980000797979797979797979797979797979797979797979797979797979797979797900000000000008008002a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2000000000000000101dd9a30b27ad2d6912b8ddb3c64d8690a1930f75f01df927874b4cb92b658150000019b10002e70d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a10000000000000005848913279337c5e0c2a4da78a1e514cb089ac8db9ce16bd1a136fbbd076d54090000019b10002a88",
+      "entry_hash": "44e8fb98de94c0e0340052cd3edc5a6861d1e758a39a36ccf6e32e904f90397a"
+    }
+  ],
+  "requests": [
+    {
+      "name": "log.streams",
+      "path": "/relay/v1/log/streams",
+      "node_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+      "database_id": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+      "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "body": "{\"database_id\":\"17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce\"}",
+      "issued_at": 1765500000,
+      "nonce": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+      "message": "POST\n/relay/v1/log/streams\n1\nd04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737\n17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce\n0dd8fdd57808fe46dd069a41867d7c6c9bd4d922081d372df46a3433fa5ec9ff\n1765500000\nb1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+      "signature": "2R8xjJ1S4QB4TZMpcmEDOaPhhBg-jeT18XpGkwI4IDMa6gO0v0x5sXybNhM7u8icX6DSgDfHRfRQSOvO0bJaBw"
+    },
+    {
+      "name": "log.read",
+      "path": "/relay/v1/log/read",
+      "node_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+      "database_id": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+      "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "body": "{\"database_id\":\"17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce\",\"writer_key\":\"d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737\",\"device_id\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"from_seq\":1,\"limit\":100}",
+      "issued_at": 1765500060,
+      "nonce": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "message": "POST\n/relay/v1/log/read\n1\nd04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737\n17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce\n1767a602d23fff6d86fed3f164d1aac0b588728091cc58805004021aa99d2af1\n1765500060\nb2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "signature": "a9dDvBrSasEAMIydp-1ZjO5ckL1N6W4tKbx1qpirTrMDXyBLEkBQzqYGVBiT3rEpoQ3Brn9mzBPtDcm8fW3qAQ"
+    },
+    {
+      "name": "an empty body",
+      "path": "/relay/v1/blob/list",
+      "node_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+      "database_id": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+      "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "body": "",
+      "issued_at": 0,
+      "nonce": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+      "message": "POST\n/relay/v1/blob/list\n1\nd04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737\n17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n0\nb3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+      "signature": "hmI2ktvLByrC26BYTTXMnW_mN72EiiT-Sjc7_4emsAHFAoY9fZTu84J_CR-0ZOunA4zyXHMwVwutTla7DFmHAw"
+    }
+  ]
+}
