@@ -1,5 +1,4 @@
-//! HTTP client for `/relay/v2/`, speaking relay protocol 2 ([`relay_protocol::v2`]). Its requests
-//! and answers are the crate root types, which protocols 2 and 3 share.
+//! HTTP client for `/relay/v3/`, speaking relay protocol 3 through [`relay_protocol::v3`].
 
 mod changed;
 mod http;
@@ -17,7 +16,7 @@ use std::time::{Duration, Instant};
 use app_identity_crypto::SigningKey;
 use mutation_log::{DatabaseId, DeviceId, SignedEntry};
 use relay_protocol::{
-    v2::{LogAppend, LogAppendRequest},
+    v3::{LogAppend, LogAppendRequest},
     LogAppendAnswer, LogStreams, LogStreamsRequest, LogTrim, LogTrimRequest,
 };
 

@@ -206,7 +206,7 @@ These exist, and no others:
 Protocol 4 requires exactly one append payload, either `entries` or `segment`.
 A segment in a read response contains only `segment`. Protocol 3 introduced the
 bundle limits from `mutation_log`. The reference relay serves all four versions.
-The node continues to speak protocol 2. CI regenerates each frozen protocol's
+The node speaks protocol 3. CI regenerates each frozen protocol's
 document and compares it with the copy pinned when the next version began.
 
 ## Remaining work

@@ -4,7 +4,7 @@
 use mutation_log::SignedEntry;
 use relay_protocol::{
     decode_segment,
-    v2::{LogAppend, LogAppendRequest, LogRead, LogReadAnswer, ReadItem},
+    v3::{LogAppend, LogAppendRequest, LogRead, LogReadAnswer, ReadItem},
     LogReadRequest, SegmentAppend, SegmentRef, MAX_SEGMENT_BYTES,
 };
 

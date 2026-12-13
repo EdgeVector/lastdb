@@ -688,7 +688,7 @@ an accepted `bundle` (or other entry) is invalid; nodes ignore it.
 
 ### `database.reset`
 
-`POST /relay/v2/database/reset` with
+`POST /relay/v3/database/reset` with
 `{database_id, heads}` erases everything a relay holds of one personal database and
 keeps no tombstone, so the next `birth` of the same id is a first birth. It exists for a
 home copied across a home format change (`lastdb home`): the copy keeps the node identity
@@ -714,7 +714,7 @@ only as the first step of a first snapshot.
 
 ### `log.changed`
 
-`POST /relay/v2/log/changed` with
+`POST /relay/v3/log/changed` with
 `{database_id, databases}` answers one version for each of up to `MAX_CHANGED_DATABASES`
 (64) databases in one signed request, so a node that holds several databases (a phone with
 Family and Friends) asks once which of them moved instead of running a turn for each.
@@ -870,8 +870,8 @@ Protocol 2 (`/relay/v2/`, `X-LastDB-Relay-Protocol: 2`) is `relay_protocol::v2`.
 protocol 3 began, and `relay-v2-pin-proof` (job `contracts`) fails when the `v2` module no longer
 gives it. It differs from protocol 3 only in the path prefix and protocol value, and in the
 bundle caps: its schema has no maximums for `blob_size` and `change_count`, and a relay keeps the
-limits it had for protocol 2. The node of this release speaks protocol 2 through
-`relay_protocol::v2` while newer relay versions await rollout.
+limits it had for protocol 2. Protocol 2 is served for the LastDB builds released before
+protocol 3, which speak it.
 
 ### Protocol 1
 
@@ -888,9 +888,9 @@ else:
 
 The bytes an entry signature covers, the entry hash and the JSON an entry is written as are the
 same in both protocols, so an entry stored under protocol 1 in its closed form is an entry of
-protocol 2 unchanged. A relay serves both side by side. The node of this repository speaks
-protocol 2 only: every request goes to `/relay/v2/` and names protocol `2`, it reads no revision
-header, and every entry it sends or reads is in its closed form. Protocol 1 is served for the
+protocol 2 unchanged. The reference relay serves protocols 1 through 4 side by side. The node of this
+repository speaks protocol 3 only: every request goes to `/relay/v3/` and names protocol `3`, it
+reads no revision header, and every entry it sends or reads is in its closed form. Protocol 1 is served for the
 LastDB builds released before it, which speak only protocol 1. Protocol 1 is retired when no released
 LastDB speaks it: the `v1` modules, the pinned document and its proof are deleted, and nothing
 of protocol 2 changes.
