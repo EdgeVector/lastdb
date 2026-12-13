@@ -158,10 +158,10 @@ def py_type(schema):
     if "const" in schema:
         return f"Literal[{schema['const']!r}]"
     if "oneOf" in schema or "anyOf" in schema:
-        return " | ".join(py_type(item) for item in schema.get("oneOf", schema.get("anyOf", [])))
+        return "Union[" + ", ".join(py_type(item) for item in schema.get("oneOf", schema.get("anyOf", []))) + "]"
     kind = schema.get("type")
     if isinstance(kind, list):
-        return " | ".join(py_type({"type": item}) for item in kind)
+        return "Union[" + ", ".join(py_type({"type": item}) for item in kind) + "]"
     if kind == "array":
         return f"list[{py_type(schema.get('items', {}))}]"
     if kind == "object":
@@ -175,14 +175,22 @@ def render_types(schemas):
         if not isinstance(schema, dict) or schema.get("type") != "object" or not isinstance(schema.get("properties"), dict):
             continue
         required = set(schema.get("required", []))
-        lines.append(f"class {name}(TypedDict):")
+        optional = set(schema["properties"]) - required
+        if required and optional:
+            lines.append(f"class _{name}Required(TypedDict):")
+            for field in schema["properties"]:
+                if field in required:
+                    lines.append(f"    {field}: {py_type(schema['properties'][field])}")
+            lines.extend(("", f"class {name}(_{name}Required, total=False):"))
+            for field in schema["properties"]:
+                if field in optional:
+                    lines.append(f"    {field}: {py_type(schema['properties'][field])}")
+        else:
+            lines.append(f"class {name}(TypedDict{', total=False' if optional else ''}):")
+            for field, value in schema["properties"].items():
+                lines.append(f"    {field}: {py_type(value)}")
         if not schema["properties"]:
             lines.append("    pass")
-        for field, value in schema["properties"].items():
-            annotation = py_type(value)
-            if field not in required:
-                annotation = f"NotRequired[{annotation}]"
-            lines.append(f"    {field}: {annotation}")
         lines.append("")
     return "\n".join(lines)
 

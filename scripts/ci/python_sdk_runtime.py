@@ -146,7 +146,7 @@ class LastDbClient:
         self.app_id = app_id or env.get(SOCKET_RULE["app_env"])
         self.timeout = timeout
 
-    def call(self, operation_id: str, request: Mapping[str, Any] | None = None, *,
+    def call(self, operation_id: str, request: Optional[Mapping[str, Any]] = None, *,
              path_params: Optional[Mapping[str, str]] = None,
              query: Optional[Mapping[str, Any]] = None,
              headers: Optional[Mapping[str, str]] = None) -> Any:

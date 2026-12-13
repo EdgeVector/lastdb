@@ -225,14 +225,7 @@ def check_exchange(method, path, request, status, raw):
     except ContractError:
         if status < 400:
             raise
-        try:
-        operation = operation_for(method, path)
-    except ContractError:
-        # Unknown paths and methods have no operation-specific reply table.
-        operation = None
-    if operation is not None:
-        return check_reply(operation, status, reply)
-    return validate("ErrorEnvelope", reply, f"{method} {path} {status} reply")
+        return validate("ErrorEnvelope", reply, f"{method} {path} {status} reply")
     decoded = json.loads(request) if isinstance(request, (bytes, bytearray, str)) else request
     check_request(operation_id, decoded)
     return check_reply(operation_id, status, reply, decoded)
