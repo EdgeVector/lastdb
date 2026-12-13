@@ -316,9 +316,14 @@ fn resolve_publish_versions(
 pub(super) fn publish_interface(home: &Path, input: &PublishArgs) -> Result<(), String> {
     if let Some(path) = &input.prepare {
         let payload = publish_payload(home, input)?;
-        let pretty = serde_json::to_vec_pretty(&payload).unwrap_or_default();
-        crate::write_new_private_file(path, &pretty, "prepared app declaration")?;
-        println!("Validated unsigned app declaration; nothing published");
+        let pretty = serde_json::to_string_pretty(&payload)
+            .map_err(|e| format!("encode prepared app declaration: {e}"))?;
+        crate::write_new_private_file(path, pretty.as_bytes(), "prepared app declaration")?;
+        if input.json {
+            println!("{pretty}");
+        } else {
+            println!("Validated unsigned app declaration; nothing published");
+        }
         return Ok(());
     }
     let plan = plan_publish(home, input, &mut Steps::default())?;

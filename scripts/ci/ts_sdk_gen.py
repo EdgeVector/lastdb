@@ -147,7 +147,7 @@ def comment(schema):
             parts.append(" ".join(value.split()))
     notes = []
     if schema.get("type") == "integer":
-        notes.append("Integer.")
+        notes.append("Integer; LastDB SDK accepts JavaScript safe integers only.")
     for key, label in (
         ("minimum", "Minimum"), ("maximum", "Maximum"), ("minItems", "Minimum items"),
         ("maxItems", "Maximum items"), ("minLength", "Minimum length"),
@@ -374,7 +374,7 @@ function typeMatches(name: string, value: unknown): boolean {
     case 'boolean':
       return typeof value === 'boolean';
     case 'integer':
-      return typeof value === 'number' && Number.isInteger(value);
+      return typeof value === 'number' && Number.isSafeInteger(value);
     case 'number':
       return typeof value === 'number' && Number.isFinite(value);
     case 'string':
@@ -427,6 +427,7 @@ function check(schema: Schema, value: unknown, path: string): string | null {
   const type = schema['type'];
   if (type !== undefined) {
     const names = Array.isArray(type) ? (type as string[]) : [type as string];
+    if (names.includes('integer') && typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value)) return `${path}: integer is outside JavaScript's safe integer range`;
     if (!names.some((name) => typeMatches(name, value))) {
       return `${path}: expected ${names.join(' or ')}`;
     }
@@ -1050,7 +1051,9 @@ export class LastDbClient {
       } else {
         joined[batch.replyField] = [...(joined[batch.replyField] as unknown[]), ...(reply[batch.replyField] as unknown[])];
         if (batch.sumField !== undefined) {
-          joined[batch.sumField] = (joined[batch.sumField] as number) + (reply[batch.sumField] as number);
+          const sum = (joined[batch.sumField] as number) + (reply[batch.sumField] as number);
+          if (!Number.isSafeInteger(sum)) throw new ContractMismatchError(`${route.id}: joined ${batch.sumField} is outside JavaScript's safe integer range`, 200, reply);
+          joined[batch.sumField] = sum;
         }
       }
       done = Math.min(start + batch.limit, items.length);

@@ -35,7 +35,7 @@ fn validate(home: &Path, args: &PublishArgs) -> Result<PreviewSummary, (PreviewS
     let plan = registry::local_install_plan(root, app)
         .map_err(|error| (PreviewStage::InstallPlan, error))?;
     Ok(PreviewSummary {
-        ok: true,
+        ok: lastdb_api::ConstTrue,
         node_checked,
         tarball: PreviewTarball {
             size: u64::try_from(gz_bytes.len()).unwrap_or(u64::MAX),

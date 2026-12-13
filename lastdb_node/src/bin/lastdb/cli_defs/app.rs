@@ -49,7 +49,8 @@ pub(crate) struct PublishArgs {
     pub registry_url: Option<String>,
     #[arg(long)]
     pub channel: Option<String>,
-    #[arg(long, conflicts_with_all = ["key_file", "api_key", "publish_key", "registry_url"])]
+    /// Write the unsigned declaration to FILE without publishing. With --json also print it.
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["key_file", "api_key", "publish_key", "registry_url"])]
     pub prepare: Option<PathBuf>,
     /// Validate the checkout declaration and registry install plan locally.
     #[arg(long, conflicts_with_all = ["prepare", "key_file", "api_key", "publish_key", "registry_url"])]

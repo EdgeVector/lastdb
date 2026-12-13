@@ -33,7 +33,7 @@ stays in the reply.
 
 The node and the client agree on `APP_API_VERSION`: `Client::check_version` refuses
 a node that serves another one. It asks `GET /v1/version`, which does not carry `api_version`. An app declares
-`"app_api_version": 3` in `lastdb-app.json`; a node binds no app that declares
+`"app_api_version": 4` in `lastdb-app.json`; a node binds no app that declares
 another version. The client's major version is the app API version, and it names its
 `lastdb_api` contract crate exactly.
 

@@ -127,12 +127,12 @@ fn cap_bundles(schemas: &mut Map<String, Value>) {
     }
 }
 
-/// The JSON Schema of every type of protocols 2 and 3.
+/// The JSON Schema of every type of protocol 4.
 pub(crate) fn contract_schema() -> Value {
     serde_json::to_value(schemars::schema_for!(Contract)).unwrap_or(Value::Null)
 }
 
-/// The OpenAPI 3.1 document of the relay protocol (protocol 3).
+/// The OpenAPI 3.1 document of the relay protocol (protocol 4).
 #[must_use]
 pub fn document() -> Value {
     build(

@@ -22,6 +22,7 @@ pub(crate) fn resolve_fenced_merge(
     stored_fields: &SchemaReplayFieldWinners,
     incoming_stamp: &ReplayStamp,
 ) -> Result<Option<(Schema, SchemaReplayFieldWinners, ReplayStamp)>, SchemaError> {
+    stored_fields.validate_for_schema(stored)?;
     let Some(winner) = stored_winner else {
         return Ok(None);
     };
@@ -29,9 +30,7 @@ pub(crate) fn resolve_fenced_merge(
         return Ok(None);
     }
     let cap = winner.min(incoming_stamp);
-    let Some(fence) =
-        conflicting_inherited_fence(stored, incoming, stored_winner, stored_fields, cap)
-    else {
+    let Some(fence) = conflicting_inherited_fence(stored, incoming, stored_fields, cap) else {
         return Ok(None);
     };
     let Some((pruned, pruned_fields)) =
@@ -55,7 +54,6 @@ pub(crate) fn resolve_fenced_merge(
 fn conflicting_inherited_fence(
     stored: &Schema,
     incoming: &Schema,
-    stored_winner: Option<&ReplayStamp>,
     stored_fields: &SchemaReplayFieldWinners,
     cap: &ReplayStamp,
 ) -> Option<ReplayStamp> {
@@ -64,11 +62,10 @@ fn conflicting_inherited_fence(
     let mut max_conflict: Option<ReplayStamp> = None;
     for &field in sf.intersection(&inf) {
         let meta = stored_fields.meta.get(field);
-        let fallback = stored_fields.stamp_of(field, stored_winner);
         let lt = stored.get_field_type(field);
         let rt = incoming.get_field_type(field);
         if lt != rt && *lt != FieldValueType::Any && *rt != FieldValueType::Any {
-            let st = meta.and_then(|m| m.field_type.as_ref()).or(fallback)?;
+            let st = meta.and_then(|m| m.field_type.as_ref())?;
             if st >= cap {
                 return None;
             }
@@ -77,7 +74,7 @@ fn conflicting_inherited_fence(
         let ld = non_empty(stored.field_descriptions.get(field));
         let rd = non_empty(incoming.field_descriptions.get(field));
         if ld.is_some() && rd.is_some() && ld != rd {
-            let st = meta.and_then(|m| m.description.as_ref()).or(fallback)?;
+            let st = meta.and_then(|m| m.description.as_ref())?;
             if st >= cap {
                 return None;
             }
@@ -88,7 +85,7 @@ fn conflicting_inherited_fence(
                 let type_stamp = (sk.range_type.as_ref() == Some(lt) && *lt != FieldValueType::Any)
                     .then(|| meta.and_then(|m| m.field_type.as_ref()))
                     .flatten();
-                let st = type_stamp.or(fallback)?;
+                let st = type_stamp?;
                 if st >= cap {
                     return None;
                 }
@@ -117,6 +114,7 @@ pub(crate) fn prune_fenced_schema(
     stored_fields: &SchemaReplayFieldWinners,
     fence: &ReplayStamp,
 ) -> Result<Option<(Schema, SchemaReplayFieldWinners)>, SchemaError> {
+    stored_fields.validate_for_schema(stored)?;
     if stored_winner.is_none_or(|winner| winner <= fence) {
         return Ok(None);
     }
@@ -124,11 +122,7 @@ pub(crate) fn prune_fenced_schema(
     let pruned_names: HashSet<&str> = all_fields
         .iter()
         .copied()
-        .filter(|field| {
-            stored_fields
-                .stamp_of(field, stored_winner)
-                .is_some_and(|st| st <= fence)
-        })
+        .filter(|field| stored_fields.stamp_of(field).is_some_and(|st| st <= fence))
         .collect();
     let mut pruned = stored.clone();
     let mut next = stored_fields.clone();
@@ -146,7 +140,7 @@ pub(crate) fn prune_fenced_schema(
     reconcile_field_keys(&mut pruned, &mut next, &all_fields, &pruned_names);
     let has_purpose = non_empty(pruned.purpose_statement.as_ref()).is_some();
     if next
-        .purpose_stamp(has_purpose, stored_winner)
+        .purpose_stamp(has_purpose)
         .is_some_and(|st| st <= fence)
     {
         pruned.purpose_statement = None;

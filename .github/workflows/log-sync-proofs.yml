@@ -79,13 +79,18 @@ jobs:
           echo "proofs run: $run (event $EVENT)" >> "$GITHUB_STEP_SUMMARY"
 
   relay_probe:
-    name: relay probe (reference_relay)
+    name: relay probe (reference_relay, protocol ${{ matrix.protocol }})
+    strategy:
+      fail-fast: false
+      matrix:
+        protocol: [2, 4]
     needs: scope
     if: ${{ needs.scope.outputs.run == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       CARGO_BUILD_JOBS: "2"
+      LASTDB_RELAY_PROBE_PROTOCOL: ${{ matrix.protocol }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -118,9 +123,8 @@ jobs:
           export RELAY_URL="http://${ADDR}"
           export LASTDB_RELAY_PROBE_STREAMS=true
           export LASTDB_RELAY_PROBE_CLEANUP=false
-          # This run speaks relay protocol 2, which released builds speak. The node speaks protocol 3 (its
-          # own proofs run it); the large file job speaks protocol 1. The reference relay serves all three.
-          export LASTDB_RELAY_PROBE_PROTOCOL=2
+          # Probe the released protocol 2 and the new protocol 4. Node jobs use
+          # protocol 3 and the large file job uses protocol 1.
           # The shared trim step runs on a reference_relay of the probe's own, which it restarts. The slow
           # download and slow upload steps run on five more, which slow their transfers.
           export LASTDB_RELAY_PROBE_RELAY_BIN="$PWD/target/release/reference_relay"
@@ -139,7 +143,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: relay-probe-${{ github.sha }}
+          name: relay-probe-v${{ matrix.protocol }}-${{ github.sha }}
           path: |
             ${{ runner.temp }}/relay-probe/*.stdout
             ${{ runner.temp }}/relay-probe/relay.stderr

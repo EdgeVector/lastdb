@@ -70,3 +70,13 @@ required-features = ["schema"]
 test = false
 doctest = false
 bench = false
+
+# Checks that relay protocol 3 (`relay_protocol::v3`, frozen) still gives
+# contracts/relay_protocol/v3/lastdb-cloud-relay-v3.openapi.json. CI runs it in the contracts job.
+[[bin]]
+name = "relay-v3-pin-proof"
+path = "src/bin/v3_pin_proof.rs"
+required-features = ["schema"]
+test = false
+doctest = false
+bench = false

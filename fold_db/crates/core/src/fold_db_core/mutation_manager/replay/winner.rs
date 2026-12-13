@@ -15,7 +15,7 @@ impl MutationManager {
     pub async fn replay_schema_field_winners(
         &self,
         schema: &str,
-    ) -> Result<SchemaReplayFieldWinners, SchemaError> {
+    ) -> Result<Option<SchemaReplayFieldWinners>, SchemaError> {
         self.db_ops
             .metadata()
             .replay_schema_field_winners(schema)

@@ -27,8 +27,8 @@ Versions:
 
 | Constant | Value | Meaning |
 |---|---|---|
-| `API_VERSION` | 69 | The version of the owner socket and the CLI of one LastDB build. The `lastdb` CLI and the daemon are one build and agree on it. An app and an SDK do not check it. |
-| `APP_API_VERSION` | 3 | The version of the app contract (`/v1/read`, `/v1/write`, the extension mechanism). An app declares it as `app_api_version` in `lastdb-app.json`; a node registers no app that declares another version. It is the only version an app or an SDK checks. |
+| `API_VERSION` | 70 | The version of the owner socket and the CLI of one LastDB build. The `lastdb` CLI and the daemon are one build and agree on it. An app and an SDK do not check it. |
+| `APP_API_VERSION` | 4 | The version of the app contract (`/v1/read`, `/v1/write`, the extension mechanism). An app declares it as `app_api_version` in `lastdb-app.json`; a node registers no app that declares another version. It is the only version an app or an SDK checks. |
 
 Both live in `contracts/lastdb_api/src/version.rs`. There is no supported range
 and no minimum. Within one `APP_API_VERSION` what exists in the app document never
@@ -922,7 +922,7 @@ adds it to the list and proves it from then on.
 
 ## Versions and listings
 
-`API_VERSION` (69) and `APP_API_VERSION` (3) live in
+`API_VERSION` (70) and `APP_API_VERSION` (4) live in
 `contracts/lastdb_api/src/version.rs`. An app asks `GET /v1/version`, on its own
 socket. The `AppVersionReply` carries the app API version, the node key, the
 build, and the closed lists of capabilities and extensions. It does not carry
@@ -931,7 +931,7 @@ build, and the closed lists of capabilities and extensions. It does not carry
 <!-- contract: AppVersionReply -->
 ```json
 {
-  "app_api_version": 3,
+  "app_api_version": 4,
   "node_key": "3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29",
   "build": "lastdb 0.0.0",
   "capabilities": ["atomic_owned_mutations_v1", "owned_app_schemas_v1"],
@@ -946,12 +946,12 @@ The owner socket alone serves `GET /api/version`. Its `VersionReply` adds
 ```json
 {
   "ok": true,
-  "api_version": 69,
+  "api_version": 70,
   "build": "lastdb 0.0.0",
   "capabilities": ["atomic_owned_mutations_v1", "owned_app_schemas_v1"],
   "extensions": ["app_bind", "changes", "databases", "mailbox"],
   "instance_id": "1c9e",
-  "app_api_version": 3
+  "app_api_version": 4
 }
 ```
 
@@ -967,18 +967,19 @@ The owner socket alone serves `GET /api/version`. Its `VersionReply` adds
   changes; a new path, schema or action needs no new number; a change to
   something that exists, or a removal, needs a higher number. A number only rises.
 - `APP_API_VERSION` therefore changes exactly when a route, a type or a document
-  value an installed app may already use changes or goes away. An app declares
-  `"app_api_version": 3` in `lastdb-app.json`; the installer sends it in the
+  value an installed app may already use changes or goes away, or when an existing
+  frozen CLI command changes its contract. An app declares
+  `"app_api_version": 4` in `lastdb-app.json`; the installer sends it in the
   `AppRegisterRequest`, and the node registers only an app that declares the
   version it serves (otherwise 409 `version_mismatch`).
 
 A registry listing is filed under the app API version. The listing's signed
 `api_version` member and the catalogue member `api_version` hold it.
 `lastdb app publish` sends the running node's `app_api_version`. A node reads the
-atomic signed catalogue `<channel>/api/3/releases.signed.json` (and
-`<channel>/api/3/rank.signed.json` for schema and app dependency ranks). A
+atomic signed catalogue `<channel>/api/4/releases.signed.json` (and
+`<channel>/api/4/rank.signed.json` for schema and app dependency ranks). A
 listing or a rank filed under another app API version is not read by this build
-until the app is republished under version 3.
+until the app is republished under version 4.
 
 A change that raises `APP_API_VERSION` leaves apps without a listing at the new
 number until each owner republishes. `ci-required` runs

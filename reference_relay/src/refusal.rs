@@ -11,7 +11,7 @@ use axum::http::Method;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use mutation_log::NodeKey;
-use relay_protocol::{error_fields, Route, NONCE_RETENTION_SECS};
+use relay_protocol::{error_fields, NONCE_RETENTION_SECS};
 
 use crate::auth;
 use crate::error::ApiError;
@@ -85,8 +85,10 @@ pub(crate) async fn auth_and_refuse(
     request: Request,
     next: Next,
 ) -> Response {
-    let served = crate::protocols::served(request.uri().path());
-    if request.method() != Method::POST || served.is_none() {
+    let Some((protocol, _)) = crate::protocols::served(request.uri().path()) else {
+        return next.run(request).await;
+    };
+    if request.method() != Method::POST {
         return next.run(request).await;
     }
     let (mut parts, body) = request.into_parts();
@@ -116,17 +118,8 @@ pub(crate) async fn auth_and_refuse(
     if let Some(field) = field {
         return ApiError::rate_limited(field).into_response();
     }
-    if served == Some((crate::protocols::Served::V3, Route::LogAppend)) {
-        if let Err(refused) = crate::protocols::check_append(&bytes) {
-            return refused.into_response();
-        }
-    }
     parts.extensions.insert(caller);
-    let bytes = if served == Some((crate::protocols::Served::V1, Route::LogAppend)) {
-        crate::protocols::append_body(bytes.into())
-    } else {
-        bytes.into()
-    };
+    parts.extensions.insert(protocol);
     next.run(Request::from_parts(parts, Body::from(bytes)))
         .await
 }

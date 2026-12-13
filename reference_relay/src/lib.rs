@@ -192,8 +192,9 @@ async fn serve(
         download_ignore_range: cli.download_ignore_range,
     });
     let refusals = refusal::Refusals::parse(&cli.refuse_first)?;
-    // Protocol 3, and protocols 2 and 1 beside it until no released LastDB speaks them.
+    // Protocol 4, and protocols 3, 2 and 1 beside it until no released LastDB speaks them.
     let app = protocol_routes(Router::new(), Route::path);
+    let app = protocol_routes(app, relay_protocol::v3::path);
     let app = protocol_routes(app, relay_protocol::v2::path);
     let app = protocol_routes(app, relay_protocol::v1::path)
         // The object-store stand-in behind the presigned URLs; not protocol routes.

@@ -143,15 +143,18 @@ pub struct LogAppendRequest {
 }
 
 impl LogAppendRequest {
-    /// The same request with the types of protocol 2: every entry as it was read.
+    /// Convert one valid legacy payload to the current append type.
     #[must_use]
-    pub fn into_current(self) -> crate::LogAppendRequest {
-        crate::LogAppendRequest {
-            database_id: self.database_id,
-            entries: self
-                .entries
-                .map(|entries| entries.into_iter().map(|entry| entry.0).collect()),
-            segment: self.segment,
+    pub fn into_current(self) -> Option<crate::LogAppendRequest> {
+        match (self.entries, self.segment) {
+            (Some(entries), None) => Some(crate::LogAppendRequest::entries(
+                self.database_id,
+                entries.into_iter().map(|entry| entry.0).collect(),
+            )),
+            (None, Some(segment)) => {
+                Some(crate::LogAppendRequest::segment(self.database_id, segment))
+            }
+            _ => None,
         }
     }
 }

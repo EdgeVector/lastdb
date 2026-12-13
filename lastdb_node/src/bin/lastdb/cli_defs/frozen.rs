@@ -162,7 +162,13 @@ const FROZEN: &[Frozen] = &[
         "app publish",
         WITH_APP,
         &[
-            output("always", "AppPublishJson", false, "owner"),
+            output(
+                "without --prepare, --check or --dry-run",
+                "AppPublishJson",
+                false,
+                "owner",
+            ),
+            output("--prepare FILE --json", "PublishAppRequest", false, "cloud"),
             output("--check --json", "PublishCheckSummary", false, "owner"),
             JsonOut {
                 failure_type: Some(stringify!(PreviewFailed)),

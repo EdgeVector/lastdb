@@ -1,12 +1,10 @@
 //! Relay protocol 2 (`/relay/v2/`). Frozen.
 //!
-//! Protocol 2 is what every LastDB released before protocol 3 speaks. A relay serves it beside
-//! protocol 3 until no released LastDB speaks it; then this module is deleted, and nothing of
-//! protocol 3 changes. `v2/lastdb-cloud-relay-v2.openapi.json` is the document of protocol 2 as
-//! it was when protocol 3 began; `relay-v2-pin-proof` (CI job `contracts`) fails when the types
-//! here, or a type protocol 2 shares with protocol 3, no longer give that document. A change to a
-//! shared type that protocol 2 must not see is made by giving protocol 2 its own copy of the type
-//! here first.
+//! Protocol 2 is what earlier LastDB releases speak. A relay serves it beside protocols 3 and 4
+//! until no released LastDB speaks it; then this module is deleted, and neither later protocol
+//! changes. `v2/lastdb-cloud-relay-v2.openapi.json` is the document of protocol 2 as it was when
+//! protocol 3 began; `relay-v2-pin-proof` (CI job `contracts`) checks that this module still
+//! gives that document. Protocol 2 uses protocol 3's frozen request and answer types.
 //!
 //! What differs from protocol 3, and nothing else:
 //!
@@ -17,14 +15,17 @@
 //!   protocol 2 relay applies no bundle caps of the protocol ([`crate::check_bundle_caps`] is
 //!   protocol 3's).
 //!
-//! Every request and answer is the type of protocol 3: the bytes of a protocol 2 request and
-//! answer are the bytes of protocol 3, so a relay reads and writes both with the crate root types.
+//! Every request and answer uses the types of protocol 3: the bytes of a protocol 2 request and
+//! answer are the bytes of protocol 3.
 
 use app_identity_crypto::SigningKey;
 
 use crate::{
-    auth, ErrorAnswer, ErrorCode, Refusal, RequestHeaders, Route, SignInput, VerifiedCaller,
+    auth, Endpoint, ErrorAnswer, ErrorCode, LogAppendAnswer, LogReadRequest, Refusal,
+    RequestHeaders, Route, RouteInfo, SignInput, VerifiedCaller,
 };
+
+pub use crate::v3::{LogAppendRequest, LogReadAnswer, ReadItem};
 
 /// The protocol version a protocol 2 request names.
 pub const PROTOCOL: &str = "2";
@@ -83,7 +84,7 @@ pub fn sign_request_headers(
     auth::sign_for(PROTOCOL, key, input)
 }
 
-/// Verify the headers of a protocol 2 request, as `crate::verify_request` does for protocol 3.
+/// Verify the headers of a protocol 2 request, as `crate::verify_request` does for protocol 4.
 ///
 /// # Errors
 ///
@@ -108,6 +109,36 @@ pub fn error_answer(refusal: Refusal) -> ErrorAnswer {
     answer
 }
 
+/// `log.append` under protocol 2.
+#[derive(Clone, Copy, Debug)]
+pub struct LogAppend;
+
+impl Endpoint for LogAppend {
+    const ROUTE: Route = Route::LogAppend;
+    const INFO: RouteInfo = <crate::LogAppend as Endpoint>::INFO;
+    type Request = LogAppendRequest;
+    type Answer = LogAppendAnswer;
+
+    fn database_id(request: &Self::Request) -> &str {
+        &request.database_id
+    }
+}
+
+/// `log.read` under protocol 2.
+#[derive(Clone, Copy, Debug)]
+pub struct LogRead;
+
+impl Endpoint for LogRead {
+    const ROUTE: Route = Route::LogRead;
+    const INFO: RouteInfo = <crate::LogRead as Endpoint>::INFO;
+    type Request = LogReadRequest;
+    type Answer = LogReadAnswer;
+
+    fn database_id(request: &Self::Request) -> &str {
+        &request.database_id
+    }
+}
+
 /// The OpenAPI document of protocol 2, as `relay-v2-pin-proof` holds it against the committed
 /// one.
 #[cfg(feature = "schema")]
@@ -122,6 +153,6 @@ pub fn document() -> serde_json::Value {
             closed_entries: true,
             bundle_caps: false,
         },
-        &crate::openapi::contract_schema(),
+        &crate::v3::contract_schema(),
     )
 }

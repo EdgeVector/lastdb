@@ -1,6 +1,6 @@
 {
-  "api_version": 69,
-  "app_api_version": 3,
+  "api_version": 70,
+  "app_api_version": 4,
   "capabilities": [
     "atomic_owned_mutations_v1",
     "compound_alternate_keys_v1",
@@ -502,10 +502,16 @@
         ],
         "json": [
           {
-            "when": "always",
+            "when": "without --prepare, --check or --dry-run",
             "type": "AppPublishJson",
             "list": false,
             "document": "owner"
+          },
+          {
+            "when": "--prepare FILE --json",
+            "type": "PublishAppRequest",
+            "list": false,
+            "document": "cloud"
           },
           {
             "when": "--check --json",

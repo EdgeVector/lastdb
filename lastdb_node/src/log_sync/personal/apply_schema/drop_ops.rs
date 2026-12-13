@@ -134,7 +134,27 @@ async fn commit_drop_tx(
             let stored_decls = manager.replay_schema_declarations(name).await?;
             let prev_epoch = manager.replay_schema_epoch(name).await?;
             let held_before = manager.replay_schema_winner(name).await?;
-            let fields_before = manager.replay_schema_field_winners(name).await?;
+            let stored_schema = ctx.store.schema_manager().get_schema_metadata(name)?;
+            let fields_before = match (
+                stored_schema.as_ref(),
+                manager.replay_schema_field_winners(name).await?,
+            ) {
+                (Some(schema), Some(fields)) => {
+                    fields.validate_for_schema(schema)?;
+                    fields
+                }
+                (Some(_), None) => {
+                    return Err(SchemaError::InvalidData(
+                        "missing schema field provenance row".into(),
+                    ));
+                }
+                (None, Some(_)) => {
+                    return Err(SchemaError::InvalidData(
+                        "schema field provenance exists without a stored schema".into(),
+                    ));
+                }
+                (None, None) => SchemaReplayFieldWinners::default(),
+            };
             manager.accept_replay_schema_fence(name, stamp).await?;
             if prev_fence.is_some_and(|prev| &prev < stamp) {
                 manager.lower_replay_drop_schema(name, stamp).await?;
@@ -218,7 +238,11 @@ async fn classify_surviving_drop_in_scope(
         .as_ref()
         .map_or_else(|| stamp.clone(), |prev| prev.clone().max(stamp.clone()));
     let held = manager.replay_schema_winner(name).await?;
-    let stored_fields = manager.replay_schema_field_winners(name).await?;
+    let stored_fields = manager
+        .replay_schema_field_winners(name)
+        .await?
+        .ok_or_else(|| SchemaError::InvalidData("missing schema field provenance row".into()))?;
+    stored_fields.validate_for_schema(&stored)?;
     let pruned_target =
         SchemaCore::prune_fenced_update(&stored, held.as_ref(), &stored_fields, &fence)?
             .map(|(pruned, _)| pruned);
@@ -245,7 +269,11 @@ pub(super) async fn reconcile_fenced_fields(ctx: &Ctx<'_>, name: &str) -> Result
         return Ok(());
     };
     let held = manager.replay_schema_winner(name).await?;
-    let stored_fields = manager.replay_schema_field_winners(name).await?;
+    let stored_fields = manager
+        .replay_schema_field_winners(name)
+        .await?
+        .ok_or_else(|| SchemaError::InvalidData("missing schema field provenance row".into()))?;
+    stored_fields.validate_for_schema(&stored)?;
     let Some((pruned, next_winners)) =
         SchemaCore::prune_fenced_update(&stored, held.as_ref(), &stored_fields, &fence)?
     else {
