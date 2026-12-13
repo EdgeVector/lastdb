@@ -27,8 +27,11 @@ class TransportError(RuntimeError):
 class ApiError(RuntimeError):
     """The node refused an app request."""
 
-    def __init__(self, operation_id: str, status: int, envelope: Any):
+    def __init__(self, operation_id: str, status: int, envelope: Any, retry_after: Optional[int]):
         self.operation_id = operation_id
+        self.method = ROUTES[operation_id]["method"]
+        self.path = ROUTES[operation_id]["path"]
+        self.retry_after = retry_after
         self.status = status
         self.envelope = envelope
         error = envelope.get("error", {}) if isinstance(envelope, dict) else {}
@@ -216,6 +219,8 @@ class LastDbClient:
             response = connection.getresponse()
             raw = response.read()
             status = response.status
+            wait = (response.getheader("Retry-After") or "").strip()
+            retry_after = int(wait) if re.fullmatch(r"[0-9]{1,19}", wait) else None
         except (OSError, http.client.HTTPException) as error:
             raise TransportError(f"{route['method']} {path}: {error}") from error
         finally:
@@ -233,7 +238,7 @@ class LastDbClient:
             problem = _mismatch(SCHEMAS[reply], decoded, f"{operation_id} refusal")
             if problem:
                 raise ContractError(problem)
-            raise ApiError(operation_id, status, decoded)
+            raise ApiError(operation_id, status, decoded, retry_after)
         action = body.get("action") if body else None
         if isinstance(action, str):
             reply = route["action_replies"].get(action, reply)

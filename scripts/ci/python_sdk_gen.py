@@ -6,6 +6,8 @@ inside their app. The generated file is self-contained and has no runtime build 
 """
 
 import argparse
+import ast
+from graphlib import TopologicalSorter
 import json
 import pprint
 import sys
@@ -171,8 +173,10 @@ def py_type(schema):
 
 def render_types(schemas):
     lines = []
+    aliases = {}
     for name, schema in sorted(schemas.items()):
         if not isinstance(schema, dict) or schema.get("type") != "object" or not isinstance(schema.get("properties"), dict):
+            aliases[name] = py_type(schema)
             continue
         required = set(schema.get("required", []))
         optional = set(schema["properties"]) - required
@@ -192,6 +196,15 @@ def render_types(schemas):
         if not schema["properties"]:
             lines.append("    pass")
         lines.append("")
+    # Object annotations are postponed. Alias expressions are evaluated on import.
+    dependencies = {
+        name: sorted({node.id for node in ast.walk(ast.parse(value, mode="eval"))
+                      if isinstance(node, ast.Name) and node.id in aliases})
+        for name, value in aliases.items()
+    }
+    for name in TopologicalSorter(dependencies).static_order():
+        lines.append(f"{name} = {aliases[name]}")
+    lines.append("")
     return "\n".join(lines)
 
 

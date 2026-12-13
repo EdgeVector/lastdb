@@ -1767,7 +1767,7 @@ history in `scripts/app_namespace.json`.
 
 From a pinned LastDB checkout, run
 `python3 scripts/ci/python_sdk_gen.py --write --output /path/to/lastdb_app_python.py`.
-Ship the generated module with the app. Use Python 3.11 or newer and repeat
+Ship the generated module with the app. Use Python 3.9 or newer and repeat
 the command with `--check` in CI. Call `connect(app_id=...)`, then
 `client.check_version()` and `client.call(operation_id, request=...)`.
 The client validates requests, status codes and replies against the snapshot.
