@@ -3,7 +3,7 @@
 
 pub use crate::registry_rank::{
     RankDocumentDto, RankLinksDto, RankedAppDto, RankedSchemaDto, RANK_DOCUMENT_VERSION,
-    REGISTRY_RANK_PATH_TEMPLATE, REGISTRY_SIGNED_RANK_PATH_TEMPLATE,
+    REGISTRY_SIGNED_RANK_PATH_TEMPLATE,
 };
 pub use crate::registry_statements::{
     AppTarballStatement, EntrySignedFields, PublisherDelegationStatement,
@@ -28,12 +28,6 @@ pub const REGISTRY_APP_WITHDRAW_PATH_TEMPLATE: &str = "/v1/apps/{app_id}/withdra
 pub const REGISTRY_APP_REVOKE_PATH_TEMPLATE: &str = "/v1/apps/{app_id}/revoke";
 /// Registry health endpoint (`GET`).
 pub const REGISTRY_HEALTH_PATH: &str = "/v1/health";
-/// Public versioned release projection (`GET`, paired with `.sig`).
-pub const REGISTRY_RELEASE_LIST_PATH_TEMPLATE: &str =
-    "/v1/lists/{channel}/api/{api_version}/releases.json";
-/// Private versioned release projection (`GET`, paired with `.sig`).
-pub const REGISTRY_PRIVATE_RELEASE_LIST_PATH_TEMPLATE: &str =
-    "/v1/lists/private/{prefix}/{channel}/api/{api_version}/releases.json";
 /// Atomic public versioned catalogue and signature (`GET`).
 pub const REGISTRY_SIGNED_RELEASE_LIST_PATH_TEMPLATE: &str =
     "/v1/lists/{channel}/api/{api_version}/releases.signed.json";

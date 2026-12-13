@@ -50,6 +50,10 @@ pub mod error_fields {
     pub const ENTRIES_DEVICE_ID: &str = "entries.device_id";
     /// A member `data` entry's `lamport` order value is too far in the future.
     pub const ENTRIES_LAMPORT: &str = "entries.lamport";
+    /// A `bundle` entry's `blob_size` is zero or above `mutation_log::BUNDLE_BLOB_SIZE_MAX`.
+    pub const ENTRIES_BLOB_SIZE: &str = "entries.blob_size";
+    /// A `bundle` entry's `change_count` is zero or above `mutation_log::BUNDLE_CHANGE_COUNT_MAX`.
+    pub const ENTRIES_CHANGE_COUNT: &str = "entries.change_count";
 
     /// `segment` object is missing, duplicated with `entries`, or malformed.
     pub const SEGMENT: &str = "segment";

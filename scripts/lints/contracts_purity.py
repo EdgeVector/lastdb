@@ -44,7 +44,7 @@ CRATE_ALLOWED_DEPS: dict[str, frozenset[str]] = {
     "encrypted_mailbox": frozenset({"app_identity_crypto", "base64", "mutation_log", "serde", "serde_json", "sha2", "subtle", "thiserror", "zeroize"}),
     "lastdb_cloud_api": frozenset({"openapi_emit", "schemars", "serde", "serde_json", "usage_events"}),
     "lastdb_api": frozenset({"schemars", "serde", "serde_json"}),
-    "lastdb_api_openapi": frozenset({"lastdb_api", "openapi_emit", "schemars", "serde_json"}),
+    "lastdb_api_openapi": frozenset({"disk_format", "lastdb_api", "lastdb_cloud_api", "openapi_emit", "schemars", "serde_json"}),
     "mutation_log": frozenset({"app_identity_crypto", "base64", "schemars", "serde", "serde_json", "sha2", "thiserror"}),
     "openapi_emit": frozenset({"serde_json"}),
     "relay_protocol": frozenset({"app_identity_crypto", "base64", "mutation_log", "openapi_emit", "schemars", "serde", "serde_json", "sha2", "url"}),

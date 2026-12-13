@@ -11,7 +11,6 @@ use lastdb_cloud_api::registry::{
 use lastdb_node::profile::endpoints::{
     environment_for_registry_api_url, registry_index_url_for, Environment,
 };
-use serde::Serialize;
 use std::path::Path;
 
 pub(super) fn record_published_location(
@@ -55,26 +54,13 @@ pub(super) fn record_published_location(
 }
 
 /// What `lastdb app show --json` prints: the owner's registry documents as the registry sent
-/// them. Fields are declared in sorted order so the output keeps the key order it had when it
-/// was built as a JSON object.
-#[derive(Debug, Serialize)]
-struct AppShowSummary {
-    account: String,
-    app_id: String,
-    audience: String,
-    environment: &'static str,
-    index: Option<String>,
-    interfaces: Vec<OwnerAppInterface>,
-    key_rotations: Vec<SignedAppKeyRotation>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    list_url: Option<String>,
-    publisher_key: String,
-    revocations: Vec<SignedAppRevocation>,
-    saved: bool,
-    source: String,
-    status: String,
-    tarballs: Vec<OwnerAppTarball>,
-}
+/// them.
+type AppShowSummary = lastdb_api::cli::app_outputs::AppShowSummary<
+    OwnerAppInterface,
+    SignedAppKeyRotation,
+    SignedAppRevocation,
+    OwnerAppTarball,
+>;
 
 pub(super) fn show_owned_app(home: &Path, args: &OwnerAppArgs) -> Result<(), String> {
     if !registry::valid_app_id(&args.app_id) {
@@ -156,7 +142,7 @@ fn build_summary(
         account: meta.account,
         app_id: app_id.to_owned(),
         audience,
-        environment: reg_env.unwrap_or(target_env).as_str(),
+        environment: reg_env.unwrap_or(target_env).as_str().to_owned(),
         index,
         interfaces,
         key_rotations: owned.key_rotations,

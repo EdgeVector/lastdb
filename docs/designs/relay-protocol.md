@@ -101,20 +101,20 @@ rejects any **member** (non-owner) `data` entry whose
 ## Surface
 
 ```
-POST /relay/v2/log/append
-POST /relay/v2/log/read
-POST /relay/v2/log/streams
-POST /relay/v2/log/trim
-POST /relay/v2/blob/put
-POST /relay/v2/blob/get
-POST /relay/v2/blob/list
-POST /relay/v2/blob/drop
-POST /relay/v2/database/reset
-POST /relay/v2/log/changed
+POST /relay/v3/log/append
+POST /relay/v3/log/read
+POST /relay/v3/log/streams
+POST /relay/v3/log/trim
+POST /relay/v3/blob/put
+POST /relay/v3/blob/get
+POST /relay/v3/blob/list
+POST /relay/v3/blob/drop
+POST /relay/v3/database/reset
+POST /relay/v3/log/changed
 ```
 
-These are the routes of protocol 2. Protocol 1 has the same routes under `/relay/v1/`; see
-"Protocol 1" under "Contract rule" for what differs. A request names the protocol of its path.
+These are the routes of protocol 3. Protocols 1 and 2 have the same routes under `/relay/v1/`
+and `/relay/v2/`; see "Protocol 1" and "Protocol 2" under "Contract rule" for what differs. A request names the protocol of its path.
 
 Batching/caps match cloud-api. **Every** relay request is signed
 (`nodeSignature` + `X-LastDB-Relay-Protocol`), including reads.
@@ -131,7 +131,7 @@ is computed by `relay_protocol::sign_request_headers` and verified by `relay_pro
 
 | Header | Role |
 |---|---|
-| `X-LastDB-Relay-Protocol` | the protocol of the path: `"2"` (`relay_protocol::PROTOCOL`) under `/relay/v2/`, `"1"` under `/relay/v1/`; any other value → **426** `upgrade_required` |
+| `X-LastDB-Relay-Protocol` | the protocol of the path: `"3"` (`relay_protocol::PROTOCOL`) under `/relay/v3/`, `"2"` under `/relay/v2/`, `"1"` under `/relay/v1/`; any other value → **426** `upgrade_required` |
 | `X-LastDB-Node-Key` | caller’s non-weak Ed25519 public key (64 lowercase hex) |
 | `X-LastDB-Database-Id` | target database id (64 lowercase hex, must match body `database_id`) |
 | `X-LastDB-Device-Id` | caller’s device stream id (64 lowercase hex; required header, not signed or grant-gated) |
@@ -829,7 +829,7 @@ digest and length answers like the first.
 
 ## Contract rule
 
-The protocol is `relay_protocol::PROTOCOL`, `2`, under `/relay/v2/`. Within one protocol a
+The protocol is `relay_protocol::PROTOCOL`, `3`, under `/relay/v3/`. Within one protocol a
 change may only add: a new route, a new optional request field, a new answer field, a new error
 code. A removed or renamed field, a field made required, a changed type or a removed route is
 the next protocol under its own path prefix, served beside the one before it until no released
@@ -843,12 +843,26 @@ LastDB speaks that one.
   absent field, and the kind's own name as the `namespace` of a kind that has a fixed one. The
   schema says the same (`additionalProperties: false` on every kind and on every object inside
   an entry).
+- A bundle entry's `blob_size` is at most `mutation_log::BUNDLE_BLOB_SIZE_MAX` (64 MiB) and its
+  `change_count` at most `mutation_log::BUNDLE_CHANGE_COUNT_MAX` (10,000). The schema carries
+  both as maximums, generated from the constants, and every relay refuses an entry over them with
+  `relay_protocol::check_bundle_caps` (400, naming the field).
 - The version of the contract is `relay_protocol::PROTOCOL` and nothing else. There is no
   revision within a protocol, and a relay announces none.
 - A relay stores the entry its writer signed, in its closed form, under a row that names its
   own version: `relay_protocol::StoredRow`, `{"row": 1, "entry": {...}}` or `{"row": 1,
   "segment": {...}}`. The one exception is a row stored before rows named a version (a bare
   entry, or `{"segment": {...}}`), which `StoredRow::read_stored` reads.
+
+### Protocol 2
+
+Protocol 2 (`/relay/v2/`, `X-LastDB-Relay-Protocol: 2`) is `relay_protocol::v2`. It is frozen:
+`contracts/relay_protocol/v2/lastdb-cloud-relay-v2.openapi.json` is its document as it was when
+protocol 3 began, and `relay-v2-pin-proof` (job `contracts`) fails when the `v2` module no longer
+gives it. It differs from protocol 3 only in the path prefix and protocol value, and in the
+bundle caps: its schema has no maximums for `blob_size` and `change_count`, and a relay keeps the
+limits it had for protocol 2. The node of this release speaks protocol 2 through
+`relay_protocol::v2` until LastDB Cloud serves protocol 3; the next release speaks protocol 3.
 
 ### Protocol 1
 

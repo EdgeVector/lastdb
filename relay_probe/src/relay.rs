@@ -1,6 +1,5 @@
-//! Relay client: OpenAPI `nodeSignature` over `log.*` and `blob.*`. The presigned transfers go
-//! through [`relay_transfer`], the node's own uploader and downloader, so this probe measures
-//! what users run.
+//! Relay client: OpenAPI `nodeSignature` over `log.*` and `blob.*`. Presigned transfers go through
+//! [`relay_transfer`], the node's own uploader and downloader: what users run.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -35,21 +34,23 @@ pub fn http_client() -> Result<reqwest::Client, String> {
         .map_err(|e| format!("http client: {e}"))
 }
 
-// One line of `log.streams`.
-pub use relay_protocol::StreamHead;
+pub use relay_protocol::StreamHead; // One line of `log.streams`.
 
-/// The probe speaks relay protocol 2 with `LASTDB_RELAY_PROBE_PROTOCOL=2`, else 1, which every
-/// deployed relay serves. Only the path and the signed protocol differ; answers are the same.
-fn speaks_v2() -> bool {
-    std::env::var("LASTDB_RELAY_PROBE_PROTOCOL").is_ok_and(|protocol| protocol == "2")
+/// `LASTDB_RELAY_PROBE_PROTOCOL` `3` or `2`, else `1`; only path and signed protocol differ.
+fn protocol() -> &'static str {
+    match std::env::var("LASTDB_RELAY_PROBE_PROTOCOL").as_deref() {
+        Ok("3") => relay_protocol::PROTOCOL,
+        Ok("2") => relay_protocol::v2::PROTOCOL,
+        _ => relay_protocol::v1::PROTOCOL,
+    }
 }
 
 /// The path of `route` under the protocol the probe speaks.
 fn route_path(route: Route) -> &'static str {
-    if speaks_v2() {
-        route.path()
-    } else {
-        relay_protocol::v1::path(route)
+    match protocol() {
+        relay_protocol::PROTOCOL => route.path(),
+        relay_protocol::v2::PROTOCOL => relay_protocol::v2::path(route),
+        _ => relay_protocol::v1::path(route),
     }
 }
 
@@ -370,10 +371,10 @@ impl RelayClient {
     /// [`relay_protocol::signed_message`] signed by this client's node key.
     fn sign_headers(&self, path: &str, raw: &[u8]) -> [(&'static str, String); 8] {
         let nonce = nonce_hex();
-        let sign = if speaks_v2() {
-            relay_protocol::sign_request_headers
-        } else {
-            relay_protocol::v1::sign_request_headers
+        let sign = match protocol() {
+            relay_protocol::PROTOCOL => relay_protocol::sign_request_headers,
+            relay_protocol::v2::PROTOCOL => relay_protocol::v2::sign_request_headers,
+            _ => relay_protocol::v1::sign_request_headers,
         };
         sign(
             &self.signing_key,

@@ -6,7 +6,7 @@ use super::http_metrics::record_attempt;
 
 use app_identity_crypto::{hex_lower, SigningKey};
 use relay_protocol::{
-    sign_request_headers, Endpoint, ErrorAnswer, ErrorCode, LogRead, LogReadRequest, SignInput,
+    v2::sign_request_headers, Endpoint, ErrorAnswer, ErrorCode, LogRead, LogReadRequest, SignInput,
 };
 
 use super::RelayClient;
@@ -125,7 +125,7 @@ impl RelayClient {
         &self,
         request: &E::Request,
     ) -> Result<(E::Answer, bool), CallError> {
-        let path = E::ROUTE.path();
+        let path = relay_protocol::v2::path(E::ROUTE);
         let database_id = E::database_id(request);
         self.permanent
             .lock()

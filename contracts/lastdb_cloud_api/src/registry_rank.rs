@@ -9,8 +9,6 @@ use serde::{Deserialize, Serialize};
 /// rank is filed under. This is the object a node reads.
 pub const REGISTRY_SIGNED_RANK_PATH_TEMPLATE: &str =
     "/v1/rank/{channel}/api/{api_version}/rank.signed.json";
-/// Signed schema/app dependency rank document path template (`GET`, paired with `.sig`).
-pub const REGISTRY_RANK_PATH_TEMPLATE: &str = "/v1/rank/{channel}/api/{api_version}.json";
 /// Supported signed rank document grammar version.
 pub const RANK_DOCUMENT_VERSION: u32 = 1;
 

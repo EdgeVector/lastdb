@@ -58,10 +58,10 @@ Who checks which number:
 | Path | Contract | Generated Snapshot(s) |
 |---|---|---|
 | `contracts/lastdb_api/` | The LastDB wire format: every route of the app socket (`/v1/*`, `/v1/x/*`) and the owner socket (`/health`, `/api/*`, `/api/databases/{database}/*`) as a marker type in `route.rs` (`ROUTES`), every request and reply body, the one `ErrorEnvelope`, the app manifest (`AppManifest`), the launch environment (`LaunchEnvironment`), versions, capabilities, extensions, and limits | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json`, `lastdb-api-surface.json` |
-| `contracts/relay_protocol/` | The relay protocol (protocol 2, `/relay/v2/`): HTTP routes as marker types in `ROUTES`, headers, bodies, errors, `SnapshotManifest`, the stored row (`StoredRow`), and trim/drop rules; OpenAPI `paths` come from `ROUTES`. `relay_protocol::v1` is protocol 1 (`/relay/v1/`), frozen and pinned by `v1/lastdb-cloud-relay-v1.openapi.json` (`relay-v1-pin-proof`) | `lastdb-cloud-relay.openapi.json` |
+| `contracts/relay_protocol/` | The relay protocol (protocol 3, `/relay/v3/`): HTTP routes as marker types in `ROUTES`, headers, bodies, errors, the bundle caps, `SnapshotManifest`, the stored row (`StoredRow`), and trim/drop rules; OpenAPI `paths` come from `ROUTES`. `relay_protocol::v1` is protocol 1 (`/relay/v1/`) and `relay_protocol::v2` is protocol 2 (`/relay/v2/`), each frozen and pinned by `v1/lastdb-cloud-relay-v1.openapi.json` and `v2/lastdb-cloud-relay-v2.openapi.json` (`relay-v1-pin-proof`, `relay-v2-pin-proof`) | `lastdb-cloud-relay.openapi.json` |
 | `contracts/mutation_log/` | Signed log entry wire format (`SignedEntry`, 9 kinds), its closed form and the one outcome of an unknown kind (`read_closed_entry`, `EntryReadError::NewerLastDb`), binary signing layout (vectors in `contracts/relay_protocol/vectors/signing.json`), `AcceptEntry`, and grant book | Embedded into `lastdb-cloud-relay.openapi.json` via feature `schema` |
 | `contracts/lastdb_cloud_api/` | Non-relay LastDB Cloud HTTP API as marker types in `route.rs` (`ROUTES`): device self-registration, billing/payments, developer API keys (including `POST /api/developer/validate-key`), anonymous `POST /v1/usage` (`usage_events::UsageEvent`), app registry publish/inspect/withdraw, signed static list/rank/node release documents, and contract-only encrypted mailbox upload (`mailbox.rs`; paid accounts; write-once `m/<address>`, owner-bound `d/<address>`, address-bound vouchers; public read URLs). Every refusal is the one `CloudApiError` (`error.rs`). The validated account scalars (`scalar.rs`: account identity, 64-hex id and digest, decimal integer) have no route of their own. OpenAPI `paths` come from `ROUTES`. | `lastdb-cloud.openapi.json` |
-| `contracts/usage_events/` | The one allowlist of anonymous usage events: each event, key and value comes from a fixed list, and nothing holds free text. The client builds every event through it and LastDB Cloud rejects any other. | In `lastdb-cloud.openapi.json` as the body of `POST /v1/usage` |
+| `contracts/usage_events/` | The one allowlist of anonymous usage events: each event, key and value comes from a fixed list, and nothing holds free text. The client builds every event through it and LastDB Cloud rejects any other. The schema of `UsageEvent` is built from the same lists: one closed `oneOf` branch per event, with its event name, its property keys and their values, and `channel`, `os` and `arch` as closed enums. | In `lastdb-cloud.openapi.json` as the body of `POST /v1/usage` |
 | `contracts/lastdb_api_openapi/` | Unpublished generator that emits the app and owner OpenAPI snapshots from `lastdb_api` types and `ROUTES`. | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json` |
 | `contracts/openapi_emit/` | Shared route-table-to-OpenAPI helpers and the one schemars normalizer (`anyOf`→`oneOf`, `x-lastdb-keep-any-of`, `$ref` rewrite) used by `lastdb_api_openapi`, `lastdb_cloud_api`, and `relay_protocol`. Not published. | None; consumed by the three OpenAPI emitters |
 | `contracts/encrypted_mailbox/` | Generic encrypted mailbox and Deliver: fixed object addresses, secrets, Deliver links, the object envelope, seal framing, and header-bound signing checks. Pure Rust, no I/O or invitation policy. | None for this crate. The upload, voucher, and legacy-named invite-upload transport routes are in `lastdb-cloud.openapi.json`. |
@@ -126,13 +126,14 @@ registry app.
    under [Declared exceptions](#declared-exceptions), and no others.
 5. **CLI `--json` is contract:** a CLI `--json` output that programs read is a closed type of
    `contracts/lastdb_api/` and is in `lastdb-owner-api.openapi.json`, so a change to it bumps
-   `API_VERSION` like any socket type. The outputs live in `cli/` (`app`, `app_local`, `cloud`,
-   `developer`, `home`, `node`, `upgrade`), plus `CliStatusJson`, `CliOpsJson` (also served as
+   `API_VERSION` like any socket type. The outputs live in `cli/` (`app`, `app_local`,
+   `app_outputs`, `cloud`, `developer`, `home`, `node`, `upgrade`), plus `CliStatusJson`, `CliOpsJson` (also served as
    `GET /api/ops`) and `CliOpsSinceJson` in `sdk_routes.rs`. The CLI prints these types and
    defines no output struct of its own named `*Json`, `*Report` or `*Output`
-   (`scripts/lints/contract_use.py`). The only CLI outputs outside the contract are the ones that
-   embed whole documents of other crates (signed registry listings, install receipts, signed
-   revocations, advisor findings); a small output restates the fields it prints instead.
+   (`scripts/lints/contract_use.py`). An output that embeds a whole document of another contract
+   (an install receipt, a signed registry document) takes that document as a type parameter
+   (`cli/app_outputs.rs`), and the owner OpenAPI generator fills it with the contract type; a
+   small output restates the fields it prints instead.
 6. **Generated SDKs:** the TypeScript SDK and the Rust client are generated from the snapshots
    and have the same methods. The only hand-written code in each is one transport function.
 7. **Unused surface is deleted.** A route, command or type nothing uses is removed, not kept for
@@ -193,29 +194,25 @@ These exist, and no others:
 The rules above are the target. These parts of this repository do not meet them yet; each
 changes a snapshot, so each moves its contract's number when it lands:
 
-- Relay protocol 2 is closed (`SignedEntry` and everything inside it, no revision, a required
-  manifest `version`, a versioned stored row). The node of this repository speaks protocol 2
-  only, and reads the entries it stored in their closed form. The reference relay and LastDB
-  Cloud serve protocol 1 beside protocol 2 for the LastDB builds released before, which speak
-  protocol 1 (`relay_protocol::v1`, `mutation_log::v1`, which read an entry openly). The `v1`
-  modules, `contracts/relay_protocol/v1/` and `relay-v1-pin-proof` are deleted when no released
-  LastDB speaks protocol 1.
+- Relay protocol 3 (`/relay/v3/`, `relay_protocol::PROTOCOL`) adds the bundle caps
+  (`mutation_log::BUNDLE_BLOB_SIZE_MAX`, `BUNDLE_CHANGE_COUNT_MAX`) as schema maximums of a
+  bundle entry's `blob_size` and `change_count`, generated from the constants; every relay
+  enforces them with `relay_protocol::check_bundle_caps`. Protocols 1 and 2 are frozen modules,
+  `relay_protocol::v1` (`/relay/v1/`, with `mutation_log::v1`, which reads an entry openly) and
+  `relay_protocol::v2` (`/relay/v2/`, closed entries), each pinned by a committed document and
+  checked by `relay-v1-pin-proof` / `relay-v2-pin-proof` in the contracts job. A relay serves
+  all three side by side for the LastDB builds released before. The node of this repository
+  still speaks protocol 2 through `relay_protocol::v2` until LastDB Cloud serves protocol 3. A
+  frozen module is deleted when no released LastDB speaks it.
 - A developer API key has two spellings, `ldc_` and the older `em_`. The node and LastDB Cloud
   accept both until every `em_` key in use is replaced; then the `em_` spelling is removed
   from both in one Cloud API version.
-- The diagnostic `releases.json` and `releases.json.sig` routes serve the catalogue a second
-  time beside `releases.signed.json`. No node reads them.
-- The detached rank routes `/v1/rank/{channel}/api/{api_version}.json` and `.json.sig` are
-  declared, and the registry does not serve them (403). A node reads only
-  `rank.signed.json`. Their removal is a change and needs the next `CLOUD_API_VERSION`.
-- Six `--json` types of frozen commands are private types of the CLI and in no contract
-  document: `StatusRow` (`app status`), `UpgradeRow` (`app upgrade`), `PublishCheckSummary`
-  and `PreviewSummary` (`app publish --check`, `--dry-run`), `SchemaFindings` (`app review`)
-  and `AppShowSummary` (`app show`). The frozen list names them with no document, so the gate
-  cannot compare their schemas. The verbs of `lastdb dev` are a Python program and are not in
-  the list either.
-- `disk_format::layout::UPGRADE_BEFORE_ADOPT_FILE` names a file that only the deleted
-  `lastdb service adopt` wrote.
+- The six `--json` types of frozen commands that embed another contract's document
+  (`StatusRow`, `UpgradeRow`, `PublishCheckSummary`, `PreviewSummary`, `SchemaFindings`,
+  `AppShowSummary`) are closed types of `lastdb_api::cli::app_outputs` and are in
+  `lastdb-owner-api.openapi.json`, but the frozen list still names them with no document, so
+  the gate does not compare their schemas yet. The verbs of `lastdb dev` are a Python program
+  and are not in the list either.
 
 ## Encrypted mailbox
 

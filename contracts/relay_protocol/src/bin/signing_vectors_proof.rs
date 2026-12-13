@@ -10,9 +10,9 @@
 //! build does not know, and the refusals of the closed form.
 //!
 //! A request vector names its protocol: the signed message of a request holds the path and the
-//! protocol, so protocol 1 and protocol 2 have vectors of their own, each checked with the
-//! functions of its protocol. A signed entry is the same under both: the same entry vectors are
-//! read with the closed reader of protocol 2 and the open reader of protocol 1, and both give
+//! protocol, so protocols 1, 2 and 3 have vectors of their own, each checked with the functions
+//! of its protocol. A signed entry is the same under all three: the same entry vectors are read
+//! with the closed reader of protocols 2 and 3 and the open reader of protocol 1, and both give
 //! the same entry, so the same signed bytes and the same hash.
 
 use std::collections::BTreeSet;
@@ -23,8 +23,8 @@ use mutation_log::{
     verify_entry_signature, DatabaseId, EntryKind, EntryReadError, SignedEntry,
 };
 use relay_protocol::{
-    decode_hex32, headers, newer_kind_in_read, newer_kind_in_segment, v1, Refusal, RequestHeaders,
-    Route, SignInput, VerifiedCaller,
+    decode_hex32, headers, newer_kind_in_read, newer_kind_in_segment, v1, v2, Refusal,
+    RequestHeaders, Route, SignInput, VerifiedCaller,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -158,13 +158,20 @@ struct Protocol {
     verify: fn(&RequestHeaders<'_>, &str, &[u8], u64) -> Result<VerifiedCaller, Refusal>,
 }
 
-const PROTOCOLS: [Protocol; 2] = [
+const PROTOCOLS: [Protocol; 3] = [
     Protocol {
         name: relay_protocol::PROTOCOL,
         route: Route::from_path,
         message: relay_protocol::signed_message,
         sign: relay_protocol::sign_request_headers,
         verify: relay_protocol::verify_request,
+    },
+    Protocol {
+        name: v2::PROTOCOL,
+        route: v2::route_from_path,
+        message: v2::signed_message,
+        sign: v2::sign_request_headers,
+        verify: v2::verify_request,
     },
     Protocol {
         name: v1::PROTOCOL,
@@ -311,7 +318,7 @@ fn check_closed_form(birth: &Value, data: &Value) {
     let extra = with(birth, "extra", Value::from(1));
     assert!(
         serde_json::from_value::<SignedEntry>(extra.clone()).is_err(),
-        "protocol 2 refuses an entry with an unknown field"
+        "protocols 2 and 3 refuse an entry with an unknown field"
     );
     assert_eq!(
         serde_json::from_value::<v1::SignedEntry>(extra)
@@ -377,7 +384,7 @@ fn main() {
     check_closed_form(entry_of(EntryKind::Birth), entry_of(EntryKind::Data));
 
     println!(
-        "relay signing vectors proof: {} signed entries of {} kinds (the same bytes under protocol 1 and 2) and {} relay requests of protocols 2 and 1 match the committed bytes",
+        "relay signing vectors proof: {} signed entries of {} kinds (the same bytes under protocols 1, 2 and 3) and {} relay requests of protocols 3, 2 and 1 match the committed bytes",
         vectors.entries.len(),
         kinds.len(),
         vectors.requests.len()

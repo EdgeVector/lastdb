@@ -24,6 +24,10 @@ fn component_schemas() -> Map<String, Value> {
     let _ = generator.subschema_for::<crate::node_release::Release>();
     let _ = generator.subschema_for::<crate::node_release::Binary>();
     let _ = generator.subschema_for::<crate::node_release::Rollout>();
+    // The payloads of the signed list and rank envelopes. No route serves them bare; a
+    // reader decodes them from `SignedInterfaceListEnvelope.payload`.
+    let _ = generator.subschema_for::<crate::registry::VersionedInterfaceListDoc>();
+    let _ = generator.subschema_for::<crate::registry::RankDocumentDto>();
     normalize::schemas(generator.definitions().clone())
 }
 

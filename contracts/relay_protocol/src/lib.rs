@@ -19,7 +19,8 @@
 //! does a signed entry. A relay serves every protocol a released LastDB speaks and answers any
 //! other with 426 `upgrade_required`.
 //!
-//! Protocol 1 (`/relay/v1/`) is [`v1`]: frozen, and deleted once no released LastDB speaks it.
+//! Protocol 1 (`/relay/v1/`) is [`v1`] and protocol 2 (`/relay/v2/`) is [`v2`]: each frozen,
+//! and deleted once no released LastDB speaks it. The crate root is protocol 3 (`/relay/v3/`).
 //!
 //! Signed log entries are defined in `contracts/mutation_log` (`mutation_log::SignedEntry`) and
 //! included in the generated OpenAPI document under feature `schema`. There is no `lease` kind:
@@ -41,6 +42,7 @@ mod reset;
 mod segment;
 mod stored;
 pub mod v1;
+pub mod v2;
 mod validate;
 
 pub use auth::*;
@@ -57,7 +59,7 @@ pub use stored::*;
 
 /// The protocol version every request names in [`headers::PROTOCOL`]. It is the one version of
 /// this contract: there is no revision within a protocol, and a relay announces none.
-pub const PROTOCOL: &str = "2";
+pub const PROTOCOL: &str = "3";
 
 /// The request headers. Every request carries all of them: the relay checks the signature over
 /// [`signed_message`] before it reads the body.
@@ -151,16 +153,16 @@ impl Route {
     #[must_use]
     pub const fn path(self) -> &'static str {
         match self {
-            Self::LogAppend => "/relay/v2/log/append",
-            Self::LogRead => "/relay/v2/log/read",
-            Self::LogStreams => "/relay/v2/log/streams",
-            Self::LogTrim => "/relay/v2/log/trim",
-            Self::BlobPut => "/relay/v2/blob/put",
-            Self::BlobGet => "/relay/v2/blob/get",
-            Self::BlobList => "/relay/v2/blob/list",
-            Self::BlobDrop => "/relay/v2/blob/drop",
-            Self::DatabaseReset => "/relay/v2/database/reset",
-            Self::LogChanged => "/relay/v2/log/changed",
+            Self::LogAppend => "/relay/v3/log/append",
+            Self::LogRead => "/relay/v3/log/read",
+            Self::LogStreams => "/relay/v3/log/streams",
+            Self::LogTrim => "/relay/v3/log/trim",
+            Self::BlobPut => "/relay/v3/blob/put",
+            Self::BlobGet => "/relay/v3/blob/get",
+            Self::BlobList => "/relay/v3/blob/list",
+            Self::BlobDrop => "/relay/v3/blob/drop",
+            Self::DatabaseReset => "/relay/v3/database/reset",
+            Self::LogChanged => "/relay/v3/log/changed",
         }
     }
 

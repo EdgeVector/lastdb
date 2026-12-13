@@ -10,6 +10,14 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "schema")]
+mod schema;
+
+/// Largest accepted `os_major` value, exclusive.
+pub const OS_MAJOR_LIMIT: u64 = 1000;
+/// Longest accepted `version` string, in bytes.
+pub const MAX_VERSION_BYTES: usize = 64;
+
 /// Largest accepted request body, in bytes.
 pub const MAX_BODY_BYTES: usize = 2048;
 
@@ -180,9 +188,10 @@ impl From<&str> for PropValue {
     }
 }
 
-/// The request body of `POST /v1/usage`: one event in its envelope.
+/// The request body of `POST /v1/usage`: one event in its envelope. Its JSON Schema is
+/// built from [`EVENTS`], [`CHANNELS`], [`OS_NAMES`] and [`ARCHES`] (see `schema.rs`), so
+/// the contract document lists every allowed value and nothing restates the list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct UsageEvent {
     pub install_id: String,
@@ -284,7 +293,7 @@ pub fn is_uuid_v4(s: &str) -> bool {
 
 fn is_version(s: &str) -> bool {
     !s.is_empty()
-        && s.len() <= 64
+        && s.len() <= MAX_VERSION_BYTES
         && s.starts_with(|c: char| c.is_ascii_alphanumeric())
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
@@ -334,7 +343,7 @@ pub fn validate(body: &UsageEvent) -> Result<(), Rejected> {
             return reject(format!("{key} is outside its list"));
         }
     }
-    if body.os_major >= 1000 {
+    if body.os_major >= OS_MAJOR_LIMIT {
         return reject("os_major is not a small integer");
     }
     match &body.props {

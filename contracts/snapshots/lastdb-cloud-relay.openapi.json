@@ -1252,12 +1252,14 @@
               },
               "blob_size": {
                 "description": "Encrypted blob length in bytes.",
-                "minimum": 0,
+                "maximum": 67108864,
+                "minimum": 1,
                 "type": "integer"
               },
               "change_count": {
                 "description": "Inner direct data changes (must match decrypted body).",
-                "minimum": 0,
+                "maximum": 10000,
+                "minimum": 1,
                 "type": "integer"
               },
               "database_id": {
@@ -2125,11 +2127,11 @@
   "info": {
     "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types under `contracts/relay_protocol` or `contracts/mutation_log`. Behavior: docs/designs/relay-protocol.md. Every request object and every answer object is closed: an unknown field is refused.",
     "title": "LastDB relay protocol",
-    "version": "2"
+    "version": "3"
   },
   "openapi": "3.1.0",
   "paths": {
-    "/relay/v2/blob/drop": {
+    "/relay/v3/blob/drop": {
       "post": {
         "operationId": "blobDrop",
         "parameters": [
@@ -2138,7 +2140,7 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
-              "const": "2",
+              "const": "3",
               "type": "string"
             }
           },
@@ -2302,7 +2304,7 @@
         "summary": "Drop named blobs (publisher only)."
       }
     },
-    "/relay/v2/blob/get": {
+    "/relay/v3/blob/get": {
       "post": {
         "operationId": "blobGet",
         "parameters": [
@@ -2311,7 +2313,7 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
-              "const": "2",
+              "const": "3",
               "type": "string"
             }
           },
@@ -2465,7 +2467,7 @@
         "summary": "Get a presigned download of one blob."
       }
     },
-    "/relay/v2/blob/list": {
+    "/relay/v3/blob/list": {
       "post": {
         "operationId": "blobList",
         "parameters": [
@@ -2474,7 +2476,7 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
-              "const": "2",
+              "const": "3",
               "type": "string"
             }
           },
@@ -2618,7 +2620,7 @@
         "summary": "List the committed blobs of a database."
       }
     },
-    "/relay/v2/blob/put": {
+    "/relay/v3/blob/put": {
       "post": {
         "operationId": "blobPut",
         "parameters": [
@@ -2627,7 +2629,7 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
-              "const": "2",
+              "const": "3",
               "type": "string"
             }
           },
@@ -2791,7 +2793,7 @@
         "summary": "Begin or commit the upload of one blob."
       }
     },
-    "/relay/v2/database/reset": {
+    "/relay/v3/database/reset": {
       "post": {
         "operationId": "databaseReset",
         "parameters": [
@@ -2800,7 +2802,7 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
-              "const": "2",
+              "const": "3",
               "type": "string"
             }
           },
@@ -2954,7 +2956,7 @@
         "summary": "Erase a personal database with no tombstone (publisher only)."
       }
     },
-    "/relay/v2/log/append": {
+    "/relay/v3/log/append": {
       "post": {
         "operationId": "logAppend",
         "parameters": [
@@ -2963,7 +2965,7 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
-              "const": "2",
+              "const": "3",
               "type": "string"
             }
           },
@@ -3127,7 +3129,7 @@
         "summary": "Store signed entries, or one log segment, on the caller's stream."
       }
     },
-    "/relay/v2/log/changed": {
+    "/relay/v3/log/changed": {
       "post": {
         "operationId": "logChanged",
         "parameters": [
@@ -3136,7 +3138,7 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
-              "const": "2",
+              "const": "3",
               "type": "string"
             }
           },
@@ -3280,7 +3282,7 @@
         "summary": "One version for each of up to 64 databases the caller reads."
       }
     },
-    "/relay/v2/log/read": {
+    "/relay/v3/log/read": {
       "post": {
         "operationId": "logRead",
         "parameters": [
@@ -3289,7 +3291,7 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
-              "const": "2",
+              "const": "3",
               "type": "string"
             }
           },
@@ -3453,7 +3455,7 @@
         "summary": "Read one writer's entries."
       }
     },
-    "/relay/v2/log/streams": {
+    "/relay/v3/log/streams": {
       "post": {
         "operationId": "logStreams",
         "parameters": [
@@ -3462,7 +3464,7 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
-              "const": "2",
+              "const": "3",
               "type": "string"
             }
           },
@@ -3606,7 +3608,7 @@
         "summary": "List stream heads by writer and device."
       }
     },
-    "/relay/v2/log/trim": {
+    "/relay/v3/log/trim": {
       "post": {
         "operationId": "logTrim",
         "parameters": [
@@ -3615,7 +3617,7 @@
             "name": "X-LastDB-Relay-Protocol",
             "required": true,
             "schema": {
-              "const": "2",
+              "const": "3",
               "type": "string"
             }
           },
