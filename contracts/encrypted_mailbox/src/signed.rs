@@ -262,18 +262,6 @@ impl<T: StandaloneBody> Signed<T> {
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, ContractError> {
         self.canonical_bytes_inner(MAX_DELIVER_OBJECT_BYTES)
     }
-
-    pub(crate) fn verify_opened(
-        &self,
-        opened: &[u8],
-        non_canonical_field: &'static str,
-    ) -> Result<(), ContractError> {
-        self.verify_inner(
-            None,
-            Some((opened, non_canonical_field)),
-            MAX_DELIVER_OBJECT_BYTES,
-        )
-    }
 }
 
 impl<T: ObjectBody> Signed<T> {
