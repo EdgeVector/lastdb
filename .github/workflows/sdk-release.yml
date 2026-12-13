@@ -32,6 +32,7 @@ on:
       - 'scripts/lints/sdk_interface.py'
       - 'scripts/release/sdk_package_check.py'
       - 'scripts/release/sdk_publish_gate.py'
+      - 'scripts/release/sdk_npm_download.py'
       - 'scripts/release/nightly_package.py'
       - 'scripts/release/nightly_probe.py'
       - 'scripts/release/packaged_sdks.py'
@@ -57,6 +58,7 @@ on:
       - 'scripts/lints/sdk_interface.py'
       - 'scripts/release/sdk_package_check.py'
       - 'scripts/release/sdk_publish_gate.py'
+      - 'scripts/release/sdk_npm_download.py'
       - 'scripts/release/nightly_package.py'
       - 'scripts/release/nightly_probe.py'
       - 'scripts/release/packaged_sdks.py'
@@ -243,7 +245,7 @@ jobs:
        (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
        (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 50
     permissions:
       contents: read
       checks: read
@@ -312,6 +314,17 @@ jobs:
           set -euo pipefail
           echo "Publishing with trusted publishing (GitHub OIDC)"
           npm publish "$RUNNER_TEMP/sdk-artifact/$TARBALL_NAME" --provenance --access public
+      - name: Verify public npm download
+        env:
+          ALREADY: ${{ steps.npm_state.outputs.present }}
+          DIGEST: ${{ needs.check.outputs.tarball_sha256 }}
+        run: |
+          set -euo pipefail
+          if [ "$ALREADY" = "true" ]; then
+            python3 scripts/release/sdk_npm_download.py
+          else
+            python3 scripts/release/sdk_npm_download.py --sha256 "$DIGEST"
+          fi
       - name: Summary
         working-directory: lastdb_app_sdk
         env:
