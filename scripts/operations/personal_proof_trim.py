@@ -149,8 +149,8 @@ def transient(status, answer):
             or (status == 429 and str(answer.get("field", "")).startswith("provider.")))
 
 
-# The relay protocol the node speaks (`relay_protocol::PROTOCOL`); every path below is under `/relay/v2/`.
-RELAY_PROTOCOL = "2"
+# The relay protocol the node speaks (`relay_protocol::PROTOCOL`); every path below is under `/relay/v3/`.
+RELAY_PROTOCOL = "3"
 
 
 def relay_post(relay, device, database, node_hex, path, body):
@@ -206,11 +206,11 @@ def late_repeat(relay, a, database, newest, kept):
     before = stored_seqs(directory)
     for repeated in (seq, seq - 3):
         require(repeated in kept, f"the proof kept no entry {repeated} of A from before the trim")
-        status, answer = relay_post(relay, a, database, node_hex, "/relay/v2/log/append",
+        status, answer = relay_post(relay, a, database, node_hex, "/relay/v3/log/append",
                                     {"database_id": database, "entries": [kept[repeated]]})
         require(status == 200 and answer.get("duplicate") is True, f"a repeat of entry {repeated}: {status} {answer!r}")
         require(not (directory / f"{repeated}.json").exists(), f"the relay stored entry {repeated} again below the floor")
-        status, answer = relay_post(relay, a, database, node_hex, "/relay/v2/log/read",
+        status, answer = relay_post(relay, a, database, node_hex, "/relay/v3/log/read",
                                     {"database_id": database, "writer_key": node_hex, "device_id": a.device_id(),
                                      "from_seq": repeated, "limit": 1})
         require(status == 410 and answer.get("code") == "trimmed", f"a read at entry {repeated}: {status} {answer!r}")
