@@ -185,7 +185,7 @@ pub(super) async fn fetch_manifest(
         return Err("the snapshot entry names a manifest of an unusable length".into());
     }
     let raw = client.blob_get_bytes(database_id, sha256, bytes).await?;
-    let list: Manifest = serde_json::from_slice(&raw).map_err(|_| "the manifest is invalid")?;
+    let list = Manifest::read_stored(&raw).map_err(|_| "the manifest is invalid")?;
     manifest::validate_native(&list)?;
     Ok(list)
 }

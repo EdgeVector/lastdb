@@ -47,7 +47,7 @@ pub(super) fn manifest_to_disk(manifest: &Manifest) -> SnapshotManifestFile {
         files,
     } = manifest;
     SnapshotManifestFile {
-        version: *version,
+        version: Some(*version),
         upload_id: upload_id.clone(),
         files: files
             .iter()
@@ -73,7 +73,9 @@ pub(super) fn manifest_from_disk(file: SnapshotManifestFile) -> Manifest {
         files,
     } = file;
     Manifest {
-        version,
+        // A manifest kept before manifests named their version reads as that version, as
+        // `SnapshotManifest::read_stored` reads one from the relay.
+        version: version.unwrap_or(relay_protocol::MANIFEST_VERSION),
         upload_id,
         files: files
             .into_iter()

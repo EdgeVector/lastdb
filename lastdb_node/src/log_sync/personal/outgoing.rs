@@ -304,7 +304,7 @@ async fn next_batch(
 /// this device signed at that position, and name the file the spool holds.
 fn signed_entry(ctx: &Ctx<'_>, item: Entry) -> Result<(SignedEntry, Option<EntryFile>), String> {
     const BAD: &str = "a spool entry is not a signed entry of this device";
-    let entry = mutation_log::v1::from_slice(&item.signed).map_err(|_| BAD.to_owned())?;
+    let entry = serde_json::from_slice::<SignedEntry>(&item.signed).map_err(|_| BAD.to_owned())?;
     let header = entry.header();
     if header.database_id != ctx.database
         || header.writer_seq != item.sequence

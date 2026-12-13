@@ -275,7 +275,7 @@ async fn collect_from_spool(
                 return Ok(());
             }
             after = item.sequence;
-            let entry = mutation_log::v1::from_slice(&item.signed)
+            let entry = serde_json::from_slice::<SignedEntry>(&item.signed)
                 .map_err(|_| "a spool entry is not a signed entry of this device".to_owned())?;
             consider_entry(
                 ctx,

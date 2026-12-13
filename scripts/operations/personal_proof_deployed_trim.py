@@ -22,7 +22,7 @@ def before_trim(relay, a):
     node = node_hex(a)
     found, seq = {}, 1
     while seq <= max(EARLY):
-        status, answer = relay_post(relay, a, a.database, node, "/relay/v1/log/read",
+        status, answer = relay_post(relay, a, a.database, node, "/relay/v2/log/read",
                                     {"database_id": a.database, "writer_key": node, "device_id": a.device_id(),
                                      "from_seq": seq, "limit": 10})
         require(status == 200 and answer["entries"], f"early entries of A at {seq}: {status}")
@@ -33,7 +33,7 @@ def before_trim(relay, a):
 
 
 def head_of(relay, a, node):
-    status, answer = relay_post(relay, a, a.database, node, "/relay/v1/log/streams",
+    status, answer = relay_post(relay, a, a.database, node, "/relay/v2/log/streams",
                                 {"database_id": a.database, "writer_key": node})
     require(status == 200, f"log/streams: {status} {answer!r}")
     return {item["device_id"]: item["head_seq"] for item in answer["streams"]}[a.device_id()]
@@ -44,10 +44,10 @@ def after_trim(relay, a, kept):
     node = kept["node"]
     seen = []
     for seq, entry in kept["entries"].items():
-        status, answer = relay_post(relay, a, a.database, node, "/relay/v1/log/append",
+        status, answer = relay_post(relay, a, a.database, node, "/relay/v2/log/append",
                                     {"database_id": a.database, "entries": [entry]})
         require(status == 200 and answer.get("duplicate") is True, f"repeat of entry {seq}: {status} {answer!r}")
-        status, answer = relay_post(relay, a, a.database, node, "/relay/v1/log/read",
+        status, answer = relay_post(relay, a, a.database, node, "/relay/v2/log/read",
                                     {"database_id": a.database, "writer_key": node, "device_id": a.device_id(),
                                      "from_seq": seq, "limit": 1})
         seen.append((seq, status, answer.get("code")))

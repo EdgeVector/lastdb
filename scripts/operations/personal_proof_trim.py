@@ -149,6 +149,10 @@ def transient(status, answer):
             or (status == 429 and str(answer.get("field", "")).startswith("provider.")))
 
 
+# The relay protocol the node speaks (`relay_protocol::PROTOCOL`); every path below is under `/relay/v2/`.
+RELAY_PROTOCOL = "2"
+
+
 def relay_post(relay, device, database, node_hex, path, body):
     """One signed request of A to the relay, as the node signs it. Returns (HTTP status, JSON answer).
 
@@ -158,9 +162,9 @@ def relay_post(relay, device, database, node_hex, path, body):
     raw = json.dumps(body, separators=(",", ":")).encode()
     for tried in range(TRANSIENT_RETRIES + 1):
         issued, nonce = str(int(time.time())), secrets.token_hex(32)
-        message = f"POST\n{path}\n1\n{node_hex}\n{database}\n{hashlib.sha256(raw).hexdigest()}\n{issued}\n{nonce}"
+        message = f"POST\n{path}\n{RELAY_PROTOCOL}\n{node_hex}\n{database}\n{hashlib.sha256(raw).hexdigest()}\n{issued}\n{nonce}"
         signature = base64.urlsafe_b64encode(key.sign(message.encode())).rstrip(b"=").decode()
-        headers = {"X-LastDB-Relay-Protocol": "1", "X-LastDB-Node-Key": node_hex, "X-LastDB-Database-Id": database,
+        headers = {"X-LastDB-Relay-Protocol": RELAY_PROTOCOL, "X-LastDB-Node-Key": node_hex, "X-LastDB-Database-Id": database,
                    "X-LastDB-Device-Id": device.device_id(), "X-LastDB-Issued-At": issued, "X-LastDB-Nonce": nonce,
                    "X-LastDB-Signature": signature, "content-type": "application/json"}
         request = urllib.request.Request(relay.url + path, data=raw, headers=headers, method="POST")
@@ -202,11 +206,11 @@ def late_repeat(relay, a, database, newest, kept):
     before = stored_seqs(directory)
     for repeated in (seq, seq - 3):
         require(repeated in kept, f"the proof kept no entry {repeated} of A from before the trim")
-        status, answer = relay_post(relay, a, database, node_hex, "/relay/v1/log/append",
+        status, answer = relay_post(relay, a, database, node_hex, "/relay/v2/log/append",
                                     {"database_id": database, "entries": [kept[repeated]]})
         require(status == 200 and answer.get("duplicate") is True, f"a repeat of entry {repeated}: {status} {answer!r}")
         require(not (directory / f"{repeated}.json").exists(), f"the relay stored entry {repeated} again below the floor")
-        status, answer = relay_post(relay, a, database, node_hex, "/relay/v1/log/read",
+        status, answer = relay_post(relay, a, database, node_hex, "/relay/v2/log/read",
                                     {"database_id": database, "writer_key": node_hex, "device_id": a.device_id(),
                                      "from_seq": repeated, "limit": 1})
         require(status == 410 and answer.get("code") == "trimmed", f"a read at entry {repeated}: {status} {answer!r}")
