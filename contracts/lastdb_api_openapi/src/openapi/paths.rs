@@ -9,6 +9,10 @@ use lastdb_api::limits::headers::{
     IDEMPOTENCY_KEY, RETRY_AFTER, X_LASTDB_APP, X_LASTDB_CLIENT, X_LASTDB_CONSUMER_PID,
     X_LASTDB_LAUNCHER_DIR, X_LASTDB_REGISTER_ONLY,
 };
+use lastdb_api::limits::{
+    APP_ID_PATTERN, DATABASE_SELECTOR_PATTERN, MAX_CREATE_IDEMPOTENCY_KEY_BYTES,
+    MAX_DATABASE_SELECTOR_BYTES, PROCESS_ID_PATTERN, UUID_PATTERN, VISIBLE_ASCII_PATTERN,
+};
 use lastdb_api::route::{Body, Method, RouteHeader, RouteInfo, Surface, ROUTES};
 
 /// Error statuses an app route answers with. Every one carries an `ErrorEnvelope`.
@@ -29,7 +33,7 @@ pub(super) fn security_schemes() -> Value {
 pub(super) fn responses() -> Value {
     json!({
         "Error": {
-            "description": "Every refusal, at every status (404 and 405 included). Status 422 is returned as 400, 401 as 403, and 423 and 429 as 503. Status 500 replaces message with \"internal error\".",
+            "description": "Every refusal, at every status (404 included). A known path with another method, and an HTTP version other than 1.0 and 1.1, are 400 invalid_request. Request headers that are too large are 413 too_large. Status 422 is returned as 400, 401 as 403, and 423 and 429 as 503. Status 500 replaces message with \"internal error\".",
             "headers": {
                 (RETRY_AFTER): {
                     "description": "Seconds to wait before retrying a retryable refusal (503, or 400 key_filling on a whole-request refusal).",
@@ -62,6 +66,7 @@ fn response_description(operation_id: &str, status: &str) -> &'static str {
         ("write", "200") => "The list is on disk. revisions follows request order.",
         ("write", _) => "The node may only propose changes to this database. It signed the one mutation as a proposal and wrote no record. The write_status action of /v1/x/databases says what became of it. Before it signs, the node runs the record rule of the database on the proposal from its own store, and a change that a node that decides would not accept is refused at once and not sent: a replace or delete, by a key with the submit role, of a record another node created is 403 not_record_creator, and a change whose expected state the record does not have (a create of a record that exists, a revision the record is not at) is 409 expected_state_mismatch. Neither is retried as it is. A proposal that passes can still end not_accepted. A proposal carries one mutation and no file; a list or a file is 400.",
         ("appBind", _) => "The bound socket path and scoped app data directory.",
+        ("appVersion", _) => "The app API version, the node key, the build, and the closed lists of capabilities and extensions. It does not carry api_version.",
         ("changes", _) => "A page of change entries, or a head with no entries.",
         ("databases", _) => "The action's success JSON. Without the databases extension, schemas and identity aggregates contain only schemas allowed by the app's read grant.",
         ("mailbox", _) => "The action result. Node private keys never leave the daemon.",
@@ -71,10 +76,10 @@ fn response_description(operation_id: &str, status: &str) -> &'static str {
 
 fn header_description(operation_id: &str, header: &str) -> &'static str {
     match (operation_id, header) {
-        ("write", IDEMPOTENCY_KEY) => "Optional lowercase hyphenated UUID naming a submitted proposal so retries return the same proposal.",
-        ("databases", IDEMPOTENCY_KEY) => "Optional retry key (1 to 128 visible ASCII bytes): create derives a deterministic database id and birth; grant durably binds exact parameters and returns the original acknowledgement on retry.",
-        (_, IDEMPOTENCY_KEY) => "Optional retry key (1 to 128 visible ASCII bytes; not with databaseId).",
-        (_, X_LASTDB_CONSUMER_PID) => "Optional positive process ID (> 1) of the process consuming the bound socket so the daemon retains the binding while that process or process group remains alive.",
+        ("write", IDEMPOTENCY_KEY) => "Optional non-nil UUID naming a submitted proposal so retries return the same proposal.",
+        ("databases", IDEMPOTENCY_KEY) => "Optional retry key: create derives a deterministic database id and birth; grant durably binds exact parameters and returns the original acknowledgement on retry.",
+        (_, IDEMPOTENCY_KEY) => "Optional retry key (not with database_id).",
+        (_, X_LASTDB_CONSUMER_PID) => "Optional process ID above 1 of the process consuming the bound socket so the daemon retains the binding while that process or process group remains alive.",
         ("appsDeclareSchema" | "databaseAppsDeclareSchema", X_LASTDB_APP) => "Optional calling app attribution. When present and different from app_id, cross-namespace retention and field_keys limits apply.",
         (_, X_LASTDB_APP) => "The app id. Required on the app socket; a bound capability socket and the owner socket do not need it.",
         (_, X_LASTDB_CLIENT) => "Optional client label reported by GET /api/ops.",
@@ -84,13 +89,30 @@ fn header_description(operation_id: &str, header: &str) -> &'static str {
     }
 }
 
+/// The format of a request header, as JSON Schema keywords from the limits of the contract.
+fn header_schema(operation_id: &str, header: &str) -> Value {
+    match (operation_id, header) {
+        ("write", IDEMPOTENCY_KEY) => json!({ "type": "string", "pattern": UUID_PATTERN }),
+        (_, IDEMPOTENCY_KEY) => json!({
+            "type": "string",
+            "minLength": 1,
+            "maxLength": MAX_CREATE_IDEMPOTENCY_KEY_BYTES,
+            "pattern": VISIBLE_ASCII_PATTERN
+        }),
+        (_, X_LASTDB_APP) => json!({ "type": "string", "pattern": APP_ID_PATTERN }),
+        (_, X_LASTDB_CONSUMER_PID) => json!({ "type": "string", "pattern": PROCESS_ID_PATTERN }),
+        (_, X_LASTDB_REGISTER_ONLY) => json!({ "type": "string", "enum": ["1"] }),
+        _ => json!({ "type": "string" }),
+    }
+}
+
 fn header_param(operation_id: &str, header: &RouteHeader) -> Value {
     json!({
         "name": header.name,
         "in": "header",
         "required": header.required,
         "description": header_description(operation_id, header.name),
-        "schema": { "type": "string" },
+        "schema": header_schema(operation_id, header.name),
         "x-lastdb-header-source": header.source.as_str()
     })
 }
@@ -102,8 +124,13 @@ fn path_params(path: &str) -> Vec<Value> {
             "name": "database",
             "in": "path",
             "required": true,
-            "description": "Database selector (64-hex database ID or alias, 1..=64 [A-Za-z0-9_-] bytes).",
-            "schema": { "type": "string" }
+            "description": "Database selector: a 64-hex database ID or an alias.",
+            "schema": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": MAX_DATABASE_SELECTOR_BYTES,
+                "pattern": DATABASE_SELECTOR_PATTERN
+            }
         }));
     }
     if path.contains("{name}") {
@@ -112,7 +139,7 @@ fn path_params(path: &str) -> Vec<Value> {
             "in": "path",
             "required": true,
             "description": "URL-encoded schema name (single path segment, no slash).",
-            "schema": { "type": "string" }
+            "schema": { "type": "string", "minLength": 1, "pattern": "^[^/]+$" }
         }));
     }
     params

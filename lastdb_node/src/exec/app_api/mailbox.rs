@@ -131,7 +131,7 @@ async fn run(req: &UdsRequest, host: &Host) -> Result<UdsResponse, HostError> {
     let calling_app_id = app.as_ref().map(|a| a.app.as_str());
     let scope_id = calling_app_id.unwrap_or("owner");
     let request: MailboxRequest = serde_json::from_slice(&req.body)
-        .map_err(|error| bad(format!("invalid mailbox request: {error}")))?;
+        .map_err(|error| super::refused_body(format!("invalid mailbox request: {error}")))?;
     use super::mailbox_crypto as crypto;
     Ok(match request {
         MailboxRequest::Identity(_) => {

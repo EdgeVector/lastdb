@@ -3,7 +3,7 @@
 //! `pending` is the count of signed log entries past the upload cursor once a
 //! path in this process reads the log and records it. The database list reads that
 //! record and does not open a store. `pending` is absent until this process
-//! has read the log, including after a restart. `lastAttempt` lives only
+//! has read the log, including after a restart. `last_attempt` lives only
 //! in this process and is empty again after a restart.
 
 use std::collections::HashMap;

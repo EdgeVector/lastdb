@@ -17,7 +17,7 @@ fn nonempty_env(name: &str) -> Option<String> {
 
 /// External capability socket from `LASTDB_SOCKET_PATH` when it points outside `home`.
 pub(crate) fn external_socket(home: &Path) -> Option<PathBuf> {
-    let socket = std::env::var_os("LASTDB_SOCKET_PATH")
+    let socket = std::env::var_os(lastdb_api::limits::sockets::SOCKET_RULE.path_env)
         .filter(|val| !val.is_empty())
         .map(lastdb_node::profile::paths::expand_tilde_path)
         .and_then(Result::ok)?;

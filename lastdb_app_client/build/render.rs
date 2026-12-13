@@ -34,7 +34,7 @@ fn operations(model: &Model) -> Fallible<Parts> {
             "ErrorEnvelope",
             "ErrorDetail",
             "ErrorReason",
-            "VersionReply",
+            "AppVersionReply",
         ]
         .into_iter()
         .map(str::to_owned)

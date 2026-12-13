@@ -97,7 +97,7 @@ pub const APP_BEHAVIORS: &[AppBehavior] = &[
     AppBehavior {
         id: "bound-capability-socket",
         since: 1,
-        promise: "A per-app capability socket bound directly or through `app_bind` serves `GET /api/version`, enforces the bound app's grant regardless of `X-LastDB-App`, and pins reads and writes to its bound database.",
+        promise: "A per-app capability socket bound directly or through `app_bind` serves `GET /v1/version`, enforces the bound app's grant regardless of `X-LastDB-App`, and pins reads and writes to its bound database.",
     },
     AppBehavior {
         id: "changes-feed",

@@ -25,7 +25,8 @@ mod skill_rules;
 use paths::ensure_protected_dirs;
 use paths::{canonical_path, user_home_dirs, validated_path_str};
 
-pub(crate) const ENV_IN_APP_SANDBOX: &str = "LASTDB_IN_APP_SANDBOX";
+pub(crate) const ENV_IN_APP_SANDBOX: &str =
+    lastdb_api::LaunchEnvironment::LASTDB_IN_APP_SANDBOX;
 pub(crate) const ENV_DISABLE_APP_SANDBOX: &str = "LASTDB_DISABLE_APP_SANDBOX";
 
 /// Paths describing the boundary for one registry app invocation.

@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SDK_VERSION: &str = "2.1.0";
+const SDK_VERSION: &str = "3.0.0";
 const SKILL_DIR: &str = "skills/notes-usage";
 const SKILL: &str = include_str!("../../../../../../scripts/dev/starter-skill.md");
 
@@ -143,9 +143,6 @@ fn manifest(app_id: &str) -> AppManifest {
             field_hashes: BTreeMap::new(),
             field_versions: BTreeMap::new(),
             field_declarations: BTreeMap::new(),
-            identity_hash: None,
-            identity_hash_algo_version: None,
-            owner_app_id: None,
         }],
         skills: BTreeMap::from([(
             "notes-usage".to_owned(),

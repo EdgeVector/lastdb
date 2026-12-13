@@ -14,11 +14,13 @@ use std::process::Command;
 mod app_run_bind;
 
 use crate::app_registry_index::{dependency_state, launch};
-use crate::app_sandbox::{self, SandboxSpec, ENV_IN_APP_SANDBOX};
+use crate::app_sandbox::{self, SandboxSpec};
 use crate::uds_client::{self, Client};
+use app_run_bind::utf8;
 use crate::AppCommand;
 
-pub(crate) const ENV_BOUND_APP_SOCKETS: &str = "LASTDB_BOUND_APP_SOCKETS";
+pub(crate) const ENV_BOUND_APP_SOCKETS: &str =
+    lastdb_api::LaunchEnvironment::LASTDB_BOUND_APP_SOCKETS;
 
 pub(super) fn dispatch(
     data_dir: Option<PathBuf>,
@@ -157,26 +159,22 @@ fn prepare(
     } else {
         temp.join("lastdb-unavailable.sock")
     };
-    child
-        .env("LASTDB_SOCKET_PATH", &advertised_socket)
-        .env("LASTDB_HOME", home)
-        .env("LASTDB_APP", &app_id)
-        .env("LASTDB_APP_DATA", &ctx.paths.data_dir)
-        .env("TMPDIR", &temp)
-        .env_remove("LASTDB_SOCKET");
-    app_run_bind::apply_launcher_env(
-        &mut child,
-        declares_app_bind,
-        launcher_session.as_ref(),
-        &ctx.paths.socket,
-        can_advertise,
-    );
-    if let Some(bound_sockets) = &ctx.bound_sockets_env {
-        child.env(ENV_BOUND_APP_SOCKETS, bound_sockets);
-    }
-    if sandboxed {
-        child.env(ENV_IN_APP_SANDBOX, "1");
-    }
+    // The launch contract: the child gets exactly the variables of this value.
+    let environment = lastdb_api::LaunchEnvironment {
+        lastdb_home: utf8(home)?,
+        lastdb_socket_path: utf8(&advertised_socket)?,
+        lastdb_app: app_id.clone(),
+        lastdb_app_data: utf8(&ctx.paths.data_dir)?,
+        tmpdir: utf8(&temp)?,
+        lastdb_launcher_socket_path: None,
+        lastdb_launcher_dir: None,
+        lastdb_bound_app_sockets: ctx.bound_sockets_env.clone(),
+        lastdb_in_app_sandbox: sandboxed.then(|| "1".to_owned()),
+    };
+    // The launcher variables go only to a launch that can reach its socket.
+    let launcher = launcher_session.as_ref().filter(|_| can_advertise);
+    let launcher = launcher.map(|(name, _)| (name.as_str(), ctx.paths.socket.as_path()));
+    app_run_bind::apply_launch_environment(&mut child, environment, declares_app_bind, launcher)?;
     Ok(child)
 }
 

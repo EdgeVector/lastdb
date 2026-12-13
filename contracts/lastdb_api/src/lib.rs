@@ -78,11 +78,10 @@ pub use databases_req::{
 };
 pub use error::{
     Error, ErrorCode, ErrorDetail, ErrorDetailBirthPending, ErrorDetailCasConflict,
-    ErrorDetailFieldValueTooLarge, ErrorDetailQueueFull, ErrorDetailReadResourceLimit,
-    ErrorDetailRuleRefusal, ErrorDetailSchemaBlocked, ErrorDetailShareConfiguration,
-    ErrorDetailStorageFull, ErrorDetailUnknownFields, ErrorDetailUpgrading,
-    ErrorDetailWriteResourceLimit, ErrorEnvelope, ErrorReason, RuleRefusalCode,
-    ShareConfigurationCode, WriteLimitCode,
+    ErrorDetailFieldValueTooLarge, ErrorDetailReadResourceLimit, ErrorDetailRuleRefusal,
+    ErrorDetailSchemaBlocked, ErrorDetailShareConfiguration, ErrorDetailStorageFull,
+    ErrorDetailUnknownFields, ErrorDetailUpgrading, ErrorDetailWriteResourceLimit, ErrorEnvelope,
+    ErrorReason, RuleRefusalCode, ShareConfigurationCode, WriteLimitCode,
 };
 pub use error::{RETRY_ATTEMPTS, RETRY_FIRST_DELAY_MS, RETRY_MAX_WAIT_SECS};
 pub use grantee::GranteeSelector;
@@ -113,8 +112,7 @@ pub use owner_admin::{
     DbCleanupRequest, DbDeleteLedgerReply, DbFlushReply, DbNativeStatusReply,
     DbNativeStatusRequest, DbSchemaRetentionAction, DbSchemaRetentionPartitionsReply,
     DbSchemaRetentionPolicyReply, DbSchemaRetentionReply, DbSchemaRetentionRequest, DbSchemasReply,
-    DeleteLedgerBody, EnvelopeOkReply, NodeStatusBody, ShedOutcome, StatusDatabasesSummary,
-    StatusReply,
+    DeleteLedgerBody, NodeStatusBody, ShedOutcome, StatusDatabasesSummary, StatusReply,
 };
 pub use owner_db::{
     BackupReclaimReport, BackupReport, BackupSnapshotReport, DbAlternateIndexSchema,
@@ -158,7 +156,7 @@ pub use sdk_routes::{
     OpsWritePhaseRow, OpsWritePhases, SchemaDetailReply, SchemasListReply, VersionReply,
 };
 pub use tags::{
-    AnyRole, ConstFalse, ConstTrue, DeclareResolution, EmptyObject, NullValue, OnlyFalse, OnlyTrue,
+    AnyRole, ConstFalse, ConstTrue, DeclareResolution, EmptyObject, OnlyFalse, OnlyTrue,
     PublishFailure, PublishOutcome, PublishStatus, Role,
 };
 pub use types::{
@@ -166,9 +164,9 @@ pub use types::{
 };
 pub use unions::ActionRequest;
 pub use version::{
-    API_VERSION, APP_API_VERSION, CAPABILITIES, CAPABILITIES_JSON, EXTENSIONS, EXTENSIONS_JSON,
+    AppVersionReply, Capability, Extension, API_VERSION, APP_API_VERSION, CAPABILITIES, EXTENSIONS,
 };
 pub use write::{
-    FileLink, FilePatch, WriteCreate, WriteDelete, WriteItem, WriteOp, WritePending, WriteReplace,
+    FileLink, FilePatch, WriteCreate, WriteDelete, WriteItem, WritePending, WriteReplace,
     WriteReply, WriteRequest, WriteResult,
 };

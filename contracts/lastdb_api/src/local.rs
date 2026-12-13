@@ -10,7 +10,8 @@ use crate::schema_def::DatabasesSchema;
 use crate::tags::OnlyTrue;
 
 /// The environment variables the launcher sets for an app process. The serialized names
-/// are the variable names.
+/// are the variable names. The launcher builds this value and sets exactly its variables:
+/// the first five always, the others only in the case each one names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "SCREAMING_SNAKE_CASE")]
@@ -25,28 +26,81 @@ pub struct LaunchEnvironment {
     pub lastdb_app_data: String,
     /// Temporary directory the launcher creates at LASTDB_APP_DATA/tmp.
     pub tmpdir: String,
+    /// Set only for an app that declares the app_bind extension: the socket a `lastdb app run` inside the app sends POST /v1/x/app_bind to.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub lastdb_launcher_socket_path: Option<String>,
+    /// Set with LASTDB_LAUNCHER_SOCKET_PATH: the name of the launcher directory under /tmp that the node registered for this launch. An app_bind call sends it as launcher_dir.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub lastdb_launcher_dir: Option<String>,
+    /// Set only for an app with declared dependencies: a JSON object of app id to the reply of POST /api/apps/bind (socket and data_dir) for each dependency, bound with that dependency's own grant.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub lastdb_bound_app_sockets: Option<String>,
+    /// Set to 1 only when the launcher runs the app inside its sandbox. A hint for the app; the node never trusts it.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub lastdb_in_app_sandbox: Option<String>,
 }
 
 impl LaunchEnvironment {
+    pub const LASTDB_HOME: &'static str = "LASTDB_HOME";
+    pub const LASTDB_SOCKET_PATH: &'static str = "LASTDB_SOCKET_PATH";
+    pub const LASTDB_APP: &'static str = "LASTDB_APP";
+    pub const LASTDB_APP_DATA: &'static str = "LASTDB_APP_DATA";
+    pub const TMPDIR: &'static str = "TMPDIR";
+    pub const LASTDB_LAUNCHER_SOCKET_PATH: &'static str = "LASTDB_LAUNCHER_SOCKET_PATH";
+    pub const LASTDB_LAUNCHER_DIR: &'static str = "LASTDB_LAUNCHER_DIR";
+    pub const LASTDB_BOUND_APP_SOCKETS: &'static str = "LASTDB_BOUND_APP_SOCKETS";
+    pub const LASTDB_IN_APP_SANDBOX: &'static str = "LASTDB_IN_APP_SANDBOX";
+
     /// Every variable name, in declaration order.
     pub const NAMES: &'static [&'static str] = &[
-        "LASTDB_HOME",
-        "LASTDB_SOCKET_PATH",
-        "LASTDB_APP",
-        "LASTDB_APP_DATA",
-        "TMPDIR",
+        Self::LASTDB_HOME,
+        Self::LASTDB_SOCKET_PATH,
+        Self::LASTDB_APP,
+        Self::LASTDB_APP_DATA,
+        Self::TMPDIR,
+        Self::LASTDB_LAUNCHER_SOCKET_PATH,
+        Self::LASTDB_LAUNCHER_DIR,
+        Self::LASTDB_BOUND_APP_SOCKETS,
+        Self::LASTDB_IN_APP_SANDBOX,
     ];
 
-    /// `(name, value)` pairs in declaration order, to set on a child process.
+    /// The `(name, value)` pairs to set on a child process, in declaration order. A variable
+    /// this value does not hold is not in the list.
     #[must_use]
-    pub fn vars(&self) -> [(&'static str, &str); 5] {
-        [
-            ("LASTDB_HOME", self.lastdb_home.as_str()),
-            ("LASTDB_SOCKET_PATH", self.lastdb_socket_path.as_str()),
-            ("LASTDB_APP", self.lastdb_app.as_str()),
-            ("LASTDB_APP_DATA", self.lastdb_app_data.as_str()),
-            ("TMPDIR", self.tmpdir.as_str()),
-        ]
+    pub fn vars(&self) -> Vec<(&'static str, &str)> {
+        let mut vars = vec![
+            (Self::LASTDB_HOME, self.lastdb_home.as_str()),
+            (Self::LASTDB_SOCKET_PATH, self.lastdb_socket_path.as_str()),
+            (Self::LASTDB_APP, self.lastdb_app.as_str()),
+            (Self::LASTDB_APP_DATA, self.lastdb_app_data.as_str()),
+            (Self::TMPDIR, self.tmpdir.as_str()),
+        ];
+        let optional = [
+            (
+                Self::LASTDB_LAUNCHER_SOCKET_PATH,
+                &self.lastdb_launcher_socket_path,
+            ),
+            (Self::LASTDB_LAUNCHER_DIR, &self.lastdb_launcher_dir),
+            (
+                Self::LASTDB_BOUND_APP_SOCKETS,
+                &self.lastdb_bound_app_sockets,
+            ),
+            (Self::LASTDB_IN_APP_SANDBOX, &self.lastdb_in_app_sandbox),
+        ];
+        for (name, value) in optional {
+            if let Some(value) = value {
+                vars.push((name, value.as_str()));
+            }
+        }
+        vars
     }
 }
 

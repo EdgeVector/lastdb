@@ -194,7 +194,6 @@ def _verify_access_widened_auto_upgrade(source, directory, prefix, exec_node, h_
         "--index", str(h_index), "--accept-install", "--json")
 
     starter_schema = dict(json.loads((source / "lastdb-app.json").read_text())["schemas"][0])
-    starter_schema.pop("owner_app_id", None)
     starter_schema["name"] = "Note"
     own_schema_name = f"{CONSENT_APP}/Note"
     sha2 = _init_repo(repo, origin, CONSENT_APP, "0.1.1",

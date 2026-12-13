@@ -112,18 +112,21 @@ def refusals(node):
     require(len(results[0]["records"]) == 1, "a good read beside a refused read returned nothing")
     require(results[1]["error"]["code"] == "not_found", "a read of an absent database was not refused")
     # Each body below breaks the contract on purpose. A read with no key matches no read form,
-    # so it refuses the whole list rather than one item.
-    for path, body in [("/v1/read", {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}}, {"schema": BY_ID}]}),
-                       ("/v1/read", {"reads": []}), ("/v1/write", {"mutations": []}),
-                       ("/v1/read", {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}, "where": []}]}),
-                       ("/v1/write", {"mutations": [{"schema": BY_ID, "op": "create", "key": {"hash": "x"}}]}),
-                       ("/v1/write", {"mutations": [{**by_id("x", "b1", "v"), "op": "put"}]}),
-                       ("/v1/write", {"mutations": [{**by_id("x", "b1", "v"), "op": "replace"}]}),
-                       ("/v1/write", {"mutations": [{"schema": BY_ID, "op": "delete", "key": {"hash": "dup"}}]}),
-                       ("/v1/write", {"mutations": [{**by_id("x", "b1", "v"), "revision": "r"}]})]:
+    # so it refuses the whole list rather than one item. A name the type does not have (a field
+    # or an operation) is unknown_fields; a body that is wrong another way is invalid_request.
+    bad, unknown = "invalid_request", "unknown_fields"
+    for path, body, code in [
+            ("/v1/read", {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}}, {"schema": BY_ID}]}, bad),
+            ("/v1/read", {"reads": []}, bad), ("/v1/write", {"mutations": []}, bad),
+            ("/v1/read", {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}, "where": []}]}, unknown),
+            ("/v1/write", {"mutations": [{"schema": BY_ID, "op": "create", "key": {"hash": "x"}}]}, bad),
+            ("/v1/write", {"mutations": [{**by_id("x", "b1", "v"), "op": "put"}]}, unknown),
+            ("/v1/write", {"mutations": [{**by_id("x", "b1", "v"), "op": "replace"}]}, bad),
+            ("/v1/write", {"mutations": [{"schema": BY_ID, "op": "delete", "key": {"hash": "dup"}}]}, bad),
+            ("/v1/write", {"mutations": [{**by_id("x", "b1", "v"), "revision": "r"}]}, unknown)]:
         status, reply = error_body(node, path, body, unchecked=True)
-        require(status == 400 and reply["error"]["code"] == "invalid_request" and reply["error"]["message"],
-                f"{path} {body!r} was not refused in the one error shape: {status} {reply!r}")
+        require(status == 400 and reply["error"]["code"] == code and reply["error"]["message"],
+                f"{path} {body!r} was not refused with {code} in the one error shape: {status} {reply!r}")
     body = {"mutations": [by_id("x", "b1", "v"), by_id("y", "b1", "v", database=MISSING_DATABASE)]}
     status, reply = error_body(node, "/v1/write", body)
     require(status == 400 and reply["error"]["code"] == "invalid_request" and reply["error"]["message"],
@@ -163,8 +166,10 @@ def files(node):
                             ({**by_id("nofile", "b8", "v"), "file": {"path": str(original), "bytes_b64": "QQ=="}}, True),
                             ({**delete(BY_ID, {"hash": "filed"}, second), "file": link}, True)]:
         status, reply = error_body(node, "/v1/write", {"mutations": [item]}, unchecked=unchecked)
-        require(status == 400 and reply["error"]["code"] == "invalid_request",
-                f"a file link that cannot be used was not refused: {status} {reply!r}")
+        # The two bodies that break the contract name a member their type does not have.
+        code = "unknown_fields" if unchecked else "invalid_request"
+        require(status == 400 and reply["error"]["code"] == code,
+                f"a file link that cannot be used was not refused with {code}: {status} {reply!r}")
     require(value_of(node, "nofile") is None, "a refused file write wrote its record")
     original.unlink()
     lost = with_path("filed")
@@ -214,9 +219,11 @@ def changes(node, database=None):
         require(changed(node, after=start["head"], schemas=[BY_BUCKET])["changes"] == [], "a schema filter returned another schema's entries")
         require(changed(node, after=page["head"] + 1000)["gap"] is True, "a position past the head did not report a gap")
         # The first and the last body break the contract on purpose; an empty schema name is well formed.
-        for body, unchecked in [({"after": 0, "where": []}, True), ({"schemas": [""]}, False), ({"after": -1}, True)]:
+        for body, unchecked, code in [({"after": 0, "where": []}, True, "unknown_fields"),
+                                      ({"schemas": [""]}, False, "invalid_request"),
+                                      ({"after": -1}, True, "invalid_request")]:
             status, reply = error_body(node, "/v1/x/changes", body, unchecked=unchecked)
-            require(status == 400 and reply["error"]["code"] == "invalid_request",
+            require(status == 400 and reply["error"]["code"] == code,
                     f"/v1/x/changes {body!r} was not refused in the one error shape: {status} {reply!r}")
     print(f"App API changes extension: head, entries with keys in commit order, schema filter, position and gap passed ({database or 'personal'})", flush=True)
 

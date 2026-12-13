@@ -87,12 +87,20 @@ def bound_capability_socket(app, tag, kept=False):
     db_id = db_ids[tag]
     parent_bind = app.node.call("/api/apps/bind", {"app": BINDER})
     parent_sock = Path(parent_bind["socket"])
-    ver_status, ver = _sock_json(parent_sock, "GET", "/api/version")
-    require(ver_status == 200 and isinstance(ver.get("api_version"), int) and ver["api_version"] > 0,
-            f"bound socket did not serve GET /api/version: {ver_status} {ver!r}")
-    unbound_ver_status, unbound_ver = _sock_json(app.sock, "GET", "/api/version", app_id=APP)
-    require(unbound_ver_status == 404 and (unbound_ver.get("error") or {}).get("code") == "not_found",
-            f"unbound apps.sock served /api/version: {unbound_ver_status} {unbound_ver!r}")
+    ver_status, ver = _sock_json(parent_sock, "GET", "/v1/version")
+    require(ver_status == 200 and ver.get("app_api_version") == contract.APP_API_VERSION
+            and set(ver) == {"app_api_version", "node_key", "build", "capabilities", "extensions"},
+            f"bound socket did not serve GET /v1/version with its own reply: {ver_status} {ver!r}")
+    shared_ver_status, shared_ver = _sock_json(app.sock, "GET", "/v1/version", app_id=APP)
+    require(shared_ver_status == 200 and shared_ver == ver,
+            f"apps.sock did not serve the same GET /v1/version: {shared_ver_status} {shared_ver!r}")
+    for sock, app_id in ((parent_sock, None), (app.sock, APP)):
+        owner_status, owner_ver = _sock_json(sock, "GET", "/api/version", app_id=app_id)
+        require(owner_status == 404 and (owner_ver.get("error") or {}).get("code") == "not_found",
+                f"an app socket served the owner route /api/version: {owner_status} {owner_ver!r}")
+    wrong_status, wrong = _sock_json(parent_sock, "POST", "/v1/version", {})
+    require(wrong_status == 400 and (wrong.get("error") or {}).get("code") == "invalid_request",
+            f"a known path with another method was not 400 invalid_request: {wrong_status} {wrong!r}")
     parent_client = _bound_app(app.node, parent_sock)
     parent_client.refused("/v1/x/app_bind", {"app": OTHER, "launcher_dir": "bad-dir"}, 400, "invalid_request", app_id=None)
 
@@ -114,9 +122,9 @@ def bound_capability_socket(app, tag, kept=False):
             and (launcher_dir.stat().st_mode & 0o777) == 0o700
             and Path(child_bind["data_dir"]).resolve() == expected_data,
             f"delegated socket or data_dir mismatched: {child_bind!r} vs {expected_data}")
-    cver_status, cver = _sock_json(child_sock, "GET", "/api/version")
-    require(cver_status == 200 and cver.get("api_version") == ver["api_version"],
-            f"delegated socket did not serve GET /api/version: {cver_status} {cver!r}")
+    cver_status, cver = _sock_json(child_sock, "GET", "/v1/version")
+    require(cver_status == 200 and cver == ver,
+            f"delegated socket did not serve GET /v1/version: {cver_status} {cver!r}")
 
     child = _bound_app(app.node, child_sock)
     child.refused("/v1/read", {"reads": [{"schema": THING, "key": {"hash": record_key}}]},

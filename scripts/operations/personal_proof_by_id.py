@@ -153,7 +153,7 @@ def prove_restore_by_id(args):
         # The grant signed before the loss is in the restored database; the owner can still grant, and can
         # make a link: no row keeps a sharing spec, so the grants decide, as they do on A.
         held = act(y, action="grants", database=shared)["members"]
-        require(any(member["nodeKey"] == before for member in held), f"the grant before the loss is gone: {held!r}")
+        require(any(member["node_key"] == before for member in held), f"the grant before the loss is gone: {held!r}")
         act(y, action="grant", database=shared, grantee=secrets.token_hex(32), role="read",
             until_ms=int(time.time() * 1000) + HOUR_MS)
         link = act(y, action="share_link", database=shared).get("link")

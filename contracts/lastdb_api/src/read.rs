@@ -50,7 +50,16 @@ pub struct ReadByKey {
     /// Page size. Omit it for 100. Values above 1000 are capped at 1000.
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "usize"))]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(
+            with = "usize",
+            extend(
+                "x-lastdb-default" = crate::limits::READ_PAGE_DEFAULT,
+                "x-lastdb-cap" = crate::limits::READ_PAGE_CAP
+            )
+        )
+    )]
     pub limit: Option<usize>,
     /// Opaque token from next_cursor of the previous page.
     #[serde(default, deserialize_with = "crate::some")]
@@ -93,7 +102,16 @@ pub struct ReadByRange {
     /// Page size. Omit it for 100. Values above 1000 are capped at 1000.
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "usize"))]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(
+            with = "usize",
+            extend(
+                "x-lastdb-default" = crate::limits::READ_PAGE_DEFAULT,
+                "x-lastdb-cap" = crate::limits::READ_PAGE_CAP
+            )
+        )
+    )]
     pub limit: Option<usize>,
     /// Opaque token from next_cursor of the previous page.
     #[serde(default, deserialize_with = "crate::some")]
@@ -132,7 +150,16 @@ pub struct ReadKeyList {
     /// Page size. Omit it for 100. Values above 1000 are capped at 1000. Zero is invalid_request on this item.
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "usize"))]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(
+            with = "usize",
+            extend(
+                "x-lastdb-default" = crate::limits::READ_PAGE_DEFAULT,
+                "x-lastdb-cap" = crate::limits::READ_PAGE_CAP
+            )
+        )
+    )]
     pub limit: Option<usize>,
     /// Opaque storage key from next_cursor of the previous page.
     #[serde(default, deserialize_with = "crate::some")]

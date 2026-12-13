@@ -239,11 +239,9 @@ fn read_body(
     Ok(body)
 }
 
-/// The owner socket's refusal of a connection that its full worker queue turned away.
-pub(super) const OWNER_QUEUE_FULL_BODY: &[u8] = br#"{"error":{"code":"uds_worker_queue_full","message":"the owner socket is busy","detail":{"status":"busy","error":"uds_worker_queue_full"}}}"#;
-/// The app socket's full queue: a whole-request `busy`. Kept with `Retry-After: 1`.
-pub(super) const APP_QUEUE_FULL_BODY: &[u8] =
-    br#"{"error":{"code":"busy","message":"the app socket is busy"}}"#;
+/// A full worker queue, on either socket: a whole-request `busy`, sent with `Retry-After: 1`.
+pub(super) const QUEUE_FULL_BODY: &[u8] =
+    br#"{"error":{"code":"busy","message":"the socket is busy"}}"#;
 
 /// The reason phrase of an HTTP status this node answers with.
 #[must_use]
@@ -256,15 +254,12 @@ pub const fn reason_phrase(status: u16) -> &'static str {
         402 => "Payment Required",
         403 => "Forbidden",
         404 => "Not Found",
-        405 => "Method Not Allowed",
         409 => "Conflict",
         413 => "Payload Too Large",
         422 => "Unprocessable Entity",
         423 => "Locked",
         429 => "Too Many Requests",
-        431 => "Request Header Fields Too Large",
         503 => "Service Unavailable",
-        505 => "HTTP Version Not Supported",
         507 => "Insufficient Storage",
         _ => "Internal Server Error",
     }
@@ -299,11 +294,11 @@ fn http_refusal(err: &HttpErr) -> Option<(u16, lastdb_api::ErrorCode, &'static s
         HttpErr::Silent => None,
         HttpErr::Bad => Some((400, ErrorCode::InvalidRequest, "malformed HTTP request")),
         HttpErr::Version => Some((
-            505,
+            400,
             ErrorCode::InvalidRequest,
             "only HTTP/1.0 and HTTP/1.1 are served",
         )),
-        HttpErr::HeadersLarge => Some((431, ErrorCode::TooLarge, "request headers are too large")),
+        HttpErr::HeadersLarge => Some((413, ErrorCode::TooLarge, "request headers are too large")),
         HttpErr::BodyLarge => Some((413, ErrorCode::TooLarge, "request body is too large")),
     }
 }

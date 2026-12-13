@@ -207,20 +207,6 @@ fn instance_id() -> &'static str {
     })
 }
 
-fn capabilities_map() -> std::collections::BTreeMap<String, bool> {
-    lastdb_api::version::CAPABILITIES
-        .iter()
-        .map(|&name| (name.to_owned(), true))
-        .collect()
-}
-
-fn extensions_vec() -> Vec<String> {
-    lastdb_api::version::EXTENSIONS
-        .iter()
-        .map(|&name| name.to_owned())
-        .collect()
-}
-
 fn json_200<T: serde::Serialize>(body: &T) -> UdsResponse {
     let bytes = serde_json::to_vec(body).unwrap_or_default();
     UdsResponse::new(200, "OK", bytes).with_header("Content-Type", "application/json")
@@ -236,8 +222,8 @@ pub fn health_response(requires_recovery: bool) -> UdsResponse {
     json_200(&lastdb_api::HealthOkReply {
         status: lastdb_api::owner::HealthStatusOk,
         api_version: API_VERSION,
-        capabilities: capabilities_map(),
-        extensions: extensions_vec(),
+        capabilities: lastdb_api::Capability::ALL.to_vec(),
+        extensions: lastdb_api::Extension::ALL.to_vec(),
         instance_id: instance_id().to_owned(),
     })
 }
@@ -247,8 +233,8 @@ pub fn version_response() -> UdsResponse {
         ok: true,
         api_version: API_VERSION,
         build: crate::version::build_version().to_owned(),
-        capabilities: capabilities_map(),
-        extensions: extensions_vec(),
+        capabilities: lastdb_api::Capability::ALL.to_vec(),
+        extensions: lastdb_api::Extension::ALL.to_vec(),
         instance_id: instance_id().to_owned(),
         app_api_version: crate::version::APP_API_VERSION,
     })
@@ -256,13 +242,12 @@ pub fn version_response() -> UdsResponse {
 
 pub fn method_not_allowed_response(allow: &str) -> UdsResponse {
     envelope_response(
-        405,
+        400,
         Error::new(
             ErrorCode::InvalidRequest,
             format!("method not allowed; this path takes {allow}"),
         ),
     )
-    .with_header("Allow", allow.to_owned())
 }
 
 pub fn not_found_response() -> UdsResponse {

@@ -1,14 +1,10 @@
 //! Every route of the app socket and the owner socket, as types.
 //!
-//! Each route is one zero-sized marker type that implements [`Route`]: its method, its
-//! path, its request type and its success reply type. [`ROUTES`] lists every route with the
-//! same facts as plain data. A server handler, the CLI and both SDKs bind to these
-//! markers; the OpenAPI generator builds `paths` from [`ROUTES`].
-//!
-//! Marker names are the PascalCase operation id plus `Route`: operation id `read` is
-//! [`ReadRoute`], `databaseListSchemas` is [`DatabaseListSchemasRoute`]. A route under
-//! `/api/databases/{database}/` has the operation id of the unscoped route with the prefix
-//! `database`.
+//! Each route is one zero-sized marker type that implements [`Route`]: method, path, request
+//! type and success reply type. [`ROUTES`] lists the same facts as plain data. A server
+//! handler, the CLI and both SDKs bind to the markers; the OpenAPI generator reads [`ROUTES`].
+//! A marker is the PascalCase operation id plus `Route` (`read` is [`ReadRoute`]); under
+//! `/api/databases/{database}/` it is the unscoped operation id with the prefix `database`.
 
 use crate::limits::{MAX_MUTATIONS, READS_PER_REQUEST};
 
@@ -159,6 +155,7 @@ use crate::sdk_routes::{
     AcceptDatabaseLinkRequest, AutoIdentityReply, CliOpsJson, CreateDatabaseRequest,
     SchemaDetailReply, SchemasListReply, VersionReply,
 };
+use crate::version::AppVersionReply;
 #[cfg(feature = "schema")]
 use crate::write::{WritePending, WriteResult};
 use crate::write::{WriteReply, WriteRequest};
@@ -192,6 +189,10 @@ routes! {
         Json(MailboxRequest) => MailboxReply,
         headers [APP_HEADER],
         "App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension.";
+    AppVersionRoute: App Get "/v1/version", "appVersion",
+        None(NoRequest) => AppVersionReply,
+        headers [APP_HEADER],
+        "The app API version, the node key, the build, the capabilities and the extensions.";
 
     // Owner routes: node.
     HealthRoute: Owner Get "/health", "health",

@@ -230,7 +230,7 @@ def _verify_app_bind_eviction_and_launcher_prune(
         )
         require(st == 200, f"SDK non-PID app_bind failed: {st} {sdk_bind}")
         sdk_sock = Path(sdk_bind["socket"])
-        require(_uds_get(sdk_sock, "/api/version")[0] == 200, "initial SDK non-PID socket unreachable")
+        require(_uds_get(sdk_sock, "/v1/version")[0] == 200, "initial SDK non-PID socket unreachable")
 
         dummy = subprocess.Popen([sys.executable, "-c", "pass"])
         dummy.wait(timeout=10)
@@ -254,7 +254,7 @@ def _verify_app_bind_eviction_and_launcher_prune(
             if idx == 0:
                 first_dead_sock = Path(rep["socket"])
 
-        require(_uds_get(sdk_sock, "/api/version")[0] == 200,
+        require(_uds_get(sdk_sock, "/v1/version")[0] == 200,
                 "non-PID SDK app_bind socket was prematurely evicted ahead of dead/EPERM PID sockets")
         require(first_dead_sock is not None and not first_dead_sock.exists(),
                 f"EPERM/dead PID socket {first_dead_sock} was not evicted first")
