@@ -24,6 +24,7 @@ class PreviousBuildNode(Node):
     def _exchange(self, path, body=None, receipt=False, request_id=None, transport=None, timeout=60,
                   method=None, check=True):
         method = method or ("GET" if body is None else "POST")
+        path = self.wire_path(path)
         headers = {"Content-Type": "application/json", "X-LastDB-Client": "github-benchmark"}
         if request_id is not None:
             headers["X-LastDB-Request-Id"] = request_id

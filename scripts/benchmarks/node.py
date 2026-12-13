@@ -234,13 +234,17 @@ class Node:
             return self.record_protocol.call(self._exchange, path, body, **options)
         return self._exchange(path, body, **options)
 
+    def wire_path(self, path):
+        """Use the namespace advertised by the daemon, including previous releases."""
+        if path.startswith("/app/") and self.app_api_version < APP_API_FIRST_NAMESPACED_VERSION:
+            return path.replace("/app/", "/v1/", 1)
+        return path
+
     def _exchange(self, path, body=None, receipt=False, request_id=None, transport=None, timeout=60,
                   method=None, check=True):
         method = method or ("GET" if body is None else "POST")
         sent = json.loads(body) if isinstance(body, (bytes, bytearray)) else body
-        wire_path = path
-        if path.startswith("/app/") and self.app_api_version < APP_API_FIRST_NAMESPACED_VERSION:
-            wire_path = path.replace("/app/", "/v1/", 1)
+        wire_path = self.wire_path(path)
         try:
             operation = contract.operation_for(method, path)
         except contract.ContractError:
