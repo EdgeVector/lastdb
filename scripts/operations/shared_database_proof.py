@@ -7,7 +7,7 @@ proof follows the People "direct" recipe:
 
 1. The publisher creates a whole-database share, declares a schema, writes a
    seed record, and grants A submit, B submit, and C read. B signs nothing yet.
-2. /v1/write applies, proposes (pending) or refuses by what the node's key may do.
+2. /app/write applies, proposes (pending) or refuses by what the node's key may do.
 3. A proposes a create: `published`, on every node, created and updated by A.
 4. A and B both create one new key: one `published`, the other `not_accepted`
    (the publisher's decline path). C restarts and still holds what it held.
@@ -120,12 +120,12 @@ class Member:
             return status, {"raw": raw[:300].decode("utf-8", "replace")}
 
     def act(self, expect=200, headers=None, **body):
-        status, reply = self.post("/v1/x/databases", body, extra_headers=headers)
+        status, reply = self.post("/app/x/databases", body, extra_headers=headers)
         require(status == expect, f"{self.name} {body.get('action')}: HTTP {status} {reply!r}")
         return reply
 
     def row(self, key):
-        status, reply = self.post("/v1/read", {"reads": [v1.point(SCHEMA, {"hash": key}, database=self.db)]})
+        status, reply = self.post("/app/read", {"reads": [v1.point(SCHEMA, {"hash": key}, database=self.db)]})
         if status != 200:
             return None
         records = (reply.get("results") or [{}])[0].get("records") or []
@@ -138,7 +138,7 @@ class Member:
             item["record"] = record
         if expected.get("type") == "revision":
             item["revision"] = expected["revision"]
-        return self.post("/v1/write", {"mutations": [item]}, extra_headers={"Idempotency-Key": mid})
+        return self.post("/app/write", {"mutations": [item]}, extra_headers={"Idempotency-Key": mid})
 
     def propose(self, op, key, record, expected):
         """A write by a node that may only propose: it waits (`pending`). The id of the proposal."""
@@ -149,7 +149,7 @@ class Member:
         return mid
 
     def status(self, mid):
-        status, reply = self.post("/v1/x/databases", {
+        status, reply = self.post("/app/x/databases", {
             "action": "write_status", "database": self.db, "mutation_id": mid})
         return reply.get("status") if status == 200 else f"HTTP {status}"
 
@@ -232,7 +232,7 @@ def prove_keyed_create(pub, schema):
     require((pub.node.home / "log-sync" / keyed / "birth.json").is_file(), "a keyed create must mint a birth")
     pub.act(action="declare_schema", database=keyed, schema=schema)
     item = v1.create_item(SCHEMA, {"hash": "keyed"}, {"id": "keyed", "note": "keyed"}, database=keyed)
-    status, reply = pub.post("/v1/write", {"mutations": [item]})
+    status, reply = pub.post("/app/write", {"mutations": [item]})
     require(status == 200, f"keyed database write: HTTP {status} {reply!r}")
     print(f"keyed create: retry returned {keyed[:12]}..., born, declared and written", flush=True)
     return keyed
@@ -247,7 +247,7 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     pub.act(action="declare_schema", database=pub.db, schema=schema)
     keyed = prove_keyed_create(pub, schema)
     seed = v1.create_item(SCHEMA, {"hash": "seed"}, {"id": "seed", "note": "seed"}, database=pub.db)
-    status, reply = pub.post("/v1/write", {"mutations": [seed]})
+    status, reply = pub.post("/app/write", {"mutations": [seed]})
     require(status == 200, f"seed write: HTTP {status} {reply!r}")
     enroll_publisher(pub)
     link = pub.act(action="share_link", database=pub.db)["link"]
@@ -309,14 +309,14 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     converge((pub2,), "k1", "a2", a.key, a.key)
     converge((pub2,), "k2", note, winner.key, winner.key)
     p1 = v1.create_item(SCHEMA, {"hash": "p1"}, {"id": "p1", "note": "from-pub1"}, database=pub.db)
-    status, reply = pub.post("/v1/write", {"mutations": [p1]})
+    status, reply = pub.post("/app/write", {"mutations": [p1]})
     require(status == 200, f"pub1 write: HTTP {status} {reply!r}")
     converge((pub2,), "p1", "from-pub1", pub.key, pub.key)
     p1_row = pub2.row("p1")
     p1_rep = v1.replace_item(SCHEMA, {"hash": "p1"}, {"id": "p1", "note": "from-pub2-replace"},
                              p1_row["revision"], database=pub.db)
     p2_new = v1.create_item(SCHEMA, {"hash": "p2"}, {"id": "p2", "note": "from-pub2"}, database=pub.db)
-    status, reply = pub2.post("/v1/write", {"mutations": [p1_rep, p2_new]})
+    status, reply = pub2.post("/app/write", {"mutations": [p1_rep, p2_new]})
     require(status == 200, f"pub2 write: HTTP {status} {reply!r}")
     converge(all_nodes, "p2", "from-pub2", pub.key, pub.key)
     converge(all_nodes, "p1", "from-pub2-replace", pub.key, pub.key)

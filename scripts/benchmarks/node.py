@@ -32,7 +32,7 @@ SIZES = ("logical_bytes", "allocated_bytes")
 
 
 def has_drafts(body):
-    """A /v1/write body with a replace or delete that has no revision yet."""
+    """A /app/write body with a replace or delete that has no revision yet."""
     mutations = body.get("mutations") if isinstance(body, dict) else None
     return bool(mutations) and any(item["op"] != "create" and "revision" not in item for item in mutations)
 
@@ -41,16 +41,16 @@ def fill_revisions(send, mutations):
     """Read the current record of each replace or delete draft and fill its revision.
 
     A replace draft carries only the changed fields; they are laid over the
-    current record. The reads are /v1/read requests of at most 64 items.
+    current record. The reads are /app/read requests of at most 64 items.
     """
     drafts = [index for index, item in enumerate(mutations) if item["op"] != "create" and "revision" not in item]
     reads = [v1.point(mutations[index]["schema"], mutations[index]["key"]) for index in drafts]
     current = []
     for start in range(0, len(reads), v1.READ_LIMIT):
-        reply = v1.reply_body(send("/v1/read", contract.read_request(reads[start:start + v1.READ_LIMIT]), receipt=True))
+        reply = v1.reply_body(send("/app/read", contract.read_request(reads[start:start + v1.READ_LIMIT]), receipt=True))
         for index, page in enumerate(contract.check_reply("read", 200, reply)["results"]):
             if "error" in page:
-                raise RuntimeError(f"/v1/read item {index}: {page['error']}")
+                raise RuntimeError(f"/app/read item {index}: {page['error']}")
             current.append(page["records"])
     filled = [dict(item) for item in mutations]
     for index, rows in zip(drafts, current):
@@ -63,10 +63,10 @@ def fill_revisions(send, mutations):
 
 
 def write_drafts(send, mutations, on_conflict):
-    """One /v1/write of drafts. The elapsed time of `send` includes the revision reads."""
+    """One /app/write of drafts. The elapsed time of `send` includes the revision reads."""
     for attempt in range(9):
         try:
-            return send("/v1/write", fill_revisions(send, mutations))
+            return send("/app/write", fill_revisions(send, mutations))
         except RuntimeError as error:
             if getattr(error, "status", None) != 409 or attempt == 8:
                 raise
@@ -102,8 +102,8 @@ class RecordProtocol:
 
         try:
             decoded = json.loads(body) if isinstance(body, (bytes, bytearray)) else body
-            if path == "/v1/write" and has_drafts(decoded):
-                # Drafts become one /v1/write. Revision reads stay inside this elapsed time.
+            if path == "/app/write" and has_drafts(decoded):
+                # Drafts become one /app/write. Revision reads stay inside this elapsed time.
                 def on_conflict():
                     with self.lock:
                         self.totals.update(conflicts=1, retries=1)
@@ -195,6 +195,7 @@ class Node:
                  version_marker=None):
         self.binary, self.revision, self.output = binary, revision, output
         self.api_version = 0
+        self.app_api_version = 0
         # What the daemon's /api/version must contain. A build under test carries `bench-<revision>`;
         # a published build is named by the caller's explicit version.
         self.version_marker = f"bench-{revision}" if version_marker is None else version_marker
@@ -236,6 +237,9 @@ class Node:
                   method=None, check=True):
         method = method or ("GET" if body is None else "POST")
         sent = json.loads(body) if isinstance(body, (bytes, bytearray)) else body
+        wire_path = path
+        if path.startswith("/app/") and self.app_api_version < contract.APP_API_VERSION:
+            wire_path = path.replace("/app/", "/v1/", 1)
         try:
             operation = contract.operation_for(method, path)
         except contract.ContractError:
@@ -248,7 +252,7 @@ class Node:
         if receipt:
             headers["x-lastdb-read-receipt"] = "true"
         status, raw, resp_headers, elapsed, req_bytes = send_unix_request(
-            self.socket, method, path, body, headers, timeout=timeout, contract_check=False,
+            self.socket, method, wire_path, body, headers, timeout=timeout, contract_check=False,
             unchecked=not check)
         if transport is not None:
             transport.update(request_body_bytes=req_bytes, response_body_bytes=len(raw),
@@ -257,13 +261,13 @@ class Node:
         try:
             result = json.loads(raw)
         except json.JSONDecodeError as error:
-            raise RuntimeError(f"{path}: HTTP {status} returned non-JSON: {raw[:600]!r}") from error
+            raise RuntimeError(f"{wire_path}: HTTP {status} returned non-JSON: {raw[:600]!r}") from error
         if operation is not None:
             contract.check_reply(operation, status, result, sent)
         elif status >= 400:
             contract.validate("ErrorEnvelope", result)
         if status != 200:
-            error = RuntimeError(f"{path}: HTTP {status}: {raw[:600]!r}")
+            error = RuntimeError(f"{wire_path}: HTTP {status}: {raw[:600]!r}")
             error.status = status
             raise error
         return result, elapsed, json.loads(cost) if cost else None
@@ -303,6 +307,7 @@ class Node:
             except (OSError, http.client.HTTPException):
                 return False
             self.api_version = version["api_version"]
+            self.app_api_version = version.get("app_api_version", 0)
             save(self.output / "version.json", version)
             if self.version_marker not in json.dumps(version):
                 raise RuntimeError(f"Daemon identity mismatch for {self.output.name}: expected marker "

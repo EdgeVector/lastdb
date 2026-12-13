@@ -1,4 +1,4 @@
-//! `POST /v1/read`: a list of keyed reads, each with its own result or error.
+//! `POST /app/read`: a list of keyed reads, each with its own result or error.
 
 use fold_db::access::AccessContext;
 use fold_db::fold_db_core::query::RecordMetadata;
@@ -102,7 +102,12 @@ pub(in crate::exec) async fn read_route(
 /// and refuses the request with HTTP 400.
 fn parse(body: &[u8]) -> Result<Vec<ReadItem>, HostError> {
     let parsed: ReadRequest = serde_json::from_slice(body)
-        .map_err(|error| super::refused_body(format!("invalid /v1/read body: {error}")))?;
+        .map_err(|error| {
+            super::refused_body(format!(
+                "invalid {} body: {error}",
+                <lastdb_api::route::ReadRoute as lastdb_api::Route>::PATH
+            ))
+        })?;
     if parsed.reads.is_empty() {
         return Err(bad("reads must hold at least one read"));
     }

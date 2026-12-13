@@ -62,7 +62,7 @@ def known(device):
 
 def write(device, schema, key, note):
     item = v1.create_item(schema, {"hash": key}, {"id": key, "note": note}, database=device.db)
-    status, reply = device.post("/v1/write", {"mutations": [item]})
+    status, reply = device.post("/app/write", {"mutations": [item]})
     require(status == 200, f"{device.name} write {key}: HTTP {status} {reply!r}")
 
 

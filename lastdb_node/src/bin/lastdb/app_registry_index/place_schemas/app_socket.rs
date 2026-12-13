@@ -1,5 +1,5 @@
 //! Read held schema definitions and declare schemas via the owner socket or
-//! an external per-app capability socket (`POST /v1/x/databases`) when sandboxed.
+//! an external per-app capability socket (`POST /app/x/databases`) when sandboxed.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -94,7 +94,6 @@ fn app_node_definitions(socket: &Path, database: Option<&str>) -> Result<Held, S
         socket,
         &request,
         Duration::from_secs(30),
-        "POST /v1/x/databases",
     )
     .map_err(|error| format!("cannot read schemas from the node: {error}"))?;
     let DatabasesReply::Schemas(reply) = reply else {
@@ -165,7 +164,6 @@ pub(super) fn post_one(
                 socket,
                 &request,
                 lastdb_node::lastdb_uds::admin_handler_timeout(),
-                "POST /v1/x/databases",
             )
             .map_err(|error| refused(&name, &error))?;
         }

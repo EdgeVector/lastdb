@@ -220,7 +220,7 @@ impl Client {
     }
 }
 
-/// One `/v1/read` item. An item error is the `Err` value; the `Ok` value is a records page or
+/// One `/app/read` item. An item error is the `Err` value; the `Ok` value is a records page or
 /// a keys page.
 pub(crate) fn read_one(client: &Client, item: ReadItem) -> Result<ReadResult, Error> {
     let mut reply = client.call::<ReadRoute>(&ReadRequest { reads: vec![item] })?;
@@ -229,7 +229,10 @@ pub(crate) fn read_one(client: &Client, item: ReadItem) -> Result<ReadResult, Er
         (Some(page), true) => Ok(page),
         _ => Err(Error::new(
             ErrorCode::Internal,
-            "the /v1/read reply does not hold exactly one result",
+            format!(
+                "the {} reply does not hold exactly one result",
+                <ReadRoute as Route>::PATH
+            ),
         )),
     }
 }

@@ -37,7 +37,7 @@ HASH_RANGE_SCHEMAS = {"RecordByBucket"}
 
 
 def mutate(node, schema, key, values, operation="replace", revision=None):
-    """Return the revision /v1/write reported. Create does not read first.
+    """Return the revision /app/write reported. Create does not read first.
 
     A replace or delete without a revision reads the current one first.
     """

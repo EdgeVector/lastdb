@@ -43,10 +43,14 @@ pub struct SnapshotManifest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StoredManifest {
-    #[serde(default)]
-    version: Option<u32>,
+    #[serde(default = "legacy_version")]
+    version: u32,
     upload_id: String,
     files: Vec<SnapshotFileEntry>,
+}
+
+const fn legacy_version() -> u32 {
+    MANIFEST_VERSION
 }
 
 impl SnapshotManifest {
@@ -70,7 +74,7 @@ impl SnapshotManifest {
         let stored: StoredManifest =
             serde_json::from_slice(bytes).map_err(|_| "not a snapshot manifest".to_owned())?;
         Ok(Self {
-            version: stored.version.unwrap_or(MANIFEST_VERSION),
+            version: stored.version,
             upload_id: stored.upload_id,
             files: stored.files,
         })

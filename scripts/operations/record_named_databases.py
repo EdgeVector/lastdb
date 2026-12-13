@@ -221,7 +221,7 @@ def check_cli_operations(node, cli, output, database_id):
     daemon_help = run_cmd(node, node.binary, "--help")
     require(daemon_help.returncode == 0 and "--share-owner-home" not in daemon_help.stdout,
             "the standalone publication flag is still available")
-    # Contacts and links are an app's job (`POST /v1/x/mailbox`, `POST /v1/x/databases`): the CLI has no share command.
+    # Contacts and links are an app's job (`POST /app/x/mailbox`, `POST /app/x/databases`): the CLI has no share command.
     share_help = run_cmd(node, cli, "share", "--help")
     require(share_help.returncode != 0, "lastdb share is still a command: " + share_help.stdout)
     listed = run_cmd(node, cli, "db", "list", "--json")

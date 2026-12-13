@@ -72,14 +72,14 @@ def bound_capability_socket(app, tag, kept=False):
     db_name, record_key = f"work-{tag}", f"bound-{tag}"
     db_ids = getattr(app, "bound_dbs", {})
     if not kept:
-        app.refused("/v1/x/app_bind", {"app": OTHER}, 403, "permission_denied")
-        status, created = binder.post("/v1/x/databases", contract.action_request("databases", "create", name=db_name))
+        app.refused("/app/x/app_bind", {"app": OTHER}, 403, "permission_denied")
+        status, created = binder.post("/app/x/databases", contract.action_request("databases", "create", name=db_name))
         require(status == 200 and isinstance((created.get("database") or {}).get("id"), str),
                 f"binder could not create named database {db_name}: {status} {created!r}")
         db_ids[tag] = created["database"]["id"]
         app.bound_dbs = db_ids
         status, declared = binder.post(
-            "/v1/x/databases",
+            "/app/x/databases",
             contract.action_request("databases", "declare_schema", database=db_name, app_id=OTHER, schema=thing_schema()),
         )
         require(status == 200 and declared.get("schema_name") == THING,
@@ -87,22 +87,22 @@ def bound_capability_socket(app, tag, kept=False):
     db_id = db_ids[tag]
     parent_bind = app.node.call("/api/apps/bind", {"app": BINDER})
     parent_sock = Path(parent_bind["socket"])
-    ver_status, ver = _sock_json(parent_sock, "GET", "/v1/version")
+    ver_status, ver = _sock_json(parent_sock, "GET", "/app/version")
     require(ver_status == 200 and ver.get("app_api_version") == contract.APP_API_VERSION
             and set(ver) == {"app_api_version", "node_key", "build", "capabilities", "extensions"},
-            f"bound socket did not serve GET /v1/version with its own reply: {ver_status} {ver!r}")
-    shared_ver_status, shared_ver = _sock_json(app.sock, "GET", "/v1/version", app_id=APP)
+            f"bound socket did not serve GET /app/version with its own reply: {ver_status} {ver!r}")
+    shared_ver_status, shared_ver = _sock_json(app.sock, "GET", "/app/version", app_id=APP)
     require(shared_ver_status == 200 and shared_ver == ver,
-            f"apps.sock did not serve the same GET /v1/version: {shared_ver_status} {shared_ver!r}")
+            f"apps.sock did not serve the same GET /app/version: {shared_ver_status} {shared_ver!r}")
     for sock, app_id in ((parent_sock, None), (app.sock, APP)):
         owner_status, owner_ver = _sock_json(sock, "GET", "/api/version", app_id=app_id)
         require(owner_status == 404 and (owner_ver.get("error") or {}).get("code") == "not_found",
                 f"an app socket served the owner route /api/version: {owner_status} {owner_ver!r}")
-    wrong_status, wrong = _sock_json(parent_sock, "POST", "/v1/version", {})
+    wrong_status, wrong = _sock_json(parent_sock, "POST", "/app/version", {})
     require(wrong_status == 400 and (wrong.get("error") or {}).get("code") == "invalid_request",
             f"a known path with another method was not 400 invalid_request: {wrong_status} {wrong!r}")
     parent_client = _bound_app(app.node, parent_sock)
-    parent_client.refused("/v1/x/app_bind", {"app": OTHER, "launcher_dir": "bad-dir"}, 400, "invalid_request", app_id=None)
+    parent_client.refused("/app/x/app_bind", {"app": OTHER, "launcher_dir": "bad-dir"}, 400, "invalid_request", app_id=None)
 
     launcher_name = f"lastdb-launched-{secrets.token_hex(16)}"
     launcher_dir = Path("/tmp") / launcher_name
@@ -111,35 +111,35 @@ def bound_capability_socket(app, tag, kept=False):
     app.launcher_dirs = [*getattr(app, "launcher_dirs", ()), launcher_dir]
 
     status, child_bind = _sock_json(
-        parent_sock, "POST", "/v1/x/app_bind",
+        parent_sock, "POST", "/app/x/app_bind",
         {"app": OTHER, "database": db_name, "launcher_dir": launcher_name},
     )
     require(status == 200 and isinstance(child_bind.get("socket"), str),
-            f"POST /v1/x/app_bind failed: {status} {child_bind!r}")
+            f"POST /app/x/app_bind failed: {status} {child_bind!r}")
     child_sock = Path(child_bind["socket"])
     expected_data = (app.node.root / "app-data" / OTHER / "data" / "databases" / db_id).resolve()
     require(child_sock.resolve().parent == launcher_dir.resolve()
             and (launcher_dir.stat().st_mode & 0o777) == 0o700
             and Path(child_bind["data_dir"]).resolve() == expected_data,
             f"delegated socket or data_dir mismatched: {child_bind!r} vs {expected_data}")
-    cver_status, cver = _sock_json(child_sock, "GET", "/v1/version")
+    cver_status, cver = _sock_json(child_sock, "GET", "/app/version")
     require(cver_status == 200 and cver == ver,
-            f"delegated socket did not serve GET /v1/version: {cver_status} {cver!r}")
+            f"delegated socket did not serve GET /app/version: {cver_status} {cver!r}")
 
     child = _bound_app(app.node, child_sock)
-    child.refused("/v1/read", {"reads": [{"schema": THING, "key": {"hash": record_key}}]},
+    child.refused("/app/read", {"reads": [{"schema": THING, "key": {"hash": record_key}}]},
                   403, "permission_denied", app_id=APP)
-    child.refused("/v1/write", {"mutations": [create(THING, {"hash": f"spoof-{tag}"}, {"thing_id": "x"})]},
+    child.refused("/app/write", {"mutations": [create(THING, {"hash": f"spoof-{tag}"}, {"thing_id": "x"})]},
                   403, "permission_denied", app_id=APP)
-    child.refused("/v1/write", {"mutations": [item(f"denied-{tag}", None)]},
+    child.refused("/app/write", {"mutations": [item(f"denied-{tag}", None)]},
                   403, "permission_denied", app_id=None)
-    denied_read = _sock_json(child_sock, "POST", "/v1/read", {"reads": [{"schema": ITEM, "key": {"hash": "x"}}]})
+    denied_read = _sock_json(child_sock, "POST", "/app/read", {"reads": [{"schema": ITEM, "key": {"hash": "x"}}]})
     require(denied_read[0] == 200 and (denied_read[1]["results"][0].get("error") or {}).get("code") == "permission_denied",
             f"bound socket allowed reading an ungranted schema: {denied_read!r}")
 
     if not kept:
         wstatus, wreply = _sock_json(
-            child_sock, "POST", "/v1/write",
+            child_sock, "POST", "/app/write",
             {"mutations": [create(THING, {"hash": record_key}, {"thing_id": record_key})]},
         )
         require(wstatus == 200 and wreply.get("status") == "applied" and wreply.get("written") == 1,
@@ -148,18 +148,18 @@ def bound_capability_socket(app, tag, kept=False):
         query = {"schema": THING, "key": {"hash": record_key}}
         if selector is not None:
             query["database"] = selector
-        rstatus, rreply = _sock_json(child_sock, "POST", "/v1/read", {"reads": [query]})
+        rstatus, rreply = _sock_json(child_sock, "POST", "/app/read", {"reads": [query]})
         rows = (rreply.get("results") or [{}])[0].get("records") or []
         require(rstatus == 200 and len(rows) == 1 and held(rows[0]["record"]) == {"thing_id": record_key},
                 f"bound socket read with selector {selector!r} failed: {rstatus} {rreply!r}")
     cross_read = _sock_json(
-        child_sock, "POST", "/v1/read",
+        child_sock, "POST", "/app/read",
         {"reads": [{"database": "default", "schema": THING, "key": {"hash": record_key}}]},
     )
     require(cross_read[0] == 200 and (cross_read[1]["results"][0].get("error") or {}).get("code") == "permission_denied",
             f"bound socket did not refuse another database on read: {cross_read!r}")
     child.refused(
-        "/v1/write",
+        "/app/write",
         {"mutations": [{**create(THING, {"hash": f"cross-{tag}"}, {"thing_id": "x"}), "database": "default"}]},
         403, "permission_denied", app_id=None,
     )
@@ -176,7 +176,7 @@ def changes_feed(app, tag, kept=False):
     windows = getattr(app, "changes_windows", {})
     k_keep, k_del, list_key = f"chg-keep-{tag}", f"chg-del-{tag}", f"chg-list-{tag}"
     if not kept:
-        status, head_only = follower.post("/v1/x/changes", {"limit": 0})
+        status, head_only = follower.post("/app/x/changes", {"limit": 0})
         require(status == 200 and head_only.get("changes") == [] and head_only.get("gap") is False
                 and isinstance(head_only.get("head"), int) and isinstance(head_only.get("id"), str) and head_only["id"],
                 f"initial head-only changes call failed: {status} {head_only!r}")
@@ -186,19 +186,19 @@ def changes_feed(app, tag, kept=False):
         follower.write(create(ENTRY, {"hash": list_key, "range": "01"},
                               {"list": list_key, "position": "01", "body": "E1"}))
         follower.write({"schema": ITEM, "op": "delete", "key": {"hash": k_del}, "revision": del_rev})
-        follower.refused("/v1/x/changes", {"after": start_head, "schemas": [THING]}, 403, "permission_denied")
-        status, full = follower.post("/v1/x/changes", {"after": start_head, "limit": 500})
+        follower.refused("/app/x/changes", {"after": start_head, "schemas": [THING]}, 403, "permission_denied")
+        status, full = follower.post("/app/x/changes", {"after": start_head, "limit": 500})
         require(status == 200 and full.get("gap") is False and len(full.get("changes") or []) == 4,
                 f"changes feed did not return all 4 mutations: {status} {full!r}")
         windows[tag] = (head_only["id"], start_head, full["changes"][-1]["seq"])
         app.changes_windows = windows
 
     feed_id, start_head, end_seq = windows[tag]
-    p1_status, p1 = follower.post("/v1/x/changes", {"after": start_head, "limit": 2})
+    p1_status, p1 = follower.post("/app/x/changes", {"after": start_head, "limit": 2})
     require(p1_status == 200 and p1.get("id") == feed_id and p1.get("gap") is False
             and len(p1.get("changes") or []) == 2 and p1["through"] == p1["changes"][-1]["seq"],
             f"first changes page invalid: {p1_status} {p1!r}")
-    p2_status, p2 = follower.post("/v1/x/changes", {"after": p1["through"], "limit": 2})
+    p2_status, p2 = follower.post("/app/x/changes", {"after": p1["through"], "limit": 2})
     require(p2_status == 200 and p2.get("id") == feed_id and len(p2.get("changes") or []) == 2
             and p2["changes"][-1]["seq"] == end_seq and p2["head"] >= end_seq,
             f"second changes page invalid: {p2_status} {p2!r}")
@@ -211,7 +211,7 @@ def changes_feed(app, tag, kept=False):
         (ITEM, k_del, None, True),
     ]
     require(observed == expected, f"changes entries mismatched: {observed!r} != {expected!r}")
-    f_status, filtered = follower.post("/v1/x/changes", {"after": start_head, "limit": 500, "schemas": [ITEM]})
+    f_status, filtered = follower.post("/app/x/changes", {"after": start_head, "limit": 500, "schemas": [ITEM]})
     in_window = [row for row in (filtered.get("changes") or []) if row["seq"] <= end_seq]
     require(f_status == 200 and [(r["key"]["hash"], r["deleted"]) for r in in_window]
             == [(k_keep, False), (k_del, False), (k_del, True)],
@@ -235,7 +235,7 @@ def record_files_and_inline(app, tag, kept=False):
         escape = stage / "home-link"
         escape.symlink_to(app.node.home / "identity.key")
         for field in ("file", "inline_file"):
-            app.refused("/v1/write", {"mutations": [{**item(f"bad-{field}-{tag}", None), field: {"path": str(escape)}}]},
+            app.refused("/app/write", {"mutations": [{**item(f"bad-{field}-{tag}", None), field: {"path": str(escape)}}]},
                         400, "invalid_request")
         require(app.one(ITEM, {"hash": f"bad-file-{tag}"}) is None, "refused symlink write stored a record")
 
@@ -352,7 +352,7 @@ def asymmetric_access_and_restricted_schemas(app, tag, kept=False):
     list_key = f"asym-list-{tag}"
     if not kept:
         app.write(item(f"asym-item-{tag}", None, "readable"))
-        asym.refused("/v1/write", {"mutations": [item(f"asym-denied-{tag}", None)]}, 403, "permission_denied")
+        asym.refused("/app/write", {"mutations": [item(f"asym-denied-{tag}", None)]}, 403, "permission_denied")
         asym.write(create(ENTRY, {"hash": list_key, "range": "a"},
                           {"list": list_key, "position": "a", "body": "from-asym"}))
         writer_only.write(create(ENTRY, {"hash": list_key, "range": "b"},
@@ -362,20 +362,20 @@ def asymmetric_access_and_restricted_schemas(app, tag, kept=False):
     require(row and held(row["record"])["body"] == "readable", f"read-granted app could not read {ITEM}: {row!r}")
     denied_asym = asym.read({"schema": ENTRY, "key": {"hash": list_key, "range": "a"}})[0]
     require((denied_asym.get("error") or {}).get("code") == "permission_denied",
-            f"write-only grant on {ENTRY} allowed /v1/read: {denied_asym!r}")
+            f"write-only grant on {ENTRY} allowed /app/read: {denied_asym!r}")
     denied_wo = writer_only.read({"schema": ENTRY, "key": {"hash": list_key, "range": "b"}})[0]
     require((denied_wo.get("error") or {}).get("code") == "permission_denied",
-            f"write-only app was allowed /v1/read: {denied_wo!r}")
+            f"write-only app was allowed /app/read: {denied_wo!r}")
     entries = app.read({"schema": ENTRY, "range": {"hash": list_key}})[0]["records"]
     require([held(r["record"])["body"] for r in entries] == ["from-asym", "from-write-only"],
             f"asymmetric writes were not durable across rounds: {entries!r}")
 
-    status, meta = asym.post("/v1/x/databases", contract.action_request(
+    status, meta = asym.post("/app/x/databases", contract.action_request(
         "databases", "schemas", include_full=True, include_definition_ids=True))
     names = [s.get("name") for s in (meta.get("schemas") or [])]
     require(status == 200 and names == [ITEM] and meta.get("count") == 1 and meta.get("user_hash") == ""
             and isinstance(meta["schemas"][0].get("definition_id"), str),
             f"restricted databases schemas reply leaked or omitted metadata: {status} {meta!r}")
-    asym.refused("/v1/x/databases", contract.action_request("databases", "list"), 403, "permission_denied")
-    asym.refused("/v1/x/databases", contract.action_request("databases", "schemas", database="default"), 403, "permission_denied")
-    writer_only.refused("/v1/x/databases", contract.action_request("databases", "schemas"), 403, "permission_denied")
+    asym.refused("/app/x/databases", contract.action_request("databases", "list"), 403, "permission_denied")
+    asym.refused("/app/x/databases", contract.action_request("databases", "schemas", database="default"), 403, "permission_denied")
+    writer_only.refused("/app/x/databases", contract.action_request("databases", "schemas"), 403, "permission_denied")

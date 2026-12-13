@@ -1,4 +1,4 @@
-"""Two-level Declaration -> Schema superset proof over apps.sock (/v1/x/databases).
+"""Two-level Declaration -> Schema superset proof over apps.sock (/app/x/databases).
 
 Proves Tom's approved Declaration (by hash) -> Schema superset (by name) model:
 1. App A declares `superset-a/Item` with `{a, b (alternate_key)}`.
@@ -137,7 +137,7 @@ def prove_same_namespace_control(sock, database):
     require(after_drop.get("fields") == ["a", "b", "c"]
             and after_drop.get("field_keys") == {"c": {"sorted": "ascending"}},
             f"same-namespace removal of b did not preserve c: {after_drop!r}")
-    status, reply = app_post(sock, APP_A, "/v1/read", {
+    status, reply = app_post(sock, APP_A, "/app/read", {
         "reads": [v1.range_read(SCHEMA, {"hash": "tag-1"}, via="b", database=database)],
     })
     err = ((reply.get("results") or [{}])[0]).get("error") or {}
@@ -240,7 +240,7 @@ def declare_request(database, schema, app_id=None, **options):
 
 
 def declare_ok(sock, caller, database, schema, app_id=None, expect_resolution=None):
-    status, reply = app_post(sock, caller, "/v1/x/databases", declare_request(database, schema, app_id))
+    status, reply = app_post(sock, caller, "/app/x/databases", declare_request(database, schema, app_id))
     require(status == 200, f"declare_schema by {caller} failed: {status} {reply!r}")
     if expect_resolution is not None:
         require(reply.get("resolution") == expect_resolution,
@@ -249,14 +249,14 @@ def declare_ok(sock, caller, database, schema, app_id=None, expect_resolution=No
 
 
 def expect_refused(sock, caller, body, status, code, message=None):
-    got, reply = app_post(sock, caller, "/v1/x/databases", body)
+    got, reply = app_post(sock, caller, "/app/x/databases", body)
     error = reply.get("error") or {}
     ok = got == status and error.get("code") == code and (message is None or error.get("message") == message)
     require(ok, f"expected {status} {code} {message!r}, got {got} {error!r}")
 
 
 def fetch_schema(sock, caller, database, name):
-    status, reply = app_post(sock, caller, "/v1/x/databases", v1.contract.action_request(
+    status, reply = app_post(sock, caller, "/app/x/databases", v1.contract.action_request(
         "databases", "schemas", database=database, include_full=True, include_definition_ids=True))
     require(status == 200, f"schemas list failed: {status} {reply!r}")
     matches = [row for row in reply.get("schemas") or [] if row.get("name") == name]
@@ -266,7 +266,7 @@ def fetch_schema(sock, caller, database, name):
 
 def write_record(sock, caller, database, key, record):
     item = create(SCHEMA, {"hash": key}, record, database=database)
-    status, reply = app_post(sock, caller, "/v1/write", {"mutations": [item]})
+    status, reply = app_post(sock, caller, "/app/write", {"mutations": [item]})
     require(status == 200 and reply.get("written") == 1, f"write {key} failed: {status} {reply!r}")
 
 
@@ -281,7 +281,7 @@ def read_via_sorted(sock, caller, database, via):
 def read_via(sock, caller, item):
     deadline = time.monotonic() + 30
     while True:
-        status, reply = app_post(sock, caller, "/v1/read", {"reads": [item]})
+        status, reply = app_post(sock, caller, "/app/read", {"reads": [item]})
         require(status == 200, f"read via failed: {status} {reply!r}")
         first = (reply.get("results") or [{}])[0]
         error = first.get("error")

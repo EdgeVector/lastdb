@@ -77,7 +77,7 @@ def member_grant(pub, key):
 
 def write(pub, key, note):
     item = v1.create_item(SCHEMA, {"hash": key}, {"id": key, "note": note}, database=pub.db)
-    status, reply = pub.post("/v1/write", {"mutations": [item]})
+    status, reply = pub.post("/app/write", {"mutations": [item]})
     require(status == 200, f"{key} write: HTTP {status} {reply!r}")
 
 

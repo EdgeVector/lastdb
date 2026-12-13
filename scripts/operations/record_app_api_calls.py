@@ -53,7 +53,7 @@ def error_body(node, path, body, unchecked=False):
 
 
 def conflict(node, *mutations, index=None, reason=None):
-    status, reply = error_body(node, "/v1/write", {"mutations": list(mutations)})
+    status, reply = error_body(node, "/app/write", {"mutations": list(mutations)})
     error = reply["error"]
     require(status == 409 and error["code"] == "conflict",
             f"a write whose condition does not hold was not refused: {status} {reply!r}")

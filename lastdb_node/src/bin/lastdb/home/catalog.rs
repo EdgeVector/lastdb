@@ -286,11 +286,18 @@ pub(super) fn write_mutations(socket: &Path, mutations: Vec<WriteItem>) -> Resul
     let reply = Client::at(socket)
         .timeout(timeout)
         .call::<WriteRoute>(&WriteRequest { mutations })
-        .map_err(|error| format!("/v1/write: {}", describe(&error)))?;
+        .map_err(|error| {
+            format!(
+                "{}: {}",
+                <WriteRoute as lastdb_api::Route>::PATH,
+                describe(&error)
+            )
+        })?;
     match reply {
         WriteReply::Applied(_) => Ok(()),
         WriteReply::Pending(pending) => Err(format!(
-            "/v1/write became a proposal ({}); home copy needs an applied write",
+            "{} became a proposal ({}); home copy needs an applied write",
+            <WriteRoute as lastdb_api::Route>::PATH,
             pending.mutation_id
         )),
     }

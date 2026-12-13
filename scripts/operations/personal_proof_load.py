@@ -74,7 +74,7 @@ def wake_idle_replica(relay, a, b, name, *, foreground_feed):
         request = {"limit": 0}
         if refresh is not None:
             request["refresh"] = refresh
-        return v1.reply_body(b.node.call("/v1/x/changes", request))["head"]
+        return v1.reply_body(b.node.call("/app/x/changes", request))["head"]
 
     previous = head()
     a.start()

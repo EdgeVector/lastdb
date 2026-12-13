@@ -45,13 +45,13 @@ def read_items(node, items, *, strict=True):
     """
     if not items:
         return []
-    body = reply_body(node.call("/v1/read", contract.read_request(items)))
+    body = reply_body(node.call(contract.route("read")["path"], contract.read_request(items)))
     results = checked(node, "read", body)["results"]
     if len(results) != len(items):
-        raise RuntimeError(f"/v1/read returned {len(results)} results for {len(items)} reads")
+        raise RuntimeError(f"{contract.route('read')['path']} returned {len(results)} results for {len(items)} reads")
     if strict:
         for index, item in enumerate(results):
-            _item_error("/v1/read", index, item)
+            _item_error(contract.route("read")["path"], index, item)
     return results
 
 
@@ -74,7 +74,7 @@ def write_items(node, mutations):
     """POST /v1/write. Return the applied reply. Do not send an empty list."""
     if not mutations:
         return {"status": "applied", "written": 0, "revisions": []}
-    body = reply_body(node.call("/v1/write", contract.write_request(mutations)))
+    body = reply_body(node.call(contract.route("write")["path"], contract.write_request(mutations)))
     checked(node, "write", body)
     if body.get("written") != len(mutations) or len(body.get("revisions") or []) != len(mutations):
         raise RuntimeError("a write did not report one revision for each mutation: " + repr(body))

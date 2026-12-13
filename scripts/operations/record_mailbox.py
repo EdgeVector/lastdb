@@ -72,7 +72,7 @@ def exercise(node):
     socket = Path(node.socket).with_name("apps.sock")
 
     def call(app, body, unchecked=False):
-        status, raw, *_ = send_unix_request(socket, "POST", "/v1/x/mailbox", body,
+        status, raw, *_ = send_unix_request(socket, "POST", "/app/x/mailbox", body,
             {"Content-Type": "application/json", "X-LastDB-App": app}, unchecked=unchecked)
         return status, json.loads(raw)
 

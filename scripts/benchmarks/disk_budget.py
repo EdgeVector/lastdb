@@ -47,7 +47,7 @@ def delete_records(workload, count):
         numbers = list(range(start, min(start + 128, workload.live_records)))
         # Delete drafts: the benchmark client reads each revision, then deletes.
         request = {"mutations": [v1.delete_item(SCHEMA, {"hash": HASH, "range": key(n)}) for n in numbers]}
-        result, _, _ = workload.node.call("/v1/write", request)
+        result, _, _ = workload.node.call("/app/write", request)
         Workload.validate_write(result, len(numbers))
         for number in numbers:
             del workload.expected[number]
@@ -60,7 +60,7 @@ def verify_deleted(workload):
     until = first + getattr(workload, "deleted_records", 0)
     for start in range(first, until, 64):
         numbers = list(range(start, min(start + 64, until)))
-        result, _, _ = workload.node.call("/v1/read", read_request(numbers))
+        result, _, _ = workload.node.call("/app/read", read_request(numbers))
         if read_rows(result):
             raise ValueError("A deleted key still returns data")
 

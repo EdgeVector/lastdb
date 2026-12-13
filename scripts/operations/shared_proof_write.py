@@ -1,6 +1,6 @@
 """The one write call: applied, pending or refused by what the node's key may do.
 
-`POST /v1/write` is the same call on every node and for every database. The node asks the one admission
+`POST /app/write` is the same call on every node and for every database. The node asks the one admission
 function what its key may do there. A key that may write directly applies the write (HTTP 200,
 `applied`). A key that may only propose signs a proposal (HTTP 202, `pending`, with the proposal's
 id), and the owner publishes it. A key that may do neither is refused (HTTP 403). There is no other
@@ -22,7 +22,7 @@ NO_PERMISSION = "this node holds no permission to write in this database"
 
 def plain(node, key, note, database):
     item = v1.create_item(SCHEMA, {"hash": key}, {"id": key, "note": note}, database=database)
-    return node.post("/v1/write", {"mutations": [item]})
+    return node.post("/app/write", {"mutations": [item]})
 
 
 REMOVED = ("submit", "change", "submission_status")
@@ -34,7 +34,7 @@ def removed(node, database):
     Each body names an action the contract does not have, so it is sent unchecked."""
     found = {}
     for action in REMOVED:
-        status, reply = node.post("/v1/x/databases", {"action": action, "database": database}, unchecked=True)
+        status, reply = node.post("/app/x/databases", {"action": action, "database": database}, unchecked=True)
         message = (reply.get("error") or {}).get("message") or ""
         found[action] = (status, f"unknown variant `{action}`" in message)
     return found
@@ -45,7 +45,7 @@ def status_of(node, database, mutation_id):
     body = {"action": "write_status", "mutation_id": mutation_id}
     if database is not None:
         body["database"] = database
-    status, reply = node.post("/v1/x/databases", body)
+    status, reply = node.post("/app/x/databases", body)
     return reply.get("status") if status == 200 else f"HTTP {status}"
 
 
@@ -70,7 +70,7 @@ def prove_status_call(pub, writer, pending, first):
 def through_note(node, note, database):
     """The keys a node reads through the marked field `note`, or None while it cannot."""
     read = v1.range_read(SCHEMA, {"hash": note}, via="note", database=database)
-    status, reply = node.post("/v1/read", {"reads": [read]})
+    status, reply = node.post("/app/read", {"reads": [read]})
     page = (reply.get("results") or [{}])[0] if status == 200 else {}
     return [row["key"]["hash"] for row in page["records"]] if "records" in page else None
 
@@ -87,7 +87,7 @@ def prove_marked_field(pub, writer, nodes, wait):
         sent = v1.create_item(SCHEMA, {"hash": "sent"}, {"id": "sent", "note": "sent"}, database=database)
         sent["alternates"] = {"note": {"hash": "sent", "range": "sent"}}
         # A mutation has no `alternates` field: the body breaks the contract on purpose.
-        status, reply = node.post("/v1/write", {"mutations": [sent]}, unchecked=True)
+        status, reply = node.post("/app/write", {"mutations": [sent]}, unchecked=True)
         message = (reply.get("error") or {}).get("message", "")
         require(status == 400 and "alternates" in message,
                 f"{node.name}: a write that sends `alternates`: HTTP {status} {reply!r}")
@@ -117,7 +117,7 @@ def prove_write(pub, writer, reader, nodes, wait):
     # Two mutations cannot be one proposal: refused, with the reason, and nothing is signed.
     items = [v1.create_item(SCHEMA, {"hash": key}, {"id": key, "note": "two"}, database=database)
              for key in ("two-a", "two-b")]
-    status, reply = writer.post("/v1/write", {"mutations": items})
+    status, reply = writer.post("/app/write", {"mutations": items})
     require(status == 400 and "one record at a time" in (reply.get("error") or {}).get("message", ""),
             f"a proposing write of two mutations: HTTP {status} {reply!r}")
     # A key that may do neither: refused.

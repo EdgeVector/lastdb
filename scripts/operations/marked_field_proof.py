@@ -182,7 +182,7 @@ def changes(node, rows):
             "a record with no severity must have no entry under state and keep its entry under title")
     sent = v1.create_item(SCHEMA, {"hash": "sent"}, {"id": "sent", "state": "open"})
     sent["alternates"] = {"state": {"hash": "open", "range": "x"}}
-    refused(lambda: node.call("/v1/write", {"mutations": [sent]}, check=False), "alternates")
+    refused(lambda: node.call("/app/write", {"mutations": [sent]}, check=False), "alternates")
     require(v1.read_items(node, [v1.point(SCHEMA, {"hash": "sent"})])[0]["records"] == [],
             "a refused write left a record")
     print("3. a replace moved its entry; a record with no value for a part has no entry under that key; a delete "

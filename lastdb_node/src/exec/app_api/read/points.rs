@@ -1,4 +1,4 @@
-//! The point reads of one `/v1/read` request.
+//! The point reads of one `/app/read` request.
 //!
 //! The point reads of one schema share one schema lookup and one storage read.
 

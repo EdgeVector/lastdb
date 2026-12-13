@@ -10,7 +10,7 @@ driver source. For each build and each round a fresh home runs the same writes t
 relay (nothing is captured) and once with the relay set (every write is captured, and the daemon
 sends in the background). The order of the builds alternates between rounds.
 
-The time is the caller's wall time of one `/v1/write` request, answered after the commit:
+The time is the caller's wall time of one `/app/write` request, answered after the commit:
   single   one record with a 1,024-byte value
   batch    128 such records in one request
   file 1   one record with a 1 MiB file named by path

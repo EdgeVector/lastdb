@@ -62,7 +62,7 @@ class _Joiner:
         return status, (json.loads(raw) if raw else {})
 
     def row(self, key, database):
-        status, reply = self.post("/v1/read", {"reads": [v1.point(SCHEMA, {"hash": key}, database=database)]})
+        status, reply = self.post("/app/read", {"reads": [v1.point(SCHEMA, {"hash": key}, database=database)]})
         records = ((reply.get("results") or [{}])[0].get("records") or []) if status == 200 else []
         return records[0] if records else None
 
@@ -72,23 +72,23 @@ def prove_accountless(pub, wait, relay):
     joiner = _Joiner(pub)
     try:
         joiner.start_and_register()
-        rows = joiner.post("/v1/x/databases", {"action": "list"})[1]["databases"]
+        rows = joiner.post("/app/x/databases", {"action": "list"})[1]["databases"]
         default_id = next(row["id"] for row in rows if row.get("default") is True)
         schema = definition(SCHEMA, "Hash", ["id", "note"], description_prefix="Shared proof ",
                             field_keys={"note": {"alternate_key": True}})
-        code, reply = joiner.post("/v1/x/databases", {"action": "declare_schema", "database": default_id,
+        code, reply = joiner.post("/app/x/databases", {"action": "declare_schema", "database": default_id,
                                                       "schema": schema})
         require(code == 200, f"{joiner.name} personal declare_schema: HTTP {code} {reply!r}")
         local_item = v1.create_item(SCHEMA, {"hash": "local-personal"},
                                     {"id": "local-personal", "note": "uncaptured"})
-        code, reply = joiner.post("/v1/write", {"mutations": [local_item]})
+        code, reply = joiner.post("/app/write", {"mutations": [local_item]})
         require(code == 200, f"{joiner.name} personal write: HTTP {code} {reply!r}")
 
         role = "read" if relay.deployed else "submit"
         until_ms = int(time.time() * 1000) + 3_600_000
         pub.act(action="grant", database=pub.db, grantee=joiner.key, role=role, until_ms=until_ms)
         link = pub.act(action="share_link", database=pub.db)["link"]
-        code, reply = joiner.post("/v1/x/databases", {"action": "accept", "link": link})
+        code, reply = joiner.post("/app/x/databases", {"action": "accept", "link": link})
         require(code == 200, f"{joiner.name} accept: HTTP {code} {reply!r}")
         if not _dev_api_matches(relay.url):
             joiner.node.stop()
@@ -117,12 +117,12 @@ def prove_accountless(pub, wait, relay):
             mid = str(uuid.uuid4())
             item = {"database": pub.db, "schema": SCHEMA, "op": "create",
                     "key": {"hash": "acctless-1"}, "record": {"id": "acctless-1", "note": "from-accountless"}}
-            code, reply = joiner.post("/v1/write", {"mutations": [item]},
+            code, reply = joiner.post("/app/write", {"mutations": [item]},
                                       extra_headers={"Idempotency-Key": mid})
             require(code == 202 and reply.get("status") == "pending",
                     f"{joiner.name} propose: HTTP {code} {reply!r}")
             wait(f"{joiner.name} proposal acctless-1 published", lambda: (
-                joiner.post("/v1/x/databases", {"action": "write_status", "database": pub.db,
+                joiner.post("/app/x/databases", {"action": "write_status", "database": pub.db,
                                                 "mutation_id": mid})[1].get("status") == "published"))
             wait("publisher to hold acctless-1",
                  lambda: (r := pub.row("acctless-1")) and held(r["record"]).get("note") == "from-accountless")
