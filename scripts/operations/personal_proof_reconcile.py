@@ -141,8 +141,9 @@ def check_entries(relay, database, audit, streams_through):
         require(seqs == list(range(floor + 1, position + 1)),
                 f"stream {device_id[:8]} holds {seqs[:3]}..{seqs[-3:]} ({len(seqs)} entries), expected {floor + 1} to {position}")
         require(stream["count"] == len(seqs), f"stream {device_id[:8]}: the audit read {stream['count']} entries, disk has {len(seqs)}")
-        # The accounts weigh the entries stored inline. A segment's entries weigh as its blob.
-        length = sum((directory / f"{key}.json").stat().st_size
+        # The accounts weigh the entries stored inline: the signed entry, without the frame of its
+        # stored row. A segment's entries weigh as its blob.
+        length = sum((directory / f"{key}.json").stat().st_size - ROW_FRAME
                      for key, value in stored_items(directory) if "segment" not in value)
         count += len(seqs)
         size += length
@@ -213,6 +214,10 @@ def check_blobs(relay, audit, pending):
 
 
 # Reference relay --------------------------------------------------------------------------
+
+# What a stored row (`relay_protocol::StoredRow`) adds around its signed entry.
+ROW_FRAME = len('{"row":1,"entry":}')
+
 
 def check_closed(relay, database, count):
     """Export the stored bytes of every entry of `database` (inline entries as one line each, segment
