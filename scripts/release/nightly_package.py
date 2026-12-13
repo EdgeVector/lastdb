@@ -285,13 +285,16 @@ def validate_bundle(folder, target, plan):
                     raise ValueError("An executable differs from its manifest hash")
     proof = document(folder / f"{prefix}.proof.json")
     checks = ("keyed_read", "range_read", "update", "reopen", "cli_status", "crash_recovery")
+    # A published proof is immutable. A build before app API 3 recorded `capabilities` as a map and a
+    # later one records the list; the probe (nightly_probe.py) holds a new build to the list. Both forms
+    # are read here because this check also verifies the previous nightly before a new one is cut.
     if (proof.get("schema") != "lastdb.nightly.probe.v1" or proof.get("target") != target
             or proof.get("source_git_oid") != plan["source"] or proof.get("version") != plan["version"]
             or proof.get("bundle_sha256") != manifest["artifact"]["sha256"]
             or proof.get("complete") is not True
             or proof.get("records") != 8 or proof.get("daemon_stopped") is not True
             or proof.get("home_removed") is not True or type(proof.get("api_version")) is not int
-            or proof["api_version"] <= 0 or not isinstance(proof.get("capabilities"), list)
+            or proof["api_version"] <= 0 or not isinstance(proof.get("capabilities"), (list, dict))
             or any(proof.get("checks", {}).get(key) is not True for key in checks)):
         raise ValueError(f"The {target} operational proof is incomplete")
     return {"manifest": manifest, "proof": proof}
