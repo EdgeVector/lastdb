@@ -29,8 +29,19 @@ struct JsonOut {
     failure_type: Option<&'static str>,
 }
 
-const fn output(when: &'static str, name: &'static str, list: bool, document: &'static str) -> JsonOut {
-    JsonOut { when, name, list, document, failure_type: None }
+const fn output(
+    when: &'static str,
+    name: &'static str,
+    list: bool,
+    document: &'static str,
+) -> JsonOut {
+    JsonOut {
+        when,
+        name,
+        list,
+        document,
+        failure_type: None,
+    }
 }
 
 /// `(code, meaning)`. Every command also ends with 2 for a command line that clap refuses.
@@ -133,7 +144,10 @@ const FROZEN: &[Frozen] = &[
         WITH_APP,
         &[output("always", "ManagedAppReceiptFile", true, "home")],
     ),
-    plain("app upgrade", &[output("--json", "UpgradeRow", true, "owner")]),
+    plain(
+        "app upgrade",
+        &[output("--json", "UpgradeRow", true, "owner")],
+    ),
     plain(
         "app rollback",
         &[output("always", "ManagedAppReceiptFile", false, "home")],
@@ -156,17 +170,15 @@ const FROZEN: &[Frozen] = &[
             },
         ],
     ),
-    plain("app review", &[output("--json", "SchemaFindings", true, "owner")]),
+    plain(
+        "app review",
+        &[output("--json", "SchemaFindings", true, "owner")],
+    ),
     with(
         "app list",
         WITH_APP,
         &[
-            output(
-                "--json",
-                "VersionedInterfaceListDoc",
-                false,
-                "cloud",
-            ),
+            output("--json", "VersionedInterfaceListDoc", false, "cloud"),
             output(
                 "APP --json, or APP --catalog-entry",
                 "VersionedInterfaceListEntry",
@@ -218,12 +230,7 @@ const FROZEN: &[Frozen] = &[
         "pair qr",
         &[OK, (1, "failed, or the code expired")],
         &[
-            output(
-                "--json, the first line",
-                "PairQrLineJson",
-                false,
-                "owner",
-            ),
+            output("--json, the first line", "PairQrLineJson", false, "owner"),
             output(
                 "--json without --no-wait, the second line",
                 "PairQrDoneJson",

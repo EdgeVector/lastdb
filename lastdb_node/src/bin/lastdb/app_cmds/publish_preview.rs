@@ -11,7 +11,10 @@ use std::path::Path;
 
 fn validate(home: &Path, args: &PublishArgs) -> Result<PreviewSummary, (PreviewStage, String)> {
     if !matches!(args.env.as_deref(), None | Some("dev" | "prod")) {
-        return Err((PreviewStage::Declaration, "--env must be dev or prod".into()));
+        return Err((
+            PreviewStage::Declaration,
+            "--env must be dev or prod".into(),
+        ));
     }
     let node_checked = registry::running_node(home).source == "socket";
     let listing = build_publish_payload(node_checked.then_some(home), args, args.env.as_deref())
@@ -20,15 +23,17 @@ fn validate(home: &Path, args: &PublishArgs) -> Result<PreviewSummary, (PreviewS
         .manifest
         .canonicalize()
         .map_err(|error| (PreviewStage::InstallPlan, error.to_string()))?;
-    let root = manifest
-        .parent()
-        .ok_or((PreviewStage::InstallPlan, "manifest parent is missing".into()))?;
+    let root = manifest.parent().ok_or((
+        PreviewStage::InstallPlan,
+        "manifest parent is missing".into(),
+    ))?;
     let (app, version, sha) = (&listing.app_id, &listing.app_version, &listing.sha);
     let (gz_bytes, tarball_sha256) =
         create_source_tarball(&manifest, sha).map_err(|error| (PreviewStage::Tarball, error))?;
-    let skills =
-        registry::preflight_tarball(&gz_bytes, app, version).map_err(|error| (PreviewStage::Tarball, error))?;
-    let plan = registry::local_install_plan(root, app).map_err(|error| (PreviewStage::InstallPlan, error))?;
+    let skills = registry::preflight_tarball(&gz_bytes, app, version)
+        .map_err(|error| (PreviewStage::Tarball, error))?;
+    let plan = registry::local_install_plan(root, app)
+        .map_err(|error| (PreviewStage::InstallPlan, error))?;
     Ok(PreviewSummary {
         ok: true,
         node_checked,
@@ -49,7 +54,10 @@ pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
     match validate(home, args) {
         Ok(report) => {
             if args.json {
-                println!("{}", serde_json::to_string(&report).map_err(|e| e.to_string())?);
+                println!(
+                    "{}",
+                    serde_json::to_string(&report).map_err(|e| e.to_string())?
+                );
             } else {
                 println!(
                     "Validated registry declaration, source tarball ({} bytes), and install plan for {}.",
@@ -61,8 +69,15 @@ pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
         Err((stage, error)) => {
             let diagnostic = format!("{}: {error}", stage.as_str());
             if args.json {
-                let failed = PreviewFailed { error, ok: ConstFalse, stage };
-                println!("{}", serde_json::to_string(&failed).map_err(|e| e.to_string())?);
+                let failed = PreviewFailed {
+                    error,
+                    ok: ConstFalse,
+                    stage,
+                };
+                println!(
+                    "{}",
+                    serde_json::to_string(&failed).map_err(|e| e.to_string())?
+                );
             }
             Err(diagnostic)
         }
