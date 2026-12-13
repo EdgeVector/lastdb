@@ -25,7 +25,13 @@ use lastdb_api::{
 
 use crate::uds_client::{describe, Client};
 
-const UNVERSIONED_APP_ROUTES_API_VERSION: u32 = 5;
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AppNamespace {
+    first_current: u32,
+    current: String,
+    legacy: String,
+}
 
 /// One primary key as `(hash, range)`.
 pub(super) type RecordKey = (String, Option<String>);
@@ -37,6 +43,7 @@ pub(super) const READ_OUTER: usize = 10 * READS_PER_REQUEST;
 /// The version belongs to this copy operation and this socket only.
 pub(super) struct Endpoint {
     path: PathBuf,
+    namespace: AppNamespace,
     pub(super) version: VersionReply,
 }
 
@@ -48,6 +55,11 @@ impl Endpoint {
             .get::<VersionRoute>()
             .map_err(|error| format!("/api/version: {}", describe(&error)))?;
         Ok(Self {
+            namespace: serde_json::from_str(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../scripts/app_namespace.json"
+            )))
+            .map_err(|error| format!("app namespace: {error}"))?,
             path: path.to_owned(),
             version,
         })
@@ -58,8 +70,8 @@ pub(super) fn client(socket: &Endpoint) -> Client {
     let client = Client::at(&socket.path)
         .any_build()
         .timeout(lastdb_node::lastdb_uds::admin_handler_timeout());
-    if socket.version.app_api_version < UNVERSIONED_APP_ROUTES_API_VERSION {
-        client.legacy_app_routes()
+    if socket.version.app_api_version < socket.namespace.first_current {
+        client.legacy_app_routes(&socket.namespace.current, &socket.namespace.legacy)
     } else {
         client
     }

@@ -278,6 +278,23 @@
         ],
         "type": "object"
       },
+      "AppFeaturesReply": {
+        "additionalProperties": false,
+        "description": "Optional discovery. Operation IDs are open-ended so older clients can ignore new names.\nThis is a list of implemented operations. Each call still needs the appropriate grant.",
+        "properties": {
+          "operations": {
+            "description": "Sorted app operation IDs from the route table. Owner-only operations never appear.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "operations"
+        ],
+        "type": "object"
+      },
       "AppInstall": {
         "additionalProperties": false,
         "description": "The install plan of an app.",
@@ -4357,12 +4374,84 @@
     }
   },
   "info": {
-    "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api_openapi --features schema --bin lastdb-api-openapi`. Do not edit: change the types under `contracts/lastdb_api`. The app API lastdbd serves: GET /app/version, POST /app/read, POST /app/write, and the extensions under /app/x/<name>, each a POST. info.version is x-lastdb-app-api-version, the one app API version the node binds: a change to a shape that exists, or a removal, raises it. The app socket accepts a request body of at most 8388608 bytes. The owner socket does not use that cap. Every request object and every reply object is closed: an unknown field is refused. Every refusal is an ErrorEnvelope. A read that fails one item returns HTTP 200 and puts the same error envelope in that item.",
+    "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api_openapi --features schema --bin lastdb-api-openapi`. Do not edit: change the types under `contracts/lastdb_api`. The app API lastdbd serves: GET /app/version identifies compatibility. GET /app/features lists the supported app operations. info.version is x-lastdb-app-api-version, the one app API version the node binds: a change to a shape that exists, or a removal, raises it. The app socket accepts a request body of at most 8388608 bytes. The owner socket does not use that cap. Every request object and every reply object is closed: an unknown field is refused. Every refusal is an ErrorEnvelope. A read that fails one item returns HTTP 200 and puts the same error envelope in that item.",
     "title": "LastDB app API",
     "version": "5"
   },
   "openapi": "3.1.0",
   "paths": {
+    "/app/features": {
+      "get": {
+        "operationId": "appFeatures",
+        "parameters": [
+          {
+            "description": "Optional client label reported by GET /api/ops.",
+            "in": "header",
+            "name": "X-LastDB-Client",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-lastdb-header-source": "client_name"
+          },
+          {
+            "description": "The app id. Required on the app socket; a bound capability socket and the owner socket do not need it.",
+            "in": "header",
+            "name": "X-LastDB-App",
+            "required": false,
+            "schema": {
+              "pattern": "^[a-z0-9-]{1,40}$",
+              "type": "string"
+            },
+            "x-lastdb-header-source": "app_id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppFeaturesReply"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "507": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {},
+          {
+            "app": []
+          }
+        ],
+        "summary": "List app operation IDs supported by this node. Ignore unfamiliar IDs.",
+        "x-lastdb-reply": "AppFeaturesReply"
+      }
+    },
     "/app/read": {
       "post": {
         "operationId": "read",

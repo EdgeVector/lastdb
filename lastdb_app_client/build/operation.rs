@@ -350,6 +350,13 @@ pub fn operation(
         rust_request,
         query: params.query,
         reply,
+        errors: op["responses"]
+            .as_object()
+            .into_iter()
+            .flat_map(|map| map.keys())
+            .filter(|code| !code.starts_with('2'))
+            .cloned()
+            .collect(),
         responses,
         headers: params.headers,
         path_params: params.path_params,

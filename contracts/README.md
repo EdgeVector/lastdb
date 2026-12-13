@@ -292,3 +292,8 @@ A downstream repository that pins this repository as a git submodule can consume
 `relay_protocol` and `mutation_log` as path dependencies on `contracts/relay_protocol` and
 `contracts/mutation_log` inside the submodule. Pin only commits that are reachable from `main`.
 Sync stays on the relay. There is no gossip crate to add.
+
+The app contract generates the standalone Python client through
+`scripts/ci/python_sdk_gen.py`. See [optional operations and Python apps](../docs/app-api.md#discover-optional-operations).
+Historical route translation is confined to migration tools. The namespace
+history in `scripts/app_namespace.json` is shared by Python and the Rust CLI.

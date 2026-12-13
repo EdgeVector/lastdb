@@ -7,10 +7,7 @@ use std::sync::Arc;
 
 use fold_db::access::AccessContext;
 use lastdb_api::limits::headers::X_LASTDB_APP;
-use lastdb_api::route::{
-    AppBindRoute, AppVersionRoute, ChangesRoute, DatabasesRoute, MailboxRoute, ReadRoute,
-    WriteRoute,
-};
+use lastdb_api::route::{AppBindRoute, Surface};
 use lastdb_api::{
     AppRegisterAccess, AppRegisterNameList, AppRegisterReply, AppRegisterRequest,
     AppUnregisterReply, AppUnregisterRequest, Error, ErrorCode,
@@ -162,17 +159,7 @@ pub(in crate::exec) fn serve(
         ));
     };
     let matched = match routed {
-        Routed::Route(m)
-            if m.is::<ReadRoute>()
-                || m.is::<WriteRoute>()
-                || m.is::<AppBindRoute>()
-                || m.is::<AppVersionRoute>()
-                || m.is::<ChangesRoute>()
-                || m.is::<DatabasesRoute>()
-                || m.is::<MailboxRoute>() =>
-        {
-            m
-        }
+        Routed::Route(m) if m.info.surface == Surface::App => m,
         Routed::MethodNotAllowed { allow } => {
             return uds_router::method_not_allowed_response(&allow);
         }

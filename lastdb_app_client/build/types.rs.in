@@ -293,6 +293,7 @@ struct RouteFacts {
     id: &'static str,
     method: &'static str,
     statuses: &'static [u16],
+    errors: &'static [&'static str],
     headers: &'static [Header],
 }
 
@@ -333,6 +334,11 @@ fn retype<A: Serialize, B: DeserializeOwned>(route: &RouteFacts, joined: &A) -> 
 }
 
 fn refusal(route: &RouteFacts, reply: &http::Response) -> Result<ApiError> {
+    if !route.errors.contains(&"default") && !route.errors.contains(&reply.status.to_string().as_str()) {
+        return Err(Error::Unexpected(format!(
+            "{} answered undeclared status {}", route.id, reply.status
+        )));
+    }
     let envelope: ErrorEnvelope = serde_json::from_slice(&reply.body).map_err(|error| {
         Error::Unexpected(format!(
             "{} answered HTTP {} with a body that is not an ErrorEnvelope: {error}: {}",

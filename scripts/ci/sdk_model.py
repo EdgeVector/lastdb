@@ -244,6 +244,7 @@ def operation(doc, surface, method, path, op, schemas):
         "query": query,
         "reply": reply,
         "responses": responses,
+        "errors": [code for code in op["responses"] if not code.startswith("2")],
         "headers": headers,
         "path_params": path_params,
         "batch": batch,

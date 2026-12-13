@@ -32,7 +32,7 @@ pub(crate) struct Client {
     /// Skip the one-build check (`build_check`).
     any_build: bool,
     /// Use the app-route namespace of pre-v5 daemons for the explicit home migration client.
-    legacy_app_routes: bool,
+    legacy_app_routes: Option<(String, String)>,
 }
 
 impl Client {
@@ -49,7 +49,7 @@ impl Client {
             headers: Vec::new(),
             params: Vec::new(),
             any_build: false,
-            legacy_app_routes: false,
+            legacy_app_routes: None,
         }
     }
 
@@ -122,9 +122,9 @@ impl Client {
     {
         build_check::check::<R>(self)?;
         let mut path = self.path(R::PATH)?;
-        if self.legacy_app_routes && matches!(R::INFO.surface, Surface::App) {
-            if let Some(legacy_path) = path.strip_prefix("/app/") {
-                path = format!("/v1/{legacy_path}");
+        if let (Some((current, legacy)), Surface::App) = (&self.legacy_app_routes, R::INFO.surface) {
+            if let Some(legacy_path) = path.strip_prefix(current.as_str()) {
+                path = format!("{legacy}{legacy_path}");
             }
         }
         let target = format!("{path}{query}");
