@@ -28,11 +28,9 @@ pub struct SnapshotFileEntry {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SnapshotManifest {
-    /// Format version. A new manifest names [`MANIFEST_VERSION`]: [`Self::upload_bytes`] is
-    /// the one way a node makes the bytes it uploads, and it refuses a manifest without it.
-    /// Manifests stored by earlier nodes omit it and read as that version (the one declared
-    /// exception). Their bytes are kept as stored, since a snapshot entry names the manifest by
-    /// digest.
+    /// Format version. Writers always name [`MANIFEST_VERSION`]; manifests stored by earlier
+    /// nodes omit it and read as that version. Their bytes are kept as stored, since a snapshot
+    /// entry names the manifest by digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<u32>,
     /// Unique identifier for this upload. Two manifests of equal files still differ by it.

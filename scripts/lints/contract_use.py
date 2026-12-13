@@ -114,6 +114,10 @@ ALLOWLIST: tuple[tuple[str, str], ...] = (
         "offline disk audit report JSON for operators, not live wire DTOs",
     ),
     (
+        "reference_relay/src/bin/entry_audit/",
+        "offline closed-form audit of exported entries for operators, not live wire DTOs",
+    ),
+    (
         "relay_probe/src",
         "CI probe report JSON and append_values quarantine for malformed entries",
     ),
