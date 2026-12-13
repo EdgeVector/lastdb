@@ -167,7 +167,7 @@ pub(super) fn upload_source_tarball(
         tarball_b64: BASE64.encode(&tarball.bytes),
         tarball_sha256: tarball.sha256.clone(),
         size: tarball.size,
-        audience: payload.audience.clone(),
+        audience: payload.audience.as_deref().map(lastdb_cloud_api::registry_tarball::TarballAudience::try_from).transpose()?,
         publisher_key: signer.publisher_key.to_owned(),
         publisher_delegation: signer.delegation.cloned(),
         publisher_sig,

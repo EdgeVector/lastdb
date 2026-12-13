@@ -802,6 +802,7 @@ interface RouteFact {
   readonly body: 'json' | 'optional_json' | 'query' | 'none';
   readonly request: string | null;
   readonly query: ContractSchema | null;
+  readonly errors: readonly string[];
   readonly responses: { readonly [status: string]: string };
   readonly headers: readonly HeaderFact[];
   readonly batch: BatchFact | null;
@@ -1096,6 +1097,9 @@ export class LastDbClient {
         }
       }
       if (reply.status >= 200 && reply.status < 300) return { status: reply.status, body };
+      if (!route.errors.includes(String(reply.status)) && !route.errors.includes('default')) {
+        throw new ContractMismatchError(`${route.id} answered undeclared status ${reply.status}`, reply.status, body);
+      }
       const problem = contractMismatch('ErrorEnvelope', body);
       if (problem !== null) throw new ContractMismatchError(`${route.id} answered ${reply.status}: ${problem}`, reply.status, body);
       const failure = apiError(reply.status, (body as C.ErrorEnvelope).error, retryAfterOf(reply));
@@ -1159,6 +1163,7 @@ def route_fact(op):
         f"  body: {ts_literal(op['body'])},",
         f"  request: {ts_literal(op['request'])},",
         f"  query: {query},",
+        f"  errors: {json.dumps(op['errors'])},",
         f"  responses: {{ {responses} }},",
         "  headers: [" + ", ".join(headers) + "],",
         f"  batch: {batch},",

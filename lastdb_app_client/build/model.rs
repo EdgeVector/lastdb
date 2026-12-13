@@ -80,6 +80,7 @@ pub struct Operation {
     pub reply: String,
     /// Success status to reply schema, in status order.
     pub responses: BTreeMap<String, String>,
+    pub errors: Vec<String>,
     pub headers: Vec<Header>,
     pub path_params: Vec<String>,
     pub batch: Option<Batch>,

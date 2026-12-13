@@ -144,6 +144,7 @@ fn header_line(header: &Header) -> String {
 
 pub fn route_const(op: &Operation) -> String {
     let statuses: Vec<&str> = op.responses.keys().map(String::as_str).collect();
+    let errors: Vec<String> = op.errors.iter().map(|code| rs_str(code)).collect();
     let mut lines = vec![
         format!("    /// `{} {}`.", op.method, op.path),
         format!(
@@ -153,6 +154,7 @@ pub fn route_const(op: &Operation) -> String {
         format!("        id: {},", rs_str(&op.id)),
         format!("        method: {},", rs_str(&op.method)),
         format!("        statuses: &[{}],", statuses.join(", ")),
+        format!("        errors: &[{}],", errors.join(", ")),
         "        headers: &[".to_owned(),
     ];
     lines.extend(op.headers.iter().map(header_line));
