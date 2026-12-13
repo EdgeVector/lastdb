@@ -98,14 +98,15 @@ def _run(node, folder):
 
     # The last two bodies break the contract on purpose: a create cannot clear a file, and a
     # delete takes no file.
-    for bad_item, unchecked in (
-        ({**by_id("inline-bad", "binline", "v"), "inline_file": {"path": str(large_path)}}, False),
-        ({**by_id("inline-bad", "binline", "v"), "inline_file": None}, True),
-        ({**delete(BY_ID, {"hash": "inlined"}, rev4), "inline_file": second_link}, True),
+    # A delete has no inline_file member, so that body is unknown_fields.
+    for bad_item, unchecked, code in (
+        ({**by_id("inline-bad", "binline", "v"), "inline_file": {"path": str(large_path)}}, False, "invalid_request"),
+        ({**by_id("inline-bad", "binline", "v"), "inline_file": None}, True, "invalid_request"),
+        ({**delete(BY_ID, {"hash": "inlined"}, rev4), "inline_file": second_link}, True, "unknown_fields"),
     ):
         status, reply = error_body(node, "/v1/write", {"mutations": [bad_item]}, unchecked=unchecked)
-        require(status == 400 and reply["error"]["code"] == "invalid_request",
-                f"invalid inline_file write was not refused: {status} {reply!r}")
+        require(status == 400 and reply["error"]["code"] == code,
+                f"invalid inline_file write was not refused with {code}: {status} {reply!r}")
 
     write(node, delete(BY_ID, {"hash": "inlined"}, rev4))
     require(stored(node, "inlined") is None, "deleted inline_file record still reads")

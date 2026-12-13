@@ -99,7 +99,7 @@ def owner_file(node):
     status, raw, _, _, _ = send_unix_request(
         node.socket, "POST", "/v1/read", body, {"Content-Type": "application/json"}, unchecked=True)
     listed = json.loads(raw)
-    require(status == 400 and listed["error"]["code"] == "invalid_request",
+    require(status == 400 and listed["error"]["code"] == "unknown_fields",
             f"a key list with file_dir was not refused: {status} {listed!r}")
     app_refuses(node, folder)
     clear_file(node)
