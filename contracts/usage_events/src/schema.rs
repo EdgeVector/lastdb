@@ -2,7 +2,7 @@
 //!
 //! Every value the server accepts is in the schema as a closed list: the event names of
 //! [`EVENTS`], the envelope lists [`CHANNELS`], [`OS_NAMES`] and [`ARCHES`], and for each
-//! event the property keys it may carry with their values. One `oneOf` branch per event ties
+//! event the property keys it may carry with their values. One closed `oneOf` branch per event ties
 //! an event name to its own properties. Nothing here restates a list.
 
 use schemars::{json_schema, JsonSchema, Schema, SchemaGenerator};
@@ -40,14 +40,28 @@ fn props_of(spec: &EventSpec) -> Value {
     })
 }
 
+/// One event's whole body: the envelope, its own event name and its own properties. Each
+/// branch is a complete closed object, so a reader that knows only `oneOf` of objects reads it.
 fn branch(spec: &EventSpec) -> Value {
-    // A branch names only the two members it ties together; the envelope members are
-    // checked by the outer object, so the branch leaves them open.
     json!({
-        "additionalProperties": true,
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["install_id", "event", "ts_ms", "version", "channel", "os", "os_major", "arch"],
         "properties": {
-            "event": { "const": spec.name },
-            "props": props_of(spec),
+            "install_id": { "type": "string", "pattern": UUID_V4_PATTERN },
+            "event": { "type": "string", "const": spec.name },
+            "ts_ms": { "type": "integer", "minimum": 0 },
+            "version": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": MAX_VERSION_BYTES,
+                "pattern": VERSION_PATTERN
+            },
+            "channel": words(CHANNELS),
+            "os": words(OS_NAMES),
+            "os_major": { "type": "integer", "minimum": 0, "maximum": OS_MAJOR_LIMIT - 1 },
+            "arch": words(ARCHES),
+            "props": props_of(spec)
         }
     })
 }
@@ -58,30 +72,11 @@ impl JsonSchema for UsageEvent {
     }
 
     fn json_schema(_gen: &mut SchemaGenerator) -> Schema {
-        let names: Vec<&str> = EVENTS.iter().map(|spec| spec.name).collect();
         let branches: Vec<Value> = EVENTS.iter().map(branch).collect();
         json_schema!({
-            "description": "The request body of `POST /v1/usage`: one event in its envelope. Every value comes from the usage event allowlist: the event name, the channel, os and arch, and for each event the property keys it may carry and their values. `props` is absent or null when the event has no properties.",
+            "description": "The request body of `POST /v1/usage`: one event in its envelope. One branch per event of the usage event allowlist, each a closed object that names the event and the property keys it may carry with their values; the channel, os and arch come from their fixed lists. `props` is absent or null when the event has no properties.",
             "type": "object",
-            "additionalProperties": false,
             "x-lastdb-max-body-bytes": MAX_BODY_BYTES,
-            "required": ["install_id", "event", "ts_ms", "version", "channel", "os", "os_major", "arch"],
-            "properties": {
-                "install_id": { "type": "string", "pattern": UUID_V4_PATTERN },
-                "event": words(&names),
-                "ts_ms": { "type": "integer", "minimum": 0 },
-                "version": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": MAX_VERSION_BYTES,
-                    "pattern": VERSION_PATTERN
-                },
-                "channel": words(CHANNELS),
-                "os": words(OS_NAMES),
-                "os_major": { "type": "integer", "minimum": 0, "maximum": OS_MAJOR_LIMIT - 1 },
-                "arch": words(ARCHES),
-                "props": { "type": ["object", "null"] }
-            },
             "oneOf": branches
         })
     }

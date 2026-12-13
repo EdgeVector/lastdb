@@ -1695,14 +1695,45 @@
         "type": "object"
       },
       "UsageEvent": {
-        "additionalProperties": false,
-        "description": "The request body of `POST /v1/usage`: one event in its envelope. Every value comes from the usage event allowlist: the event name, the channel, os and arch, and for each event the property keys it may carry and their values. `props` is absent or null when the event has no properties.",
+        "description": "The request body of `POST /v1/usage`: one event in its envelope. One branch per event of the usage event allowlist, each a closed object that names the event and the property keys it may carry with their values; the channel, os and arch come from their fixed lists. `props` is absent or null when the event has no properties.",
         "oneOf": [
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "setup_started"
+                "const": "setup_started",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -1711,14 +1742,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "setup_done"
+                "const": "setup_done",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -1731,14 +1815,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "setup_failed"
+                "const": "setup_failed",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -1758,14 +1895,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "dev_init"
+                "const": "dev_init",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -1782,14 +1972,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "dev_up"
+                "const": "dev_up",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -1815,14 +2058,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "dev_install"
+                "const": "dev_install",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -1831,14 +2127,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "dev_exec_ok"
+                "const": "dev_exec_ok",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -1847,14 +2196,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "dev_check_ok"
+                "const": "dev_check_ok",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -1863,14 +2265,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "dev_check_failed"
+                "const": "dev_check_failed",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -1890,14 +2345,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "cloud_signup_started"
+                "const": "cloud_signup_started",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -1906,14 +2414,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "cloud_account_created"
+                "const": "cloud_account_created",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -1922,14 +2483,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "cloud_checkout_started"
+                "const": "cloud_checkout_started",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -1938,14 +2552,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "cloud_subscription_active"
+                "const": "cloud_subscription_active",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -1954,14 +2621,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "backup_snapshot_done"
+                "const": "backup_snapshot_done",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -1979,14 +2699,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "restore_done"
+                "const": "restore_done",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -2003,14 +2776,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "app_publish_dry_run"
+                "const": "app_publish_dry_run",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -2023,14 +2849,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "app_publish"
+                "const": "app_publish",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -2057,14 +2936,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "app_install"
+                "const": "app_install",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -2088,14 +3020,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "app_upgrade"
+                "const": "app_upgrade",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -2104,14 +3089,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "app_uninstall"
+                "const": "app_uninstall",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -2120,14 +3158,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "share_link_created"
+                "const": "share_link_created",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -2146,14 +3237,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "share_joined"
+                "const": "share_joined",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -2162,14 +3306,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "device_paired"
+                "const": "device_paired",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -2178,14 +3375,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "upgrade_applied"
+                "const": "upgrade_applied",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -2202,14 +3452,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "upgrade_rolled_back"
+                "const": "upgrade_rolled_back",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -2218,14 +3521,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "command_failed"
+                "const": "command_failed",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -2264,14 +3620,67 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           },
           {
-            "additionalProperties": true,
+            "additionalProperties": false,
             "properties": {
+              "arch": {
+                "enum": [
+                  "arm64",
+                  "x86_64"
+                ],
+                "type": "string"
+              },
+              "channel": {
+                "enum": [
+                  "stable",
+                  "nightly",
+                  "dev"
+                ],
+                "type": "string"
+              },
               "event": {
-                "const": "daily_active"
+                "const": "daily_active",
+                "type": "string"
+              },
+              "install_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "os": {
+                "enum": [
+                  "macos",
+                  "linux"
+                ],
+                "type": "string"
+              },
+              "os_major": {
+                "maximum": 999,
+                "minimum": 0,
+                "type": "integer"
               },
               "props": {
                 "additionalProperties": false,
@@ -2311,100 +3720,30 @@
                   "object",
                   "null"
                 ]
+              },
+              "ts_ms": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "install_id",
+              "event",
+              "ts_ms",
+              "version",
+              "channel",
+              "os",
+              "os_major",
+              "arch"
+            ],
+            "type": "object"
           }
-        ],
-        "properties": {
-          "arch": {
-            "enum": [
-              "arm64",
-              "x86_64"
-            ],
-            "type": "string"
-          },
-          "channel": {
-            "enum": [
-              "stable",
-              "nightly",
-              "dev"
-            ],
-            "type": "string"
-          },
-          "event": {
-            "enum": [
-              "setup_started",
-              "setup_done",
-              "setup_failed",
-              "dev_init",
-              "dev_up",
-              "dev_install",
-              "dev_exec_ok",
-              "dev_check_ok",
-              "dev_check_failed",
-              "cloud_signup_started",
-              "cloud_account_created",
-              "cloud_checkout_started",
-              "cloud_subscription_active",
-              "backup_snapshot_done",
-              "restore_done",
-              "app_publish_dry_run",
-              "app_publish",
-              "app_install",
-              "app_upgrade",
-              "app_uninstall",
-              "share_link_created",
-              "share_joined",
-              "device_paired",
-              "upgrade_applied",
-              "upgrade_rolled_back",
-              "command_failed",
-              "daily_active"
-            ],
-            "type": "string"
-          },
-          "install_id": {
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-            "type": "string"
-          },
-          "os": {
-            "enum": [
-              "macos",
-              "linux"
-            ],
-            "type": "string"
-          },
-          "os_major": {
-            "maximum": 999,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "props": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "ts_ms": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "version": {
-            "maxLength": 64,
-            "minLength": 1,
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "install_id",
-          "event",
-          "ts_ms",
-          "version",
-          "channel",
-          "os",
-          "os_major",
-          "arch"
         ],
         "type": "object",
         "x-lastdb-max-body-bytes": 2048
