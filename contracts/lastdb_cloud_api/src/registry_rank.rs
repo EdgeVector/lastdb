@@ -4,6 +4,11 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+/// Atomic signed rank bundle (`GET`): a `SignedInterfaceListEnvelope` whose payload is
+/// the exact bytes of a [`RankDocumentDto`]. `api_version` is the app API version the
+/// rank is filed under. This is the object a node reads.
+pub const REGISTRY_SIGNED_RANK_PATH_TEMPLATE: &str =
+    "/v1/rank/{channel}/api/{api_version}/rank.signed.json";
 /// Signed schema/app dependency rank document path template (`GET`, paired with `.sig`).
 pub const REGISTRY_RANK_PATH_TEMPLATE: &str = "/v1/rank/{channel}/api/{api_version}.json";
 /// Supported signed rank document grammar version.
@@ -44,7 +49,10 @@ pub struct RankedSchemaDto {
     pub apps: Vec<String>,
 }
 
-/// Signed rank document served at `GET /v1/rank/{channel}/api/{api_version}.json`.
+/// Signed rank document: the payload of the bundle at
+/// `GET /v1/rank/{channel}/api/{api_version}/rank.signed.json`. `api_version` is the
+/// app API version it is filed under; a reader refuses a document that states
+/// another one than it asked for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]

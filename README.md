@@ -389,7 +389,7 @@ installs an unlisted local checkout directory through the same managed pipeline.
 
 Versioned publications use only the atomic signed
 `<channel>/api/<n>/releases.signed.json` catalogue (`list_version: 2`, under
-the public or private index) and `<channel>/api/1/rank.signed.json` for schema
+the public or private index) and `<channel>/api/<n>/rank.signed.json` for schema
 and dependency ranking; legacy `<channel>/api/<n>.json` (`list_version: 1`)
 projections and detached `.json`/`.sig` files are retired. The catalogue
 includes current eligible release history, signed key-rotation links, signed

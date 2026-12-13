@@ -975,10 +975,10 @@ The owner socket alone serves `GET /api/version`. Its `VersionReply` adds
 A registry listing is filed under the app API version. The listing's signed
 `api_version` member and the catalogue member `api_version` hold it.
 `lastdb app publish` sends the running node's `app_api_version`. A node reads the
-atomic signed catalogue `<channel>/api/2/releases.signed.json` (and
-`<channel>/api/2/rank.signed.json` for schema and app dependency ranks). A
-listing filed under another app API version is not read by this build until the
-app is republished under version 2.
+atomic signed catalogue `<channel>/api/3/releases.signed.json` (and
+`<channel>/api/3/rank.signed.json` for schema and app dependency ranks). A
+listing or a rank filed under another app API version is not read by this build
+until the app is republished under version 3.
 
 A change that raises `APP_API_VERSION` leaves apps without a listing at the new
 number until each owner republishes. `ci-required` runs

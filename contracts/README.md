@@ -202,6 +202,9 @@ changes a snapshot, so each moves its contract's number when it lands:
   reaches the CLI as the undeclared refusal, with its status and no text.
 - The diagnostic `releases.json` and `releases.json.sig` routes serve the catalogue a second
   time beside `releases.signed.json`. No node reads them.
+- The detached rank routes `/v1/rank/{channel}/api/{api_version}.json` and `.json.sig` are
+  declared, and the registry does not serve them (403). A node reads only
+  `rank.signed.json`. Their removal is a change and needs the next `CLOUD_API_VERSION`.
 - Six `--json` types of frozen commands are private types of the CLI and in no contract
   document: `StatusRow` (`app status`), `UpgradeRow` (`app upgrade`), `PublishCheckSummary`
   and `PreviewSummary` (`app publish --check`, `--dry-run`), `SchemaFindings` (`app review`)
