@@ -7,19 +7,19 @@
 //! declarations strictly above this fence still merge cleanly into the winning
 //! schema regardless of stream arrival order.
 
-use super::{read_err, Metadata, ReplayStamp, Res};
+use super::{Metadata, ReplayStamp, Res, read_err};
+use crate::schema::types::SchemaError;
 use disk_format::kv as dk;
 use lastdb_model::hex::sha256_hex;
 use std::collections::BTreeSet;
 
-/// Replay drop operation carrying its receipt identity, digest, record floor
-/// stamp, and optional schema-fence stamp (`Some(drop_stamp)` for explicit drops,
-/// `Some(losing_stamp)` for incompatible replacements).
+/// Replay drop operation carrying its receipt identity, digest, and required
+/// record-floor and schema-fence stamps.
 pub(crate) struct SchemaReplayDrop<'a> {
     pub(crate) id: &'a [u8; 32],
     pub(crate) digest: &'a [u8; 32],
     pub(crate) stamp: &'a ReplayStamp,
-    pub(crate) fence_stamp: Option<&'a ReplayStamp>,
+    pub(crate) fence_stamp: &'a ReplayStamp,
 }
 
 fn schema_fence_key(schema: &str) -> String {
@@ -44,27 +44,24 @@ impl Metadata {
 
     /// Stage a greater schema-fence stamp in the current write scope.
     ///
-    /// On a format-16 home created before `schema-fence` existed, an existing
-    /// `drop-winner` row represents the historical schema exclusion floor; keep
-    /// it as a lower bound so writing a lower incompatible-loser stamp never
-    /// weakens that boundary.
+    /// A missing fence is valid only when the schema has no drop floor. The
+    /// current home format stores both rows for every drop or incompatible loser.
     pub(crate) async fn accept_replay_schema_fence(
         &self,
         schema: &str,
         stamp: &ReplayStamp,
     ) -> Res<bool> {
         let existing = self.replay_schema_fence(schema).await?;
+        let prior_drop = self.replay_drop_winner(schema).await?;
+        if existing.is_some() != prior_drop.is_some() {
+            return Err(SchemaError::InvalidData(
+                "schema drop winner and schema fence rows are inconsistent".into(),
+            ));
+        }
         if existing.as_ref().is_some_and(|prev| prev >= stamp) {
             return Ok(false);
         }
-        let next = match existing {
-            Some(_) => stamp.clone(),
-            None => match self.replay_drop_winner(schema).await? {
-                Some(prior_drop) if &prior_drop > stamp => prior_drop,
-                _ => stamp.clone(),
-            },
-        };
-        let bytes = serde_json::to_vec(&next).map_err(read_err)?;
+        let bytes = serde_json::to_vec(stamp).map_err(read_err)?;
         self.stage(vec![(schema_fence_key(schema), Some(bytes))])
             .await
             .map_err(read_err)
@@ -73,17 +70,23 @@ impl Metadata {
 
     /// Lower a conflict-derived `drop-winner` floor when an earlier compatible
     /// declaration strictly above `schema-fence` lowers the live schema epoch.
-    /// Never lowers `drop-winner` below `schema-fence`, and never alters a
-    /// pre-fence home that has no `schema-fence` row.
+    /// Never lowers `drop-winner` below `schema-fence`.
     pub(crate) async fn lower_replay_drop_schema(
         &self,
         schema: &str,
         epoch: &ReplayStamp,
     ) -> Res<bool> {
-        let Some(fence) = self.replay_schema_fence(schema).await? else {
+        let fence = self.replay_schema_fence(schema).await?;
+        let drop_held = self.replay_drop_winner(schema).await?;
+        if fence.is_some() != drop_held.is_some() {
+            return Err(SchemaError::InvalidData(
+                "schema drop winner and schema fence rows are inconsistent".into(),
+            ));
+        }
+        let Some(fence) = fence else {
             return Ok(false);
         };
-        let Some(drop_held) = self.replay_drop_winner(schema).await? else {
+        let Some(drop_held) = drop_held else {
             return Ok(false);
         };
         let target = fence.max(epoch.clone());
@@ -119,9 +122,8 @@ impl Metadata {
                     .last()
                     .and_then(|(k, _)| std::str::from_utf8(k).ok().map(str::to_owned));
                 for (_, val) in rows {
-                    if let Ok(stamp) = serde_json::from_slice::<ReplayStamp>(&val) {
-                        out.insert(stamp);
-                    }
+                    let stamp = serde_json::from_slice::<ReplayStamp>(&val).map_err(read_err)?;
+                    out.insert(stamp);
                 }
                 let Some(cursor) = last_key.filter(|_| has_more) else {
                     break;

@@ -14,7 +14,7 @@ use crate::schema_def::DatabasesSchema;
 use crate::sdk_routes::SchemasListReply;
 use crate::tags::Role;
 use crate::types::DatabaseSelector;
-use crate::unions::{action_replies, tagged_union};
+use crate::unions::action_contract;
 
 define_literal_tag!(const ActionList = "list");
 define_literal_tag!(const ActionCreate = "create");
@@ -305,42 +305,27 @@ pub struct DatabasesPublicationStatusRequest {
     pub writer_seq: u64,
 }
 
-tagged_union! {
-    /// One action, selected by action. A field from another action is invalid_request.
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub enum DatabasesRequest by "action" {
-        List(DatabasesListRequest) = "list",
-        Create(DatabasesCreateRequest) = "create",
-        Accept(DatabasesAcceptLinkRequest) = "accept",
-        Schemas(DatabasesSchemasRequest) = "schemas",
-        DeclareSchema(DatabasesDeclareRequest) = "declare_schema",
-        Grant(DatabasesGrantRequest) = "grant",
-        RemoveMember(DatabasesRemoveMemberRequest) = "remove_member",
-        Grants(DatabasesGrantsRequest) = "grants",
-        Heads(DatabasesHeadsRequest) = "heads",
-        Relays(DatabasesRelaysRequest) = "relays",
-        BootstrapRelay(DatabasesBootstrapRelayRequest) = "bootstrap_relay",
-        ShareLink(DatabasesShareLinkRequest) = "share_link",
-        WriteStatus(DatabasesWriteStatusRequest) = "write_status",
-        PublicationStatus(DatabasesPublicationStatusRequest) = "publication_status",
+action_contract! {
+    request {
+        /// One action, selected by action. A field from another action is invalid_request.
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub enum DatabasesRequest by "action" {
+            List(DatabasesListRequest) = "list" => DatabasesListReply,
+            Create(DatabasesCreateRequest) = "create" => DatabasesDatabaseReply,
+            Accept(DatabasesAcceptLinkRequest) = "accept" => DatabasesDatabaseReply,
+            Schemas(DatabasesSchemasRequest) = "schemas" => SchemasListReply,
+            DeclareSchema(DatabasesDeclareRequest) = "declare_schema" => AppDeclareSchemaReply,
+            Grant(DatabasesGrantRequest) = "grant" => DatabasesGrantReply,
+            RemoveMember(DatabasesRemoveMemberRequest) = "remove_member" => DatabasesGrantReply,
+            Grants(DatabasesGrantsRequest) = "grants" => DatabasesGrantsReply,
+            Heads(DatabasesHeadsRequest) = "heads" => DatabasesHeadsReply,
+            Relays(DatabasesRelaysRequest) = "relays" => DatabasesRelaysReply,
+            BootstrapRelay(DatabasesBootstrapRelayRequest) = "bootstrap_relay" => DatabasesBootstrapRelayReply,
+            ShareLink(DatabasesShareLinkRequest) = "share_link" => DatabasesShareLinkReply,
+            WriteStatus(DatabasesWriteStatusRequest) = "write_status" => DatabasesStatusReply,
+            PublicationStatus(DatabasesPublicationStatusRequest) = "publication_status" => DatabasesGrantReply,
+        }
     }
-}
-
-action_replies! {
     /// `(action, request schema name, reply schema name)` for every databases action.
     pub const DATABASES_ACTION_REPLIES;
-    DatabasesListRequest = "list" => DatabasesListReply,
-    DatabasesCreateRequest = "create" => DatabasesDatabaseReply,
-    DatabasesAcceptLinkRequest = "accept" => DatabasesDatabaseReply,
-    DatabasesSchemasRequest = "schemas" => SchemasListReply,
-    DatabasesDeclareRequest = "declare_schema" => AppDeclareSchemaReply,
-    DatabasesGrantRequest = "grant" => DatabasesGrantReply,
-    DatabasesRemoveMemberRequest = "remove_member" => DatabasesGrantReply,
-    DatabasesGrantsRequest = "grants" => DatabasesGrantsReply,
-    DatabasesHeadsRequest = "heads" => DatabasesHeadsReply,
-    DatabasesRelaysRequest = "relays" => DatabasesRelaysReply,
-    DatabasesBootstrapRelayRequest = "bootstrap_relay" => DatabasesBootstrapRelayReply,
-    DatabasesShareLinkRequest = "share_link" => DatabasesShareLinkReply,
-    DatabasesWriteStatusRequest = "write_status" => DatabasesStatusReply,
-    DatabasesPublicationStatusRequest = "publication_status" => DatabasesGrantReply,
 }

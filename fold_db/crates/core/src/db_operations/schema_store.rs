@@ -4,7 +4,7 @@ use crate::schema::types::catalog_types::SchemaState;
 use crate::schema::types::{Schema, SchemaError};
 use crate::storage::disk_backup::accepted;
 use crate::storage::disk_pack::transaction;
-use crate::storage::format::metadata::{Metadata, ReplayTarget, DROP_SLOT};
+use crate::storage::format::metadata::{DROP_SLOT, Metadata, ReplayTarget};
 use crate::storage::format::read::ReadStore;
 use crate::storage::format::schemas::*;
 use disk_format::dto_schema::SchemaRow;
@@ -20,7 +20,7 @@ mod retention;
 mod retention_sweep;
 pub mod superset;
 
-pub(crate) use replay::{is_compatible_schema_update, SchemaDrop};
+pub(crate) use replay::{SchemaDrop, is_compatible_schema_update};
 pub(crate) use replay_merge::{merge_replay_schemas, replay_field_winners_for};
 pub(crate) use replay_prune::{prune_fenced_schema, resolve_fenced_merge};
 pub use retention_sweep::RetentionFloors;
@@ -254,11 +254,6 @@ impl SchemaStore {
         let stamp = self
             .metadata
             .local_replay_stamp(&self.writer_id, seq, stamp_order)?;
-        let prior_drop = if was_absent && definition.is_some() {
-            self.metadata.replay_drop_winner(schema).await?
-        } else {
-            None
-        };
         let fences_prior = definition.is_none();
         self.stage_local_field_winners(schema, definition, was_absent, &stamp)
             .await?;
@@ -266,12 +261,6 @@ impl SchemaStore {
             self.metadata
                 .accept_replay_schema_fence(schema, &stamp)
                 .await?;
-        } else if let Some(prev_drop) = &prior_drop {
-            if self.metadata.replay_schema_fence(schema).await?.is_none() {
-                self.metadata
-                    .accept_replay_schema_fence(schema, prev_drop)
-                    .await?;
-            }
         }
         let target = ReplayTarget::Schema(schema);
         let mut rows = vec![(target, None, &stamp)];

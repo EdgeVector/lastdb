@@ -38,7 +38,7 @@ from contract_versions import (  # noqa: E402
     APP_DOC, OWNER_DOC, SNAP_DIR, SURFACE_SNAPSHOT, check_sdk_release_rule, check_version_rules,
     git_show, head_number,
 )
-from contract_cli import check_cli  # noqa: E402
+from contract_cli import frozen_changes  # noqa: E402
 
 CRATE_SNAPSHOTS = (
     (
@@ -253,8 +253,7 @@ def main() -> int:
     matched = check_snapshot_equality(args.generated_dir)
     print("\n=== One version per contract ===", flush=True)
     deltas = snapshot_deltas(args.base, has_base)
-    versions = check_version_rules(args.base, SNAPSHOT_FILES)
-    versions.append(check_cli(args.base))
+    versions = check_version_rules(args.base, SNAPSHOT_FILES, frozen_changes(args.base))
     version_ok = all(ok for _label, _name, _rule, ok, _note in versions)
     print("\n=== SDK release rule ===", flush=True)
     sdk_release_ok, sdk_release_note = check_sdk_release_rule(args.base)

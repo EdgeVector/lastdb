@@ -5,15 +5,15 @@ use std::collections::BTreeSet;
 use fold_db::fold_db_core::mutation_manager::{
     ReplayStamp, ReplayStreamHead, SchemaReplayFieldWinners,
 };
-use fold_db::schema::types::{Schema, SchemaError};
 use fold_db::schema::SchemaCore;
+use fold_db::schema::types::{Schema, SchemaError};
 use mutation_log::EntryHeader;
 use sha2::{Digest, Sha256};
 
-use super::super::apply::{failed, stamp_of};
 use super::super::Ctx;
+use super::super::apply::{failed, stamp_of};
 use super::recover::{
-    collect_window_recovery, reconcile_with_recovery, LoweredWindowData, ReconcileOutcome,
+    LoweredWindowData, ReconcileOutcome, collect_window_recovery, reconcile_with_recovery,
 };
 use crate::log_sync::relay::RelayClient;
 
@@ -51,7 +51,7 @@ pub(super) async fn drop_schema(
     let dropped = ctx
         .store
         .schema_manager()
-        .drop_replay_schema(name, &id, &digest, &stamp, Some(&stamp))
+        .drop_replay_schema(name, &id, &digest, &stamp, &stamp)
         .await
         .map_err(fail)?;
     if dropped {
