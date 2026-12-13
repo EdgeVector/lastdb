@@ -79,7 +79,10 @@ pub enum UpgradeRow<Receipt, Revocation> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "UpgradeRowReceipt"))]
-#[serde(deny_unknown_fields)]
+#[serde(
+    deny_unknown_fields,
+    bound(deserialize = "Receipt: Deserialize<'de>, Revocation: Deserialize<'de>")
+)]
 pub struct UpgradeRowReceipt<Receipt, Revocation> {
     pub app: String,
     /// Null for a current app that has no receipt.
@@ -231,7 +234,10 @@ pub struct SchemaProvenance {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "AdviceEvidence"))]
-#[serde(deny_unknown_fields)]
+#[serde(
+    deny_unknown_fields,
+    bound(deserialize = "RankLinks: Deserialize<'de>")
+)]
 pub struct AdviceEvidence<RankLinks> {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
