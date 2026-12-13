@@ -212,11 +212,11 @@ pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
         print_pretty_json(&PublishCheckSummary {
             checks: steps.0.clone(),
             listing,
-            listing_canonical: canonical.clone(),
+            listing_canonical: canonical,
             ok: failed == 0,
-            publisher_sig: listing_sig.clone(),
+            publisher_sig: listing_sig,
             sent: false,
-            tarball_sig: tarball_sig.clone(),
+            tarball_sig,
         });
     } else {
         println!("Publish check (no release uploaded or submitted)");
