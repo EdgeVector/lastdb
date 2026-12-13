@@ -146,13 +146,27 @@ class LastDbClient:
             path = str(Path(home or (Path.home() / SOCKET_RULE["default_home"])) /
                        SOCKET_RULE["owner_socket"])
         self.socket_path = str(Path(path).expanduser())
-        self.app_id = app_id or env.get(SOCKET_RULE["app_env"])
+        # Like the TypeScript SDK, distinguish inheritance from an explicit empty identity.
+        selected = env.get(SOCKET_RULE["app_env"]) if app_id is None else app_id
+        self.app_id = selected if selected and selected.strip() else None
         self.timeout = timeout
 
     def call(self, operation_id: str, request: Optional[Mapping[str, Any]] = None, *,
              path_params: Optional[Mapping[str, str]] = None,
              query: Optional[Mapping[str, Any]] = None,
              headers: Optional[Mapping[str, str]] = None) -> Any:
+        _, decoded = self.call_with_status(
+            operation_id, request, path_params=path_params, query=query, headers=headers,
+        )
+        return decoded
+
+    def call_with_status(
+        self, operation_id: str, request: Optional[Mapping[str, Any]] = None, *,
+        path_params: Optional[Mapping[str, str]] = None,
+        query: Optional[Mapping[str, Any]] = None,
+        headers: Optional[Mapping[str, str]] = None,
+    ) -> tuple[int, Any]:
+        """Return the declared success status and validated reply, including pending writes."""
         route = ROUTES.get(operation_id)
         if route is None:
             raise ContractError(f"unknown app operation {operation_id!r}")
@@ -245,7 +259,7 @@ class LastDbClient:
         problem = _mismatch(SCHEMAS[reply], decoded, f"{operation_id} reply")
         if problem:
             raise ContractError(problem)
-        return decoded
+        return status, decoded
 
     def check_version(self) -> Any:
         reply = self.call("appVersion")

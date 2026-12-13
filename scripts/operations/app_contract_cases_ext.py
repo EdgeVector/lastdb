@@ -105,9 +105,9 @@ def bound_capability_socket(app, tag, kept=False):
     for sock, app_id in ((parent_sock, None), (app.sock, APP)):
         client = connect(socket_path=str(sock), app_id=app_id)
         require(client.check_version() == ver, "Python SDK version differs from node")
-        features = client.call("appFeatures")
+        feature_status, features = client.call_with_status("appFeatures")
         operations = sorted(name for name, route in contract.ROUTES.items() if route["surface"] == "app")
-        require(features["operations"] == operations,
+        require(feature_status == 200 and features["operations"] == operations,
                 "feature discovery must list exactly the app operations")
         owner_status, owner_ver = _sock_json(sock, "GET", "/api/version", app_id=app_id)
         require(owner_status == 404 and (owner_ver.get("error") or {}).get("code") == "not_found",
