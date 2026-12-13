@@ -276,6 +276,34 @@ fn request_body(op: &Value, location: &str, has_query: bool) -> Fallible<(Body, 
     ))
 }
 
+fn validate_success_mapping(
+    reply: &str,
+    responses: &BTreeMap<String, String>,
+    schemas: &Map<String, Value>,
+    location: &str,
+) -> Fallible<()> {
+    if responses.len() <= 1 {
+        return Ok(());
+    }
+    let variants = schemas
+        .get(reply)
+        .and_then(|schema| schema.get("oneOf"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("{location}: multi-success reply {reply} must be a oneOf"))?
+        .iter()
+        .map(|variant| ref_name(variant.get("$ref"), &format!("{location} {reply}")))
+        .collect::<Fallible<Vec<_>>>()?;
+    for (status, schema) in responses {
+        if !variants.contains(schema) {
+            return fail(
+                location,
+                &format!("success response {status} schema {schema} is not a variant of {reply}"),
+            );
+        }
+    }
+    Ok(())
+}
+
 pub fn operation(
     method: &str,
     path: &str,
@@ -327,24 +355,7 @@ pub fn operation(
             return fail(location, &format!("{name} is not a schema"));
         }
     }
-    if responses.len() > 1 {
-        let variants = schemas
-            .get(&reply)
-            .and_then(|schema| schema.get("oneOf"))
-            .and_then(Value::as_array)
-            .ok_or_else(|| format!("{location}: multi-success reply {reply} must be a oneOf"))?
-            .iter()
-            .map(|variant| ref_name(variant.get("$ref"), &format!("{location} {reply}")))
-            .collect::<Fallible<Vec<_>>>()?;
-        for (status, schema) in &responses {
-            if !variants.contains(schema) {
-                return fail(
-                    location,
-                    &format!("success response {status} schema {schema} is not a variant of {reply}"),
-                );
-            }
-        }
-    }
+    validate_success_mapping(&reply, &responses, schemas, location)?;
     let batch = op
         .get("x-lastdb-batch-limit")
         .map(|batch| batch_model(batch, request.as_deref(), &responses, schemas, location))
