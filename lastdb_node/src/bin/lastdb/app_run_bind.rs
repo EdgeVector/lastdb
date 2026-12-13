@@ -89,33 +89,45 @@ fn register_launcher_dir_with_daemon(child: &Command, dir_name: &str) {
         });
 }
 
-/// Register the launcher directory of this launch with the node, and answer its name when
-/// the child gets the two launcher variables of the launch contract. A child that does not
-/// get them does not inherit them from this process either.
-pub(super) fn apply_launcher_env<'a>(
+/// A path as the text of an environment variable of the launch contract.
+pub(super) fn utf8(path: &Path) -> Result<String, String> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{} is not UTF-8 text", path.display()))
+}
+
+/// Set on `child` exactly the variables `environment` holds.
+fn set_environment(child: &mut Command, environment: &lastdb_api::LaunchEnvironment) {
+    for (name, value) in environment.vars() {
+        child.env(name, value);
+    }
+}
+
+/// Set on `child` the variables of `environment`. For a launch with a launcher session,
+/// register its directory with the node first and add the two launcher variables. A child
+/// that does not get them does not inherit them from this process either.
+pub(super) fn apply_launch_environment(
     child: &mut Command,
+    mut environment: lastdb_api::LaunchEnvironment,
     declares_app_bind: bool,
-    launcher_session: Option<&'a (String, PathBuf)>,
-    bound_or_unsandboxed: bool,
-) -> Option<&'a str> {
+    launcher: Option<(&str, &Path)>,
+) -> Result<(), String> {
+    set_environment(child, &environment);
     child
+        .env_remove("LASTDB_SOCKET")
         .env_remove("XDG_STATE_HOME")
         .env_remove("XDG_CONFIG_HOME");
-    match launcher_session {
-        Some((dir_name, _)) if bound_or_unsandboxed => {
-            register_launcher_dir_with_daemon(child, dir_name);
-            Some(dir_name.as_str())
-        }
-        Some(_) => None,
-        None => {
-            if !declares_app_bind {
-                child
-                    .env_remove(ENV_LAUNCHER_SOCKET_PATH)
-                    .env_remove(ENV_LAUNCHER_DIR);
-            }
-            None
-        }
+    if let Some((dir_name, socket)) = launcher {
+        register_launcher_dir_with_daemon(child, dir_name);
+        environment.lastdb_launcher_socket_path = Some(utf8(socket)?);
+        environment.lastdb_launcher_dir = Some(dir_name.to_owned());
+        set_environment(child, &environment);
+    } else if !declares_app_bind {
+        child
+            .env_remove(ENV_LAUNCHER_SOCKET_PATH)
+            .env_remove(ENV_LAUNCHER_DIR);
     }
+    Ok(())
 }
 
 pub(super) fn has_launcher_socket() -> bool {
