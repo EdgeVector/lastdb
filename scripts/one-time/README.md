@@ -27,9 +27,9 @@ python3 strict_move.py apps
   per-app key names the same list, keeps the old file as `private-lists.json.pre-strict`, and stops without a change
   when a key has no per-app twin. It also names any install receipt a strict CLI cannot read (reinstall that app).
   The old build reads the tidied file as before.
-- After the swap (step 9 of that page), install each app at app API 2: `lastdb app status` lists them, and
-  `lastdb app install <app>` installs the newest listing. An app without an app-API-2 listing does not
-  register on a strict build yet.
+- After the swap (step 9 of that page), install each app at the app API of `$BIN` (app API 3):
+  `lastdb app status` lists them, and `lastdb app install <app>` installs the newest listing. An app without a
+  listing for that app API does not register on the new build.
 - Your cloud backup moves as the "LastDB Cloud" section of that page says.
 
 Proven in CI (log-sync-proofs) on every change to this folder: `scripts/operations/home_copy_proof.py` (job

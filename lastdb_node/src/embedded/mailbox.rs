@@ -1,10 +1,9 @@
 //! Mailbox objects on the embedded node: contact addresses, seal, open, put, get.
 //!
-//! The app owns the invitation protocol (People's `last-social-mailbox-invites` spec):
-//! which purposes it signs, the slot counter, the read cursor. The node holds the key, so
-//! it computes the pairwise contact address, signs each statement with the node key,
-//! seals it to the other contact, and opens what was sealed to it. It never hands out
-//! the node's private key. Signing and sealing are the lines of the app API
+//! The sharing app owns the invitation protocol: which purposes it signs, the slot counter,
+//! the read cursor. The node holds the key, so it computes the pairwise contact address,
+//! signs each statement with the node key, seals it to the other contact, and opens what was
+//! sealed to it. It never hands out the node's private key. Signing and sealing are the lines of the app API
 //! (`crate::mailbox::statement`).
 //!
 //! Transport: `m/<address>` objects are write-once. A loopback development relay stores
@@ -22,7 +21,7 @@ use super::Node;
 use crate::host::Host;
 use crate::mailbox::statement;
 
-/// The domain of the pairwise contact address (People's mailbox invite spec, version 1).
+/// The domain of the pairwise contact address (version 1 of the mailbox invite address).
 const CONTACT_DOMAIN: &[u8] = b"lastdb-invite-contact-v1";
 const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 

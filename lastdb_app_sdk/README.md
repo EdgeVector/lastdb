@@ -97,7 +97,7 @@ lastdb dev exec writer -- npm run dev -- --port 3001
 lastdb dev exec reader -- npm run dev -- --port 3002
 ```
 
-The org uses the preset from your installed People source when available. On a fresh installation the CLI fetches its pinned People revision with Git once.
+The org uses the preset from your installed People source when available. Otherwise the CLI fetches, with Git once, the People release that the registry lists for this build's app API (`--channel stable` by default; `--channel next` for a release before stable).
 For a checkout use `lastdb dev up --preset org --people-source /path/to/people`.
 The owner, writer, contributor and reader are real nodes. Each gets a fresh
 identity, its own home and app state, and uses the CLI's bundled loopback relay.

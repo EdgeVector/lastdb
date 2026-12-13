@@ -4,7 +4,7 @@
 //! string, a browser history, or a proxy log. The node does not read the
 //! share settings when it makes the token. Minting is local: saved credentials
 //! supply environment and account id. There is no LastDB Cloud blob/bytes round-trip.
-//! People wraps this token inside a hand-off consent code; LastDB Cloud and the relay
+//! A sharing app may wrap this token inside its own consent code; LastDB Cloud and the relay
 //! only see signed grant entries on the chain.
 //! A mint confirms local authority and connection metadata. Cloud payment,
 //! grant publication and delivery are confirmed by their own operations.
