@@ -118,10 +118,9 @@ jobs:
           export RELAY_URL="http://${ADDR}"
           export LASTDB_RELAY_PROBE_STREAMS=true
           export LASTDB_RELAY_PROBE_CLEANUP=false
-          # This run speaks relay protocol 3, the protocol of the contract's crate root. The node speaks
-          # protocol 2 (its own proofs run it); the large file job speaks protocol 1. The reference relay
-          # serves all three for released builds.
-          export LASTDB_RELAY_PROBE_PROTOCOL=3
+          # This run speaks relay protocol 2, which released builds speak. The node speaks protocol 3 (its
+          # own proofs run it); the large file job speaks protocol 1. The reference relay serves all three.
+          export LASTDB_RELAY_PROBE_PROTOCOL=2
           # The shared trim step runs on a reference_relay of the probe's own, which it restarts. The slow
           # download and slow upload steps run on five more, which slow their transfers.
           export LASTDB_RELAY_PROBE_RELAY_BIN="$PWD/target/release/reference_relay"

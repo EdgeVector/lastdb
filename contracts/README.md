@@ -208,7 +208,7 @@ changes a snapshot, so each moves its contract's number when it lands:
   `relay_protocol::v2` (`/relay/v2/`, closed entries), each pinned by a committed document and
   checked by `relay-v1-pin-proof` / `relay-v2-pin-proof` in the contracts job. A relay serves
   all three side by side for the LastDB builds released before. The node of this repository
-  still speaks protocol 2 through `relay_protocol::v2` until LastDB Cloud serves protocol 3. A
+  speaks protocol 3 only. A
   frozen module is deleted when no released LastDB speaks it.
 - A developer API key has two spellings, `ldc_` and the older `em_`. The node and LastDB Cloud
   accept both until every `em_` key in use is replaced; then the `em_` spelling is removed

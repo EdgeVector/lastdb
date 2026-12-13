@@ -1,5 +1,4 @@
-//! HTTP client for `/relay/v2/`, speaking relay protocol 2 ([`relay_protocol::v2`]). Its requests
-//! and answers are the crate root types, which protocols 2 and 3 share.
+//! HTTP client for `/relay/v3/`, speaking relay protocol 3, the crate root of [`relay_protocol`].
 
 mod changed;
 mod http;

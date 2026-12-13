@@ -55,7 +55,7 @@ def collect_metrics(prefix):
                 request_bytes += row["request_body_bytes"]
                 response_bytes += row["response_body_bytes"]
                 route = row.get("route")
-                require(isinstance(route, str) and route.startswith("/relay/v2/"),
+                require(isinstance(route, str) and route.startswith("/relay/v3/"),
                         f"invalid relay metric route: {row!r}")
                 routes[route] = routes.get(route, 0) + 1
                 status = row.get("status")
