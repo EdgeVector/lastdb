@@ -1,5 +1,4 @@
-//! The cloud usage lines of `lastdb status`, from `cloud_sync.databases.<id>.usage` of `/api/status`,
-//! and the relay contract line, from `cloud_sync.relay`.
+//! The cloud usage lines of `lastdb status`, from `cloud_sync.databases.<id>.usage` of `/api/status`.
 
 use lastdb_api::StatusCloudSync;
 

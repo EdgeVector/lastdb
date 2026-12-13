@@ -3,7 +3,8 @@
 //! Every call names one contract route (`lastdb_api::route::*Route`), sends that route's
 //! request type and returns that route's reply type. A non-2xx status is the contract
 //! `ErrorEnvelope`; its `Error` is the `Err` value. A socket failure is an `Error` too:
-//! `busy` for a client timeout, `internal` for anything else.
+//! `busy` for a client timeout, `internal` for anything else. An owner route on a daemon of
+//! another build is `version_mismatch` (`build_check`).
 
 use lastdb_api::limits::headers::X_LASTDB_CLIENT;
 use lastdb_api::limits::sockets::OWNER_SOCKET_FILE_NAME;
@@ -17,6 +18,9 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+/// How the message of a 2xx reply that is not the route's reply type reads.
+const NOT_THE_CONTRACT: &str = "does not match the contract";
+
 /// One Unix socket of a node, with the deadline, extra headers and path parameters of the
 /// calls made through it.
 #[derive(Debug, Clone)]
@@ -25,6 +29,8 @@ pub(crate) struct Client {
     timeout: Duration,
     headers: Vec<(&'static str, String)>,
     params: Vec<(&'static str, String)>,
+    /// Skip the one-build check (`build_check`).
+    any_build: bool,
 }
 
 impl Client {
@@ -40,6 +46,7 @@ impl Client {
             timeout: lastdb_node::lastdb_uds::admin_handler_timeout(),
             headers: Vec::new(),
             params: Vec::new(),
+            any_build: false,
         }
     }
 
@@ -110,6 +117,7 @@ impl Client {
         R: Route,
         R::Reply: DeserializeOwned,
     {
+        build_check::check::<R>(self)?;
         let target = format!("{}{query}", self.path(R::PATH)?);
         let request = self.request_bytes(R::METHOD, &target, body)?;
         let response = self.exchange(&request, R::METHOD == Method::Get)?;
@@ -118,7 +126,7 @@ impl Client {
             return serde_json::from_slice(payload).map_err(|error| {
                 Error::new(
                     ErrorCode::Internal,
-                    format!("the {} reply does not match the contract: {error}", R::PATH),
+                    format!("the {} reply {NOT_THE_CONTRACT}: {error}", R::PATH),
                 )
             });
         }
@@ -245,6 +253,8 @@ pub(crate) fn print_pretty_json<T: Serialize + ?Sized>(value: &T) {
     );
 }
 
+#[path = "uds_client/build_check.rs"]
+mod build_check;
 #[path = "uds_client/probe.rs"]
 mod probe;
 pub(crate) use probe::{

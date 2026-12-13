@@ -285,7 +285,7 @@ pub(super) fn read_release(dir: &Path) -> Option<Release> {
 
 /// Remove program folders that are neither `current` nor `previous`. Run only after a
 /// successful upgrade, and never unless both links name a program folder: with
-/// `previous` unset (an adopt, where the old program lives outside `programs/`) the other
+/// `previous` unset (a hand-made job, where the old program lives outside `programs/`) the other
 /// folders are the only way back, so nothing is removed.
 pub(super) fn prune(paths: &Paths) {
     let (Some(current), Some(previous)) = (

@@ -8,7 +8,6 @@ use std::time::Duration;
 use disk_format::dto_upgrade::UpgradeHandoff;
 
 use super::procs;
-use super::service;
 use super::state::atomic_symlink;
 use super::switch::{poll, Progress, Switch};
 
@@ -21,10 +20,9 @@ pub(super) enum StopFail {
 }
 
 impl Switch<'_> {
-    /// Point `previous` at the old pair and `current` at the new one; on adopt, rewrite the
-    /// job file. Each flag is set before its change, so a failure part way is undone by
-    /// the rollback: both links go back as preflight read them, and the job file comes
-    /// back from its backup.
+    /// Point `previous` at the old pair and `current` at the new one. The flag is set
+    /// before the change, so a failure part way is undone by the rollback: both links go
+    /// back as preflight read them.
     pub(super) fn flip(&self, progress: &mut Progress) -> Result<(), String> {
         let relative = |version: &str| PathBuf::from("programs").join(version);
         progress.switched = true;
@@ -32,16 +30,6 @@ impl Switch<'_> {
             atomic_symlink(&self.paths.previous(), &relative(&self.from))?;
         }
         atomic_symlink(&self.paths.current(), &relative(&self.to))?;
-        if self.adopt {
-            service::backup_definition(self.label, &self.backup_file())?;
-            progress.rewrote = true;
-            service::rewrite_definition(
-                self.label,
-                &self.paths.home,
-                self.cfg.stop_timeout_secs,
-                &self.backup_file(),
-            )?;
-        }
         Ok(())
     }
 

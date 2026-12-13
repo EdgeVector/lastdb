@@ -108,7 +108,6 @@ fn withdrawn(
             to: previous,
             trigger: "withdrawn",
             accept_behind: false,
-            adopt: false,
             reject_from: true,
         }
         .run(),
@@ -169,7 +168,6 @@ fn withdrawn_without_previous(
             to: staged.version,
             trigger: "withdrawn",
             accept_behind: false,
-            adopt: false,
             reject_from: true,
         }
         .run(),
@@ -236,7 +234,6 @@ fn apply(paths: &Paths, cfg: &Config, list: &NodeList, run: &Running) -> Result<
         to: staged.version,
         trigger: "auto",
         accept_behind: false,
-        adopt: false,
         reject_from: false,
     }
     .run())

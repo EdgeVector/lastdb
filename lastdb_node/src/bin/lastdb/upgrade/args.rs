@@ -120,19 +120,6 @@ pub(crate) enum ServiceCommand {
         #[command(flatten)]
         replace: crate::launchd_labels::ReplaceArgs,
     },
-    /// Take over an existing job once: it runs `<home>/current/lastdbd` afterwards.
-    /// This drains, stops the old daemon strictly, starts the new one and verifies it.
-    /// Nothing inside the home moves.
-    Adopt {
-        /// The label of the existing LaunchAgent, or the name of the systemd user unit.
-        #[arg(long)]
-        label: String,
-        /// Continue although the cloud backup is behind.
-        #[arg(long)]
-        accept_backup_behind: bool,
-        #[arg(long)]
-        json: bool,
-    },
     /// Cleanly stop and start the installed LastDB service for this home.
     Restart {
         #[arg(long)]

@@ -9,7 +9,8 @@
 3. The app document carries `APP_API_VERSION` as `info.version`, the owner document carries
    `API_VERSION`, and the request telemetry labels (`lastdb_node/src/host/ops/scan.rs`) come
    from `ROUTES`.
-4. The socket surface snapshot is current, and both SDKs have one method set and one version.
+4. The socket surface snapshot is current, with the frozen command list of this build
+   (`scripts/ci/contract_cli.py`: rule 2), and both SDKs have one method set and one version.
    The SDK clients and the Python script contract module are generated from the snapshots at
    build time and are not committed, so there is nothing generated to compare.
 5. The SDK release rule of `scripts/ci/contract_versions.py`.
@@ -37,6 +38,7 @@ from contract_versions import (  # noqa: E402
     APP_DOC, OWNER_DOC, SNAP_DIR, SURFACE_SNAPSHOT, check_sdk_release_rule, check_version_rules,
     git_show, head_number,
 )
+from contract_cli import check_cli  # noqa: E402
 
 CRATE_SNAPSHOTS = (
     (
@@ -63,6 +65,9 @@ CRATE_SNAPSHOTS = (
      "cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi"),
     ("schema-ids.json", "LastDB Schema Ids", "cargo run -p schema_types --bin schema-id-examples"),
 )
+# The frozen command list of this build, from `lastdb __frozen-commands`. It is committed
+# as `cli` of the socket surface, not as a file of its own.
+CLI_LIST = "lastdb-cli.json"
 SNAPSHOT_FILES = tuple(name for name, _, _ in CRATE_SNAPSHOTS) + (SURFACE_SNAPSHOT,)
 VERSIONED_DOCS = ((APP_DOC, "APP_API_VERSION"), (OWNER_DOC, "API_VERSION"))
 OPS_SCAN = "lastdb_node/src/host/ops/scan.rs"
@@ -249,6 +254,7 @@ def main() -> int:
     print("\n=== One version per contract ===", flush=True)
     deltas = snapshot_deltas(args.base, has_base)
     versions = check_version_rules(args.base, SNAPSHOT_FILES)
+    versions.append(check_cli(args.base))
     version_ok = all(ok for _label, _name, _rule, ok, _note in versions)
     print("\n=== SDK release rule ===", flush=True)
     sdk_release_ok, sdk_release_note = check_sdk_release_rule(args.base)
@@ -256,7 +262,10 @@ def main() -> int:
     docs_ok = check_documents(args.generated_dir)
     print("\n=== Cloud status decode ===", flush=True)
     cloud_decode_ok = check_cloud_status_decode()
-    surface_ok = run_gate([sys.executable, "scripts/lints/api_surface.py", "--check"], "Socket surface")
+    surface_ok = run_gate(
+        [sys.executable, "scripts/lints/api_surface.py", "--check", "--cli", str(args.generated_dir / CLI_LIST)],
+        "Socket surface and frozen commands",
+    )
     sdk_ok = run_gate([sys.executable, "scripts/lints/sdk_interface.py"], "SDK method sets and versions")
     disk_ok = run_gate(
         [sys.executable, "scripts/lints/disk_manifest.py", "--manifest",

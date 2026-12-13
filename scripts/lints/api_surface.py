@@ -20,6 +20,12 @@ clients (`scripts/ci/ts_sdk_gen.py`, `lastdb_app_client/build.rs`), not from thi
 There is no supported range. The version rules (one number per contract; any change to this
 surface changes `API_VERSION` in the same change) are `scripts/ci/check_contracts.py`.
 
+`cli` is the frozen command list: the commands other programs call, with their arguments,
+exit codes and `--json` types. It comes from the clap definitions of the build
+(`lastdb __frozen-commands`), which this script cannot run. `--cli FILE` gives that output;
+the `contracts` job and `scripts/ci/sync_contracts.py` pass it. Without `--cli` the committed
+list is kept as it is. Its rule is `scripts/ci/contract_cli.py`.
+
 `app_behaviors` is the list `APP_BEHAVIORS` of `contracts/lastdb_api/src/behaviors.rs`: what
 an installed app may rely on. `scripts/operations/app_contract_conformance.py` proves each
 one on a real node.
@@ -101,7 +107,53 @@ def contract_routes():
     return routes, extensions
 
 
-def current_surface():
+# The contract document that holds a `--json` type of a frozen command, and where its schemas are.
+CLI_DOCUMENTS = {
+    "owner": (OWNER_API, ("components", "schemas")),
+    "app": (APP_API, ("components", "schemas")),
+    "cloud": ("contracts/snapshots/lastdb-cloud.openapi.json", ("components", "schemas")),
+    "home": ("contracts/snapshots/disk-format.manifest.json", ("schemas",)),
+}
+
+
+def frozen_commands(cli_file):
+    """The frozen command list: from the build's own output, else the committed one."""
+    path = Path(cli_file) if cli_file else ROOT / SURFACE
+    try:
+        loaded = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError) as error:
+        raise SystemExit(f"api-surface: {path} cannot be read: {error}")
+    cli = loaded if cli_file else loaded.get("cli")
+    if not isinstance(cli, dict) or not cli.get("commands"):
+        raise SystemExit(f"api-surface: {path} holds no frozen command list; "
+                         "run: python3 scripts/ci/sync_contracts.py --from-run <run_id>")
+    return cli
+
+
+def cli_type_errors(cli):
+    """A `--json` type that names a contract document must be a schema of that document."""
+    errors, schemas = [], {}
+    for command in cli["commands"]:
+        for row in command.get("json") or []:
+            document = row.get("document")
+            if document is None:
+                continue
+            if document not in CLI_DOCUMENTS:
+                errors.append(f"{command['path']}: unknown document {document!r}")
+                continue
+            if document not in schemas:
+                rel, keys = CLI_DOCUMENTS[document]
+                node = json.loads((ROOT / rel).read_text())
+                for key in keys:
+                    node = node.get(key) or {}
+                schemas[document] = node
+            if row.get("type") not in schemas[document]:
+                errors.append(f"frozen command {command['path']}: --json type {row.get('type')} is not a schema "
+                              f"of {CLI_DOCUMENTS[document][0]}")
+    return errors
+
+
+def current_surface(cli_file=None):
     routes, extensions = contract_routes()
     return {
         "api_version": constant("API_VERSION"),
@@ -110,6 +162,7 @@ def current_surface():
         "routes": routes,
         "extensions": extensions,
         "app_behaviors": app_behaviors(),
+        "cli": frozen_commands(cli_file),
     }
 
 
@@ -128,7 +181,7 @@ def errors_of(surface):
     if ahead:
         errors.append(f"a behavior names a `since` above APP_API_VERSION {surface['app_api_version']}: "
                       + ", ".join(ahead))
-    return errors
+    return errors + cli_type_errors(surface["cli"])
 
 
 def main():
@@ -136,9 +189,10 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--write", action="store_true", help="regenerate the committed file")
     mode.add_argument("--check", action="store_true", help="fail when a rule is broken")
+    parser.add_argument("--cli", help="output of `lastdb __frozen-commands` of this build")
     args = parser.parse_args()
 
-    surface = current_surface()
+    surface = current_surface(args.cli)
     outputs = {SURFACE: surface_text(surface)}
     if args.write:
         for path, text in outputs.items():
@@ -149,7 +203,8 @@ def main():
         for path, text in outputs.items():
             file = ROOT / path
             if not file.is_file() or file.read_text() != text:
-                errors.append(f"{path} is out of date; run: python3 scripts/lints/api_surface.py --write")
+                errors.append(f"{path} is out of date; run: python3 scripts/ci/sync_contracts.py --from-run <run_id> "
+                              "(or python3 scripts/lints/api_surface.py --write when no command changed)")
     if errors:
         for error in errors:
             print(f"api-surface: FAIL {error}", file=sys.stderr)
@@ -157,7 +212,7 @@ def main():
     print(f"api-surface: OK api_version={surface['api_version']} "
           f"app_api_version={surface['app_api_version']} "
           f"routes={len(surface['routes'])} capabilities={len(surface['capabilities'])} "
-          f"extensions={len(surface['extensions'])}")
+          f"extensions={len(surface['extensions'])} frozen_commands={len(surface['cli']['commands'])}")
     return 0
 
 

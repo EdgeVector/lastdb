@@ -5,8 +5,7 @@ use std::collections::BTreeMap;
 
 use lastdb_api::{
     StatusBlockedUpload, StatusCatchUp, StatusCloudSync, StatusCloudSyncDatabase, StatusCloudUsage,
-    StatusDownloadSync, StatusReclaim, StatusRelay, StatusSnapshot, StatusSnapshotState,
-    StatusUploadSync,
+    StatusDownloadSync, StatusReclaim, StatusSnapshot, StatusSnapshotState, StatusUploadSync,
 };
 
 pub(crate) type BlockedUploadStatus = StatusBlockedUpload;
@@ -16,7 +15,6 @@ pub(crate) type CloudUsage = StatusCloudUsage;
 pub(crate) type ReclaimStatus = StatusReclaim;
 pub(crate) type SnapshotState = StatusSnapshotState;
 pub(crate) type SnapshotStatus = StatusSnapshot;
-pub(crate) type RelayStatus = StatusRelay;
 
 /// Per-database sync progress plus whether the database is owned by this node.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -72,7 +70,6 @@ pub(super) struct CloudSyncFacts {
     pub(super) databases: BTreeMap<String, DatabaseSyncStatus>,
     pub(super) snapshot: SnapshotStatus,
     pub(super) reclaim: ReclaimStatus,
-    pub(super) relay: RelayStatus,
 }
 
 /// Build the contract `cloud_sync` object from tracked rows.
@@ -90,6 +87,5 @@ pub(super) fn cloud_sync_status(facts: CloudSyncFacts) -> CloudSyncStatus {
             .collect(),
         snapshot: facts.snapshot,
         reclaim: facts.reclaim,
-        relay: facts.relay,
     }
 }

@@ -11,6 +11,7 @@ depends on whether its two sides are released together.
 | App socket | `APP_API_VERSION` | app document | 2 |
 | Relay | `relay_protocol::PROTOCOL` | relay document | 2 |
 | Cloud API | `CLOUD_API_VERSION` | cloud document | 2 |
+| Frozen commands | `APP_API_VERSION` | `cli` of the socket surface | 2 (`contract_cli.py`) |
 
 Rule 1 (one build, or stored bytes): the snapshot changed if and only if the number
 changed. The number itself is left out of the comparison where the snapshot repeats it.
@@ -105,11 +106,16 @@ def _without_number(filename: str, doc):
         info = {k: v for k, v in (doc.get("info") or {}).items() if k != "version"}
         return {**doc, "info": info}
     if filename == SURFACE_SNAPSHOT:
+<<<<<<< HEAD
         return {k: v for k, v in doc.items() if k != "api_version"}
     if filename == DISK_MANIFEST:
         own = ("HOME_FORMAT", "RECORD_NODE_BYTES")
         versions = {k: v for k, v in (doc.get("versions") or {}).items() if k not in own}
         return {**doc, "versions": versions}
+=======
+        # `cli` is the frozen command list: rule 2, in `scripts/ci/contract_cli.py`.
+        return {k: v for k, v in doc.items() if k not in ("api_version", "cli")}
+>>>>>>> 72ee899ae (Freeze the commands other programs call; the CLI checks its daemon's build)
     return doc
 
 

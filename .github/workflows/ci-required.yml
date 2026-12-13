@@ -315,7 +315,7 @@ jobs:
   contracts:
     name: Canonical contracts (generated, one version each)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -348,6 +348,14 @@ jobs:
           cargo run --locked --quiet -p lastdb_cloud_api --features schema \
             --bin lastdb-cloud-openapi >"$out/lastdb-cloud.openapi.json"
           cargo run --locked --quiet -p schema_types --bin schema-id-examples >"$out/schema-ids.json"
+          # The frozen command list, from the clap definitions of the program that ships.
+          cargo run --locked --quiet -p lastdb_node --bin lastdb -- __frozen-commands >"$out/lastdb-cli.json"
+          # The one frozen flag of the daemon: it must exist and print the node marker.
+          marker="$(cargo run --locked --quiet -p lastdb_node --bin lastdbd -- --accepted-home-format)"
+          case "$marker" in
+            format=*) ;;
+            *) echo "::error::lastdbd --accepted-home-format did not print the node marker"; exit 1 ;;
+          esac
       - name: Cloud JSON replies decode by HTTP status (mocked bodies)
         run: cargo run --locked --quiet -p lastdb_cloud_api --bin cloud-decode-proof
       - name: Signed catalogue statement JCS matches typed Serialize vectors

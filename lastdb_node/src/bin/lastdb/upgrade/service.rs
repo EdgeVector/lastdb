@@ -6,9 +6,6 @@ use std::time::Duration;
 
 use super::config::valid_label;
 use super::procs;
-pub(super) use super::service_jobfile::{
-    backup_definition, restore_definition, rewrite_definition,
-};
 pub(super) use super::service_stop::{
     stop_time_ok, stop_wait_secs, stop_window_report, LAUNCHD_EXIT_TIMEOUT_MAX,
 };
