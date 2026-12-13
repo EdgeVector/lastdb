@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use axum::http::HeaderMap;
 use relay_protocol::{headers, RequestHeaders};
 
-use crate::error::{ApiError, ApiResult};
+use crate::error::ApiResult;
 
 /// Verified caller of one relay request.
 pub(crate) use relay_protocol::VerifiedCaller as Caller;
@@ -30,11 +30,15 @@ pub(crate) fn verify_request(map: &HeaderMap, path: &str, body: &[u8]) -> ApiRes
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let verified = match crate::protocols::served(path) {
-        Some((crate::protocols::Served::V1, _)) => {
+    let served = crate::protocols::served(path).map(|(served, _)| served);
+    let verified = match served {
+        Some(crate::protocols::Served::V1) => {
             relay_protocol::v1::verify_request(&hdrs, path, body, now_secs)
+        }
+        Some(crate::protocols::Served::V2) => {
+            relay_protocol::v2::verify_request(&hdrs, path, body, now_secs)
         }
         _ => relay_protocol::verify_request(&hdrs, path, body, now_secs),
     };
-    verified.map_err(ApiError::from)
+    verified.map_err(|refusal| crate::protocols::refusal(served, refusal))
 }

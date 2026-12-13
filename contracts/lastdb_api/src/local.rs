@@ -209,6 +209,24 @@ pub struct AppInstall {
     pub background: Vec<BackgroundCommand>,
 }
 
+/// The install plan the owner consents to: the manifest's `install` block and the app ids
+/// whose commands the app runs (`uses`). Its JSON form is `uses` next to the fields of the
+/// `install` block; the consent hash covers that form.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct InstallPlan {
+    pub uses: Vec<String>,
+    #[serde(flatten)]
+    pub install: AppInstall,
+}
+
+impl std::ops::Deref for InstallPlan {
+    type Target = AppInstall;
+    fn deref(&self) -> &AppInstall {
+        &self.install
+    }
+}
+
 /// One skill an app ships for agents.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

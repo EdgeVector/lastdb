@@ -8,7 +8,7 @@ use std::path::Path;
 mod scan;
 
 use super::managed::{self, ManagedAppReceiptFile, ReceiptExt};
-use super::managed_manifest::InstallPlan;
+use super::managed_manifest::{InstallPlan, InstallPlanExt as _};
 use super::managed_receipt_codec::StageOptions;
 use super::managed_tarball;
 use super::{str_err, Resolution};

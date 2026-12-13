@@ -10,7 +10,6 @@ use schema_service_core::{
 };
 use schema_types::DeclarativeSchemaDefinition;
 use serde::de::DeserializeOwned;
-use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::io::{self, Read};
 use std::path::Path;
@@ -20,11 +19,8 @@ use std::time::Duration;
 type DraftDocument = serde_json::Value;
 
 /// One schema's findings in `lastdb app review --json`.
-#[derive(Serialize)]
-struct SchemaFindings<'a> {
-    schema: &'a str,
-    findings: Vec<AdviceFinding>,
-}
+type SchemaFindings =
+    lastdb_api::cli::app_outputs::SchemaFindings<lastdb_cloud_api::registry::RankLinksDto>;
 
 fn read_input<T: DeserializeOwned>(input: &str) -> Result<T, String> {
     let bytes = if input == "-" {
@@ -209,7 +205,7 @@ fn review_document(
         let findings = advise_schema(&state, snapshot.as_ref(), &dev_schemas, app_id, schema)?;
         if machine_readable {
             reports.push(SchemaFindings {
-                schema: name,
+                schema: name.to_owned(),
                 findings,
             });
         } else {

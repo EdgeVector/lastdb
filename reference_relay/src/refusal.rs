@@ -116,6 +116,11 @@ pub(crate) async fn auth_and_refuse(
     if let Some(field) = field {
         return ApiError::rate_limited(field).into_response();
     }
+    if served == Some((crate::protocols::Served::V3, Route::LogAppend)) {
+        if let Err(refused) = crate::protocols::check_append(&bytes) {
+            return refused.into_response();
+        }
+    }
     parts.extensions.insert(caller);
     let bytes = if served == Some((crate::protocols::Served::V1, Route::LogAppend)) {
         crate::protocols::append_body(bytes.into())

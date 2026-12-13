@@ -295,7 +295,7 @@ pub struct DatabasesBootstrapRelayReply {
     pub url: String,
 }
 
-/// The owner open-material envelope. link is one opaque token People can wrap as a consent code, not a URL.
+/// The owner open-material envelope. link is one opaque token, not a URL. An app may carry it inside its own message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]

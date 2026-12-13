@@ -7,7 +7,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 
 use lastdb_api::local::{AppInstall, AppManifest};
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::str_err;
@@ -15,22 +14,8 @@ use super::str_err;
 pub(super) use super::managed_git_source::{clone_source, verify_git_source};
 pub(super) use lastdb_api::local::{InstallLink, InstallStep};
 
-/// The install plan the owner consents to: the manifest's `install` block and the
-/// app ids whose commands the app runs (`uses`). Its JSON form is `uses` next to the
-/// fields of the `install` block; the consent hash covers that form.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct InstallPlan {
-    pub uses: Vec<String>,
-    #[serde(flatten)]
-    pub install: AppInstall,
-}
-
-impl std::ops::Deref for InstallPlan {
-    type Target = AppInstall;
-    fn deref(&self) -> &AppInstall {
-        &self.install
-    }
-}
+/// The install plan the owner consents to (`lastdb_api::local::InstallPlan`).
+pub(crate) use lastdb_api::local::InstallPlan;
 
 /// Print the install steps, followers and links for install consent.
 pub(crate) fn print_install_steps(install: &AppInstall) {
@@ -104,8 +89,14 @@ pub(crate) fn parse_manifest(raw: &[u8]) -> Result<AppManifest, String> {
     Ok(manifest)
 }
 
-impl InstallPlan {
-    pub(super) fn load(source: &Path, app: &str) -> Result<Self, String> {
+/// What the CLI does with an install plan: load it from an app source, and hash it for consent.
+pub(crate) trait InstallPlanExt: Sized {
+    fn load(source: &Path, app: &str) -> Result<Self, String>;
+    fn consent_hash(&self) -> Result<String, String>;
+}
+
+impl InstallPlanExt for InstallPlan {
+    fn load(source: &Path, app: &str) -> Result<Self, String> {
         let manifest = load_manifest(source)?;
         if manifest.app_id != app {
             return Err("source manifest app_id differs from signed listing".into());
@@ -160,7 +151,7 @@ impl InstallPlan {
     /// The owner consents to the install steps. The LastDB access a listing
     /// declares is not part of the consent: declaring it is the permission,
     /// and nobody approves it.
-    pub(super) fn consent_hash(&self) -> Result<String, String> {
+    fn consent_hash(&self) -> Result<String, String> {
         let val = serde_json::to_value(self).map_err(str_err)?;
         let bytes = app_identity_crypto::canonicalize(&val).map_err(str_err)?;
         Ok(format!("{:x}", Sha256::digest(bytes)))

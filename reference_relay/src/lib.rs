@@ -192,64 +192,10 @@ async fn serve(
         download_ignore_range: cli.download_ignore_range,
     });
     let refusals = refusal::Refusals::parse(&cli.refuse_first)?;
-    let app = Router::new()
-        .route(
-            Route::LogAppend.path(),
-            post(log_append).layer(middleware::from_fn(run_detached)),
-        )
-        .route(Route::LogRead.path(), post(log_read))
-        .route(Route::LogStreams.path(), post(log_streams))
-        .route(Route::LogChanged.path(), post(log_changed))
-        .route(
-            Route::LogTrim.path(),
-            post(log_trim).layer(middleware::from_fn(run_detached)),
-        )
-        .route(
-            Route::BlobPut.path(),
-            post(blob_put).layer(middleware::from_fn(run_detached)),
-        )
-        .route(Route::BlobGet.path(), post(blob_get))
-        .route(Route::BlobList.path(), post(blob_list))
-        .route(
-            Route::BlobDrop.path(),
-            post(blob_drop).layer(middleware::from_fn(run_detached)),
-        )
-        .route(
-            Route::DatabaseReset.path(),
-            post(database_reset).layer(middleware::from_fn(run_detached)),
-        )
-        // Protocol 1, served beside protocol 2 until no released LastDB speaks it.
-        .route(
-            relay_protocol::v1::path(Route::LogAppend),
-            post(log_append).layer(middleware::from_fn(run_detached)),
-        )
-        .route(relay_protocol::v1::path(Route::LogRead), post(log_read))
-        .route(
-            relay_protocol::v1::path(Route::LogStreams),
-            post(log_streams),
-        )
-        .route(
-            relay_protocol::v1::path(Route::LogChanged),
-            post(log_changed),
-        )
-        .route(
-            relay_protocol::v1::path(Route::LogTrim),
-            post(log_trim).layer(middleware::from_fn(run_detached)),
-        )
-        .route(
-            relay_protocol::v1::path(Route::BlobPut),
-            post(blob_put).layer(middleware::from_fn(run_detached)),
-        )
-        .route(relay_protocol::v1::path(Route::BlobGet), post(blob_get))
-        .route(relay_protocol::v1::path(Route::BlobList), post(blob_list))
-        .route(
-            relay_protocol::v1::path(Route::BlobDrop),
-            post(blob_drop).layer(middleware::from_fn(run_detached)),
-        )
-        .route(
-            relay_protocol::v1::path(Route::DatabaseReset),
-            post(database_reset).layer(middleware::from_fn(run_detached)),
-        )
+    // Protocol 3, and protocols 2 and 1 beside it until no released LastDB speaks them.
+    let app = protocol_routes(Router::new(), Route::path);
+    let app = protocol_routes(app, relay_protocol::v2::path);
+    let app = protocol_routes(app, relay_protocol::v1::path)
         // The object-store stand-in behind the presigned URLs; not protocol routes.
         .route(
             &format!("{BLOB_UPLOAD_PATH}/{{database_id}}/{{token}}"),
@@ -272,6 +218,40 @@ async fn serve(
     axum::serve(listener, app)
         .await
         .map_err(|e| format!("serve: {e}"))
+}
+
+/// The protocol routes under the paths `path` gives: every protocol has the same handlers,
+/// and what differs between protocols is decided in `protocols.rs`, `auth.rs` and `refusal.rs`.
+fn protocol_routes(
+    router: Router<Arc<AppState>>,
+    path: fn(Route) -> &'static str,
+) -> Router<Arc<AppState>> {
+    router
+        .route(
+            path(Route::LogAppend),
+            post(log_append).layer(middleware::from_fn(run_detached)),
+        )
+        .route(path(Route::LogRead), post(log_read))
+        .route(path(Route::LogStreams), post(log_streams))
+        .route(path(Route::LogChanged), post(log_changed))
+        .route(
+            path(Route::LogTrim),
+            post(log_trim).layer(middleware::from_fn(run_detached)),
+        )
+        .route(
+            path(Route::BlobPut),
+            post(blob_put).layer(middleware::from_fn(run_detached)),
+        )
+        .route(path(Route::BlobGet), post(blob_get))
+        .route(path(Route::BlobList), post(blob_list))
+        .route(
+            path(Route::BlobDrop),
+            post(blob_drop).layer(middleware::from_fn(run_detached)),
+        )
+        .route(
+            path(Route::DatabaseReset),
+            post(database_reset).layer(middleware::from_fn(run_detached)),
+        )
 }
 
 /// A route that changes the store runs to its end even when the caller goes away. The server

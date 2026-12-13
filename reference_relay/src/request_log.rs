@@ -44,6 +44,7 @@ pub(crate) fn route_of(path: &str) -> String {
     let rest = path
         .strip_prefix("/relay/v1/")
         .or_else(|| path.strip_prefix("/relay/v2/"))
+        .or_else(|| path.strip_prefix("/relay/v3/"))
         .unwrap_or(path);
     rest.split('/').take(2).collect::<Vec<_>>().join("/")
 }

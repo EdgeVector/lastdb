@@ -127,8 +127,6 @@ manifest_consts! {
     pub const UPGRADE_SETUP_PENDING_FILE: &str = "setup-pending";
     /// Anti-rollback signed release list cache directory (`<home>/upgrade/list-cache`).
     pub const UPGRADE_LIST_CACHE_DIR: &str = "list-cache";
-    /// Saved pre-adopt service job definition (`<home>/upgrade/job-definition.before-adopt`).
-    pub const UPGRADE_BEFORE_ADOPT_FILE: &str = "job-definition.before-adopt";
     /// The handoff of the old build's drain to the new build's checks (`<home>/upgrade/handoff.json`).
     pub const UPGRADE_HANDOFF_FILE: &str = "handoff.json";
     /// Opt-out marker (`<home>/mailbox-disabled`). A regular file turns mailbox off.

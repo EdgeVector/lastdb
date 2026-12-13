@@ -38,18 +38,23 @@ pub fn http_client() -> Result<reqwest::Client, String> {
 // One line of `log.streams`.
 pub use relay_protocol::StreamHead;
 
-/// The probe speaks relay protocol 2 with `LASTDB_RELAY_PROBE_PROTOCOL=2`, else 1, which every
-/// deployed relay serves. Only the path and the signed protocol differ; answers are the same.
-fn speaks_v2() -> bool {
-    std::env::var("LASTDB_RELAY_PROBE_PROTOCOL").is_ok_and(|protocol| protocol == "2")
+/// The relay protocol the probe speaks: `LASTDB_RELAY_PROBE_PROTOCOL` `3` or `2`, else `1`,
+/// which every deployed relay serves. Only the path and the signed protocol differ; answers are
+/// the same.
+fn protocol() -> &'static str {
+    match std::env::var("LASTDB_RELAY_PROBE_PROTOCOL").as_deref() {
+        Ok("3") => relay_protocol::PROTOCOL,
+        Ok("2") => relay_protocol::v2::PROTOCOL,
+        _ => relay_protocol::v1::PROTOCOL,
+    }
 }
 
 /// The path of `route` under the protocol the probe speaks.
 fn route_path(route: Route) -> &'static str {
-    if speaks_v2() {
-        route.path()
-    } else {
-        relay_protocol::v1::path(route)
+    match protocol() {
+        relay_protocol::PROTOCOL => route.path(),
+        relay_protocol::v2::PROTOCOL => relay_protocol::v2::path(route),
+        _ => relay_protocol::v1::path(route),
     }
 }
 
@@ -370,10 +375,10 @@ impl RelayClient {
     /// [`relay_protocol::signed_message`] signed by this client's node key.
     fn sign_headers(&self, path: &str, raw: &[u8]) -> [(&'static str, String); 8] {
         let nonce = nonce_hex();
-        let sign = if speaks_v2() {
-            relay_protocol::sign_request_headers
-        } else {
-            relay_protocol::v1::sign_request_headers
+        let sign = match protocol() {
+            relay_protocol::PROTOCOL => relay_protocol::sign_request_headers,
+            relay_protocol::v2::PROTOCOL => relay_protocol::v2::sign_request_headers,
+            _ => relay_protocol::v1::sign_request_headers,
         };
         sign(
             &self.signing_key,

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 pub use super::install_poll::install_poll;
 pub(crate) use super::install_poll::trim_poll_logs;
-use super::managed_manifest::{self, InstallPlan};
+use super::managed_manifest::{self, InstallPlan, InstallPlanExt as _};
 use super::managed_receipt_codec as receipt_codec;
 pub(super) use super::managed_receipt_codec::StageOptions;
 pub(crate) use super::managed_receipt_codec::{

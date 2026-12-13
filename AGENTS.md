@@ -19,7 +19,7 @@ at the top of `CLAUDE.md` and the app API contract in `docs/app-api.md`. If a
 code comment disagrees with them, they win; fix the comment.
 
 `docs/app-api.md` is the app
-API contract. `docs/home-format.md` describes the format 18 home on disk as
+API contract. `docs/home-format.md` describes the format 19 home on disk as
 built: the files, the rows, and what travels in a snapshot. Update it in the
 same PR as a change to the home. `docs/designs/` keeps designs for work in progress. Read a
 removed page with `git show 13a2cf188:<path>`.
@@ -101,7 +101,7 @@ The existing macOS upgrade job in `.github/workflows/upgrade-proof.yml` runs
 home on a hosted Apple Silicon runner. It verifies the pinned archive. When the
 candidate opens the pinned home format, it upgrades to the candidate, writes a
 record, rolls back, and reads back both records. When the candidate opens a
-newer home format (format 18 against the format-16 pin), it proves that the
+newer home format (format 19 against the format-16 pin), it proves that the
 upgrade is refused and the home is unchanged.
 
 This scope covers this CI operation and its step in the existing job. It

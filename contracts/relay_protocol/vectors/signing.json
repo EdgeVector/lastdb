@@ -1,5 +1,5 @@
 {
-  "about": "Signing vectors of the relay and signed entry contract. `entries`: for each signed entry, the bytes its signature covers (`signed_bytes`, hex) and its entry hash, SHA-256 of those bytes and the 64 raw signature bytes. `requests`: for each relay request, the message its signature covers and the signature. Ed25519 signatures are deterministic, so a key and a message give one signature. The keys are public test seeds. `relay-signing-vectors-proof` checks this file against the contract crates in the contracts job; a value here changes only with a new protocol. Each request names the protocol it is of; the signed bytes of an entry are the same under protocol 1 and protocol 2.",
+  "about": "Signing vectors of the relay and signed entry contract. `entries`: for each signed entry, the bytes its signature covers (`signed_bytes`, hex) and its entry hash, SHA-256 of those bytes and the 64 raw signature bytes. `requests`: for each relay request, the message its signature covers and the signature. Ed25519 signatures are deterministic, so a key and a message give one signature. The keys are public test seeds. `relay-signing-vectors-proof` checks this file against the contract crates in the contracts job; a value here changes only with a new protocol. Each request names the protocol it is of; the signed bytes of an entry are the same under protocols 1, 2 and 3.",
   "keys": {
     "node_seed": "1111111111111111111111111111111111111111111111111111111111111111",
     "node_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
@@ -394,6 +394,45 @@
     }
   ],
   "requests": [
+    {
+      "name": "log.streams, protocol 3",
+      "protocol": "3",
+      "path": "/relay/v3/log/streams",
+      "node_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+      "database_id": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+      "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "body": "{\"database_id\":\"17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce\"}",
+      "issued_at": 1765500000,
+      "nonce": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+      "message": "POST\n/relay/v3/log/streams\n3\nd04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737\n17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce\n0dd8fdd57808fe46dd069a41867d7c6c9bd4d922081d372df46a3433fa5ec9ff\n1765500000\nb1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+      "signature": "rGHP3J27XCCHt6-Nbf0lwFJ6nHENtptPvMp6-1Tam5khm19UXCl-83pjLdJU0YqkGRZBJjDYy_EpeiC7XVrKAg"
+    },
+    {
+      "name": "log.read, protocol 3",
+      "protocol": "3",
+      "path": "/relay/v3/log/read",
+      "node_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+      "database_id": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+      "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "body": "{\"database_id\":\"17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce\",\"writer_key\":\"d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737\",\"device_id\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"from_seq\":1,\"limit\":100}",
+      "issued_at": 1765500060,
+      "nonce": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "message": "POST\n/relay/v3/log/read\n3\nd04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737\n17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce\n1767a602d23fff6d86fed3f164d1aac0b588728091cc58805004021aa99d2af1\n1765500060\nb2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "signature": "QdjaKWklyvu4JQ0k2MXpPUlFjLXpekHQMJIfvBSGdVFN8KgQdShwBcmYzc9KWucxeNIByC4aY4I_oukv_nyUBg"
+    },
+    {
+      "name": "an empty body, protocol 3",
+      "protocol": "3",
+      "path": "/relay/v3/blob/list",
+      "node_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+      "database_id": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
+      "device_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "body": "",
+      "issued_at": 0,
+      "nonce": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+      "message": "POST\n/relay/v3/blob/list\n3\nd04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737\n17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n0\nb3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+      "signature": "YWhNLf1VwlYEOeMRCt_zwIw46PdRQqklBfwQ27Qb26FqniOoQJNFtsWj4VivNsAZqDIX26G9XBg0FALCvkJEDg"
+    },
     {
       "name": "log.streams, protocol 2",
       "protocol": "2",

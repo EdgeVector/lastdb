@@ -364,6 +364,8 @@ jobs:
         run: cargo run --locked --quiet -p relay_protocol --bin relay-signing-vectors-proof
       - name: Relay protocol 1 (frozen) still gives its pinned document
         run: cargo run --locked --quiet -p relay_protocol --features schema --bin relay-v1-pin-proof
+      - name: Relay protocol 2 (frozen) still gives its pinned document
+        run: cargo run --locked --quiet -p relay_protocol --features schema --bin relay-v2-pin-proof
       - name: Keep the generated contract snapshots
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
