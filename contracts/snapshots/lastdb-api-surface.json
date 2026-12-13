@@ -1,5 +1,5 @@
 {
-  "api_version": 68,
+  "api_version": 69,
   "app_api_version": 3,
   "capabilities": [
     "atomic_owned_mutations_v1",
@@ -517,7 +517,8 @@
             "when": "--dry-run --json",
             "type": "PreviewSummary",
             "list": false,
-            "document": "owner"
+            "document": "owner",
+            "failure_type": "PreviewFailed"
           }
         ],
         "passes_through": false

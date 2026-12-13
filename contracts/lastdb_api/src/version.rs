@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 /// change, and the number changes with nothing else. The `lastdb` CLI and the daemon are one
 /// build and agree on it. Nothing outside that build compares it: an app and an SDK check
 /// [`APP_API_VERSION`] only.
-pub const API_VERSION: u32 = 68;
+pub const API_VERSION: u32 = 69;
 
 /// The app API version an installed app is built against.
 ///

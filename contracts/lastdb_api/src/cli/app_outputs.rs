@@ -163,6 +163,38 @@ pub struct PublishCheckSummary<Listing> {
     pub tarball_sig: String,
 }
 
+/// The local publish preview step that failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewStage {
+    Declaration,
+    InstallPlan,
+    Tarball,
+}
+
+impl PreviewStage {
+    /// Stage label used in the CLI diagnostic.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Declaration => "declaration",
+            Self::InstallPlan => "install_plan",
+            Self::Tarball => "tarball",
+        }
+    }
+}
+
+/// Failure printed by `lastdb app publish --dry-run --json` before a nonzero exit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PreviewFailed {
+    pub error: String,
+    pub ok: crate::tags::ConstFalse,
+    pub stage: PreviewStage,
+}
+
 /// The source tarball of a publish preview.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

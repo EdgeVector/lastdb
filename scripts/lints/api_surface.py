@@ -145,9 +145,10 @@ def cli_type_errors(cli):
                 for key in keys:
                     node = node.get(key) or {}
                 schemas[document] = node
-            if row.get("type") not in schemas[document]:
-                errors.append(f"frozen command {command['path']}: --json type {row.get('type')} is not a schema "
-                              f"of {CLI_DOCUMENTS[document][0]}")
+            for name in [row["type"]] + ([row["failure_type"]] if "failure_type" in row else []):
+                if name not in schemas[document]:
+                    errors.append(f"frozen command {command['path']}: --json type {name} is not a schema "
+                                  f"of {CLI_DOCUMENTS[document][0]}")
     return errors
 
 

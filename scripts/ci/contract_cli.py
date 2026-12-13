@@ -93,6 +93,19 @@ def _outputs(command: dict) -> list[tuple]:
                   for row in command.get("json") or [])
 
 
+def _failure_bindings(command: dict) -> set[tuple]:
+    """An output may gain its first failure schema. A published binding stays frozen."""
+    return {(row["when"], row["type"], row["document"], row["failure_type"])
+            for row in command.get("json") or [] if "failure_type" in row}
+
+
+def _types(command: dict):
+    for row in command.get("json") or []:
+        yield row["document"], row["type"]
+        if "failure_type" in row:
+            yield row["document"], row["failure_type"]
+
+
 def _arg_changes(owner: str, before: list, after: list) -> list[str]:
     now = {arg.get("name"): arg for arg in after or []}
     found = [f"{owner}: argument {arg.get('name')}" for arg in before or [] if now.get(arg.get("name")) != arg]
@@ -104,8 +117,7 @@ def _arg_changes(owner: str, before: list, after: list) -> list[str]:
 
 def _type_changes(command: dict, base_docs, head_docs) -> list[str]:
     found = []
-    for row in command.get("json") or []:
-        document, name = row["document"], row["type"]
+    for document, name in _types(command):
         before = closure(schemas_of(document, base_docs(document)), name)
         current = schemas_of(document, head_docs(document))
         after = closure(current, name) if name in current else {}
@@ -131,6 +143,8 @@ def cli_changes(before: dict, after: dict, base_docs, head_docs) -> list[str]:
             found.append(f"{_name(old)}: exit codes")
         if _outputs(old) != _outputs(new):
             found.append(f"{_name(old)}: --json output")
+        if _failure_bindings(old) - _failure_bindings(new):
+            found.append(f"{_name(old)}: --json failure output")
         if bool(old.get("passes_through")) != bool(new.get("passes_through")):
             found.append(f"{_name(old)}: passes_through")
         found += _arg_changes(_name(old), old.get("args"), new.get("args"))
@@ -149,11 +163,10 @@ def frozen_changes(base: str) -> list[str]:
     path = SNAP_DIR / SURFACE_SNAPSHOT
     now = json.loads(path.read_text(encoding="utf-8"))["cli"]
     for command in now["commands"]:
-        for row in command.get("json") or []:
-            document = row.get("document")
+        for document, name in _types(command):
             if document not in DOCUMENTS:
                 raise SystemExit(f"::error::{_name(command)}: missing or unknown contract document {document!r}")
-            closure(schemas_of(document, _head_doc(document)), row["type"])
+            closure(schemas_of(document, _head_doc(document)), name)
     prior = (_json(git_show(base, f"contracts/snapshots/{SURFACE_SNAPSHOT}")) or {}).get("cli")
 
     @lru_cache(maxsize=None)

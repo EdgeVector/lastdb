@@ -24,6 +24,7 @@ pub mod upgrade;
 pub fn register_schemas(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<crate::CliStatusJson>();
     let _ = generator.subschema_for::<crate::CliOpsSinceJson>();
+    let _ = generator.subschema_for::<app_outputs::PreviewFailed>();
     app::register_schemas(generator);
     app_local::register_schemas(generator);
     cloud::register_schemas(generator);
