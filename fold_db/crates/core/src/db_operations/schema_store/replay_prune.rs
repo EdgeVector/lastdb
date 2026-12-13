@@ -30,9 +30,7 @@ pub(crate) fn resolve_fenced_merge(
         return Ok(None);
     }
     let cap = winner.min(incoming_stamp);
-    let Some(fence) =
-        conflicting_inherited_fence(stored, incoming, stored_winner, stored_fields, cap)
-    else {
+    let Some(fence) = conflicting_inherited_fence(stored, incoming, stored_fields, cap) else {
         return Ok(None);
     };
     let Some((pruned, pruned_fields)) =
@@ -56,7 +54,6 @@ pub(crate) fn resolve_fenced_merge(
 fn conflicting_inherited_fence(
     stored: &Schema,
     incoming: &Schema,
-    stored_winner: Option<&ReplayStamp>,
     stored_fields: &SchemaReplayFieldWinners,
     cap: &ReplayStamp,
 ) -> Option<ReplayStamp> {

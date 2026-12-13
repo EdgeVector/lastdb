@@ -391,7 +391,7 @@ fn main() {
     check_closed_form(entry_of(EntryKind::Birth), entry_of(EntryKind::Data));
 
     println!(
-        "relay signing vectors proof: {} signed entries of {} kinds (the same bytes under protocols 1 through 4) and {} relay requests of protocols 3, 2 and 1 match the committed bytes",
+        "relay signing vectors proof: {} signed entries of {} kinds (the same bytes under protocols 1 through 4) and {} relay requests of protocols 1 through 4 match the committed bytes",
         vectors.entries.len(),
         kinds.len(),
         vectors.requests.len()

@@ -84,7 +84,7 @@ pub fn sign_request_headers(
     auth::sign_for(PROTOCOL, key, input)
 }
 
-/// Verify the headers of a protocol 2 request, as `crate::verify_request` does for protocol 3.
+/// Verify the headers of a protocol 2 request, as `crate::verify_request` does for protocol 4.
 ///
 /// # Errors
 ///

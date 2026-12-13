@@ -15,7 +15,7 @@ use lastdb_model::hex::sha256_hex;
 use schema_types::field_keys::FieldKey;
 use schema_types::stored::{field_key_from_row, field_key_to_row};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Originating winning `ReplayStamp` for each optional per-field metadata map
 /// (`field_versions`, `field_declarations`, `field_classifications`,
@@ -45,72 +45,13 @@ impl SchemaReplayFieldWinners {
     /// metadata entry, and non-empty `purpose_statement` originates at `stamp`.
     #[must_use]
     pub fn from_schema(schema: &Schema, stamp: &ReplayStamp) -> Self {
-        let mut fields = BTreeMap::new();
-        let mut meta = BTreeMap::new();
-        for field in schema
-            .fields
-            .iter()
-            .flatten()
-            .chain(schema.field_types.keys())
-        {
-            if fields.contains_key(field) {
-                continue;
-            }
-            fields.insert(field.clone(), stamp.clone());
-            let entry = FieldMetaStamps {
-                version: schema
-                    .field_versions
-                    .contains_key(field)
-                    .then(|| stamp.clone()),
-                declaration: schema
-                    .field_declarations
-                    .contains_key(field)
-                    .then(|| stamp.clone()),
-                classification: schema
-                    .field_classifications
-                    .contains_key(field)
-                    .then(|| stamp.clone()),
-                interest_category: schema
-                    .field_interest_categories
-                    .contains_key(field)
-                    .then(|| stamp.clone()),
-                field_type: (*schema.get_field_type(field) != FieldValueType::Any)
-                    .then(|| stamp.clone()),
-                description: schema
-                    .field_descriptions
-                    .get(field)
-                    .is_some_and(|text| !text.is_empty())
-                    .then(|| stamp.clone()),
-            };
-            if !entry.is_empty() {
-                meta.insert(field.clone(), entry);
-            }
-        }
-        let purpose = schema
-            .purpose_statement
-            .as_deref()
-            .filter(|text| !text.is_empty())
-            .map(|_| stamp.clone());
-        Self {
-            fields,
-            purpose,
-            deferred_keys: BTreeMap::new(),
-            meta,
-        }
+        Self::default().advance_local(schema, stamp)
     }
 
     /// Refuse a stored provenance row that does not exactly cover `schema`.
     pub fn validate_for_schema(&self, schema: &Schema) -> Result<(), SchemaError> {
-        let mut fields = std::collections::BTreeSet::new();
-        fields.extend(schema.fields.iter().flatten().cloned());
-        fields.extend(schema.field_types.keys().cloned());
-        if self
-            .fields
-            .keys()
-            .cloned()
-            .collect::<std::collections::BTreeSet<_>>()
-            != fields
-        {
+        let fields = declared_fields(schema);
+        if !self.fields.keys().eq(fields.iter().copied()) {
             return Err(provenance_error());
         }
         let has_purpose = schema
@@ -127,18 +68,8 @@ impl SchemaReplayFieldWinners {
             return Err(provenance_error());
         }
         for field in fields {
-            let expected = [
-                schema.field_versions.contains_key(&field),
-                schema.field_declarations.contains_key(&field),
-                schema.field_classifications.contains_key(&field),
-                schema.field_interest_categories.contains_key(&field),
-                *schema.get_field_type(&field) != FieldValueType::Any,
-                schema
-                    .field_descriptions
-                    .get(&field)
-                    .is_some_and(|text| !text.is_empty()),
-            ];
-            let Some(actual) = self.meta.get(&field) else {
+            let expected = metadata_presence(schema, field);
+            let Some(actual) = self.meta.get(field) else {
                 if expected.into_iter().any(|present| present) {
                     return Err(provenance_error());
                 }
@@ -200,67 +131,30 @@ impl SchemaReplayFieldWinners {
     /// Advance per-field provenance after a local schema put at `stamp`.
     #[must_use]
     pub fn advance_local(mut self, schema: &Schema, stamp: &ReplayStamp) -> Self {
-        let mut seen = std::collections::BTreeSet::new();
-        let current_fields: std::collections::BTreeSet<_> = schema
-            .fields
-            .iter()
-            .flatten()
-            .chain(schema.field_types.keys())
-            .cloned()
-            .collect();
+        let current_fields = declared_fields(schema);
         self.fields
             .retain(|field, _| current_fields.contains(field));
         self.meta.retain(|field, _| current_fields.contains(field));
         self.deferred_keys
             .retain(|field, _| current_fields.contains(field));
-        for field in schema
-            .fields
-            .iter()
-            .flatten()
-            .chain(schema.field_types.keys())
-        {
-            if !seen.insert(field) {
-                continue;
-            }
+        for field in current_fields {
             let previous = self.fields.get(field);
             if previous.is_none_or(|prev| stamp > prev) {
                 self.fields.insert(field.clone(), stamp.clone());
                 self.deferred_keys.remove(field);
             }
             let entry = self.meta.entry(field.clone()).or_default();
-            bump_meta(
+            let slots = [
                 &mut entry.version,
-                schema.field_versions.contains_key(field),
-                stamp,
-            );
-            bump_meta(
                 &mut entry.declaration,
-                schema.field_declarations.contains_key(field),
-                stamp,
-            );
-            bump_meta(
                 &mut entry.classification,
-                schema.field_classifications.contains_key(field),
-                stamp,
-            );
-            bump_meta(
                 &mut entry.interest_category,
-                schema.field_interest_categories.contains_key(field),
-                stamp,
-            );
-            bump_meta(
                 &mut entry.field_type,
-                *schema.get_field_type(field) != FieldValueType::Any,
-                stamp,
-            );
-            bump_meta(
                 &mut entry.description,
-                schema
-                    .field_descriptions
-                    .get(field)
-                    .is_some_and(|text| !text.is_empty()),
-                stamp,
-            );
+            ];
+            for (slot, present) in slots.into_iter().zip(metadata_presence(schema, field)) {
+                bump_meta(slot, present, stamp);
+            }
             if entry.is_empty() {
                 self.meta.remove(field);
             }
@@ -278,6 +172,29 @@ impl SchemaReplayFieldWinners {
         }
         self
     }
+}
+
+fn declared_fields(schema: &Schema) -> BTreeSet<&String> {
+    schema
+        .fields
+        .iter()
+        .flatten()
+        .chain(schema.field_types.keys())
+        .collect()
+}
+
+fn metadata_presence(schema: &Schema, field: &str) -> [bool; 6] {
+    [
+        schema.field_versions.contains_key(field),
+        schema.field_declarations.contains_key(field),
+        schema.field_classifications.contains_key(field),
+        schema.field_interest_categories.contains_key(field),
+        *schema.get_field_type(field) != FieldValueType::Any,
+        schema
+            .field_descriptions
+            .get(field)
+            .is_some_and(|text| !text.is_empty()),
+    ]
 }
 
 fn bump_meta(slot: &mut Option<ReplayStamp>, present: bool, stamp: &ReplayStamp) {

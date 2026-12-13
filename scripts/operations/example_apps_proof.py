@@ -63,10 +63,6 @@ def verify_manifest(source, revision):
     """`dev check` runs the manifest's prepare, install and probe steps. The dry run validates the listing."""
     checked = json.loads(run(source, "lastdb", "dev", "check", "--json")[0])
     require(checked.get("ok"), f"dev check failed: {checked}")
-    destination = source.parent / f"{source.name}-unsigned.json"
-    prepared = run(source, "lastdb", "dev", "exec", "owner", "--", "lastdb", "app", "publish",
-                   "--manifest", "lastdb-app.json", "--channel", "next", "--prepare", str(destination), "--json")[0]
-    print("Unsigned declaration", json.loads(prepared)["app_id"], "matches file", prepared == destination.read_text())
     report = json.loads(run(source, "lastdb", "dev", "exec", "owner", "--", "lastdb", "app", "publish",
                             "--manifest", "lastdb-app.json", "--channel", "next", "--dry-run", "--json")[0])
     require(report["ok"] and report["listing"]["sha"] == revision, f"the dry run named another source: {report}")
