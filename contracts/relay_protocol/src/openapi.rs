@@ -222,7 +222,10 @@ fn operation(flavor: &Flavor, info: &RouteInfo) -> (String, Value) {
         Value::Object(answer)
     };
     let mut responses = Map::new();
-    responses.insert("200".to_owned(), answer("OK", schema_ref(info.answer)));
+    responses.insert(
+        crate::SUCCESS_STATUS.to_string(),
+        answer("OK", schema_ref(info.answer)),
+    );
     for status in info.route.error_statuses() {
         responses.insert(
             status.to_string(),

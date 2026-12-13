@@ -1,5 +1,8 @@
 //! Request signing, bounded response reading, and retry classification for [`super::RelayClient`].
 
+mod refusal;
+
+use refusal::is_permanent_refusal;
 use std::time::{Duration, Instant};
 
 use super::http_metrics::record_attempt;
@@ -192,7 +195,7 @@ impl RelayClient {
                     )));
                 }
             };
-            if status.is_success() {
+            if status.as_u16() == relay_protocol::SUCCESS_STATUS {
                 let answer = match serde_json::from_str::<E::Answer>(&text) {
                     Ok(answer) => answer,
                     Err(error) => {
@@ -210,7 +213,7 @@ impl RelayClient {
                 };
                 return Ok((answer, retried > 0));
             }
-            let answer = serde_json::from_str::<ErrorAnswer>(&text).ok();
+            let answer = refusal::decode(E::ROUTE, status.as_u16(), &text)?;
             if retried < RETRIES && is_transient(status.as_u16(), answer.as_ref()) {
                 tokio::time::sleep(retry_wait(retried)).await;
                 retried += 1;
@@ -254,34 +257,6 @@ impl RelayClient {
         }
         refusal
     }
-}
-
-fn is_permanent_refusal(status: u16, answer: Option<&ErrorAnswer>) -> bool {
-    // A concurrent `blob.drop` can remove an unnamed blob between upload and `log.append`;
-    // re-uploading and retrying recovers immediately rather than tripping permanent backoff.
-    if status == 404
-        && answer.is_some_and(|answer| {
-            answer.code == ErrorCode::NotFound
-                && matches!(
-                    answer.field.as_str(),
-                    relay_protocol::error_fields::ENTRIES_FILE
-                        | relay_protocol::error_fields::SEGMENT_SHA256
-                )
-        })
-    {
-        return false;
-    }
-    // A future `lamport` refusal clears once wall-clock time catches up (e.g., local NTP drift).
-    if status == 400
-        && answer.is_some_and(|answer| {
-            answer.code == ErrorCode::InvalidRequest
-                && answer.field == relay_protocol::error_fields::ENTRIES_LAMPORT
-        })
-    {
-        return false;
-    }
-    matches!(status, 400 | 401 | 403 | 404 | 409 | 422)
-        || (status == 429 && !is_transient(status, answer))
 }
 
 enum RelayBodyReadError {

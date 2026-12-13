@@ -42,47 +42,47 @@ const EMPTY: ResponseBody = ResponseBody::Empty;
 cloud_routes! {
     CliRegisterRoute: Post CLI_REGISTER_PATH, "cliRegister",
         Json(CliRegisterRequest) => CliRegisterResponse, auth None, path_params [],
-        responses ["200": "Registered account API key and user_hash" => ResponseBody::Json("CliRegisterResponse"), "400": "Invalid Ed25519 signature, timestamp, or device_id" => ERR],
+        responses ["200": "Registered account API key and user_hash" => ResponseBody::Json("CliRegisterResponse"), "400": "Invalid Ed25519 signature, timestamp, or device_id" => ERR, "401": "Registration authentication failed" => ERR, "422": "Invalid request or account state" => ERR, "500": "Account service failed" => ERR, "503": "Account service temporarily unavailable" => ERR],
         contract_only false, mailbox_origin false,
         "Self-register a node identity and issue an account API key";
     PaymentsStatusRoute: Get PAYMENTS_STATUS_PATH, "paymentsStatus",
         None(NoRequest) => PaymentStatusResponse, auth Bearer, path_params [],
-        responses ["200": "Account payment status" => ResponseBody::Json("PaymentStatusResponse"), "401": "Rejected cloud API key" => ERR],
+        responses ["200": "Account payment status" => ResponseBody::Json("PaymentStatusResponse"), "401": "Rejected cloud API key" => ERR, "500": "Account service failed" => ERR, "503": "Account service temporarily unavailable" => ERR],
         contract_only false, mailbox_origin false,
         "Inspect cloud subscription and billing state for the authenticated account";
     PaymentsCheckoutRoute: Post PAYMENTS_CHECKOUT_PATH, "paymentsCheckout",
         Json(PaymentCheckoutRequest) => PaymentHostedUrlResponse, auth Bearer, path_params [],
-        responses ["200": "Hosted checkout URL" => ResponseBody::Json("PaymentHostedUrlResponse"), "401": "Rejected cloud API key" => ERR, "422": "Invalid or ineligible origin_app" => ERR],
+        responses ["200": "Hosted checkout URL" => ResponseBody::Json("PaymentHostedUrlResponse"), "401": "Rejected cloud API key" => ERR, "422": "Invalid or ineligible origin_app" => ERR, "409": "Checkout conflicts with account state" => ERR, "500": "Account service failed" => ERR, "503": "Account service temporarily unavailable" => ERR],
         contract_only false, mailbox_origin false,
         "Create a hosted Stripe Checkout session URL";
     PaymentsPortalRoute: Post PAYMENTS_PORTAL_PATH, "paymentsPortal",
         Json(EmptyRequest) => PaymentHostedUrlResponse, auth Bearer, path_params [],
-        responses ["200": "Hosted billing portal URL" => ResponseBody::Json("PaymentHostedUrlResponse"), "401": "Rejected cloud API key" => ERR],
+        responses ["200": "Hosted billing portal URL" => ResponseBody::Json("PaymentHostedUrlResponse"), "401": "Rejected cloud API key" => ERR, "422": "Invalid request or account state" => ERR, "500": "Account service failed" => ERR, "503": "Account service temporarily unavailable" => ERR],
         contract_only false, mailbox_origin false,
         "Create a hosted Stripe Billing Portal session URL";
     PaymentsWebhookRoute: Post PAYMENTS_WEBHOOK_PATH, "paymentsWebhook",
         Json(PaymentWebhookRequest) => OkResponse, auth None, path_params [],
-        responses ["200": "Webhook accepted" => ResponseBody::Json("OkResponse"), "400": "Invalid or unsigned Stripe notification" => ERR, "401": "Rejected Stripe-Signature" => ERR],
+        responses ["200": "Webhook accepted" => ResponseBody::Json("OkResponse"), "400": "Invalid or unsigned Stripe notification" => ERR, "401": "Rejected Stripe-Signature" => ERR, "422": "Invalid request or account state" => ERR, "500": "Account service failed" => ERR, "503": "Account service temporarily unavailable" => ERR],
         contract_only false, mailbox_origin false,
         "Accept a Stripe thin-notification webhook; verify Stripe-Signature over the raw body";
     DeveloperKeysCreateRoute: Post DEVELOPER_API_KEYS_PATH, "developerKeysCreate",
         Json(DeveloperKeyCreateRequest) => DeveloperKeyCreateResponse, auth Bearer, path_params [],
-        responses ["200": "Newly created developer API key" => ResponseBody::Json("DeveloperKeyCreateResponse"), "401": "Rejected cloud API key" => ERR, "403": "Paid subscription required (code: PAID_ACCOUNT_REQUIRED)" => ERR],
+        responses ["200": "Newly created developer API key" => ResponseBody::Json("DeveloperKeyCreateResponse"), "401": "Rejected cloud API key" => ERR, "403": "Paid subscription required (code: PAID_ACCOUNT_REQUIRED)" => ERR, "422": "Invalid request or account state" => ERR, "500": "Account service failed" => ERR, "503": "Account service temporarily unavailable" => ERR],
         contract_only false, mailbox_origin false,
         "Issue a new developer API key for app registry publication";
     DeveloperKeysListRoute: Get DEVELOPER_API_KEYS_PATH, "developerKeysList",
         None(NoRequest) => DeveloperKeyListResponse, auth Bearer, path_params [],
-        responses ["200": "Developer API key metadata rows" => ResponseBody::Json("DeveloperKeyListResponse"), "401": "Rejected cloud API key" => ERR],
+        responses ["200": "Developer API key metadata rows" => ResponseBody::Json("DeveloperKeyListResponse"), "401": "Rejected cloud API key" => ERR, "500": "Account service failed" => ERR, "503": "Account service temporarily unavailable" => ERR],
         contract_only false, mailbox_origin false,
         "List developer API key prefixes for the authenticated account";
     DeveloperKeysRevokeRoute: Delete DEVELOPER_API_KEYS_PATH, "developerKeysRevoke",
         Json(DeveloperKeyRevokeRequest) => DeveloperKeyRevokeResponse, auth Bearer, path_params [],
-        responses ["200": "Revoked confirmation" => ResponseBody::Json("DeveloperKeyRevokeResponse"), "401": "Rejected cloud API key" => ERR],
+        responses ["200": "Revoked confirmation" => ResponseBody::Json("DeveloperKeyRevokeResponse"), "401": "Rejected cloud API key" => ERR, "404": "Developer key not found" => ERR, "422": "Invalid request or account state" => ERR, "500": "Account service failed" => ERR, "503": "Account service temporarily unavailable" => ERR],
         contract_only false, mailbox_origin false,
         "Revoke a developer API key by prefix";
     DeveloperKeysValidateRoute: Post DEVELOPER_VALIDATE_KEY_PATH, "developerKeysValidate",
         Json(DeveloperKeyValidateRequest) => DeveloperKeyValidateResponse, auth None, path_params [],
-        responses ["200": "Validation result for a developer API key" => ResponseBody::Json("DeveloperKeyValidateResponse"), "400": "Invalid request body" => ERR, "500": "Lookup failed" => ERR],
+        responses ["200": "Validation result for a developer API key" => ResponseBody::Json("DeveloperKeyValidateResponse"), "400": "Invalid request body" => ERR, "500": "Lookup failed" => ERR, "422": "Invalid request or account state" => ERR, "503": "Account service temporarily unavailable" => ERR],
         contract_only false, mailbox_origin false,
         "Validate a developer API key for app-registry publication and return its user_hash and optional bindings";
     UsageEventRoute: Post USAGE_PATH, "usageEvent",
@@ -92,12 +92,12 @@ cloud_routes! {
         "Ingest one anonymous usage event";
     DeveloperEarningsRoute: Get DEVELOPER_EARNINGS_PATH, "developerEarnings",
         None(NoRequest) => DeveloperEarningsResponse, auth Bearer, path_params [],
-        responses ["200": "Aggregate developer earnings summary" => ResponseBody::Json("DeveloperEarningsResponse"), "401": "Rejected cloud API key" => ERR],
+        responses ["200": "Aggregate developer earnings summary" => ResponseBody::Json("DeveloperEarningsResponse"), "401": "Rejected cloud API key" => ERR, "500": "Account service failed" => ERR, "503": "Account service temporarily unavailable" => ERR],
         contract_only false, mailbox_origin false,
         "Inspect aggregate Origin App earnings and clearing balances";
     DeveloperEarningsCreditRoute: Post DEVELOPER_EARNINGS_CREDIT_PATH, "developerEarningsCredit",
         Json(DeveloperBillCreditRequest) => DeveloperBillCreditResponse, auth Bearer, path_params [],
-        responses ["200": "Applied billing credit receipt" => ResponseBody::Json("DeveloperBillCreditResponse"), "401": "Rejected cloud API key" => ERR, "403": "Active paid subscription required" => ERR, "409": "Requested credit exceeds available cleared earnings" => ERR, "422": "Invalid credit amount" => ERR],
+        responses ["200": "Applied billing credit receipt" => ResponseBody::Json("DeveloperBillCreditResponse"), "401": "Rejected cloud API key" => ERR, "403": "Active paid subscription required" => ERR, "409": "Requested credit exceeds available cleared earnings" => ERR, "422": "Invalid credit amount" => ERR, "500": "Account service failed" => ERR, "503": "Account service temporarily unavailable" => ERR],
         contract_only false, mailbox_origin false,
         "Apply cleared developer earnings as a billing credit on this account's LastDB Cloud subscription";
     MailboxUploadRoute: Post MAILBOX_UPLOAD_PATH, "mailboxUpload",
@@ -127,37 +127,37 @@ cloud_routes! {
         "Public GET of one deliver object";
     RegistryPublishRoute: Post REGISTRY_APPS_PATH, "registryPublish",
         Json(PublishAppRequest) => PublishAppResponse, auth Bearer, path_params [],
-        responses ["200": "App release listed" => ResponseBody::Json("PublishAppResponse"), "401": "Rejected developer API key" => ERR, "403": "Paid subscription required" => ERR, "409": "Stale publisher key or conflicting listing" => ERR],
+        responses ["200": "App release listed" => ResponseBody::Json("PublishAppResponse"), "400": "Invalid app release request" => ERR, "401": "Rejected developer API key" => ERR, "403": "Paid subscription or publisher scope required" => ERR, "409": "Stale publisher key or conflicting listing" => ERR, "413": "Request exceeds the app manifest or publication size limit" => ERR, "500": "The registry rejected a catalog consistency check" => ERR, "503": "Registry service unavailable" => ERR],
         contract_only false, mailbox_origin false,
         "Publish a signed app interface release to the registry";
     RegistryInspectRoute: Get REGISTRY_APP_PATH_TEMPLATE, "registryInspect",
         None(NoRequest) => OwnerAppResponse, auth Bearer, path_params [APP_ID],
-        responses ["200": "Owner app metadata and interfaces" => ResponseBody::Json("OwnerAppResponse"), "401": "Rejected developer API key" => ERR, "404": "App not found or not owned by caller" => ERR],
+        responses ["200": "Owner app metadata and interfaces" => ResponseBody::Json("OwnerAppResponse"), "400": "Invalid app ID" => ERR, "401": "Rejected developer API key" => ERR, "403": "Publisher scope required" => ERR, "404": "App not found or not owned by caller" => ERR, "503": "Registry service unavailable" => ERR],
         contract_only false, mailbox_origin false,
         "Inspect owned app metadata, private list prefix, and published interfaces";
     RegistryWithdrawRoute: Post REGISTRY_APP_WITHDRAW_PATH_TEMPLATE, "registryWithdraw",
         Json(WithdrawAppRequest) => WithdrawAppResponse, auth Bearer, path_params [APP_ID],
-        responses ["200": "Withdrawal confirmation" => ResponseBody::Json("WithdrawAppResponse"), "401": "Rejected developer API key" => ERR, "404": "Listing not found" => ERR],
+        responses ["200": "Withdrawal confirmation" => ResponseBody::Json("WithdrawAppResponse"), "400": "Invalid withdrawal request" => ERR, "401": "Rejected developer API key" => ERR, "403": "Publisher scope required" => ERR, "404": "App or listing not found" => ERR, "409": "Stale publisher key or conflicting listing" => ERR, "413": "Request exceeds the registry limit" => ERR, "500": "The registry rejected a catalog consistency check" => ERR, "503": "Registry service unavailable" => ERR],
         contract_only false, mailbox_origin false,
         "Withdraw a published app release from a channel and API version";
     RegistryRevokeRoute: Post REGISTRY_APP_REVOKE_PATH_TEMPLATE, "registryRevoke",
         Json(SignedAppRevocation) => RevokeAppResponse, auth Bearer, path_params [APP_ID],
-        responses ["200": "Revocation confirmation" => ResponseBody::Json("RevokeAppResponse"), "401": "Rejected developer API key" => ERR, "403": "Root owner key required" => ERR, "404": "App not found" => ERR, "409": "Stale publisher key" => ERR],
+        responses ["200": "Revocation confirmation" => ResponseBody::Json("RevokeAppResponse"), "400": "Invalid revocation request" => ERR, "401": "Rejected developer API key" => ERR, "403": "Root owner key required" => ERR, "404": "App not found" => ERR, "409": "Stale publisher key" => ERR, "413": "Request exceeds the registry limit" => ERR, "500": "The registry rejected a catalog consistency check" => ERR, "503": "Registry service unavailable" => ERR],
         contract_only false, mailbox_origin false,
         "Submit a root-signed app release or key revocation";
     RegistryUploadTarballRoute: Post REGISTRY_APP_TARBALLS_PATH_TEMPLATE, "registryUploadTarball",
         Json(UploadTarballRequest) => UploadTarballResponse, auth Bearer, path_params [APP_ID],
-        responses ["200": "Tarball uploaded" => ResponseBody::Json("UploadTarballResponse"), "401": "Rejected developer API key" => ERR, "403": "Paid subscription required or scope mismatch" => ERR, "409": "Stale publisher key or conflicting tarball digest" => ERR, "413": "Tarball exceeds 5 MiB limit or archive limits" => ERR],
+        responses ["200": "Tarball uploaded" => ResponseBody::Json("UploadTarballResponse"), "400": "Invalid tarball request" => ERR, "401": "Rejected developer API key" => ERR, "403": "Paid subscription required or scope mismatch" => ERR, "404": "App not found or not owned by caller" => ERR, "409": "Stale publisher key or conflicting tarball digest" => ERR, "413": "Tarball exceeds 5 MiB limit or archive limits" => ERR, "503": "Registry service unavailable" => ERR],
         contract_only false, mailbox_origin false,
         "Upload a publisher-signed immutable source tarball for an app commit";
     RegistryRotateKeyRoute: Post REGISTRY_APP_ROTATE_KEY_PATH_TEMPLATE, "registryRotateKey",
         Json(RotateAppKeyRequest) => RotateAppKeyResponse, auth Bearer, path_params [APP_ID],
-        responses ["200": "Rotated root publisher key confirmation" => ResponseBody::Json("RotateAppKeyResponse"), "400": "Invalid key or rotation signature" => ERR, "401": "Rejected developer API key" => ERR, "403": "Root owner key required" => ERR, "404": "App not found" => ERR, "409": "Stale publisher key" => ERR],
+        responses ["200": "Rotated root publisher key confirmation" => ResponseBody::Json("RotateAppKeyResponse"), "400": "Invalid key or rotation signature" => ERR, "401": "Rejected developer API key" => ERR, "403": "Root owner key required" => ERR, "404": "App not found" => ERR, "409": "Stale publisher key" => ERR, "413": "Request exceeds the registry limit" => ERR, "500": "The registry rejected a catalog consistency check" => ERR, "503": "Registry service unavailable" => ERR],
         contract_only false, mailbox_origin false,
         "Rotate the root publisher key for an owned app";
     RegistryHealthRoute: Get REGISTRY_HEALTH_PATH, "registryHealth",
         None(NoRequest) => RegistryHealthResponse, auth None, path_params [],
-        responses ["200": "Registry environment and deployed revision" => ResponseBody::Json("RegistryHealthResponse")],
+        responses ["200": "Registry environment and deployed revision" => ResponseBody::Json("RegistryHealthResponse"), "503": "Registry service unavailable" => ERR],
         contract_only false, mailbox_origin false,
         "Check app registry API health, active environment, and deployed commit";
     RegistrySignedReleaseListRoute: Get REGISTRY_SIGNED_RELEASE_LIST_PATH_TEMPLATE, "registrySignedReleaseList",

@@ -4,6 +4,7 @@
 use super::account::{clean_str, decode_ok, exchange, load_cloud_session};
 use super::print_pretty_json;
 use lastdb_api::cli::developer::{BillCreditJson, EarningsJson};
+use lastdb_cloud_api::route::{DeveloperEarningsCreditRoute, DeveloperEarningsRoute};
 use reqwest::Method;
 use std::path::Path;
 
@@ -23,7 +24,7 @@ pub(crate) fn developer_earnings(home: &Path, json: bool) -> Result<(), String> 
         ),
     )?;
     let parsed: lastdb_cloud_api::auth::DeveloperEarningsResponse =
-        decode_ok(status, &body, "developer earnings")?;
+        decode_ok::<DeveloperEarningsRoute>(status, &body, "developer earnings")?;
     if json {
         print_pretty_json(&EarningsJson {
             ok: true,
@@ -93,7 +94,7 @@ pub(crate) fn developer_bill_credit(
         ),
     )?;
     let parsed: lastdb_cloud_api::auth::DeveloperBillCreditResponse =
-        decode_ok(status, &body, "developer bill credit")?;
+        decode_ok::<DeveloperEarningsCreditRoute>(status, &body, "developer bill credit")?;
     let credit_id = clean_str(&parsed.credit_id, "credit_id", "developer bill credit")?;
     if json {
         print_pretty_json(&BillCreditJson {

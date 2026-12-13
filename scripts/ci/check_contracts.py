@@ -16,9 +16,9 @@
 5. The SDK release rule of `scripts/ci/contract_versions.py`.
 6. The disk format manifest holds every stored type and constant of `contracts/disk_format`
    (`scripts/lints/disk_manifest.py`), so `HOME_FORMAT` covers every stored shape.
-7. Cloud JSON replies decode by HTTP status: CLI `decode_ok` calls
-   `lastdb_cloud_api::decode::decode_json_reply` and does not probe a 2xx body as
-   `CloudApiError`. The contracts job also runs `cloud-decode-proof`.
+7. Cloud JSON replies decode through a typed route marker. The route declares the exact
+   success schema and refusal statuses; raw JSON decoding and response-body probes are rejected.
+   The contracts job also runs the Cloud route metadata lint.
 A summary goes to `$GITHUB_STEP_SUMMARY`.
 """
 
@@ -38,6 +38,7 @@ from contract_versions import (  # noqa: E402
     CONTRACTS, SNAP_DIR, SURFACE_SNAPSHOT, check_sdk_release_rule, check_version_rules,
     git_show, head_number,
 )
+from contract_cloud import check_cloud_status_decode  # noqa: E402
 from contract_cli import frozen_changes  # noqa: E402
 
 CRATE_SNAPSHOTS = (
@@ -74,8 +75,6 @@ VERSIONED_DOCS = tuple(
     for filename in files if filename.endswith(".openapi.json")
 )
 OPS_SCAN = "lastdb_node/src/host/ops/scan.rs"
-CLOUD_DECODE_OK = "lastdb_node/src/bin/lastdb/cloud_cmds/account.rs"
-CLOUD_DECODE_HELPER = "contracts/lastdb_cloud_api/src/decode.rs"
 
 
 def has_base_commit(base: str) -> bool:
@@ -244,34 +243,6 @@ def check_documents(generated_dir: Path) -> bool:
     if stray:
         print(f"::error::{OPS_SCAN} has hand-written route label(s): {', '.join(stray)}")
         ok = False
-    return ok
-
-
-def check_cloud_status_decode() -> bool:
-    """CLI cloud replies decode by HTTP status; no CloudApiError probe on 2xx bodies."""
-    helper = Path(CLOUD_DECODE_HELPER).read_text(encoding="utf-8")
-    cli = Path(CLOUD_DECODE_OK).read_text(encoding="utf-8")
-    ok = True
-    ready = "fn decode_json_reply" in helper and "200..300" in helper and "CloudApiError" in helper
-    if not ready:
-        print(f"::error::{CLOUD_DECODE_HELPER} must decode 2xx as R and non-2xx as CloudApiError")
-        ok = False
-    decode_ok = re.search(
-        r"pub\(super\) fn decode_ok[\s\S]*?\n\}\n\npub\(super\) fn clean_str",
-        cli,
-    )
-    if decode_ok is None:
-        print(f"::error::{CLOUD_DECODE_OK}: could not locate decode_ok")
-        return False
-    body = decode_ok.group(0)
-    if "lastdb_cloud_api::decode::decode_json_reply" not in body:
-        print(f"::error::{CLOUD_DECODE_OK}: decode_ok must call decode_json_reply")
-        ok = False
-    if re.search(r"\bapi_error\s*\(", body) or "CloudApiError" in body:
-        print(f"::error::{CLOUD_DECODE_OK}: decode_ok must not probe the error envelope")
-        ok = False
-    if ok:
-        print("cloud status decode: decode_ok uses decode_json_reply")
     return ok
 
 

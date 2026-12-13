@@ -1,26 +1,27 @@
-//! Decode LastDB Cloud JSON replies by HTTP status.
+//! Decode LastDB Cloud JSON replies by the typed route and HTTP status.
 //!
-//! A 2xx body is the route's success type. A non-2xx body is [`CloudApiError`], the one
-//! refusal type, and the caller matches its closed `code`. Never probe a success body as the
-//! error type, and never read a meaning out of a body that is not the error type.
+//! Only a response declared by the route may be decoded. A declared JSON success is the
+//! route's reply type. A declared JSON refusal is [`CloudApiError`], whose closed `code` the
+//! caller matches. Never probe a success body as the error type or read meaning from an
+//! undeclared response.
 
 use crate::error::{CloudApiError, CloudErrorCode};
-use serde::de::DeserializeOwned;
+use crate::route::{ResponseBody, Route};
 
-/// Why a cloud JSON reply is not the route success type.
+/// Why a cloud JSON reply does not match the route's declared response.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CloudReplyError {
-    /// A 2xx body that is not the success type.
+    /// A declared JSON body does not match its response type.
     Shape,
-    /// A non-2xx answer with the contract's refusal body.
+    /// A declared error status with the contract's refusal body.
     Refused {
         /// HTTP status of the answer.
         status: u16,
         /// The refusal.
         error: Box<CloudApiError>,
     },
-    /// A non-2xx answer whose body is not the contract's refusal (a gateway's own answer,
-    /// or no body). Only the status is known.
+    /// The status is undeclared, or its body is not a declared JSON refusal. Only the status
+    /// is known.
     Undeclared {
         /// HTTP status of the answer.
         status: u16,
@@ -44,9 +45,9 @@ impl CloudReplyError {
     }
 }
 
-/// Decode a non-2xx answer: the contract's [`CloudApiError`], or an undeclared refusal.
+/// Decode a declared JSON refusal body, or return its status without reading another shape.
 #[must_use]
-pub fn decode_refusal(status: u16, bytes: &[u8]) -> CloudReplyError {
+fn decode_refusal(status: u16, bytes: &[u8]) -> CloudReplyError {
     match serde_json::from_slice::<CloudApiError>(bytes) {
         Ok(error) => CloudReplyError::Refused {
             status,
@@ -56,16 +57,30 @@ pub fn decode_refusal(status: u16, bytes: &[u8]) -> CloudReplyError {
     }
 }
 
-/// Decode a cloud JSON reply from its HTTP status.
+/// Decode one response declared by route marker `R`.
 ///
-/// - 2xx → `R` (the route success type from [`crate::route::ROUTES`])
-/// - anything else → [`decode_refusal`]; never as a success probe
-pub fn decode_json_reply<R: DeserializeOwned>(
-    status: u16,
-    bytes: &[u8],
-) -> Result<R, CloudReplyError> {
-    if (200..300).contains(&status) {
-        return serde_json::from_slice(bytes).map_err(|_| CloudReplyError::Shape);
+/// A status not listed on the route is undeclared. A JSON success is decoded only as
+/// `R::Reply`; a JSON refusal is decoded only as [`CloudApiError`]. Empty and binary replies
+/// cannot be consumed by this JSON decoder.
+pub fn decode_json_reply<R: Route>(status: u16, bytes: &[u8]) -> Result<R::Reply, CloudReplyError>
+where
+    R::Reply: serde::de::DeserializeOwned,
+{
+    let Some(response) = R::INFO
+        .responses
+        .iter()
+        .find(|response| response.status.parse::<u16>().ok() == Some(status))
+    else {
+        return Err(CloudReplyError::Undeclared { status });
+    };
+    match response.body {
+        ResponseBody::Json(schema) if (200..300).contains(&status) && schema == R::INFO.reply => {
+            serde_json::from_slice(bytes).map_err(|_| CloudReplyError::Shape)
+        }
+        ResponseBody::Error if !(200..300).contains(&status) => Err(decode_refusal(status, bytes)),
+        ResponseBody::Json(_)
+        | ResponseBody::Error
+        | ResponseBody::Binary
+        | ResponseBody::Empty => Err(CloudReplyError::Undeclared { status }),
     }
-    Err(decode_refusal(status, bytes))
 }

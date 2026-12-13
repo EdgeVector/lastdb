@@ -186,7 +186,7 @@
       },
       "CloudApiError": {
         "additionalProperties": false,
-        "description": "The refusal body of every LastDB Cloud API route, at every non-2xx status.\n\n`code` decides what a client does. `field` names the request field or the check that\nrefused, from a fixed set per route (for example [`crate::mailbox::QUOTA_BYTES_FIELD`]).\n`error` and `message` are text for a person; a client shows them and never matches them.",
+        "description": "The refusal body for a route-declared JSON error response.\n\n`code` decides what a client does. `field` names the request field or the check that\nrefused, from a fixed set per route (for example [`crate::mailbox::QUOTA_BYTES_FIELD`]).\n`error` and `message` are text for a person; a client shows them and never matches them.",
         "properties": {
           "check": {
             "description": "App registry: which publish check refused (`signature`, `account`, ...).",
@@ -4029,7 +4029,7 @@
   "info": {
     "description": "Generated from the lastdb_cloud_api crate by `cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi`. Do not edit: change the types under `contracts/lastdb_cloud_api`. Covers LastDB Cloud account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{address}` and `GET /d/{address}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration. Every request object and every reply object is closed: an unknown field is refused.",
     "title": "LastDB Cloud API (non-relay)",
-    "version": "4"
+    "version": "5"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -4066,6 +4066,46 @@
               }
             },
             "description": "Invalid Ed25519 signature, timestamp, or device_id"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Registration authentication failed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid request or account state"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service temporarily unavailable"
           }
         },
         "summary": "Self-register a node identity and issue an account API key"
@@ -4105,6 +4145,16 @@
             },
             "description": "Rejected cloud API key"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Checkout conflicts with account state"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -4114,6 +4164,26 @@
               }
             },
             "description": "Invalid or ineligible origin_app"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service temporarily unavailable"
           }
         },
         "security": [
@@ -4157,6 +4227,36 @@
               }
             },
             "description": "Rejected cloud API key"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid request or account state"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service temporarily unavailable"
           }
         },
         "security": [
@@ -4190,6 +4290,26 @@
               }
             },
             "description": "Rejected cloud API key"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service temporarily unavailable"
           }
         },
         "security": [
@@ -4243,6 +4363,36 @@
               }
             },
             "description": "Rejected Stripe-Signature"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid request or account state"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service temporarily unavailable"
           }
         },
         "summary": "Accept a Stripe thin-notification webhook; verify Stripe-Signature over the raw body"
@@ -4281,6 +4431,46 @@
               }
             },
             "description": "Rejected cloud API key"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Developer key not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid request or account state"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service temporarily unavailable"
           }
         },
         "security": [
@@ -4312,6 +4502,26 @@
               }
             },
             "description": "Rejected cloud API key"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service temporarily unavailable"
           }
         },
         "security": [
@@ -4363,6 +4573,36 @@
               }
             },
             "description": "Paid subscription required (code: PAID_ACCOUNT_REQUIRED)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid request or account state"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service temporarily unavailable"
           }
         },
         "security": [
@@ -4396,6 +4636,26 @@
               }
             },
             "description": "Rejected cloud API key"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service temporarily unavailable"
           }
         },
         "security": [
@@ -4469,6 +4729,26 @@
               }
             },
             "description": "Invalid credit amount"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service temporarily unavailable"
           }
         },
         "security": [
@@ -4513,6 +4793,16 @@
             },
             "description": "Invalid request body"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid request or account state"
+          },
           "500": {
             "content": {
               "application/json": {
@@ -4522,6 +4812,16 @@
               }
             },
             "description": "Lookup failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Account service temporarily unavailable"
           }
         },
         "summary": "Validate a developer API key for app-registry publication and return its user_hash and optional bindings"
@@ -4895,6 +5195,16 @@
             },
             "description": "App release listed"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid app release request"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -4913,7 +5223,7 @@
                 }
               }
             },
-            "description": "Paid subscription required"
+            "description": "Paid subscription or publisher scope required"
           },
           "409": {
             "content": {
@@ -4924,6 +5234,36 @@
               }
             },
             "description": "Stale publisher key or conflicting listing"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Request exceeds the app manifest or publication size limit"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "The registry rejected a catalog consistency check"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Registry service unavailable"
           }
         },
         "security": [
@@ -4959,6 +5299,16 @@
             },
             "description": "Owner app metadata and interfaces"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid app ID"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -4969,6 +5319,16 @@
             },
             "description": "Rejected developer API key"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Publisher scope required"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -4978,6 +5338,16 @@
               }
             },
             "description": "App not found or not owned by caller"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Registry service unavailable"
           }
         },
         "security": [
@@ -5023,6 +5393,16 @@
             },
             "description": "Revocation confirmation"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid revocation request"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -5062,6 +5442,36 @@
               }
             },
             "description": "Stale publisher key"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Request exceeds the registry limit"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "The registry rejected a catalog consistency check"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Registry service unavailable"
           }
         },
         "security": [
@@ -5156,6 +5566,36 @@
               }
             },
             "description": "Stale publisher key"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Request exceeds the registry limit"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "The registry rejected a catalog consistency check"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Registry service unavailable"
           }
         },
         "security": [
@@ -5201,6 +5641,16 @@
             },
             "description": "Tarball uploaded"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid tarball request"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -5221,6 +5671,16 @@
             },
             "description": "Paid subscription required or scope mismatch"
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "App not found or not owned by caller"
+          },
           "409": {
             "content": {
               "application/json": {
@@ -5240,6 +5700,16 @@
               }
             },
             "description": "Tarball exceeds 5 MiB limit or archive limits"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Registry service unavailable"
           }
         },
         "security": [
@@ -5285,6 +5755,16 @@
             },
             "description": "Withdrawal confirmation"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Invalid withdrawal request"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -5295,6 +5775,16 @@
             },
             "description": "Rejected developer API key"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Publisher scope required"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -5303,7 +5793,47 @@
                 }
               }
             },
-            "description": "Listing not found"
+            "description": "App or listing not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Stale publisher key or conflicting listing"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Request exceeds the registry limit"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "The registry rejected a catalog consistency check"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Registry service unavailable"
           }
         },
         "security": [
@@ -5327,6 +5857,16 @@
               }
             },
             "description": "Registry environment and deployed revision"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudApiError"
+                }
+              }
+            },
+            "description": "Registry service unavailable"
           }
         },
         "summary": "Check app registry API health, active environment, and deployed commit"

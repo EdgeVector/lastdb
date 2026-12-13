@@ -3,10 +3,10 @@
 use super::publish_credentials::{self, RegistryAuth};
 use crate::app_registry_index as registry;
 use crate::cli_defs::RotateKeyArgs;
-use lastdb_api::cli::app::AppRotateKeyJson;
 use app_identity_crypto::{sign_key_rotation, verifying_key_from_base64};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
+use lastdb_api::cli::app::AppRotateKeyJson;
 use lastdb_cloud_api::registry::{
     RotateAppKeyRequest, RotateAppKeyResponse, REGISTRY_APP_ROTATE_KEY_PATH_TEMPLATE,
 };
@@ -93,7 +93,7 @@ async fn post(
             "registry key rotation request",
             &endpoint,
         ))?;
-    publish_credentials::read_registry_json(
+    publish_credentials::read_registry_json::<lastdb_cloud_api::route::RegistryRotateKeyRoute>(
         "registry key rotation",
         response,
         &endpoint,

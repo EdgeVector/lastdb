@@ -99,6 +99,16 @@ pub struct ErrorAnswer {
 }
 
 impl ErrorAnswer {
+    /// Decode a refusal only if the route, HTTP status and wire code agree.
+    #[must_use]
+    pub fn decode_for(route: crate::Route, status: u16, text: &str) -> Option<Self> {
+        if !route.error_statuses().contains(&status) {
+            return None;
+        }
+        let answer: Self = serde_json::from_str(text).ok()?;
+        (answer.code != ErrorCode::Unknown && answer.code.status() == status).then_some(answer)
+    }
+
     /// An answer with `code` and `field`.
     #[must_use]
     pub fn new(code: ErrorCode, field: impl Into<String>) -> Self {

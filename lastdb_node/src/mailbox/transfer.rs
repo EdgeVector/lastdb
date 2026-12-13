@@ -7,6 +7,7 @@ use lastdb_cloud_api::mailbox::{
     MailboxVoucherResponse, MAILBOX_INVITE_UPLOAD_PATH, MAILBOX_UPLOAD_PATH, MAILBOX_VOUCHER_PATH,
     PRESIGN_TTL_SECONDS,
 };
+use lastdb_cloud_api::route::{MailboxInviteUploadRoute, MailboxUploadRoute, MailboxVoucherRoute};
 use reqwest::Client;
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize as _, Zeroizing};
@@ -69,7 +70,7 @@ impl MailboxClient {
             sha256: prepared.sha256,
         };
         check_upload(&request).map_err(field_error)?;
-        presign(
+        presign::<MailboxUploadRoute>(
             &self.http,
             api_endpoint(self.env, MAILBOX_UPLOAD_PATH)?,
             Some(self.api_key.as_str()),
@@ -113,9 +114,10 @@ impl MailboxClient {
         )
         .await?;
         if status != 200 {
-            return Err(classify_api(None, status, &body));
+            return Err(classify_api::<MailboxVoucherRoute>(None, status, &body));
         }
-        serde_json::from_slice(&body).map_err(|_| MailboxError::Contract("voucher.response"))
+        lastdb_cloud_api::decode::decode_json_reply::<MailboxVoucherRoute>(status, &body)
+            .map_err(|_| MailboxError::Contract("voucher.response"))
     }
 
     /// GET one object from the public host. HTTP 404 is `Ok(None)`.
@@ -162,7 +164,9 @@ pub async fn presign_voucher_upload(
             return Err(err);
         }
     };
-    let result = presign(&http, url, None, &request, MailboxUploadKind::Mailbox).await;
+    let result =
+        presign::<MailboxInviteUploadRoute>(&http, url, None, &request, MailboxUploadKind::Mailbox)
+            .await;
     request.voucher.zeroize();
     result
 }
@@ -256,7 +260,7 @@ fn prepare(object: &[u8]) -> Result<Prepared, MailboxError> {
     })
 }
 
-async fn presign(
+async fn presign<R: lastdb_cloud_api::route::Route<Reply = MailboxUploadResponse>>(
     http: &Client,
     url: reqwest::Url,
     api_key: Option<&str>,
@@ -265,9 +269,10 @@ async fn presign(
 ) -> Result<MailboxUploadResponse, MailboxError> {
     let (status, bytes) = post_json(http, url, api_key, body).await?;
     if status != 200 {
-        return Err(classify_api(Some(kind), status, &bytes));
+        return Err(classify_api::<R>(Some(kind), status, &bytes));
     }
-    serde_json::from_slice(&bytes).map_err(|_| MailboxError::Contract("upload.response"))
+    lastdb_cloud_api::decode::decode_json_reply::<R>(status, &bytes)
+        .map_err(|_| MailboxError::Contract("upload.response"))
 }
 
 async fn store(

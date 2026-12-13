@@ -8,7 +8,7 @@
 mod macros;
 mod table;
 
-pub use table::ROUTES;
+pub use table::*;
 
 #[cfg(feature = "schema")]
 pub(crate) use table::register_schemas;
