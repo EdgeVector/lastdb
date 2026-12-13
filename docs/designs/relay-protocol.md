@@ -395,15 +395,16 @@ any file, before the append that names it, and is charged like any blob.
 }
 ```
 
-The writer is the caller's node key. One of `entries` and `segment`, never both (400
-`invalid_request`, field `segment`). The answer is the answer of an entry append, counted
+The writer is the caller's node key. Protocol 4 requires exactly one of `entries`
+and `segment`. A missing, null or extra payload returns 400 `invalid_request`
+with field `body`. The answer is the answer of an entry append, counted
 in entries: `{ "stored": last_seq - first_seq + 1 }`, with `"duplicate": true` for a
 repeat.
 
 - **Who.** Only the publisher (403 `forbidden`, field `publisher`).
 - **Fields.** `first_seq` at least 1, `last_seq` at least `first_seq`, `last_hash` and
   `sha256` 64 lowercase hex, `bytes` at least 1 and at most the relay's largest blob (400
-  `invalid_request`, field `segment.<name>`). An unknown field is 400, field `segment`.
+  `invalid_request`, field `segment.<name>`). An unknown field is 400, field `body`.
 - **The blob.** `sha256` must be committed with exactly `bytes`, and not dropped (404
   `not_found`, field `segment.sha256`). The node then uploads it again and repeats the
   append. The blob existence check is atomic with storing the segment item, so a concurrent
@@ -904,7 +905,7 @@ of protocol 2 changes.
 - The signing layouts have committed vectors, `contracts/relay_protocol/vectors/signing.json`:
   the bytes an entry signature covers for every kind, the entry hash, and the message and
   signature of a relay request under each protocol. The same entry vectors are read with the
-  readers of both protocols. `relay-signing-vectors-proof` checks them in the `contracts`
+  open and closed entry readers. `relay-signing-vectors-proof` checks them in the `contracts`
   job.
 - `ci-required` job `contracts` regenerates `contracts/snapshots/lastdb-cloud-relay.openapi.json`
   and fails when the committed file differs. Within one `PROTOCOL` what exists in that document

@@ -9,9 +9,9 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use mutation_log::{DatabaseId, NodeKey, Operation, SignedEntry};
 use relay_protocol::{
-    database_version, error_fields, AppendBody, DatabaseVersion, Endpoint, LogAppend,
-    LogAppendAnswer, LogChanged, LogChangedAnswer, LogReadAnswer, LogReadRequest, LogStreams,
-    LogStreamsAnswer, ReadItem, MAX_MEMBER_FUTURE_SKEW_MS,
+    database_version, error_fields, AppendBody, DatabaseVersion, Endpoint, LogAppendAnswer,
+    LogChanged, LogChangedAnswer, LogReadAnswer, LogReadRequest, LogStreams, LogStreamsAnswer,
+    ReadItem, MAX_MEMBER_FUTURE_SKEW_MS,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -78,9 +78,10 @@ impl AppState {
 pub(crate) async fn log_append(
     State(state): State<Arc<AppState>>,
     Extension(verified): Extension<Caller>,
+    Extension(protocol): Extension<crate::protocols::Served>,
     body: Bytes,
 ) -> ApiResult<Json<LogAppendAnswer>> {
-    let req = parse_verified::<LogAppend>(&verified, &body)?;
+    let req = protocol.parse_append(&verified, &body)?;
     require_hex64(req.database_id(), error_fields::DATABASE_ID)?;
     let caller = verified.node_key;
     let db = gate::parse_id(req.database_id(), error_fields::DATABASE_ID)?;

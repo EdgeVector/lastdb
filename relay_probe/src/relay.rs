@@ -11,8 +11,9 @@ use mutation_log::{DatabaseId, DeviceId, SignedEntry};
 use relay_protocol::{
     BlobGet, BlobGetAnswer, BlobGetRequest, BlobPut, BlobPutRequest, BlobPutStage, Endpoint,
     LogAppend, LogAppendRequest, LogRead, LogReadRequest, LogStreams, LogStreamsRequest, LogTrim,
-    LogTrimAnswer, LogTrimRequest, ReadItem, Route, SignInput, MAX_BATCH, MAX_BATCH_U32,
+    LogTrimAnswer, LogTrimRequest, ReadItem, Route, SignInput, MAX_BATCH,
 };
+pub use relay_protocol::{StreamHead, MAX_BATCH_U32 as READ_LIMIT};
 use serde_json::Value;
 
 use crate::identity::{nonce_hex, now_ms, Actor};
@@ -20,9 +21,6 @@ use crate::transfer;
 pub use crate::transfer::{BlobGetTiming, BlobPutTiming};
 
 const ATTEMPTS: u32 = 4;
-const APPEND_BATCH: usize = MAX_BATCH;
-/// Largest `log.read` page the relay protocol allows.
-pub const READ_LIMIT: u32 = MAX_BATCH_U32;
 
 /// Shared HTTP client for relay calls. Presigned transfers use [`relay_transfer`] clients.
 pub fn http_client() -> Result<reqwest::Client, String> {
@@ -33,8 +31,6 @@ pub fn http_client() -> Result<reqwest::Client, String> {
         .build()
         .map_err(|e| format!("http client: {e}"))
 }
-
-pub use relay_protocol::StreamHead; // One line of `log.streams`.
 
 /// `LASTDB_RELAY_PROBE_PROTOCOL` `4`, `3`, or `2`, else `1`; only path and signed protocol differ.
 fn protocol() -> &'static str {
@@ -92,7 +88,7 @@ impl RelayClient {
 
     /// `log.append`, split into relay-sized batches.
     pub async fn append(&self, entries: &[SignedEntry]) -> Result<(), String> {
-        for chunk in entries.chunks(APPEND_BATCH) {
+        for chunk in entries.chunks(MAX_BATCH) {
             let request = LogAppendRequest::entries(self.database_hex.clone(), chunk.to_vec());
             self.call::<LogAppend>(&request).await?;
         }
@@ -103,7 +99,7 @@ impl RelayClient {
     /// `SignedEntry` (retired kinds, missing fields). Posts outside the typed request.
     pub async fn append_values(&self, values: &[Value]) -> Result<(), String> {
         let path = route_path(LogAppend::ROUTE);
-        for chunk in values.chunks(APPEND_BATCH) {
+        for chunk in values.chunks(MAX_BATCH) {
             let body = serde_json::json!({
                 "database_id": self.database_hex,
                 "entries": chunk,

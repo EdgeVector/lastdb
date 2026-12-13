@@ -143,7 +143,7 @@ pub struct LogAppendRequest {
 }
 
 impl LogAppendRequest {
-    /// The same request with the types of protocol 2: every entry as it was read.
+    /// Convert one valid legacy payload to the current append type.
     #[must_use]
     pub fn into_current(self) -> Option<crate::LogAppendRequest> {
         match (self.entries, self.segment) {

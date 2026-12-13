@@ -7,7 +7,9 @@
 
 use relay_protocol::{error_fields, v1, v2, Refusal, Route};
 
-use crate::error::ApiError;
+use crate::auth::Caller;
+use crate::error::{ApiError, ApiResult};
+use crate::handlers::parse_verified;
 
 /// The protocol of a request path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +33,7 @@ pub(crate) fn served(path: &str) -> Option<(Served, Route)> {
         .or_else(|| v1::route_from_path(path).map(|route| (Served::V1, route)))
 }
 
-/// The answer to a refusal by a protocol rule under `served`. A 426 of protocols 1 and 2 names
+/// A 426 names
 /// `minimum_version` 2 for protocols 1 and 2, 3 for protocol 3 and 4 for protocol 4.
 pub(crate) fn refusal(served: Option<Served>, refused: Refusal) -> ApiError {
     match served {
@@ -41,47 +43,29 @@ pub(crate) fn refusal(served: Option<Served>, refused: Refusal) -> ApiError {
     }
 }
 
-/// Hold every entry of a protocol 4 `log.append` to the bundle caps of the protocol. A body that
-/// is not a `log.append` is passed on, and refused where it is parsed.
-pub(crate) fn check_append(served: Served, body: &[u8]) -> Result<(), ApiError> {
-    let entries = match served {
-        Served::V3 => serde_json::from_slice::<relay_protocol::v3::LogAppendRequest>(body)
-            .ok()
-            .and_then(|request| request.entries),
-        Served::V4 => match serde_json::from_slice::<relay_protocol::LogAppendRequest>(body) {
-            Ok(relay_protocol::LogAppendRequest::Entries { entries, .. }) => Some(entries),
-            _ => None,
-        },
-        Served::V1 | Served::V2 => None,
-    };
-    for entry in entries.iter().flatten() {
-        relay_protocol::check_bundle_caps(entry).map_err(ApiError::from)?;
-    }
-    Ok(())
-}
-
-/// The body of a protocol 1 `log.append` as protocols 2 and 3 write it: every entry read openly
-/// and written again, so a field its kind does not have is dropped as protocol 1 always dropped
-/// it.
-/// A body that is not a protocol 1 `log.append` is passed on as it is, and refused where it is
-/// parsed.
-pub(crate) fn append_body(served: Served, body: Vec<u8>) -> Result<Vec<u8>, ApiError> {
-    let request = match served {
-        Served::V1 => match serde_json::from_slice::<v1::LogAppendRequest>(&body) {
-            Ok(request) => request
-                .into_current()
-                .ok_or_else(|| ApiError::invalid(error_fields::SEGMENT))?,
-            Err(_) => return Ok(body),
-        },
-        Served::V2 | Served::V3 => {
-            match serde_json::from_slice::<relay_protocol::v3::LogAppendRequest>(&body) {
-                Ok(request) => request
-                    .into_current()
-                    .ok_or_else(|| ApiError::invalid(error_fields::SEGMENT))?,
-                Err(_) => return Ok(body),
+impl Served {
+    /// Decode the signed bytes once with the contract selected by the route.
+    pub(crate) fn parse_append(
+        self,
+        caller: &Caller,
+        body: &[u8],
+    ) -> ApiResult<relay_protocol::LogAppendRequest> {
+        let request = match self {
+            Self::V1 => parse_verified::<v1::LogAppend>(caller, body)?.into_current(),
+            Self::V2 => parse_verified::<v2::LogAppend>(caller, body)?.into_current(),
+            Self::V3 => {
+                parse_verified::<relay_protocol::v3::LogAppend>(caller, body)?.into_current()
+            }
+            Self::V4 => Some(parse_verified::<relay_protocol::LogAppend>(caller, body)?),
+        }
+        .ok_or_else(|| ApiError::invalid(error_fields::SEGMENT))?;
+        if matches!(self, Self::V3 | Self::V4) {
+            if let relay_protocol::AppendBody::Entries(entries) = request.body() {
+                for entry in entries {
+                    relay_protocol::check_bundle_caps(entry).map_err(ApiError::from)?;
+                }
             }
         }
-        Served::V4 => return Ok(body),
-    };
-    serde_json::to_vec(&request).map_err(|_| ApiError::invalid(error_fields::BODY))
+        Ok(request)
+    }
 }

@@ -1,6 +1,6 @@
 //! Relay protocol 3 (`/relay/v3/`). Frozen.
 //!
-//! Protocol 3 is what LastDB releases made before protocol 4 speak. A relay serves it beside
+//! A relay serves protocol 3 beside
 //! protocol 4 until no released LastDB speaks it; then this module and its pinned document are
 //! deleted, and nothing of protocol 4 changes. `v3/lastdb-cloud-relay-v3.openapi.json` records
 //! protocol 3 as it was when protocol 4 began. The `relay-v3-pin-proof` CI job checks that this
