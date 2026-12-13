@@ -36,6 +36,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from contract_actions import normalize_action_additions
+
 SURFACE_SNAPSHOT = "lastdb-api-surface.json"
 SNAP_DIR = Path("contracts/snapshots")
 VERSION_RS = "contracts/lastdb_api/src/version.rs"
@@ -124,30 +126,10 @@ def _shape(node):
     return node
 
 
-def _is_ref(item) -> bool:
-    return isinstance(item, dict) and set(item) == {"$ref"}
-
-
-def _grew_union(before, after, base_names) -> bool:
-    """An action union gained members, each a schema that did not exist at the base."""
-    for key in ("oneOf", "anyOf"):
-        if not (isinstance(before, dict) and isinstance(after, dict)):
-            return False
-        if set(before) != {key} or set(after) != {key}:
-            continue
-        old, new = before[key], after[key]
-        if not all(_is_ref(item) for item in old + new):
-            return False
-        if [item for item in new if item in old] != old:
-            return False
-        extra = [item for item in new if item not in old]
-        return bool(extra) and all(item["$ref"].rsplit("/", 1)[-1] not in base_names for item in extra)
-    return False
-
-
 def existing_shape_changes(base_doc, head_doc) -> list[str]:
     """Every path, method, schema and document-level value of the base that is gone or different."""
     before, after = _shape(base_doc), _shape(head_doc)
+    normalize_action_additions(before, after)
     found: list[str] = []
     for key, old in before.items():
         new = after.get(key)
@@ -168,7 +150,7 @@ def existing_shape_changes(base_doc, head_doc) -> list[str]:
                 for name, entry in entries.items():
                     if name not in now:
                         found.append(f"{group}/{name} (removed)")
-                    elif now[name] != entry and not (group == "schemas" and _grew_union(entry, now[name], entries)):
+                    elif now[name] != entry:
                         found.append(f"{group}/{name}")
         elif new != old:
             found.append(key)
@@ -202,7 +184,8 @@ def _changed_files(base: str, files: tuple[str, ...], rule: int) -> list[str]:
     return found
 
 
-def check_contract(base: str, label: str, name: str, rule: int, files: tuple[str, ...]) -> tuple[bool, str]:
+def check_contract(base: str, label: str, name: str, rule: int, files: tuple[str, ...],
+                   cli_changes: list[str]) -> tuple[bool, str]:
     """One contract against the base commit: rule 1 or rule 2 for its own number."""
     head = head_number(name)
     if head is None:
@@ -211,7 +194,7 @@ def check_contract(base: str, label: str, name: str, rule: int, files: tuple[str
     prior = base_number(name, base)
     changed = _changed_files(base, files, rule)
     if name == "APP_API_VERSION":
-        changed += removed_behaviors(base)
+        changed += removed_behaviors(base) + cli_changes
     shown = ", ".join(changed[:12]) + (f" and {len(changed) - 12} more" if len(changed) > 12 else "")
     what = "snapshot" if rule == 1 else "existing shape"
     if prior is None:
@@ -245,12 +228,13 @@ def check_contract(base: str, label: str, name: str, rule: int, files: tuple[str
     return True, f"{name} {head}"
 
 
-def check_version_rules(base: str, snapshot_files: tuple[str, ...]) -> list[tuple[str, str, int, bool, str]]:
+def check_version_rules(base: str, snapshot_files: tuple[str, ...],
+                        cli_changes: list[str]) -> list[tuple[str, str, int, bool, str]]:
     """(label, number, rule, ok, note) for each contract."""
     owned = [name for _label, _number, _rule, files in CONTRACTS for name in files]
     if sorted(owned) != sorted(snapshot_files):
         raise SystemExit("check_contracts: every snapshot must belong to exactly one contract")
-    return [(label, name, rule, *check_contract(base, label, name, rule, files))
+    return [(label, name, rule, *check_contract(base, label, name, rule, files, cli_changes))
             for label, name, rule, files in CONTRACTS]
 
 

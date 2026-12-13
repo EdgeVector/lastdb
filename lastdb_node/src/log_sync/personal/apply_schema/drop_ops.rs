@@ -51,7 +51,7 @@ pub(super) async fn drop_schema(
     let dropped = ctx
         .store
         .schema_manager()
-        .drop_replay_schema(name, &id, &digest, &stamp, Some(&stamp))
+        .drop_replay_schema(name, &id, &digest, &stamp, &stamp)
         .await
         .map_err(fail)?;
     if dropped {

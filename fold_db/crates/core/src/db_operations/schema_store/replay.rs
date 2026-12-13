@@ -253,6 +253,12 @@ impl SchemaStore {
             return self.metadata.clear_schema_field_winners(schema).await;
         };
         let fence = self.metadata.replay_schema_fence(schema).await?;
+        let drop_winner = self.metadata.replay_drop_winner(schema).await?;
+        if fence.is_some() != drop_winner.is_some() {
+            return Err(SchemaError::InvalidData(
+                "schema drop winner and schema fence rows are inconsistent".into(),
+            ));
+        }
         let next = if was_absent {
             self.metadata
                 .stage_replay_schema_epoch(schema, Some(stamp))

@@ -168,7 +168,7 @@ async fn prepare_plan_reconcile(
             let _ = ctx
                 .store
                 .schema_manager()
-                .drop_replay_schema(name, replace_id, replace_digest, stamp, Some(&fence))
+                .drop_replay_schema(name, replace_id, replace_digest, stamp, &fence)
                 .await
                 .map_err(fail)?;
             Ok(None)

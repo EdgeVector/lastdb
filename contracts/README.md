@@ -31,6 +31,10 @@ commit. There are no break-glass labels and no compatibility modes.
   needs a higher number, and a higher number without such a change is refused. `description` text
   is not a shape.
 
+An action addition must extend both action maps together. Its new request type must
+select the new action, and its reply must belong to the corresponding reply union. An existing
+action keeps its request and reply types. Other unions, including read results, stay closed.
+
 A number only rises. The five numbers are edited by hand, and the gate fails in both directions, so
 a number cannot drift from its snapshot. A run of the gate without a base commit fails.
 
@@ -165,7 +169,8 @@ LastDB provides grants and the mailbox. Sharing belongs to the app that does it.
   with the base commit. A frozen command, its arguments, its exit codes, its `--json` types
   and the schemas of those types do not change. A new frozen command and a new argument that
   is not required need no number. Any other difference needs a higher `APP_API_VERSION`, the
-  number an outside caller follows.
+  number an outside caller follows. The gate evaluates the CLI and the app API together.
+  A breaking change to either requires the increase even if the other stays unchanged.
 - The CLI and the daemon are one build. Before its first owner route on a socket, the CLI
   reads `GET /api/version` once; when `api_version` differs it ends with the typed
   `version_mismatch` that names both builds. The home copy and the upgrade steps work across

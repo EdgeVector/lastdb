@@ -8,16 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::define_literal_tag;
 use crate::tags::ConstTrue;
-use crate::unions::{action_replies, tagged_union};
+use crate::unions::action_contract;
 
-define_literal_tag!(const MailboxActionIdentity = "identity");
-define_literal_tag!(const MailboxActionSign = "sign");
-define_literal_tag!(const MailboxActionVerify = "verify");
-define_literal_tag!(const MailboxActionSeal = "seal");
-define_literal_tag!(const MailboxActionOpen = "open");
-define_literal_tag!(const MailboxActionRegisterVoucher = "register_voucher");
-define_literal_tag!(const MailboxActionUpload = "upload");
-define_literal_tag!(const MailboxActionFetch = "fetch");
 define_literal_tag!(int MailboxHeaderVersion = 1);
 
 #[cfg(feature = "schema")]
@@ -220,19 +212,23 @@ pub struct MailboxFetchRequest {
     pub environment: Option<MailboxEnvironment>,
 }
 
-tagged_union! {
-    /// POST /v1/x/mailbox. Requires the mailbox extension. One closed object per action.
-    #[derive(Clone, PartialEq)]
-    pub enum MailboxRequest by "action" {
-        Identity(MailboxIdentityRequest) = "identity",
-        Sign(MailboxSignRequest) = "sign",
-        Verify(MailboxVerifyRequest) = "verify",
-        Seal(MailboxSealRequest) = "seal",
-        Open(MailboxOpenRequest) = "open",
-        RegisterVoucher(MailboxRegisterVoucherRequest) = "register_voucher",
-        Upload(MailboxUploadRequest) = "upload",
-        Fetch(MailboxFetchRequest) = "fetch",
+action_contract! {
+    request {
+        /// POST /v1/x/mailbox. Requires the mailbox extension. One closed object per action.
+        #[derive(Clone, PartialEq)]
+        pub enum MailboxRequest by "action" {
+            Identity(MailboxIdentityRequest) = MailboxActionIdentity("identity") => MailboxIdentityReply,
+            Sign(MailboxSignRequest) = MailboxActionSign("sign") => MailboxSignReply,
+            Verify(MailboxVerifyRequest) = MailboxActionVerify("verify") => MailboxVerifyReply,
+            Seal(MailboxSealRequest) = MailboxActionSeal("seal") => MailboxSealReply,
+            Open(MailboxOpenRequest) = MailboxActionOpen("open") => MailboxOpenReply,
+            RegisterVoucher(MailboxRegisterVoucherRequest) = MailboxActionRegisterVoucher("register_voucher") => MailboxRegisterVoucherReply,
+            Upload(MailboxUploadRequest) = MailboxActionUpload("upload") => MailboxUploadReply,
+            Fetch(MailboxFetchRequest) = MailboxActionFetch("fetch") => MailboxFetchReply,
+        }
     }
+    /// `(action, request schema name, reply schema name)` for every mailbox action.
+    pub const MAILBOX_ACTION_REPLIES;
 }
 
 /// identity reply.
@@ -383,17 +379,4 @@ impl schemars::JsonSchema for MailboxReply {
         }))
         .expect("a union schema is a JSON object")
     }
-}
-
-action_replies! {
-    /// `(action, request schema name, reply schema name)` for every mailbox action.
-    pub const MAILBOX_ACTION_REPLIES;
-    MailboxIdentityRequest = "identity" => MailboxIdentityReply,
-    MailboxSignRequest = "sign" => MailboxSignReply,
-    MailboxVerifyRequest = "verify" => MailboxVerifyReply,
-    MailboxSealRequest = "seal" => MailboxSealReply,
-    MailboxOpenRequest = "open" => MailboxOpenReply,
-    MailboxRegisterVoucherRequest = "register_voucher" => MailboxRegisterVoucherReply,
-    MailboxUploadRequest = "upload" => MailboxUploadReply,
-    MailboxFetchRequest = "fetch" => MailboxFetchReply,
 }

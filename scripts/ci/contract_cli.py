@@ -25,14 +25,10 @@ of an exit code and `description` text are not shapes.
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 
-from contract_versions import (
-    APP_DOC, NUMBERS, OWNER_DOC, SNAP_DIR, SURFACE_SNAPSHOT, _json, _shape, base_number, git_show,
-    head_number,
-)
+from contract_versions import APP_DOC, OWNER_DOC, SNAP_DIR, SURFACE_SNAPSHOT, _json, _shape, git_show
 
-FREEZE_NUMBER = "APP_API_VERSION"
-LABEL = "Frozen commands"
 # The contract document that holds a `--json` type, by the name the frozen list gives it.
 DOCUMENTS = {
     "owner": OWNER_DOC,
@@ -141,42 +137,22 @@ def cli_changes(before: dict, after: dict, base_docs, head_docs) -> list[str]:
     return found
 
 
+@lru_cache(maxsize=None)
 def _head_doc(document: str):
     path = SNAP_DIR / DOCUMENTS[document]
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
 
 
-def check_cli(base: str) -> tuple[str, str, int, bool, str]:
-    """(label, number, rule, ok, note): the frozen list of the head against the base commit."""
+def frozen_changes(base: str) -> list[str]:
+    """Report CLI changes to the same version decision as app socket changes."""
     path = SNAP_DIR / SURFACE_SNAPSHOT
-    now = (json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}).get("cli")
+    now = json.loads(path.read_text(encoding="utf-8"))["cli"]
     prior = (_json(git_show(base, f"contracts/snapshots/{SURFACE_SNAPSHOT}")) or {}).get("cli")
-    row = (LABEL, FREEZE_NUMBER, 2)
-    if not isinstance(now, dict) or not now.get("commands"):
-        print(f"::error::{LABEL}: contracts/snapshots/{SURFACE_SNAPSHOT} has no `cli` list. "
-              "Run: python3 scripts/ci/sync_contracts.py --from-run <run_id>")
-        return (*row, False, "no frozen list")
-    count = len(now["commands"])
-    if not isinstance(prior, dict):
-        print(f"{LABEL}: {count} commands (first baseline)")
-        return (*row, True, f"{count} commands (first baseline)")
 
+    @lru_cache(maxsize=None)
     def base_docs(document: str):
         return _json(git_show(base, f"contracts/snapshots/{DOCUMENTS[document]}"))
 
-    changed = cli_changes(prior, now, base_docs, _head_doc)
-    if not changed:
-        print(f"{LABEL}: {count} commands, nothing that exists changed")
-        return (*row, True, f"{count} commands")
-    shown = "; ".join(changed[:12]) + (f" and {len(changed) - 12} more" if len(changed) > 12 else "")
-    head, before = head_number(FREEZE_NUMBER), base_number(FREEZE_NUMBER, base)
-    if head is not None and before is not None and head > before:
-        print(f"{LABEL}: {FREEZE_NUMBER} {before} -> {head} with {shown}")
-        return (*row, True, f"{FREEZE_NUMBER} {before} -> {head}")
-    print(
-        f"::error::{LABEL}: a frozen command changed or went away, and other programs call it. "
-        "Leave what exists as it is: add a new command, or a new argument that is not required. "
-        f"A change needs a higher {FREEZE_NUMBER} ({NUMBERS[FREEZE_NUMBER][0]}), which every app "
-        f"and SDK follows. Changed: {shown}"
-    )
-    return (*row, False, f"a frozen command changed, {FREEZE_NUMBER} still {head}")
+    changes = cli_changes(prior, now, base_docs, _head_doc) if prior else []
+    print(f"Frozen commands: {len(now['commands'])} commands, {len(changes)} breaking changes")
+    return changes

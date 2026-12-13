@@ -31,7 +31,6 @@ pub(super) enum SchemaPlan {
         field_winners: SchemaReplayFieldWinners,
         epoch: ReplayStamp,
         decls: BTreeSet<ReplayStamp>,
-        preserve_fence: Option<ReplayStamp>,
         fence_cutoff: Option<ReplayStamp>,
         lowered_window: Option<(ReplayStamp, ReplayStamp)>,
     },
@@ -82,6 +81,11 @@ pub(super) async fn classify_in_scope(
     let held = manager.replay_schema_winner(name).await?;
     let drop_held = manager.replay_schema_drop_winner(name).await?;
     let fence_held = manager.replay_schema_fence(name).await?;
+    if drop_held.is_some() != fence_held.is_some() {
+        return Err(SchemaError::InvalidData(
+            "schema drop winner and schema fence rows are inconsistent".into(),
+        ));
+    }
     let beats_entry = |bound: &ReplayStamp| {
         if replaced_here {
             bound > stamp
@@ -89,13 +93,7 @@ pub(super) async fn classify_in_scope(
             bound >= stamp
         }
     };
-    // Homes created before `schema-fence` existed carry only `drop-winner`; fall
-    // back to it so pre-drop declarations never merge into a recreated schema.
-    if fence_held
-        .as_ref()
-        .or(drop_held.as_ref())
-        .is_some_and(beats_entry)
-    {
+    if fence_held.as_ref().is_some_and(beats_entry) {
         return Ok(SchemaPlan::NoOp);
     }
     if let Some(stored) = ctx.store.schema_manager().get_schema_metadata(name)? {
@@ -128,14 +126,9 @@ pub(super) async fn classify_in_scope(
         return Ok(SchemaPlan::NoOp);
     }
     let field_winners = SchemaCore::replay_field_winners_for(definition, stamp);
-    let effective_fence = fence_held.clone().or_else(|| drop_held.clone());
+    let effective_fence = fence_held.clone();
     let lowered_window =
         compute_lowered_window(effective_fence.as_ref(), drop_held.as_ref(), stamp);
-    let preserve_fence = if fence_held.is_none() {
-        drop_held
-    } else {
-        None
-    };
     let mut decls = BTreeSet::new();
     decls.insert(stamp.clone());
     Ok(SchemaPlan::Load {
@@ -143,7 +136,6 @@ pub(super) async fn classify_in_scope(
         field_winners,
         epoch: stamp.clone(),
         decls,
-        preserve_fence,
         fence_cutoff: effective_fence,
         lowered_window,
     })
@@ -181,7 +173,6 @@ fn plan_existing_schema(
             field_winners,
             epoch,
             decls,
-            preserve_fence: None,
             fence_cutoff: meta.fence_held,
             lowered_window,
         });

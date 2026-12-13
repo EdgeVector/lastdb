@@ -254,11 +254,6 @@ impl SchemaStore {
         let stamp = self
             .metadata
             .local_replay_stamp(&self.writer_id, seq, stamp_order)?;
-        let prior_drop = if was_absent && definition.is_some() {
-            self.metadata.replay_drop_winner(schema).await?
-        } else {
-            None
-        };
         let fences_prior = definition.is_none();
         self.stage_local_field_winners(schema, definition, was_absent, &stamp)
             .await?;
@@ -266,12 +261,6 @@ impl SchemaStore {
             self.metadata
                 .accept_replay_schema_fence(schema, &stamp)
                 .await?;
-        } else if let Some(prev_drop) = &prior_drop {
-            if self.metadata.replay_schema_fence(schema).await?.is_none() {
-                self.metadata
-                    .accept_replay_schema_fence(schema, prev_drop)
-                    .await?;
-            }
         }
         let target = ReplayTarget::Schema(schema);
         let mut rows = vec![(target, None, &stamp)];
