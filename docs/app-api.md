@@ -1771,3 +1771,7 @@ Ship the generated module with the app. Use Python 3.9 or newer and repeat
 the command with `--check` in CI. Call `connect(app_id=...)`, then
 `client.check_version()` and `client.call(operation_id, request=...)`.
 The client validates requests, status codes and replies against the snapshot.
+Use `status, reply = client.call_with_status("write", request)` when the outcome
+matters. HTTP 200 confirms the write. HTTP 202 means the node submitted a
+proposal. Check its outcome with the `write_status` action before reporting it
+as committed. Both call methods raise `ApiError` on a declared refusal.
