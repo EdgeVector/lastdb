@@ -95,6 +95,16 @@ def send_unix_request(socket_path, method, path, body=None, headers=None, *, tim
     return response.status, raw, reply_headers, elapsed_ms, len(payload or b"")
 
 
+def node_key(owner_socket):
+    """This node's public key: `node_key` of the mailbox identity, read on the owner socket."""
+    status, raw, *_ = send_unix_request(owner_socket, "POST", "/v1/x/mailbox", {"action": "identity"},
+                                        {"Content-Type": "application/json"})
+    key = (json.loads(raw) if raw else {}).get("node_key")
+    if status != 200 or not isinstance(key, str) or len(key) != 64 or set(key) - set("0123456789abcdef"):
+        raise RuntimeError(f"mailbox identity gave no node key: HTTP {status} {raw[:200]!r}")
+    return key
+
+
 def _contract():
     lib = str(ROOT / "scripts" / "lib")
     if lib not in sys.path:

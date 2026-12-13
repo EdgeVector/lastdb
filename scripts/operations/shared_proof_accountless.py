@@ -11,11 +11,10 @@ relay), catches up from the publisher's snapshot and tail, proposes writes when 
 import json
 import os
 from pathlib import Path
-import subprocess
 import time
 import uuid
 
-from harness import send_unix_request
+from harness import node_key, send_unix_request
 from record_runs import definition, held, require
 import v1_records as v1
 
@@ -55,13 +54,7 @@ class _Joiner:
         self.node.start()
         self.node.call("/api/apps/register", {"app_api_version": v1.contract.APP_API_VERSION, "app": APP, "access": {
             "read": [SCHEMA], "write": [SCHEMA], "extensions": ["databases"]}})
-        result = subprocess.run(
-            [str(self.cli), "--data-dir", str(self.node.home), "share", "contact",
-             "--out", str(self.node.root / "contact.txt")],
-            capture_output=True, text=True, timeout=60, check=False,
-            env={**self.node.daemon_env(), "LASTDB_HOME": str(self.node.home)})
-        require(result.returncode == 0, f"{self.name}: share contact failed: {result.stderr}")
-        self.key = json.loads(result.stdout)["recipient_public_key"]
+        self.key = node_key(self.node.socket)
 
     def post(self, path, body, extra_headers=None):
         headers = {"Content-Type": "application/json", "X-LastDB-App": APP, **(extra_headers or {})}

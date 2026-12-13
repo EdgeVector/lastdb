@@ -12,7 +12,7 @@ _OPS = Path(__file__).resolve().parent
 _SCRIPTS = _OPS.parent
 sys.path[:0] = [str(_OPS), str(_SCRIPTS)]
 from benchmarks.node import Node  # noqa: E402
-from harness import HOME_FORMAT, marker_format, poll_until  # noqa: E402
+from harness import HOME_FORMAT, marker_format, node_key, poll_until  # noqa: E402
 import v1_records as v1  # noqa: E402
 import record_app_api, record_inline_files, record_named_databases, record_runs  # noqa: E401,E402
 import record_app_api_databases, record_app_binding, record_commit_log  # noqa: E401,E402
@@ -70,21 +70,6 @@ def one(node, key):
     return held(rows[0]["record"])
 
 
-def node_key(node, cli):
-    """Lowercase hex of this node's public key. The contact command reads the key file."""
-    out = node.root / "node-contact.txt"
-    result = subprocess.run(
-        [str(cli), "--data-dir", str(node.home), "share", "contact", "--out", str(out)],
-        capture_output=True, text=True, timeout=60, check=False,
-        env={**os.environ, "LASTDB_HOME": str(node.home)},
-    )
-    require(result.returncode == 0, "lastdb share contact failed: " + result.stderr)
-    key = json.loads(result.stdout)["recipient_public_key"]
-    require(isinstance(key, str) and len(key) == 64 and set(key) <= set("0123456789abcdef"),
-            "the node key is not lowercase hex")
-    return key
-
-
 def authorship(node, key, created_by, updated_by):
     # A fresh home cannot omit the keys. A create sets both, and a replace keeps
     # created_by. A record that omits them was written by an older build.
@@ -94,7 +79,7 @@ def authorship(node, key, created_by, updated_by):
 
 
 def hash_records(node, cli):
-    author = node_key(node, cli)
+    author = node_key(node.socket)
     mutate(node, "RecordById", {"hash": "one"}, {"id": "one", "bucket": "b1", "value": "v1"}, "create")
     require(one(node, "one") == {"id": "one", "bucket": "b1", "value": "v1"}, "the created record differs")
     authorship(node, "one", author, author)

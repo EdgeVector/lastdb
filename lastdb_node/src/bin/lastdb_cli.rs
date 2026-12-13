@@ -42,8 +42,6 @@ mod pair_cmds;
 mod record_cmds;
 #[path = "lastdb/setup.rs"]
 mod setup;
-#[path = "lastdb/share_cmds.rs"]
-mod share_cmds;
 #[path = "lastdb/snapshot_line.rs"]
 mod snapshot_line;
 #[path = "lastdb/status_lines.rs"]
@@ -249,7 +247,6 @@ fn run_command(cli: Cli) -> Result<(), String> {
         Command::Identity(c) => identity_cmds::run(cli.data_dir, &c),
         Command::Pair(c) => pair_cmds::run(cli.data_dir, c),
         Command::Telemetry(c) => telemetry_cmds::run(cli.data_dir, &c),
-        Command::Share(a) => share_cmds::run(cli.data_dir, a),
         Command::Db(DatabaseCommand::List { json }) => list_databases(cli.data_dir, json),
         Command::Db(DatabaseCommand::Create { name, json }) => {
             create_database(cli.data_dir, &name, json)

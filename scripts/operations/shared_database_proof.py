@@ -50,7 +50,7 @@ import uuid
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from benchmarks.node import Node  # noqa: E402
-from harness import send_unix_request  # noqa: E402
+from harness import node_key, send_unix_request  # noqa: E402
 from record_runs import definition, held, require  # noqa: E402
 import v1_records as v1  # noqa: E402
 from shared_proof_steps import iter_entries, prove_concurrent_create, prove_sealed  # noqa: E402
@@ -106,14 +106,7 @@ class Member:
         names = [SCHEMA]
         self.node.call("/api/apps/register", {"app_api_version": v1.contract.APP_API_VERSION, "app": APP, "access": {
             "read": names, "write": names, "extensions": ["databases"]}})
-        result = subprocess.run(
-            [str(self.cli), "--data-dir", str(self.node.home), "share", "contact",
-             "--out", str(self.node.root / "contact.txt")],
-            capture_output=True, text=True, timeout=60, check=False,
-            env={**os.environ, "LASTDB_HOME": str(self.node.home)})
-        require(result.returncode == 0, f"{self.name}: share contact failed: {result.stderr}")
-        self.key = json.loads(result.stdout)["recipient_public_key"]
-        require(len(self.key) == 64, f"{self.name}: the node key is not 64 hex characters")
+        self.key = node_key(self.node.socket)
 
     def post(self, path, body, extra_headers=None, method="POST", unchecked=False):
         """One app-socket call. unchecked=True sends a body that breaks the contract on purpose."""

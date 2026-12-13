@@ -177,9 +177,9 @@ changes a snapshot, so each moves its contract's number when it lands:
   rows have no `disk_format` type, and the manifest sections are listed by hand.
 - The app API mixes two field casings and carries a few fields nothing reads.
 - The list of frozen CLI commands is not generated into a snapshot yet.
-- `lastdb share contact` and `share verify-contact`, the share contact code in the node, and the
-  `contact` and `recipient_public_key` fields of the database list reply are still here. They go
-  once the sharing app makes its own contact.
+- The share contact code in the node, the `contact` and `recipient_public_key` fields of the
+  database list reply, and the JSON types of the deleted `lastdb share` commands are still here.
+  The sharing app makes its own contact, and nothing reads them.
 
 ## Encrypted mailbox
 
