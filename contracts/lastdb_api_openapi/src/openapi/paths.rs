@@ -211,9 +211,8 @@ fn operation(route: &RouteInfo) -> Value {
     let error = json!({ "$ref": "#/components/responses/Error" });
     match route.surface {
         Surface::App => {
-            // PaymentRequired belongs to the owner socket only.
             for code in super::normalize::error_codes() {
-                if code != lastdb_api::ErrorCode::PaymentRequired {
+                if route.surface.allows_error(code) {
                     responses.insert(code.http_status().to_string(), error.clone());
                 }
             }

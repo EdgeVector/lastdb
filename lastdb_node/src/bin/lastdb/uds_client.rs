@@ -122,7 +122,8 @@ impl Client {
     {
         build_check::check::<R>(self)?;
         let mut path = self.path(R::PATH)?;
-        if let (Some((current, legacy)), Surface::App) = (&self.legacy_app_routes, R::INFO.surface) {
+        if let (Some((current, legacy)), Surface::App) = (&self.legacy_app_routes, R::INFO.surface)
+        {
             if let Some(legacy_path) = path.strip_prefix(current.as_str()) {
                 path = format!("{legacy}{legacy_path}");
             }
@@ -131,8 +132,8 @@ impl Client {
         let request = self.request_bytes(R::METHOD, &target, body)?;
         let response = self.exchange(&request, R::METHOD == Method::Get)?;
         let (status, payload) = split_response(&response, R::PATH)?;
-        if (200..300).contains(&status) {
-            return serde_json::from_slice(payload).map_err(|error| {
+        if let Some(reply) = R::decode_success(status, payload) {
+            return reply.map_err(|error| {
                 Error::new(
                     ErrorCode::Internal,
                     format!("the {} reply {NOT_THE_CONTRACT}: {error}", R::PATH),
@@ -140,14 +141,15 @@ impl Client {
             });
         }
         Err(match serde_json::from_slice::<ErrorEnvelope>(payload) {
-            Ok(envelope) => envelope.error,
-            Err(_) => Error::new(
+            Ok(envelope)
+                if envelope.error.code.http_status() == status
+                    && R::INFO.surface.allows_error(envelope.error.code) =>
+            {
+                envelope.error
+            }
+            Ok(_) | Err(_) => Error::new(
                 ErrorCode::Internal,
-                format!(
-                    "{} returned HTTP {status} without an error envelope: {}",
-                    R::PATH,
-                    String::from_utf8_lossy(payload).trim()
-                ),
+                format!("the {} reply {NOT_THE_CONTRACT} at HTTP {status}", R::PATH),
             ),
         })
     }

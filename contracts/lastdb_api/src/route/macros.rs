@@ -106,10 +106,20 @@ macro_rules! routes {
                 };
                 type Request = $req;
                 type Reply = $reply;
+                $(
+                    fn decode_success(status: u16, payload: &[u8]) -> Option<serde_json::Result<Self::Reply>> {
+                        $(
+                            if $status.parse::<u16>().ok() == Some(status) {
+                                return Some(serde_json::from_slice::<$ok>(payload).map(Self::Reply::from));
+                            }
+                        )+
+                        None
+                    }
+                )?
             }
         )+
 
-        /// Every route of both sockets: the 7 app routes first, then the 49 owner routes.
+        /// Every route of both sockets: app routes first, then owner routes.
         pub const ROUTES: &[RouteInfo] = &[$(<$marker as Route>::INFO),+];
 
         /// Register the request and response schemas of every route of `surface`.

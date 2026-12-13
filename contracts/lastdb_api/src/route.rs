@@ -44,6 +44,14 @@ pub enum Surface {
     Owner,
 }
 
+impl Surface {
+    /// Payment failures concern owner account operations only.
+    #[must_use]
+    pub const fn allows_error(self, code: crate::ErrorCode) -> bool {
+        !matches!((self, code), (Self::App, crate::ErrorCode::PaymentRequired))
+    }
+}
+
 /// How a route carries its request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Body {
@@ -73,6 +81,18 @@ pub trait Route {
     type Request;
     /// The success reply type.
     type Reply;
+
+    /// Decode the body type declared for this status. None means no such success.
+    fn decode_success(status: u16, payload: &[u8]) -> Option<serde_json::Result<Self::Reply>>
+    where
+        Self::Reply: serde::de::DeserializeOwned,
+    {
+        let [response] = Self::INFO.responses else {
+            return None;
+        };
+        (response.status.parse::<u16>().ok() == Some(status))
+            .then(|| serde_json::from_slice(payload))
+    }
 }
 
 /// The list field of a route's request that holds at most `limit` items, and the list field of
@@ -152,9 +172,7 @@ use crate::sdk_routes::{
     SchemaDetailReply, SchemasListReply, VersionReply,
 };
 use crate::version::{AppFeaturesReply, AppVersionReply};
-#[cfg(feature = "schema")]
-use crate::write::{WritePending, WriteResult};
-use crate::write::{WriteReply, WriteRequest};
+use crate::write::{WritePending, WriteReply, WriteRequest, WriteResult};
 
 routes! {
     // App routes.
