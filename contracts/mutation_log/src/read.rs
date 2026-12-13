@@ -17,6 +17,7 @@
 //! `namespace` of a kind that has a fixed one. [`read_closed_entry`] accepts only that form.
 //! Every author function of this crate writes it.
 
+use serde::Deserialize;
 use serde_json::Value;
 use thiserror::Error;
 
@@ -60,28 +61,34 @@ pub fn unknown_kind(value: &Value) -> Option<String> {
     )
 }
 
-/// Read one signed entry from JSON, as every reader of stored or received entries does.
-///
-/// # Errors
-///
-/// [`EntryReadError::NewerLastDb`] for a kind this build does not know, and
-/// [`EntryReadError::Invalid`] for anything else that is not an entry.
-pub fn read_entry(value: Value) -> Result<SignedEntry, EntryReadError> {
+/// Decode one entry of a known kind and drop every field its kind does not have: the reading
+/// of relay protocol 1 ([`crate::v1`]).
+pub(crate) fn open_entry(value: Value) -> Result<SignedEntry, EntryReadError> {
     if let Some(kind) = unknown_kind(&value) {
         return Err(EntryReadError::NewerLastDb { kind });
     }
-    serde_json::from_value(value).map_err(|_| EntryReadError::Invalid)
+    crate::open_form::decode(value).map_err(|_| EntryReadError::Invalid)
+}
+
+/// serde decodes a `SignedEntry` with [`read_closed_entry`]: only the closed form is an entry.
+impl<'de> Deserialize<'de> for SignedEntry {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        read_closed_entry(&value).map_err(serde::de::Error::custom)
+    }
 }
 
 /// Read one signed entry from JSON and require its closed form.
 ///
 /// # Errors
 ///
-/// The errors of [`read_entry`], and [`EntryReadError::NotClosed`] when the JSON carries a
+/// [`EntryReadError::NewerLastDb`] for a kind this build does not know,
+/// [`EntryReadError::Invalid`] for anything else that is not an entry, and
+/// [`EntryReadError::NotClosed`] when the JSON carries a
 /// field its kind does not have, writes an absent field as `null`, writes a value in another
 /// form than the entry type does, or names another `namespace` than the fixed one of its kind.
 pub fn read_closed_entry(value: &Value) -> Result<SignedEntry, EntryReadError> {
-    let entry = read_entry(value.clone())?;
+    let entry = open_entry(value.clone())?;
     if let Some(fixed) = entry.kind().fixed_namespace() {
         if value.get("namespace").and_then(Value::as_str) != Some(fixed) {
             return Err(EntryReadError::NotClosed {

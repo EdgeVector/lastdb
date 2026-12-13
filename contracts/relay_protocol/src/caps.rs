@@ -5,8 +5,8 @@ use base64::Engine as _;
 
 use crate::decode_hex32;
 
-/// Lowest protocol version served under `/relay/v1/`.
-pub const MINIMUM_PROTOCOL_VERSION: u32 = 1;
+/// The protocol version a 426 `upgrade_required` answer names as the minimum.
+pub const MINIMUM_PROTOCOL_VERSION: u32 = 2;
 
 /// Maximum clock skew accepted on `X-LastDB-Issued-At`, in seconds.
 pub const SKEW_SECS: u64 = 60;
@@ -27,7 +27,7 @@ pub const MAX_BATCH_U32: u32 = 90;
 /// Maximum committed blobs returned by one `blob.list` page.
 pub const LIST_PAGE: usize = 1_000;
 
-/// Platform payload cap for any `/relay/v1/*` JSON request or response body (6 MiB).
+/// Platform payload cap for any relay JSON request or response body (6 MiB).
 pub const PLATFORM_PAYLOAD_MAX_BYTES: usize = 6 * 1024 * 1024;
 
 /// Maximum uncompressed byte budget for one outgoing log-segment batch (2 MiB).

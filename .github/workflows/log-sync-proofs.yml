@@ -118,6 +118,8 @@ jobs:
           export RELAY_URL="http://${ADDR}"
           export LASTDB_RELAY_PROBE_STREAMS=true
           export LASTDB_RELAY_PROBE_CLEANUP=false
+          # This run speaks relay protocol 2. The node proofs and the large file job speak protocol 1.
+          export LASTDB_RELAY_PROBE_PROTOCOL=2
           # The shared trim step runs on a reference_relay of the probe's own, which it restarts. The slow
           # download and slow upload steps run on five more, which slow their transfers.
           export LASTDB_RELAY_PROBE_RELAY_BIN="$PWD/target/release/reference_relay"

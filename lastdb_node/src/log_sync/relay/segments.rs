@@ -3,8 +3,9 @@
 
 use mutation_log::SignedEntry;
 use relay_protocol::{
-    decode_segment, LogAppend, LogAppendRequest, LogRead, LogReadAnswer, LogReadRequest, ReadItem,
-    SegmentAppend, SegmentRef, MAX_SEGMENT_BYTES,
+    v1::{decode_segment, LogRead},
+    LogAppend, LogAppendRequest, LogReadAnswer, LogReadRequest, ReadItem, SegmentAppend,
+    SegmentRef, MAX_SEGMENT_BYTES,
 };
 
 use futures::{FutureExt, StreamExt, TryStreamExt};
@@ -99,7 +100,7 @@ impl RelayClient {
         } = self
             .call_tracked::<LogRead>(&request)
             .await
-            .map(|(answer, _)| answer)
+            .map(|(answer, _)| answer.into_current())
             .map_err(|error| {
                 if error.status == Some(410) {
                     format!("{BEHIND_THE_TRIM}: {}", error.message)

@@ -276,7 +276,7 @@ async fn keep_grant(scope: &TrimScope<'_>, grant: &SignedEntry) -> ApiResult<()>
         .map_err(|_| ApiError::unavailable(error_fields::DATA_DIR))?;
     let hash = crate::heads::hash_of(grant)?;
     let bytes =
-        serde_json::to_vec(grant).map_err(|_| ApiError::unavailable(error_fields::STORAGE))?;
+        segment::entry_row(grant).ok_or_else(|| ApiError::unavailable(error_fields::STORAGE))?;
     atomic_write(&dir.join(format!("{hash}.json")), &bytes).await
 }
 

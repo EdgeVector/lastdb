@@ -19,6 +19,7 @@ mod handlers;
 mod heads;
 mod mailbox;
 mod presign;
+mod protocols;
 mod refusal;
 mod request_log;
 mod reset;
@@ -145,7 +146,7 @@ async fn serve(
     // lint:fn-size-ok the relay's one setup sequence (store, routes, listener); unchanged in
     // shape, one line longer since the revision header became fixed.
     let announced =
-        HeaderValue::from_str(&relay_protocol::revision()).map_err(|e| e.to_string())?;
+        HeaderValue::from_str(&relay_protocol::v1::revision()).map_err(|e| e.to_string())?;
     let store = Store::open(cli.data_dir.clone())
         .await
         .map_err(|e| format!("open data-dir: {e:?}"))?;
@@ -217,6 +218,38 @@ async fn serve(
             Route::DatabaseReset.path(),
             post(database_reset).layer(middleware::from_fn(run_detached)),
         )
+        // Protocol 1, served beside protocol 2 until no released LastDB speaks it.
+        .route(
+            relay_protocol::v1::path(Route::LogAppend),
+            post(log_append).layer(middleware::from_fn(run_detached)),
+        )
+        .route(relay_protocol::v1::path(Route::LogRead), post(log_read))
+        .route(
+            relay_protocol::v1::path(Route::LogStreams),
+            post(log_streams),
+        )
+        .route(
+            relay_protocol::v1::path(Route::LogChanged),
+            post(log_changed),
+        )
+        .route(
+            relay_protocol::v1::path(Route::LogTrim),
+            post(log_trim).layer(middleware::from_fn(run_detached)),
+        )
+        .route(
+            relay_protocol::v1::path(Route::BlobPut),
+            post(blob_put).layer(middleware::from_fn(run_detached)),
+        )
+        .route(relay_protocol::v1::path(Route::BlobGet), post(blob_get))
+        .route(relay_protocol::v1::path(Route::BlobList), post(blob_list))
+        .route(
+            relay_protocol::v1::path(Route::BlobDrop),
+            post(blob_drop).layer(middleware::from_fn(run_detached)),
+        )
+        .route(
+            relay_protocol::v1::path(Route::DatabaseReset),
+            post(database_reset).layer(middleware::from_fn(run_detached)),
+        )
         // The object-store stand-in behind the presigned URLs; not protocol routes.
         .route(
             &format!("{BLOB_UPLOAD_PATH}/{{database_id}}/{{token}}"),
@@ -255,20 +288,20 @@ async fn run_detached(request: Request, next: Next) -> Response {
     })
 }
 
-/// Every answer of a protocol route, a refusal included, names the contract revision this relay
-/// serves (`relay_protocol::answer_headers::REVISION`).
+/// Every answer of a protocol 1 route, a refusal included, names the last revision of protocol 1
+/// (`relay_protocol::v1::answer_headers::REVISION`). Protocol 2 has no such header.
 /// The object-store stand-in routes are not protocol routes and do not.
 async fn announce_revision(
     State(announced): State<HeaderValue>,
     request: Request,
     next: Next,
 ) -> Response {
-    let protocol = Route::from_path(request.uri().path()).is_some();
+    let protocol = relay_protocol::v1::route_from_path(request.uri().path()).is_some();
     let mut response = next.run(request).await;
     if protocol {
         response
             .headers_mut()
-            .insert(relay_protocol::answer_headers::REVISION, announced);
+            .insert(relay_protocol::v1::answer_headers::REVISION, announced);
     }
     response
 }

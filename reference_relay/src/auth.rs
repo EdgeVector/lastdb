@@ -30,5 +30,11 @@ pub(crate) fn verify_request(map: &HeaderMap, path: &str, body: &[u8]) -> ApiRes
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    relay_protocol::verify_request(&hdrs, path, body, now_secs).map_err(ApiError::from)
+    let verified = match crate::protocols::served(path) {
+        Some((crate::protocols::Served::V1, _)) => {
+            relay_protocol::v1::verify_request(&hdrs, path, body, now_secs)
+        }
+        _ => relay_protocol::verify_request(&hdrs, path, body, now_secs),
+    };
+    verified.map_err(ApiError::from)
 }

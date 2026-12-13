@@ -133,7 +133,7 @@ pub(in crate::log_sync) async fn inbox(store: &FoldDB) -> Result<Vec<SignedEntry
         let full = page.len() == PAGE;
         for (key, value) in page {
             found.push(
-                serde_json::from_slice(&value)
+                mutation_log::v1::from_slice(&value)
                     .map_err(|_| "an inbox row of this database is not valid".to_owned())?,
             );
             after = Some(key);

@@ -85,7 +85,8 @@ pub(crate) async fn auth_and_refuse(
     request: Request,
     next: Next,
 ) -> Response {
-    if request.method() != Method::POST || Route::from_path(request.uri().path()).is_none() {
+    let served = crate::protocols::served(request.uri().path());
+    if request.method() != Method::POST || served.is_none() {
         return next.run(request).await;
     }
     let (mut parts, body) = request.into_parts();
@@ -116,6 +117,11 @@ pub(crate) async fn auth_and_refuse(
         return ApiError::rate_limited(field).into_response();
     }
     parts.extensions.insert(caller);
+    let bytes = if served == Some((crate::protocols::Served::V1, Route::LogAppend)) {
+        crate::protocols::append_body(bytes.into())
+    } else {
+        bytes.into()
+    };
     next.run(Request::from_parts(parts, Body::from(bytes)))
         .await
 }

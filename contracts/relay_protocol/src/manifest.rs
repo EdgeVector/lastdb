@@ -28,15 +28,25 @@ pub struct SnapshotFileEntry {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SnapshotManifest {
-    /// Format version. Writers always name [`MANIFEST_VERSION`]; manifests stored by earlier
-    /// nodes omit it and read as that version. Their bytes are kept as stored, since a snapshot
-    /// entry names the manifest by digest.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub version: Option<u32>,
+    /// Format version, [`MANIFEST_VERSION`]. Every manifest written under this protocol names
+    /// it. A manifest stored before that has none: [`Self::read_stored`] reads it.
+    pub version: u32,
     /// Unique identifier for this upload. Two manifests of equal files still differ by it.
     pub upload_id: String,
     /// Listed files, ascending by path.
     pub files: Vec<SnapshotFileEntry>,
+}
+
+/// A manifest as stored. The one declared exception of this type: a manifest stored before
+/// manifests named their version has no `version`, and reads as [`MANIFEST_VERSION`]. Its
+/// stored bytes are kept, since a snapshot entry names the manifest by digest.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredManifest {
+    #[serde(default)]
+    version: Option<u32>,
+    upload_id: String,
+    files: Vec<SnapshotFileEntry>,
 }
 
 impl SnapshotManifest {
@@ -44,22 +54,34 @@ impl SnapshotManifest {
     #[must_use]
     pub const fn new(upload_id: String, files: Vec<SnapshotFileEntry>) -> Self {
         Self {
-            version: Some(MANIFEST_VERSION),
+            version: MANIFEST_VERSION,
             upload_id,
             files,
         }
     }
 
-    /// The bytes of a manifest a node uploads. A new manifest names its version: only a
-    /// manifest already stored may have none, and its stored bytes are never written again.
+    /// Read the bytes of a stored manifest. A manifest without `version` is one stored before
+    /// manifests named it, and is read as [`MANIFEST_VERSION`].
     ///
     /// # Errors
     ///
-    /// A message when the manifest names no version, or fails [`Self::validate_structure`].
+    /// A message when the bytes are not a manifest.
+    pub fn read_stored(bytes: &[u8]) -> Result<Self, String> {
+        let stored: StoredManifest =
+            serde_json::from_slice(bytes).map_err(|_| "not a snapshot manifest".to_owned())?;
+        Ok(Self {
+            version: stored.version.unwrap_or(MANIFEST_VERSION),
+            upload_id: stored.upload_id,
+            files: stored.files,
+        })
+    }
+
+    /// The bytes of a manifest a node uploads.
+    ///
+    /// # Errors
+    ///
+    /// A message when the manifest fails [`Self::validate_structure`].
     pub fn upload_bytes(&self) -> Result<Vec<u8>, String> {
-        if self.version != Some(MANIFEST_VERSION) {
-            return Err("a new snapshot manifest names its format version".into());
-        }
         self.validate_structure()?;
         serde_json::to_vec(self).map_err(|_| "cannot encode the manifest".to_owned())
     }
@@ -79,8 +101,11 @@ impl SnapshotManifest {
     ///
     /// Returns a descriptive message when the manifest violates any structural invariant.
     pub fn validate_structure(&self) -> Result<(), String> {
-        if let Some(version) = self.version.filter(|&v| v != MANIFEST_VERSION) {
-            return Err(format!("unsupported snapshot manifest version {version}"));
+        if self.version != MANIFEST_VERSION {
+            return Err(format!(
+                "unsupported snapshot manifest version {}",
+                self.version
+            ));
         }
         validate_entries_structure(&self.files)
     }

@@ -10,10 +10,9 @@ use app_identity_crypto::SigningKey;
 use bytes::Bytes;
 use mutation_log::{DatabaseId, DeviceId, SignedEntry};
 use relay_protocol::{
-    sign_request_headers, BlobGet, BlobGetAnswer, BlobGetRequest, BlobPut, BlobPutRequest,
-    BlobPutStage, Endpoint, LogAppend, LogAppendRequest, LogRead, LogReadRequest, LogStreams,
-    LogStreamsRequest, LogTrim, LogTrimAnswer, LogTrimRequest, ReadItem, SignInput, MAX_BATCH,
-    MAX_BATCH_U32,
+    BlobGet, BlobGetAnswer, BlobGetRequest, BlobPut, BlobPutRequest, BlobPutStage, Endpoint,
+    LogAppend, LogAppendRequest, LogRead, LogReadRequest, LogStreams, LogStreamsRequest, LogTrim,
+    LogTrimAnswer, LogTrimRequest, ReadItem, Route, SignInput, MAX_BATCH, MAX_BATCH_U32,
 };
 use serde_json::Value;
 
@@ -38,6 +37,21 @@ pub fn http_client() -> Result<reqwest::Client, String> {
 
 // One line of `log.streams`.
 pub use relay_protocol::StreamHead;
+
+/// The probe speaks relay protocol 2 with `LASTDB_RELAY_PROBE_PROTOCOL=2`, else 1, which every
+/// deployed relay serves. Only the path and the signed protocol differ; answers are the same.
+fn speaks_v2() -> bool {
+    std::env::var("LASTDB_RELAY_PROBE_PROTOCOL").is_ok_and(|protocol| protocol == "2")
+}
+
+/// The path of `route` under the protocol the probe speaks.
+fn route_path(route: Route) -> &'static str {
+    if speaks_v2() {
+        route.path()
+    } else {
+        relay_protocol::v1::path(route)
+    }
+}
 
 struct Failure {
     message: String,
@@ -85,7 +99,7 @@ impl RelayClient {
     /// Probe-only quarantine: `log.append` of raw JSON that cannot deserialize as
     /// `SignedEntry` (retired kinds, missing fields). Posts outside the typed request.
     pub async fn append_values(&self, values: &[Value]) -> Result<(), String> {
-        let path = LogAppend::ROUTE.path();
+        let path = route_path(LogAppend::ROUTE);
         for chunk in values.chunks(APPEND_BATCH) {
             let body = serde_json::json!({
                 "database_id": self.database_hex,
@@ -304,7 +318,7 @@ impl RelayClient {
         &self,
         request: &E::Request,
     ) -> Result<E::Answer, String> {
-        let path = E::ROUTE.path();
+        let path = route_path(E::ROUTE);
         let raw = serde_json::to_vec(request).map_err(|e| format!("encode body: {e}"))?;
         let mut last = String::new();
         for attempt in 0..ATTEMPTS {
@@ -356,7 +370,12 @@ impl RelayClient {
     /// [`relay_protocol::signed_message`] signed by this client's node key.
     fn sign_headers(&self, path: &str, raw: &[u8]) -> [(&'static str, String); 8] {
         let nonce = nonce_hex();
-        sign_request_headers(
+        let sign = if speaks_v2() {
+            relay_protocol::sign_request_headers
+        } else {
+            relay_protocol::v1::sign_request_headers
+        };
+        sign(
             &self.signing_key,
             &SignInput {
                 node_key: &self.node_key_hex,

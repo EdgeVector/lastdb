@@ -2,24 +2,27 @@
 //!
 //! A segment is a run of consecutive signed entries of one device stream whose bytes live in one
 //! blob. The relay stores one item for it, in the stream directory at `{last_seq}.json`, the same
-//! place an entry at `last_seq` would have. The item holds `{"segment": {...}}` and nothing of
+//! place an entry at `last_seq` would have. The item holds the segment and nothing of
 //! the entries. A read returns the item in its place in the stream, with the presigned URL of the
 //! blob, and the reader checks the entries it fetches.
 
 use std::path::PathBuf;
 
 use mutation_log::SignedEntry;
-use relay_protocol::{error_fields, SegmentAppend};
+use relay_protocol::{error_fields, SegmentAppend, StoredItem, StoredRow};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{ApiError, ApiResult};
 use crate::store::{atomic_write, EntryKey, Store};
 
-/// On-disk union: a signed entry, or a segment marker (`{"segment": ...}`).
+pub(crate) use relay_protocol::StoredSegment;
+
+/// One stored item of a stream: a signed entry, or a segment. On disk it is a
+/// `relay_protocol::StoredRow`; a file stored before rows named a version is still read.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(into = "StoredRow", try_from = "serde_json::Value")]
 pub(crate) enum StoredLogItem {
-    /// A log segment marker; quarantine shape kept as raw JSON on disk.
+    /// A log segment.
     Segment {
         /// The stored segment fields.
         segment: StoredSegment,
@@ -28,30 +31,37 @@ pub(crate) enum StoredLogItem {
     Entry(Box<SignedEntry>),
 }
 
-/// The `segment` of a stored segment item (storage, not the wire): the appended segment and its
-/// writer. A read answers it as a `relay_protocol::SegmentRef` with the presigned URL of its blob.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct StoredSegment {
-    pub(crate) node_key: String,
-    pub(crate) device_id: String,
-    pub(crate) first_seq: u64,
-    pub(crate) last_seq: u64,
-    pub(crate) last_hash: String,
-    pub(crate) sha256: String,
-    pub(crate) bytes: u64,
+impl From<StoredLogItem> for StoredRow {
+    fn from(item: StoredLogItem) -> Self {
+        match item {
+            StoredLogItem::Segment { segment } => StoredItem::Segment(segment),
+            StoredLogItem::Entry(entry) => StoredItem::Entry(entry),
+        }
+        .into()
+    }
 }
 
-impl StoredSegment {
-    fn new(node_key: &str, segment: &SegmentAppend) -> Self {
-        Self {
-            node_key: node_key.to_owned(),
-            device_id: segment.device_id.clone(),
-            first_seq: segment.first_seq,
-            last_seq: segment.last_seq,
-            last_hash: segment.last_hash.clone(),
-            sha256: segment.sha256.clone(),
-            bytes: segment.bytes,
-        }
+impl TryFrom<serde_json::Value> for StoredLogItem {
+    type Error = String;
+
+    fn try_from(value: serde_json::Value) -> Result<Self, String> {
+        Ok(match StoredRow::read_stored(value)? {
+            StoredItem::Segment(segment) => Self::Segment { segment },
+            StoredItem::Entry(entry) => Self::Entry(entry),
+        })
+    }
+}
+
+/// The bytes of the row a relay stores for `entry`.
+pub(crate) fn entry_row(entry: &SignedEntry) -> Option<Vec<u8>> {
+    serde_json::to_vec(&StoredRow::of_entry(entry.clone())).ok()
+}
+
+/// The entry a stored file holds, or `None` for a segment or a file that is no stored row.
+pub(crate) fn stored_entry(bytes: &[u8]) -> Option<SignedEntry> {
+    match serde_json::from_slice::<StoredLogItem>(bytes).ok()? {
+        StoredLogItem::Entry(entry) => Some(*entry),
+        StoredLogItem::Segment { .. } => None,
     }
 }
 

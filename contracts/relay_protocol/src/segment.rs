@@ -70,6 +70,16 @@ pub fn encode_segment(entries: &[&SignedEntry]) -> Result<EncodedSegment, String
 ///
 /// Returns a descriptive error naming `segment.sha256` if any framing or metadata check fails.
 pub fn decode_segment(segment: &SegmentRef, bytes: &[u8]) -> Result<Vec<SignedEntry>, String> {
+    decode_segment_with(segment, bytes, |line| serde_json::from_slice(line).ok())
+}
+
+/// [`decode_segment`] with the reader of one line: an entry, or `None` for a line that is not
+/// one.
+pub(crate) fn decode_segment_with(
+    segment: &SegmentRef,
+    bytes: &[u8],
+    read: fn(&[u8]) -> Option<SignedEntry>,
+) -> Result<Vec<SignedEntry>, String> {
     let bad = |what: &str| format!("log segment {}: {what}", segment.sha256);
     if segment.bytes == 0 || segment.bytes > MAX_SEGMENT_BYTES {
         return Err(bad("has an unusable length"));
@@ -88,8 +98,7 @@ pub fn decode_segment(segment: &SegmentRef, bytes: &[u8]) -> Result<Vec<SignedEn
         .split(|byte| *byte == b'\n')
         .enumerate()
     {
-        let entry: SignedEntry =
-            serde_json::from_slice(line).map_err(|_| bad("holds an invalid entry"))?;
+        let entry = read(line).ok_or_else(|| bad("holds an invalid entry"))?;
         let header = entry.header();
         if header.node_key.to_hex() != segment.node_key
             || header.device_id.to_hex() != segment.device_id

@@ -101,20 +101,23 @@ rejects any **member** (non-owner) `data` entry whose
 ## Surface
 
 ```
-POST /relay/v1/log/append
-POST /relay/v1/log/read
-POST /relay/v1/log/streams
-POST /relay/v1/log/trim
-POST /relay/v1/blob/put
-POST /relay/v1/blob/get
-POST /relay/v1/blob/list
-POST /relay/v1/blob/drop
-POST /relay/v1/database/reset
-POST /relay/v1/log/changed
+POST /relay/v2/log/append
+POST /relay/v2/log/read
+POST /relay/v2/log/streams
+POST /relay/v2/log/trim
+POST /relay/v2/blob/put
+POST /relay/v2/blob/get
+POST /relay/v2/blob/list
+POST /relay/v2/blob/drop
+POST /relay/v2/database/reset
+POST /relay/v2/log/changed
 ```
 
+These are the routes of protocol 2. Protocol 1 has the same routes under `/relay/v1/`; see
+"Protocol 1" under "Contract rule" for what differs. A request names the protocol of its path.
+
 Batching/caps match cloud-api. **Every** relay request is signed
-(`nodeSignature` + `X-LastDB-Relay-Protocol: 1`), including reads.
+(`nodeSignature` + `X-LastDB-Relay-Protocol`), including reads.
 A node also sends `User-Agent: lastdb/<build version>` (`relay_protocol::user_agent`). It is not
 signed and grants nothing; a relay logs it with every refusal and failure, so a failure names the
 version that caused it.
@@ -128,7 +131,7 @@ is computed by `relay_protocol::sign_request_headers` and verified by `relay_pro
 
 | Header | Role |
 |---|---|
-| `X-LastDB-Relay-Protocol` | `"1"` (`relay_protocol::PROTOCOL`); any other value → **426** `upgrade_required` |
+| `X-LastDB-Relay-Protocol` | the protocol of the path: `"2"` (`relay_protocol::PROTOCOL`) under `/relay/v2/`, `"1"` under `/relay/v1/`; any other value → **426** `upgrade_required` |
 | `X-LastDB-Node-Key` | caller’s non-weak Ed25519 public key (64 lowercase hex) |
 | `X-LastDB-Database-Id` | target database id (64 lowercase hex, must match body `database_id`) |
 | `X-LastDB-Device-Id` | caller’s device stream id (64 lowercase hex; required header, not signed or grant-gated) |
@@ -493,9 +496,10 @@ the entry is appended).
   internal `encode_snapshot`). All integers big-endian; `entry_hash = SHA-256(signed_bytes ‖ signature_raw_64)` as for every kind.
 - **Order value:** the normal rule, and above every `order` in `through`. A
   personal snapshot entry cites only the birth in `seen_heads`.
-- **The manifest** is `relay_protocol::SnapshotManifest`, JSON `{ "version"?: 1, "upload_id":
-  "<uuid>", "files": [ { "path", "bytes", "sha256" } ] }` (`version` omitted on legacy v1
-  manifests for rollout compatibility): the files under the data directory
+- **The manifest** is `relay_protocol::SnapshotManifest`, JSON `{ "version": 1, "upload_id":
+  "<uuid>", "files": [ { "path", "bytes", "sha256" } ] }` (`version` is required; the one
+  exception is a manifest stored before manifests named it, which `SnapshotManifest::read_stored`
+  reads as version 1 and whose stored bytes are kept): the files under the data directory
   (`laststore-pack-node-v1`, and `disk-run/` and `disk-cas/` with `CURRENT`,
   `laststore-run-home-v2` and `runs/<uuid>.ldrun`). Each file is a blob named by
   its own SHA-256. The files are encrypted at rest by the store, so they travel
@@ -683,7 +687,7 @@ an accepted `bundle` (or other entry) is invalid; nodes ignore it.
 
 ### `database.reset`
 
-Revision 9 (`Feature::DatabaseReset`). `POST /relay/v1/database/reset` with
+`POST /relay/v2/database/reset` with
 `{database_id, heads}` erases everything a relay holds of one personal database and
 keeps no tombstone, so the next `birth` of the same id is a first birth. It exists for a
 home copied across a home format change (`lastdb home`): the copy keeps the node identity
@@ -709,7 +713,7 @@ only as the first step of a first snapshot.
 
 ### `log.changed`
 
-Revision 10 (`Feature::ChangedDatabases`). `POST /relay/v1/log/changed` with
+`POST /relay/v2/log/changed` with
 `{database_id, databases}` answers one version for each of up to `MAX_CHANGED_DATABASES`
 (64) databases in one signed request, so a node that holds several databases (a phone with
 Family and Friends) asks once which of them moved instead of running a turn for each.
@@ -825,18 +829,46 @@ digest and length answers like the first.
 
 ## Contract rule
 
-Within protocol `1` (`/relay/v1/`) a change may only add: a new route, a new optional
-request field, a new answer field, a new error code. A removed or renamed field, a field
-made required, a changed type or a removed route is a breaking change and needs protocol
-`2` under `/relay/v2/`, served beside v1 until no client sends v1.
+The protocol is `relay_protocol::PROTOCOL`, `2`, under `/relay/v2/`. Within one protocol a
+change may only add: a new route, a new optional request field, a new answer field, a new error
+code. A removed or renamed field, a field made required, a changed type or a removed route is
+the next protocol under its own path prefix, served beside the one before it until no released
+LastDB speaks that one.
 
 - Request and answer types refuse fields they do not know (`deny_unknown_fields`). A relay
   never silently drops what a newer node asked for, and a node never silently drops what a
   newer relay answered.
-- The version of the contract is `relay_protocol::PROTOCOL` and nothing else. A node does not
-  read `X-LastDB-Relay-Revision` and reports no relay revision. The header and
-  `relay_protocol::REVISION` are still declared on every answer of protocol `1`; no check and
-  no program depends on them.
+- A signed entry is closed too: serde reads a `SignedEntry` only in its closed form
+  (`mutation_log::read_closed_entry`): every field of its kind and no other, no `null` for an
+  absent field, and the kind's own name as the `namespace` of a kind that has a fixed one. The
+  schema says the same (`additionalProperties: false` on every kind and on every object inside
+  an entry).
+- The version of the contract is `relay_protocol::PROTOCOL` and nothing else. There is no
+  revision within a protocol, and a relay announces none.
+- A relay stores the entry its writer signed, in its closed form, under a row that names its
+  own version: `relay_protocol::StoredRow`, `{"row": 1, "entry": {...}}` or `{"row": 1,
+  "segment": {...}}`. The one exception is a row stored before rows named a version (a bare
+  entry, or `{"segment": {...}}`), which `StoredRow::read_stored` reads.
+
+### Protocol 1
+
+Protocol 1 (`/relay/v1/`, `X-LastDB-Relay-Protocol: 1`) is `relay_protocol::v1` and
+`mutation_log::v1`. It is frozen: `contracts/relay_protocol/v1/lastdb-cloud-relay-v1.openapi.json`
+is its document as it was when protocol 2 began, and `relay-v1-pin-proof` (job `contracts`)
+fails when the `v1` modules no longer give it. It differs from protocol 2 in this and nothing
+else:
+
+- the path prefix and the protocol value, which the request signature covers;
+- every answer names a revision in `X-LastDB-Relay-Revision` (`1.13`, the last one);
+- a signed entry is read openly: a field its kind does not have is dropped;
+- a snapshot manifest may leave out `version`.
+
+The bytes an entry signature covers, the entry hash and the JSON an entry is written as are the
+same in both protocols, so an entry stored under protocol 1 in its closed form is an entry of
+protocol 2 unchanged. A relay serves both side by side. Protocol 1 is retired when no released
+LastDB speaks it: the `v1` modules, the pinned document and its proof are deleted, and nothing
+of protocol 2 changes.
+
 - LastDB Cloud serves everything a released node speaks. A node that names a protocol the relay
   does not serve gets 426 `upgrade_required`, holds the sync of that database and reports
   "Upgrade LastDB".
@@ -846,7 +878,8 @@ made required, a changed type or a removed route is a breaking change and needs 
   LastDB. It is never read as a damaged answer and never skipped.
 - The signing layouts have committed vectors, `contracts/relay_protocol/vectors/signing.json`:
   the bytes an entry signature covers for every kind, the entry hash, and the message and
-  signature of a relay request. `relay-signing-vectors-proof` checks them in the `contracts`
+  signature of a relay request under each protocol. The same entry vectors are read with the
+  readers of both protocols. `relay-signing-vectors-proof` checks them in the `contracts`
   job.
 - `ci-required` job `contracts` regenerates `contracts/snapshots/lastdb-cloud-relay.openapi.json`
   and fails when the committed file differs. Within one `PROTOCOL` what exists in that document

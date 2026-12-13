@@ -13,9 +13,8 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 
 use fold_db::storage::disk_pack::snapshot::DatabaseSnapshot;
-pub(super) use relay_protocol::{
-    SnapshotFileEntry as FileEntry, SnapshotManifest as Manifest, MANIFEST_LIMIT,
-};
+pub(super) use relay_protocol::v1::SnapshotManifest as Manifest;
+pub(super) use relay_protocol::{SnapshotFileEntry as FileEntry, MANIFEST_LIMIT};
 use sha2::{Digest, Sha256};
 
 /// Hash every file of the frozen database, one at a time and in chunks.

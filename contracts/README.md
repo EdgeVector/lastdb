@@ -54,7 +54,7 @@ Who checks which number:
 | Path | Contract | Generated Snapshot(s) |
 |---|---|---|
 | `contracts/lastdb_api/` | The LastDB wire format: every route of the app socket (`/v1/*`, `/v1/x/*`) and the owner socket (`/health`, `/api/*`, `/api/databases/{database}/*`) as a marker type in `route.rs` (`ROUTES`), every request and reply body, the one `ErrorEnvelope`, the app manifest (`AppManifest`), the launch environment (`LaunchEnvironment`), versions, capabilities, extensions, and limits | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json`, `lastdb-api-surface.json` |
-| `contracts/relay_protocol/` | LastDB Cloud Relay v1 HTTP routes as marker types in `ROUTES`, headers, bodies, errors, `SnapshotManifest`, the revision a relay announces, and trim/drop rules; OpenAPI `paths` come from `ROUTES` | `lastdb-cloud-relay.openapi.json` |
+| `contracts/relay_protocol/` | The relay protocol (protocol 2, `/relay/v2/`): HTTP routes as marker types in `ROUTES`, headers, bodies, errors, `SnapshotManifest`, the stored row (`StoredRow`), and trim/drop rules; OpenAPI `paths` come from `ROUTES`. `relay_protocol::v1` is protocol 1 (`/relay/v1/`), frozen and pinned by `v1/lastdb-cloud-relay-v1.openapi.json` (`relay-v1-pin-proof`) | `lastdb-cloud-relay.openapi.json` |
 | `contracts/mutation_log/` | Signed log entry wire format (`SignedEntry`, 9 kinds), its closed form and the one outcome of an unknown kind (`read_closed_entry`, `EntryReadError::NewerLastDb`), binary signing layout (vectors in `contracts/relay_protocol/vectors/signing.json`), `AcceptEntry`, and grant book | Embedded into `lastdb-cloud-relay.openapi.json` via feature `schema` |
 | `contracts/lastdb_cloud_api/` | Non-relay LastDB Cloud HTTP API as marker types in `route.rs` (`ROUTES`): device self-registration, billing/payments, developer API keys (including `POST /api/developer/validate-key`), anonymous `POST /v1/usage` (`usage_events::UsageEvent`), app registry publish/inspect/withdraw, signed static list/rank/node release documents, and contract-only encrypted mailbox upload (`mailbox.rs`; paid accounts; write-once `m/<address>`, owner-bound `d/<address>`, address-bound vouchers; public read URLs). Every refusal is the one `CloudApiError` (`error.rs`). The validated account scalars (`scalar.rs`: account identity, 64-hex id and digest, decimal integer) have no route of their own. OpenAPI `paths` come from `ROUTES`. | `lastdb-cloud.openapi.json` |
 | `contracts/usage_events/` | The one allowlist of anonymous usage events: each event, key and value comes from a fixed list, and nothing holds free text. The client builds every event through it and LastDB Cloud rejects any other. | In `lastdb-cloud.openapi.json` as the body of `POST /v1/usage` |
@@ -176,13 +176,13 @@ These exist, and no others:
 The rules above are the target. These parts of this repository do not meet them yet; each
 changes a snapshot, so each moves its contract's number when it lands:
 
-- The readers of `SignedEntry` and the snapshot body in `mutation_log` accept unknown fields.
-  The closed form is defined and checked (`mutation_log::read_closed_entry`, `entry_audit
-  closed`); the wire type and its schema are not closed.
-- `relay_protocol::REVISION` and the `X-LastDB-Relay-Revision` answer header are still declared
-  and sent. No node reads them.
-- The schema of `SnapshotManifest` lists `version` as optional. A node writes it on every new
-  manifest (`SnapshotManifest::upload_bytes`).
+- Relay protocol 2 is closed (`SignedEntry` and everything inside it, no revision, a required
+  manifest `version`, a versioned stored row), and the reference relay serves it beside protocol
+  1. A node still speaks protocol 1 (`relay_protocol::v1`, `mutation_log::v1`), which reads an
+  entry openly, and LastDB Cloud serves protocol 1 only. A node moves to protocol 2 after
+  LastDB Cloud serves it and the entries stored in PROD pass `entry_audit closed`. The `v1`
+  modules, `contracts/relay_protocol/v1/` and `relay-v1-pin-proof` are deleted when no released
+  LastDB speaks protocol 1.
 - A developer API key has two spellings, `ldc_` and the older `em_`. The node and LastDB Cloud
   accept both until every `em_` key in use is replaced; then the `em_` spelling is removed
   from both in one Cloud API version.

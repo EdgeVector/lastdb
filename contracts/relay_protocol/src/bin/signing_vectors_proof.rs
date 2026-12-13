@@ -8,17 +8,23 @@
 //! relay request: the signed message, the signature and the request headers are the committed
 //! ones, and the contract's verifier admits them. Then the one outcome of an entry kind this
 //! build does not know, and the refusals of the closed form.
+//!
+//! A request vector names its protocol: the signed message of a request holds the path and the
+//! protocol, so protocol 1 and protocol 2 have vectors of their own, each checked with the
+//! functions of its protocol. A signed entry is the same under both: the same entry vectors are
+//! read with the closed reader of protocol 2 and the open reader of protocol 1, and both give
+//! the same entry, so the same signed bytes and the same hash.
 
 use std::collections::BTreeSet;
 
 use app_identity_crypto::{hex_lower, SigningKey};
 use mutation_log::{
-    entry_hash, read_closed_entry, read_entry, sign_entry, signed_bytes, verify_birth,
+    entry_hash, read_closed_entry, sign_entry, signed_bytes, v1::read_entry, verify_birth,
     verify_entry_signature, DatabaseId, EntryKind, EntryReadError, SignedEntry,
 };
 use relay_protocol::{
-    decode_hex32, headers, newer_kind_in_read, newer_kind_in_segment, sign_request_headers,
-    signed_message, verify_request, RequestHeaders, Route, SignInput,
+    decode_hex32, headers, newer_kind_in_read, newer_kind_in_segment, v1, Refusal, RequestHeaders,
+    Route, SignInput, VerifiedCaller,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -67,6 +73,7 @@ struct EntryVector {
 #[serde(deny_unknown_fields)]
 struct RequestVector {
     name: String,
+    protocol: String,
     path: String,
     node_key: String,
     database_id: String,
@@ -100,6 +107,11 @@ fn check_entry(
         Ok(entry) => entry,
         Err(error) => panic!("{name}: {error}"),
     };
+    assert_eq!(
+        read_entry(vector.entry.clone()).as_ref(),
+        Ok(&entry),
+        "{name}: protocol 1 reads another entry than protocol 2"
+    );
     let Ok(bytes) = signed_bytes(&entry) else {
         panic!("{name}: the signed bytes cannot be built");
     };
@@ -137,15 +149,47 @@ fn check_entry(
     entry.kind()
 }
 
+/// The functions of one protocol.
+struct Protocol {
+    name: &'static str,
+    route: fn(&str) -> Option<Route>,
+    message: fn(&str, &str, &str, &str, &str, &str) -> String,
+    sign: fn(&SigningKey, &SignInput<'_>) -> [(&'static str, String); 8],
+    verify: fn(&RequestHeaders<'_>, &str, &[u8], u64) -> Result<VerifiedCaller, Refusal>,
+}
+
+const PROTOCOLS: [Protocol; 2] = [
+    Protocol {
+        name: relay_protocol::PROTOCOL,
+        route: Route::from_path,
+        message: relay_protocol::signed_message,
+        sign: relay_protocol::sign_request_headers,
+        verify: relay_protocol::verify_request,
+    },
+    Protocol {
+        name: v1::PROTOCOL,
+        route: v1::route_from_path,
+        message: v1::signed_message,
+        sign: v1::sign_request_headers,
+        verify: v1::verify_request,
+    },
+];
+
 fn check_request(vector: &RequestVector, node: &SigningKey) {
     let name = vector.name.as_str();
+    let Some(protocol) = PROTOCOLS
+        .iter()
+        .find(|protocol| protocol.name == vector.protocol)
+    else {
+        panic!("{name}: no such protocol");
+    };
     assert!(
-        Route::from_path(&vector.path).is_some(),
+        (protocol.route)(&vector.path).is_some(),
         "{name}: not a route"
     );
     let body = vector.body.as_bytes();
     let issued_at = vector.issued_at.to_string();
-    let message = signed_message(
+    let message = (protocol.message)(
         &vector.path,
         &vector.node_key,
         &vector.database_id,
@@ -157,7 +201,7 @@ fn check_request(vector: &RequestVector, node: &SigningKey) {
         message, vector.message,
         "{name}: the signed message changed"
     );
-    let signed = sign_request_headers(
+    let signed = (protocol.sign)(
         node,
         &SignInput {
             node_key: &vector.node_key,
@@ -189,7 +233,8 @@ fn check_request(vector: &RequestVector, node: &SigningKey) {
         nonce: header(headers::NONCE),
         signature: header(headers::SIGNATURE),
     };
-    let Ok(caller) = verify_request(&sent, &vector.path, body, vector.issued_at) else {
+    assert_eq!(header(headers::PROTOCOL), Some(protocol.name));
+    let Ok(caller) = (protocol.verify)(&sent, &vector.path, body, vector.issued_at) else {
         panic!("{name}: the verifier refused the committed request");
     };
     assert_eq!(
@@ -200,9 +245,17 @@ fn check_request(vector: &RequestVector, node: &SigningKey) {
     let mut other = body.to_vec();
     other.push(b' ');
     assert!(
-        verify_request(&sent, &vector.path, &other, vector.issued_at).is_err(),
+        (protocol.verify)(&sent, &vector.path, &other, vector.issued_at).is_err(),
         "{name}: the verifier admitted another body"
     );
+    for other in PROTOCOLS.iter().filter(|other| other.name != protocol.name) {
+        let refused = (other.verify)(&sent, &vector.path, body, vector.issued_at);
+        assert!(
+            refused.is_err_and(|refusal| refusal.code.status() == 426),
+            "{name}: protocol {} did not answer 426",
+            other.name
+        );
+    }
 }
 
 /// `entry` with `field` set to `value`.
@@ -222,6 +275,13 @@ fn check_unknown_kind(known: &Value) {
             kind: "tally".to_owned()
         }),
         "an entry of a kind this build does not know has one outcome"
+    );
+    assert_eq!(
+        read_closed_entry(&newer),
+        Err(EntryReadError::NewerLastDb {
+            kind: "tally".to_owned()
+        }),
+        "the closed reader has the same outcome"
     );
     assert!(read_entry(known.clone()).is_ok(), "a known kind reads");
     let read = |entries: &[&Value]| {
@@ -248,6 +308,18 @@ fn not_closed(value: &Value) -> bool {
 }
 
 fn check_closed_form(birth: &Value, data: &Value) {
+    let extra = with(birth, "extra", Value::from(1));
+    assert!(
+        serde_json::from_value::<SignedEntry>(extra.clone()).is_err(),
+        "protocol 2 refuses an entry with an unknown field"
+    );
+    assert_eq!(
+        serde_json::from_value::<v1::SignedEntry>(extra)
+            .ok()
+            .map(|entry| entry.0),
+        read_closed_entry(birth).ok(),
+        "protocol 1 drops an unknown field"
+    );
     assert!(
         not_closed(&with(birth, "extra", Value::from(1))),
         "an unknown field is not the closed form"
@@ -282,7 +354,16 @@ fn main() {
     for vector in &vectors.requests {
         check_request(vector, &node);
     }
-    assert!(!vectors.requests.is_empty(), "no request vector");
+    for protocol in &PROTOCOLS {
+        assert!(
+            vectors
+                .requests
+                .iter()
+                .any(|vector| vector.protocol == protocol.name),
+            "protocol {} has no request vector",
+            protocol.name
+        );
+    }
 
     let entry_of = |kind: EntryKind| {
         vectors
@@ -296,7 +377,7 @@ fn main() {
     check_closed_form(entry_of(EntryKind::Birth), entry_of(EntryKind::Data));
 
     println!(
-        "relay signing vectors proof: {} signed entries of {} kinds and {} relay requests match the committed bytes",
+        "relay signing vectors proof: {} signed entries of {} kinds (the same bytes under protocol 1 and 2) and {} relay requests of protocols 2 and 1 match the committed bytes",
         vectors.entries.len(),
         kinds.len(),
         vectors.requests.len()

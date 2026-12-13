@@ -8,7 +8,7 @@ use base64::Engine as _;
 use mutation_log::NodeKey;
 use sha2::{Digest, Sha256};
 
-use crate::{error_fields, headers, is_hex64, signed_message, Refusal, PROTOCOL, SKEW_SECS};
+use crate::{error_fields, headers, is_hex64, Refusal, PROTOCOL, SKEW_SECS};
 
 /// Exact length of an unpadded base64url-encoded 64-byte Ed25519 signature.
 const SIGNATURE_B64_LEN: usize = 86;
@@ -38,20 +38,39 @@ pub fn sign_request_headers(
     key: &SigningKey,
     input: &SignInput<'_>,
 ) -> [(&'static str, String); 8] {
+    sign_for(PROTOCOL, key, input)
+}
+
+/// The message a request signature covers under `protocol`. `fields` are the node key, the
+/// database id, the SHA-256 of the body in hex, the issue time and the nonce.
+pub(crate) fn message_for(protocol: &str, path: &str, fields: [&str; 5]) -> String {
+    let [node_key, database_id, body_sha256_hex, issued_at, nonce] = fields;
+    format!("POST\n{path}\n{protocol}\n{node_key}\n{database_id}\n{body_sha256_hex}\n{issued_at}\n{nonce}")
+}
+
+/// [`sign_request_headers`] for a request that names `protocol`.
+pub(crate) fn sign_for(
+    protocol: &'static str,
+    key: &SigningKey,
+    input: &SignInput<'_>,
+) -> [(&'static str, String); 8] {
     let issued_at = input.issued_at_secs.to_string();
     let body_hash = hex_lower(&Sha256::digest(input.body));
-    let message = signed_message(
+    let message = message_for(
+        protocol,
         input.path,
-        input.node_key,
-        input.database_id,
-        &body_hash,
-        &issued_at,
-        input.nonce,
+        [
+            input.node_key,
+            input.database_id,
+            &body_hash,
+            &issued_at,
+            input.nonce,
+        ],
     );
     let sig = sign(key, message.as_bytes());
     let signature = URL_SAFE_NO_PAD.encode(sig);
     [
-        (headers::PROTOCOL, PROTOCOL.to_owned()),
+        (headers::PROTOCOL, protocol.to_owned()),
         (headers::NODE_KEY, input.node_key.to_owned()),
         (headers::DATABASE_ID, input.database_id.to_owned()),
         (headers::DEVICE_ID, input.device_id.to_owned()),
@@ -128,10 +147,22 @@ pub fn verify_request(
     body: &[u8],
     now_secs: u64,
 ) -> Result<VerifiedCaller, Refusal> {
+    verify_for(PROTOCOL, hdrs, path, body, now_secs)
+}
+
+/// [`verify_request`] for a route served under `served`: a request that names another protocol
+/// is answered 426.
+pub(crate) fn verify_for(
+    served: &str,
+    hdrs: &RequestHeaders<'_>,
+    path: &str,
+    body: &[u8],
+    now_secs: u64,
+) -> Result<VerifiedCaller, Refusal> {
     let protocol = hdrs
         .protocol
         .ok_or_else(|| Refusal::unauthorized(error_fields::RELAY_PROTOCOL))?;
-    if protocol != PROTOCOL {
+    if protocol != served {
         return Err(Refusal::upgrade_required(error_fields::REQUEST_PROTOCOL));
     }
     let node_key = hdrs
@@ -165,7 +196,11 @@ pub fn verify_request(
     }
     let sig = decode_signature(signature)?;
     let body_hash = hex_lower(&Sha256::digest(body));
-    let message = signed_message(path, node_key, database_id, &body_hash, issued_at, nonce);
+    let message = message_for(
+        served,
+        path,
+        [node_key, database_id, &body_hash, issued_at, nonce],
+    );
     verify(&vk, &sig, message.as_bytes())
         .map_err(|_| Refusal::unauthorized(error_fields::SIGNATURE))?;
 
