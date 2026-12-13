@@ -218,17 +218,44 @@ fn combine_accept_errors(
     }
 }
 
+/// End a start that received the stop signal before it served anything: no socket is bound and
+/// no task runs, so the stores close and the receipt says so. The next start goes on with
+/// what this one left (`personal::catch_up`).
+fn stop_before_serving(
+    rt: &tokio::runtime::Runtime,
+    home: &Path,
+    host: &Host,
+    signal_task: &JoinHandle<()>,
+) -> Result<(), String> {
+    shutdown::stage("databases closed", || close_stores(rt, host))?;
+    shutdown::stage("receipt written", || {
+        host::write_shutdown_flush_receipt(home, std::process::id(), host.process_start_ts)
+            .map_err(|e| format!("could not write shutdown flush proof: {e}"))
+    })?;
+    signal_task.abort();
+    println!("lastdbd: shutdown signal received before the node served, exiting");
+    Ok(())
+}
+
 fn serve_node(
     rt: tokio::runtime::Runtime,
     home: &Path,
     sock_path: Option<PathBuf>,
 ) -> Result<(), String> {
     let home_lock = host::lock_home(home)?;
+    // The stop signals are taken before a store opens. A start can take as long as a catch-up
+    // takes, and a restart in place is such a start in the process the owner already watches:
+    // a stop signal that arrives in it must end the node with closed stores and a receipt,
+    // and not kill it between two steps of the catch-up.
+    let stop = Arc::new(AtomicBool::new(false));
+    let signal_task = spawn_stop_signals(&rt, &stop)?;
     let mut host = boot(&rt, home)?;
     catch_up_at_start(&rt, &host)?;
     // A snapshot installed beside a store moves in before that store opens. Nothing is served
     // yet, so nothing else holds a store: close every store, open them again, and adopt.
-    while lastdb_node::snapshot_move::take_waiting() {
+    // A start that was told to stop leaves the snapshot where it waits: the next start moves
+    // it in.
+    while !shutdown::stop_requested() && lastdb_node::snapshot_move::take_waiting() {
         let folders = close_stores(&rt, &host)?;
         drop(host);
         // A store lets go of its files when its last handle drops. No store opens again, and
@@ -246,20 +273,21 @@ fn serve_node(
         host = boot(&rt, home)?;
         catch_up_at_start(&rt, &host)?;
     }
+    if shutdown::stop_requested() {
+        return stop_before_serving(&rt, home, &host, &signal_task);
+    }
     if lastdb_node::soft_restart::requested() {
         // The start itself asked for a restart in place: close every store, and `main` runs
         // the program again.
         close_stores(&rt, &host)?;
         return Ok(());
     }
-    let stop = Arc::new(AtomicBool::new(false));
     let target_sock = sock_path.unwrap_or_else(|| home.join(lastdb_uds::SOCKET_FILE_NAME));
     let app_sock = target_sock.with_file_name(lastdb_uds::APP_SOCKET_FILE_NAME);
     let socket = UdsSocket::bind_at(target_sock)
         .map_err(|e| format!("failed to bind socket in {}: {e}", home.display()))?;
     let app_socket = UdsSocket::bind_at(app_sock)
         .map_err(|e| format!("failed to bind app socket in {}: {e}", home.display()))?;
-    let signal_task = spawn_stop_signals(&rt, &stop)?;
     println!("lastdbd serving the owner socket");
     let pool = UdsWorkerPool::from_env();
     let _ = host.uds_workers.set(pool.clone());
