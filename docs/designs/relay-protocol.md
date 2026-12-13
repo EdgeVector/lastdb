@@ -865,7 +865,10 @@ else:
 
 The bytes an entry signature covers, the entry hash and the JSON an entry is written as are the
 same in both protocols, so an entry stored under protocol 1 in its closed form is an entry of
-protocol 2 unchanged. A relay serves both side by side. Protocol 1 is retired when no released
+protocol 2 unchanged. A relay serves both side by side. The node of this repository speaks
+protocol 2 only: every request goes to `/relay/v2/` and names protocol `2`, it reads no revision
+header, and every entry it sends or reads is in its closed form. Protocol 1 is served for the
+LastDB builds released before it, which speak only protocol 1. Protocol 1 is retired when no released
 LastDB speaks it: the `v1` modules, the pinned document and its proof are deleted, and nothing
 of protocol 2 changes.
 

@@ -132,7 +132,7 @@ pub(in crate::log_sync::personal) async fn apply_spooled(
             if item.sequence > through {
                 return Ok(());
             }
-            let entry = mutation_log::v1::from_slice(&item.signed)
+            let entry = serde_json::from_slice::<mutation_log::SignedEntry>(&item.signed)
                 .map_err(|_| "a spool entry is not a signed entry of this device".to_owned())?;
             cursor.spooled = item.file.map(|file| file.path);
             if !apply_entry(ctx, client, &mut cursor, &entry, &mut applied).await? {

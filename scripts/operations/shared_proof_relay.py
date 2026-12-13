@@ -31,7 +31,7 @@ def signer(member, database):
 def held_entries(relay, member, database):
     """Every entry the relay still holds of the streams `member` writes, and the segment blobs that hold them."""
     device, node = signer(member, database), node_hex(member)
-    status, answer = relay_post(relay, device, database, node, "/relay/v1/log/streams",
+    status, answer = relay_post(relay, device, database, node, "/relay/v2/log/streams",
                                 {"database_id": database, "writer_key": node})
     require(status == 200, f"{member.name}: log/streams of {database[:12]}: {status} {answer!r}")
     entries, segments = [], set()
@@ -45,7 +45,7 @@ def held_entries(relay, member, database):
 def stream_head(relay, member, database):
     """The sequence number the relay holds this device's own stream of the database through. 0 for none."""
     device, node = signer(member, database), node_hex(member)
-    status, answer = relay_post(relay, device, database, node, "/relay/v1/log/streams",
+    status, answer = relay_post(relay, device, database, node, "/relay/v2/log/streams",
                                 {"database_id": database, "writer_key": node})
     require(status == 200, f"{member.name}: log/streams of {database[:12]}: {status} {answer!r}")
     own = device.device_id()

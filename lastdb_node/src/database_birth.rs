@@ -280,7 +280,7 @@ pub(crate) async fn persisted(
     else {
         return Ok(None);
     };
-    mutation_log::v1::from_slice(&bytes)
+    serde_json::from_slice::<SignedEntry>(&bytes)
         .map(Some)
         .map_err(|_| "the birth row of this database is not valid".into())
 }

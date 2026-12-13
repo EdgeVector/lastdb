@@ -74,7 +74,7 @@ impl Mark {
                     .transpose()?,
                 birth: birth
                     .map(|v| {
-                        mutation_log::v1::read_entry(v)
+                        mutation_log::read_closed_entry(&v)
                             .map(Box::new)
                             .map_err(|_| invalid())
                     })

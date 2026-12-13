@@ -140,7 +140,7 @@ def bad_sig_and_expiry(args, owner, a, b, reader, restored, joined_writer, expir
         device_id=lambda: bad_device,
     )
     status, answer = relay_post(
-        args.relay, bad_signer, a.db, a.key, "/relay/v1/log/append",
+        args.relay, bad_signer, a.db, a.key, "/relay/v2/log/append",
         {"database_id": a.db, "entries": [bad]},
     )
     require(status == 200 and answer.get("stored") == 1,
@@ -254,7 +254,7 @@ def deferred_bad_sig_reclaim(args, owner, a, b, reader, restored):
         device_id=lambda: deferred_device,
     )
     status, answer = relay_post(
-        args.relay, deferred_signer, a.db, a.key, "/relay/v1/log/append",
+        args.relay, deferred_signer, a.db, a.key, "/relay/v2/log/append",
         {"database_id": a.db, "entries": [seq1, bad_seq2]},
     )
     require(status == 200 and answer.get("stored") == 2,

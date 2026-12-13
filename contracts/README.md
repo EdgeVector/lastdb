@@ -189,10 +189,10 @@ The rules above are the target. These parts of this repository do not meet them 
 changes a snapshot, so each moves its contract's number when it lands:
 
 - Relay protocol 2 is closed (`SignedEntry` and everything inside it, no revision, a required
-  manifest `version`, a versioned stored row), and the reference relay serves it beside protocol
-  1. A node still speaks protocol 1 (`relay_protocol::v1`, `mutation_log::v1`), which reads an
-  entry openly, and LastDB Cloud serves protocol 1 only. A node moves to protocol 2 after
-  LastDB Cloud serves it and the entries stored in PROD pass `entry_audit closed`. The `v1`
+  manifest `version`, a versioned stored row). The node of this repository speaks protocol 2
+  only, and reads the entries it stored in their closed form. The reference relay and LastDB
+  Cloud serve protocol 1 beside protocol 2 for the LastDB builds released before, which speak
+  protocol 1 (`relay_protocol::v1`, `mutation_log::v1`, which read an entry openly). The `v1`
   modules, `contracts/relay_protocol/v1/` and `relay-v1-pin-proof` are deleted when no released
   LastDB speaks protocol 1.
 - A developer API key has two spellings, `ldc_` and the older `em_`. The node and LastDB Cloud

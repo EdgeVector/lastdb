@@ -1,4 +1,4 @@
-//! HTTP client for `/relay/v1/log/*`, speaking relay protocol 1 ([`relay_protocol::v1`]).
+//! HTTP client for `/relay/v2/`, speaking relay protocol 2, the crate root of [`relay_protocol`].
 
 mod changed;
 mod http;

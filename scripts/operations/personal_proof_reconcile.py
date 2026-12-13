@@ -155,7 +155,7 @@ def check_entries(relay, database, audit, streams_through):
 def check_heads(relay, database, a, seen):
     """The hash of the last entry is the head the relay reports, and A's confirmed position is A's head."""
     node = node_hex(a)
-    status, answer = relay_post(relay, a, database, node, "/relay/v1/log/streams",
+    status, answer = relay_post(relay, a, database, node, "/relay/v2/log/streams",
                                 {"database_id": database, "writer_key": node})
     require(status == 200, f"log/streams: {status} {answer!r}")
     listed = {item["device_id"]: item for item in answer["streams"]}
@@ -280,7 +280,7 @@ def read_stream(relay, a, database, node, device_id, head):
     the length of the entries it stores inline, and the digests of its segment blobs. A segment item is read
     as the entries its blob holds."""
     def readable(seq):
-        status, answer = relay_post(relay, a, database, node, "/relay/v1/log/read",
+        status, answer = relay_post(relay, a, database, node, "/relay/v2/log/read",
                                     {"database_id": database, "writer_key": node, "device_id": device_id,
                                      "from_seq": seq, "limit": 1})
         require(status in (200, 410), f"log/read of {device_id[:8]} at {seq}: {status} {answer!r}")
@@ -295,7 +295,7 @@ def read_stream(relay, a, database, node, device_id, head):
     floor = low - 1
     entries, seq, inline, segments = [], floor + 1, 0, set()
     while seq <= head:
-        status, answer = relay_post(relay, a, database, node, "/relay/v1/log/read",
+        status, answer = relay_post(relay, a, database, node, "/relay/v2/log/read",
                                     {"database_id": database, "writer_key": node, "device_id": device_id,
                                      "from_seq": seq, "limit": 90})
         require(status == 200 and answer["entries"], f"log/read of {device_id[:8]} at {seq}: {status} {answer!r}")
@@ -313,7 +313,7 @@ def read_stream(relay, a, database, node, device_id, head):
 def get_blob(relay, a, database, node, digest, length, what):
     """`blob.get`, then the download: it must be `length` bytes with SHA-256 `digest`."""
     from personal_proof_segments import store_download
-    status, answer = relay_post(relay, a, database, node, "/relay/v1/blob/get",
+    status, answer = relay_post(relay, a, database, node, "/relay/v2/blob/get",
                                 {"database_id": database, "sha256": digest})
     require(status == 200, f"blob.get of {what} {digest[:12]}: {status} {answer!r}")
     try:
@@ -338,7 +338,7 @@ def reconcile_deployed(relay, a, devices, binary):
     database, node = a.database, node_hex(a)
     total, streams_through, pending = stable_usage(devices)
     require_complete(devices)
-    status, answer = relay_post(relay, a, database, node, "/relay/v1/log/streams",
+    status, answer = relay_post(relay, a, database, node, "/relay/v2/log/streams",
                                 {"database_id": database, "writer_key": node})
     require(status == 200, f"log/streams: {status} {answer!r}")
     listed = {item["device_id"]: item for item in answer["streams"]}
@@ -379,7 +379,7 @@ def reconcile_deployed(relay, a, devices, binary):
     for digest in files:
         if digest not in {file["sha256"] for file in listed_files}:
             # The sealed length is not in the entry: download it and hash it.
-            status, answer = relay_post(relay, a, database, node, "/relay/v1/blob/get",
+            status, answer = relay_post(relay, a, database, node, "/relay/v2/blob/get",
                                         {"database_id": database, "sha256": digest})
             require(status == 200 and answer.get("bytes"), f"blob.get of a file of a retained entry: {status} {answer!r}")
             downloaded += len(get_blob(relay, a, database, node, digest, answer["bytes"], "a file of a retained entry"))

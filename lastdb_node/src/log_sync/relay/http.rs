@@ -6,8 +6,7 @@ use super::http_metrics::record_attempt;
 
 use app_identity_crypto::{hex_lower, SigningKey};
 use relay_protocol::{
-    v1::{sign_request_headers, LogRead},
-    Endpoint, ErrorAnswer, ErrorCode, LogReadRequest, SignInput,
+    sign_request_headers, Endpoint, ErrorAnswer, ErrorCode, LogRead, LogReadRequest, SignInput,
 };
 
 use super::RelayClient;
@@ -16,7 +15,7 @@ use super::RelayClient;
 const RETRIES: u32 = 3;
 const RETRY_BASE: Duration = Duration::from_millis(250);
 const FAST_TRANSPORT_LIMIT: Duration = Duration::from_secs(5);
-/// Maximum JSON response payload read from `/relay/v1/*` routes (8 MiB above the 6 MiB wire cap).
+/// Maximum JSON response payload read from `/relay/v2/*` routes (8 MiB above the 6 MiB wire cap).
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
 /// A relay call that failed: the text a caller prints, and the relay's answer when it gave one
@@ -126,7 +125,7 @@ impl RelayClient {
         &self,
         request: &E::Request,
     ) -> Result<(E::Answer, bool), CallError> {
-        let path = relay_protocol::v1::path(E::ROUTE);
+        let path = E::ROUTE.path();
         let database_id = E::database_id(request);
         self.permanent
             .lock()
