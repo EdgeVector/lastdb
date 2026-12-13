@@ -273,6 +273,7 @@
           {
             "name": "<app_ids>",
             "kind": "positional",
+            "index": 1,
             "required": false,
             "multiple": true
           }
@@ -348,6 +349,7 @@
           {
             "name": "<app_id>",
             "kind": "positional",
+            "index": 1,
             "required": false,
             "multiple": false
           }
@@ -395,6 +397,7 @@
           {
             "name": "<app_id>",
             "kind": "positional",
+            "index": 1,
             "required": true,
             "multiple": false
           }
@@ -544,6 +547,7 @@
           {
             "name": "<app_id>",
             "kind": "positional",
+            "index": 1,
             "required": true,
             "multiple": false
           }
@@ -597,6 +601,7 @@
           {
             "name": "<input>",
             "kind": "positional",
+            "index": 1,
             "required": true,
             "multiple": false
           }
@@ -634,6 +639,7 @@
           {
             "name": "<app_id>",
             "kind": "positional",
+            "index": 1,
             "required": true,
             "multiple": false
           }
@@ -665,18 +671,21 @@
           {
             "name": "<app_id>",
             "kind": "positional",
+            "index": 1,
             "required": true,
             "multiple": false
           },
           {
             "name": "<args>",
             "kind": "positional",
+            "index": 3,
             "required": false,
             "multiple": true
           },
           {
             "name": "<command>",
             "kind": "positional",
+            "index": 2,
             "required": true,
             "multiple": false
           }
@@ -731,6 +740,7 @@
           {
             "name": "<app_id>",
             "kind": "positional",
+            "index": 1,
             "required": true,
             "multiple": false
           }
@@ -772,6 +782,7 @@
           {
             "name": "<app_id>",
             "kind": "positional",
+            "index": 1,
             "required": false,
             "multiple": false
           }
@@ -815,12 +826,14 @@
           {
             "name": "<app_id>",
             "kind": "positional",
+            "index": 1,
             "required": true,
             "multiple": false
           },
           {
             "name": "<skill>",
             "kind": "positional",
+            "index": 2,
             "required": true,
             "multiple": false
           }
@@ -876,6 +889,7 @@
           {
             "name": "<app_id>",
             "kind": "positional",
+            "index": 1,
             "required": false,
             "multiple": false
           }
@@ -959,6 +973,7 @@
           {
             "name": "<app_ids>",
             "kind": "positional",
+            "index": 1,
             "required": false,
             "multiple": true
           }
@@ -990,6 +1005,7 @@
           {
             "name": "<args>",
             "kind": "positional",
+            "index": 1,
             "required": false,
             "multiple": true
           }
@@ -1108,6 +1124,7 @@
           {
             "name": "<request>",
             "kind": "positional",
+            "index": 1,
             "required": false,
             "multiple": false
           }
@@ -1647,6 +1664,7 @@
           {
             "name": "<request>",
             "kind": "positional",
+            "index": 1,
             "required": false,
             "multiple": false
           }
