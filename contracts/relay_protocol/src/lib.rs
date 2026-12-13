@@ -62,6 +62,9 @@ pub use stored::*;
 /// this contract: there is no revision within a protocol, and a relay announces none.
 pub const PROTOCOL: &str = "4";
 
+/// HTTP status of a successful relay JSON call across the supported protocols.
+pub const SUCCESS_STATUS: u16 = 200;
+
 /// The request headers. Every request carries all of them: the relay checks the signature over
 /// [`signed_message`] before it reads the body.
 pub mod headers {

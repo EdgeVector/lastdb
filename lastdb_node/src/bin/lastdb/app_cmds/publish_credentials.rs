@@ -3,8 +3,9 @@
 use super::registry_not_found::app_not_found;
 use app_identity_crypto::SigningKey;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use lastdb_cloud_api::decode::{decode_json_reply, CloudReplyError};
+use lastdb_cloud_api::decode::CloudReplyError;
 use lastdb_cloud_api::error::CloudErrorCode;
+use lastdb_cloud_api::route::{RegistryInspectRoute, RegistryPublishRoute, Route};
 use lastdb_node::cloud_backup_client::build_shared_http_client;
 use lastdb_node::net_error;
 use lastdb_node::profile::endpoints::{
@@ -246,7 +247,7 @@ pub(super) async fn post_publish(
         .send()
         .await
         .map_err(net_error::context("registry publish request", &endpoint))?;
-    read_registry_json(
+    read_registry_json::<RegistryPublishRoute>(
         "registry publish",
         resp,
         &endpoint,
@@ -282,18 +283,28 @@ pub(super) async fn get_owned_app(
         .send()
         .await
         .map_err(net_error::context("registry owner read", &endpoint))?;
-    read_registry_json("registry owner read", resp, &endpoint, key_source, None).await
+    read_registry_json::<RegistryInspectRoute>(
+        "registry owner read",
+        resp,
+        &endpoint,
+        key_source,
+        None,
+    )
+    .await
 }
 
 /// Read a registry reply as its contract type. `publish` is `(url, api_key, app_id)`
 /// of a publish, so a stale-key refusal can name the current publisher key.
-pub(super) async fn read_registry_json<T: serde::de::DeserializeOwned>(
+pub(super) async fn read_registry_json<R: Route>(
     action: &str,
     resp: reqwest::Response,
     endpoint: &reqwest::Url,
     key_source: &str,
     publish: Option<(&str, &str, &str)>,
-) -> Result<T, String> {
+) -> Result<R::Reply, String>
+where
+    R::Reply: serde::de::DeserializeOwned,
+{
     if resp.status().is_redirection() || resp.url() != endpoint {
         return Err(format!("{action} request redirected unexpectedly"));
     }
@@ -304,7 +315,7 @@ pub(super) async fn read_registry_json<T: serde::de::DeserializeOwned>(
     )
     .await
     .map_err(|e| format!("failed to read registry response: {e}"))?;
-    let refusal = match decode_json_reply::<T>(status.as_u16(), &bytes) {
+    let refusal = match lastdb_cloud_api::decode::decode_json_reply::<R>(status.as_u16(), &bytes) {
         Ok(reply) => return Ok(reply),
         Err(refusal) => refusal,
     };
@@ -346,10 +357,7 @@ fn valid_publisher_key(key: &str) -> bool {
 
 /// A publish check name the registry may send: a short word, safe to print.
 fn printable_check(name: &str) -> bool {
-    name.len() <= 64
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    name.len() <= 64 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 /// What a person reads for a registry refusal. The closed code decides; the registry's own

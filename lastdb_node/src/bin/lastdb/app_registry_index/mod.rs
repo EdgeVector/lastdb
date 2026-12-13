@@ -39,7 +39,8 @@ pub(crate) fn local_install_plan(
     source: &std::path::Path,
     app: &str,
 ) -> Result<LocalInstallPlan, String> {
-    let install = <managed_manifest::InstallPlan as managed_manifest::InstallPlanExt>::load(source, app)?;
+    let install =
+        <managed_manifest::InstallPlan as managed_manifest::InstallPlanExt>::load(source, app)?;
     Ok(LocalInstallPlan {
         app: app.to_owned(),
         install,
@@ -50,7 +51,8 @@ pub(crate) fn validate_local_install_links(
     source: &std::path::Path,
     app: &str,
 ) -> Result<(), String> {
-    let plan = <managed_manifest::InstallPlan as managed_manifest::InstallPlanExt>::load(source, app)?;
+    let plan =
+        <managed_manifest::InstallPlan as managed_manifest::InstallPlanExt>::load(source, app)?;
     managed_manifest::validate_sources(source, &plan)
 }
 mod managed_steps;
@@ -238,7 +240,7 @@ pub(crate) async fn fetch_url_capped(
     if code == 403 || code == 404 {
         return Err(format!("{ABSENT}: GET {shown} returned {code}"));
     }
-    if !resp.status().is_success() {
+    if code != 200 {
         return Err(format!("GET {shown} returned {code}"));
     }
     lastdb_node::cloud_backup_client::read_bounded_bytes(resp, cap)

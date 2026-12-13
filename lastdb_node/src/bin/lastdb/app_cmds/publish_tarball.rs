@@ -74,7 +74,9 @@ async fn post_tarball(
         return Err("registry tarball upload request redirected unexpectedly".into());
     }
     let _: lastdb_cloud_api::registry::UploadTarballResponse =
-        publish_credentials::read_registry_json(
+        publish_credentials::read_registry_json::<
+            lastdb_cloud_api::route::RegistryUploadTarballRoute,
+        >(
             "registry tarball upload",
             resp,
             &endpoint,
@@ -167,7 +169,11 @@ pub(super) fn upload_source_tarball(
         tarball_b64: BASE64.encode(&tarball.bytes),
         tarball_sha256: tarball.sha256.clone(),
         size: tarball.size,
-        audience: payload.audience.as_deref().map(lastdb_cloud_api::registry_tarball::TarballAudience::try_from).transpose()?,
+        audience: payload
+            .audience
+            .as_deref()
+            .map(lastdb_cloud_api::registry_tarball::TarballAudience::try_from)
+            .transpose()?,
         publisher_key: signer.publisher_key.to_owned(),
         publisher_delegation: signer.delegation.cloned(),
         publisher_sig,

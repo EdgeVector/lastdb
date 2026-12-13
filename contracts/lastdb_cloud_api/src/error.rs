@@ -1,10 +1,10 @@
 //! The one refusal of the LastDB Cloud API: [`CloudApiError`] with a closed [`CloudErrorCode`].
 //!
-//! Every non-2xx JSON answer of every route in [`crate::route::ROUTES`] is this type. A client
-//! decodes it and matches `code`. It never matches the text of `error` or `message`, and it
-//! never infers a meaning from the HTTP status alone. A non-2xx body that is not this type
-//! (an answer written by a gateway in front of the service, for example) is an undeclared
-//! refusal: the client reports the status and reads nothing else from it
+//! A route declares this type for each JSON refusal status. A client decodes the declared body
+//! and matches `code`. It never matches the text of `error` or `message`, and it never infers a
+//! meaning from an undeclared response. A refusal body that is not this type (an answer written
+//! by a gateway in front of the service, for example) is undeclared: the client reports the
+//! status and reads nothing else from it
 //! ([`crate::decode::CloudReplyError::Undeclared`]).
 
 #[cfg(feature = "schema")]
@@ -92,7 +92,7 @@ impl std::fmt::Display for CloudErrorCode {
     }
 }
 
-/// The refusal body of every LastDB Cloud API route, at every non-2xx status.
+/// The refusal body for a route-declared JSON error response.
 ///
 /// `code` decides what a client does. `field` names the request field or the check that
 /// refused, from a fixed set per route (for example [`crate::mailbox::QUOTA_BYTES_FIELD`]).

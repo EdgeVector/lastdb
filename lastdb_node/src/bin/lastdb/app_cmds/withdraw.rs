@@ -92,7 +92,7 @@ async fn post(
         .send()
         .await
         .map_err(net_error::context("registry withdrawal request", &endpoint))?;
-    publish_credentials::read_registry_json(
+    publish_credentials::read_registry_json::<lastdb_cloud_api::route::RegistryWithdrawRoute>(
         "registry withdrawal",
         response,
         &endpoint,

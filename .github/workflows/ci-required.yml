@@ -356,7 +356,7 @@ jobs:
             format=*) ;;
             *) echo "::error::lastdbd --accepted-home-format did not print the node marker"; exit 1 ;;
           esac
-      - name: Cloud JSON replies decode by HTTP status (mocked bodies)
+      - name: Check Cloud HTTP status and reply bindings against the route table
         run: cargo run --locked --quiet -p lastdb_cloud_api --bin cloud-decode-proof
       - name: Signed catalogue statement JCS matches typed Serialize vectors
         run: cargo run --locked --quiet -p app_identity_crypto --bin signed-statement-proof

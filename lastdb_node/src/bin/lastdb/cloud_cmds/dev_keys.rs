@@ -1,6 +1,9 @@
 //! Developer API keys on LastDB Cloud: issue, list, revoke, and the publishing credential.
 use super::account::{clean_str, decode_ok, exchange, load_cloud_session, CloudSession};
 use lastdb_api::cli::developer::DevKeyRowJson;
+use lastdb_cloud_api::route::{
+    DeveloperKeysCreateRoute, DeveloperKeysListRoute, DeveloperKeysRevokeRoute,
+};
 use lastdb_node::cloud::{
     developer_key_prefix, is_valid_developer_key, is_valid_key_prefix,
     remove_saved_developer_key_if_prefix, split_api_key_tag,
@@ -37,16 +40,25 @@ pub(super) fn issue_developer_key(
             Some(&payload),
         ),
     )?;
-    if !(200..300).contains(&status)
-        && lastdb_cloud_api::decode::decode_refusal(status, &body).code()
-            == Some(lastdb_cloud_api::error::CloudErrorCode::PaidAccountRequired)
-    {
-        return Err(
-            "this Cloud account cannot issue a developer API key. For the App Registry alpha, confirm the enrollment for this account. For paid publishing, run 'lastdb cloud payment checkout'".into(),
-        );
-    }
-    let parsed: lastdb_cloud_api::auth::DeveloperKeyCreateResponse =
-        decode_ok(status, &body, "developer key create")?;
+    let parsed = match lastdb_cloud_api::decode::decode_json_reply::<DeveloperKeysCreateRoute>(
+        status, &body,
+    ) {
+        Ok(parsed) => parsed,
+        Err(refusal)
+            if refusal.code()
+                == Some(lastdb_cloud_api::error::CloudErrorCode::PaidAccountRequired) =>
+        {
+            return Err(
+                "this Cloud account cannot issue a developer API key. For the App Registry alpha, confirm the enrollment for this account. For paid publishing, run 'lastdb cloud payment checkout'".into(),
+            );
+        }
+        Err(refusal) => {
+            return Err(lastdb_node::cloud::describe_cloud_refusal(
+                "developer key create",
+                &refusal,
+            ));
+        }
+    };
     let raw_key = Zeroizing::new(clean_str(&parsed.key, "key", "developer key create")?);
     let prefix = clean_str(&parsed.prefix, "prefix", "developer key create")?;
     let created_at = parsed.created_at;
@@ -172,7 +184,9 @@ pub(crate) fn with_publishing_credential<T>(
     result
 }
 
-pub(super) fn fetch_developer_key_rows(session: &CloudSession) -> Result<Vec<DevKeyRowJson>, String> {
+pub(super) fn fetch_developer_key_rows(
+    session: &CloudSession,
+) -> Result<Vec<DevKeyRowJson>, String> {
     let (status, body) = crate::block_on(
         "developer key list",
         exchange(
@@ -183,7 +197,7 @@ pub(super) fn fetch_developer_key_rows(session: &CloudSession) -> Result<Vec<Dev
         ),
     )?;
     let parsed: lastdb_cloud_api::auth::DeveloperKeyListResponse =
-        decode_ok(status, &body, "developer key list")?;
+        decode_ok::<DeveloperKeysListRoute>(status, &body, "developer key list")?;
     let mut keys = Vec::with_capacity(parsed.keys.len());
     for row in parsed.keys {
         let prefix = clean_str(&row.prefix, "prefix", "developer key list")?;
@@ -245,6 +259,6 @@ fn revoke_developer_key(session: &CloudSession, prefix: &str) -> Result<(), Stri
         ),
     )?;
     let _: lastdb_cloud_api::auth::DeveloperKeyRevokeResponse =
-        decode_ok(status, &body, "developer key revoke")?;
+        decode_ok::<DeveloperKeysRevokeRoute>(status, &body, "developer key revoke")?;
     Ok(())
 }

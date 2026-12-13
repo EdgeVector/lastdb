@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use lastdb_cloud_api::decode::{decode_refusal, CloudReplyError};
+use lastdb_cloud_api::decode::CloudReplyError;
 use lastdb_cloud_api::error::CloudErrorCode;
 use lastdb_cloud_api::mailbox::{MailboxUploadKind, CROSS_ACCOUNT_FIELD, SIZE_EXCEEDED_FIELD};
 use reqwest::header::{CONTENT_LENGTH, IF_NONE_MATCH, USER_AGENT};
@@ -145,12 +145,17 @@ pub(super) async fn get_object(
 
 /// A LastDB Cloud refusal of a mailbox route: the one closed error type, matched by code.
 /// An answer that is not that type is reported by its status only.
-pub(super) fn classify_api(
+pub(super) fn classify_api<R: lastdb_cloud_api::route::Route>(
     kind: Option<MailboxUploadKind>,
     status: u16,
     body: &[u8],
-) -> MailboxError {
-    let CloudReplyError::Refused { error, .. } = decode_refusal(status, body) else {
+) -> MailboxError
+where
+    R::Reply: serde::de::DeserializeOwned,
+{
+    let Err(CloudReplyError::Refused { error, .. }) =
+        lastdb_cloud_api::decode::decode_json_reply::<R>(status, body)
+    else {
         return MailboxError::Status(status);
     };
     match (error.code, error.field.as_deref()) {

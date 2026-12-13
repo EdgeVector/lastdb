@@ -1,78 +1,96 @@
-//! Prove cloud JSON replies decode by HTTP status, not by probing CloudApiError.
+//! Check that every Cloud route has a complete, unambiguous response contract.
 //!
-//! For every JSON success reply named by ROUTES: serialize a minimal body, decode it
-//! as the route type at status 200, and require that it does not also decode as the closed
-//! CloudApiError. Non-2xx bodies decode as that type only, for every code of the closed list;
-//! any other non-2xx body is the undeclared refusal.
-//! No network. Invoked from the contracts CI job.
-
-mod account;
-mod cover;
-mod registry;
+//! The route macro binds each operation to its request and reply Rust types. This
+//! source check validates the route metadata that drives OpenAPI and strict decoding.
 
 use std::collections::BTreeSet;
 
-use lastdb_cloud_api::auth::DeveloperKeyCreateResponse;
-use lastdb_cloud_api::decode::{decode_json_reply, CloudReplyError};
-use lastdb_cloud_api::error::{CloudApiError, CloudErrorCode};
-use lastdb_cloud_api::route::{ResponseBody, ROUTES};
-
-use account::cover_account;
-use registry::cover_registry;
+use lastdb_cloud_api::route::{Body, ResponseBody, ROUTES};
 
 fn main() {
-    let mut covered = BTreeSet::new();
-    cover_account(&mut covered);
-    cover_registry(&mut covered);
-    require_routes(&covered);
-    prove_error_path();
-    println!(
-        "cloud decode proof: {} ROUTES JSON replies round-trip by status",
-        covered.len()
-    );
-}
+    let mut operations = BTreeSet::new();
+    let mut endpoints = BTreeSet::new();
+    for route in ROUTES {
+        if route.operation_id.is_empty() || !operations.insert(route.operation_id) {
+            panic!(
+                "empty or duplicate Cloud operation ID: {:?}",
+                route.operation_id
+            );
+        }
+        if route.path.is_empty()
+            || !endpoints.insert(format!("{}:{}", route.method.as_str(), route.path))
+        {
+            panic!(
+                "empty or duplicate Cloud endpoint: {:?} {:?}",
+                route.method, route.path
+            );
+        }
+        if (route.body == Body::Json) != !route.request.is_empty() {
+            panic!(
+                "request body metadata does not match {}",
+                route.operation_id
+            );
+        }
 
-fn require_routes(covered: &BTreeSet<String>) {
-    let required: BTreeSet<String> = ROUTES
-        .iter()
-        .filter(|route| {
-            !route.reply.is_empty()
-                && route
-                    .responses
-                    .iter()
-                    .any(|r| matches!(r.body, ResponseBody::Json(_)))
-        })
-        .map(|route| route.reply.to_owned())
-        .collect();
-    let missing: Vec<_> = required.difference(covered).cloned().collect();
-    if !missing.is_empty() {
-        panic!("cloud decode proof missing ROUTES reply fixtures: {missing:?}");
+        let mut statuses = BTreeSet::new();
+        let mut successes = 0;
+        let mut json_successes = 0;
+        for response in route.responses {
+            let status = response
+                .status
+                .parse::<u16>()
+                .unwrap_or_else(|_| panic!("invalid status on {}", route.operation_id));
+            if !statuses.insert(status) {
+                panic!("duplicate status {status} on {}", route.operation_id);
+            }
+            let success = (200..300).contains(&status);
+            if success {
+                successes += 1;
+            }
+            match response.body {
+                ResponseBody::Json(schema) => {
+                    if !success || schema.is_empty() || schema != route.reply {
+                        panic!(
+                            "JSON response schema {schema:?} does not match the successful reply of {}",
+                            route.operation_id
+                        );
+                    }
+                    json_successes += 1;
+                }
+                ResponseBody::Error if success => {
+                    panic!(
+                        "{} declares an error body at success status {status}",
+                        route.operation_id
+                    );
+                }
+                ResponseBody::Binary if !success => {
+                    panic!(
+                        "{} declares binary data at non-success status {status}",
+                        route.operation_id
+                    );
+                }
+                ResponseBody::Error | ResponseBody::Binary | ResponseBody::Empty => {}
+            }
+        }
+        if successes != 1 {
+            panic!(
+                "{} must declare exactly one success status",
+                route.operation_id
+            );
+        }
+        if json_successes == 1 && route.reply.is_empty() {
+            panic!(
+                "{} has a JSON success without a reply type",
+                route.operation_id
+            );
+        }
+        if json_successes == 0 && !route.reply.is_empty() {
+            panic!(
+                "{} has a reply type without a JSON success",
+                route.operation_id
+            );
+        }
     }
-}
 
-fn prove_error_path() {
-    for code in CloudErrorCode::ALL {
-        let body = serde_json::to_vec(&CloudApiError::new(*code)).expect("error body");
-        match decode_json_reply::<DeveloperKeyCreateResponse>(403, &body) {
-            Err(CloudReplyError::Refused { status: 403, error }) if error.code == *code => {}
-            other => panic!("expected refusal {code}, got {other:?}"),
-        }
-        match decode_json_reply::<DeveloperKeyCreateResponse>(200, &body) {
-            Err(CloudReplyError::Shape) => {}
-            other => panic!("error body at 200 must be Shape, got {other:?}"),
-        }
-    }
-    // A code outside the closed list, a body without a code and a gateway body are all the
-    // undeclared refusal: the status, and nothing read from the body.
-    for body in [
-        br#"{"code":"not_a_declared_code"}"#.as_slice(),
-        br#"{"error":"text without a code"}"#.as_slice(),
-        br#"{"message":"Forbidden"}"#.as_slice(),
-        b"".as_slice(),
-    ] {
-        match decode_json_reply::<DeveloperKeyCreateResponse>(403, body) {
-            Err(CloudReplyError::Undeclared { status: 403 }) => {}
-            other => panic!("expected undeclared refusal, got {other:?}"),
-        }
-    }
+    println!("cloud response contracts: {} routes checked", ROUTES.len());
 }

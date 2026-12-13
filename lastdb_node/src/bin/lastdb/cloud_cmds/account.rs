@@ -1,9 +1,14 @@
 //! Pseudonymous Stripe payment commands and shared cloud session client for a LastDB home.
 use super::{dev_keys, print_pretty_json, CloudAccountCommand, CloudPaymentCommand};
-use lastdb_cloud_api::scalar::AccountId;
 use lastdb_api::cli::cloud::{CloudPaymentStatusJson, CloudPaymentUrlJson};
+use lastdb_cloud_api::route::{
+    PaymentsCheckoutRoute, PaymentsPortalRoute, PaymentsStatusRoute, Route,
+};
+use lastdb_cloud_api::scalar::AccountId;
 use lastdb_node::cloud::load_verified_cloud_credentials;
-use lastdb_node::cloud_backup_client::{build_shared_http_client, read_bounded_bytes, BackupTransportError};
+use lastdb_node::cloud_backup_client::{
+    build_shared_http_client, read_bounded_bytes, BackupTransportError,
+};
 use lastdb_node::profile::endpoints::Environment;
 use reqwest::{Method, Url};
 use std::path::{Path, PathBuf};
@@ -80,7 +85,7 @@ fn run_payment(
         } => payment_checkout(home, session, origin_app.as_deref(), *no_origin_app, *json),
         CloudPaymentCommand::Portal { json } => {
             let empty = lastdb_cloud_api::auth::EmptyRequest {};
-            payment_hosted_url(
+            payment_hosted_url::<PaymentsPortalRoute, _>(
                 session,
                 &HostedUrlSpec {
                     path: lastdb_cloud_api::auth::PAYMENTS_PORTAL_PATH,
@@ -150,7 +155,7 @@ fn payment_checkout(
         origin_app: origin_app.clone(),
         usage: lastdb_node::usage::checkout_link(home),
     };
-    payment_hosted_url(
+    payment_hosted_url::<PaymentsCheckoutRoute, _>(
         session,
         &HostedUrlSpec {
             path: lastdb_cloud_api::auth::PAYMENTS_CHECKOUT_PATH,
@@ -179,7 +184,7 @@ fn payment_status(
         ),
     )?;
     let parsed: lastdb_cloud_api::auth::PaymentStatusResponse =
-        decode_ok(status, &body, "payment status")?;
+        decode_ok::<PaymentsStatusRoute>(status, &body, "payment status")?;
     let user_hash = clean_str(&parsed.user_hash, "user_hash", "payment status")?;
     AccountId::try_from(user_hash.clone())
         .map_err(|_| "payment status returned an invalid account identifier".to_owned())?;
@@ -222,7 +227,10 @@ fn payment_status(
     Ok(())
 }
 
-fn payment_hosted_url<B: serde::Serialize>(
+fn payment_hosted_url<
+    R: Route<Reply = lastdb_cloud_api::auth::PaymentHostedUrlResponse>,
+    B: serde::Serialize,
+>(
     session: &CloudSession,
     spec: &HostedUrlSpec<'_, B>,
     json: bool,
@@ -232,7 +240,7 @@ fn payment_hosted_url<B: serde::Serialize>(
         exchange(session, Method::POST, spec.path, Some(spec.payload)),
     )?;
     let parsed: lastdb_cloud_api::auth::PaymentHostedUrlResponse =
-        decode_ok(status, &body, spec.label)?;
+        decode_ok::<R>(status, &body, spec.label)?;
     let url = clean_str(&parsed.url, "url", spec.label)?;
     validate_stripe_url(&url, spec.expected_host)?;
     if json {
@@ -273,7 +281,8 @@ pub(super) async fn exchange<B: serde::Serialize + ?Sized>(
     path: &str,
     body: Option<&B>,
 ) -> Result<(u16, Vec<u8>), String> {
-    let is_inventory = method == Method::GET && path == lastdb_cloud_api::auth::DEVELOPER_API_KEYS_PATH;
+    let is_inventory =
+        method == Method::GET && path == lastdb_cloud_api::auth::DEVELOPER_API_KEYS_PATH;
     let full = format!("{}{path}", session.api_url.trim_end_matches('/'));
     let url = Url::parse(&full).map_err(|_| "invalid LastDB Cloud API URL")?;
     if url.scheme() != "https" || url.host_str().is_none() {
@@ -316,16 +325,16 @@ pub(super) async fn exchange<B: serde::Serialize + ?Sized>(
     Ok((status, bytes))
 }
 
-/// Decode a successful reply as its contract type by HTTP status.
-///
-/// 2xx bodies are the route success type. Non-2xx bodies are the one closed refusal type,
-/// matched by its code. Do not probe a success body as the refusal type.
-pub(super) fn decode_ok<R: serde::de::DeserializeOwned>(
+/// Decode one declared JSON response by route and HTTP status.
+pub(super) fn decode_ok<R: Route>(
     status: u16,
     bytes: &[u8],
     label: &str,
-) -> Result<R, String> {
-    lastdb_cloud_api::decode::decode_json_reply(status, bytes)
+) -> Result<R::Reply, String>
+where
+    R::Reply: serde::de::DeserializeOwned,
+{
+    lastdb_cloud_api::decode::decode_json_reply::<R>(status, bytes)
         .map_err(|refusal| lastdb_node::cloud::describe_cloud_refusal(label, &refusal))
 }
 

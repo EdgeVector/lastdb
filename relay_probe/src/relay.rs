@@ -357,7 +357,7 @@ impl RelayClient {
             message: format!("relay {path} body: {e}"),
             retryable: true,
         })?;
-        if !status.is_success() {
+        if status.as_u16() != relay_protocol::SUCCESS_STATUS {
             return Err(Failure {
                 message: format!("relay {path} HTTP {status}: {text}"),
                 retryable: retry_status(status),

@@ -4,12 +4,12 @@ use super::{
     print_backup, print_connect_guidance, read_stdin_no_control, wake_and_check_restart,
     BackupConnectArgs, BackupInitArgs,
 };
-use lastdb_cloud_api::scalar::{AccountId, Id};
 use fold_db::security::Ed25519KeyPair;
 use lastdb_api::cli::cloud::{
     CloudBackupInitJson, CloudConnectExistingJson, CloudConnectJson, BACKUP_INIT_SCHEMA,
     CLOUD_CONNECT_SCHEMA,
 };
+use lastdb_cloud_api::scalar::{AccountId, Id};
 use lastdb_node::cloud::{
     register_native_device, SavedConnection, SavedCredentials, CLOUD_CREDENTIALS_FILE,
 };
@@ -363,11 +363,10 @@ fn prod_payment_guidance(
             ),
         )
         .ok()?;
-        if !(200..300).contains(&code) {
-            return None;
-        }
-        let parsed: lastdb_cloud_api::auth::PaymentStatusResponse =
-            serde_json::from_slice(&body).ok()?;
+        let parsed = lastdb_cloud_api::decode::decode_json_reply::<
+            lastdb_cloud_api::route::PaymentsStatusRoute,
+        >(code, &body)
+        .ok()?;
         if !parsed.ok {
             return None;
         }

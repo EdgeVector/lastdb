@@ -21,7 +21,7 @@
 /// type that exists stays as it is; a new route or type is an addition. A change to
 /// anything that exists, or a removal, raises this number
 /// (`scripts/ci/check_contracts.py`).
-pub const CLOUD_API_VERSION: u32 = 4;
+pub const CLOUD_API_VERSION: u32 = 5;
 
 pub mod auth;
 pub mod decode;

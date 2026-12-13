@@ -203,10 +203,12 @@ pub async fn register_native_device(
     let bytes = read_bounded_bytes(resp, lastdb_cloud_api::auth::MAX_AUTH_JSON_BYTES as u64)
         .await
         .map_err(|_| "cannot read native registration response")?;
-    let parsed: lastdb_cloud_api::auth::CliRegisterResponse =
-        lastdb_cloud_api::decode::decode_json_reply(status, &bytes).map_err(|refusal| {
-            super::describe_cloud_refusal(&format!("native registration ({environment})"), &refusal)
-        })?;
+    let parsed = lastdb_cloud_api::decode::decode_json_reply::<
+        lastdb_cloud_api::route::CliRegisterRoute,
+    >(status, &bytes)
+    .map_err(|refusal| {
+        super::describe_cloud_refusal(&format!("native registration ({environment})"), &refusal)
+    })?;
     if !parsed.ok {
         return Err("Register request was rejected".into());
     }
