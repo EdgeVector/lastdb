@@ -13,9 +13,29 @@ use crate::read::{open_entry, EntryReadError};
 
 /// A signed entry read as protocol 1 reads it. It is written exactly as [`crate::SignedEntry`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 pub struct SignedEntry(pub crate::SignedEntry);
+
+/// The schema of an entry is the same in both protocols as the types give it. Protocol 2 closes
+/// it where it builds its document.
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for SignedEntry {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        <crate::SignedEntry as schemars::JsonSchema>::schema_name()
+    }
+
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        <crate::SignedEntry as schemars::JsonSchema>::schema_id()
+    }
+
+    fn inline_schema() -> bool {
+        <crate::SignedEntry as schemars::JsonSchema>::inline_schema()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        <crate::SignedEntry as schemars::JsonSchema>::json_schema(generator)
+    }
+}
 
 impl<'de> Deserialize<'de> for SignedEntry {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

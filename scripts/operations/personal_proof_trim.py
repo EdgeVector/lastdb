@@ -35,6 +35,7 @@ import urllib.error
 import urllib.request
 
 from personal_proof_catch_up import stopped_and_behind
+from personal_proof_segments import stored_row
 from personal_proof_nodes import ALPHA, BETA, converged, create, expect, wait
 from personal_proof_snapshot import (
     last_record, snapshot_stream, stored_seqs, stream_dirs, stream_kind, views)
@@ -90,7 +91,7 @@ def told_behind(device):
 
 
 def entry_of(directory, seq):
-    return json.loads((directory / f"{seq}.json").read_text())
+    return stored_row(json.loads((directory / f"{seq}.json").read_text()))
 
 
 def positions(entry):
