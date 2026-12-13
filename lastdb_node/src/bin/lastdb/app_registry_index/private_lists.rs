@@ -45,8 +45,12 @@ fn format_locator(env: Environment, account: &str, app_id: &str) -> String {
 
 #[must_use]
 pub(crate) fn private_index_url(env: Environment, prefix: &str) -> String {
+    let path = lastdb_cloud_api::registry::private_list_base_path(prefix);
+    let suffix = path
+        .strip_prefix(lastdb_cloud_api::registry::list_base_path())
+        .expect("private lists live under the registry list base");
     format!(
-        "{}/private/{prefix}",
+        "{}{suffix}",
         registry_index_url_for(env).trim_end_matches('/')
     )
 }

@@ -35,6 +35,45 @@ pub const REGISTRY_SIGNED_RELEASE_LIST_PATH_TEMPLATE: &str =
 pub const REGISTRY_PRIVATE_SIGNED_RELEASE_LIST_PATH_TEMPLATE: &str =
     "/v1/lists/private/{prefix}/{channel}/api/{api_version}/releases.signed.json";
 
+fn bundle_key(template: &'static str, channel: &str, api: u32) -> String {
+    crate::route::bundle_parts(template)
+        .1
+        .replace("{api_version}", &api.to_string())
+        .replace("{channel}", channel)
+}
+
+/// Public list endpoint relative to the registry origin.
+#[must_use]
+pub fn list_base_path() -> &'static str {
+    crate::route::bundle_parts(REGISTRY_SIGNED_RELEASE_LIST_PATH_TEMPLATE).0
+}
+
+/// Private list endpoint for a validated owner prefix.
+#[must_use]
+pub fn private_list_base_path(prefix: &str) -> String {
+    crate::route::bundle_parts(REGISTRY_PRIVATE_SIGNED_RELEASE_LIST_PATH_TEMPLATE)
+        .0
+        .replace("{prefix}", prefix)
+}
+
+/// Signed release object relative to the configured list base or local directory.
+#[must_use]
+pub fn release_bundle_path(channel: &str, api: u32) -> String {
+    bundle_key(REGISTRY_SIGNED_RELEASE_LIST_PATH_TEMPLATE, channel, api)
+}
+
+/// Rank endpoint relative to the registry origin.
+#[must_use]
+pub fn rank_base_path() -> &'static str {
+    crate::route::bundle_parts(REGISTRY_SIGNED_RANK_PATH_TEMPLATE).0
+}
+
+/// Signed rank object relative to the rank endpoint.
+#[must_use]
+pub fn rank_bundle_path(channel: &str, api: u32) -> String {
+    bundle_key(REGISTRY_SIGNED_RANK_PATH_TEMPLATE, channel, api)
+}
+
 /// Bounded JSON response byte cap for `registry_api` calls (256 KiB).
 pub const MAX_REGISTRY_JSON_BYTES: usize = 262_144;
 /// Bounded object byte cap for signed list and rank documents (2 MiB).

@@ -153,3 +153,11 @@ pub(crate) const ADDRESS: PathParam = PathParam {
     description: "64 lowercase hex SHA-256 address",
     pattern: Some("^[0-9a-f]{64}$"),
 };
+
+/// Split the configured base from the channel-relative object key.
+pub(crate) fn bundle_parts(template: &'static str) -> (&'static str, &'static str) {
+    let offset = template
+        .find("/{channel}")
+        .expect("channel in signed bundle route");
+    (&template[..offset], &template[offset + 1..])
+}

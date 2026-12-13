@@ -246,7 +246,8 @@ pub(super) fn load_channel_list(
 
 async fn fetch_pair(base: &str, channel: &str, target: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
     let client = crate::app_registry_index::registry_http_client()?;
-    let url = format!("{base}/{channel}/{target}.json");
+    let (list, signature) = lastdb_cloud_api::node_release::list_object_paths(channel, target);
+    let url = format!("{base}/{list}");
     let shown = format!("node list {channel}/{target}");
     let bytes = crate::app_registry_index::fetch_url_capped(client, &url, &shown, MAX_OBJECT_BYTES)
         .await
@@ -259,7 +260,7 @@ async fn fetch_pair(base: &str, channel: &str, target: &str) -> Result<(Vec<u8>,
         })?;
     let sig = crate::app_registry_index::fetch_url_capped(
         client,
-        &format!("{url}.sig"),
+        &format!("{base}/{signature}"),
         &format!("{shown} signature"),
         MAX_OBJECT_BYTES,
     )

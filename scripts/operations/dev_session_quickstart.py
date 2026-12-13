@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import subprocess
 import tempfile
 
@@ -15,6 +16,13 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from dev_session_hardening import exercise_round9_hardening
 from dev_session_security import exercise_security_controls
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from lastdb_contract import SIGNED_OBJECTS  # noqa: E402
+
+def release_key(channel, api):
+    return SIGNED_OBJECTS["registrySignedReleaseList"][1].format(channel=channel, api_version=api)
+
 
 GUIDE = Path(__file__).resolve().parents[2] / "docs/develop-app.md"
 APP = "notes-demo"
@@ -118,7 +126,7 @@ def write_catalog(directory, catalog, api, seq, apps, releases, tarballs=None, r
     payload = json_bytes(doc)
     digest = hashlib.sha256(payload).hexdigest()
     public = catalog.public_key().public_bytes_raw()
-    target = directory / channel / "api" / str(api) / "releases.signed.json"
+    target = directory / release_key(channel, api)
     target.parent.mkdir(parents=True, exist_ok=True)
     sig = {"alg": "ed25519", "key_id": hashlib.sha256(public).hexdigest(),
            "payload_sha256": digest, "sig": encode(catalog.sign(digest.encode("ascii")))}
