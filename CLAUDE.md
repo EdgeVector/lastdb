@@ -192,7 +192,7 @@ their clean core memory publication before the ack. No collection timer delays t
   (`MAX_RECORD_BYTES`). A growing list is one record per entry in a HashRange
   schema; large bytes go in a file blob.
 - **Docs.** `docs/app-api.md` explains the app API contract (`contracts/lastdb_api`). `docs/home-format.md`
-  describes the format 18 home on disk as built: the files, the rows, and what
+  describes the format 19 home on disk as built: the files, the rows, and what
   travels in a snapshot. Update it in the same PR as a change to the home.
   `docs/designs/` keeps designs for work in progress. Read a removed page with
   `git show 13a2cf188:<path>`.

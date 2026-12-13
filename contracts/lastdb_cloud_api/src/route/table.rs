@@ -24,15 +24,12 @@ use crate::mailbox::{
 use crate::node_release::{NodeList, NODE_LIST_PATH_TEMPLATE};
 use crate::registry::{
     IndexSignatureEnvelope, OwnerAppResponse, PublishAppRequest, PublishAppResponse,
-    RankDocumentDto, RegistryHealthResponse, RotateAppKeyRequest, RotateAppKeyResponse,
-    SignedAppRevocation, SignedInterfaceListEnvelope, UploadTarballRequest, UploadTarballResponse,
-    VersionedInterfaceListDoc, WithdrawAppRequest, WithdrawAppResponse, REGISTRY_APPS_PATH,
-    REGISTRY_APP_PATH_TEMPLATE, REGISTRY_APP_REVOKE_PATH_TEMPLATE,
-    REGISTRY_APP_ROTATE_KEY_PATH_TEMPLATE, REGISTRY_APP_TARBALLS_PATH_TEMPLATE,
-    REGISTRY_APP_WITHDRAW_PATH_TEMPLATE, REGISTRY_HEALTH_PATH,
-    REGISTRY_PRIVATE_RELEASE_LIST_PATH_TEMPLATE,
-    REGISTRY_PRIVATE_SIGNED_RELEASE_LIST_PATH_TEMPLATE, REGISTRY_RANK_PATH_TEMPLATE,
-    REGISTRY_RELEASE_LIST_PATH_TEMPLATE, REGISTRY_SIGNED_RANK_PATH_TEMPLATE,
+    RegistryHealthResponse, RotateAppKeyRequest, RotateAppKeyResponse, SignedAppRevocation,
+    SignedInterfaceListEnvelope, UploadTarballRequest, UploadTarballResponse, WithdrawAppRequest,
+    WithdrawAppResponse, REGISTRY_APPS_PATH, REGISTRY_APP_PATH_TEMPLATE,
+    REGISTRY_APP_REVOKE_PATH_TEMPLATE, REGISTRY_APP_ROTATE_KEY_PATH_TEMPLATE,
+    REGISTRY_APP_TARBALLS_PATH_TEMPLATE, REGISTRY_APP_WITHDRAW_PATH_TEMPLATE, REGISTRY_HEALTH_PATH,
+    REGISTRY_PRIVATE_SIGNED_RELEASE_LIST_PATH_TEMPLATE, REGISTRY_SIGNED_RANK_PATH_TEMPLATE,
     REGISTRY_SIGNED_RELEASE_LIST_PATH_TEMPLATE,
 };
 use crate::registry_revocation::RevokeAppResponse;
@@ -163,26 +160,6 @@ cloud_routes! {
         responses ["200": "Registry environment and deployed revision" => ResponseBody::Json("RegistryHealthResponse")],
         contract_only false, mailbox_origin false,
         "Check app registry API health, active environment, and deployed commit";
-    RegistryReleaseListRoute: Get REGISTRY_RELEASE_LIST_PATH_TEMPLATE, "registryReleaseList",
-        None(NoRequest) => VersionedInterfaceListDoc, auth None, path_params [CHANNEL, API_VERSION],
-        responses ["200": "Fetch diagnostic versioned release catalogue" => ResponseBody::Json("VersionedInterfaceListDoc"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],
-        contract_only false, mailbox_origin false,
-        "Fetch diagnostic versioned release catalogue";
-    RegistryReleaseListSigRoute: Get "/v1/lists/{channel}/api/{api_version}/releases.json.sig", "registryReleaseListSig",
-        None(NoRequest) => IndexSignatureEnvelope, auth None, path_params [CHANNEL, API_VERSION],
-        responses ["200": "Fetch diagnostic catalogue signature" => ResponseBody::Json("IndexSignatureEnvelope"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],
-        contract_only false, mailbox_origin false,
-        "Fetch diagnostic catalogue signature";
-    RegistryPrivateReleaseListRoute: Get REGISTRY_PRIVATE_RELEASE_LIST_PATH_TEMPLATE, "registryPrivateReleaseList",
-        None(NoRequest) => VersionedInterfaceListDoc, auth None, path_params [PREFIX, CHANNEL, API_VERSION],
-        responses ["200": "Fetch diagnostic versioned release catalogue" => ResponseBody::Json("VersionedInterfaceListDoc"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],
-        contract_only false, mailbox_origin false,
-        "Fetch diagnostic versioned release catalogue";
-    RegistryPrivateReleaseListSigRoute: Get "/v1/lists/private/{prefix}/{channel}/api/{api_version}/releases.json.sig", "registryPrivateReleaseListSig",
-        None(NoRequest) => IndexSignatureEnvelope, auth None, path_params [PREFIX, CHANNEL, API_VERSION],
-        responses ["200": "Fetch diagnostic catalogue signature" => ResponseBody::Json("IndexSignatureEnvelope"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],
-        contract_only false, mailbox_origin false,
-        "Fetch diagnostic catalogue signature";
     RegistrySignedReleaseListRoute: Get REGISTRY_SIGNED_RELEASE_LIST_PATH_TEMPLATE, "registrySignedReleaseList",
         None(NoRequest) => SignedInterfaceListEnvelope, auth None, path_params [CHANNEL, API_VERSION],
         responses ["200": "Fetch atomic versioned catalogue and signature" => ResponseBody::Json("SignedInterfaceListEnvelope"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],
@@ -198,16 +175,6 @@ cloud_routes! {
         responses ["200": "Fetch atomic signed rank document and signature" => ResponseBody::Json("SignedInterfaceListEnvelope"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],
         contract_only false, mailbox_origin false,
         "Fetch atomic signed rank document and signature";
-    RegistryRankRoute: Get REGISTRY_RANK_PATH_TEMPLATE, "registryRank",
-        None(NoRequest) => RankDocumentDto, auth None, path_params [CHANNEL, API_VERSION],
-        responses ["200": "Fetch signed app and schema dependency rank document" => ResponseBody::Json("RankDocumentDto"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],
-        contract_only false, mailbox_origin false,
-        "Fetch signed app and schema dependency rank document";
-    RegistryRankSigRoute: Get "/v1/rank/{channel}/api/{api_version}.json.sig", "registryRankSig",
-        None(NoRequest) => IndexSignatureEnvelope, auth None, path_params [CHANNEL, API_VERSION],
-        responses ["200": "Fetch Ed25519 signature envelope for rank document" => ResponseBody::Json("IndexSignatureEnvelope"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],
-        contract_only false, mailbox_origin false,
-        "Fetch Ed25519 signature envelope for rank document";
     NodeListRoute: Get NODE_LIST_PATH_TEMPLATE, "nodeList",
         None(NoRequest) => NodeList, auth None, path_params [NODE_CHANNEL, TARGET],
         responses ["200": "Fetch signed LastDB node release list" => ResponseBody::Json("NodeList"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],

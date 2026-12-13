@@ -47,7 +47,7 @@ fn canonical_finding(name: &str, canonical: &CanonicalField, draft: &Draft) -> A
             description.map(String::as_str),
             Some(&canonical.description),
         ) && draft.types.get(name) != Some(&canonical.field_type))
-        .then(|| canonical.field_type.clone()),
+        .then(|| (&canonical.field_type).into()),
         canonical_field_hash: Some(hash),
         ..AdviceEvidence::default()
     };
@@ -154,7 +154,7 @@ impl SchemaServiceState {
                     AdviceEvidence {
                         canonical_field_hash: Some(field.field_hash(other)),
                         suggested_name: Some(other.to_string()),
-                        suggested_type: Some(field.field_type.clone()),
+                        suggested_type: Some((&field.field_type).into()),
                         ..AdviceEvidence::default()
                     },
                 )
@@ -176,7 +176,7 @@ impl SchemaServiceState {
                     name,
                     message,
                     AdviceEvidence {
-                        suggested_type: suggested.map(|field| field.field_type.clone()),
+                        suggested_type: suggested.map(|field| (&field.field_type).into()),
                         ..AdviceEvidence::default()
                     },
                 ));
@@ -193,7 +193,7 @@ impl SchemaServiceState {
                         classification_label(label)
                     ),
                     AdviceEvidence {
-                        suggested_classification: Some(label.clone()),
+                        suggested_classification: Some(label.into()),
                         ..AdviceEvidence::default()
                     },
                 ));

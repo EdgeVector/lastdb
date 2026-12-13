@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use super::managed::{self, ManagedAppReceiptFile};
-use super::managed_manifest::InstallPlan;
+use super::managed_manifest::{InstallPlan, InstallPlanExt as _};
 use super::{str_err, valid_app_id};
 
 /// One command of one installed app.

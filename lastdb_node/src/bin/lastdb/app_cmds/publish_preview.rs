@@ -4,6 +4,7 @@ use super::{
     interface_publish::build_publish_payload, publish_tarball::create_source_tarball, registry,
     PublishArgs,
 };
+use lastdb_api::cli::app_outputs::PreviewTarball;
 use lastdb_cloud_api::registry::PublishAppRequest;
 use serde::Serialize;
 use std::path::Path;
@@ -32,25 +33,17 @@ fn validate(home: &Path, args: &PublishArgs) -> Result<PreviewSummary, (&'static
         ok: true,
         node_checked,
         tarball: PreviewTarball {
-            size: gz_bytes.len(),
+            size: u64::try_from(gz_bytes.len()).unwrap_or(u64::MAX),
             tarball_sha256,
         },
         listing,
-        skills,
+        skills: skills.into_iter().map(|skill| skill.details).collect(),
         install: plan.install,
     })
 }
 
 /// The `--json` report of a publish preview.
-#[derive(Serialize)]
-struct PreviewSummary {
-    ok: bool,
-    node_checked: bool,
-    listing: PublishAppRequest,
-    skills: Vec<registry::skills::Skill>,
-    tarball: PreviewTarball,
-    install: registry::managed_manifest::InstallPlan,
-}
+type PreviewSummary = lastdb_api::cli::app_outputs::PreviewSummary<PublishAppRequest>;
 
 /// What `lastdb app publish --preview --json` prints when a stage fails. Fields are in sorted
 /// order, the key order the output had when it was built as a JSON object.
@@ -61,11 +54,6 @@ struct PreviewFailed<'a> {
     stage: &'static str,
 }
 
-#[derive(Serialize)]
-struct PreviewTarball {
-    size: usize,
-    tarball_sha256: String,
-}
 
 pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
     match validate(home, args) {

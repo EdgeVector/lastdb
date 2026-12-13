@@ -4,13 +4,15 @@
 //! `CliOpsSinceJson` of `sdk_routes`, or a socket reply type as the node sent it. Like the
 //! socket types, every output is closed (`deny_unknown_fields`), so a reader that parses it
 //! fails loudly on a shape change. This crate depends on nothing but serde: a small output
-//! that shows a type of another crate restates the fields it prints. Outputs that embed
-//! whole documents of other crates (signed registry listings, install receipts, signed
-//! revocations, advisor findings) stay typed in the CLI under names that are not `*Json`,
-//! `*Report` or `*Output`.
+//! that shows a type of another crate restates the fields it prints, and an output that
+//! embeds a whole document of another contract (an install receipt, a signed registry
+//! document) takes that document as a type parameter (`app_outputs`). The owner OpenAPI
+//! generator fills the parameters with the contract types, so every output is in
+//! `lastdb-owner-api.openapi.json`.
 
 pub mod app;
 pub mod app_local;
+pub mod app_outputs;
 pub mod cloud;
 pub mod developer;
 pub mod home;

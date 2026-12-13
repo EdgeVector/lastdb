@@ -39,7 +39,7 @@ pub(crate) fn local_install_plan(
     source: &std::path::Path,
     app: &str,
 ) -> Result<LocalInstallPlan, String> {
-    let install = managed_manifest::InstallPlan::load(source, app)?;
+    let install = <managed_manifest::InstallPlan as managed_manifest::InstallPlanExt>::load(source, app)?;
     Ok(LocalInstallPlan {
         app: app.to_owned(),
         install,
@@ -50,7 +50,7 @@ pub(crate) fn validate_local_install_links(
     source: &std::path::Path,
     app: &str,
 ) -> Result<(), String> {
-    let plan = managed_manifest::InstallPlan::load(source, app)?;
+    let plan = <managed_manifest::InstallPlan as managed_manifest::InstallPlanExt>::load(source, app)?;
     managed_manifest::validate_sources(source, &plan)
 }
 mod managed_steps;

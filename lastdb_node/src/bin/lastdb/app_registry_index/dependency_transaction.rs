@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 pub(crate) use super::dependency_recovery::recover;
 use super::dependency_recovery::{journal_path, write_journal};
 use super::managed::{self, ManagedAppReceiptFile, ReceiptExt};
-use super::managed_manifest::{self, InstallPlan};
+use super::managed_manifest::{self, InstallPlan, InstallPlanExt as _};
 pub(crate) use super::managed_manifest_access::check_manifest;
 use super::{str_err, AccessDiff, ListEntry, Resolution};
 

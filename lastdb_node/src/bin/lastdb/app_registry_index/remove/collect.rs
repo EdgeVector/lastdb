@@ -8,7 +8,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use super::super::managed;
-use super::super::managed_manifest::InstallPlan;
+use super::super::managed_manifest::{InstallPlan, InstallPlanExt as _};
 use super::super::{str_err, RECEIPT_FILE};
 use super::{CollectOpts, Held};
 
