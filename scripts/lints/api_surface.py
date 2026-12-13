@@ -131,13 +131,11 @@ def frozen_commands(cli_file):
 
 
 def cli_type_errors(cli):
-    """A `--json` type that names a contract document must be a schema of that document."""
+    """Every frozen JSON output must name a document and a schema in it."""
     errors, schemas = [], {}
     for command in cli["commands"]:
         for row in command.get("json") or []:
             document = row.get("document")
-            if document is None:
-                continue
             if document not in CLI_DOCUMENTS:
                 errors.append(f"{command['path']}: unknown document {document!r}")
                 continue

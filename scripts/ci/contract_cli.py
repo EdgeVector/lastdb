@@ -13,7 +13,7 @@ apart from the build it calls. What exists at the base commit never changes:
   to another program;
 - every argument of a frozen command stays as it is (name, kind, place, required,
   repeatable, allowed values), and so does every global argument of `lastdb`;
-- the schema of every `--json` type that a contract document holds stays as it is, with
+- the schema of every `--json` type stays as it is, with
   every schema it refers to.
 
 A new frozen command, and a new argument that is not required, are additions and need no
@@ -65,7 +65,9 @@ def closure(schemas: dict, name: str) -> dict:
     todo = [name]
     while todo:
         current = todo.pop()
-        if current in seen or current not in schemas:
+        if current not in schemas:
+            raise SystemExit(f"::error::Frozen command JSON schema {name} cannot resolve {current}")
+        if current in seen:
             continue
         seen[current] = _shape(schemas[current])
         found: set[str] = set()
@@ -87,7 +89,7 @@ def _codes(command: dict) -> list:
 
 
 def _outputs(command: dict) -> list[tuple]:
-    return sorted((row.get("type"), bool(row.get("list")), row.get("document") or "", row.get("when"))
+    return sorted((row.get("type"), bool(row.get("list")), row["document"], row.get("when"))
                   for row in command.get("json") or [])
 
 
@@ -103,11 +105,10 @@ def _arg_changes(owner: str, before: list, after: list) -> list[str]:
 def _type_changes(command: dict, base_docs, head_docs) -> list[str]:
     found = []
     for row in command.get("json") or []:
-        document, name = row.get("document"), row.get("type")
-        if document not in DOCUMENTS:
-            continue
+        document, name = row["document"], row["type"]
         before = closure(schemas_of(document, base_docs(document)), name)
-        after = closure(schemas_of(document, head_docs(document)), name)
+        current = schemas_of(document, head_docs(document))
+        after = closure(current, name) if name in current else {}
         if before and before != after:
             parts = sorted(part for part in before if after.get(part) != before[part])
             found.append(f"{_name(command)}: --json type {name} ({', '.join(parts) or 'a new schema'})")
@@ -147,12 +148,24 @@ def frozen_changes(base: str) -> list[str]:
     """Report CLI changes to the same version decision as app socket changes."""
     path = SNAP_DIR / SURFACE_SNAPSHOT
     now = json.loads(path.read_text(encoding="utf-8"))["cli"]
+    for command in now["commands"]:
+        for row in command.get("json") or []:
+            document = row.get("document")
+            if document not in DOCUMENTS:
+                raise SystemExit(f"::error::{_name(command)}: missing or unknown contract document {document!r}")
+            closure(schemas_of(document, _head_doc(document)), row["type"])
     prior = (_json(git_show(base, f"contracts/snapshots/{SURFACE_SNAPSHOT}")) or {}).get("cli")
 
     @lru_cache(maxsize=None)
     def base_docs(document: str):
         return _json(git_show(base, f"contracts/snapshots/{DOCUMENTS[document]}"))
 
+    # Older lists omitted the owner binding for app reports. Require the
+    # actual base schema and compare it, even on the first explicit binding.
+    for command in (prior or {}).get("commands", []):
+        for row in command.get("json") or []:
+            if row.get("document") is None:
+                row["document"] = "owner"
     changes = cli_changes(prior, now, base_docs, _head_doc) if prior else []
     print(f"Frozen commands: {len(now['commands'])} commands, {len(changes)} breaking changes")
     return changes
