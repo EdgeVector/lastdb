@@ -167,6 +167,10 @@ LastDB provides grants and the mailbox. Sharing belongs to the app that does it.
   the path, the exit codes and the `--json` types. The arguments come from the clap
   definitions. Every JSON output must identify a schema in the owner, app, cloud or
   home document. An unresolved type or nested reference fails CI, even on a new command.
+  A command can document its existing failure response by adding a `failure_type`.
+  Once declared, that binding and its nested schemas follow the same compatibility
+  rules as the success response. For `app publish --dry-run --json`, the CLI prints
+  `PreviewSummary` on success or `PreviewFailed` on a failed preview stage.
   `lastdb __frozen-commands` prints the list, the `contracts` job writes it into
   `lastdb-api-surface.json` as `cli`, and the gate (`scripts/ci/contract_cli.py`) compares it
   with the base commit. A frozen command, its arguments, its exit codes, its `--json` types

@@ -17,10 +17,21 @@ use serde::Serialize;
 /// The first argument that makes `lastdb` print the frozen list and exit.
 pub(crate) const EMIT_ARGUMENT: &str = "__frozen-commands";
 
-/// `(when, type, list, document)`: when the command prints the JSON, the type name, whether
-/// it prints a list of that type, and the contract document that holds the type: `owner`,
-/// `app`, `cloud`, or `home` (the disk format manifest). Every output must resolve.
-type Json = (&'static str, &'static str, bool, &'static str);
+/// A frozen output and its optional failure schema in the same document.
+#[derive(Clone, Copy, Serialize)]
+struct JsonOut {
+    when: &'static str,
+    #[serde(rename = "type")]
+    name: &'static str,
+    list: bool,
+    document: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure_type: Option<&'static str>,
+}
+
+const fn output(when: &'static str, name: &'static str, list: bool, document: &'static str) -> JsonOut {
+    JsonOut { when, name, list, document, failure_type: None }
+}
 
 /// `(code, meaning)`. Every command also ends with 2 for a command line that clap refuses.
 type Exit = (i32, &'static str);
@@ -29,7 +40,7 @@ struct Frozen {
     /// The subcommand names under `lastdb`, separated by one space.
     path: &'static str,
     exits: &'static [Exit],
-    json: &'static [Json],
+    json: &'static [JsonOut],
     /// The command replaces itself with another program: after a start that works, the
     /// exit status and the output are that program's.
     passes_through: bool,
@@ -57,10 +68,10 @@ const SERVICE: &[Exit] = &[
 ];
 /// A step reports its own failure as `ok: false` in the reply and still ends with 0.
 const STEP: &[Exit] = &[(0, "the reply was printed"), (1, "no reply")];
-const OUTCOME: Json = ("--json", "UpgradeOutcomeJson", false, "owner");
-const STEP_REPLY: &[Json] = &[("always", "UpgradeStepReply", false, "home")];
+const OUTCOME: JsonOut = output("--json", "UpgradeOutcomeJson", false, "owner");
+const STEP_REPLY: &[JsonOut] = &[output("always", "UpgradeStepReply", false, "home")];
 
-const fn plain(path: &'static str, json: &'static [Json]) -> Frozen {
+const fn plain(path: &'static str, json: &'static [JsonOut]) -> Frozen {
     Frozen {
         path,
         exits: PLAIN,
@@ -69,7 +80,7 @@ const fn plain(path: &'static str, json: &'static [Json]) -> Frozen {
     }
 }
 
-const fn with(path: &'static str, exits: &'static [Exit], json: &'static [Json]) -> Frozen {
+const fn with(path: &'static str, exits: &'static [Exit], json: &'static [JsonOut]) -> Frozen {
     Frozen {
         path,
         exits,
@@ -91,26 +102,26 @@ const FROZEN: &[Frozen] = &[
     with(
         "setup",
         WITH_APP,
-        &[("--json", "SetupJson", false, "owner")],
+        &[output("--json", "SetupJson", false, "owner")],
     ),
     with(
         "status",
         &[(0, "the node is running"), (1, "the node is not running")],
-        &[("--json", "CliStatusJson", false, "owner")],
+        &[output("--json", "CliStatusJson", false, "owner")],
     ),
     plain(
         "ops",
         &[
-            ("--json", "CliOpsJson", false, "owner"),
-            ("--json --since", "CliOpsSinceJson", false, "owner"),
+            output("--json", "CliOpsJson", false, "owner"),
+            output("--json --since", "CliOpsSinceJson", false, "owner"),
         ],
     ),
-    plain("read", &[("always", "ReadReply", false, "app")]),
-    plain("write", &[("always", "WriteReply", false, "app")]),
+    plain("read", &[output("always", "ReadReply", false, "app")]),
+    plain("write", &[output("always", "WriteReply", false, "app")]),
     with(
         "app status",
         &[OK, (1, "failed, or an app is not healthy")],
-        &[(
+        &[output(
             "--json, or stdout is not a terminal and --table is absent",
             "StatusRow",
             true,
@@ -120,16 +131,16 @@ const FROZEN: &[Frozen] = &[
     with(
         "app install",
         WITH_APP,
-        &[("always", "ManagedAppReceiptFile", true, "home")],
+        &[output("always", "ManagedAppReceiptFile", true, "home")],
     ),
-    plain("app upgrade", &[("--json", "UpgradeRow", true, "owner")]),
+    plain("app upgrade", &[output("--json", "UpgradeRow", true, "owner")]),
     plain(
         "app rollback",
-        &[("always", "ManagedAppReceiptFile", false, "home")],
+        &[output("always", "ManagedAppReceiptFile", false, "home")],
     ),
     plain(
         "app remove",
-        &[("always", "AppRemoveJson", false, "owner")],
+        &[output("always", "AppRemoveJson", false, "owner")],
     ),
     passes("app run"),
     plain("app prepare", &[]),
@@ -137,23 +148,26 @@ const FROZEN: &[Frozen] = &[
         "app publish",
         WITH_APP,
         &[
-            ("always", "AppPublishJson", false, "owner"),
-            ("--check --json", "PublishCheckSummary", false, "owner"),
-            ("--dry-run --json", "PreviewSummary", false, "owner"),
+            output("always", "AppPublishJson", false, "owner"),
+            output("--check --json", "PublishCheckSummary", false, "owner"),
+            JsonOut {
+                failure_type: Some(stringify!(PreviewFailed)),
+                ..output("--dry-run --json", "PreviewSummary", false, "owner")
+            },
         ],
     ),
-    plain("app review", &[("--json", "SchemaFindings", true, "owner")]),
+    plain("app review", &[output("--json", "SchemaFindings", true, "owner")]),
     with(
         "app list",
         WITH_APP,
         &[
-            (
+            output(
                 "--json",
                 "VersionedInterfaceListDoc",
                 false,
                 "cloud",
             ),
-            (
+            output(
                 "APP --json, or APP --catalog-entry",
                 "VersionedInterfaceListEntry",
                 false,
@@ -164,25 +178,25 @@ const FROZEN: &[Frozen] = &[
     with(
         "app show",
         WITH_APP,
-        &[("--json", "AppShowSummary", false, "owner")],
+        &[output("--json", "AppShowSummary", false, "owner")],
     ),
     plain(
         "app skills list",
         &[
-            ("APP --json", "AppSkillsJson", false, "owner"),
-            ("--json", "AppSkillsJson", true, "owner"),
+            output("APP --json", "AppSkillsJson", false, "owner"),
+            output("--json", "AppSkillsJson", true, "owner"),
         ],
     ),
     plain(
         "app skills show",
-        &[("--json", "AppSkillShowJson", false, "owner")],
+        &[output("--json", "AppSkillShowJson", false, "owner")],
     ),
     with(
         "upgrade",
         UPGRADE,
         &[
             OUTCOME,
-            (
+            output(
                 "--status --json, the first line",
                 "UpgradeStatusJson",
                 false,
@@ -193,7 +207,7 @@ const FROZEN: &[Frozen] = &[
     with(
         "upgrade step probe",
         STEP,
-        &[("always", "UpgradeProbe", false, "home")],
+        &[output("always", "UpgradeProbe", false, "home")],
     ),
     with("upgrade step before", STEP, STEP_REPLY),
     with("upgrade step after", STEP, STEP_REPLY),
@@ -204,13 +218,13 @@ const FROZEN: &[Frozen] = &[
         "pair qr",
         &[OK, (1, "failed, or the code expired")],
         &[
-            (
+            output(
                 "--json, the first line",
                 "PairQrLineJson",
                 false,
                 "owner",
             ),
-            (
+            output(
                 "--json without --no-wait, the second line",
                 "PairQrDoneJson",
                 false,
@@ -240,15 +254,6 @@ struct ArgOut {
 struct ExitOut {
     code: i32,
     meaning: &'static str,
-}
-
-#[derive(Serialize)]
-struct JsonOut {
-    when: &'static str,
-    #[serde(rename = "type")]
-    name: &'static str,
-    list: bool,
-    document: &'static str,
 }
 
 #[derive(Serialize)]
@@ -325,16 +330,7 @@ fn command_out(root: &Command, frozen: &Frozen) -> Result<CommandOut, String> {
             .iter()
             .map(|&(code, meaning)| ExitOut { code, meaning })
             .collect(),
-        json: frozen
-            .json
-            .iter()
-            .map(|&(when, name, list, document)| JsonOut {
-                when,
-                name,
-                list,
-                document,
-            })
-            .collect(),
+        json: frozen.json.to_vec(),
         passes_through: frozen.passes_through,
     })
 }

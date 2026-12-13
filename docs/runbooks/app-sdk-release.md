@@ -3,7 +3,7 @@
 The TypeScript SDK `@lastdb/app-sdk` (`lastdb_app_sdk/`) goes to the public npm registry.
 The Rust SDK `lastdb_app_client` (`lastdb_app_client/`) goes to crates.io, after the contract crate
 `lastdb_api` (`contracts/lastdb_api/`) that it depends on. `openapi_emit` and `lastdb_api_openapi`
-are unpublished generators. Both SDKs use the same SDK version (3.2.0 today);
+are unpublished generators. Both SDKs use the same SDK version (3.3.0 today);
 `lastdb_api` has its own version in `contracts/lastdb_api/Cargo.toml` (same number when
 the wire contract changed).
 Workflow: `.github/workflows/sdk-release.yml`. Package check: `scripts/release/sdk_package_check.py`.

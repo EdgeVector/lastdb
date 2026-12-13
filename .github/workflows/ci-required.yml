@@ -375,6 +375,10 @@ jobs:
           retention-days: 14
           overwrite: true
           if-no-files-found: ignore
+      - name: Show the checkout publish preview on demand
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          target/debug/lastdb app publish --manifest "$GITHUB_WORKSPACE/lastdb-app.json" --env dev --dry-run --json
       - name: Verify snapshots and one version per contract
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || '' }}

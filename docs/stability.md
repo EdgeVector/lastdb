@@ -69,7 +69,7 @@ and a node reports the first to an app on `GET /v1/version` and both to its own 
 | Number | Today | What it describes |
 |---|---|---|
 | `app_api_version` | 3 | The app contract: `/v1/read`, `/v1/write`, and how extensions are served under `/v1/x/<name>`. An app declares it in `lastdb-app.json`. |
-| `api_version` | 67 | The owner socket and the CLI of one build. |
+| `api_version` | 69 | The owner socket and the CLI of one build. |
 
 How they work now:
 
