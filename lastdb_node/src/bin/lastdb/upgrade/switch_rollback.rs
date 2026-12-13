@@ -56,11 +56,6 @@ impl Switch<'_> {
                 return fail(format!("Rollback could not restore the links: {e}"));
             }
         }
-        if progress.rewrote {
-            if let Err(e) = service::restore_definition(self.label, &self.backup_file()) {
-                return fail(format!("Rollback could not restore the job file: {e}"));
-            }
-        }
         if let Err(e) = self.start_old() {
             return fail(format!("Rollback could not start the old build: {e}"));
         }

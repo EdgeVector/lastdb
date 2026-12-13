@@ -33,12 +33,14 @@ CRATE_GENERATORS = (
     ("schema-ids.json", ["cargo", "run", "--locked", "--quiet", "-p", "schema_types", "--bin", "schema-id-examples"]),
 )
 
-PYTHON_WRITERS = (
-    ["scripts/lints/api_surface.py", "--write"],
-)
+# The frozen command list of the build. It is not a snapshot file of its own: the surface
+# writer puts it into `lastdb-api-surface.json` as `cli`.
+CLI_LIST = "lastdb-cli.json"
+CLI_GENERATOR = ["cargo", "run", "--locked", "--quiet", "-p", "lastdb_node", "--bin", "lastdb", "--", "__frozen-commands"]
 
 
-def sync_from_run(run_id: str) -> None:
+def sync_from_run(run_id: str) -> str:
+    """Copy the snapshots of the run; return its frozen command list."""
     artifact = f"contracts-snapshots-{run_id}"
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
@@ -53,17 +55,26 @@ def sync_from_run(run_id: str) -> None:
                 raise RuntimeError(f"artifact {artifact} did not contain {filename}")
             shutil.copyfile(src, SNAP_DIR / filename)
             print(f"synced contracts/snapshots/{filename} from {artifact}")
+        cli = tmp_dir / CLI_LIST
+        if not cli.is_file():
+            raise RuntimeError(f"artifact {artifact} did not contain {CLI_LIST}")
+        return cli.read_text(encoding="utf-8")
 
 
-def sync_local() -> None:
+def sync_local() -> str:
     for filename, cmd in CRATE_GENERATORS:
         print(f"generating contracts/snapshots/{filename}...")
         out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=True)
         (SNAP_DIR / filename).write_text(out.stdout, encoding="utf-8")
+    print("reading the frozen command list of this build...")
+    return subprocess.run(CLI_GENERATOR, cwd=ROOT, capture_output=True, text=True, check=True).stdout
 
 
-def run_writers() -> None:
-    for args in PYTHON_WRITERS:
+def write_surface(cli_list: str) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        cli = Path(tmp) / CLI_LIST
+        cli.write_text(cli_list, encoding="utf-8")
+        args = ["scripts/lints/api_surface.py", "--write", "--cli", str(cli)]
         print(f"running {' '.join(args)}...")
         subprocess.run([sys.executable, *args], cwd=ROOT, check=True)
 
@@ -75,11 +86,8 @@ def main() -> int:
     mode.add_argument("--local", action="store_true", help="regenerate snapshots via local cargo run")
     args = parser.parse_args()
 
-    if args.from_run:
-        sync_from_run(args.from_run)
-    else:
-        sync_local()
-    run_writers()
+    cli_list = sync_from_run(args.from_run) if args.from_run else sync_local()
+    write_surface(cli_list)
     print("All 7 contract snapshots are synced.")
     return 0
 

@@ -298,13 +298,11 @@ refuses with exit 2.
 - **Update checks:** the existing app-registry job (`com.edgevector.lastdb-app-registry`)
   also runs `lastdb upgrade --auto` every hour. `--auto` only fetches and records outside
   the window, except for a withdrawn running build (section 7).
-- **`lastdb service adopt --label <l>`** rewrites an existing job to run
-  `<home>/current/lastdbd` once, with drain, strict stop, start and verify. It never moves
-  a file inside the home. A job that already runs `<home>/current/lastdbd` but that this
-  home's config does not name (a hand-made job whose `current` points outside
-  `programs/`) is adopted the same way. Only a home whose config names the label refuses.
+- **`lastdb service adopt` is deleted (2026-12-13, CLI freeze).** A home that an older
+  hand-made or Homebrew job runs moves to the updater by stopping and removing that job,
+  then `lastdb setup`. Nothing inside the home moves.
 - **Stop window (2026-12-02).** launchd caps `ExitTimeOut` of a user agent at 60 s and then sends
-  SIGKILL, whatever the plist file says. `lastdb service install` and `adopt` write at most 60.
+  SIGKILL, whatever the plist file says. `lastdb service install` writes at most 60.
   The updater reads the window from the loaded job (`exit timeout` of `launchctl print`; the file
   value, at most 60, when it cannot), and the preflight refuses a job whose window is below
   `shutdown::NEEDED_STOP_SECS` (50). A clean stop fits: `finish_shutdown` has one budget of 45 s from

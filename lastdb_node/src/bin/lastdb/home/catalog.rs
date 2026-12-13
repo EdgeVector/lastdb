@@ -33,7 +33,9 @@ pub(super) const WRITE_BYTES: usize = 2_000_000;
 pub(super) const READ_OUTER: usize = 10 * READS_PER_REQUEST;
 
 pub(super) fn client(socket: &Path) -> Client {
-    Client::at(socket).timeout(lastdb_node::lastdb_uds::admin_handler_timeout())
+    Client::at(socket)
+        .any_build()
+        .timeout(lastdb_node::lastdb_uds::admin_handler_timeout())
 }
 
 pub(super) fn version(socket: &Path) -> Result<VersionReply, String> {

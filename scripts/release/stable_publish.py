@@ -60,11 +60,10 @@ FORMULA_BODY = """  desc "@DESC@"
       See compatible apps with lastdb app list. Pick a name from the first column. For example:
            lastdb setup --app lastsecrets --non-interactive --json
 
-      If LastDB already runs through `brew services`, do not stop it. This
-      formula has no service block, so run this once instead. It keeps the
-      same job and the same home, and points the job at the self-updating
-      copy (the daemon must be running):
-           lastdb service adopt --label homebrew.mxcl.lastdb
+      If LastDB already runs through `brew services`, stop that job first.
+      This formula has no service block. The home and its data stay:
+           brew services stop lastdb
+           lastdb setup --non-interactive --json
       After that, do not use `brew services` for LastDB.
 
       After that, LastDB updates itself. Check for an update, or install one

@@ -8,7 +8,7 @@ mod tracker;
 pub(crate) mod types;
 
 use tracker::TrackerState;
-use types::{cloud_sync_status, CloudSyncFacts, RelayStatus};
+use types::{cloud_sync_status, CloudSyncFacts};
 pub(crate) use types::{
     BlockedUploadStatus, CatchUpStatus, CloudSyncStatus, CloudUsage, ReclaimStatus, SnapshotState,
     SnapshotStatus,
@@ -41,7 +41,6 @@ impl CloudSyncTracker {
                 personal_database_id,
                 databases: BTreeMap::new(),
                 maintenance: BTreeMap::new(),
-                relay: RelayStatus::default(),
             }),
         }
     }
@@ -239,7 +238,6 @@ impl CloudSyncTracker {
             databases,
             snapshot: default.snapshot,
             reclaim: default.reclaim,
-            relay: guard.relay.clone(),
         })
     }
 

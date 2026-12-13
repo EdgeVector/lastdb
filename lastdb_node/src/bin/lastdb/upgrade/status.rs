@@ -42,7 +42,7 @@ fn newest_candidate<'a>(
 pub(crate) fn status_line(home: &Path) -> String {
     let paths = Paths::new(home);
     let Some(running) = running_of(&paths) else {
-        return "Upgrade: not set up (run 'lastdb service install', or 'lastdb service adopt --label <label>' for an existing job)".into();
+        return "Upgrade: not set up (run 'lastdb setup')".into();
     };
     let (cfg, _) = Config::load(&paths).unwrap_or_else(|_| (Config::defaults(), false));
     if let Some(last) = state::last_history(&paths) {

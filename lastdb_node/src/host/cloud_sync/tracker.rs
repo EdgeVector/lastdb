@@ -3,9 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use super::types::{
-    empty_snapshot, DatabaseSyncStatus, ReclaimStatus, RelayStatus, SnapshotStatus,
-};
+use super::types::{empty_snapshot, DatabaseSyncStatus, ReclaimStatus, SnapshotStatus};
 use super::{is_payment_refusal, read_home_connection};
 
 pub(super) struct TrackerState {
@@ -20,7 +18,6 @@ pub(super) struct TrackerState {
     pub(super) databases: BTreeMap<String, DatabaseSyncStatus>,
     /// The snapshot and the sweep of each database, by id.
     pub(super) maintenance: BTreeMap<String, Maintenance>,
-    pub(super) relay: RelayStatus,
 }
 
 /// The snapshot and the sweep of one database.

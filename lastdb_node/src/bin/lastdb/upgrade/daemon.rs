@@ -46,7 +46,7 @@ pub(super) struct Snapshot {
 }
 
 fn client(socket: &Path) -> Client {
-    Client::at(socket).timeout(SOCKET_TIMEOUT)
+    Client::at(socket).any_build().timeout(SOCKET_TIMEOUT)
 }
 
 pub(super) fn health_ok(socket: &Path) -> bool {

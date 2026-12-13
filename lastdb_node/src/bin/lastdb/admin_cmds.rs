@@ -107,21 +107,27 @@ pub(super) fn status(
     let (home, socket) = resolve_client_home_and_socket(data_dir)?;
     let health = probe_health(&socket);
     let running = health.is_ok();
-    let status_val: Option<NodeStatusBody> = running
-        .then(|| {
-            Client::at(&socket)
-                .timeout(budget)
-                .get::<StatusRoute>()
-                .ok()
-        })
-        .flatten()
-        .map(|reply| reply.status);
+    let reply = running.then(|| Client::at(&socket).timeout(budget).get::<StatusRoute>());
+    // The daemon answers, but it is another build: say so, with both builds.
+    let other_build = match &reply {
+        Some(Err(error)) if matches!(error.code, lastdb_api::ErrorCode::VersionMismatch) => {
+            Some(error.message.clone())
+        }
+        _ => None,
+    };
+    let status_val: Option<NodeStatusBody> =
+        reply.and_then(Result::ok).map(|reply| reply.status);
     let daemon_build = status_val.as_ref().map(|s| s.build.version.as_str());
     let cloud_sync = status_val.as_ref().map(|s| s.cloud_sync.clone());
     let warm = super::status_lines::warm_set(running, &socket, budget);
     let daemon_status = health.as_ref().map_or_else(
         |e| format!("lastdbd: not reachable — {e}"),
-        |()| String::from("serving"),
+        |()| {
+            other_build.map_or_else(
+                || String::from("serving"),
+                |message| format!("serving, but not for this lastdb (version_mismatch): {message}"),
+            )
+        },
     );
     if json {
         let payload = super::status_lines::status_json(super::status_lines::StatusJsonInput {
@@ -140,9 +146,9 @@ pub(super) fn status(
         println!(
             "{}\nHome: {}\nSocket: {}",
             if running {
-                "lastdbd: serving"
+                format!("lastdbd: {daemon_status}")
             } else {
-                &daemon_status
+                daemon_status
             },
             home.display(),
             socket.display()

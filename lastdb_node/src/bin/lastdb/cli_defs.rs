@@ -9,6 +9,8 @@ mod advisor;
 mod app;
 #[path = "cli_defs/cloud.rs"]
 mod cloud;
+#[path = "cli_defs/frozen.rs"]
+pub(crate) mod frozen;
 
 pub(crate) use advisor::*;
 pub(crate) use app::*;
@@ -186,7 +188,7 @@ pub(super) enum Command {
         #[arg(long)]
         port: u16,
     },
-    /// Install, or take over, the service that runs `<home>/current/lastdbd`.
+    /// Install or restart the service that runs `<home>/current/lastdbd`.
     #[command(subcommand)]
     Service(super::upgrade::ServiceCommand),
 }

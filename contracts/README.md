@@ -158,6 +158,18 @@ LastDB provides grants and the mailbox. Sharing belongs to the app that does it.
 - The commands other programs call keep their name, arguments, exit codes and `--json` output
   under rule 2: what exists does not change, and a new command or flag is an addition. Owner and
   operator commands may change with the build.
+- The frozen commands are marked in `lastdb_node/src/bin/lastdb/cli_defs/frozen.rs` (`FROZEN`):
+  the path, the exit codes and the `--json` types. The arguments come from the clap
+  definitions. `lastdb __frozen-commands` prints the list, the `contracts` job writes it into
+  `lastdb-api-surface.json` as `cli`, and the gate (`scripts/ci/contract_cli.py`) compares it
+  with the base commit. A frozen command, its arguments, its exit codes, its `--json` types
+  and the schemas of those types do not change. A new frozen command and a new argument that
+  is not required need no number. Any other difference needs a higher `APP_API_VERSION`, the
+  number an outside caller follows.
+- The CLI and the daemon are one build. Before its first owner route on a socket, the CLI
+  reads `GET /api/version` once; when `api_version` differs it ends with the typed
+  `version_mismatch` that names both builds. The home copy and the upgrade steps work across
+  two builds and do not check.
 
 ## Declared exceptions
 
@@ -190,8 +202,14 @@ changes a snapshot, so each moves its contract's number when it lands:
   reaches the CLI as the undeclared refusal, with its status and no text.
 - The diagnostic `releases.json` and `releases.json.sig` routes serve the catalogue a second
   time beside `releases.signed.json`. No node reads them.
-- The list of frozen CLI commands is not generated into a snapshot yet, and the CLI does not
-  compare `api_version` with its daemon.
+- Six `--json` types of frozen commands are private types of the CLI and in no contract
+  document: `StatusRow` (`app status`), `UpgradeRow` (`app upgrade`), `PublishCheckSummary`
+  and `PreviewSummary` (`app publish --check`, `--dry-run`), `SchemaFindings` (`app review`)
+  and `AppShowSummary` (`app show`). The frozen list names them with no document, so the gate
+  cannot compare their schemas. The verbs of `lastdb dev` are a Python program and are not in
+  the list either.
+- `disk_format::layout::UPGRADE_BEFORE_ADOPT_FILE` names a file that only the deleted
+  `lastdb service adopt` wrote.
 
 ## Encrypted mailbox
 
