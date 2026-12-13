@@ -241,7 +241,7 @@ pub(crate) fn sections() -> (Value, Value) {
         row.insert("encoding".into(), Value::from(entry.encoding));
         match entry.kind {
             Kind::Own(schema) => row.insert("type".into(), type_name(&schema(&mut generator))),
-            Kind::Foreign(name) => row.insert("foreign".into(), Value::from(*name)),
+            Kind::Foreign(name) => row.insert("foreign".into(), Value::from(name)),
             Kind::Plain => None,
         };
         stored.push(Value::Object(row));
