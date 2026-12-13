@@ -1,4 +1,4 @@
-//! `POST /v1/read` request, record, file, and reply types.
+//! `POST /app/read` request, record, file, and reply types.
 
 use serde::{Deserialize, Serialize};
 
@@ -200,7 +200,7 @@ impl<'de> Deserialize<'de> for ReadItem {
     }
 }
 
-/// `POST /v1/read` request body.
+/// `POST /app/read` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -272,7 +272,7 @@ pub struct Record {
     pub inline_file: Option<InlineFileInfo>,
 }
 
-/// One page of records returned for a `/v1/read` item.
+/// One page of records returned for a `/app/read` item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -283,7 +283,7 @@ pub struct ReadRecordsPage {
     pub next_cursor: Option<String>,
 }
 
-/// One page of keys returned for a `keys_only` `/v1/read` item.
+/// One page of keys returned for a `keys_only` `/app/read` item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -304,7 +304,7 @@ pub enum ReadResult {
     Error(ErrorEnvelope),
 }
 
-/// `POST /v1/read` reply body.
+/// `POST /app/read` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]

@@ -35,7 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from contract_versions import (  # noqa: E402
-    APP_DOC, OWNER_DOC, SNAP_DIR, SURFACE_SNAPSHOT, check_sdk_release_rule, check_version_rules,
+    CONTRACTS, SNAP_DIR, SURFACE_SNAPSHOT, check_sdk_release_rule, check_version_rules,
     git_show, head_number,
 )
 from contract_cli import frozen_changes  # noqa: E402
@@ -69,7 +69,10 @@ CRATE_SNAPSHOTS = (
 # as `cli` of the socket surface, not as a file of its own.
 CLI_LIST = "lastdb-cli.json"
 SNAPSHOT_FILES = tuple(name for name, _, _ in CRATE_SNAPSHOTS) + (SURFACE_SNAPSHOT,)
-VERSIONED_DOCS = ((APP_DOC, "APP_API_VERSION"), (OWNER_DOC, "API_VERSION"))
+VERSIONED_DOCS = tuple(
+    (filename, number) for _, number, _, files in CONTRACTS
+    for filename in files if filename.endswith(".openapi.json")
+)
 OPS_SCAN = "lastdb_node/src/host/ops/scan.rs"
 CLOUD_DECODE_OK = "lastdb_node/src/bin/lastdb/cloud_cmds/account.rs"
 CLOUD_DECODE_HELPER = "contracts/lastdb_cloud_api/src/decode.rs"
@@ -144,6 +147,66 @@ def snapshot_deltas(base: str, has_base: bool) -> dict[str, str]:
     return deltas
 
 
+def document_errors(doc):
+    """Check the generated document itself, including inline records and response references."""
+    if doc.get("openapi") != "3.1.0":
+        yield "expected OpenAPI 3.1.0"
+    if not doc.get("paths"):
+        yield "no paths"
+    seen = set()
+    methods = {"get", "put", "post", "delete", "patch", "options", "head", "trace"}
+    for path, item in doc.get("paths", {}).items():
+        if not path.startswith("/") or not methods.intersection(item):
+            yield f"{path} needs an absolute path and at least one HTTP operation"
+        for method, operation in item.items():
+            if method not in methods:
+                continue
+            name = operation.get("operationId")
+            if not isinstance(name, str) or not name.strip() or name in seen:
+                yield f"{method} {path} missing or duplicate operationId {name!r}"
+            else:
+                seen.add(name)
+            if not any(re.fullmatch(r"2(?:[0-9]{2}|XX)", code) for code in operation.get("responses", {})):
+                yield f"{method} {path} has no success response"
+    yield from schema_errors(doc)
+
+
+def schema_errors(doc):
+    """Shared JSON Schema checks for OpenAPI documents and the disk manifest."""
+    pending = [("#", doc)]
+    while pending:
+        where, node = pending.pop()
+        if isinstance(node, list):
+            pending.extend((f"{where}/{i}", value) for i, value in enumerate(node))
+        if not isinstance(node, dict):
+            continue
+        if node.get("type") == "object" and not node.keys() & {
+            "properties", "additionalProperties", "oneOf", "anyOf", "allOf", "$ref"
+        }:
+            yield f"{where} object has no declared shape"
+        if "properties" in node and isinstance(node["properties"], dict):
+            if node.get("additionalProperties") is not False:
+                yield f"{where} record does not reject unknown members"
+            missing = set(node.get("required", [])) - node["properties"].keys()
+            if missing:
+                yield f"{where} requires undeclared members {sorted(missing)}"
+        ref = node.get("$ref")
+        if "$ref" in node and not isinstance(ref, str):
+            yield f"{where} reference must be a string"
+        if isinstance(ref, str):
+            target = doc
+            if not ref.startswith("#/"):
+                yield f"{where} external reference {ref!r}"
+            else:
+                for part in ref[2:].split("/"):
+                    key = part.replace("~1", "/").replace("~0", "~")
+                    if not isinstance(target, dict) or key not in target:
+                        yield f"{where} unresolved reference {ref!r}"
+                        break
+                    target = target[key]
+        pending.extend((f"{where}/{key}", value) for key, value in node.items())
+
+
 def check_documents(generated_dir: Path) -> bool:
     """info.version is the document's own number, and the telemetry labels come from ROUTES."""
     ok = True
@@ -153,18 +216,31 @@ def check_documents(generated_dir: Path) -> bool:
             ok = False
             continue
         doc = json.loads(path.read_text(encoding="utf-8"))
+        for error in document_errors(doc):
+            print(f"::error::{filename}: {error}")
+            ok = False
         want = str(head_number(name))
         got = str((doc.get("info") or {}).get("version", ""))
+        if name == "APP_API_VERSION" and doc.get("x-lastdb-app-api-version") != head_number(name):
+            print(f"::error::{filename}: x-lastdb-app-api-version must equal {want}")
+            ok = False
         if got != want:
             print(f"::error::{filename}: info.version is {got!r}; {name} is {want}")
             ok = False
+    disk = generated_dir / "disk-format.manifest.json"
+    if disk.is_file():
+        for error in schema_errors(json.loads(disk.read_text(encoding="utf-8"))):
+            print(f"::error::{disk.name}: {error}")
+            ok = False
+    else:
+        ok = False
     # The telemetry labels are derived from lastdb_api::ROUTES, so they name every route by
     # construction. Refuse a hand-written path label that would drift from the contract.
     scan_text = Path(OPS_SCAN).read_text(encoding="utf-8")
     if "lastdb_api::ROUTES" not in scan_text:
         print(f"::error::{OPS_SCAN} must derive its route labels from lastdb_api::ROUTES")
         ok = False
-    stray = sorted(set(re.findall(r'"(/(?:health|api|v1)[^"]*)"', scan_text)))
+    stray = sorted(set(re.findall(r'"(/(?:health|api|app|v[0-9]+)[^"]*)"', scan_text)))
     if stray:
         print(f"::error::{OPS_SCAN} has hand-written route label(s): {', '.join(stray)}")
         ok = False
@@ -257,7 +333,7 @@ def main() -> int:
     version_ok = all(ok for _label, _name, _rule, ok, _note in versions)
     print("\n=== SDK release rule ===", flush=True)
     sdk_release_ok, sdk_release_note = check_sdk_release_rule(args.base)
-    print("\n=== App and owner documents ===", flush=True)
+    print("\n=== OpenAPI documents and disk schemas ===", flush=True)
     docs_ok = check_documents(args.generated_dir)
     print("\n=== Cloud status decode ===", flush=True)
     cloud_decode_ok = check_cloud_status_decode()
@@ -278,7 +354,7 @@ def main() -> int:
     ]
     rows.append(("LastDB Socket Surface", SURFACE_SNAPSHOT, deltas[SURFACE_SNAPSHOT],
                  "current" if surface_ok else "FAIL"))
-    rows.append(("App and owner documents", "info.version + route labels", "n/a", "pass" if docs_ok else "FAIL"))
+    rows.append(("OpenAPI and disk schemas", "versions, operations, references, closed records and route labels", "n/a", "pass" if docs_ok else "FAIL"))
     rows.append(("SDK interface", "method sets + versions", "n/a", "pass" if sdk_ok else "FAIL"))
     rows.append(("Disk format manifest", "stored types + constants", "n/a", "pass" if disk_ok else "FAIL"))
     rows.append(("SDK release rule", "major = APP_API_VERSION; API_VERSION => package bump", "n/a",

@@ -1,7 +1,7 @@
 """Step 12b of shared_database_proof.py: every database serves the same reads.
 
 The store of a database keeps its own numbered list of changes, whoever signed the entries it applied.
-So `POST /v1/x/changes` answers for every database of a node by the same lines: one with no grants (the
+So `POST /app/x/changes` answers for every database of a node by the same lines: one with no grants (the
 default database), a shared database this node owns, and a database it received. The proof runs the same
 case on the three and prints them side by side: the head is read, one record is written by the node that
 may write it directly, and the list of this node names the record's key after that head.
@@ -21,10 +21,10 @@ def changes(node, database, after, limit=None):
     body = {"after": after, "database": database}
     if limit is not None:
         body["limit"] = limit
-    status, raw, _, _, _ = send_unix_request(node.node.socket, "POST", "/v1/x/changes", body,
+    status, raw, _, _, _ = send_unix_request(node.node.socket, "POST", "/app/x/changes", body,
                                              {"Content-Type": "application/json"})
     reply = json.loads(raw) if raw else {}
-    require(status == 200, f"{node.name}: /v1/x/changes of {database[:8]} answered HTTP {status} {reply!r}")
+    require(status == 200, f"{node.name}: /app/x/changes of {database[:8]} answered HTTP {status} {reply!r}")
     return reply
 
 
@@ -42,7 +42,7 @@ def names(node, database, after, key):
 def write(pub, key, databases):
     for database in databases:
         item = v1.create_item(SCHEMA, {"hash": key}, {"id": key, "note": "followed"}, database=database)
-        code, reply = pub.post("/v1/write", {"mutations": [item]})
+        code, reply = pub.post("/app/write", {"mutations": [item]})
         require(code == 200 and reply.get("status") == "applied", f"the write of {key}: HTTP {code} {reply!r}")
 
 
@@ -61,7 +61,7 @@ def prove_reads(pub, member, reader, wait, default):
         wait(f"the list of changes of {label} on {node.name} to name the written record",
              lambda n=node, d=database, h=heads[label]: names(n, d, h, f"follow-{stamp}"))
         rows[label] = {"changes": 200, "named_after_head": True}
-    print("12b. the same reads on every database (expected for each: /v1/x/changes answers 200 and names a "
+    print("12b. the same reads on every database (expected for each: /app/x/changes answers 200 and names a "
           "record written after the head that was read):", flush=True)
     for label, row in rows.items():
         print(f"  {label:<22} on {cases[label][0].name:<12} changes {row['changes']}, named after the head "

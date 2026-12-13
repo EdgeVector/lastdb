@@ -1,4 +1,4 @@
-//! Launcher session directory, inherited bound sockets, and `/v1/x/app_bind` fallback.
+//! Launcher session directory, inherited bound sockets, and `/app/x/app_bind` fallback.
 
 use std::collections::BTreeMap;
 use std::os::unix::fs::DirBuilderExt as _;

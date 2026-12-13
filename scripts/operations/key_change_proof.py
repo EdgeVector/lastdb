@@ -99,7 +99,7 @@ def page_of(node, read):
             require(filling, f"the code `key_filling` came without its message: {error!r}")
             REFUSALS.append(error)
             raise KeyFilling(f"item 0: {error}")
-        raise RuntimeError(f"/v1/read item 0: {error}")
+        raise RuntimeError(f"/app/read item 0: {error}")
     return page
 
 

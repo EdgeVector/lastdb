@@ -1,4 +1,4 @@
-"""Inline file round-trip proof on POST /v1/write and POST /v1/read."""
+"""Inline file round-trip proof on POST /app/write and POST /app/read."""
 
 import base64
 import hashlib
@@ -70,7 +70,7 @@ def _run(node, folder):
         {"app_api_version": contract.APP_API_VERSION, "app": "inline-reader", "access": {"read": [BY_ID], "write": [], "extensions": []}},
     )[0]["app"]
     status, raw, _, _, _ = send_unix_request(
-        Path(node.socket).with_name("apps.sock"), "POST", "/v1/read",
+        Path(node.socket).with_name("apps.sock"), "POST", "/app/read",
         {"reads": [{"schema": BY_ID, "key": {"hash": "inlined"}}]},
         {"Content-Type": "application/json", "X-LastDB-App": app_id},
     )
@@ -104,7 +104,7 @@ def _run(node, folder):
         ({**by_id("inline-bad", "binline", "v"), "inline_file": None}, True, "invalid_request"),
         ({**delete(BY_ID, {"hash": "inlined"}, rev4), "inline_file": second_link}, True, "unknown_fields"),
     ):
-        status, reply = error_body(node, "/v1/write", {"mutations": [bad_item]}, unchecked=unchecked)
+        status, reply = error_body(node, "/app/write", {"mutations": [bad_item]}, unchecked=unchecked)
         require(status == 400 and reply["error"]["code"] == code,
                 f"invalid inline_file write was not refused with {code}: {status} {reply!r}")
 

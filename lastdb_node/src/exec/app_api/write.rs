@@ -1,4 +1,4 @@
-//! `POST /v1/write`: a list of conditional mutations, committed all or nothing.
+//! `POST /app/write`: a list of conditional mutations, committed all or nothing.
 //!
 //! The call is the same lines on every node and for every database. It asks
 //! `mutation_log::admit` what this node's key may do there. A key that may write
@@ -318,7 +318,10 @@ fn parse_error(body: &[u8], error: &serde_json::Error) -> HostError {
         });
     match refused {
         Some((index, error)) => super::refused_body(format!("mutation {index}: {error}")).at(index),
-        None => super::refused_body(format!("invalid /v1/write body: {error}")),
+        None => super::refused_body(format!(
+            "invalid {} body: {error}",
+            <lastdb_api::route::WriteRoute as lastdb_api::Route>::PATH
+        )),
     }
 }
 

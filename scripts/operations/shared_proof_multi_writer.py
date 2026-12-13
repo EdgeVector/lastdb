@@ -58,7 +58,7 @@ def attached_write(writer):
     file.write_bytes(FILE_BYTES)
     item = v1.create_item(SCHEMA, {"hash": "attachment"}, {"id": "attachment", "note": "file"},
                          database=writer.db, file={"path": str(file), "media_type": "text/plain"})
-    reply = writer.node.call("/v1/write", {"mutations": [item]})[0]
+    reply = writer.node.call("/app/write", {"mutations": [item]})[0]
     require(reply.get("status") == "applied", f"member file write: {reply!r}")
 
 
@@ -289,7 +289,7 @@ def exercise(args, owner, a, b, reader, restored, joined_writer, expiring):
     converge((reader,), "first", "while the owner is offline", a.key, a.key)
     status, reply = plain(reader, "refused", "read only", reader.db)
     require(status == 403, f"a reader could write: HTTP {status} {reply!r}")
-    status, reply = a.post("/v1/x/databases", {
+    status, reply = a.post("/app/x/databases", {
         "action": "declare_schema", "database": a.db, "schema": schema,
     })
     require(status == 403, f"a writer could declare a schema: HTTP {status} {reply!r}")

@@ -9,7 +9,7 @@
 use lastdb_api::limits::headers::X_LASTDB_CLIENT;
 use lastdb_api::limits::sockets::OWNER_SOCKET_FILE_NAME;
 use lastdb_api::read::{ReadItem, ReadRequest, ReadResult};
-use lastdb_api::route::ReadRoute;
+use lastdb_api::route::{ReadRoute, Surface};
 use lastdb_api::{Body, Error, ErrorCode, ErrorEnvelope, Method, NoRequest, Route};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -31,6 +31,8 @@ pub(crate) struct Client {
     params: Vec<(&'static str, String)>,
     /// Skip the one-build check (`build_check`).
     any_build: bool,
+    /// Use the app-route namespace of pre-v5 daemons for the explicit home migration client.
+    legacy_app_routes: bool,
 }
 
 impl Client {
@@ -47,6 +49,7 @@ impl Client {
             headers: Vec::new(),
             params: Vec::new(),
             any_build: false,
+            legacy_app_routes: false,
         }
     }
 
@@ -118,7 +121,13 @@ impl Client {
         R::Reply: DeserializeOwned,
     {
         build_check::check::<R>(self)?;
-        let target = format!("{}{query}", self.path(R::PATH)?);
+        let mut path = self.path(R::PATH)?;
+        if self.legacy_app_routes && matches!(R::INFO.surface, Surface::App) {
+            if let Some(legacy_path) = path.strip_prefix("/app/") {
+                path = format!("/v1/{legacy_path}");
+            }
+        }
+        let target = format!("{path}{query}");
         let request = self.request_bytes(R::METHOD, &target, body)?;
         let response = self.exchange(&request, R::METHOD == Method::Get)?;
         let (status, payload) = split_response(&response, R::PATH)?;
@@ -220,7 +229,7 @@ impl Client {
     }
 }
 
-/// One `/v1/read` item. An item error is the `Err` value; the `Ok` value is a records page or
+/// One `/app/read` item. An item error is the `Err` value; the `Ok` value is a records page or
 /// a keys page.
 pub(crate) fn read_one(client: &Client, item: ReadItem) -> Result<ReadResult, Error> {
     let mut reply = client.call::<ReadRoute>(&ReadRequest { reads: vec![item] })?;
@@ -229,7 +238,10 @@ pub(crate) fn read_one(client: &Client, item: ReadItem) -> Result<ReadResult, Er
         (Some(page), true) => Ok(page),
         _ => Err(Error::new(
             ErrorCode::Internal,
-            "the /v1/read reply does not hold exactly one result",
+            format!(
+                "the {} reply does not hold exactly one result",
+                <ReadRoute as Route>::PATH
+            ),
         )),
     }
 }

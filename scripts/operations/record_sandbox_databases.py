@@ -1,4 +1,4 @@
-"""Exercise `app prepare` from inside a sandboxed app via `/v1/x/databases`."""
+"""Exercise `app prepare` from inside a sandboxed app via `/app/x/databases`."""
 
 import json
 import os
@@ -64,7 +64,7 @@ conn = http.client.HTTPConnection("localhost")
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 s.connect(sock_path)
 conn.sock = s
-conn.request("POST", "/v1/x/databases", list_body, {
+conn.request("POST", "/app/x/databases", list_body, {
     "Content-Type": "application/json",
     "X-LastDB-App": os.environ["LASTDB_APP"],
 })
@@ -137,7 +137,7 @@ def exercise(node, cli, work_id, install_local_app):
     denied_res = _run_app(node, cli, NO_DBS_APP, list_body, str(reply_out))
     require(denied_res.returncode == 0, f"ungranted refusal proof failed: {denied_res.stdout}\n{denied_res.stderr}")
     listed = json.loads(reply_out.read_text())
-    refusal = contract.check_exchange("POST", "/v1/x/databases", list_body, listed["status"], listed["raw"])
+    refusal = contract.check_exchange("POST", "/app/x/databases", list_body, listed["status"], listed["raw"])
     require(listed["status"] == 403 and refusal["error"]["code"] == "permission_denied",
             f"ungranted databases list was not refused: {listed}")
 

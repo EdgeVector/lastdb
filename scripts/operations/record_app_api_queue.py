@@ -76,7 +76,7 @@ def ok_read(reply):
 
 def exchange(sock, app):
     body = {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}}]}
-    contract.check_request(contract.operation_for("POST", "/v1/read"), body)
+    contract.check_request(contract.operation_for("POST", "/app/read"), body)
     payload = request_bytes(app, body)
     conns = []
     try:
@@ -100,7 +100,7 @@ def exchange(sock, app):
 def request_bytes(app, body):
     raw_body = json.dumps(body, separators=(",", ":")).encode()
     head = (
-        "POST /v1/read HTTP/1.1\r\n"
+        "POST /app/read HTTP/1.1\r\n"
         "Content-Type: application/json\r\n"
         f"Content-Length: {len(raw_body)}\r\n"
         f"X-LastDB-App: {app}\r\n"
@@ -123,5 +123,5 @@ def read_reply(conn, request_body):
     head, _, body = raw.partition(b"\r\n\r\n")
     parts = head.split(b"\r\n", 1)[0].split()
     status = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
-    payload = contract.check_exchange("POST", "/v1/read", request_body, status, body)
+    payload = contract.check_exchange("POST", "/app/read", request_body, status, body)
     return status, payload

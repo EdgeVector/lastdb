@@ -4,12 +4,12 @@ Database administration is refused without its extension; read-granted schema
 metadata is captured separately. An app that declared the extension lists and
 creates a database, places schemas, reads the schema list, and calls the
 signed-log grant actions (grant, grants, heads, relays,
-bootstrap_relay) on a home with no cloud account. A following /v1/write and /v1/read round-trips one record of a schema the
+bootstrap_relay) on a home with no cloud account. A following /app/write and /app/read round-trips one record of a schema the
 write list names.
 
 declare_schema does not consult the write list. The app places
 databasesproof/Other and social/Outside, which the write list does not name,
-and those calls succeed. A /v1/write of a record of either schema in that
+and those calls succeed. A /app/write of a record of either schema in that
 database is refused. The write list names social/Note. declare_schema with
 app_id social places that schema and a record round-trips. Without app_id
 the owner handler refuses social/Note because the namespace is not the
@@ -173,7 +173,7 @@ def place_other_namespace(sock, database):
 
 def write_refused(sock, database, schema):
     item = create(schema, {"hash": "one"}, {"id": "one", "note": "no"}, database=database)
-    status, reply = v1_post(sock, "/v1/write", {"mutations": [item]})
+    status, reply = v1_post(sock, "/app/write", {"mutations": [item]})
     error = reply.get("error") or {}
     require(status == 403 and error.get("code") == "permission_denied" and error.get("index") == 0
             and error.get("message") == f"the app {APP} did not declare that it writes {schema}",
@@ -249,14 +249,14 @@ def prove_chain(sock, database):
 
 def round_trip(sock, database, schema=SCHEMA, note=NOTE):
     item = create(schema, {"hash": "one"}, {"id": "one", "note": note}, database=database)
-    status, reply = v1_post(sock, "/v1/write", {"mutations": [item]})
+    status, reply = v1_post(sock, "/app/write", {"mutations": [item]})
     require(status == 200 and reply.get("written") == 1, f"named write failed: {status} {reply.get('error')!r}")
-    status, reply = v1_post(sock, "/v1/read", {"reads": [
+    status, reply = v1_post(sock, "/app/read", {"reads": [
         v1.point(schema, {"hash": "one"}, database=database),
     ]})
     rows = (reply.get("results") or [{}])[0].get("records") or []
     require(status == 200 and len(rows) == 1 and rows[0]["record"]["note"] == note, "named read missed the record")
-    status, reply = v1_post(sock, "/v1/read", {"reads": [v1.point(schema, {"hash": "one"})]})
+    status, reply = v1_post(sock, "/app/read", {"reads": [v1.point(schema, {"hash": "one"})]})
     personal = (reply.get("results") or [{}])[0]
     records = personal.get("records") or []
     require(status == 200 and all(row.get("record", {}).get("note") != note for row in records),
@@ -274,7 +274,7 @@ def refused(sock, body, status, code, message, unchecked=False):
 
 
 def app_post(sock, body, unchecked=False):
-    return post(sock, "/v1/x/databases", body, unchecked)
+    return post(sock, "/app/x/databases", body, unchecked)
 
 
 def v1_post(sock, path, body):

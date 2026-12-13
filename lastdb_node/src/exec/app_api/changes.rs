@@ -1,4 +1,4 @@
-//! `POST /v1/x/changes`: the app API extension that reads the numbered list of
+//! `POST /app/x/changes`: the app API extension that reads the numbered list of
 //! changed record keys.
 
 use fold_db::access::AccessContext;
@@ -26,8 +26,12 @@ pub(in crate::exec) async fn changes_route(
 
 async fn changes(host: &Host, body: &[u8]) -> Result<ChangesReply, HostError> {
     require_extension("changes")?;
-    let request: ChangesRequest = serde_json::from_slice(body)
-        .map_err(|error| super::refused_body(format!("invalid /v1/x/changes body: {error}")))?;
+    let request: ChangesRequest = serde_json::from_slice(body).map_err(|error| {
+        super::refused_body(format!(
+            "invalid {} body: {error}",
+            <lastdb_api::route::ChangesRoute as lastdb_api::Route>::PATH
+        ))
+    })?;
     let mut filter_schemas = request.schemas.unwrap_or_default();
     if filter_schemas.iter().any(String::is_empty) {
         return Err(bad("a schema name must not be empty"));

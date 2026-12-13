@@ -13,10 +13,10 @@ the other through their normal sockets.
 this build opens a different home format than this home holds. A release with a new home format is never an upgrade.
 ```
 
-The current home format is 19. A home of a pre-strict build (home format 16) moves
-straight to format 19 with the one-time script in
-[scripts/one-time](../scripts/one-time/README.md); no home stops at format 17 or 18.
-A home on format 18 moves with the steps below, run with the build of format 19.
+The current home format is 20. A home of a pre-strict build (home format 16) moves
+straight to format 20 with the one-time script in
+[scripts/one-time](../scripts/one-time/README.md); no home stops at format 17, 18 or 19.
+A home on format 18 or 19 moves with the steps below, run with the build of format 20.
 
 The old home is never written. Until the last step you can stop and delete the
 new home, and nothing has changed.

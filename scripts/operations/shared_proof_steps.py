@@ -66,7 +66,7 @@ def prove_concurrent_create(pub, pub2, nodes, wait, schema):
     def create(node, label):
         item = v1.create_item(schema, {"hash": "c1"}, {"id": "c1", "note": f"c1-{label}"},
                               database=pub.db)
-        replies[label] = node.post("/v1/write", {"mutations": [item]})
+        replies[label] = node.post("/app/write", {"mutations": [item]})
 
     threads = [threading.Thread(target=create, args=pair) for pair in ((pub, "pub1"), (pub2, "pub2"))]
     for thread in threads:

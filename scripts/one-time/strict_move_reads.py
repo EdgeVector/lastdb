@@ -9,6 +9,8 @@ import socket
 
 KEYS_PAGE = 1000
 SCHEMAS = "/api/schemas?include_full=true&include_definitions=true&include_definition_ids=true"
+APP_API_FIRST_NAMESPACED_VERSION = 5  # API 5 moved app-socket routes from /v1 to /app.
+_APP_API_VERSIONS = {}
 
 
 class UnixConnection(http.client.HTTPConnection):  # contract-raw: reads a pre-strict node as plain JSON
@@ -23,18 +25,29 @@ class UnixConnection(http.client.HTTPConnection):  # contract-raw: reads a pre-s
 
 
 def call(sock, path, body=None, headers=None):
+    wire_path = path
+    if path.startswith("/app/"):
+        app_api_version = _APP_API_VERSIONS[str(sock)]
+        if app_api_version < APP_API_FIRST_NAMESPACED_VERSION:
+            wire_path = path.replace("/app/", "/v1/", 1)
     payload = None if body is None else json.dumps(body, separators=(",", ":")).encode()
     connection = UnixConnection(sock, timeout=300)
     try:
-        connection.request("GET" if body is None else "POST", path, payload,
+        connection.request("GET" if body is None else "POST", wire_path, payload,
                            {"Content-Type": "application/json", "X-LastDB-Client": "one-time-strict-move", **(headers or {})})
         response = connection.getresponse()
         status, raw = response.status, response.read()
     finally:
         connection.close()
     if status != 200:
-        raise RuntimeError(f"{path}: HTTP {status}: {raw[:400]!r}")
+        raise RuntimeError(f"{wire_path}: HTTP {status}: {raw[:400]!r}")
     return json.loads(raw)
+
+
+def version_info(sock):
+    version = call(sock, "/api/version")
+    _APP_API_VERSIONS[str(sock)] = version["app_api_version"]
+    return version
 
 
 def selector(db):
@@ -42,9 +55,8 @@ def selector(db):
     return {"database": db} if db else {}
 
 
-# `keys_read` is one request body scripts/lints/home_copy_contract.py checks. copy.py re-exports it.
 def keys_read(schema, db=None, cursor=None):
-    """A `/v1/read` request for one page of a schema's primary keys."""
+    """An `/app/read` request for one page of a schema's primary keys."""
     return {"reads": [{"schema": schema, "keys_only": True, "limit": KEYS_PAGE, **selector(db),
                        **({"cursor": cursor} if cursor else {})}]}
 
@@ -62,7 +74,7 @@ def database_rows(sock):
 def keys_of(sock, schema, db=None):
     found, cursor = [], None
     while True:
-        page = call(sock, "/v1/read", keys_read(schema, db, cursor))["results"][0]
+        page = call(sock, "/app/read", keys_read(schema, db, cursor))["results"][0]
         if "error" in page:
             raise RuntimeError(f"{schema}: {page['error']}")
         found.extend((k["hash"], k.get("range")) for k in page["keys"])

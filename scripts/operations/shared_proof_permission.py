@@ -57,7 +57,7 @@ def row_of(node, database):
 
 def refused(node, expect, text, **body):
     """An action `node` is refused: the HTTP status, and the reason in the reply."""
-    status, reply = node.post("/v1/x/databases", body)
+    status, reply = node.post("/app/x/databases", body)
     shown = json.dumps(reply)
     require(status == expect and text in shown,
             f"{node.name} {body.get('action')}: HTTP {status} {shown[:300]}, expected {expect} with {text!r}")
@@ -79,7 +79,7 @@ def one_case(node, database, label, grantee, schema):
         granted = 200
     else:
         granted = refused(node, 403, MAY_NOT_SIGN, **grant)
-    status, reply = node.post("/v1/x/databases", {"action": "share_link", "database": database})
+    status, reply = node.post("/app/x/databases", {"action": "share_link", "database": database})
     shown = json.dumps(reply)
     if not may["grant"]:
         require(status == 403 and MAY_NOT_SHARE in shown, f"{label}: a link answered HTTP {status} {shown[:300]}")
@@ -136,7 +136,7 @@ def prove_permission(pub, reader, default):
         personal_id = next(row["id"] for row in node.act(action="list")["databases"] if row.get("default"))
         forged = personal_link_token(personal_id)
         status, reply = node.post(
-            "/v1/x/databases", {"action": "accept", "link": forged, "name": "already-owned"})
+            "/app/x/databases", {"action": "accept", "link": forged, "name": "already-owned"})
         shown = json.dumps(reply)
         require(status == 400 and SELECTOR_IN_USE in shown,
                 f"{node.name} accept of an already-owned database link answered HTTP {status} {shown[:300]}")

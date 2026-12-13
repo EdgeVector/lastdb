@@ -162,34 +162,34 @@ use crate::write::{WriteReply, WriteRequest};
 
 routes! {
     // App routes.
-    ReadRoute: App Post "/v1/read", "read",
+    ReadRoute: App Post "/app/read", "read",
         Json(ReadRequest) => ReadReply,
         headers [APP_HEADER],
         batch "reads" => "results" max READS_PER_REQUEST,
         retry items,
         "Read records or keys. Each item returns its own result or its own error.";
-    WriteRoute: App Post "/v1/write", "write",
+    WriteRoute: App Post "/app/write", "write",
         Json(WriteRequest) => WriteReply ["200" WriteResult, "202" WritePending],
         headers [APP_HEADER, IDEMPOTENCY_HEADER],
         batch "mutations" => "revisions" max MAX_MUTATIONS sum "written",
         "Apply conditional mutations (200, applied), or propose one (202, pending).";
-    AppBindRoute: App Post "/v1/x/app_bind", "appBind",
+    AppBindRoute: App Post "/app/x/app_bind", "appBind",
         Json(AppBindExtensionRequest) => AppBindExtensionReply,
         headers [APP_HEADER, CONSUMER_PID_HEADER],
         "Bind a capability socket for an already-registered app. Requires the app_bind extension.";
-    ChangesRoute: App Post "/v1/x/changes", "changes",
+    ChangesRoute: App Post "/app/x/changes", "changes",
         Json(ChangesRequest) => ChangesReply,
         headers [APP_HEADER],
         "Read the numbered list of changed record keys.";
-    DatabasesRoute: App Post "/v1/x/databases", "databases",
+    DatabasesRoute: App Post "/app/x/databases", "databases",
         Json(DatabasesRequest) => DatabasesReply,
         headers [APP_HEADER, IDEMPOTENCY_HEADER],
         "Database administration and schema metadata, one action per call.";
-    MailboxRoute: App Post "/v1/x/mailbox", "mailbox",
+    MailboxRoute: App Post "/app/x/mailbox", "mailbox",
         Json(MailboxRequest) => MailboxReply,
         headers [APP_HEADER],
         "App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension.";
-    AppVersionRoute: App Get "/v1/version", "appVersion",
+    AppVersionRoute: App Get "/app/version", "appVersion",
         None(NoRequest) => AppVersionReply,
         headers [APP_HEADER],
         "The app API version, the node key, the build, the capabilities and the extensions.";

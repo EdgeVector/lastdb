@@ -96,16 +96,16 @@ console.log('ok: withAppId overrides and clears LASTDB_APP, and mailboxIdentityA
 const spySocket = join(process.env.TS_SDK_SCRATCH_DIR, 'spy.sock');
 let observedPid = '';
 let versionCalls = 0;
-// Every app socket serves GET /v1/version to a registered app.
+// Every app socket serves GET /app/version to a registered app.
 const version = await child.appVersion();
 const spyServer = http.createServer((req, res) => {
-  if (req.url === '/v1/x/app_bind') {
+  if (req.url === '/app/x/app_bind') {
     observedPid = String(req.headers['x-lastdb-consumer-pid'] ?? '');
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ socket: '/tmp/spy-bound', data_dir: '/tmp/spy-data' }));
     return;
   }
-  if (req.url === '/v1/version') {
+  if (req.url === '/app/version') {
     versionCalls += 1;
     if (versionCalls <= 2) {
       res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '0' });

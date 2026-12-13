@@ -94,14 +94,14 @@ if sys.platform == "darwin":
         pass
     finally:
         s.close()
-st, wr = post(sock_path, "/v1/write", {"mutations": [{
+st, wr = post(sock_path, "/app/write", {"mutations": [{
     "schema": "RecordById", "key": {"hash": "app-bind-e2e"}, "op": "create",
     "record": {"id": "app-bind-e2e", "bucket": "binding", "value": "from-launched-target"},
 }]})
 assert st == 200 and wr.get("written") == 1, f"target write failed: {st} {wr}"
-st, rd = post(sock_path, "/v1/read", {"reads": [{"schema": "RecordById", "key": {"hash": "app-bind-e2e"}}]})
+st, rd = post(sock_path, "/app/read", {"reads": [{"schema": "RecordById", "key": {"hash": "app-bind-e2e"}}]})
 assert st == 200 and rd["results"][0]["records"][0]["record"]["value"] == "from-launched-target"
-st, denied = post(sock_path, "/v1/x/app_bind", {"app": "targetrun"})
+st, denied = post(sock_path, "/app/x/app_bind", {"app": "targetrun"})
 assert st == 403 and denied["error"]["code"] == "permission_denied", f"target called app_bind: {st} {denied}"
 """
 
@@ -119,13 +119,13 @@ def create(socket, value):
         "schema": "RecordById", "key": {"hash": "app-binding"}, "op": "create",
         "record": {"id": "app-binding", "bucket": "binding", "value": value},
     }
-    status, result = call(socket, "/v1/write", {"mutations": [item]})
+    status, result = call(socket, "/app/write", {"mutations": [item]})
     require(status == 200 and result.get("written") == 1, f"app write failed: {result}")
 
 
 def read(socket, app=APP, **extra):
     item = {"schema": "RecordById", "key": {"hash": "app-binding"}, **extra}
-    status, reply = call(socket, "/v1/read", {"reads": [item]}, app=app)
+    status, reply = call(socket, "/app/read", {"reads": [item]}, app=app)
     require(status == 200, f"app read failed: {reply}")
     return reply["results"][0]
 
@@ -173,10 +173,10 @@ def install_local_app(apps_root, app_id, extensions, script_text, access=None, s
 
 
 def _exercise_app_bind_extension(node, normal, bound, base, work_id, cli):
-    status, denied = call(bound, "/v1/x/app_bind", {"app": APP})
+    status, denied = call(bound, "/app/x/app_bind", {"app": APP})
     require(status == 403 and denied["error"]["code"] == "permission_denied",
             f"app_bind without extension was not refused: {status} {denied}")
-    status, denied_normal = call(normal, "/v1/x/app_bind", {"app": APP})
+    status, denied_normal = call(normal, "/app/x/app_bind", {"app": APP})
     require(status == 403 and denied_normal["error"]["code"] == "permission_denied",
             f"app_bind on apps.sock without extension was not refused: {status} {denied_normal}")
 
@@ -188,16 +188,16 @@ def _exercise_app_bind_extension(node, normal, bound, base, work_id, cli):
     })
     wrapper_bound = Path(node.call("/api/apps/bind", {"app": WRAPPER})[0]["socket"])
     for hdr_app in (WRAPPER, None):
-        status, err = call(wrapper_bound, "/v1/x/app_bind", {"app": "no-such-app"}, app=hdr_app)
+        status, err = call(wrapper_bound, "/app/x/app_bind", {"app": "no-such-app"}, app=hdr_app)
         require(status == 403 and err["error"]["code"] == "permission_denied",
                 f"unregistered target app was not refused: {status} {err}")
-    status, bad_dir = call(wrapper_bound, "/v1/x/app_bind",
+    status, bad_dir = call(wrapper_bound, "/app/x/app_bind",
                            {"app": APP, "launcher_dir": "../escape"}, app=WRAPPER)
     require(status == 400 and bad_dir["error"]["code"] == "invalid_request",
             f"bad launcher_dir was not refused: {status} {bad_dir}")
 
     missing_name = f"lastdb-launched-{uuid.uuid4().hex}"
-    status, missing_dir = call(wrapper_bound, "/v1/x/app_bind",
+    status, missing_dir = call(wrapper_bound, "/app/x/app_bind",
                                {"app": APP, "database": "work", "launcher_dir": missing_name},
                                app=WRAPPER)
     require(status == 400 and missing_dir["error"]["code"] == "invalid_request"
@@ -207,7 +207,7 @@ def _exercise_app_bind_extension(node, normal, bound, base, work_id, cli):
     launcher_name = f"lastdb-launched-{uuid.uuid4().hex}"
     launcher_path = Path("/tmp") / launcher_name
     launcher_path.mkdir(mode=0o700)
-    status, reply = call(wrapper_bound, "/v1/x/app_bind",
+    status, reply = call(wrapper_bound, "/app/x/app_bind",
                          {"app": APP, "database": "work", "launcher_dir": launcher_name},
                          app=None)
     if status != 200:
@@ -251,11 +251,11 @@ def _exercise_app_bind_extension(node, normal, bound, base, work_id, cli):
             owner_link.unlink(missing_ok=True)
         require(res.returncode == 0, f"app run wrapper failed: {res.stdout}\n{res.stderr}")
         tracked_dirs.append(Path("/tmp") / res.stdout.strip().splitlines()[-1])
-        st, rd = call(launched_sock, "/v1/read",
+        st, rd = call(launched_sock, "/app/read",
                       {"reads": [{"schema": "RecordById", "key": {"hash": "app-bind-e2e"}}]})
         require(st == 200 and rd["results"][0]["records"][0]["record"]["value"] == "from-launched-target",
                 f"target record missing in work db: {rd}")
-        st, p_rd = call(normal, "/v1/read",
+        st, p_rd = call(normal, "/app/read",
                         {"reads": [{"schema": "RecordById", "key": {"hash": "app-bind-e2e"}}]})
         require(st == 200 and p_rd["results"][0]["records"] == [],
                 f"target record leaked into personal db: {p_rd}")
@@ -290,10 +290,10 @@ def exercise(node, cli=None):
     require(read(bound, database="work")["records"][0]["record"]["value"] == "work", "matching selector was refused")
     require(read(bound, database="notes")["error"]["code"] == "permission_denied", "another database was reachable")
 
-    status, reply = call(bound, "/v1/x/databases", {"action": "list"})
+    status, reply = call(bound, "/app/x/databases", {"action": "list"})
     require(status == 200 and [(row["id"], row["default"]) for row in reply["databases"]] == [(work_id, True)],
             "the bound database list must name only the selected database as default")
-    status, reply = call(bound, "/v1/read", {"reads": [{"schema": "RecordByBucket", "key": {"hash": "app-binding"}}]})
+    status, reply = call(bound, "/app/read", {"reads": [{"schema": "RecordByBucket", "key": {"hash": "app-binding"}}]})
     require(status == 200 and reply["results"][0]["error"]["code"] == "permission_denied",
             "bound socket widened the app grant")
 
@@ -302,7 +302,7 @@ def exercise(node, cli=None):
         record_sandbox_databases.exercise(node, cli, work_id, install_local_app)
 
     node.call("/api/apps/unregister", {"app": APP})
-    status, _ = call(bound, "/v1/read", {"reads": [{"schema": "RecordById", "key": {"hash": "app-binding"}}]})
+    status, _ = call(bound, "/app/read", {"reads": [{"schema": "RecordById", "key": {"hash": "app-binding"}}]})
     require(status == 403, "bound app socket kept a revoked grant")
     print("App database binding & app_bind extension: independent records, scoped listing, launcher isolation, and preserved grants passed", flush=True)
     return tracked_dirs

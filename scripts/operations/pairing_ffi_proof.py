@@ -162,7 +162,7 @@ def publish_personal(owner):
 def declare(owner, personal, schema):
     socket = Path(owner.socket).with_name("apps.sock")
     status, raw, *_ = send_unix_request(
-        socket, "POST", "/v1/x/databases",
+        socket, "POST", "/app/x/databases",
         {"action": "declare_schema", "database": personal, "schema": schema},
         {"Content-Type": "application/json", "X-LastDB-App": NAMESPACE})
     require(status == 200, f"declare_schema: HTTP {status} {raw!r}")

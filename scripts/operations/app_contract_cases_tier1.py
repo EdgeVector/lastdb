@@ -57,21 +57,21 @@ app_id = os.environ["LASTDB_APP"]
 data_dir = os.environ["LASTDB_APP_DATA"]
 assert app_id == "contract-launcher", app_id
 assert os.path.isdir(data_dir), data_dir
-st, ver = call(sock, "GET", "/v1/version")
+st, ver = call(sock, "GET", "/app/version")
 assert st == 200 and isinstance(ver.get("app_api_version"), int) and ver["app_api_version"] > 0, (st, ver)
-dst, denied = call(sock, "POST", "/v1/read", {"reads": [{"schema": "contract-other/Thing", "key": {"hash": "x"}}]})
+dst, denied = call(sock, "POST", "/app/read", {"reads": [{"schema": "contract-other/Thing", "key": {"hash": "x"}}]})
 assert dst == 200 and (denied["results"][0].get("error") or {}).get("code") == "permission_denied", (dst, denied)
 mode, key = sys.argv[1], sys.argv[2]
 if mode == "write":
     body = sys.argv[3]
-    wst, wrep = call(sock, "POST", "/v1/write", {"mutations": [{
+    wst, wrep = call(sock, "POST", "/app/write", {"mutations": [{
         "schema": "contract-launcher/Note", "op": "create",
         "key": {"hash": key}, "record": {"note_id": key, "body": body},
     }]})
     assert wst == 200 and wrep.get("status") == "applied" and wrep.get("written") == 1, (wst, wrep)
     print(json.dumps({"app": app_id, "socket": sock, "data": data_dir, "written": 1}))
 elif mode == "read":
-    rst, rrep = call(sock, "POST", "/v1/read", {"reads": [{"schema": "contract-launcher/Note", "key": {"hash": key}}]})
+    rst, rrep = call(sock, "POST", "/app/read", {"reads": [{"schema": "contract-launcher/Note", "key": {"hash": key}}]})
     assert rst == 200, (rst, rrep)
     rows = (rrep.get("results") or [{}])[0].get("records") or []
     rec = rows[0]["record"] if rows else None
@@ -180,8 +180,8 @@ def wildcard_schema_access(app, tag, kept=False):
     item_key, thing_key = f"wild-item-{tag}", f"wild-thing-{tag}"
     if not kept:
         wild_write.write(item(item_key, f"wild-{tag}", "from-wild"), create(THING, {"hash": thing_key}, {"thing_id": thing_key}))
-        wild_read.refused("/v1/write", {"mutations": [item(f"wild-deny-{tag}", None)]}, 403, "permission_denied")
-        wild_read.refused("/v1/write", {"mutations": [create(THING, {"hash": f"wild-deny-{tag}"}, {"thing_id": "x"})]}, 403, "permission_denied")
+        wild_read.refused("/app/write", {"mutations": [item(f"wild-deny-{tag}", None)]}, 403, "permission_denied")
+        wild_read.refused("/app/write", {"mutations": [create(THING, {"hash": f"wild-deny-{tag}"}, {"thing_id": "x"})]}, 403, "permission_denied")
         denied = wild_write.read({"schema": ITEM, "key": {"hash": item_key}}, {"schema": THING, "key": {"hash": thing_key}})
         require(all((r.get("error") or {}).get("code") == "permission_denied" for r in denied),
                 f"write-only wildcard app was allowed to read: {denied!r}")
@@ -190,18 +190,18 @@ def wildcard_schema_access(app, tag, kept=False):
     require(held(rows[0]["records"][0]["record"])["body"] == "from-wild"
             and held(rows[1]["records"][0]["record"])["thing_id"] == thing_key,
             f"wildcard read app could not read across schemas: {rows!r}")
-    st, meta = wild_read.post("/v1/x/databases", contract.action_request("databases", "schemas"))
+    st, meta = wild_read.post("/app/x/databases", contract.action_request("databases", "schemas"))
     names = {s.get("name") for s in (meta.get("schemas") or [])}
     require(st == 200 and {ITEM, ENTRY, THING, SORTED} <= names,
             f"wildcard read databases schemas omitted installed schemas: {st} {names!r}")
-    cst, chg = wild_read.post("/v1/x/changes", {"after": 0, "limit": 500})
+    cst, chg = wild_read.post("/app/x/changes", {"after": 0, "limit": 500})
     seen = {row["schema"] for row in (chg.get("changes") or [])}
     require(cst == 200 and {ITEM, THING} <= seen, f"wildcard read changes omitted schemas: {cst} {seen!r}")
 
 
 @case("record-author-attribution")
 def record_author_attribution(app, tag, kept=False):
-    st, ident = app.post("/v1/x/mailbox", contract.action_request("mailbox", "identity"))
+    st, ident = app.post("/app/x/mailbox", contract.action_request("mailbox", "identity"))
     node_key = ident.get("node_key") if isinstance(ident, dict) else None
     require(st == 200 and isinstance(node_key, str) and len(node_key) == 64
             and all(c in "0123456789abcdef" for c in node_key),
@@ -250,13 +250,13 @@ def dynamic_field_key_evolution(app, tag, kept=False):
             require([r["key"]["hash"] for r in asc["records"]] == [k1, k2],
                     f"added ascending sorted key did not backfill in order: {asc!r}")
             binder.refused(
-                "/v1/x/databases",
+                "/app/x/databases",
                 contract.action_request("databases", "declare_schema", app_id=EVOLVE_APP,
                                         schema=evolve_schema(category_key=True, priority_sorted="largest_first")),
                 403, "permission_denied",
             )
             st, rep = binder.post(
-                "/v1/x/databases",
+                "/app/x/databases",
                 contract.action_request("databases", "declare_schema", app_id=EVOLVE_APP,
                                         schema=evolve_schema(extra_key=True)),
             )

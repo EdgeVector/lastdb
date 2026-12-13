@@ -1,5 +1,5 @@
-//! `lastdb read` and `lastdb write`: one contract request to `POST /v1/read` or
-//! `POST /v1/write`, sent as is, and the contract reply printed as is.
+//! `lastdb read` and `lastdb write`: one contract request to `POST /app/read` or
+//! `POST /app/write`, sent as is, and the contract reply printed as is.
 
 use crate::uds_client::{describe, print_pretty_json, resolve_client_home_and_socket, Client};
 use lastdb_api::read::ReadRequest;
@@ -15,7 +15,13 @@ pub(crate) fn read(data_dir: Option<PathBuf>, request: Option<&Path>) -> Result<
     let request: ReadRequest = load(request, "ReadRequest")?;
     let reply = client(data_dir)?
         .call::<ReadRoute>(&request)
-        .map_err(|error| format!("/v1/read: {}", describe(&error)))?;
+        .map_err(|error| {
+            format!(
+                "{}: {}",
+                <ReadRoute as lastdb_api::Route>::PATH,
+                describe(&error)
+            )
+        })?;
     print_pretty_json(&reply);
     Ok(())
 }
@@ -29,7 +35,13 @@ pub(crate) fn write(data_dir: Option<PathBuf>, request: Option<&Path>) -> Result
     let reply = client(data_dir)?
         .timeout(timeout)
         .call::<WriteRoute>(&request)
-        .map_err(|error| format!("/v1/write: {}", describe(&error)))?;
+        .map_err(|error| {
+            format!(
+                "{}: {}",
+                <WriteRoute as lastdb_api::Route>::PATH,
+                describe(&error)
+            )
+        })?;
     print_pretty_json(&reply);
     Ok(())
 }

@@ -21,7 +21,7 @@ ORIGIN = "https://github.com/example/notes-demo.git"
 NOGIT_ORIGIN = "https://github.com/example/notes-demo-tarball-only.git"
 TITLE = "My first note: Hello LastDB"
 
-# Sandbox probe app under test: positive /v1/read plus deliberate owner/apps sock denials.
+# Sandbox probe app under test: positive /app/read plus deliberate owner/apps sock denials.
 SANDBOX_PROBE_PY = """\
 import http.client, json, os, socket, subprocess, sys
 from pathlib import Path
@@ -33,10 +33,10 @@ if sys.argv[1] == "af-unix-probe":
             self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             self.sock.connect(sock_path)
     conn = UdsConn("localhost")
-    conn.request("POST", "/v1/read", PROBE_READ_BODY,
+    conn.request("POST", "/app/read", PROBE_READ_BODY,
                  {"Content-Type": "application/json", "X-LastDB-App": os.environ["LASTDB_APP"]})
     resp = conn.getresponse()
-    assert resp.status == 200, f"probe /v1/read failed: {resp.status} {resp.read()}"
+    assert resp.status == 200, f"probe /app/read failed: {resp.status} {resp.read()}"
     raise SystemExit(0)
 owner_home, apps_root, os_home = map(Path, sys.argv[1:4])
 if sys.platform == "darwin":

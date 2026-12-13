@@ -76,7 +76,7 @@ def prove_status(pub, member, wait):
 
     before = rows[str(pub.db)]["spool_head"]
     item = v1.create_item(SCHEMA, {"hash": "drain"}, {"id": "drain", "note": "before-the-stop"}, database=pub.db)
-    code, reply = pub.post("/v1/write", {"mutations": [item]})
+    code, reply = pub.post("/app/write", {"mutations": [item]})
     require(code == 200, f"the write before the stop: HTTP {code} {reply!r}")
     head = drained(pub, str(pub.db), "the owner")
     require(head > before, f"the write did not reach the spool of the shared database: {before} -> {head}")

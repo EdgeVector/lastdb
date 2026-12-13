@@ -21,7 +21,7 @@
 //! with one of those names shares the row. Once a key exists, recording it
 //! only adds to the counters.
 //!
-//! `write_phases` splits the time of committed `/v1/write` requests by phase
+//! `write_phases` splits the time of committed `/app/write` requests by phase
 //! (see `phases`). It has no rows and no caps.
 
 mod body;
@@ -219,7 +219,7 @@ impl Ops {
         }
     }
 
-    /// Add the phases of one committed `/v1/write` request.
+    /// Add the phases of one committed `/app/write` request.
     pub(crate) fn record_write(&self, times: &WriteTimes) {
         self.writes.add(times);
     }

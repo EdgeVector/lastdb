@@ -157,14 +157,14 @@ def existing_shape_changes(base_doc, head_doc) -> list[str]:
     return found
 
 
-def removed_behaviors(base: str) -> list[str]:
-    """App behavior ids of the base surface that the head surface no longer promises."""
+def changed_behaviors(base: str) -> list[str]:
+    """A behavior keeps its identity and introduction version. Wording is descriptive."""
     prior = _json(git_show(base, f"contracts/snapshots/{SURFACE_SNAPSHOT}")) or {}
     path = SNAP_DIR / SURFACE_SNAPSHOT
     now = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-    kept = {entry.get("id") for entry in now.get("app_behaviors") or []}
-    return [f"behavior {entry['id']} (removed)" for entry in prior.get("app_behaviors") or []
-            if entry.get("id") not in kept]
+    kept = {entry["id"]: entry["since"] for entry in now.get("app_behaviors") or []}
+    return [f"behavior {entry['id']} (removed or since changed)"
+            for entry in prior.get("app_behaviors") or [] if kept.get(entry["id"]) != entry["since"]]
 
 
 def _changed_files(base: str, files: tuple[str, ...], rule: int) -> list[str]:
@@ -194,7 +194,7 @@ def check_contract(base: str, label: str, name: str, rule: int, files: tuple[str
     prior = base_number(name, base)
     changed = _changed_files(base, files, rule)
     if name == "APP_API_VERSION":
-        changed += removed_behaviors(base) + cli_changes
+        changed += changed_behaviors(base) + cli_changes
     shown = ", ".join(changed[:12]) + (f" and {len(changed) - 12} more" if len(changed) > 12 else "")
     what = "snapshot" if rule == 1 else "existing shape"
     if prior is None:

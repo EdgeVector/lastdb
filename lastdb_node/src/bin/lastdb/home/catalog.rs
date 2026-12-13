@@ -1,7 +1,7 @@
 //! Database list, schema catalog, primary keys, declare, and membership reads.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use lastdb_api::databases_req::ActionGrants;
@@ -25,6 +25,8 @@ use lastdb_api::{
 
 use crate::uds_client::{describe, Client};
 
+const UNVERSIONED_APP_ROUTES_API_VERSION: u32 = 5;
+
 /// One primary key as `(hash, range)`.
 pub(super) type RecordKey = (String, Option<String>);
 
@@ -32,19 +34,38 @@ pub(super) const WRITE_BATCH: usize = 100;
 pub(super) const WRITE_BYTES: usize = 2_000_000;
 pub(super) const READ_OUTER: usize = 10 * READS_PER_REQUEST;
 
-pub(super) fn client(socket: &Path) -> Client {
-    Client::at(socket)
+/// The version belongs to this copy operation and this socket only.
+pub(super) struct Endpoint {
+    path: PathBuf,
+    pub(super) version: VersionReply,
+}
+
+impl Endpoint {
+    pub(super) fn connect(path: &Path) -> Result<Self, String> {
+        let version = Client::at(path)
+            .any_build()
+            .timeout(lastdb_node::lastdb_uds::admin_handler_timeout())
+            .get::<VersionRoute>()
+            .map_err(|error| format!("/api/version: {}", describe(&error)))?;
+        Ok(Self {
+            path: path.to_owned(),
+            version,
+        })
+    }
+}
+
+pub(super) fn client(socket: &Endpoint) -> Client {
+    let client = Client::at(&socket.path)
         .any_build()
-        .timeout(lastdb_node::lastdb_uds::admin_handler_timeout())
+        .timeout(lastdb_node::lastdb_uds::admin_handler_timeout());
+    if socket.version.app_api_version < UNVERSIONED_APP_ROUTES_API_VERSION {
+        client.legacy_app_routes()
+    } else {
+        client
+    }
 }
 
-pub(super) fn version(socket: &Path) -> Result<VersionReply, String> {
-    client(socket)
-        .get::<VersionRoute>()
-        .map_err(|error| format!("/api/version: {}", describe(&error)))
-}
-
-pub(super) fn database_rows(socket: &Path) -> Result<Vec<DatabasesListItem>, String> {
+pub(super) fn database_rows(socket: &Endpoint) -> Result<Vec<DatabasesListItem>, String> {
     Ok(client(socket)
         .get::<DatabasesListRoute>()
         .map_err(|error| format!("/api/databases: {}", describe(&error)))?
@@ -72,7 +93,7 @@ pub(super) fn split_databases(
 }
 
 pub(super) fn catalog(
-    socket: &Path,
+    socket: &Endpoint,
     database: Option<&str>,
 ) -> Result<BTreeMap<String, SchemaListRow>, String> {
     let query = ListSchemasQuery {
@@ -101,7 +122,7 @@ pub(super) fn field_keys_of(row: &SchemaListRow) -> Option<&BTreeMap<String, Sch
 }
 
 pub(super) fn keys_of(
-    socket: &Path,
+    socket: &Endpoint,
     schema: &str,
     database: Option<&str>,
 ) -> Result<Vec<RecordKey>, String> {
@@ -127,7 +148,7 @@ pub(super) fn keys_of(
 }
 
 fn read_keys_page(
-    socket: &Path,
+    socket: &Endpoint,
     item: ReadItem,
     schema: &str,
 ) -> Result<lastdb_api::read::ReadKeysPage, String> {
@@ -157,7 +178,7 @@ pub(super) fn key_input(key: &RecordKey) -> KeyInput {
     }
 }
 
-pub(super) fn members_of(socket: &Path, database_id: &str) -> Result<Vec<String>, String> {
+pub(super) fn members_of(socket: &Endpoint, database_id: &str) -> Result<Vec<String>, String> {
     let request = DatabasesRequest::Grants(DatabasesGrantsRequest {
         action: ActionGrants,
         database: Some(DatabaseSelector(database_id.to_owned())),
@@ -178,7 +199,7 @@ pub(super) fn members_of(socket: &Path, database_id: &str) -> Result<Vec<String>
 }
 
 pub(super) fn create_database(
-    socket: &Path,
+    socket: &Endpoint,
     name: &str,
     idempotency: &str,
 ) -> Result<String, String> {
@@ -194,7 +215,7 @@ pub(super) fn create_database(
 }
 
 pub(super) fn declare_schema(
-    socket: &Path,
+    socket: &Endpoint,
     database: Option<&str>,
     schema_name: &str,
     definition: &SchemaDefinition,
@@ -252,7 +273,7 @@ fn to_declared(definition: &SchemaDefinition) -> Result<DatabasesSchema, String>
 }
 
 pub(super) fn read_by_keys(
-    _socket: &Path,
+    _socket: &Endpoint,
     schema: &str,
     keys: &[RecordKey],
     database: Option<&str>,
@@ -276,21 +297,28 @@ pub(super) fn read_by_keys(
         .collect())
 }
 
-pub(super) fn write_mutations(socket: &Path, mutations: Vec<WriteItem>) -> Result<(), String> {
+pub(super) fn write_mutations(socket: &Endpoint, mutations: Vec<WriteItem>) -> Result<(), String> {
     if mutations.is_empty() {
         return Ok(());
     }
     let timeout = lastdb_node::lastdb_uds::handler_timeout()
         .saturating_add(Duration::from_secs(20))
         .max(lastdb_node::lastdb_uds::admin_handler_timeout());
-    let reply = Client::at(socket)
+    let reply = Client::at(&socket.path)
         .timeout(timeout)
         .call::<WriteRoute>(&WriteRequest { mutations })
-        .map_err(|error| format!("/v1/write: {}", describe(&error)))?;
+        .map_err(|error| {
+            format!(
+                "{}: {}",
+                <WriteRoute as lastdb_api::Route>::PATH,
+                describe(&error)
+            )
+        })?;
     match reply {
         WriteReply::Applied(_) => Ok(()),
         WriteReply::Pending(pending) => Err(format!(
-            "/v1/write became a proposal ({}); home copy needs an applied write",
+            "{} became a proposal ({}); home copy needs an applied write",
+            <WriteRoute as lastdb_api::Route>::PATH,
             pending.mutation_id
         )),
     }

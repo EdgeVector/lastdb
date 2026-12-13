@@ -1,6 +1,6 @@
 {
-  "api_version": 70,
-  "app_api_version": 4,
+  "api_version": 71,
+  "app_api_version": 5,
   "capabilities": [
     "atomic_owned_mutations_v1",
     "compound_alternate_keys_v1",
@@ -52,10 +52,10 @@
     "/api/system/prepare-stop",
     "/api/system/prepare-stop/cancel",
     "/api/version",
-    "/health",
-    "/v1/read",
-    "/v1/version",
-    "/v1/write"
+    "/app/read",
+    "/app/version",
+    "/app/write",
+    "/health"
   ],
   "extensions": [
     "app_bind",
@@ -122,7 +122,7 @@
     {
       "id": "bound-capability-socket",
       "since": 1,
-      "promise": "A per-app capability socket bound directly or through `app_bind` serves `GET /v1/version`, enforces the bound app's grant regardless of `X-LastDB-App`, and pins reads and writes to its bound database."
+      "promise": "A per-app capability socket bound directly or through `app_bind` serves `GET /app/version`, enforces the bound app's grant regardless of `X-LastDB-App`, and pins reads and writes to its bound database."
     },
     {
       "id": "changes-feed",
@@ -152,7 +152,7 @@
     {
       "id": "wildcard-schema-access",
       "since": 1,
-      "promise": "A `*` read or write grant authorizes all schemas independently for `/v1/read`, `/v1/write`, restricted `databases` `schemas`, and `changes`."
+      "promise": "A `*` read or write grant authorizes all schemas independently for `/app/read`, `/app/write`, restricted `databases` `schemas`, and `changes`."
     },
     {
       "id": "record-author-attribution",

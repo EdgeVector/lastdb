@@ -33,7 +33,7 @@ def post(payload):
     conn.sock.settimeout(15)
     conn.sock.connect(sock_path)
     try:
-        conn.request("POST", "/v1/x/mailbox", json.dumps(payload),
+        conn.request("POST", "/app/x/mailbox", json.dumps(payload),
                      {"Content-Type": "application/json", "X-LastDB-App": app_id})
         resp = conn.getresponse()
         return resp.status, json.loads(resp.read())
@@ -134,10 +134,10 @@ def _verify_owner_app_id_reserved(owner_socket, source, exec_node, h_index):
               "--index", str(h_index), "--accept-install", "--json", expected=None, capture_err=True)
     require("invalid" in err.lower() or "owner" in err.lower(), f"install owner was not rejected: {err}")
 
-    st, signed = _uds_post(owner_socket, "/v1/x/mailbox", contract.action_request(
+    st, signed = _uds_post(owner_socket, "/app/x/mailbox", contract.action_request(
         "mailbox", "sign", purpose="owner-check", payload={"who": "owner"}))
     require(st == 200 and "statement" in signed, f"owner mailbox sign failed: {st} {signed}")
-    st, ver = _uds_post(owner_socket, "/v1/x/mailbox", contract.action_request(
+    st, ver = _uds_post(owner_socket, "/app/x/mailbox", contract.action_request(
         "mailbox", "verify", purpose="owner-check", statement=signed["statement"]))
     require(st == 200 and ver.get("payload") == {"who": "owner"}, f"owner mailbox verify failed: {st} {ver}")
     return signed["statement"]

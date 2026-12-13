@@ -97,7 +97,7 @@ pub const APP_BEHAVIORS: &[AppBehavior] = &[
     AppBehavior {
         id: "bound-capability-socket",
         since: 1,
-        promise: "A per-app capability socket bound directly or through `app_bind` serves `GET /v1/version`, enforces the bound app's grant regardless of `X-LastDB-App`, and pins reads and writes to its bound database.",
+        promise: "A per-app capability socket bound directly or through `app_bind` serves `GET /app/version`, enforces the bound app's grant regardless of `X-LastDB-App`, and pins reads and writes to its bound database.",
     },
     AppBehavior {
         id: "changes-feed",
@@ -127,7 +127,7 @@ pub const APP_BEHAVIORS: &[AppBehavior] = &[
     AppBehavior {
         id: "wildcard-schema-access",
         since: 1,
-        promise: "A `*` read or write grant authorizes all schemas independently for `/v1/read`, `/v1/write`, restricted `databases` `schemas`, and `changes`.",
+        promise: "A `*` read or write grant authorizes all schemas independently for `/app/read`, `/app/write`, restricted `databases` `schemas`, and `changes`.",
     },
     AppBehavior {
         id: "record-author-attribution",

@@ -247,7 +247,7 @@ def prepare(cli, publisher, owner):
 def act(node, **body):
     socket = Path(node.socket).with_name("apps.sock")
     status, raw, *_ = send_unix_request(
-        socket, "POST", "/v1/x/databases", body,
+        socket, "POST", "/app/x/databases", body,
         {"Content-Type": "application/json", "X-LastDB-App": APP})
     reply = json.loads(raw) if raw else {}
     require(status == 200, f"{body.get('action')}: HTTP {status} {reply!r}")
@@ -336,7 +336,7 @@ def prove_app_refusal(cli, node, origin, code):
 def app_open(node, object_b64):
     socket = Path(node.socket).with_name("apps.sock")
     status, raw, *_ = send_unix_request(
-        socket, "POST", "/v1/x/mailbox", {"action": "open", "object": object_b64},
+        socket, "POST", "/app/x/mailbox", {"action": "open", "object": object_b64},
         {"Content-Type": "application/json", "X-LastDB-App": APP})
     return status, raw.decode("utf-8", "replace")
 

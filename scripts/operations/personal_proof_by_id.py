@@ -53,7 +53,7 @@ def credentials(device, app_api_version=contract.APP_API_VERSION):
 
 def act(device, expect=200, **body):
     """One call of the `databases` extension on the app socket. The reply, after the status is checked."""
-    status, raw, *_ = send_unix_request(Path(device.node.socket).with_name("apps.sock"), "POST", "/v1/x/databases", body,
+    status, raw, *_ = send_unix_request(Path(device.node.socket).with_name("apps.sock"), "POST", "/app/x/databases", body,
                                         {"Content-Type": "application/json", "X-LastDB-App": APP})
     require(status == expect, f"{device.name} {body.get('action')}: HTTP {status} {raw[:300]!r}, expected {expect}")
     return json.loads(raw) if raw else {}

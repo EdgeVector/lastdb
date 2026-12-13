@@ -11,7 +11,7 @@ OpenAPI documents (`contracts/snapshots/lastdb-app-api.openapi.json` and
 - `src/contract.schemas.generated.ts`: the schemas as data, which the client checks every
   request and every reply against (every object is closed);
 - `src/client.generated.ts`: `LastDbClient` with one method for each route and one for each
-  action of `/v1/x/databases` and `/v1/x/mailbox`, the headers each route declares, one error
+  action of `/app/x/databases` and `/app/x/mailbox`, the headers each route declares, one error
   class for each refusal code, the retry policy, the read and write list limits, and the socket
   rule.
 
@@ -23,7 +23,7 @@ compiled `dist/`, so an app that installs it needs neither. The Rust client `las
 same methods.
 
 An app checks one version. `LASTDB_APP_API_VERSION` must equal the node's `app_api_version`
-exactly; `checkVersion()` asks `GET /v1/version`, checks it and throws `NodeVersionError` otherwise. There is no supported
+exactly; `checkVersion()` asks `GET /app/version`, checks it and throws `NodeVersionError` otherwise. There is no supported
 range. The node's `api_version` belongs to one LastDB build and the app route does not carry it: within one app API
 version, what exists in the app API never changes, so the SDK's major version is the app API version.
 
@@ -33,7 +33,7 @@ For a new app, start with [Build and publish a LastDB app](https://github.com/Ed
 For an existing app, install the exact version from npm and commit the lockfile.
 
 ```bash
-bun add --exact @lastdb/app-sdk@4.0.0
+bun add --exact @lastdb/app-sdk@5.0.0
 ```
 
 See the [SDK release runbook](https://github.com/EdgeVector/lastdb/blob/main/docs/runbooks/app-sdk-release.md)

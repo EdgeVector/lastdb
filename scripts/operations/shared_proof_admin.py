@@ -65,7 +65,7 @@ def set_ttl(node, database, label):
 
 
 def held(node, key, database):
-    status, reply = node.post("/v1/read", {"reads": [v1.point(SCHEMA, {"hash": key}, database=database)]})
+    status, reply = node.post("/app/read", {"reads": [v1.point(SCHEMA, {"hash": key}, database=database)]})
     return status == 200 and bool((reply.get("results") or [{}])[0].get("records"))
 
 
@@ -89,7 +89,7 @@ def prove_admin(pub, member, wait, default):
 
     def write(key, note, database):
         item = v1.create_item(SCHEMA, {"hash": key}, {"id": key, "note": note}, database=database)
-        code, reply = pub.post("/v1/write", {"mutations": [item]})
+        code, reply = pub.post("/app/write", {"mutations": [item]})
         require(code == 200 and reply.get("status") == "applied",
                 f"the write of {key}: HTTP {code} {reply!r}")
 

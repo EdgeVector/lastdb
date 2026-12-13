@@ -1,4 +1,4 @@
-"""Owner `file_dir` on POST /v1/read, and the unknown-database message.
+"""Owner `file_dir` on POST /app/read, and the unknown-database message.
 
 A received database that already holds records cannot be stood up here.
 Records enter a receiver store only when log sync replays a published log,
@@ -50,11 +50,11 @@ def unknown_database(node):
     page = read(node, {"schema": BY_ID, "key": {"hash": "dup"}, "database": MISSING_DATABASE})[0]
     require(page["error"]["code"] == "not_found" and page["error"]["message"] == NOT_REGISTERED,
             "an unknown database on a read used another message: " + repr(page))
-    status, reply = error_body(node, "/v1/write", {"mutations": [by_id("x", "b1", "v", database=MISSING_DATABASE)]})
+    status, reply = error_body(node, "/app/write", {"mutations": [by_id("x", "b1", "v", database=MISSING_DATABASE)]})
     require(status == 404 and reply["error"]["code"] == "not_found"
             and reply["error"]["message"] == NOT_REGISTERED,
             f"a write to an unknown database used another message: {status} {reply!r}")
-    status, reply = error_body(node, "/v1/x/changes", {"database": MISSING_DATABASE, "limit": 0})
+    status, reply = error_body(node, "/app/x/changes", {"database": MISSING_DATABASE, "limit": 0})
     require(status == 404 and reply["error"]["code"] == "not_found"
             and reply["error"]["message"] == NOT_REGISTERED,
             f"changes for an unknown database used another message: {status} {reply!r}")
@@ -97,7 +97,7 @@ def owner_file(node):
     # contract on purpose and the whole request is refused.
     body = {"reads": [{"schema": BY_ID, "keys_only": True, "file": True, "file_dir": str(folder)}]}
     status, raw, _, _, _ = send_unix_request(
-        node.socket, "POST", "/v1/read", body, {"Content-Type": "application/json"}, unchecked=True)
+        node.socket, "POST", "/app/read", body, {"Content-Type": "application/json"}, unchecked=True)
     listed = json.loads(raw)
     require(status == 400 and listed["error"]["code"] == "unknown_fields",
             f"a key list with file_dir was not refused: {status} {listed!r}")
@@ -139,7 +139,7 @@ def app_refuses(node, folder):
     body = {"reads": [{"schema": BY_ID, "key": {"hash": "dup"}, "file": True, "file_dir": str(folder)}]}
     headers = {"Content-Type": "application/json", "X-LastDB-App": "filedir"}
     status, raw, _, _, _ = record_app_api_calls.send_unix_request(
-        Path(node.socket).with_name("apps.sock"), "POST", "/v1/read", body, headers)
+        Path(node.socket).with_name("apps.sock"), "POST", "/app/read", body, headers)
     reply = json.loads(raw)
     error = reply["results"][0]["error"]
     require(status == 200 and error["code"] == "invalid_request" and "app socket" in error["message"],
@@ -165,7 +165,7 @@ def seed_file(node, root):
 def clear_file(node):
     """A replace with JSON null for file drops the file and keeps the record."""
     current = read(node, {"schema": SCHEMA, "key": {"hash": PHOTO}})[0]["records"][0]["revision"]
-    written = node.call("/v1/write", {"mutations": [{
+    written = node.call("/app/write", {"mutations": [{
         "schema": SCHEMA, "op": "replace", "key": {"hash": PHOTO},
         "record": {"id": PHOTO, "value": "v1"}, "revision": current, "file": None,
     }]})[0]

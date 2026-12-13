@@ -1,7 +1,7 @@
 {
   "app_id": "example-shared-list",
   "version": "0.1.0",
-  "app_api_version": 4,
+  "app_api_version": 5,
   "audience": "public",
   "metadata": {
     "display_name": "Example: shared list",

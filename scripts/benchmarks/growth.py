@@ -66,7 +66,7 @@ class GrowthWorkload:
     def read(self, first, count):
         for start in range(first, first + count, 64):
             numbers = list(range(start, min(start + 64, first + count)))
-            result, _, _ = self.node.call("/v1/read", read_request(numbers))
+            result, _, _ = self.node.call("/app/read", read_request(numbers))
             validate_read(result, numbers)
             for record in read_rows(result):
                 number = int(record["key"]["range"].removeprefix("key-"))
@@ -77,7 +77,7 @@ class GrowthWorkload:
         for start in range(first, first + count, 128):
             numbers = list(range(start, min(start + 128, first + count)))
             result, _, _ = self.node.call(
-                "/v1/write", write_request(numbers, revision, insert))
+                "/app/write", write_request(numbers, revision, insert))
             Workload.validate_write(result, len(numbers))
             self.expected.update({number: revision for number in numbers})
         self.read(first, count)

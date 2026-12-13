@@ -1,4 +1,4 @@
-//! The signed-log side of an `/v1/write` that the node applies.
+//! The signed-log side of an `/app/write` that the node applies.
 //!
 //! A database whose author may write directly signs a write in the commit that
 //! stores it (`crate::database_author`), and sync sends it from the store's

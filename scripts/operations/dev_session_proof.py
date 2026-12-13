@@ -84,9 +84,9 @@ def as_app(action, database):
     schema = "devother/Note" if action == "read-other" else f"{app}/Note"
     item = {"database": database, "schema": schema, "key": {"hash": "k1"}}
     if action == "write":
-        status, body = post(socket_path, "/v1/write", {"mutations": [{**item, "op": "create", "record": {"text": "hi"}}]}, app)
+        status, body = post(socket_path, "/app/write", {"mutations": [{**item, "op": "create", "record": {"text": "hi"}}]}, app)
     else:
-        status, body = post(socket_path, "/v1/read", {"reads": [item]}, app)
+        status, body = post(socket_path, "/app/read", {"reads": [item]}, app)
     return {"status": status, "body": body, "refused": refused(status, body)}
 
 
@@ -111,7 +111,7 @@ def app_proof(dev, cli, status, parent):
     check(not read["refused"] and "hi" in json.dumps(read["body"]), f"a granted read failed: {read}")
     other = run("read-other")
     check(other["refused"], f"a schema outside the grant was served: {other}")
-    status_code, answer = post(node["app_socket"], "/v1/read", {"reads": [{"database": database, "schema": "devproof/Note",
+    status_code, answer = post(node["app_socket"], "/app/read", {"reads": [{"database": database, "schema": "devproof/Note",
                           "key": {"hash": "k1"}}]}, "nobody")
     check(refused(status_code, answer), f"an ungranted app id was served: {status_code} {answer}")
     check(subprocess.run([cli, "dev", "exec", "--as-app", "nobody", "owner", "--", "true"]).returncode != 0,
@@ -211,7 +211,7 @@ def check_post_install():
         check(denied, "Seatbelt allowed post_install to write to checkout source directory")
     (data / "post-installed").write_text("done")
     item = {"schema": "checkproof/Note", "key": {"hash": "post-proof"}}
-    status, body = post(path, "/v1/write", {"mutations": [{**item, "op": "create", "record": {"text": "post"}}]}, app)
+    status, body = post(path, "/app/write", {"mutations": [{**item, "op": "create", "record": {"text": "post"}}]}, app)
     check(not refused(status, body), f"post_install could not use its installed grant: {status} {body}")
 
 
@@ -224,9 +224,9 @@ def check_app_identity(marker_path, caller_home_str):
         and resolved_sock.name.isdigit(),
         f"check used the wrong socket or app: {app} {path}",
     )
-    ver = socket_request(path, "/v1/version")
+    ver = socket_request(path, "/app/version")
     check(isinstance(ver.get("app_api_version"), int) and ver["app_api_version"] >= 1 and "api_version" not in ver,
-          f"bound socket /v1/version failed: {ver}")
+          f"bound socket /app/version failed: {ver}")
     probe_home = Path(os.environ["LASTDB_HOME"])
     check(
         os.environ.get("LASTDB_DATA_DIR") == str(probe_home)
@@ -241,10 +241,10 @@ def check_app_identity(marker_path, caller_home_str):
     (data / "checked-data").write_text(str(data))
     if os.environ.get("LASTDB_IN_APP_SANDBOX") == "1":
         assert_sandbox_denies(Path(caller_home_str))
-    status, read_post = post(path, "/v1/read", {"reads": [{"schema": "checkproof/Note", "key": {"hash": "post-proof"}}]}, app)
+    status, read_post = post(path, "/app/read", {"reads": [{"schema": "checkproof/Note", "key": {"hash": "post-proof"}}]}, app)
     check(not refused(status, read_post) and "post" in json.dumps(read_post), f"probe missed post_install record: {read_post}")
     item = {"schema": "checkproof/Note", "key": {"hash": "proof"}}
-    status, body = post(path, "/v1/write", {"mutations": [{**item, "op": "create", "record": {"text": "hi"}}]}, app)
+    status, body = post(path, "/app/write", {"mutations": [{**item, "op": "create", "record": {"text": "hi"}}]}, app)
     check(not refused(status, body), f"probe could not use its installed grant: {status} {body}")
     Path(marker_path).write_text(json.dumps({"data": str(data), "probe_home": str(probe_home)}))
 
@@ -298,7 +298,7 @@ def post_install_proof(dev, cli, status, parent):
         """A write on the app socket as the app: a fresh key each time, so only the grant can refuse it."""
         write = {"mutations": [{"database": database, "schema": f"{app}/Note", "key": {"hash": f"k{next(writes)}"}, "op": "create",
                                 "record": {"text": "hi"}}]}
-        return not refused(*post(node["app_socket"], "/v1/write", write, app))
+        return not refused(*post(node["app_socket"], "/app/write", write, app))
 
     try:
         check(served(), "the installed app has no grant before the proof removes it")

@@ -1,4 +1,4 @@
-//! Call `POST /v1/x/databases` over an external per-app capability socket.
+//! Call `POST /app/x/databases` over an external per-app capability socket.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -24,13 +24,12 @@ pub(crate) fn external_socket(home: &Path) -> Option<PathBuf> {
     app_sandbox::is_external_socket(home, &socket).then_some(socket)
 }
 
-/// Send one `POST /v1/x/databases` action as the calling app (`LASTDB_APP`), if any.
+/// Send one `POST /app/x/databases` action as the calling app (`LASTDB_APP`), if any.
 /// The reply is the reply type of that action.
 pub(crate) fn post_databases(
     socket: &Path,
     body: &DatabasesRequest,
     timeout: Duration,
-    label: &str,
 ) -> Result<DatabasesReply, String> {
     let mut client = Client::at(socket).timeout(timeout);
     if let Some(app) = nonempty_env("LASTDB_APP").or_else(|| nonempty_env("LASTDB_APP_ID")) {
@@ -38,5 +37,11 @@ pub(crate) fn post_databases(
     }
     client
         .call::<DatabasesRoute>(body)
-        .map_err(|error| format!("{label}: {}", describe(&error)))
+        .map_err(|error| {
+            format!(
+                "POST {}: {}",
+                <DatabasesRoute as lastdb_api::Route>::PATH,
+                describe(&error)
+            )
+        })
 }
