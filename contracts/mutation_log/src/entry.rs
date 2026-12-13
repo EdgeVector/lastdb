@@ -229,7 +229,7 @@ pub struct RelayUrl {
 }
 
 /// Full signed entry (OpenAPI `SignedEntry` oneOf).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SignedEntry {

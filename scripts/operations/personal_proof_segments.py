@@ -50,10 +50,19 @@ def stored_items(directory):
     items = []
     for key, path in sorted(found):
         try:
-            items.append((key, json.loads(path.read_text())))
+            items.append((key, stored_row(json.loads(path.read_text()))))
         except FileNotFoundError:
             continue
     return items
+
+
+def stored_row(row):
+    """The item of one stored row (`relay_protocol::StoredRow`): the signed entry, or
+    `{"segment": {...}}` for a log segment."""
+    require(row.get("row") == 1, f"a stored row names version {row.get('row')!r}, not 1")
+    held = [name for name in ("entry", "segment") if name in row]
+    require(len(held) == 1 and set(row) == {"row", held[0]}, f"a stored row holds {sorted(row)}")
+    return row["entry"] if held == ["entry"] else {"segment": row["segment"]}
 
 
 def stored_entries(directory):

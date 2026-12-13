@@ -24,7 +24,8 @@
 //! `lease` does not decode and is refused.
 //!
 //! An entry of a kind this build does not know has one outcome, [`EntryReadError::NewerLastDb`]:
-//! see [`read_entry`]. The closed form of an entry is what [`read_closed_entry`] accepts.
+//! see [`read_closed_entry`], which is also how serde decodes a [`SignedEntry`]: only the closed form
+//! of an entry is read. Relay protocol 1 reads openly through [`v1`], until it is retired.
 //!
 //! A `bundle` entry is a wire kind that no node authors. [`evaluate`] answers it as pending on
 //! its blob, and a node refuses it.
@@ -65,12 +66,14 @@ mod grants;
 mod ids;
 mod kinds;
 mod named_blobs;
+mod open_form;
 mod payload;
 mod proposal;
 mod read;
 mod record_key;
 mod sealed;
 mod snapshot_body;
+pub mod v1;
 mod wire;
 
 pub use accept::{
@@ -109,7 +112,7 @@ pub use proposal::{
     AbsentTag, ExpectAbsent, ExpectRevision, IntentExpected, IntentMutation, IntentStamp,
     ProposalChange, ProposalDocument, ProposalIntent, ProposalKey, ProposalKind, StampTag,
 };
-pub use read::{read_closed_entry, read_entry, unknown_kind, EntryReadError};
+pub use read::{read_closed_entry, unknown_kind, EntryReadError};
 pub use record_key::{join_record_key, split_record_key, RANGE_SEPARATOR};
 pub use sealed::{pack_hiding_namespace, unpack_hiding_namespace, SealOpener, SEALED_NAMESPACE};
 pub use wire::{

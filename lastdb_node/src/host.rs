@@ -21,10 +21,12 @@ pub(crate) mod ops;
 pub(crate) mod owned;
 pub(crate) mod recovery;
 mod select;
+mod stop;
 
 pub use logging::init_daemon_logging;
 pub use recovery::{lock_home, resolve_home, HomeLock};
 pub(crate) use select::NoDatabase;
+pub use stop::close_before_serving;
 
 const SHUTDOWN_FLUSH_READY_FILE: &str = disk_format::layout::SHUTDOWN_FLUSH_READY_FILE;
 /// What a store says when another process holds its folder (`laststore`, the run home).

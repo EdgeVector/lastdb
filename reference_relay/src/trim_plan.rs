@@ -243,10 +243,7 @@ pub(crate) async fn apply(
                 {
                     keep_grant(scope, grant.as_ref()).await?;
                 }
-                match item.as_ref().and_then(segment::span) {
-                    Some(span) => (span.last_seq - span.first_seq + 1, 0),
-                    None => (1, bytes.len() as u64),
-                }
+                released(item.as_ref(), bytes.len())
             }
             Err(_) => (1, 0),
         };
@@ -269,6 +266,20 @@ pub(crate) fn kept_grants_dir(root: &Path, database_id: &str) -> PathBuf {
     root.join("grants").join(database_id)
 }
 
+/// The entries and the bytes a trim releases for one stored item of `stored` bytes. An entry
+/// weighs as the signed entry an append counted: the row it is stored under adds nothing. The
+/// entries of a segment weigh as its blob.
+fn released(item: Option<&StoredLogItem>, stored: usize) -> (u64, u64) {
+    match item {
+        Some(StoredLogItem::Segment { segment }) => (segment.last_seq - segment.first_seq + 1, 0),
+        Some(StoredLogItem::Entry(entry)) => {
+            let entry = serde_json::to_vec(entry).map_or(stored, |entry| entry.len());
+            (1, entry as u64)
+        }
+        None => (1, stored as u64),
+    }
+}
+
 async fn keep_grant(scope: &TrimScope<'_>, grant: &SignedEntry) -> ApiResult<()> {
     let dir = kept_grants_dir(&scope.store.root, scope.database_id);
     fs::create_dir_all(&dir)
@@ -276,7 +287,7 @@ async fn keep_grant(scope: &TrimScope<'_>, grant: &SignedEntry) -> ApiResult<()>
         .map_err(|_| ApiError::unavailable(error_fields::DATA_DIR))?;
     let hash = crate::heads::hash_of(grant)?;
     let bytes =
-        serde_json::to_vec(grant).map_err(|_| ApiError::unavailable(error_fields::STORAGE))?;
+        segment::entry_row(grant).ok_or_else(|| ApiError::unavailable(error_fields::STORAGE))?;
     atomic_write(&dir.join(format!("{hash}.json")), &bytes).await
 }
 

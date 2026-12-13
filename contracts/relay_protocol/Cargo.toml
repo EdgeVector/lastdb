@@ -50,3 +50,13 @@ path = "src/bin/signing_vectors_proof.rs"
 test = false
 doctest = false
 bench = false
+
+# Checks that relay protocol 1 (`relay_protocol::v1`, frozen) still gives
+# contracts/relay_protocol/v1/lastdb-cloud-relay-v1.openapi.json. CI runs it in the contracts job.
+[[bin]]
+name = "relay-v1-pin-proof"
+path = "src/bin/v1_pin_proof.rs"
+required-features = ["schema"]
+test = false
+doctest = false
+bench = false

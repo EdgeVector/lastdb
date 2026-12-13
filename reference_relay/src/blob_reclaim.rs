@@ -269,9 +269,7 @@ async fn check_joined_pending_files(
         });
         match fs::read(&path).await {
             Ok(bytes) => {
-                if let Ok(SignedEntry::Data { body, .. }) =
-                    serde_json::from_slice::<SignedEntry>(&bytes)
-                {
+                if let Some(SignedEntry::Data { body, .. }) = crate::segment::stored_entry(&bytes) {
                     if let Some(file) = body.file {
                         if !store
                             .record_file_exists(database_id, &file.sha256.to_hex())

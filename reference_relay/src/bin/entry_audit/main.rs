@@ -24,7 +24,8 @@ use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
 
-use mutation_log::{entry_hash, read_closed_entry, read_entry, verify_entry_signature};
+use mutation_log::v1::read_entry;
+use mutation_log::{entry_hash, read_closed_entry, verify_entry_signature};
 use serde_json::{json, Value};
 
 mod closed;
@@ -115,6 +116,25 @@ fn read_json(path: &Path) -> Result<Value, String> {
     serde_json::from_slice(&bytes).map_err(|error| format!("{}: {error}", path.display()))
 }
 
+/// The item of a stored row (`relay_protocol::StoredRow`) as it is stored: the entry, or
+/// `{"segment": {...}}`.
+fn stored_row(row: Value) -> Result<Value, String> {
+    let Value::Object(mut fields) = row else {
+        return Err("not a stored row".into());
+    };
+    let version = fields.remove("row").and_then(|row| row.as_u64());
+    if version != Some(u64::from(relay_protocol::STORED_ROW)) || fields.len() != 1 {
+        return Err("not a stored row of this version".into());
+    }
+    if let Some(entry) = fields.remove("entry") {
+        return Ok(entry);
+    }
+    fields
+        .remove("segment")
+        .map(|segment| json!({ "segment": segment }))
+        .ok_or_else(|| "a stored row holds one entry or one segment".to_owned())
+}
+
 fn subdirs(path: &Path) -> Vec<(String, std::path::PathBuf)> {
     let Ok(listed) = std::fs::read_dir(path) else {
         return Vec::new();
@@ -154,8 +174,9 @@ fn disk(data_dir: &Path) -> Result<Value, String> {
                     else {
                         continue;
                     };
-                    let value = read_json(&file.path())?;
-                    if value.get("segment").is_some() {
+                    let value = stored_row(read_json(&file.path())?)
+                        .map_err(|problem| format!("{}: {problem}", file.path().display()))?;
+                    if value.get("kind").is_none() && value.get("segment").is_some() {
                         segment_count += 1;
                         match expand_segment(data_dir, seq, &value["segment"]) {
                             Ok(held) => {

@@ -18,6 +18,22 @@ struct Closed {
 
 impl Closed {
     fn entry(&mut self, place: &str, value: &Value) {
+        // A stored row (`relay_protocol::StoredRow`) is checked as the item it holds.
+        let unwrapped;
+        let value = if value.get("row").is_some() && value.get("kind").is_none() {
+            match crate::stored_row(value.clone()) {
+                Ok(item) => {
+                    unwrapped = item;
+                    &unwrapped
+                }
+                Err(problem) => {
+                    self.problems.push(format!("{place}: {problem}"));
+                    return;
+                }
+            }
+        } else {
+            value
+        };
         if value.get("segment").is_some() && value.get("kind").is_none() {
             // A `log/read` item that names a segment: its entries are in the segment's blob.
             self.segment_items += 1;

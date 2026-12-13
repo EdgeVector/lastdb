@@ -145,8 +145,8 @@ impl Store {
                 if head.is_some_and(|head| head >= meta.writer_seq) {
                     return Ok(PreparedEntry::BatchDuplicate);
                 }
-                let bytes = serde_json::to_vec(entry)
-                    .map_err(|_| ApiError::invalid(error_fields::ENTRIES))?;
+                let bytes = crate::segment::entry_row(entry)
+                    .ok_or_else(|| ApiError::invalid(error_fields::ENTRIES))?;
                 Ok(PreparedEntry::Write {
                     meta: meta.clone(),
                     hash: hash.to_owned(),

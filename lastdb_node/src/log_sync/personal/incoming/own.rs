@@ -3,8 +3,6 @@
 
 use std::time::Duration;
 
-use mutation_log::SignedEntry;
-
 use super::super::{member_streams, Ctx};
 use super::{apply_entry, Applied, Cursor};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream, BEHIND_THE_TRIM};
@@ -134,7 +132,7 @@ pub(in crate::log_sync::personal) async fn apply_spooled(
             if item.sequence > through {
                 return Ok(());
             }
-            let entry: SignedEntry = serde_json::from_slice(&item.signed)
+            let entry = mutation_log::v1::from_slice(&item.signed)
                 .map_err(|_| "a spool entry is not a signed entry of this device".to_owned())?;
             cursor.spooled = item.file.map(|file| file.path);
             if !apply_entry(ctx, client, &mut cursor, &entry, &mut applied).await? {

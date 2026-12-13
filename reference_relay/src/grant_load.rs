@@ -66,7 +66,7 @@ fn dir_id(path: &Path) -> Option<Hex32> {
 
 async fn read_entry(path: &Path) -> Option<SignedEntry> {
     let bytes = fs::read(path).await.ok()?;
-    serde_json::from_slice(&bytes).ok()
+    crate::segment::stored_entry(&bytes)
 }
 
 async fn sorted_dirs(path: &Path) -> Vec<PathBuf> {
