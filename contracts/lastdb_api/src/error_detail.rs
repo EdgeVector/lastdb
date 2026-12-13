@@ -14,8 +14,6 @@ define_literal_tag!(const DetailCasConflict = "cas_conflict");
 define_literal_tag!(const DetailFieldValueTooLarge = "field_value_too_large");
 define_literal_tag!(const DetailStorageFull = "storage_full");
 define_literal_tag!(const DetailUnknownFields = "unknown_fields");
-define_literal_tag!(const DetailQueueFull = "uds_worker_queue_full");
-define_literal_tag!(const DetailStatusBusy = "busy");
 define_literal_tag!(const DetailScopeRecord = "record");
 define_literal_tag!(const DetailReadLimitHint = "request fewer records or fields");
 define_literal_tag!(int DetailRetryAfter1 = 1);
@@ -174,15 +172,6 @@ pub struct ErrorDetailRuleRefusal {
     pub message: String,
 }
 
-/// The owner socket worker queue is full (status 503, Retry-After 1).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct ErrorDetailQueueFull {
-    pub status: DetailStatusBusy,
-    pub error: DetailQueueFull,
-}
-
 /// The structured detail the node builds for a refusal. Each variant is a closed object;
 /// its literal `error` field tells them apart.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,5 +189,4 @@ pub enum ErrorDetail {
     UnknownFields(ErrorDetailUnknownFields),
     ShareConfiguration(ErrorDetailShareConfiguration),
     RuleRefusal(ErrorDetailRuleRefusal),
-    QueueFull(ErrorDetailQueueFull),
 }

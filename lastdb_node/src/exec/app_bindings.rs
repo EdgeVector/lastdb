@@ -68,12 +68,6 @@ impl AppBinding {
         &self.app
     }
 
-    pub(super) fn has_active_grant(&self, grants: &AppGrants) -> bool {
-        grants
-            .get(&self.app)
-            .is_some_and(|grant| self.grant(&grant).is_ok())
-    }
-
     pub(super) fn grant(&self, grant: &AppGrant) -> Result<AppGrant, HostError> {
         if grant.app != self.app || grant.data_dir.as_ref() != Some(&self.base_data) {
             return Err(HostError::new(

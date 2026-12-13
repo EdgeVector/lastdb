@@ -159,6 +159,7 @@ use crate::sdk_routes::{
     AcceptDatabaseLinkRequest, AutoIdentityReply, CliOpsJson, CreateDatabaseRequest,
     SchemaDetailReply, SchemasListReply, VersionReply,
 };
+use crate::version::AppVersionReply;
 #[cfg(feature = "schema")]
 use crate::write::{WritePending, WriteResult};
 use crate::write::{WriteReply, WriteRequest};
@@ -192,6 +193,11 @@ routes! {
         Json(MailboxRequest) => MailboxReply,
         headers [APP_HEADER],
         "App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension.";
+
+    AppVersionRoute: App Get "/v1/version", "appVersion",
+        None(NoRequest) => AppVersionReply,
+        headers [APP_HEADER],
+        "The app API version, the node key, the build, the capabilities and the extensions.";
 
     // Owner routes: node.
     HealthRoute: Owner Get "/health", "health",

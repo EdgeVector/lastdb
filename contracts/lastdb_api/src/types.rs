@@ -67,6 +67,9 @@ impl schemars::JsonSchema for DatabaseName {
     fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
             "type": "string",
+            "minLength": 1,
+            "maxLength": crate::limits::MAX_DATABASE_SELECTOR_BYTES,
+            "pattern": crate::limits::DATABASE_SELECTOR_PATTERN,
             "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field to use the default database. An unknown identifier is not_found and its message is \"database is not registered on this node\". Every database can be read where this node's key may read. /v1/write does what the grants of the database let this node's key do: applied (200) for a key that may write directly, pending (202) for one that may propose, permission_denied for one that may do neither. /v1/x/changes serves every database of the node."
         })
     }
@@ -113,6 +116,9 @@ impl schemars::JsonSchema for DatabaseSelector {
     fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
             "type": "string",
+            "minLength": 1,
+            "maxLength": crate::limits::MAX_DATABASE_SELECTOR_BYTES,
+            "pattern": crate::limits::DATABASE_SELECTOR_PATTERN,
             "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field, or send JSON null, to use the personal database. A bad value is invalid_request and its message is invalid database identifier. An unknown identifier is not_found and its message is database is not registered on this node. list, create, and accept do not take this field."
         })
     }

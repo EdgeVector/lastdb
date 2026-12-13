@@ -49,14 +49,13 @@ const OWNER: &str = "owner";
 const UNKNOWN: &str = "unknown";
 const OVERFLOW: &str = "{overflow}";
 const OTHER: &str = "other";
-const CODES: [&str; 8] = [
+const CODES: [&str; 7] = [
     "invalid_request",
     "permission_denied",
     "not_found",
     "conflict",
     "too_large",
     "busy",
-    "method_not_allowed",
     "internal",
 ];
 
@@ -112,7 +111,7 @@ struct CallRow {
     total_ns: u64,
     slowest_ns: u64,
     items: u64,
-    refused: [u64; 8],
+    refused: [u64; 7],
     unknown: bool,
     mark: sample::CallMark,
 }
@@ -371,7 +370,7 @@ fn blank_call(
         total_ns: 0,
         slowest_ns: 0,
         items: 0,
-        refused: [0; 8],
+        refused: [0; 7],
         unknown,
         mark: sample::CallMark::default(),
     }

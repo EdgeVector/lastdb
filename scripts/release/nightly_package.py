@@ -291,7 +291,7 @@ def validate_bundle(folder, target, plan):
             or proof.get("complete") is not True
             or proof.get("records") != 8 or proof.get("daemon_stopped") is not True
             or proof.get("home_removed") is not True or type(proof.get("api_version")) is not int
-            or proof["api_version"] <= 0 or not isinstance(proof.get("capabilities"), dict)
+            or proof["api_version"] <= 0 or not isinstance(proof.get("capabilities"), list)
             or any(proof.get("checks", {}).get(key) is not True for key in checks)):
         raise ValueError(f"The {target} operational proof is incomplete")
     return {"manifest": manifest, "proof": proof}

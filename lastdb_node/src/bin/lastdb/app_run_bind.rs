@@ -11,8 +11,9 @@ use crate::app_sandbox;
 use crate::uds_client::Client;
 use lastdb_api::limits::headers::{X_LASTDB_APP, X_LASTDB_CONSUMER_PID};
 
-pub(super) const ENV_LAUNCHER_SOCKET_PATH: &str = "LASTDB_LAUNCHER_SOCKET_PATH";
-pub(super) const ENV_LAUNCHER_DIR: &str = "LASTDB_LAUNCHER_DIR";
+pub(super) const ENV_LAUNCHER_SOCKET_PATH: &str =
+    lastdb_api::LaunchEnvironment::LASTDB_LAUNCHER_SOCKET_PATH;
+pub(super) const ENV_LAUNCHER_DIR: &str = lastdb_api::LaunchEnvironment::LASTDB_LAUNCHER_DIR;
 
 static PENDING_LAUNCHER_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 static ATEXIT_REGISTERED: Once = Once::new();
@@ -71,8 +72,8 @@ fn register_launcher_dir_with_daemon(child: &Command, dir_name: &str) {
         return;
     }
     let (Some(home), Some(app_id)) = (
-        child_env_str(child, "LASTDB_HOME"),
-        child_env_str(child, "LASTDB_APP"),
+        child_env_str(child, lastdb_api::LaunchEnvironment::LASTDB_HOME),
+        child_env_str(child, lastdb_api::LaunchEnvironment::LASTDB_APP),
     ) else {
         return;
     };
@@ -88,27 +89,32 @@ fn register_launcher_dir_with_daemon(child: &Command, dir_name: &str) {
         });
 }
 
-pub(super) fn apply_launcher_env(
+/// Register the launcher directory of this launch with the node, and answer its name when
+/// the child gets the two launcher variables of the launch contract. A child that does not
+/// get them does not inherit them from this process either.
+pub(super) fn apply_launcher_env<'a>(
     child: &mut Command,
     declares_app_bind: bool,
-    launcher_session: Option<&(String, PathBuf)>,
-    socket: &Path,
+    launcher_session: Option<&'a (String, PathBuf)>,
     bound_or_unsandboxed: bool,
-) {
+) -> Option<&'a str> {
     child
         .env_remove("XDG_STATE_HOME")
         .env_remove("XDG_CONFIG_HOME");
-    if let Some((dir_name, _)) = launcher_session {
-        if bound_or_unsandboxed {
+    match launcher_session {
+        Some((dir_name, _)) if bound_or_unsandboxed => {
             register_launcher_dir_with_daemon(child, dir_name);
-            child
-                .env(ENV_LAUNCHER_SOCKET_PATH, socket)
-                .env(ENV_LAUNCHER_DIR, dir_name);
+            Some(dir_name.as_str())
         }
-    } else if !declares_app_bind {
-        child
-            .env_remove(ENV_LAUNCHER_SOCKET_PATH)
-            .env_remove(ENV_LAUNCHER_DIR);
+        Some(_) => None,
+        None => {
+            if !declares_app_bind {
+                child
+                    .env_remove(ENV_LAUNCHER_SOCKET_PATH)
+                    .env_remove(ENV_LAUNCHER_DIR);
+            }
+            None
+        }
     }
 }
 
@@ -161,7 +167,7 @@ fn inherited_external_socket(home: &Path, app_id: &str) -> Option<PathBuf> {
     if !same_app {
         return None;
     }
-    let socket = PathBuf::from(std::env::var_os("LASTDB_SOCKET_PATH")?);
+    let socket = PathBuf::from(std::env::var_os(lastdb_api::limits::sockets::SOCKET_RULE.path_env)?);
     (app_sandbox::is_external_socket(home, &socket) && socket.exists()).then_some(socket)
 }
 

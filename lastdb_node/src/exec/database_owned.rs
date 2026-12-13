@@ -65,7 +65,7 @@ pub(super) async fn create(
 
 /// Where a create takes its database id from. A create may name a retry key in
 /// `Idempotency-Key`: the node derives the database and its birth from it, so a retry returns
-/// the same database. It may instead name the `databaseId` of a database another device of this
+/// the same database. It may instead name the `database_id` of a database another device of this
 /// owner created, to join it; that device has no birth material and takes the birth from the relay.
 fn create_source(
     idempotency_key: Option<&str>,
@@ -73,13 +73,13 @@ fn create_source(
 ) -> Result<owned::Source, &'static str> {
     match (idempotency_key, body.database_id.as_deref()) {
         (None, None) => Ok(owned::Source::Fresh),
-        (Some(_), Some(_)) => Err("a join by databaseId takes no Idempotency-Key"),
+        (Some(_), Some(_)) => Err("a join by database_id takes no Idempotency-Key"),
         (Some(key), None) if valid_create_key(key) => Ok(owned::Source::Keyed(key.to_owned())),
         (Some(_), None) => Err("the Idempotency-Key of a create is 1 to 128 visible ASCII bytes"),
         (None, Some(id)) if mutation_log::DatabaseId::from_hex(id).is_ok() => {
             Ok(owned::Source::Join(id.to_owned()))
         }
-        (None, Some(_)) => Err("databaseId is a 64-hex database id"),
+        (None, Some(_)) => Err("database_id is a 64-hex database id"),
     }
 }
 
@@ -98,8 +98,6 @@ pub(super) async fn list(ctx: &AccessContext, host: &Host) -> Result<DatabasesLi
         ok: true,
         user_hash: ctx.user_id.clone(),
         databases,
-        contact: None,
-        recipient_public_key: None,
     })
 }
 

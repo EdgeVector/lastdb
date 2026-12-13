@@ -19,7 +19,7 @@ invite, accept, and write_status of a write that waits need two nodes that share
 database. No operation in this tree does that, so this proof does not call them.
 This fresh home creates no received database. Every listed row omits publish.
 Only a DEV member node (People people-direct, two nodes) can show
-publish.pending and publish.lastAttempt. On a received row, pending is null
+publish.pending and publish.last_attempt. On a received row, pending is null
 until this process has seen the spool, and null again after a restart. A
 number is the count last recorded by a path that already had the store open.
 The list does not open a store.
@@ -71,7 +71,7 @@ def exercise(node):
     place(sock, database, SCHEMA)
     place_ungranted(sock, database)
     place_other_namespace(sock, database)
-    refused(sock, {"action": "nope"}, 400, "invalid_request", "unknown variant `nope`", unchecked=True)
+    refused(sock, {"action": "nope"}, 400, "unknown_fields", "unknown variant `nope`", unchecked=True)
     same_schemas(node, sock, database)
     prove_chain(sock, database)
     round_trip(sock, database)
@@ -110,9 +110,9 @@ def create_database(node, sock):
             and row["may"]["write"] is True and row["state"] == "ready",
             "create returned another row: " + repr(row))
     refused(sock, {"action": "create", "name": "kinded", "kind": "shareable"},
-            400, "invalid_request", "unknown field `kind`", unchecked=True)
+            400, "unknown_fields", "unknown field `kind`", unchecked=True)
     refused(sock, {"action": "create", "name": "moded", "sharingMode": "whole_database"},
-            400, "invalid_request", "unknown field `sharingMode`", unchecked=True)
+            400, "unknown_fields", "unknown field `sharingMode`", unchecked=True)
     require_hex32_id(row["id"], label="app create")
     listed = same_list(node, sock)
     owned_rows_omit_publish(listed)
@@ -128,7 +128,7 @@ def owned_rows_omit_publish(reply):
             "an owned database list row included publish")
     print("Received publish is only visible on a DEV member node "
           "(People people-direct, two nodes). This fresh home has no received "
-          "database, so it cannot show publish.pending or publish.lastAttempt. "
+          "database, so it cannot show publish.pending or publish.last_attempt. "
           "On a received row, pending is null until this process has seen the "
           "spool, and null again after a restart. The list does not open a store.",
           flush=True)
@@ -139,11 +139,7 @@ def same_list(node, sock):
     owner_status, raw = owner_exchange(node, "GET", "/api/databases", None)
     require(status == 200 and owner_status == 200,
             f"list differs from GET /api/databases: extension {status} owner {owner_status}")
-    require(isinstance(reply.get("contact"), str) and reply["contact"]
-            and isinstance(reply.get("recipient_public_key"), str) and reply["recipient_public_key"],
-            f"list omitted public share contact: {reply!r}")
-    stripped = {k: v for k, v in reply.items() if k not in ("contact", "recipient_public_key")}
-    require(stripped == json.loads(raw),
+    require(reply == json.loads(raw),
             f"list differs from GET /api/databases: extension {status} owner {owner_status}")
     return reply
 
@@ -215,11 +211,11 @@ def prove_chain(sock, database):
     """
     for action in ("share_config", "set_share_config", "revoke", "submit", "change", "submission_status"):
         refused(sock, {"action": action, "database": database},
-                400, "invalid_request", f"unknown variant `{action}`", unchecked=True)
+                400, "unknown_fields", f"unknown variant `{action}`", unchecked=True)
     refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "propose"},
-            400, "invalid_request", "unknown variant `propose`", unchecked=True)
+            400, "unknown_fields", "unknown variant `propose`", unchecked=True)
     refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "revoked"},
-            400, "invalid_request", "unknown variant `revoked`", unchecked=True)
+            400, "unknown_fields", "unknown variant `revoked`", unchecked=True)
     refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "read",
                    "until_ms": int(time.time() * 1000) + 2 * 86_400_000},
             400, "invalid_request", "until_ms must be at most one grant period ahead")
@@ -238,7 +234,7 @@ def prove_chain(sock, database):
     refused(sock, {"action": "grant", "database": database, "grantee": "nobody", "role": "read"},
             400, "invalid_request", "grantee must be 64 lowercase hex characters or any", unchecked=True)
     refused(sock, {"action": "grants", "database": database, "role": "read"},
-            400, "invalid_request", "unknown field `role`", unchecked=True)
+            400, "unknown_fields", "unknown field `role`", unchecked=True)
     bodies = {
         "grant": {"grantee": GRANTEE, "role": "read", "until_ms": int(time.time() * 1000) + 3_600_000},
         "remove_member": {"grantee": GRANTEE},

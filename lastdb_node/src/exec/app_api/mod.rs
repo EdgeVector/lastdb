@@ -13,7 +13,6 @@ mod changes;
 mod database;
 mod databases;
 mod databases_chain;
-mod databases_contact;
 mod file_place;
 mod mailbox;
 mod mailbox_crypto;
@@ -34,8 +33,27 @@ pub(in crate::exec) use propose::mutation_id;
 pub(in crate::exec) use read::read_route;
 pub(in crate::exec) use write::write_route;
 
+/// `GET /v1/version`: the app API version, this node's key and build, and the closed lists
+/// of capabilities and extensions.
+pub(in crate::exec) fn app_version(host: &Host) -> lastdb_api::AppVersionReply {
+    lastdb_api::AppVersionReply {
+        app_api_version: lastdb_api::APP_API_VERSION,
+        node_key: mailbox_crypto::node_key(host),
+        build: crate::version::build_version().to_owned(),
+        capabilities: lastdb_api::Capability::ALL.to_vec(),
+        extensions: lastdb_api::Extension::ALL.to_vec(),
+    }
+}
+
 fn bad(message: impl Into<String>) -> HostError {
     HostError::new(lastdb_api::ErrorCode::InvalidRequest, message)
+}
+
+/// The refusal of a request body serde does not accept. A body that names a field or a
+/// variant its type does not have is `unknown_fields`, as on every owner route
+/// (`route_body`); any other parse failure is `invalid_request`.
+fn refused_body(message: String) -> HostError {
+    HostError::new(super::route_body::refusal_code(&message), message)
 }
 
 /// The filter of one primary key. The hash names the record group and must not be empty.

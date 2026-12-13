@@ -887,11 +887,11 @@ export class LastDbClient {
   }
 
   /**
-   * `GET /api/version`, and a {@link NodeVersionError} when the node's `app_api_version` is not
-   * this SDK's. `api_version` belongs to one LastDB build and is not compared.
+   * `GET /v1/version`, and a {@link NodeVersionError} when the node's `app_api_version` is not
+   * this SDK's.
    */
-  async checkVersion(): Promise<C.VersionReply> {
-    const node = await this.version();
+  async checkVersion(): Promise<C.AppVersionReply> {
+    const node = await this.appVersion();
     if (node.app_api_version !== LASTDB_APP_API_VERSION) {
       throw new NodeVersionError('app_api_version', LASTDB_APP_API_VERSION, node.app_api_version, node.build);
     }

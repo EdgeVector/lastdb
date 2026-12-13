@@ -72,7 +72,7 @@ def sync_status(nodes):
 def member_grant(pub, key):
     """The member's row in the publisher's folded grants, or None."""
     rows = pub.act(action="grants", database=pub.db).get("members") or []
-    return next((row for row in rows if row.get("nodeKey") == key), None)
+    return next((row for row in rows if row.get("node_key") == key), None)
 
 
 def write(pub, key, note):

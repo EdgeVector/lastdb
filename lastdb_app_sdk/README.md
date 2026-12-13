@@ -23,8 +23,8 @@ compiled `dist/`, so an app that installs it needs neither. The Rust client `las
 same methods.
 
 An app checks one version. `LASTDB_APP_API_VERSION` must equal the node's `app_api_version`
-exactly; `checkVersion()` checks it and throws `NodeVersionError` otherwise. There is no supported
-range. The node's `api_version` belongs to one LastDB build and is not compared: within one app API
+exactly; `checkVersion()` asks `GET /v1/version`, checks it and throws `NodeVersionError` otherwise. There is no supported
+range. The node's `api_version` belongs to one LastDB build and the app route does not carry it: within one app API
 version, what exists in the app API never changes, so the SDK's major version is the app API version.
 
 ## Install
@@ -33,7 +33,7 @@ For a new app, start with [Build and publish a LastDB app](https://github.com/Ed
 For an existing app, install the exact version from npm and commit the lockfile.
 
 ```bash
-bun add --exact @lastdb/app-sdk@2.1.0
+bun add --exact @lastdb/app-sdk@3.0.0
 ```
 
 See the [SDK release runbook](https://github.com/EdgeVector/lastdb/blob/main/docs/runbooks/app-sdk-release.md)

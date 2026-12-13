@@ -8,7 +8,8 @@ use std::sync::Arc;
 use fold_db::access::AccessContext;
 use lastdb_api::limits::headers::X_LASTDB_APP;
 use lastdb_api::route::{
-    AppBindRoute, ChangesRoute, DatabasesRoute, MailboxRoute, ReadRoute, VersionRoute, WriteRoute,
+    AppBindRoute, AppVersionRoute, ChangesRoute, DatabasesRoute, MailboxRoute, ReadRoute,
+    WriteRoute,
 };
 use lastdb_api::{
     AppRegisterAccess, AppRegisterNameList, AppRegisterReply, AppRegisterRequest,
@@ -149,11 +150,6 @@ pub(in crate::exec) fn serve(
             return error_reply(refusal);
         }
     }
-    if matches!(&routed, Routed::Route(m) if m.is::<VersionRoute>())
-        && binding.is_some_and(|b| b.has_active_grant(&host.app_grants))
-    {
-        return uds_router::version_response();
-    }
     let grant = match (req.header(HEADER), binding) {
         (Some(app_id), _) => host.app_grants.get(app_id),
         (None, Some(bound)) => host.app_grants.get(bound.app_id()),
@@ -170,6 +166,7 @@ pub(in crate::exec) fn serve(
             if m.is::<ReadRoute>()
                 || m.is::<WriteRoute>()
                 || m.is::<AppBindRoute>()
+                || m.is::<AppVersionRoute>()
                 || m.is::<ChangesRoute>()
                 || m.is::<DatabasesRoute>()
                 || m.is::<MailboxRoute>() =>

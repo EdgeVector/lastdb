@@ -1,7 +1,7 @@
 """Generate an SDK app that uses the same manifest in development and in the registry."""
 
 
-STARTER_SDK_VERSION = "2.1.0"
+STARTER_SDK_VERSION = "3.0.0"
 STARTER_SKILL_DIR = "skills/notes-usage"
 
 STARTER_APP = """\
@@ -60,7 +60,7 @@ def starter_manifest(app_id):
     return {
         "app_id": app_id,
         "version": "0.1.0",
-        "app_api_version": 2,
+        "app_api_version": 3,
         "audience": "public",
         "metadata": {
             "display_name": app_id,

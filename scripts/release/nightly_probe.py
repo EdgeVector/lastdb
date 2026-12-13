@@ -249,7 +249,7 @@ def main():
         version = operations(node)
     finally:
         node.close()
-    if type(version.get("api_version")) is not int or not isinstance(version.get("capabilities"), dict):
+    if type(version.get("api_version")) is not int or not isinstance(version.get("capabilities"), list):
         raise ValueError("The packaged daemon lacks its compatibility contract")
     checks = ("keyed_read", "range_read", "update", "reopen", "cli_status", "crash_recovery")
     write_json(args.output / "probe.json", {

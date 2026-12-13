@@ -61,7 +61,7 @@ const fn flag(key: &'static str) -> Prop {
 
 /// Top-level command names for `command_failed`.
 pub const COMMANDS: &[&str] = &[
-    "setup", "dev", "app", "cloud", "backup", "upgrade", "home", "share", "pair", "other",
+    "setup", "dev", "app", "cloud", "backup", "upgrade", "home", "pair", "other",
 ];
 /// Error classes for `command_failed`.
 pub const ERROR_CODES: &[&str] = &[
@@ -132,11 +132,6 @@ pub const EVENTS: &[EventSpec] = &[
     ),
     ev("app_upgrade", &[]),
     ev("app_uninstall", &[]),
-    ev(
-        "share_link_created",
-        &[en("role", &["read", "write", "submit", "other"])],
-    ),
-    ev("share_joined", &[]),
     ev("device_paired", &[]),
     ev("upgrade_applied", &[en("kind", &["auto", "manual"])]),
     ev("upgrade_rolled_back", &[]),

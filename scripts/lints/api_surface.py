@@ -2,8 +2,8 @@
 """Derive the lastdbd socket surface from the contract.
 
 The Rust constants in `contracts/lastdb_api/src/version.rs` are the only hand-edited
-interface version numbers (`API_VERSION`, `APP_API_VERSION`) and capability lists
-(`CAPABILITIES_JSON`, `EXTENSIONS_JSON`). The routes come from the generated OpenAPI
+interface version numbers (`API_VERSION`, `APP_API_VERSION`) and the two closed name lists
+(`Capability` and `Extension`, each one `closed_names!` block). The routes come from the generated OpenAPI
 documents (`contracts/snapshots/lastdb-app-api.openapi.json` and
 `lastdb-owner-api.openapi.json`), which the `contracts` job regenerates byte for byte from
 the `ROUTES` table of `contracts/lastdb_api/src/route.rs`.
@@ -12,7 +12,7 @@ This script derives one committed file from those sources:
 
   contracts/snapshots/lastdb-api-surface.json  routes, capabilities, versions, app behaviors
 
-`--write` regenerates it. `--check` fails when it is out of date, when `EXTENSIONS_JSON` does
+`--write` regenerates it. `--check` fails when it is out of date, when `Extension` does
 not name exactly the `/v1/x/<name>` routes, or when an app behavior names a `since` above
 `APP_API_VERSION`. The SDKs take their routes and versions from the generated contract
 clients (`scripts/ci/ts_sdk_gen.py`, `lastdb_app_client/build.rs`), not from this file.
@@ -48,24 +48,24 @@ def constant(name):
     return int(match[1])
 
 
-def raw_json_constant(name):
+def closed_names(enum):
+    """The wire names of one `closed_names!` block of the contract, in source order."""
     text = (ROOT / VERSION).read_text()
-    match = re.search(rf'pub const {name}: &str = r#"(.*?)"#;', text, re.S)
-    if match is None:
-        raise SystemExit(f"api-surface: {VERSION} has no {name} raw string")
-    return json.loads(match[1])
+    block = re.search(rf"closed_names! \{{.*?\b{enum}, [A-Z_]+ \{{(.*?)\n    \}}\n\}}", text, re.S)
+    names = re.findall(r'^\s+[A-Za-z0-9]+ => "([a-z0-9_]+)",$', block[1], re.M) if block else []
+    if not names or len(names) != block[1].count("=>") or len(set(names)) != len(names):
+        raise SystemExit(f"api-surface: {VERSION} has no readable `closed_names!` block for {enum}; "
+                         "keep each name as `Variant => \"name\",` on one line")
+    return names
 
 
 def capabilities():
-    return sorted(name for name, on in raw_json_constant("CAPABILITIES_JSON").items() if on is True)
+    return sorted(closed_names("Capability"))
 
 
 def extensions_json():
-    """The names in `EXTENSIONS_JSON`, in the order the node reports them."""
-    names = raw_json_constant("EXTENSIONS_JSON")
-    if not isinstance(names, list) or any(not isinstance(name, str) for name in names):
-        raise SystemExit(f"api-surface: EXTENSIONS_JSON in {VERSION} is not a JSON array of names")
-    return names
+    """The names of `Extension`, in the order the node reports them."""
+    return closed_names("Extension")
 
 
 BEHAVIOR_ENTRY = re.compile(
@@ -121,8 +121,8 @@ def errors_of(surface):
     errors = []
     if extensions_json() != surface["extensions"]:
         errors.append(
-            "EXTENSIONS_JSON does not name exactly the /v1/x/ routes of the contract "
-            f"{json.dumps(surface['extensions'])}; edit EXTENSIONS_JSON in {VERSION}"
+            "Extension does not name exactly the /v1/x/ routes of the contract "
+            f"{json.dumps(surface['extensions'])}; edit the Extension block in {VERSION}"
         )
     ahead = sorted(row["id"] for row in surface["app_behaviors"] if row["since"] > surface["app_api_version"])
     if ahead:

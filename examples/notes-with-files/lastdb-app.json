@@ -1,7 +1,7 @@
 {
   "app_id": "example-notes-files",
   "version": "0.1.0",
-  "app_api_version": 2,
+  "app_api_version": 3,
   "audience": "public",
   "metadata": {
     "display_name": "Example: notes with files",

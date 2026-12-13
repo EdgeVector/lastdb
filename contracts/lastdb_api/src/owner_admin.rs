@@ -14,15 +14,6 @@ use crate::owner_status::{
 #[cfg(feature = "schema")]
 use crate::types::Nullable;
 
-/// Minimal owner-socket envelope reply.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct EnvelopeOkReply {
-    pub ok: bool,
-    pub user_hash: String,
-}
-
 /// `POST /api/cloud/wake` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

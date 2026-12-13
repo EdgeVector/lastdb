@@ -198,8 +198,8 @@ fn run(mode: &str) -> Result<(), String> {
     println!("socket: {}", client.socket().display());
     let version = client.check_version().map_err(|e| text(&e))?;
     println!(
-        "node api_version {} build {}",
-        version.api_version, version.build
+        "node app_api_version {} build {}",
+        version.app_api_version, version.build
     );
     if mode == "discover" {
         return Ok(());

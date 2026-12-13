@@ -196,9 +196,9 @@ impl DeclarativeSchemaDefinition {
             field_hashes: to_hash_map(declared.field_hashes),
             field_versions: to_hash_map(declared.field_versions),
             field_declarations: to_hash_map(declared.field_declarations),
-            identity_hash: declared.identity_hash,
-            identity_hash_algo_version: declared.identity_hash_algo_version,
-            owner_app_id: declared.owner_app_id,
+            identity_hash: None,
+            identity_hash_algo_version: None,
+            owner_app_id: None,
         }
         .finish_decode()
     }
@@ -244,9 +244,6 @@ impl DeclarativeSchemaDefinition {
             field_hashes: to_btree_map(&self.field_hashes),
             field_versions: to_btree_map(&self.field_versions),
             field_declarations: to_btree_map(&self.field_declarations),
-            identity_hash: self.identity_hash.clone(),
-            identity_hash_algo_version: self.identity_hash_algo_version,
-            owner_app_id: self.owner_app_id.clone(),
         })
     }
 

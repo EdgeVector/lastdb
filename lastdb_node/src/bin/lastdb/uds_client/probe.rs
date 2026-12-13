@@ -1,7 +1,7 @@
 //! Find the owner socket and ask whether a node answers on it, and which build serves.
 
 use lastdb_api::limits::sockets::OWNER_SOCKET_FILE_NAME;
-use lastdb_api::route::{HealthRoute, VersionRoute};
+use lastdb_api::route::{AppVersionRoute, HealthRoute};
 use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
 use std::time::Duration;
@@ -32,7 +32,7 @@ pub(crate) fn resolve_client_home_and_socket(
 ) -> Result<(PathBuf, PathBuf), String> {
     let env_sock = data_dir
         .is_none()
-        .then(|| std::env::var_os("LASTDB_SOCKET_PATH"))
+        .then(|| std::env::var_os(lastdb_api::limits::sockets::SOCKET_RULE.path_env))
         .flatten()
         .filter(|v| !v.is_empty());
     let home = lastdb_node::host::resolve_home(data_dir)?;
@@ -53,18 +53,18 @@ pub(crate) struct RunningNode {
     pub(crate) app_api_version: u32,
 }
 
-/// The running node's build and app API version from `/api/version`. When no node answers,
+/// The running node's build and app API version from `/v1/version`. When no node answers,
 /// the build of the sibling `lastdbd`, or of this CLI, and the app API version compiled in.
 pub(crate) fn running_node(home: &Path) -> RunningNode {
     let sock = crate::app_sandbox::caller_is_sandboxed()
-        .then(|| std::env::var_os("LASTDB_SOCKET_PATH"))
+        .then(|| std::env::var_os(lastdb_api::limits::sockets::SOCKET_RULE.path_env))
         .flatten()
         .filter(|v| !v.is_empty())
         .and_then(|v| lastdb_node::profile::paths::expand_tilde_path(v).ok())
         .unwrap_or_else(|| home.join(OWNER_SOCKET_FILE_NAME));
     if let Ok(version) = Client::at(sock)
         .timeout(Duration::from_secs(2))
-        .get::<VersionRoute>()
+        .get::<AppVersionRoute>()
     {
         return RunningNode {
             build: version.build,
