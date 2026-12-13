@@ -188,7 +188,7 @@ routes! {
     AppFeaturesRoute: App Get "/app/features", "appFeatures",
         None(NoRequest) => AppFeaturesReply,
         headers [APP_HEADER],
-        "List app operation IDs supported by this node. Ignore unfamiliar IDs.",
+        "List app operation IDs supported by this node. Ignore unfamiliar IDs.";
     AppVersionRoute: App Get "/app/version", "appVersion",
         None(NoRequest) => AppVersionReply,
         headers [APP_HEADER],

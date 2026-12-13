@@ -113,12 +113,14 @@ def _is_type(kind: str, value: Any) -> bool:
     return {"string": str, "boolean": bool, "null": type(None)}.get(kind) is type(value)
 
 
+# contract-raw: generated SDK binds contract operation ids and validates request/reply schemas.
 class _UnixConnection(http.client.HTTPConnection):
     def __init__(self, socket_path: str, timeout: float):
         super().__init__("localhost", timeout=timeout)
         self.socket_path = socket_path
 
     def connect(self) -> None:
+        # contract-raw: generated SDK sends only the validated operation selected by id.
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(self.timeout)
         try:
