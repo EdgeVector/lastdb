@@ -5,7 +5,6 @@
 //! receipt, so the whole of `finish_shutdown` has ONE budget that ends well inside that window.
 //! The updater reads [`NEEDED_STOP_SECS`] and refuses a job whose window is shorter.
 
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -13,8 +12,6 @@ use std::time::{Duration, Instant};
 use tokio::signal::unix::{signal, SignalKind};
 use tokio::task::JoinHandle;
 use tracing::Instrument;
-
-use crate::host::Host;
 
 /// The total time from the stop signal to the end of the shutdown stages.
 pub const BUDGET: Duration = Duration::from_secs(45);
@@ -86,7 +83,7 @@ impl Clock {
 /// The daemon calls this before a store opens. A start can take as long as a catch-up takes,
 /// and a restart in place is such a start in the process the owner already watches. A stop
 /// signal that arrives in it must end the node with closed stores and a receipt
-/// ([`before_serving`]), and not kill it between two steps of the catch-up.
+/// (`host::close_before_serving`), and not kill it between two steps of the catch-up.
 pub fn take_stop_signals(
     rt: &tokio::runtime::Runtime,
     stop: &Arc<AtomicBool>,
@@ -108,24 +105,4 @@ pub fn take_stop_signals(
         }
         .in_current_span(),
     ))
-}
-
-/// End a start that received the stop signal before it served anything: no socket is bound and
-/// no task runs, so the stores close and the receipt says so. The next start goes on with
-/// what this one left (`log_sync::personal::catch_up`).
-pub fn before_serving(
-    rt: &tokio::runtime::Runtime,
-    home: &Path,
-    host: &Host,
-) -> Result<(), String> {
-    stage("databases closed", || {
-        rt.block_on(host.shutdown_databases())
-    })
-    .map_err(|error| format!("a store did not close: {error}"))?;
-    stage("receipt written", || {
-        crate::host::write_shutdown_flush_receipt(home, std::process::id(), host.process_start_ts)
-            .map_err(|e| format!("could not write shutdown flush proof: {e}"))
-    })?;
-    println!("lastdbd: shutdown signal received before the node served, exiting");
-    Ok(())
 }

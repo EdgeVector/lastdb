@@ -238,7 +238,7 @@ fn serve_node(
     };
     if shutdown::stop_requested() {
         signal_task.abort();
-        return shutdown::before_serving(&rt, home, &host);
+        return lastdb_node::host::close_before_serving(&rt, home, &host);
     }
     if lastdb_node::soft_restart::requested() {
         // The start itself asked for a restart in place: close every store, and `main` runs
