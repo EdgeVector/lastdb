@@ -2,6 +2,7 @@
   "name": "Issue",
   "descriptive_name": "Issue",
   "purpose_statement": "An issue in one project with a stable identity and a creation time.",
+  "record_keys": {"primary": {"kind": "hash"}},
   "fields": ["issue_id", "project_id", "issue_created_at", "issue_title", "user_id"],
   "field_types": {
     "issue_id": "String",

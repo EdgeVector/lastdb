@@ -3,7 +3,7 @@
 
 pub use crate::registry_rank::{
     RankDocumentDto, RankLinksDto, RankedAppDto, RankedSchemaDto, RANK_DOCUMENT_VERSION,
-    REGISTRY_RANK_PATH_TEMPLATE,
+    REGISTRY_RANK_PATH_TEMPLATE, REGISTRY_SIGNED_RANK_PATH_TEMPLATE,
 };
 pub use crate::registry_statements::{
     AppTarballStatement, EntrySignedFields, PublisherDelegationStatement,
@@ -329,12 +329,13 @@ pub struct VersionedInterfaceListDoc {
     pub key_rotations: Vec<SignedAppKeyRotation>,
 }
 
-/// Atomic signed catalogue object; payload is base64 of exact list bytes.
+/// Atomic signed object; payload is base64 of the exact signed bytes: a catalogue
+/// (`releases.signed.json`) or a rank document (`rank.signed.json`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SignedInterfaceListEnvelope {
-    /// Base64 of the exact bytes of a [`VersionedInterfaceListDoc`].
+    /// Base64 of the exact bytes of a [`VersionedInterfaceListDoc`] or a [`RankDocumentDto`].
     pub payload: String,
     pub signature: IndexSignatureEnvelope,
 }

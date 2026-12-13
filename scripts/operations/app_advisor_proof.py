@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -52,6 +53,8 @@ def main() -> int:
         bin_path,
         ["app", "review", str(issue), "--json", "--env", "prod", "--channel", "stable"],
     )
+    if CATALOG_UNAVAILABLE in review.stderr:
+        raise SystemExit(f"app review did not read the signed rank of prod/stable: {review.stderr!r}")
     findings = json.loads(review.stdout)
     if not isinstance(findings, list) or not findings or not findings[0].get("findings"):
         raise SystemExit(f"review returned no findings: {review.stdout!r}")
@@ -75,35 +78,55 @@ def main() -> int:
 # Until apps publish for the current app API version, the live PROD list under that version is
 # absent (the registry answers 403/404), or a list with old signed history is refused as invalid.
 OLD_LIST = "invalid registry list"
-NO_LIST = "/api/2/releases.signed.json: HTTP absent"
+# `lastdb app review` prints this when it could not read and verify the signed rank and the
+# listed definitions, and gives offline advice only.
+CATALOG_UNAVAILABLE = "registry catalog unavailable"
+NO_LIST = "/releases.signed.json: HTTP absent"
 
 
 def check_search(bin_path: Path, summary: dict[str, object]) -> None:
-    searched = run(bin_path, ["app", "search", "--env", "prod", "--channel", "stable", "--json"], check=False)
+    # A channel whose signed list holds no app of this app API version yet (stable, until an
+    # app is promoted) has nothing to search: the next channel is searched then.
+    for channel in ("stable", "next"):
+        if search_channel(bin_path, summary, channel):
+            return
+
+
+def search_channel(bin_path: Path, summary: dict[str, object], channel: str) -> bool:
+    command = ["app", "search", "--env", "prod", "--channel", channel, "--json"]
+    searched = run(bin_path, command, check=False)
+    if "signed registry rank unavailable" in searched.stderr:
+        raise SystemExit(f"app search did not read the signed rank of prod/{channel}: {searched.stderr!r}")
     if searched.returncode != 0 and (OLD_LIST in searched.stderr or NO_LIST in searched.stderr):
         note = searched.stderr.strip().splitlines()[-1]
-        print(f"app search: not checked. The live PROD stable list is refused: {note}", flush=True)
-        summary["search"] = f"not checked: {note}"
-        return
+        print(f"app search: not checked. The live PROD {channel} list is refused: {note}", flush=True)
+        summary[f"search_{channel}"] = f"not checked: {note}"
+        return False
     if searched.returncode != 0:
         sys.stderr.write(searched.stdout)
         sys.stderr.write(searched.stderr)
-        raise SystemExit(f"command failed ({searched.returncode}): lastdb app search --env prod --channel stable --json")
+        raise SystemExit(f"command failed ({searched.returncode}): lastdb {' '.join(command)}")
     browse = json.loads(searched.stdout)
     apps = browse.get("apps")
-    if browse.get("channel") != "stable" or browse.get("environment") != "prod" or not isinstance(apps, list) or not apps:
+    if browse.get("channel") != channel or browse.get("environment") != "prod" or not isinstance(apps, list):
         raise SystemExit(f"unexpected app search output: {browse!r}")
+    if not apps:
+        print(f"app search: the live PROD {channel} list holds no app of this app API version", flush=True)
+        summary[f"search_{channel}"] = "empty list"
+        return False
+    summary["search_channel"] = channel
     first = apps[0]
     for key in ("app_id", "version", "score", "publisher_account", "schemas_read", "schemas_write", "dependencies"):
         if key not in first:
             raise SystemExit(f"app search entry missing {key!r}: {first!r}")
     target_id = first["app_id"]
     filtered = json.loads(
-        run(bin_path, ["app", "search", target_id, "--env", "prod", "--channel", "stable", "--json"]).stdout
+        run(bin_path, ["app", "search", target_id, "--env", "prod", "--channel", channel, "--json"]).stdout
     )
     if filtered.get("query") != target_id or not any(row.get("app_id") == target_id for row in filtered.get("apps") or []):
         raise SystemExit(f"app search query {target_id!r} missed target app: {filtered!r}")
     summary["search_apps"] = len(apps)
+    return True
 
 
 def check_scaffold(bin_path: Path, summary: dict[str, object]) -> None:
@@ -135,9 +158,13 @@ def check_scaffold(bin_path: Path, summary: dict[str, object]) -> None:
         if "EdgeVector/last-stack" in workflow_text or "@v4" in workflow_text:
             raise SystemExit("scaffold workflow contains internal or unpinned action references")
         pkg = json.loads(package.read_text())
-        sdk_version = json.loads((ROOT / "lastdb_app_sdk" / "package.json").read_text())["version"]
-        if pkg.get("dependencies", {}).get("@lastdb/app-sdk") != sdk_version:
-            raise SystemExit(f"scaffold package.json SDK pin mismatch: {pkg!r} vs {sdk_version}")
+        # The scaffold pins a published SDK. The pin may be older than the SDK of this checkout;
+        # `scripts/lints/sdk_interface.py` keeps it equal to the starter pin and not newer.
+        starter_pin = re.search(
+            r'^STARTER_SDK_VERSION = "([^"]+)"$', (ROOT / "scripts" / "dev" / "scaffold.py").read_text(), re.M
+        )
+        if starter_pin is None or pkg.get("dependencies", {}).get("@lastdb/app-sdk") != starter_pin.group(1):
+            raise SystemExit(f"scaffold package.json SDK pin mismatch: {pkg!r} vs the starter pin")
         # The scaffold declares its schema in the stored list form, with a type for each field.
         note = body["schemas"][0]
         if not isinstance(note.get("fields"), list) or not isinstance(note.get("field_types"), dict):
@@ -186,12 +213,13 @@ def check_omitted_schema_type_and_catalog(bin_path: Path, summary: dict[str, obj
                 bin_path,
                 ["app", "review", str(manifest), "--json", "--env", "prod", "--channel", channel],
             )
-            for forbidden in ("raw.githubusercontent.com", "skipping catalog schemas", "registry catalog unavailable"):
+            for forbidden in ("raw.githubusercontent.com", "skipping catalog schemas", CATALOG_UNAVAILABLE):
                 if forbidden in rev.stderr:
                     raise SystemExit(f"unexpected catalog warning on prod/{channel}: {rev.stderr!r}")
             docs = json.loads(rev.stdout)
             if [d.get("schema") for d in docs] != ["HashNote", "TimelineEvent"]:
                 raise SystemExit(f"unexpected review output for omitted schema_type: {rev.stdout!r}")
+        summary["signed_rank_read"] = ["prod/stable", "prod/next"]
         summary["omitted_schema_type_ok"] = True
         summary["catalog_no_404_warning_ok"] = True
     finally:

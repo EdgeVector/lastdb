@@ -32,6 +32,8 @@ jobs:
         run: cargo build --locked -p lastdb_node --bin lastdb
       - name: Schema advisor CLI proof
         run: |
+          # Without pipefail the step takes the exit status of tee and a failed proof passes.
+          set -o pipefail
           python3 scripts/operations/app_advisor_proof.py \
             --bin "$PWD/target/debug/lastdb" \
             --output "$RUNNER_TEMP/app-advisor-proof.json" |

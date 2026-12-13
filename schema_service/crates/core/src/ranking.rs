@@ -1,13 +1,14 @@
-//! Signed registry rank documents (`v1/rank/{channel}/api/1/rank.signed.json`
-//! and `v1/rank/{channel}/api/1.json`).
+//! Signed registry rank documents (`v1/rank/{channel}/api/{api_version}/rank.signed.json`).
+//!
+//! A rank is filed under one app API version. A reader asks for the version it
+//! serves and refuses a document that states another one.
 //!
 //! Ranking is computed only from signed app manifests. This module verifies the
 //! KMS envelope with the pinned registry list key (same as signed lists) and
 //! exposes per-schema score, link counts, and using apps for advice.
 
 use app_identity_crypto::{
-    verify_detached_index_signature_with_key, verify_index_envelope_with_key, VerifyingKey,
-    LIST_CHANNELS, MAX_LIST_BYTES,
+    verify_index_envelope_with_key, VerifyingKey, LIST_CHANNELS, MAX_LIST_BYTES,
 };
 use lastdb_cloud_api::registry::{RankDocumentDto, RANK_DOCUMENT_VERSION};
 use serde::Serialize;
@@ -18,7 +19,7 @@ pub use lastdb_cloud_api::registry::{
     RankLinksDto as RankLinks, RankedAppDto as RankedApp, RankedSchemaDto as RankedSchema,
 };
 
-/// Verified `v1/rank/{channel}/api/1.json` document.
+/// Verified rank document of one channel and one app API version.
 ///
 /// Holds the wire [`RankDocumentDto`] directly plus a schema-name index.
 #[derive(Debug, Clone, Serialize)]
@@ -39,20 +40,10 @@ impl Deref for RankDocument {
 }
 
 impl RankDocument {
-    /// Authenticate the exact bytes with the pinned registry list key, then parse.
-    pub fn load(
-        bytes: &[u8],
-        signature_bytes: &[u8],
-        trust: &VerifyingKey,
-        channel: &str,
-        api_version: u32,
-    ) -> Result<Self, String> {
-        verify_detached_index_signature_with_key(bytes, signature_bytes, trust, MAX_LIST_BYTES)?;
-        Self::parse_verified(bytes, channel, api_version)
-    }
-
     /// Decode an atomic `{ payload, signature }` signed rank bundle, verify it
-    /// against the pinned registry list key, and parse the rank document.
+    /// against the pinned registry list key, and parse the rank document. The
+    /// document must state `channel` and `api_version`, the app API version the
+    /// caller serves.
     pub fn load_bundle(
         envelope_bytes: &[u8],
         trust: &VerifyingKey,
@@ -99,7 +90,6 @@ impl RankDocument {
         if self.dto.rank_version != RANK_DOCUMENT_VERSION
             || self.dto.channel != channel
             || self.dto.api_version != api_version
-            || api_version != 1
             || !LIST_CHANNELS.contains(&channel)
         {
             return Err(
@@ -133,13 +123,8 @@ impl RankDocument {
     }
 }
 
-/// Public S3 path for one channel's rank document.
-#[must_use]
-pub fn rank_document_path(channel: &str) -> String {
-    format!("{channel}/api/1.json")
-}
-
-/// Public S3 path for one channel's atomic `{ payload, signature }` rank bundle.
+/// Public S3 path, under `v1/rank/`, for the atomic `{ payload, signature }` rank
+/// bundle of one channel and one app API version.
 #[must_use]
 pub fn rank_bundle_path(channel: &str, api_version: u32) -> String {
     format!("{channel}/api/{api_version}/rank.signed.json")
