@@ -832,28 +832,22 @@ made required, a changed type or a removed route is a breaking change and needs 
 
 - Request and answer types refuse fields they do not know (`deny_unknown_fields`). A relay
   never silently drops what a newer node asked for, and a node never silently drops what a
-  newer relay answered; an added field raises the revision and ships with the node.
-- Every change to the contract raises its revision, `relay_protocol::REVISION`. The OpenAPI
-  `info.version` is `<protocol>.<revision>` (for example `1.1`), and every answer of a relay,
-  a refusal included, names the revision it serves in `X-LastDB-Relay-Revision`. A relay from
-  before revisions sends no header; a node reads that as revision 0.
-- A node never assumes the relay is new enough. An addition a node uses only where the relay
-  serves it is a `relay_protocol::Feature`, named once with the revision it arrived in; the
-  node asks `relay_protocol::supports(revision, feature)` per relay. When the relay is too old,
-  the node leaves out the optional field, or holds that one operation with a status that says
-  the relay must be upgraded. There is no older fallback path and no release-time check that a
-  LastDB release is not ahead of the deployed relay. Nothing chooses on a `User-Agent`.
-- The node keeps the revision of its relay's last answer in a sync turn (a 200 answer with no
-  header is revision 0; another answer counts only when it names one, since a gateway can answer
-  for the relay) and reports it with every feature and whether the relay serves it:
-  `cloud_sync.relay` of `/api/status` and the `Relay contract:` line of `lastdb status`.
-- Revision 3 added `Feature::WriterQualifiedStreams` (publisher-wide `log.streams` and
-  writer-qualified snapshot/fence positions). Revision 4 typed `SignedEntry` in the generated
-  OpenAPI document, tightened header constraints, and omitted the never-sent `unknown` sentinel
-  from `ErrorCode`. The personal database proof checks the revision the relay serves, the
-  reference relay locally and DEV against the DEV relay.
-- An addition that every relay in use already serves needs no `Feature`: the relay adds first,
-  as before.
+  newer relay answered.
+- The version of the contract is `relay_protocol::PROTOCOL` and nothing else. A node does not
+  read `X-LastDB-Relay-Revision` and reports no relay revision. The header and
+  `relay_protocol::REVISION` are still declared on every answer of protocol `1`; no check and
+  no program depends on them.
+- LastDB Cloud serves everything a released node speaks. A node that names a protocol the relay
+  does not serve gets 426 `upgrade_required`, holds the sync of that database and reports
+  "Upgrade LastDB".
+- An entry of a kind a node does not know has one outcome
+  (`mutation_log::EntryReadError::NewerLastDb`): the node applies nothing of that stream past
+  it, holds the sync of that database as for a 426, and reports that the database needs a newer
+  LastDB. It is never read as a damaged answer and never skipped.
+- The signing layouts have committed vectors, `contracts/relay_protocol/vectors/signing.json`:
+  the bytes an entry signature covers for every kind, the entry hash, and the message and
+  signature of a relay request. `relay-signing-vectors-proof` checks them in the `contracts`
+  job.
 - `ci-required` job `contracts` regenerates `contracts/snapshots/lastdb-cloud-relay.openapi.json`
   and fails when the committed file differs. Within one `PROTOCOL` what exists in that document
   never changes; a change to a route or type that exists, or a removal, requires a higher `PROTOCOL`

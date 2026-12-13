@@ -1,0 +1,304 @@
+//! Prove the committed signing vectors (`contracts/relay_protocol/vectors/signing.json`) against
+//! the contract crates. No network and no files: the vectors are compiled in. Invoked from the
+//! contracts CI job.
+//!
+//! For every signed entry of the vectors: it is in its closed form, the bytes its signature
+//! covers are the committed bytes, its signature verifies, its entry hash is the committed
+//! hash, and signing it again with the committed key gives the committed signature. For every
+//! relay request: the signed message, the signature and the request headers are the committed
+//! ones, and the contract's verifier admits them. Then the one outcome of an entry kind this
+//! build does not know, and the refusals of the closed form.
+
+use std::collections::BTreeSet;
+
+use app_identity_crypto::{hex_lower, SigningKey};
+use mutation_log::{
+    entry_hash, read_closed_entry, read_entry, sign_entry, signed_bytes, verify_birth,
+    verify_entry_signature, DatabaseId, EntryKind, EntryReadError, SignedEntry,
+};
+use relay_protocol::{
+    decode_hex32, headers, newer_kind_in_read, newer_kind_in_segment, sign_request_headers,
+    signed_message, verify_request, RequestHeaders, Route, SignInput,
+};
+use serde::Deserialize;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+const VECTORS: &str = include_str!("../../vectors/signing.json");
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Vectors {
+    about: String,
+    keys: Keys,
+    entries: Vec<EntryVector>,
+    requests: Vec<RequestVector>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Keys {
+    node_seed: String,
+    node_key: String,
+    member_seed: String,
+    member_key: String,
+    database_seed: String,
+    database_id: String,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Signer {
+    Node,
+    Member,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EntryVector {
+    name: String,
+    signer: Signer,
+    entry: Value,
+    signed_bytes: String,
+    entry_hash: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RequestVector {
+    name: String,
+    path: String,
+    node_key: String,
+    database_id: String,
+    device_id: String,
+    body: String,
+    issued_at: u64,
+    nonce: String,
+    message: String,
+    signature: String,
+}
+
+fn key_of(seed_hex: &str, public_hex: &str) -> SigningKey {
+    let seed = decode_hex32(seed_hex).expect("a seed is 64 lowercase hex characters");
+    let key = SigningKey::from_bytes(&seed);
+    assert_eq!(
+        hex_lower(key.verifying_key().as_bytes()),
+        public_hex,
+        "a committed public key is not the key of its seed"
+    );
+    key
+}
+
+fn check_entry(
+    vector: &EntryVector,
+    node: &SigningKey,
+    member: &SigningKey,
+    db: &DatabaseId,
+) -> EntryKind {
+    let name = vector.name.as_str();
+    let entry = match read_closed_entry(&vector.entry) {
+        Ok(entry) => entry,
+        Err(error) => panic!("{name}: {error}"),
+    };
+    let Ok(bytes) = signed_bytes(&entry) else {
+        panic!("{name}: the signed bytes cannot be built");
+    };
+    assert_eq!(
+        hex_lower(&bytes),
+        vector.signed_bytes,
+        "{name}: the bytes the signature covers changed"
+    );
+    assert!(
+        verify_entry_signature(&entry).is_ok(),
+        "{name}: the committed signature does not verify"
+    );
+    let Ok(hash) = entry_hash(&entry) else {
+        panic!("{name}: the entry hash cannot be computed");
+    };
+    assert_eq!(
+        hash.to_hex(),
+        vector.entry_hash,
+        "{name}: the entry hash changed"
+    );
+    let key = match vector.signer {
+        Signer::Node => node,
+        Signer::Member => member,
+    };
+    let mut again = entry.clone();
+    again.header_mut().signature = String::new();
+    assert!(sign_entry(&mut again, key).is_ok(), "{name}: cannot sign");
+    assert_eq!(again, entry, "{name}: signing again gave another signature");
+    if matches!(entry, SignedEntry::Birth { .. }) {
+        assert!(
+            verify_birth(db, &entry).is_ok(),
+            "{name}: the birth does not verify"
+        );
+    }
+    entry.kind()
+}
+
+fn check_request(vector: &RequestVector, node: &SigningKey) {
+    let name = vector.name.as_str();
+    assert!(
+        Route::from_path(&vector.path).is_some(),
+        "{name}: not a route"
+    );
+    let body = vector.body.as_bytes();
+    let issued_at = vector.issued_at.to_string();
+    let message = signed_message(
+        &vector.path,
+        &vector.node_key,
+        &vector.database_id,
+        &hex_lower(&Sha256::digest(body)),
+        &issued_at,
+        &vector.nonce,
+    );
+    assert_eq!(
+        message, vector.message,
+        "{name}: the signed message changed"
+    );
+    let signed = sign_request_headers(
+        node,
+        &SignInput {
+            node_key: &vector.node_key,
+            device_id: &vector.device_id,
+            database_id: &vector.database_id,
+            path: &vector.path,
+            body,
+            issued_at_secs: vector.issued_at,
+            nonce: &vector.nonce,
+        },
+    );
+    let header = |wanted: &str| {
+        signed
+            .iter()
+            .find(|(header, _)| *header == wanted)
+            .map(|(_, value)| value.as_str())
+    };
+    assert_eq!(
+        header(headers::SIGNATURE),
+        Some(vector.signature.as_str()),
+        "{name}: the request signature changed"
+    );
+    let sent = RequestHeaders {
+        protocol: header(headers::PROTOCOL),
+        node_key: header(headers::NODE_KEY),
+        database_id: header(headers::DATABASE_ID),
+        device_id: header(headers::DEVICE_ID),
+        issued_at: header(headers::ISSUED_AT),
+        nonce: header(headers::NONCE),
+        signature: header(headers::SIGNATURE),
+    };
+    let Ok(caller) = verify_request(&sent, &vector.path, body, vector.issued_at) else {
+        panic!("{name}: the verifier refused the committed request");
+    };
+    assert_eq!(
+        caller.node_key.to_hex(),
+        vector.node_key,
+        "{name}: another caller"
+    );
+    let mut other = body.to_vec();
+    other.push(b' ');
+    assert!(
+        verify_request(&sent, &vector.path, &other, vector.issued_at).is_err(),
+        "{name}: the verifier admitted another body"
+    );
+}
+
+/// `entry` with `field` set to `value`.
+fn with(entry: &Value, field: &str, value: Value) -> Value {
+    let mut changed = entry.clone();
+    if let Some(fields) = changed.as_object_mut() {
+        fields.insert(field.to_owned(), value);
+    }
+    changed
+}
+
+fn check_unknown_kind(known: &Value) {
+    let newer = with(known, "kind", Value::from("tally"));
+    assert_eq!(
+        read_entry(newer.clone()),
+        Err(EntryReadError::NewerLastDb {
+            kind: "tally".to_owned()
+        }),
+        "an entry of a kind this build does not know has one outcome"
+    );
+    assert!(read_entry(known.clone()).is_ok(), "a known kind reads");
+    let read = |entries: &[&Value]| {
+        let entries: Vec<String> = entries.iter().map(|entry| format!("{entry}")).collect();
+        format!("{{\"entries\":[{}]}}", entries.join(","))
+    };
+    assert_eq!(
+        newer_kind_in_read(&read(&[known, &newer])),
+        Some("tally".to_owned())
+    );
+    assert_eq!(newer_kind_in_read(&read(&[known])), None);
+    assert_eq!(
+        newer_kind_in_segment(format!("{known}\n{newer}\n").as_bytes()),
+        Some("tally".to_owned())
+    );
+    assert_eq!(newer_kind_in_segment(format!("{known}\n").as_bytes()), None);
+}
+
+fn not_closed(value: &Value) -> bool {
+    matches!(
+        read_closed_entry(value),
+        Err(EntryReadError::NotClosed { .. })
+    )
+}
+
+fn check_closed_form(birth: &Value, data: &Value) {
+    assert!(
+        not_closed(&with(birth, "extra", Value::from(1))),
+        "an unknown field is not the closed form"
+    );
+    assert!(
+        not_closed(&with(birth, "namespace", Value::from("other"))),
+        "another namespace than the kind's own is not the closed form"
+    );
+    assert!(
+        not_closed(&with(data, "file", Value::Null)),
+        "an absent field written as null is not the closed form"
+    );
+}
+
+fn main() {
+    let vectors: Vectors = serde_json::from_str(VECTORS).expect("the vectors file parses");
+    assert!(!vectors.about.is_empty());
+    let keys = &vectors.keys;
+    let node = key_of(&keys.node_seed, &keys.node_key);
+    let member = key_of(&keys.member_seed, &keys.member_key);
+    let _database = key_of(&keys.database_seed, &keys.database_id);
+    let db = DatabaseId::from_hex(&keys.database_id).expect("the database id is 64 hex");
+
+    let kinds: BTreeSet<&str> = vectors
+        .entries
+        .iter()
+        .map(|vector| check_entry(vector, &node, &member, &db).wire())
+        .collect();
+    let every: BTreeSet<&str> = EntryKind::ALL.into_iter().map(EntryKind::wire).collect();
+    assert_eq!(kinds, every, "every entry kind needs a signing vector");
+
+    for vector in &vectors.requests {
+        check_request(vector, &node);
+    }
+    assert!(!vectors.requests.is_empty(), "no request vector");
+
+    let entry_of = |kind: EntryKind| {
+        vectors
+            .entries
+            .iter()
+            .map(|vector| &vector.entry)
+            .find(|entry| entry.get("kind").and_then(Value::as_str) == Some(kind.wire()))
+            .expect("every kind has a vector")
+    };
+    check_unknown_kind(entry_of(EntryKind::Data));
+    check_closed_form(entry_of(EntryKind::Birth), entry_of(EntryKind::Data));
+
+    println!(
+        "relay signing vectors proof: {} signed entries of {} kinds and {} relay requests match the committed bytes",
+        vectors.entries.len(),
+        kinds.len(),
+        vectors.requests.len()
+    );
+}

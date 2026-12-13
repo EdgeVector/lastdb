@@ -8,7 +8,7 @@ mod tracker;
 pub(crate) mod types;
 
 use tracker::TrackerState;
-use types::{cloud_sync_status, relay_of, CloudSyncFacts, RelayStatus};
+use types::{cloud_sync_status, CloudSyncFacts, RelayStatus};
 pub(crate) use types::{
     BlockedUploadStatus, CatchUpStatus, CloudSyncStatus, CloudUsage, ReclaimStatus, SnapshotState,
     SnapshotStatus,
@@ -209,15 +209,6 @@ impl CloudSyncTracker {
     /// the facts of the last sweep that finished.
     pub(crate) fn mark_reclaim(&self, database_id: &str, message: Option<String>) {
         self.lock().maintenance(database_id).reclaim.message = message;
-    }
-
-    /// The contract revision the relay named on its last answer of a sync turn.
-    pub(crate) fn record_relay_revision(&self, revision: u32) {
-        let mut guard = self.lock();
-        let revision = u64::from(revision);
-        if guard.relay.revision != Some(revision) {
-            guard.relay = relay_of(revision as u32);
-        }
     }
 
     /// Attach the snapshot and cleanup status of each database to its entry, once the entry

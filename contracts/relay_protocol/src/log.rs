@@ -165,6 +165,21 @@ pub enum ReadItem {
     Entry(Box<SignedEntry>),
 }
 
+/// The `kind` of the first entry in the body of a 200 `log.read` answer that this build does
+/// not know, reduced for display. A reader whose parse of the answer failed asks this, and on
+/// `Some` reports `mutation_log::EntryReadError::NewerLastDb` instead of a damaged answer: the
+/// database needs a newer LastDB. `None` when the body is not JSON or every entry is of a
+/// known kind.
+#[must_use]
+pub fn newer_kind_in_read(body: &str) -> Option<String> {
+    let answer: serde_json::Value = serde_json::from_str(body).ok()?;
+    answer
+        .get("entries")?
+        .as_array()?
+        .iter()
+        .find_map(mutation_log::unknown_kind)
+}
+
 /// A stored log segment as `log.read` names it, with the `blob.get` answer for its blob. The
 /// reader checks that the blob holds exactly entries `first_seq` through `last_seq` of the
 /// stream, in order, and that the last one's hash is `last_hash`.

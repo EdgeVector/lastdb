@@ -46,13 +46,6 @@ impl DatabaseSyncStatus {
     }
 }
 
-/// The status of a relay that named `revision`.
-pub(super) fn relay_of(revision: u32) -> RelayStatus {
-    RelayStatus {
-        revision: Some(u64::from(revision)),
-    }
-}
-
 /// Empty snapshot object used before this node has recorded one.
 pub(crate) fn empty_snapshot() -> SnapshotStatus {
     SnapshotStatus {

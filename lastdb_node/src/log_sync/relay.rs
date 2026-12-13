@@ -73,9 +73,6 @@ pub(super) struct RelayClient {
     /// The account of what this device put, for a client that syncs a home. A client that only
     /// reads has none.
     pub(super) usage: Option<super::usage::Ledger>,
-    /// The contract revision the relay named on its last answer, or `None` before the relay
-    /// named one. See [`Self::announced_revision`].
-    revision: Mutex<Option<u32>>,
     /// Typed protocol refusals observed by this client, indexed by the signed request's database.
     upgrades: Mutex<HashMap<String, String>>,
     /// Permanent non-transient 4xx refusal status observed by this client, indexed by database id.
@@ -114,7 +111,6 @@ impl RelayClient {
             transfer,
             download,
             usage: None,
-            revision: Mutex::new(None),
             upgrades: Mutex::default(),
             permanent: Mutex::default(),
             own_heads: Mutex::default(),
@@ -159,30 +155,6 @@ impl RelayClient {
             .max();
         if let Some(seq) = max_seq {
             self.note_own_head(database_id, seq);
-        }
-    }
-
-    /// The contract revision the relay named on its last answer, or `None` when the relay has not
-    /// named one to this client yet. The node reports it in its status; it does not negotiate.
-    pub(super) fn announced_revision(&self) -> Option<u32> {
-        *self
-            .revision
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// Keep the revision of one answer when it names a valid one: a gateway or proxy in front of
-    /// the relay can answer for it with no header or an unrelated one.
-    fn note_answer(&self, headers: &reqwest::header::HeaderMap) {
-        let named = headers
-            .get(relay_protocol::answer_headers::REVISION)
-            .and_then(|value| value.to_str().ok())
-            .and_then(relay_protocol::parse_revision);
-        if let Some(revision) = named {
-            *self
-                .revision
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(revision);
         }
     }
 
