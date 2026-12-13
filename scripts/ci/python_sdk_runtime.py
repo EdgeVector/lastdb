@@ -135,7 +135,7 @@ class LastDbClient:
     """Synchronous client with an operation-id API; it never accepts raw app paths."""
 
     def __init__(self, *, socket_path: str | None = None, app_id: str | None = None,
-                 timeout: float = 30.0, validate: bool = True):
+                 timeout: float = 30.0):
         env = os.environ
         path = socket_path or env.get(SOCKET_RULE["path_env"])
         home = env.get(SOCKET_RULE["home_env"])
@@ -145,7 +145,6 @@ class LastDbClient:
         self.socket_path = str(Path(path).expanduser())
         self.app_id = app_id or env.get(SOCKET_RULE["app_env"])
         self.timeout = timeout
-        self.validate = validate
 
     def call(self, operation_id: str, request: Mapping[str, Any] | None = None, *,
              path_params: Mapping[str, str] | None = None,
@@ -157,7 +156,9 @@ class LastDbClient:
         body = dict(request) if request is not None else None
         if route["request_required"] and body is None:
             raise ContractError(f"{operation_id}: request body is required")
-        if self.validate and route["request"] and body is not None:
+        if body is not None and not route["request"]:
+            raise ContractError(f"{operation_id}: no request body declared")
+        if body is not None:
             problem = _mismatch(SCHEMAS[route["request"]], body, f"{operation_id} request")
             if problem:
                 raise ContractError(problem)
@@ -167,20 +168,46 @@ class LastDbClient:
         extra_paths = supplied_paths - set(route["path_params"])
         if missing_paths or extra_paths:
             raise ContractError(f"{operation_id}: path parameters missing={sorted(missing_paths)} extra={sorted(extra_paths)}")
-        for name in route["path_params"]:
+        for name, parameter in route["path_params"].items():
             if path_params is None or name not in path_params:
                 raise ContractError(f"{operation_id}: missing path parameter {name}")
-            path = path.replace("{" + name + "}", quote(str(path_params[name]), safe=""))
+            value = str(path_params[name])
+            problem = _mismatch(parameter["schema"], value, f"{operation_id} path {name}")
+            if problem:
+                raise ContractError(problem)
+            path = path.replace("{" + name + "}", quote(value, safe=""))
         if query:
             extra_query = set(query) - set(route["query_params"])
             if extra_query:
                 raise ContractError(f"{operation_id}: unknown query parameters {sorted(extra_query)}")
+            for name, parameter in route["query_params"].items():
+                if parameter["required"] and name not in query:
+                    raise ContractError(f"{operation_id}: missing query parameter {name}")
+            for name, value in query.items():
+                problem = _mismatch(route["query_params"][name]["schema"], value, f"{operation_id} query {name}")
+                if problem:
+                    raise ContractError(problem)
             path += "?" + urlencode(query, doseq=True)
+        elif any(parameter["required"] for parameter in route["query_params"].values()):
+            missing = [name for name, parameter in route["query_params"].items() if parameter["required"]]
+            raise ContractError(f"{operation_id}: missing query parameters {missing}")
         sent_headers = {"Accept": "application/json"}
         if self.app_id:
             sent_headers["X-LastDB-App"] = self.app_id
+        allowed_headers = {name.lower() for name in route["headers"]}
+        for name, value in (headers or {}).items():
+            if name.lower() not in allowed_headers:
+                raise ContractError(f"{operation_id}: header {name!r} is not declared")
+            parameter = route["header_params"].get(name.lower())
+            if parameter:
+                problem = _mismatch(parameter["schema"], value, f"{operation_id} header {name}")
+                if problem:
+                    raise ContractError(problem)
+        for name, parameter in route["header_params"].items():
+            if parameter["required"] and name not in {key.lower() for key in sent_headers} and name not in {key.lower() for key in (headers or {})}:
+                raise ContractError(f"{operation_id}: missing header {parameter['name']}")
         sent_headers.update(headers or {})
-        payload = None if body is None else json.dumps(body, separators=(",", ":")).encode()
+        payload = None if body is None else json.dumps(body, allow_nan=False, separators=(",", ":")).encode()
         if payload is not None:
             sent_headers["Content-Type"] = "application/json"
         connection = _UnixConnection(self.socket_path, self.timeout)
@@ -197,22 +224,22 @@ class LastDbClient:
             decoded = json.loads(raw) if raw else None
         except ValueError as error:
             raise ContractError(f"{operation_id}: HTTP {status} reply is not JSON") from error
-        reply = route["replies"].get(str(status), route["replies"].get("default"))
+        reply = route["replies"].get(str(status))
+        if status >= 400 and reply is None:
+            reply = route["replies"].get("default")
+        if not reply or not (200 <= status < 300 or 400 <= status < 600):
+            raise ContractError(f"{operation_id}: undeclared HTTP {status}")
         if status >= 400:
-            if self.validate:
-                problem = _mismatch(SCHEMAS["ErrorEnvelope"], decoded, f"{operation_id} refusal")
-                if problem:
-                    raise ContractError(problem)
-            raise ApiError(operation_id, status, decoded)
-        action = body.get("action") if isinstance(body, dict) else None
-        if status < 400 and action in route["action_replies"]:
-            reply = route["action_replies"][action]
-        if status < 400 and reply is None:
-            raise ContractError(f"{operation_id}: HTTP {status} is not a declared success response")
-        if reply and self.validate:
-            problem = _mismatch(SCHEMAS[reply], decoded, f"{operation_id} reply")
+            problem = _mismatch(SCHEMAS[reply], decoded, f"{operation_id} refusal")
             if problem:
                 raise ContractError(problem)
+            raise ApiError(operation_id, status, decoded)
+        action = body.get("action") if body else None
+        if isinstance(action, str):
+            reply = route["action_replies"].get(action, reply)
+        problem = _mismatch(SCHEMAS[reply], decoded, f"{operation_id} reply")
+        if problem:
+            raise ContractError(problem)
         return decoded
 
     def check_version(self) -> Any:
@@ -224,5 +251,5 @@ class LastDbClient:
 
 
 def connect(*, socket_path: str | None = None, app_id: str | None = None,
-            timeout: float = 30.0, validate: bool = True) -> LastDbClient:
-    return LastDbClient(socket_path=socket_path, app_id=app_id, timeout=timeout, validate=validate)
+            timeout: float = 30.0) -> LastDbClient:
+    return LastDbClient(socket_path=socket_path, app_id=app_id, timeout=timeout)

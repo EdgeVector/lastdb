@@ -6,6 +6,10 @@ import json
 from pathlib import Path
 import secrets
 import shutil
+import runpy
+import tempfile
+
+from ci.python_sdk_gen import render
 
 from harness import send_unix_request
 from v1_records import contract
@@ -94,10 +98,16 @@ def bound_capability_socket(app, tag, kept=False):
     shared_ver_status, shared_ver = _sock_json(app.sock, "GET", "/app/version", app_id=APP)
     require(shared_ver_status == 200 and shared_ver == ver,
             f"apps.sock did not serve the same GET /app/version: {shared_ver_status} {shared_ver!r}")
+    with tempfile.TemporaryDirectory() as directory:
+        module = Path(directory) / "lastdb_app_python.py"
+        module.write_text(render(), encoding="utf-8")
+        connect = runpy.run_path(str(module))["connect"]
     for sock, app_id in ((parent_sock, None), (app.sock, APP)):
-        status, features = _sock_json(sock, "GET", "/app/features", app_id=app_id)
+        client = connect(socket_path=str(sock), app_id=app_id)
+        require(client.check_version() == ver, "Python SDK version differs from node")
+        features = client.call("appFeatures")
         operations = sorted(name for name, route in contract.ROUTES.items() if route["surface"] == "app")
-        require(status == 200 and features["operations"] == operations,
+        require(features["operations"] == operations,
                 "feature discovery must list exactly the app operations")
         owner_status, owner_ver = _sock_json(sock, "GET", "/api/version", app_id=app_id)
         require(owner_status == 404 and (owner_ver.get("error") or {}).get("code") == "not_found",

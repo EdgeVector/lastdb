@@ -1,5 +1,5 @@
 {
-  "api_version": 71,
+  "api_version": 72,
   "app_api_version": 5,
   "capabilities": [
     "atomic_owned_mutations_v1",
@@ -52,6 +52,7 @@
     "/api/system/prepare-stop",
     "/api/system/prepare-stop/cancel",
     "/api/version",
+    "/app/features",
     "/app/read",
     "/app/version",
     "/app/write",
