@@ -46,6 +46,7 @@ fn operations(model: &Model) -> Fallible<Parts> {
         parts.routes.push(route_const(op));
         parts.names.extend(op.rust_request.iter().cloned());
         parts.names.insert(op.reply.clone());
+        parts.names.extend(op.responses.values().cloned());
         if let Some(batch) = &op.batch {
             parts.names.insert(batch.schema.clone());
             let request = op.request.as_deref().unwrap_or_default();

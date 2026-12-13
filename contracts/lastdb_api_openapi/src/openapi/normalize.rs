@@ -22,13 +22,29 @@ pub(super) fn schema(value: &mut Value) {
     shared_normalize(value, &NormalizeOptions::lastdb_api());
 }
 
+pub(super) fn error_codes() -> impl Iterator<Item = ErrorCode> {
+    ErrorCode::ALL
+        .iter()
+        .map(|wire| ErrorCode::from_wire(wire).expect("declared error code"))
+}
+
+/// Machine-readable refusal status for each wire code, shared by both socket clients.
+pub(super) fn error_http_status() -> Value {
+    let mut statuses = Map::new();
+    for code in error_codes() {
+        statuses.insert(code.as_str().to_owned(), Value::from(code.http_status()));
+    }
+    Value::Object(statuses)
+}
+
 /// The codes of each HTTP status, read from [`ErrorCode::http_status`], with what each code means.
 fn error_status_codes() -> Value {
     let mut by_status: BTreeMap<u16, Vec<&str>> = BTreeMap::new();
-    for wire in ErrorCode::ALL {
-        if let Some(code) = ErrorCode::from_wire(wire) {
-            by_status.entry(code.http_status()).or_default().push(wire);
-        }
+    for code in error_codes() {
+        by_status
+            .entry(code.http_status())
+            .or_default()
+            .push(code.as_str());
     }
     let statuses = by_status
         .into_iter()

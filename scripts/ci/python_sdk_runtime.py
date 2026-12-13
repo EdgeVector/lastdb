@@ -252,6 +252,9 @@ class LastDbClient:
             problem = _mismatch(SCHEMAS[reply], decoded, f"{operation_id} refusal")
             if problem:
                 raise ContractError(problem)
+            code = decoded["error"]["code"]
+            if ERROR_HTTP_STATUS[code] != status:
+                raise ContractError(f"{operation_id}: HTTP {status} does not match {code}")
             raise ApiError(operation_id, status, decoded, retry_after)
         action = body.get("action") if body else None
         if isinstance(action, str):

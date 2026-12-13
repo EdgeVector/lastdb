@@ -356,7 +356,7 @@ def build(app, owner):
         "max_body_bytes": app.get("x-lastdb-app-socket-max-body-bytes"),
         "launch_environment": list((app.get("x-lastdb-launcher-environment") or {}).keys()),
         "socket": socket_rule(app, owner),
-        "errors": error_model(schemas),
+        "errors": {**error_model(schemas), "statuses": app["x-lastdb-error-http-status"]},
         "schemas": schemas,
         "operations": operations,
         "caller_headers": [

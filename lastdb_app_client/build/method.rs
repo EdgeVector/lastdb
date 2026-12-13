@@ -214,6 +214,26 @@ fn batch_block(op: &Operation) -> String {
         .replace("@@FINISH@@", &finish)
 }
 
+fn success_parse(op: &Operation, route: &str) -> String {
+    if op.responses.len() == 1 {
+        return format!("        parse(&{route}, &reply)");
+    }
+    let arms = op
+        .responses
+        .iter()
+        .map(|(status, schema)| {
+            format!(
+                "            {status} => parse_mapped::<{schema}, {}>(&{route}, &reply),",
+                op.reply
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "        match reply.status {{\n{arms}\n            _ => parse(&{route}, &reply),\n        }}"
+    )
+}
+
 fn query_lines(op: &Operation) -> Fallible<String> {
     let mut lines = vec!["        let mut query: Vec<(&str, String)> = Vec::new();".to_owned()];
     for query in &op.query {
@@ -312,7 +332,7 @@ pub fn method(op: &Operation, call: &Method<'_>) -> Fallible<String> {
     body.push(format!(
         "        let reply = self.exchange(&{route}, {path}, {send_body}, options)?;"
     ));
-    body.push(format!("        parse(&{route}, &reply)"));
+    body.push(success_parse(op, &route));
     let item_retry = op
         .batch
         .as_ref()

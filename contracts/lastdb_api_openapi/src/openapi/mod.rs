@@ -88,6 +88,7 @@ pub fn app_api_document() -> Value {
         },
         "x-lastdb-app-api-version": APP_API_VERSION,
         "x-lastdb-app-socket-max-body-bytes": APP_MAX_BODY_BYTES,
+        "x-lastdb-error-http-status": normalize::error_http_status(),
         "x-lastdb-limits": {
             "reads_per_request": READS_PER_REQUEST,
             "mutations_per_request": MAX_MUTATIONS,

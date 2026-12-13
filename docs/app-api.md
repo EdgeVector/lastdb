@@ -590,6 +590,11 @@ requires the extension.
 
 ## Errors
 
+The app OpenAPI document maps each error code to its HTTP status in
+`x-lastdb-error-http-status`. Clients check both the route's declared statuses
+and this mapping before retrying a refused call. A failed item inside a read
+list has no HTTP status of its own. The list can still return HTTP 200.
+
 Every refusal of every route, at every status, has one body: an `ErrorEnvelope`
 whose `error` is an `Error`. Each item error of a read reply is the same
 envelope.
