@@ -13,7 +13,7 @@ This script derives one committed file from those sources:
   contracts/snapshots/lastdb-api-surface.json  routes, capabilities, versions, app behaviors
 
 `--write` regenerates it. `--check` fails when it is out of date, when `Extension` does
-not name exactly the `/v1/x/<name>` routes, or when an app behavior names a `since` above
+not name exactly the `/app/x/<name>` routes, or when an app behavior names a `since` above
 `APP_API_VERSION`. The SDKs take their routes and versions from the generated contract
 clients (`scripts/ci/ts_sdk_gen.py`, `lastdb_app_client/build.rs`), not from this file.
 
@@ -44,7 +44,7 @@ APP_API = "contracts/snapshots/lastdb-app-api.openapi.json"
 OWNER_API = "contracts/snapshots/lastdb-owner-api.openapi.json"
 SURFACE = "contracts/snapshots/lastdb-api-surface.json"
 
-EXTENSION_PREFIX = "/v1/x/"
+EXTENSION_PREFIX = "/app/x/"
 
 
 def constant(name):
@@ -101,7 +101,12 @@ def spec_paths(rel):
 
 def contract_routes():
     """The routes of both documents, and the names of the app API extensions."""
-    paths = spec_paths(APP_API) | spec_paths(OWNER_API)
+    app, owner = spec_paths(APP_API), spec_paths(OWNER_API)
+    if not app or any(not re.fullmatch(r"/app/(?:x/)?[a-z][a-z0-9_]*", path) for path in app):
+        raise SystemExit("api-surface: app routes must use /app/<operation> or /app/x/<extension>")
+    if any(path.startswith("/app/") for path in owner):
+        raise SystemExit("api-surface: owner-only routes cannot occupy the app namespace")
+    paths = app | owner
     extensions = sorted(p[len(EXTENSION_PREFIX):] for p in paths if p.startswith(EXTENSION_PREFIX))
     routes = sorted(p for p in paths if not p.startswith(EXTENSION_PREFIX))
     return routes, extensions
@@ -173,7 +178,7 @@ def errors_of(surface):
     errors = []
     if extensions_json() != surface["extensions"]:
         errors.append(
-            "Extension does not name exactly the /v1/x/ routes of the contract "
+            "Extension does not name exactly the /app/x/ routes of the contract "
             f"{json.dumps(surface['extensions'])}; edit the Extension block in {VERSION}"
         )
     ahead = sorted(row["id"] for row in surface["app_behaviors"] if row["since"] > surface["app_api_version"])

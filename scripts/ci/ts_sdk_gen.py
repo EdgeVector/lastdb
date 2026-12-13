@@ -888,7 +888,7 @@ export class LastDbClient {
   }
 
   /**
-   * `GET /v1/version`, and a {@link NodeVersionError} when the node's `app_api_version` is not
+   * `GET /app/version`, and a {@link NodeVersionError} when the node's `app_api_version` is not
    * this SDK's.
    */
   async checkVersion(): Promise<C.AppVersionReply> {

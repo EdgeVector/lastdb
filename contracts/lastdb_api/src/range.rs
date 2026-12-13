@@ -1,4 +1,4 @@
-//! `POST /v1/read` range selectors.
+//! `POST /app/read` range selectors.
 
 use serde::{Deserialize, Serialize};
 

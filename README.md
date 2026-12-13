@@ -138,7 +138,7 @@ Existing homes move by a copy into a fresh home, not by an in-place conversion.
 
 Every record write also appends one entry to a numbered list of changed keys, in the same transaction.
 An entry holds a number, the schema, the record key, and a delete flag. It holds no values.
-An app reads `POST /v1/x/changes` with `after`, `limit`, and `schemas`, keeps the returned `id` and `through`, and reads the records by key.
+An app reads `POST /app/x/changes` with `after`, `limit`, and `schemas`, keeps the returned `id` and `through`, and reads the records by key.
 LastDB keeps the newest 250,000 entries and no state for a reader. When `gap` is true or `id` differs, the app rebuilds from key pages.
 
 The app API is defined in `contracts/lastdb_api` (`contracts/snapshots/lastdb-app-api.openapi.json`).
@@ -193,7 +193,7 @@ by `brew info edgevector/lastdb/lastdb` and `lastdb --version`.
 
 ## Record size limit
 
-A record write (`POST /v1/write`) enforces a 64 KiB record cap. An oversized
+A record write (`POST /app/write`) enforces a 64 KiB record cap. An oversized
 record returns HTTP 413 with app API error code `too_large`. Store larger
 payloads as a record file (or an inline file up to 64 KiB).
 
@@ -285,7 +285,7 @@ Use `lastdb --help` to see the commands in the installed release.
 | `dev` | Run isolated local developer nodes, loopback relay, and manifest checks (`dev up\|check\|down`). |
 | `admin` | Diagnose or maintain a home. |
 
-`lastdb read` and `lastdb write` take exactly the `/v1/read` and `/v1/write` bodies of
+`lastdb read` and `lastdb write` take exactly the `/app/read` and `/app/write` bodies of
 [the app API](docs/app-api.md), and print the reply exactly as the node sends it.
 A write links a record's file with the `file` member of the mutation (an absolute path).
 

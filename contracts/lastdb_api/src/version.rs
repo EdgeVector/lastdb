@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 /// change, and the number changes with nothing else. The `lastdb` CLI and the daemon are one
 /// build and agree on it. Nothing outside that build compares it: an app and an SDK check
 /// [`APP_API_VERSION`] only.
-pub const API_VERSION: u32 = 70;
+pub const API_VERSION: u32 = 71;
 
 /// The app API version an installed app is built against.
 ///
@@ -22,7 +22,7 @@ pub const API_VERSION: u32 = 70;
 /// Within one version, every route and type of the app document that exists stays as it
 /// is; a new route, action or type is an addition. A change to something that exists, or
 /// a removal, raises this number in the same change.
-pub const APP_API_VERSION: u32 = 4;
+pub const APP_API_VERSION: u32 = 5;
 
 /// One closed list of wire names: the enum of the names, its `ALL`, and the same names as
 /// text. This macro call is the only place a name is written; `scripts/lints/api_surface.py`
@@ -55,7 +55,7 @@ macro_rules! closed_names {
 }
 
 closed_names! {
-    /// A capability the node advertises on `/health`, `/api/version` and `/v1/version`. The
+    /// A capability the node advertises on `/health`, `/api/version` and `/app/version`. The
     /// list is closed and sorted.
     Capability, CAPABILITIES {
         AtomicOwnedMutationsV1 => "atomic_owned_mutations_v1",
@@ -68,7 +68,7 @@ closed_names! {
 }
 
 closed_names! {
-    /// An app API extension served under `/v1/x/<name>`. The list is closed and sorted.
+    /// An app API extension served under `/app/x/<name>`. The list is closed and sorted.
     Extension, EXTENSIONS {
         AppBind => "app_bind",
         Changes => "changes",
@@ -77,7 +77,7 @@ closed_names! {
     }
 }
 
-/// `GET /v1/version` reply body: what an app checks before it calls the node. It carries the
+/// `GET /app/version` reply body: what an app checks before it calls the node. It carries the
 /// app API version and never the build's own `api_version`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

@@ -7,10 +7,10 @@ pub mod headers {
     pub const X_LASTDB_APP: &str = "X-LastDB-App";
     /// Optional client label reported by `lastdb ops` on the owner socket.
     pub const X_LASTDB_CLIENT: &str = "X-LastDB-Client";
-    /// Optional positive consumer PID (`> 1`) on `POST /v1/x/app_bind` and `POST /api/apps/bind`
+    /// Optional positive consumer PID (`> 1`) on `POST /app/x/app_bind` and `POST /api/apps/bind`
     /// so `lastdbd` retains the bound capability socket while the consumer process remains alive.
     pub const X_LASTDB_CONSUMER_PID: &str = "X-LastDB-Consumer-Pid";
-    /// Optional retry/proposal key on `POST /v1/write`, `POST /v1/x/databases` (`create`),
+    /// Optional retry/proposal key on `POST /app/write`, `POST /app/x/databases` (`create`),
     /// and `POST /api/databases`.
     pub const IDEMPOTENCY_KEY: &str = "Idempotency-Key";
     /// Seconds to wait before retrying a retryable refusal (`503` or `400 key_filling`).
@@ -25,7 +25,7 @@ pub mod headers {
 pub mod sockets {
     /// Owner control and data Unix socket.
     pub const OWNER_SOCKET_FILE_NAME: &str = "owner.sock";
-    /// Installed-app Unix socket serving only `/v1/*`.
+    /// Installed-app Unix socket serving only `/app/*`.
     pub const APP_SOCKET_FILE_NAME: &str = "apps.sock";
 
     /// How a client finds the node's socket and the app id it acts as.
@@ -62,17 +62,17 @@ pub mod sockets {
 
 /// Maximum request body accepted on `apps.sock` (8 MiB).
 pub const APP_MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
-/// Maximum number of reads in one `POST /v1/read` request.
+/// Maximum number of reads in one `POST /app/read` request.
 pub const READS_PER_REQUEST: usize = 64;
-/// Default page size for `/v1/read` when `limit` is omitted.
+/// Default page size for `/app/read` when `limit` is omitted.
 pub const READ_PAGE_DEFAULT: usize = 100;
-/// Maximum page size for `/v1/read`; larger values are capped here.
+/// Maximum page size for `/app/read`; larger values are capped here.
 pub const READ_PAGE_CAP: usize = 1000;
-/// Maximum number of mutations in one `POST /v1/write` request.
+/// Maximum number of mutations in one `POST /app/write` request.
 pub const MAX_MUTATIONS: usize = 1024;
-/// Default page size for `POST /v1/x/changes` when `limit` is omitted.
+/// Default page size for `POST /app/x/changes` when `limit` is omitted.
 pub const CHANGES_PAGE_DEFAULT: usize = 500;
-/// Maximum page size for `POST /v1/x/changes`; larger values are capped here.
+/// Maximum page size for `POST /app/x/changes`; larger values are capped here.
 pub const CHANGES_PAGE_CAP: usize = 500;
 /// Number of newest change entries retained per database.
 pub const CHANGES_KEPT: u64 = 250_000;

@@ -73,7 +73,7 @@ impl Client {
         self.app_id.as_deref()
     }
 
-    /// `GET /v1/version`, and [`Error::VersionMismatch`] when the node's `app_api_version`
+    /// `GET /app/version`, and [`Error::VersionMismatch`] when the node's `app_api_version`
     /// is not this client's.
     ///
     /// # Errors

@@ -1,4 +1,4 @@
-//! `POST /v1/x/databases` replies.
+//! `POST /app/x/databases` replies.
 
 use serde::{Deserialize, Serialize};
 

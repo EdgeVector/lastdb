@@ -1,4 +1,4 @@
-//! Canonical `POST /v1/x/changes` request and reply DTOs.
+//! Canonical `POST /app/x/changes` request and reply DTOs.
 
 use serde::{Deserialize, Serialize};
 
@@ -58,7 +58,7 @@ pub struct ChangesRequest {
     pub refresh: Option<bool>,
 }
 
-/// `POST /v1/x/changes` reply body.
+/// `POST /app/x/changes` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
