@@ -25,7 +25,7 @@ fn main() {
                 route.method, route.path
             );
         }
-        if (route.body == Body::Json) != !route.request.is_empty() {
+        if (route.body == Body::Json) == route.request.is_empty() {
             panic!(
                 "request body metadata does not match {}",
                 route.operation_id
