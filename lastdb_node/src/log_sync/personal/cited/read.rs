@@ -272,13 +272,16 @@ async fn scan_undecided_mine(store: &FoldDB, acked: u64) -> Result<bool, String>
 /// The owner's latest relay list.
 pub(in crate::log_sync) async fn relays(store: &FoldDB) -> Result<Vec<RelayUrl>, String> {
     row(store, RELAYS).await?.map_or(Ok(Vec::new()), |bytes| {
-        serde_json::from_slice(&bytes).map_err(|_| "the relay row is not valid".to_owned())
+        serde_json::from_slice(&bytes)
+            .map(super::codec::relays_from_disk)
+            .map_err(|_| "the relay row is not valid".to_owned())
     })
 }
 
 /// The owner's latest device heads.
 pub(in crate::log_sync) async fn heads(store: &FoldDB) -> Result<Vec<DeviceHead>, String> {
     row(store, HEADS).await?.map_or(Ok(Vec::new()), |bytes| {
-        serde_json::from_slice(&bytes).map_err(|_| "the heads row is not valid".to_owned())
+        let rows = serde_json::from_slice(&bytes).map_err(|_| "the heads row is not valid")?;
+        super::codec::heads_from_disk(rows)
     })
 }

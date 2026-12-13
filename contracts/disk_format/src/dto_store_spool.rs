@@ -19,6 +19,7 @@ const NANOS_PER_MILLI: u64 = 1_000_000;
 /// Monotonic author clock row stored under `metadata/mutation_author_clock:<stream>`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct AuthorClockRow {
     pub physical_nanos: u64,
     pub logical_counter: u64,
@@ -83,13 +84,17 @@ impl AuthorClockRow {
 /// Change feed entry stored under `metadata/changes:<stream>:<seq>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct ChangeFeedRow {
     pub s: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub h: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub r: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub d: bool,
 }
 
@@ -125,6 +130,9 @@ pub struct SpoolStateRow {
     pub opened_frontier: u64,
     pub acked: u64,
     pub snapshot_required: bool,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "SpoolUploadCheckpointRow"))]
     pub upload: Option<SpoolUploadCheckpointRow>,
 }
 
@@ -134,6 +142,9 @@ pub struct SpoolStateRow {
 #[serde(deny_unknown_fields)]
 pub struct SpoolEntryMetaRow {
     pub sequence: u64,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub file_sha256: Option<String>,
     pub file_bytes: u64,
 }
@@ -208,7 +219,13 @@ pub struct AcceptedBodyRow<'a> {
 #[serde(deny_unknown_fields)]
 pub struct StreamProgressRow {
     pub applied_through: u64,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub applied_through_ms: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub uploaded_through: Option<u64>,
 }
 
@@ -232,7 +249,9 @@ pub struct LocalAuthorRow {
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub stream: StreamId,
     pub progress: StreamProgressRow,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub clock_floor_ms: Option<u64>,
 }
 
@@ -244,7 +263,6 @@ pub struct ReplayStreamHeadRow {
     pub seq: u64,
     pub hash: String,
     pub order: u64,
-    #[serde(default)]
     pub frozen: bool,
 }
 
@@ -271,12 +289,14 @@ impl RetentionSourceRow {
 /// Schema retention policy row stored under `schema_states/\0retention_policy\0<schema>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct SchemaRetentionPolicyRow {
     pub ttl_seconds: u64,
     pub source: RetentionSourceRow,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub overridden_manifest_ttl_seconds: Option<u64>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hash_partitions: Vec<String>,
 }
 

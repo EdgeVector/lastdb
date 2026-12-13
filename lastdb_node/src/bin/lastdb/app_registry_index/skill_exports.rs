@@ -5,20 +5,19 @@ use std::fs;
 use std::path::Path;
 
 use lastdb_api::cli::app_local::{AppSkillJson, AppSkillsJson};
-use serde::{Deserialize, Serialize};
+use disk_format::dto_home::{AgentSkillFile, AgentSkillsFile};
 
 use super::{dependency_state, managed, read_checkout_manifest, skills, str_err};
 
-pub(crate) const FILE: &str = "agent-skills.json";
+pub(crate) const FILE: &str = disk_format::layout::AGENT_SKILLS_FILE;
 
-#[derive(Deserialize, Serialize)]
 pub(crate) struct ExportedSkill {
-    #[serde(flatten)]
     pub(crate) details: AppSkillJson,
     pub(crate) markdown: String,
 }
 
-#[derive(Deserialize, Serialize)]
+/// The agent skills of one installed app version. The file holds it as
+/// `disk_format::dto_home::AgentSkillsFile`.
 pub(crate) struct Export {
     pub(crate) app_id: String,
     pub(crate) app_version: String,
@@ -27,6 +26,38 @@ pub(crate) struct Export {
 }
 
 impl Export {
+    fn to_disk(&self) -> AgentSkillsFile {
+        let skill = |entry: &ExportedSkill| AgentSkillFile {
+            name: entry.details.name.clone(),
+            path: entry.details.path.clone(),
+            description: entry.details.description.clone(),
+            markdown: entry.markdown.clone(),
+        };
+        AgentSkillsFile {
+            app_id: self.app_id.clone(),
+            app_version: self.app_version.clone(),
+            sha: self.sha.clone(),
+            skills: self.skills.iter().map(skill).collect(),
+        }
+    }
+
+    fn from_disk(file: AgentSkillsFile) -> Self {
+        let skill = |entry: AgentSkillFile| ExportedSkill {
+            details: AppSkillJson {
+                name: entry.name,
+                path: entry.path,
+                description: entry.description,
+            },
+            markdown: entry.markdown,
+        };
+        Self {
+            app_id: file.app_id,
+            app_version: file.app_version,
+            sha: file.sha,
+            skills: file.skills.into_iter().map(skill).collect(),
+        }
+    }
+
     pub(crate) fn summary(&self) -> AppSkillsJson {
         AppSkillsJson {
             app_id: self.app_id.clone(),
@@ -73,7 +104,7 @@ fn write(dir: &Path, receipt: &managed::ManagedAppReceiptFile) -> Result<(), Str
             })
             .collect(),
     };
-    let bytes = serde_json::to_vec(&out).map_err(str_err)?;
+    let bytes = serde_json::to_vec(&out.to_disk()).map_err(str_err)?;
     crate::write_new_private_file(&dir.join(FILE), &bytes, "agent skill export")
 }
 
@@ -119,7 +150,7 @@ pub(crate) fn installed(app: &str) -> Result<Option<Export>, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(str_err(error)),
     };
-    let export: Export = serde_json::from_slice(&raw).map_err(str_err)?;
+    let export = Export::from_disk(serde_json::from_slice(&raw).map_err(str_err)?);
     if export.app_id != app {
         return Err("agent skill export names another app".into());
     }

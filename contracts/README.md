@@ -61,7 +61,7 @@ Who checks which number:
 | `contracts/lastdb_api_openapi/` | Unpublished generator that emits the app and owner OpenAPI snapshots from `lastdb_api` types and `ROUTES`. | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json` |
 | `contracts/openapi_emit/` | Shared route-table-to-OpenAPI helpers and the one schemars normalizer (`anyOf`→`oneOf`, `x-lastdb-keep-any-of`, `$ref` rewrite) used by `lastdb_api_openapi`, `lastdb_cloud_api`, and `relay_protocol`. Not published. | None; consumed by the three OpenAPI emitters |
 | `contracts/encrypted_mailbox/` | Generic encrypted mailbox and Deliver: fixed object addresses, secrets, Deliver links, public node contacts, the object envelope, seal framing, and header-bound signing checks. Pure Rust, no I/O or invitation policy. | None for this crate. The upload, voucher, and legacy-named invite-upload transport routes are in `lastdb-cloud.openapi.json`. |
-| `contracts/disk_format/` | LastDB format-17 disk versions, all 6 `vendor/laststore` binary formats, 41 HKDF/HMAC/AAD crypto domains & hash tags, home directory layout, single canonical snapshot whitelist, physical collections, KV prefixes, key escaping, and versioned on-disk JSON DTO schemas | `disk-format.manifest.json` |
+| `contracts/disk_format/` | LastDB format-18 disk versions, all 6 `vendor/laststore` binary formats, 41 HKDF/HMAC/AAD crypto domains & hash tags, home directory layout, single canonical snapshot whitelist, physical collections, KV prefixes, key escaping, and the type of every stored file and row. Every stored type refuses an unknown member, and a member is required or absent, never `null` or defaulted. The manifest is built from the crate's own items: each constant of a `manifest_consts!` block, and each file and row of `src/stored.rs` with the schema of its type. `scripts/lints/disk_manifest.py` refuses a stored type or constant that is not in it | `disk-format.manifest.json` |
 | `schema_service/crates/schema_types/` (`schema_id`) | The schema id: SHA-256 of `lastdb:schema-id:v2\0` and the JCS form of each schema's identity document (name, primary key, field names and types, `file_required`). One id is the catalog identity and the portable definition id. The snapshot pins real definitions, their documents and ids, so an id that moves fails CI. | `schema-ids.json` |
 
 ## App contract: shape and behavior
@@ -160,6 +160,8 @@ These exist, and no others:
 - A stored snapshot manifest may have no `version` (every manifest already in LastDB Cloud has
   none).
 - The refusal checks for retired home layouts stay. They are guards, not readers.
+- The members of a signed entry's stored body (`KeyValueRow`, `FileMarkerRow` and the `Accepted*`
+  rows of the spool) keep the form the entry was signed in.
 - `scripts/one-time/strict_move.py` reads an older node as plain JSON for the one move across
   the strict-contract change. It is deleted after that move.
 
@@ -176,12 +178,8 @@ changes a snapshot, so each moves its contract's number when it lands:
 - The schema of `SnapshotManifest` lists `version` as optional. A node writes it on every new
   manifest (`SnapshotManifest::upload_bytes`).
 - `cloud_backup_protocol` holds contract types outside this directory and has no snapshot.
-- Some `disk_format` stored types accept unknown fields or default a missing one, a few stored
-  rows have no `disk_format` type, and the manifest sections are listed by hand.
 - The list of frozen CLI commands is not generated into a snapshot yet, and the CLI does not
   compare `api_version` with its daemon.
-- `disk_format` still names the key-derivation label and the two contact constants of the
-  share contact code that the node no longer has.
 
 ## Encrypted mailbox
 

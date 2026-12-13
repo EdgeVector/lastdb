@@ -54,6 +54,7 @@ NUMBERS = {
 }
 APP_DOC = "lastdb-app-api.openapi.json"
 OWNER_DOC = "lastdb-owner-api.openapi.json"
+DISK_MANIFEST = "disk-format.manifest.json"
 # (label, number, rule, snapshot files). Every snapshot belongs to exactly one contract.
 CONTRACTS = (
     ("Owner socket and CLI", "API_VERSION", 1, (OWNER_DOC, SURFACE_SNAPSHOT)),
@@ -105,6 +106,10 @@ def _without_number(filename: str, doc):
         return {**doc, "info": info}
     if filename == SURFACE_SNAPSHOT:
         return {k: v for k, v in doc.items() if k != "api_version"}
+    if filename == DISK_MANIFEST:
+        own = ("HOME_FORMAT", "RECORD_NODE_BYTES")
+        versions = {k: v for k, v in (doc.get("versions") or {}).items() if k not in own}
+        return {**doc, "versions": versions}
     return doc
 
 

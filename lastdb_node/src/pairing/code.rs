@@ -19,17 +19,12 @@ struct PairCode {
     exp: u64,
 }
 
-#[derive(Serialize, Deserialize)]
-struct SessionFile {
-    v: u32,
-    secret: String,
-    address: String,
-    exp_ms: u64,
-}
+/// The stored session (`disk_format`), with its secret cleared when it leaves memory.
+struct SessionFile(disk_format::dto_home::PairingSessionFile);
 
 impl Drop for SessionFile {
     fn drop(&mut self) {
-        self.secret.zeroize();
+        self.0.secret.zeroize();
     }
 }
 
@@ -103,14 +98,14 @@ pub(crate) fn payload_for(session: &Session) -> Result<String, String> {
 }
 
 pub(crate) fn store_session(home: &Path, session: &Session) -> Result<(), String> {
-    let file = SessionFile {
+    let file = SessionFile(disk_format::dto_home::PairingSessionFile {
         v: VERSION,
         secret: app_identity_crypto::hex_lower(session.secret.as_slice()),
         address: session.address.hex(),
         exp_ms: session.exp_ms,
-    };
+    });
     let bytes = Zeroizing::new(
-        serde_json::to_vec(&file).map_err(|error| format!("pairing session: {error}"))?,
+        serde_json::to_vec(&file.0).map_err(|error| format!("pairing session: {error}"))?,
     );
     crate::profile::private_fs::write_private(&session_path(home), &bytes)
         .map_err(|error| format!("cannot write the pairing session: {error}"))
@@ -127,8 +122,10 @@ fn read_session(home: &Path) -> Result<Option<Session>, String> {
     else {
         return Ok(None);
     };
-    let file: SessionFile =
-        serde_json::from_slice(&bytes).map_err(|_| "pairing code is not valid".to_string())?;
+    let file = SessionFile(
+        serde_json::from_slice(&bytes).map_err(|_| "pairing code is not valid".to_string())?,
+    );
+    let file = &file.0;
     if file.v != VERSION {
         return Err("pairing code is not valid".into());
     }

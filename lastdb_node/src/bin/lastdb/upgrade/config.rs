@@ -3,6 +3,8 @@
 
 use std::fs;
 
+use disk_format::dto_ops::UpgradeConfigFile;
+
 use super::state::{atomic_write, Paths};
 
 #[derive(Debug, Clone)]
@@ -39,7 +41,7 @@ impl Config {
             }
             Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
         };
-        let mut cfg = Self::defaults();
+        let mut cfg = Self::defaults().to_file();
         for (n, raw) in text.lines().enumerate() {
             let line = raw.split('#').next().unwrap_or("").trim();
             if line.is_empty() {
@@ -72,8 +74,34 @@ impl Config {
                 }
             }
         }
+        let cfg = Self::from_file(cfg);
         cfg.validate()?;
         Ok((cfg, true))
+    }
+
+    /// The members of the file (`disk_format`): what `load` reads and `save` writes.
+    fn to_file(&self) -> UpgradeConfigFile {
+        UpgradeConfigFile {
+            channel: self.channel.clone(),
+            auto: self.auto.clone(),
+            window: self.window.clone(),
+            service_label: self.service_label.clone(),
+            soak_secs: self.soak_secs,
+            stop_timeout_secs: self.stop_timeout_secs,
+            rss_limit_mb: self.rss_limit_mb,
+        }
+    }
+
+    fn from_file(file: UpgradeConfigFile) -> Self {
+        Self {
+            channel: file.channel,
+            auto: file.auto,
+            window: file.window,
+            service_label: file.service_label,
+            soak_secs: file.soak_secs,
+            stop_timeout_secs: file.stop_timeout_secs,
+            rss_limit_mb: file.rss_limit_mb,
+        }
     }
 
     pub(super) fn validate(&self) -> Result<(), String> {
@@ -102,16 +130,17 @@ impl Config {
 
     pub(super) fn save(&self, paths: &Paths) -> Result<(), String> {
         self.validate()?;
+        let file = self.to_file();
         let mut text = format!(
             "channel = \"{}\"            # stable | nightly\nauto = \"{}\"              # off | check | apply\nwindow = \"{}\"        # local time\n",
-            self.channel, self.auto, self.window
+            file.channel, file.auto, file.window
         );
-        if let Some(label) = &self.service_label {
+        if let Some(label) = &file.service_label {
             text.push_str(&format!("service_label = \"{label}\"\n"));
         }
         text.push_str(&format!(
             "soak_secs = {}\nstop_timeout_secs = {}\nrss_limit_mb = {}\n",
-            self.soak_secs, self.stop_timeout_secs, self.rss_limit_mb
+            file.soak_secs, file.stop_timeout_secs, file.rss_limit_mb
         ));
         atomic_write(
             &paths.dir().join(disk_format::layout::UPGRADE_CONFIG_FILE),

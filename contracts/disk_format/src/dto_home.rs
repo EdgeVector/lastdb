@@ -27,10 +27,14 @@ pub enum RegistryReadKeyFile {
 #[serde(deny_unknown_fields)]
 pub struct RegistryEntryFile {
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub name: Option<String>,
     pub read_key: RegistryReadKeyFile,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub relay: Option<String>,
 }
 
@@ -63,7 +67,9 @@ pub struct StoredAppGrantFile {
     pub read: StoredSchemasFile,
     pub write: StoredSchemasFile,
     pub extensions: BTreeSet<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub data: Option<String>,
 }
 
@@ -94,7 +100,9 @@ pub struct SavedCloudConnectionFile {
 pub struct SavedCloudCredentialsFile {
     pub api_url: String,
     pub api_key: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "SavedCloudConnectionFile"))]
     pub connection: Option<SavedCloudConnectionFile>,
 }
 
@@ -142,7 +150,9 @@ pub enum ManagedDependenciesFile {
 #[serde(deny_unknown_fields)]
 pub struct ManagedPublisherDelegationFile {
     pub delegate_key: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub app_id: Option<String>,
     pub root_sig: String,
 }
@@ -162,19 +172,31 @@ pub struct ManagedListingFile {
     pub publisher_account: String,
     pub publisher_key: String,
     pub publisher_sig: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "ManagedPublisherDelegationFile"))]
     pub publisher_delegation: Option<ManagedPublisherDelegationFile>,
     pub status: String,
     pub published_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub audience: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "ManagedAccessFile"))]
     pub access: Option<ManagedAccessFile>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "ManagedDependenciesFile"))]
     pub dependencies: Option<ManagedDependenciesFile>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "Vec<String>"))]
     pub indexers: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "bool"))]
     pub indexer: Option<bool>,
 }
 
@@ -201,9 +223,16 @@ pub struct ManagedAppReceiptFile {
 /// One app rollback record in `<apps_root>/dependency-transaction.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct DependencyTransactionEntryFile {
     pub app: String,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "std::path::PathBuf"))]
     pub current: Option<std::path::PathBuf>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "std::path::PathBuf"))]
     pub previous: Option<std::path::PathBuf>,
     pub commands: Vec<(std::path::PathBuf, Option<std::path::PathBuf>)>,
     pub stage: std::path::PathBuf,
@@ -212,6 +241,7 @@ pub struct DependencyTransactionEntryFile {
 /// Cached signed registry list envelope under `$XDG_STATE_HOME/lastdb-app-registry/`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct StoredRegistryListFile {
     pub payload_sha256: String,
     pub bytes: Vec<u8>,
@@ -221,6 +251,7 @@ pub struct StoredRegistryListFile {
 /// Credentials-recovery registration intent at `<home>/.native_backup_registration.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct NativeBackupRegistrationFile {
     pub version: u32,
     pub account_id: String,
@@ -232,6 +263,7 @@ pub struct NativeBackupRegistrationFile {
 /// Write-once Origin App attribution record at `<home>/origin-app.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct OriginAppFile {
     pub app_id: String,
     pub recorded_at: u64,
@@ -250,14 +282,18 @@ pub enum TarballEntryKindFile {
 /// One unpacked file, directory, or symlink entry inside [`TarballManifestFile`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct TarballManifestEntryFile {
     pub path: String,
     pub kind: TarballEntryKindFile,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub sha256: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub target: Option<String>,
-    #[serde(default)]
     pub executable: bool,
 }
 
@@ -265,8 +301,46 @@ pub struct TarballManifestEntryFile {
 /// `<apps_root>/<app_id>/versions/<sha>-<ts>/.lastdb-tarball-manifest.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct TarballManifestFile {
     pub sha: String,
     pub tarball_sha256: String,
     pub entries: Vec<TarballManifestEntryFile>,
+}
+
+/// One agent skill of an installed app inside [`AgentSkillsFile`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AgentSkillFile {
+    pub name: String,
+    /// `skills/<name>/SKILL.md` inside the app's source.
+    pub path: String,
+    pub description: String,
+    pub markdown: String,
+}
+
+/// The agent skills an installed app version declares, at
+/// `<apps_root>/<app_id>/versions/<sha>-<ts>/agent-skills.json`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct AgentSkillsFile {
+    pub app_id: String,
+    pub app_version: String,
+    pub sha: String,
+    pub skills: Vec<AgentSkillFile>,
+}
+
+/// The pairing session of a device that shows a pairing code, at `<home>/log-sync/pairing-session`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PairingSessionFile {
+    pub v: u32,
+    /// The session's X25519 secret, 64 lowercase hex characters.
+    pub secret: String,
+    /// The mailbox object address, lowercase hex.
+    pub address: String,
+    pub exp_ms: u64,
 }
