@@ -9,6 +9,7 @@ mod macros;
 mod headers;
 mod item;
 mod queries;
+mod transport;
 
 pub use headers::{
     HeaderSource, RouteHeader, APP_HEADER, CLIENT_HEADER, CONSUMER_PID_HEADER, IDEMPOTENCY_HEADER,
@@ -16,46 +17,7 @@ pub use headers::{
 };
 pub use item::ItemResult;
 pub use queries::{BackupSnapshotQuery, DeleteLedgerQuery, ListSchemasQuery};
-
-/// HTTP method of a route.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Method {
-    Get,
-    Post,
-}
-
-impl Method {
-    /// The method as HTTP spells it.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Get => "GET",
-            Self::Post => "POST",
-        }
-    }
-}
-
-/// The socket that serves a route. The owner socket also serves every app route.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Surface {
-    /// The app socket (`apps.sock`) and the owner socket.
-    App,
-    /// The owner socket (`owner.sock`) only.
-    Owner,
-}
-
-/// How a route carries its request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Body {
-    /// A required JSON body of the request type.
-    Json,
-    /// An optional JSON body of the request type. An empty body is the type's default.
-    OptionalJson,
-    /// Query parameters named by the fields of the request type. No body.
-    Query,
-    /// No body and no query parameters. The request type is [`NoRequest`].
-    None,
-}
+pub use transport::{Body, Method, Surface};
 
 /// The request type of a route that takes no request.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -73,6 +35,18 @@ pub trait Route {
     type Request;
     /// The success reply type.
     type Reply;
+
+    /// Decode the body type declared for this status. None means no such success.
+    fn decode_success(status: u16, payload: &[u8]) -> Option<serde_json::Result<Self::Reply>>
+    where
+        Self::Reply: serde::de::DeserializeOwned,
+    {
+        let [response] = Self::INFO.responses else {
+            return None;
+        };
+        (response.status.parse::<u16>().ok() == Some(status))
+            .then(|| serde_json::from_slice(payload))
+    }
 }
 
 /// The list field of a route's request that holds at most `limit` items, and the list field of
@@ -152,9 +126,7 @@ use crate::sdk_routes::{
     SchemaDetailReply, SchemasListReply, VersionReply,
 };
 use crate::version::{AppFeaturesReply, AppVersionReply};
-#[cfg(feature = "schema")]
-use crate::write::{WritePending, WriteResult};
-use crate::write::{WriteReply, WriteRequest};
+use crate::write::{WritePending, WriteReply, WriteRequest, WriteResult};
 
 routes! {
     // App routes.

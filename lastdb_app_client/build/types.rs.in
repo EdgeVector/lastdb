@@ -325,6 +325,16 @@ fn parse<T: DeserializeOwned>(route: &RouteFacts, reply: &http::Response) -> Res
     })
 }
 
+/// Parse the exact reply schema selected by a successful status, then convert it to the method's
+/// declared reply type. Multi-success operations use this mapping instead of an untagged union's
+/// first matching body shape.
+fn parse_mapped<Wire: DeserializeOwned, Reply: From<Wire>>(
+    route: &RouteFacts,
+    reply: &http::Response,
+) -> Result<Reply> {
+    parse::<Wire>(route, reply).map(Reply::from)
+}
+
 /// The joined reply of a split list, as the route's reply type.
 fn retype<A: Serialize, B: DeserializeOwned>(route: &RouteFacts, joined: &A) -> Result<B> {
     let bytes = body(joined)?;
@@ -347,6 +357,15 @@ fn refusal(route: &RouteFacts, reply: &http::Response) -> Result<ApiError> {
             snippet(&reply.body)
         ))
     })?;
+    let expected = envelope.error.code.http_status();
+    if expected != reply.status {
+        return Err(Error::Unexpected(format!(
+            "{} answered HTTP {} with error code {}, which maps to HTTP {expected}",
+            route.id,
+            reply.status,
+            envelope.error.code.as_str()
+        )));
+    }
     let retry_after = reply
         .headers
         .iter()

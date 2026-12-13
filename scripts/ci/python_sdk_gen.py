@@ -219,7 +219,11 @@ def render():
     schemas = document.get("components", {}).get("schemas", {})
     for name, schema in schemas.items():
         validate_schema(schema, name)
+    statuses = document["x-lastdb-error-http-status"]
+    if set(statuses) != set(schemas["ErrorCode"]["enum"]):
+        fail("error status", "expected a status for every declared error code")
     data = {
+        "ERROR_HTTP_STATUS": statuses,
         "APP_API_VERSION": version,
         "SOCKET_RULE": document.get("x-lastdb-socket") or {},
         "ROUTES": operation_routes(document),

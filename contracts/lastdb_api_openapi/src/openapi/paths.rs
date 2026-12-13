@@ -15,9 +15,6 @@ use lastdb_api::limits::{
 };
 use lastdb_api::route::{Body, Method, RouteHeader, RouteInfo, Surface, ROUTES};
 
-/// Error statuses an app route answers with. Every one carries an `ErrorEnvelope`.
-const APP_ERROR_STATUSES: &[&str] = &["400", "403", "404", "409", "413", "500", "503", "507"];
-
 pub(super) fn security_schemes() -> Value {
     json!({
         "app": {
@@ -214,8 +211,10 @@ fn operation(route: &RouteInfo) -> Value {
     let error = json!({ "$ref": "#/components/responses/Error" });
     match route.surface {
         Surface::App => {
-            for status in APP_ERROR_STATUSES {
-                responses.insert((*status).to_owned(), error.clone());
+            for code in super::normalize::error_codes() {
+                if route.surface.allows_error(code) {
+                    responses.insert(code.http_status().to_string(), error.clone());
+                }
             }
         }
         Surface::Owner => {

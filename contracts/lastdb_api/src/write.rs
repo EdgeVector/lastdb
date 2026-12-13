@@ -225,3 +225,15 @@ pub enum WriteReply {
     Applied(WriteResult),
     Pending(WritePending),
 }
+
+impl From<WriteResult> for WriteReply {
+    fn from(result: WriteResult) -> Self {
+        Self::Applied(result)
+    }
+}
+
+impl From<WritePending> for WriteReply {
+    fn from(pending: WritePending) -> Self {
+        Self::Pending(pending)
+    }
+}

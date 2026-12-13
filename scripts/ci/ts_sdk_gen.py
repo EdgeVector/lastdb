@@ -699,6 +699,7 @@ export const NO_RETRY: RetryPolicy = { ...RETRY_POLICY, attempts: 1 };
 
 /** `x-lastdb-retryable`: the codes of a refusal made before the node changed anything, which the same request can pass later. */
 export const RETRYABLE_CODES: readonly C.ErrorCode[] = @@RETRYABLE@@;
+const ERROR_HTTP_STATUS: Readonly<Record<C.ErrorCode, number>> = @@ERROR_HTTP_STATUS@@;
 
 /** The node refused the call with one `ErrorEnvelope`. Each code has its own subclass, such as {@link BusyError}. */
 export class AppApiError extends LastDbError {
@@ -1102,7 +1103,11 @@ export class LastDbClient {
       }
       const problem = contractMismatch('ErrorEnvelope', body);
       if (problem !== null) throw new ContractMismatchError(`${route.id} answered ${reply.status}: ${problem}`, reply.status, body);
-      const failure = apiError(reply.status, (body as C.ErrorEnvelope).error, retryAfterOf(reply));
+      const { error } = body as C.ErrorEnvelope;
+      if (ERROR_HTTP_STATUS[error.code] !== reply.status) {
+        throw new ContractMismatchError(`${route.id} answered ${reply.status} for ${error.code}`, reply.status, body);
+      }
+      const failure = apiError(reply.status, error, retryAfterOf(reply));
       if (!failure.retryable || run >= policy.attempts) throw failure;
       await sleep(retryWaitMs(policy, run, failure.retryAfter));
     }
@@ -1270,6 +1275,7 @@ def render_client(model):
     head = (
         CLIENT_HEAD.replace("@@SOCKET@@", socket_obj)
         .replace("@@RETRY@@", retry_obj)
+        .replace("@@ERROR_HTTP_STATUS@@", ts_literal(errors["statuses"]))
         .replace("@@RETRYABLE@@", "[" + ", ".join(ts_literal(c) for c in errors["retryable"]) + "]")
     )
     rest = (
