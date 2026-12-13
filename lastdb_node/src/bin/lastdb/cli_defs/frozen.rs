@@ -19,9 +19,8 @@ pub(crate) const EMIT_ARGUMENT: &str = "__frozen-commands";
 
 /// `(when, type, list, document)`: when the command prints the JSON, the type name, whether
 /// it prints a list of that type, and the contract document that holds the type: `owner`,
-/// `app`, `cloud`, `home` (the disk format manifest), or `None` for a type that is not in a
-/// contract document yet.
-type Json = (&'static str, &'static str, bool, Option<&'static str>);
+/// `app`, `cloud`, or `home` (the disk format manifest). Every output must resolve.
+type Json = (&'static str, &'static str, bool, &'static str);
 
 /// `(code, meaning)`. Every command also ends with 2 for a command line that clap refuses.
 type Exit = (i32, &'static str);
@@ -58,8 +57,8 @@ const SERVICE: &[Exit] = &[
 ];
 /// A step reports its own failure as `ok: false` in the reply and still ends with 0.
 const STEP: &[Exit] = &[(0, "the reply was printed"), (1, "no reply")];
-const OUTCOME: Json = ("--json", "UpgradeOutcomeJson", false, Some("owner"));
-const STEP_REPLY: &[Json] = &[("always", "UpgradeStepReply", false, Some("home"))];
+const OUTCOME: Json = ("--json", "UpgradeOutcomeJson", false, "owner");
+const STEP_REPLY: &[Json] = &[("always", "UpgradeStepReply", false, "home")];
 
 const fn plain(path: &'static str, json: &'static [Json]) -> Frozen {
     Frozen {
@@ -92,22 +91,22 @@ const FROZEN: &[Frozen] = &[
     with(
         "setup",
         WITH_APP,
-        &[("--json", "SetupJson", false, Some("owner"))],
+        &[("--json", "SetupJson", false, "owner")],
     ),
     with(
         "status",
         &[(0, "the node is running"), (1, "the node is not running")],
-        &[("--json", "CliStatusJson", false, Some("owner"))],
+        &[("--json", "CliStatusJson", false, "owner")],
     ),
     plain(
         "ops",
         &[
-            ("--json", "CliOpsJson", false, Some("owner")),
-            ("--json --since", "CliOpsSinceJson", false, Some("owner")),
+            ("--json", "CliOpsJson", false, "owner"),
+            ("--json --since", "CliOpsSinceJson", false, "owner"),
         ],
     ),
-    plain("read", &[("always", "ReadReply", false, Some("app"))]),
-    plain("write", &[("always", "WriteReply", false, Some("app"))]),
+    plain("read", &[("always", "ReadReply", false, "app")]),
+    plain("write", &[("always", "WriteReply", false, "app")]),
     with(
         "app status",
         &[OK, (1, "failed, or an app is not healthy")],
@@ -115,22 +114,22 @@ const FROZEN: &[Frozen] = &[
             "--json, or stdout is not a terminal and --table is absent",
             "StatusRow",
             true,
-            None,
+            "owner",
         )],
     ),
     with(
         "app install",
         WITH_APP,
-        &[("always", "ManagedAppReceiptFile", true, Some("home"))],
+        &[("always", "ManagedAppReceiptFile", true, "home")],
     ),
-    plain("app upgrade", &[("--json", "UpgradeRow", true, None)]),
+    plain("app upgrade", &[("--json", "UpgradeRow", true, "owner")]),
     plain(
         "app rollback",
-        &[("always", "ManagedAppReceiptFile", false, Some("home"))],
+        &[("always", "ManagedAppReceiptFile", false, "home")],
     ),
     plain(
         "app remove",
-        &[("always", "AppRemoveJson", false, Some("owner"))],
+        &[("always", "AppRemoveJson", false, "owner")],
     ),
     passes("app run"),
     plain("app prepare", &[]),
@@ -138,12 +137,12 @@ const FROZEN: &[Frozen] = &[
         "app publish",
         WITH_APP,
         &[
-            ("always", "AppPublishJson", false, Some("owner")),
-            ("--check --json", "PublishCheckSummary", false, None),
-            ("--dry-run --json", "PreviewSummary", false, None),
+            ("always", "AppPublishJson", false, "owner"),
+            ("--check --json", "PublishCheckSummary", false, "owner"),
+            ("--dry-run --json", "PreviewSummary", false, "owner"),
         ],
     ),
-    plain("app review", &[("--json", "SchemaFindings", true, None)]),
+    plain("app review", &[("--json", "SchemaFindings", true, "owner")]),
     with(
         "app list",
         WITH_APP,
@@ -152,31 +151,31 @@ const FROZEN: &[Frozen] = &[
                 "--json",
                 "VersionedInterfaceListDoc",
                 false,
-                Some("cloud"),
+                "cloud",
             ),
             (
                 "APP --json, or APP --catalog-entry",
                 "VersionedInterfaceListEntry",
                 false,
-                Some("cloud"),
+                "cloud",
             ),
         ],
     ),
     with(
         "app show",
         WITH_APP,
-        &[("--json", "AppShowSummary", false, None)],
+        &[("--json", "AppShowSummary", false, "owner")],
     ),
     plain(
         "app skills list",
         &[
-            ("APP --json", "AppSkillsJson", false, Some("owner")),
-            ("--json", "AppSkillsJson", true, Some("owner")),
+            ("APP --json", "AppSkillsJson", false, "owner"),
+            ("--json", "AppSkillsJson", true, "owner"),
         ],
     ),
     plain(
         "app skills show",
-        &[("--json", "AppSkillShowJson", false, Some("owner"))],
+        &[("--json", "AppSkillShowJson", false, "owner")],
     ),
     with(
         "upgrade",
@@ -187,14 +186,14 @@ const FROZEN: &[Frozen] = &[
                 "--status --json, the first line",
                 "UpgradeStatusJson",
                 false,
-                Some("owner"),
+                "owner",
             ),
         ],
     ),
     with(
         "upgrade step probe",
         STEP,
-        &[("always", "UpgradeProbe", false, Some("home"))],
+        &[("always", "UpgradeProbe", false, "home")],
     ),
     with("upgrade step before", STEP, STEP_REPLY),
     with("upgrade step after", STEP, STEP_REPLY),
@@ -209,13 +208,13 @@ const FROZEN: &[Frozen] = &[
                 "--json, the first line",
                 "PairQrLineJson",
                 false,
-                Some("owner"),
+                "owner",
             ),
             (
                 "--json without --no-wait, the second line",
                 "PairQrDoneJson",
                 false,
-                Some("owner"),
+                "owner",
             ),
         ],
     ),
@@ -249,7 +248,7 @@ struct JsonOut {
     #[serde(rename = "type")]
     name: &'static str,
     list: bool,
-    document: Option<&'static str>,
+    document: &'static str,
 }
 
 #[derive(Serialize)]

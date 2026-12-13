@@ -164,7 +164,9 @@ LastDB provides grants and the mailbox. Sharing belongs to the app that does it.
   operator commands may change with the build.
 - The frozen commands are marked in `lastdb_node/src/bin/lastdb/cli_defs/frozen.rs` (`FROZEN`):
   the path, the exit codes and the `--json` types. The arguments come from the clap
-  definitions. `lastdb __frozen-commands` prints the list, the `contracts` job writes it into
+  definitions. Every JSON output must identify a schema in the owner, app, cloud or
+  home document. An unresolved type or nested reference fails CI, even on a new command.
+  `lastdb __frozen-commands` prints the list, the `contracts` job writes it into
   `lastdb-api-surface.json` as `cli`, and the gate (`scripts/ci/contract_cli.py`) compares it
   with the base commit. A frozen command, its arguments, its exit codes, its `--json` types
   and the schemas of those types do not change. A new frozen command and a new argument that
