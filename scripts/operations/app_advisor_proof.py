@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -157,9 +158,13 @@ def check_scaffold(bin_path: Path, summary: dict[str, object]) -> None:
         if "EdgeVector/last-stack" in workflow_text or "@v4" in workflow_text:
             raise SystemExit("scaffold workflow contains internal or unpinned action references")
         pkg = json.loads(package.read_text())
-        sdk_version = json.loads((ROOT / "lastdb_app_sdk" / "package.json").read_text())["version"]
-        if pkg.get("dependencies", {}).get("@lastdb/app-sdk") != sdk_version:
-            raise SystemExit(f"scaffold package.json SDK pin mismatch: {pkg!r} vs {sdk_version}")
+        # The scaffold pins a published SDK. The pin may be older than the SDK of this checkout;
+        # `scripts/lints/sdk_interface.py` keeps it equal to the starter pin and not newer.
+        starter_pin = re.search(
+            r'^STARTER_SDK_VERSION = "([^"]+)"$', (ROOT / "scripts" / "dev" / "scaffold.py").read_text(), re.M
+        )
+        if starter_pin is None or pkg.get("dependencies", {}).get("@lastdb/app-sdk") != starter_pin.group(1):
+            raise SystemExit(f"scaffold package.json SDK pin mismatch: {pkg!r} vs the starter pin")
         # The scaffold declares its schema in the stored list form, with a type for each field.
         note = body["schemas"][0]
         if not isinstance(note.get("fields"), list) or not isinstance(note.get("field_types"), dict):
