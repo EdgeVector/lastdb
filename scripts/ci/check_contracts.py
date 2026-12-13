@@ -13,7 +13,9 @@
    The SDK clients and the Python script contract module are generated from the snapshots at
    build time and are not committed, so there is nothing generated to compare.
 5. The SDK release rule of `scripts/ci/contract_versions.py`.
-6. Cloud JSON replies decode by HTTP status: CLI `decode_ok` calls
+6. The disk format manifest holds every stored type and constant of `contracts/disk_format`
+   (`scripts/lints/disk_manifest.py`), so `HOME_FORMAT` covers every stored shape.
+7. Cloud JSON replies decode by HTTP status: CLI `decode_ok` calls
    `lastdb_cloud_api::decode::decode_json_reply` and does not probe a 2xx body as
    `CloudApiError`. The contracts job also runs `cloud-decode-proof`.
 A summary goes to `$GITHUB_STEP_SUMMARY`.
@@ -256,6 +258,11 @@ def main() -> int:
     cloud_decode_ok = check_cloud_status_decode()
     surface_ok = run_gate([sys.executable, "scripts/lints/api_surface.py", "--check"], "Socket surface")
     sdk_ok = run_gate([sys.executable, "scripts/lints/sdk_interface.py"], "SDK method sets and versions")
+    disk_ok = run_gate(
+        [sys.executable, "scripts/lints/disk_manifest.py", "--manifest",
+         str(args.generated_dir / "disk-format.manifest.json")],
+        "Disk format manifest holds every stored type",
+    )
 
     rows = [
         (label, filename, deltas[filename], "match" if matched.get(filename) else "MISMATCH")
@@ -265,6 +272,7 @@ def main() -> int:
                  "current" if surface_ok else "FAIL"))
     rows.append(("App and owner documents", "info.version + route labels", "n/a", "pass" if docs_ok else "FAIL"))
     rows.append(("SDK interface", "method sets + versions", "n/a", "pass" if sdk_ok else "FAIL"))
+    rows.append(("Disk format manifest", "stored types + constants", "n/a", "pass" if disk_ok else "FAIL"))
     rows.append(("SDK release rule", "major = APP_API_VERSION; API_VERSION => package bump", "n/a",
                  "pass" if sdk_release_ok else "FAIL"))
     rows.append(("Cloud status decode", "decode_json_reply", "n/a",
@@ -279,6 +287,7 @@ def main() -> int:
         and cloud_decode_ok
         and surface_ok
         and sdk_ok
+        and disk_ok
     )
     return 0 if ok else 1
 

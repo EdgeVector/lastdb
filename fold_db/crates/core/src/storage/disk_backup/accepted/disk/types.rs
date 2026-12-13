@@ -25,15 +25,18 @@ impl Note {
 pub(in crate::storage::disk_backup::accepted) const STATE_VERSION: u16 =
     disk_format::versions::SPOOL_STATE_VERSION;
 
+/// The bytes of the length that starts an entry record's value (`disk_format`).
+const HEAD_LEN: usize = disk_format::binary::SPOOL_ENTRY_HEADER_LEN_BYTES;
+
 /// An entry record's value: a big-endian `u32` length, the meta as JSON, the signed entry.
 pub(in crate::storage::disk_backup::accepted) fn encode_entry(
     meta: &Meta,
     signed: &[u8],
 ) -> Option<Vec<u8>> {
     let head = serde_json::to_vec(meta).ok()?;
-    let len = u32::try_from(head.len()).ok()?;
-    let mut out = Vec::with_capacity(4 + head.len() + signed.len());
-    out.extend_from_slice(&len.to_be_bytes());
+    let len: [u8; HEAD_LEN] = u32::try_from(head.len()).ok()?.to_be_bytes();
+    let mut out = Vec::with_capacity(HEAD_LEN + head.len() + signed.len());
+    out.extend_from_slice(&len);
     out.extend_from_slice(&head);
     out.extend_from_slice(signed);
     Some(out)
@@ -42,9 +45,9 @@ pub(in crate::storage::disk_backup::accepted) fn encode_entry(
 pub(in crate::storage::disk_backup::accepted) fn decode_entry(
     value: &[u8],
 ) -> Option<(Meta, &[u8])> {
-    let len = u32::from_be_bytes(value.get(..4)?.try_into().ok()?) as usize;
-    let end = 4usize.checked_add(len)?;
-    let meta = serde_json::from_slice(value.get(4..end)?).ok()?;
+    let len: [u8; HEAD_LEN] = value.get(..HEAD_LEN)?.try_into().ok()?;
+    let end = HEAD_LEN.checked_add(u32::from_be_bytes(len) as usize)?;
+    let meta = serde_json::from_slice(value.get(HEAD_LEN..end)?).ok()?;
     Some((meta, value.get(end..)?))
 }
 

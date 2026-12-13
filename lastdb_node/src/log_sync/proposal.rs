@@ -311,8 +311,8 @@ pub(crate) async fn status(
         .await
         .map_err(|_| ContributionError::Unavailable)?;
     Ok(match decided.as_deref() {
-        Some("published") => "published",
-        Some("not_accepted") => "not_accepted",
+        Some(cited::PUBLISHED) => "published",
+        Some(cited::NOT_ACCEPTED) => "not_accepted",
         _ => "pending",
     })
 }

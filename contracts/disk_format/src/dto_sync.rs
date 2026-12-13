@@ -12,20 +12,36 @@ use serde::{Deserialize, Serialize};
 /// Persisted error file for `<home>/log-sync/<id>/{snapshot-error,reclaim-error}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct AsyncOpErrorFile {
     pub request: String,
     pub error: String,
 }
 
-/// Persisted result file for `<home>/log-sync/<id>/{snapshot-result,reclaim-result}`.
-/// Flattens `report` alongside `request` so existing JSON layout stays identical.
+/// Persisted result file for `<home>/log-sync/<id>/{snapshot-result,reclaim-result}`: the
+/// request nonce and the report of the snapshot or the sweep it asked for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(rename = "AsyncOpResultFile_{T}"))]
-pub struct AsyncOpResultFile<T> {
-    pub request: String,
-    #[serde(flatten)]
-    pub report: T,
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AsyncOpResultFile {
+    Snapshot {
+        request: String,
+        report: SnapshotReportFile,
+    },
+    Reclaim {
+        request: String,
+        report: Box<ReclaimLastFile>,
+    },
+}
+
+impl AsyncOpResultFile {
+    /// The nonce of the request this file answers.
+    #[must_use]
+    pub fn request(&self) -> &str {
+        match self {
+            Self::Snapshot { request, .. } | Self::Reclaim { request, .. } => request,
+        }
+    }
 }
 
 /// Snapshot completion report stored in `snapshot-last.json` and `snapshot-result`.
@@ -59,50 +75,132 @@ pub enum SnapshotKnownState {
 /// Persisted snapshot status in `<home>/log-sync/<id>/snapshot-known.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct SnapshotKnownFile {
     pub state: SnapshotKnownState,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub taken_at_ms: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub files: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub bytes: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub relay: Option<String>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub manifest_sha256: Option<String>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub through_seq: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub snapshot_seq: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub streams: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub message: Option<String>,
 }
 
 /// Persisted sweep result in `<home>/log-sync/<id>/reclaim-last.json` and `reclaim-result`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct ReclaimLastFile {
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub swept_at_ms: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub snapshot_seq: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub snapshot_files: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub snapshot_bytes: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub snapshot_blobs: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub snapshot_blob_bytes: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub manifest_bytes: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub named_files: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub named_bytes: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub missing_files: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub entries: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub entry_bytes: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub cloud_files: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub cloud_bytes: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub dropped_files: Option<u64>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub released_bytes: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub message: Option<String>,
 }
 
 /// Persisted pending sweep marker in `<home>/log-sync/<id>/reclaim-due.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct ReclaimDueFile {
     pub snapshot_seq: u64,
     pub relay: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub held: Option<String>,
 }
 
@@ -112,15 +210,14 @@ pub struct ReclaimDueFile {
 #[serde(deny_unknown_fields)]
 pub struct ReclaimNamedFile {
     pub named: BTreeMap<String, u64>,
-    #[serde(default)]
     pub files: u64,
-    #[serde(default)]
     pub bytes: u64,
 }
 
-/// Cumulative usage totals embedded in `<home>/log-sync/<id>/cloud-usage.json`.
+/// Cumulative usage totals: the `usage` member of `<home>/log-sync/<id>/cloud-usage.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct CloudUsageCountsFile {
     pub entries: u64,
     pub entry_bytes: u64,
@@ -128,9 +225,7 @@ pub struct CloudUsageCountsFile {
     pub blob_bytes: u64,
     pub released_entries: u64,
     pub released_bytes: u64,
-    #[serde(default)]
     pub released_blobs: u64,
-    #[serde(default)]
     pub released_blob_bytes: u64,
     pub unconfirmed_blobs: u64,
     pub unconfirmed_blob_bytes: u64,
@@ -141,22 +236,22 @@ pub struct CloudUsageCountsFile {
 /// Full persisted ledger in `<home>/log-sync/<id>/cloud-usage.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct CloudUsageFile {
-    #[serde(flatten)]
     pub usage: CloudUsageCountsFile,
-    #[serde(default)]
     pub streams: BTreeMap<String, u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub started_after: Option<u64>,
-    #[serde(default)]
     pub complete_decided: bool,
-    #[serde(default)]
     pub pending: BTreeMap<String, u64>,
 }
 
 /// Persisted birth proof material in `<home>/log-sync/<id>/birth.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct BirthMaterialFile {
     pub db_salt: String,
     pub birth_signature: String,
@@ -166,8 +261,11 @@ pub struct BirthMaterialFile {
 /// Mirrors `mutation_log::SnapshotThrough`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct SnapshotThroughFile {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub writer_key: Option<String>,
     pub device_id: String,
     pub writer_seq: u64,
@@ -204,7 +302,9 @@ pub struct SnapshotManifestFile {
 #[serde(deny_unknown_fields)]
 pub struct SnapshotLastFile {
     pub own_seq: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub relay: Option<String>,
     pub through: Vec<SnapshotThroughFile>,
     pub manifest: SnapshotManifestFile,
@@ -215,6 +315,7 @@ pub struct SnapshotLastFile {
 /// Mirrors `lastdb_node::log_sync::personal::snapshot_restore::SnapshotBase`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct SnapshotBaseFile {
     pub snapshot_seq: u64,
     pub files: usize,
@@ -241,20 +342,23 @@ pub struct LocalEntryFile {
 /// One unsent own-stream entry kept under `<home>/log-sync/<id>/restore-own/`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct CatchUpUnsentEntryFile {
     pub sequence: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "(String, u64)"))]
     pub file: Option<(String, u64)>,
 }
 
 /// Retained own-stream state carried inside [`CatchUpMarkFile::Replacing`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct CatchUpOwnStreamFile {
     pub head: LocalEntryFile,
     pub sent: u64,
     pub unsent: Vec<CatchUpUnsentEntryFile>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mine: Vec<(String, Vec<u8>)>,
 }
 
@@ -262,20 +366,28 @@ pub struct CatchUpOwnStreamFile {
 /// Mirrors `lastdb_node::log_sync::personal::catch_up::mark::Mark`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(tag = "phase", rename_all = "snake_case")]
+#[serde(tag = "phase", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CatchUpMarkFile {
     Behind {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(default, deserialize_with = "crate::some")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "schema", schemars(with = "String"))]
         cause: Option<String>,
         at_ms: u64,
     },
     Replacing {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(default, deserialize_with = "crate::some")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "schema", schemars(with = "CatchUpOwnStreamFile"))]
         own: Option<CatchUpOwnStreamFile>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(default, deserialize_with = "crate::some")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "schema", schemars(with = "Box<SnapshotBaseFile>"))]
         base: Option<Box<SnapshotBaseFile>>,
         /// Verified birth entry learned during first-snapshot join, retained until stored in the DB.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(default, deserialize_with = "crate::some")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "schema", schemars(with = "serde_json::Value"))]
         birth: Option<serde_json::Value>,
     },
     Applying {

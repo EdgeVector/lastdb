@@ -166,7 +166,7 @@ def settled_local(device):
 
 def released_blobs(device):
     try:
-        return json.loads((device.log_dir() / "cloud-usage.json").read_text()).get("released_blobs", 0)
+        return json.loads((device.log_dir() / "cloud-usage.json").read_text())["usage"]["released_blobs"]
     except (OSError, ValueError):
         return 0
 

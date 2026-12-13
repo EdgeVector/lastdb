@@ -7,6 +7,7 @@ use crate::storage::disk_pack::transaction;
 use crate::storage::format::metadata::{Metadata, ReplayTarget, DROP_SLOT};
 use crate::storage::format::read::ReadStore;
 use crate::storage::format::schemas::*;
+use disk_format::dto_schema::SchemaRow;
 use lastdb_model::record_space::record_space_uuid;
 use serde::de::DeserializeOwned;
 use std::collections::HashMap;
@@ -60,8 +61,10 @@ impl SchemaStore {
         let Some(bytes) = self.schemas_store.get(schema_name.as_bytes()).await? else {
             return Ok(None);
         };
-        let schema =
-            serde_json::from_slice::<Schema>(&bytes).map_err(|e| SchemaError::StorageRead {
+        let schema = serde_json::from_slice::<SchemaRow>(&bytes)
+            .map_err(|e| e.to_string())
+            .and_then(Schema::from_row)
+            .map_err(|e| SchemaError::StorageRead {
                 detail: format!("schema catalog row {schema_name} is unreadable: {e}"),
             })?;
         schema.validate()?;
@@ -93,7 +96,7 @@ impl SchemaStore {
     }
 
     pub(crate) async fn get_all_schemas(&self) -> Result<HashMap<String, Schema>, SchemaError> {
-        let rows = read_catalog_range::<Schema>(
+        let rows = read_catalog_range::<SchemaRow>(
             &self.schemas_store,
             crate::storage::format::SCHEMAS_NAMESPACE,
             b"",
@@ -101,7 +104,10 @@ impl SchemaStore {
         )
         .await?;
         let mut schemas = HashMap::with_capacity(rows.len());
-        for (key, schema) in rows {
+        for (key, row) in rows {
+            let schema = Schema::from_row(row).map_err(|e| {
+                SchemaError::InvalidData(format!("schema catalog row {key} is unreadable: {e}"))
+            })?;
             if schema.name != key {
                 return Err(SchemaError::InvalidData(format!(
                     "schema catalog row {key} names another schema: {}",

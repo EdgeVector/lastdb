@@ -171,6 +171,10 @@ pub(super) fn grant_row(hash: &EntryHash, meta: &AcceptedMeta) -> Result<LogRow,
     Stub::of_grant(meta).row(format!("{GRANTS}{grantee}/{}", hash.to_hex()))
 }
 
+/// The two values of a decided row.
+pub(in crate::log_sync) const PUBLISHED: &str = disk_format::kv::SHARE_DECIDED_PUBLISHED;
+pub(in crate::log_sync) const NOT_ACCEPTED: &str = disk_format::kv::SHARE_DECIDED_NOT_ACCEPTED;
+
 /// The row that names the owner's decision on a proposal of this node.
 pub(super) fn decided_row(proposal: &EntryHash, outcome: &str) -> LogRow {
     LogRow {
@@ -191,7 +195,10 @@ pub(super) fn birth_row(birth: &SignedEntry) -> Result<LogRow, String> {
 pub(super) fn relays_row(relays: &[RelayUrl]) -> Result<LogRow, String> {
     Ok(LogRow {
         key: RELAYS.to_owned(),
-        value: Some(serde_json::to_vec(relays).map_err(|_| "cannot encode a relay list")?),
+        value: Some(
+            serde_json::to_vec(&codec::relays_to_disk(relays))
+                .map_err(|_| "cannot encode a relay list")?,
+        ),
     })
 }
 
@@ -199,7 +206,10 @@ pub(super) fn relays_row(relays: &[RelayUrl]) -> Result<LogRow, String> {
 pub(super) fn heads_row(heads: &[DeviceHead]) -> Result<LogRow, String> {
     Ok(LogRow {
         key: HEADS.to_owned(),
-        value: Some(serde_json::to_vec(heads).map_err(|_| "cannot encode device heads")?),
+        value: Some(
+            serde_json::to_vec(&codec::heads_to_disk(heads))
+                .map_err(|_| "cannot encode device heads")?,
+        ),
     })
 }
 
@@ -264,7 +274,7 @@ pub(in crate::log_sync) fn authored_rows(
         SignedEntry::Heads { body, .. } => {
             let mut rows = Vec::with_capacity(declined.len().saturating_mul(3) + 1);
             for proposal in declined {
-                rows.extend(decision_rows(proposal, "not_accepted")?);
+                rows.extend(decision_rows(proposal, NOT_ACCEPTED)?);
             }
             rows.push(heads_row(&body.publisher_heads)?);
             Ok(rows)
@@ -277,7 +287,7 @@ pub(in crate::log_sync) fn authored_rows(
 /// The rows the owner write that accepts `proposal` stages with it: the
 /// proposal's cited row, its decided row `published`, and its inbox row deleted.
 pub(in crate::log_sync) fn accepted_rows(proposal: &SignedEntry) -> Result<Vec<LogRow>, String> {
-    decision_rows(proposal, "published")
+    decision_rows(proposal, PUBLISHED)
 }
 
 fn decision_rows(proposal: &SignedEntry, outcome: &str) -> Result<Vec<LogRow>, String> {

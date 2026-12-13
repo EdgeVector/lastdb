@@ -177,7 +177,7 @@ impl SchemaFormat {
     }
 
     pub(crate) async fn put_schema(&self, input: SchemaInput<'_>) -> StorageResult<()> {
-        let ops = vec![put_json(input.schema.name.clone(), input.schema)?];
+        let ops = vec![put_json(input.schema.name.clone(), &input.schema.to_row())?];
         self.stage(true, ops, &[]).await
     }
 

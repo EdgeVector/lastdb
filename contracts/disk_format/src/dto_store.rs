@@ -83,9 +83,7 @@ impl TryFrom<String> for StreamId {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct KeyValueRow {
-    #[serde(default)]
     pub hash: Option<String>,
-    #[serde(default)]
     pub range: Option<String>,
 }
 
@@ -173,6 +171,9 @@ pub const UPDATED_BY_META_KEY: &str = "updated_by";
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RecordMetadataRow {
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub source_file_name: Option<String>,
     pub metadata: BTreeMap<String, String>,
 }
@@ -254,16 +255,23 @@ impl InlineFileRow {
 pub struct StoredRecordRow {
     pub v: u8,
     pub key: KeyValueRow,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub fields: BTreeMap<String, Value>,
     pub stamp: StampRow,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "RecordMetadataRow"))]
     pub meta: Option<RecordMetadataRow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "FileMarkerRow"))]
     pub file: Option<FileMarkerRow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "PositionRow"))]
     pub file_version: Option<PositionRow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "FileMarkerRow"))]
     pub inline_file: Option<FileMarkerRow>,
 }
 
@@ -297,6 +305,7 @@ impl From<AppliedDeleteRow> for StampRow {
 /// Delete audit ledger entry stored under `records/dellog\0<ts:020>:<uuid>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct RecordDeleteLedgerRow {
     pub verb: String,
     pub at: String,

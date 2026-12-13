@@ -25,11 +25,13 @@ class AccountedDevice(Device):
         self.last_usage = self.usage() or self.last_usage
 
     def usage(self):
-        """The account of what this home put on the relay, or None."""
+        """The account of what this home put on the relay, or None: the counts of the file's `usage` member
+        beside its other members."""
         try:
-            return json.loads((self.log_dir() / "cloud-usage.json").read_text())
+            account = json.loads((self.log_dir() / "cloud-usage.json").read_text())
         except (OSError, ValueError):
             return None
+        return {**account.pop("usage"), **account}
 
     def all_usage(self):
         """The accounts of every home this device had, oldest first, the current one last."""

@@ -306,6 +306,19 @@ pub mod types {
                 })
             }
 
+            /// The row a node stores for this schema.
+            #[must_use]
+            pub fn to_row(&self) -> disk_format::dto_schema::SchemaRow {
+                self.wire.to_row()
+            }
+
+            /// The schema a stored row holds, with the keys of its marked fields in place.
+            pub fn from_row(row: disk_format::dto_schema::SchemaRow) -> Result<Self, String> {
+                let mut wire = schema_types::DeclarativeSchemaDefinition::from_row(row);
+                wire.apply_field_keys()?;
+                Ok(Self::from(wire))
+            }
+
             #[must_use]
             pub fn to_wire(&self) -> schema_types::DeclarativeSchemaDefinition {
                 let mut wire = self.wire.clone();

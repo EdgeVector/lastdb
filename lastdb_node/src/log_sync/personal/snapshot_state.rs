@@ -11,13 +11,12 @@
 use std::path::Path;
 
 use mutation_log::{GrantState, Operation, SignedEntry, SnapshotThrough};
-use serde::Serialize;
 
 use super::snapshot_disk_codec::{last_from_disk, last_to_disk};
 use super::snapshot_known::{self as known, Taken};
 use super::snapshot_manifest::Manifest;
 use super::Ctx;
-use crate::host::cloud_sync::SnapshotState;
+use crate::host::cloud_sync::{disk_convert, SnapshotState};
 use crate::host::Host;
 use crate::profile::private_fs as disk;
 
@@ -143,21 +142,17 @@ impl RequestFiles {
                 .flatten()
         };
         if let Some(result) = read(self.result) {
-            // The result file is the report the reply carries: its request nonce and the
-            // report of the snapshot or the sweep.
-            let report: lastdb_api::BackupReport =
+            // The result file holds the request nonce and the report of the snapshot or the
+            // sweep; the reply carries them as the API's report type.
+            let answer: disk_format::dto_sync::AsyncOpResultFile =
                 serde_json::from_slice(&result).map_err(|_| format!("bad {} result", self.what))?;
-            let request = match &report {
-                lastdb_api::BackupReport::Snapshot(report) => &report.request,
-                lastdb_api::BackupReport::Reclaim(report) => &report.request,
-            };
-            if request == nonce {
+            if answer.request() == nonce {
                 return Ok(lastdb_api::BackupSnapshotGetReply {
                     ok: true,
                     user_hash,
                     ready: true,
                     database_id: Some(database_id),
-                    report: Some(report),
+                    report: Some(disk_convert::report_from_disk(answer)),
                     error: None,
                 });
             }
@@ -179,17 +174,14 @@ impl RequestFiles {
     }
 
     /// Record the answer of a request, then retire the request if it is still the same one.
-    pub(super) fn finish<T: Serialize>(
+    pub(super) fn finish<T: disk_convert::AsyncReport>(
         &self,
         home: &Path,
         database_id: &str,
         nonce: &str,
         report: &T,
     ) -> Result<(), String> {
-        let answer = disk_format::dto_sync::AsyncOpResultFile {
-            request: nonce.to_owned(),
-            report,
-        };
+        let answer = report.result(nonce);
         let bytes = serde_json::to_vec(&answer).map_err(|_| "cannot encode the report")?;
         disk::write_private(&file_of(home, database_id, self.result), &bytes)
             .map_err(|_| format!("cannot record the {} result", self.what))?;

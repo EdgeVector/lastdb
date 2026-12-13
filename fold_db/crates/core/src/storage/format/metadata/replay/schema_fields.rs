@@ -9,15 +9,11 @@
 
 use super::{read_err, Metadata, ReplayStamp, Res};
 use crate::schema::types::{FieldValueType, Schema};
-use disk_format::dto_store_replay::{
-    AlternateKeyMarkRow, FieldKeyRow, FieldOrderRow, OrderByRow, OrderPartRow, OrderedFieldRow,
-    SchemaReplayFieldWinnersRow,
-};
+use disk_format::dto_store_replay::SchemaReplayFieldWinnersRow;
 use disk_format::kv as dk;
 use lastdb_model::hex::sha256_hex;
-use schema_types::field_keys::{
-    AlternateKeyMark, FieldKey, FieldOrder, OrderBy, OrderPart, OrderedField,
-};
+use schema_types::field_keys::FieldKey;
+use schema_types::stored::{field_key_from_row, field_key_to_row};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -251,64 +247,6 @@ fn bump_meta(
         *slot = Some(stamp.clone());
     } else if slot.is_none() {
         *slot = field_fallback.cloned();
-    }
-}
-
-const fn order_to_row(order: FieldOrder) -> FieldOrderRow {
-    match order {
-        FieldOrder::Ascending => FieldOrderRow::Ascending,
-        FieldOrder::LargestFirst => FieldOrderRow::LargestFirst,
-    }
-}
-
-const fn order_from_row(order: FieldOrderRow) -> FieldOrder {
-    match order {
-        FieldOrderRow::Ascending => FieldOrder::Ascending,
-        FieldOrderRow::LargestFirst => FieldOrder::LargestFirst,
-    }
-}
-
-fn order_part_to_row(part: &OrderPart) -> OrderPartRow {
-    match part {
-        OrderPart::Field(name) => OrderPartRow::Field(name.clone()),
-        OrderPart::Ordered(ordered) => OrderPartRow::Ordered(OrderedFieldRow {
-            field: ordered.field.clone(),
-            order: order_to_row(ordered.order),
-        }),
-    }
-}
-
-fn order_part_from_row(part: OrderPartRow) -> OrderPart {
-    match part {
-        OrderPartRow::Field(name) => OrderPart::Field(name),
-        OrderPartRow::Ordered(ordered) => OrderPart::Ordered(OrderedField {
-            field: ordered.field,
-            order: order_from_row(ordered.order),
-        }),
-    }
-}
-
-fn field_key_to_row(key: &FieldKey) -> FieldKeyRow {
-    FieldKeyRow {
-        alternate_key: key.alternate_key.as_ref().map(|mark| match mark {
-            AlternateKeyMark::Flag(flag) => AlternateKeyMarkRow::Flag(*flag),
-            AlternateKeyMark::Ordered(by) => AlternateKeyMarkRow::Ordered(OrderByRow {
-                order_by: by.order_by.iter().map(order_part_to_row).collect(),
-            }),
-        }),
-        sorted: key.sorted.map(order_to_row),
-    }
-}
-
-fn field_key_from_row(row: FieldKeyRow) -> FieldKey {
-    FieldKey {
-        alternate_key: row.alternate_key.map(|mark| match mark {
-            AlternateKeyMarkRow::Flag(flag) => AlternateKeyMark::Flag(flag),
-            AlternateKeyMarkRow::Ordered(by) => AlternateKeyMark::Ordered(OrderBy {
-                order_by: by.order_by.into_iter().map(order_part_from_row).collect(),
-            }),
-        }),
-        sorted: row.sorted.map(order_from_row),
     }
 }
 
