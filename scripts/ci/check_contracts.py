@@ -154,16 +154,25 @@ def document_errors(doc):
     if not doc.get("paths"):
         yield "no paths"
     seen = set()
+    methods = {"get", "put", "post", "delete", "patch", "options", "head", "trace"}
     for path, item in doc.get("paths", {}).items():
+        if not path.startswith("/") or not methods.intersection(item):
+            yield f"{path} needs an absolute path and at least one HTTP operation"
         for method, operation in item.items():
-            if method not in {"get", "put", "post", "delete", "patch", "options", "head", "trace"}:
+            if method not in methods:
                 continue
             name = operation.get("operationId")
-            if not name or name in seen:
+            if not isinstance(name, str) or not name.strip() or name in seen:
                 yield f"{method} {path} missing or duplicate operationId {name!r}"
-            seen.add(name)
-            if not any(code.startswith("2") for code in operation.get("responses", {})):
+            else:
+                seen.add(name)
+            if not any(re.fullmatch(r"2(?:[0-9]{2}|XX)", code) for code in operation.get("responses", {})):
                 yield f"{method} {path} has no success response"
+    yield from schema_errors(doc)
+
+
+def schema_errors(doc):
+    """Shared JSON Schema checks for OpenAPI documents and the disk manifest."""
     pending = [("#", doc)]
     while pending:
         where, node = pending.pop()
@@ -171,6 +180,10 @@ def document_errors(doc):
             pending.extend((f"{where}/{i}", value) for i, value in enumerate(node))
         if not isinstance(node, dict):
             continue
+        if node.get("type") == "object" and not node.keys() & {
+            "properties", "additionalProperties", "oneOf", "anyOf", "allOf", "$ref"
+        }:
+            yield f"{where} object has no declared shape"
         if "properties" in node and isinstance(node["properties"], dict):
             if node.get("additionalProperties") is not False:
                 yield f"{where} record does not reject unknown members"
@@ -178,6 +191,8 @@ def document_errors(doc):
             if missing:
                 yield f"{where} requires undeclared members {sorted(missing)}"
         ref = node.get("$ref")
+        if "$ref" in node and not isinstance(ref, str):
+            yield f"{where} reference must be a string"
         if isinstance(ref, str):
             target = doc
             if not ref.startswith("#/"):
@@ -206,9 +221,19 @@ def check_documents(generated_dir: Path) -> bool:
             ok = False
         want = str(head_number(name))
         got = str((doc.get("info") or {}).get("version", ""))
+        if name == "APP_API_VERSION" and doc.get("x-lastdb-app-api-version") != head_number(name):
+            print(f"::error::{filename}: x-lastdb-app-api-version must equal {want}")
+            ok = False
         if got != want:
             print(f"::error::{filename}: info.version is {got!r}; {name} is {want}")
             ok = False
+    disk = generated_dir / "disk-format.manifest.json"
+    if disk.is_file():
+        for error in schema_errors(json.loads(disk.read_text(encoding="utf-8"))):
+            print(f"::error::{disk.name}: {error}")
+            ok = False
+    else:
+        ok = False
     # The telemetry labels are derived from lastdb_api::ROUTES, so they name every route by
     # construction. Refuse a hand-written path label that would drift from the contract.
     scan_text = Path(OPS_SCAN).read_text(encoding="utf-8")
@@ -308,7 +333,7 @@ def main() -> int:
     version_ok = all(ok for _label, _name, _rule, ok, _note in versions)
     print("\n=== SDK release rule ===", flush=True)
     sdk_release_ok, sdk_release_note = check_sdk_release_rule(args.base)
-    print("\n=== OpenAPI documents ===", flush=True)
+    print("\n=== OpenAPI documents and disk schemas ===", flush=True)
     docs_ok = check_documents(args.generated_dir)
     print("\n=== Cloud status decode ===", flush=True)
     cloud_decode_ok = check_cloud_status_decode()
@@ -329,7 +354,7 @@ def main() -> int:
     ]
     rows.append(("LastDB Socket Surface", SURFACE_SNAPSHOT, deltas[SURFACE_SNAPSHOT],
                  "current" if surface_ok else "FAIL"))
-    rows.append(("OpenAPI documents", "versions, operations, references, closed records and route labels", "n/a", "pass" if docs_ok else "FAIL"))
+    rows.append(("OpenAPI and disk schemas", "versions, operations, references, closed records and route labels", "n/a", "pass" if docs_ok else "FAIL"))
     rows.append(("SDK interface", "method sets + versions", "n/a", "pass" if sdk_ok else "FAIL"))
     rows.append(("Disk format manifest", "stored types + constants", "n/a", "pass" if disk_ok else "FAIL"))
     rows.append(("SDK release rule", "major = APP_API_VERSION; API_VERSION => package bump", "n/a",

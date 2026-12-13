@@ -1,4 +1,4 @@
-"""One implementation of POST /v1/read and POST /v1/write for CI scripts.
+"""One implementation of POST /app/read and POST /app/write for CI scripts.
 
 Every request item is built and checked by scripts/lib/lastdb_contract.py, and
 every reply is checked against the same contract. A keyed read is one read
@@ -38,7 +38,7 @@ def _item_error(path, index, item):
 
 
 def read_items(node, items, *, strict=True):
-    """POST /v1/read. `items` holds 1 to 64 reads.
+    """POST /app/read. `items` holds 1 to 64 reads.
 
     A bad whole reply raises. An item error raises when strict is true.
     The app API proof sets strict false and reads the error on that item.
@@ -71,7 +71,7 @@ def flat_records(results):
 
 
 def write_items(node, mutations):
-    """POST /v1/write. Return the applied reply. Do not send an empty list."""
+    """POST /app/write. Return the applied reply. Do not send an empty list."""
     if not mutations:
         return {"status": "applied", "written": 0, "revisions": []}
     body = reply_body(node.call(contract.route("write")["path"], contract.write_request(mutations)))
@@ -127,7 +127,7 @@ def key_list(schema, *, limit=None, cursor=None, database=None):
 
 
 def commit(node, mutations):
-    """Fill a missing revision from /v1/read, then POST /v1/write.
+    """Fill a missing revision from /app/read, then POST /app/write.
 
     Create skips the read. An item that already names its revision skips the
     read, so a replay keeps the revision the caller saved. Build a replace or

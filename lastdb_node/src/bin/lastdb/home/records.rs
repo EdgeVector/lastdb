@@ -13,7 +13,8 @@ use lastdb_api::FieldValues;
 use sha2::{Digest as _, Sha256};
 
 use super::catalog::{
-    self, create_mutation, read_by_keys, write_mutations, RecordKey, WRITE_BATCH, WRITE_BYTES,
+    self, create_mutation, read_by_keys, write_mutations, Endpoint, RecordKey, WRITE_BATCH,
+    WRITE_BYTES,
 };
 use crate::uds_client::describe;
 
@@ -25,7 +26,7 @@ pub(super) struct Sourced {
 }
 
 pub(super) fn read_records(
-    socket: &Path,
+    socket: &Endpoint,
     schema: &str,
     keys: &[RecordKey],
     files: Option<&Path>,
@@ -67,7 +68,7 @@ pub(super) fn read_records(
 }
 
 fn read_one_with_file(
-    socket: &Path,
+    socket: &Endpoint,
     schema: &str,
     key: &RecordKey,
     database: Option<&str>,
@@ -126,7 +127,7 @@ fn file_link(info: &FileInfo, path: Option<String>) -> Result<FileLink, String> 
 }
 
 pub(super) fn write_all(
-    socket: &Path,
+    socket: &Endpoint,
     schema: &str,
     rows: &BTreeMap<RecordKey, Sourced>,
     database: Option<&str>,

@@ -29,7 +29,7 @@ import sys
 import tempfile
 import time
 
-from strict_move_reads import call, catalog, database_rows, keys_of, keys_read, selector  # noqa: E402
+from strict_move_reads import call, catalog, database_rows, keys_of, selector, version_info  # noqa: E402
 from strict_move_apps import tidy_apps  # noqa: E402
 
 READ_BATCH = 64
@@ -38,17 +38,15 @@ WRITE_BATCH = 100
 WRITE_BYTES = 2_000_000
 
 
-# The request bodies this program sends. scripts/lints/home_copy_contract.py checks each one
-# against the contract in CI; this file stays standard library only. `keys_read` is re-exported
-# from reads.py, with the socket call the read helpers use.
+# The one-time copier stays standard-library only for use outside the checkout.
 def records_read(schema, keys, db=None, file_dir=None):
-    """A `/v1/read` request for `keys` by key; with `file_dir` the node places each file there."""
+    """A `/app/read` request for `keys` by key; with `file_dir` the node places each file there."""
     extra = {"file": True, "file_dir": str(file_dir)} if file_dir is not None else {}
     return {"reads": [{"schema": schema, "key": key_input(k), **extra, **selector(db)} for k in keys]}
 
 
 def create_item(schema, key, record, db=None, file=None, inline_file=None):
-    """One create mutation of a `/v1/write` request."""
+    """One create mutation of a `/app/write` request."""
     return {"schema": schema, "op": "create", "key": key_input(key), "record": record, **selector(db),
             **({"file": file} if file else {}), **({"inline_file": inline_file} if inline_file else {})}
 
@@ -99,7 +97,7 @@ def read_records(sock, schema, keys, files=None, db=None):
     out = {}
     for start in range(0, len(keys), READ_BATCH):
         chunk = keys[start:start + READ_BATCH]
-        results = call(sock, "/v1/read", records_read(schema, chunk, db))["results"]
+        results = call(sock, "/app/read", records_read(schema, chunk, db))["results"]
         for key, result in zip(chunk, results):
             if "error" in result or len(result["records"]) != 1:
                 raise RuntimeError(f"{schema} {key}: {result}")
@@ -109,7 +107,7 @@ def read_records(sock, schema, keys, files=None, db=None):
                 if files is None:
                     info = {"name": row["file"].get("name"), "media_type": row["file"].get("media_type"), "path": None}
                 else:
-                    again = call(sock, "/v1/read", records_read(schema, [key], db, files))["results"][0]["records"][0]
+                    again = call(sock, "/app/read", records_read(schema, [key], db, files))["results"][0]["records"][0]
                     info = {"name": row["file"].get("name"), "media_type": row["file"].get("media_type"),
                             "path": (again.get("file") or {}).get("path")}
                     if not info["path"]:
@@ -141,12 +139,12 @@ def write_all(sock, schema, rows, db=None):
             item = create_item(schema, key, record, db, file, link)
             cost = len(json.dumps(item))
             if batch and (len(batch) >= WRITE_BATCH or size + cost > WRITE_BYTES):
-                call(sock, "/v1/write", {"mutations": batch})
+                call(sock, "/app/write", {"mutations": batch})
                 batch, size = [], 0
             batch.append(item)
             size += cost
         if batch:
-            call(sock, "/v1/write", {"mutations": batch})
+            call(sock, "/app/write", {"mutations": batch})
 
 
 def inline_matches(a, b):
@@ -195,7 +193,7 @@ def precheck(src):
 def members_of(sock, row):
     """Who follows an owned database by its id: the keys with a grant in force, and 'any' for public read."""
     try:
-        reply = call(sock, "/v1/x/databases", REQUESTS["databases"](row["id"]))
+        reply = call(sock, "/app/x/databases", REQUESTS["databases"](row["id"]))
     except RuntimeError as error:
         if "no_cloud_account" in str(error):  # a node with no cloud account cannot share: nobody follows its databases
             return []
@@ -296,7 +294,7 @@ def run(args):
         return precheck(args.source_socket)
     started = time.monotonic()
     src, dst = args.source_socket, args.target_socket
-    versions = [call(s, "/api/version") for s in (src, dst)]
+    versions = [version_info(src), version_info(dst)]
     if versions[0]["api_version"] >= STRICT_API:
         sys.exit(f"the source speaks API {versions[0]['api_version']}: it is a strict build, so use its `lastdb home` instead")
     if versions[1]["api_version"] < STRICT_API:

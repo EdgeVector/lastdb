@@ -104,8 +104,8 @@ def contract_routes():
     app, owner = spec_paths(APP_API), spec_paths(OWNER_API)
     if not app or any(not re.fullmatch(r"/app/(?:x/)?[a-z][a-z0-9_]*", path) for path in app):
         raise SystemExit("api-surface: app routes must use /app/<operation> or /app/x/<extension>")
-    if any(path.startswith("/app/") for path in owner):
-        raise SystemExit("api-surface: owner-only routes cannot occupy the app namespace")
+    if any(path != "/health" and not path.startswith("/api/") for path in owner):
+        raise SystemExit("api-surface: owner-only routes must use /health or /api/")
     paths = app | owner
     extensions = sorted(p[len(EXTENSION_PREFIX):] for p in paths if p.startswith(EXTENSION_PREFIX))
     routes = sorted(p for p in paths if not p.startswith(EXTENSION_PREFIX))
@@ -181,9 +181,9 @@ def errors_of(surface):
             "Extension does not name exactly the /app/x/ routes of the contract "
             f"{json.dumps(surface['extensions'])}; edit the Extension block in {VERSION}"
         )
-    ahead = sorted(row["id"] for row in surface["app_behaviors"] if row["since"] > surface["app_api_version"])
+    ahead = sorted(row["id"] for row in surface["app_behaviors"] if not 1 <= row["since"] <= surface["app_api_version"])
     if ahead:
-        errors.append(f"a behavior names a `since` above APP_API_VERSION {surface['app_api_version']}: "
+        errors.append(f"a behavior names a `since` outside 1 through APP_API_VERSION {surface['app_api_version']}: "
                       + ", ".join(ahead))
     return errors + cli_type_errors(surface["cli"])
 

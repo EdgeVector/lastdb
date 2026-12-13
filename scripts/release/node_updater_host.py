@@ -14,11 +14,12 @@ from launchd_labels import label_for
 from node_updater_cleanup import OwnedCleanup
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from harness import send_unix_request  # noqa: E402
+from harness import _contract, send_unix_request  # noqa: E402
 
 LABEL = "com.edgevector.lastdbd"
 SCHEMA = "updaterproof"
 KEY = "known-record"
+APP_API_FIRST_NAMESPACED_VERSION = 5  # API 5 moved app-socket routes from /v1 to /app.
 
 
 class Fail(Exception):
@@ -60,13 +61,41 @@ int main(int argc, char **argv) {
 def call(sock, path, body=None):
     """One owner-socket call; the request and the reply are checked against the contract."""
     method = "GET" if body is None else "POST"
+    wire_path = path
+    operation = None
+    contract = _contract()
+    if path.startswith("/app/"):
+        operation = contract.operation_for(method, path)
+        contract.check_request(operation, body)
+        app_api_version = _app_api_version(sock)
+        if app_api_version < APP_API_FIRST_NAMESPACED_VERSION:
+            wire_path = path.replace("/app/", "/v1/", 1)
     status, raw, _, _, _ = send_unix_request(
-        sock, method, path, body,
+        sock, method, wire_path, body,
         {"Content-Type": "application/json", "X-LastDB-Client": "node-updater-proof"},
-        timeout=60,
+        timeout=60, contract_check=operation is None,
     )
-    require(status == 200, f"{path}: HTTP {status}: {raw[:300]!r}")
-    return json.loads(raw) if raw else {}
+    require(status == 200, f"{wire_path}: HTTP {status}: {raw[:300]!r}")
+    reply = json.loads(raw) if raw else {}
+    if operation is not None:
+        contract.check_reply(operation, status, reply, body)
+    return reply
+
+
+def _app_api_version(sock):
+    # An upgrade or rollback replaces the daemon behind the same socket.
+    # The pinned pre-strict writer has an older VersionReply (including a
+    # capabilities map). Read its discriminator before selecting the contract.
+    status, raw, _, _, _ = send_unix_request(
+        sock, "GET", "/api/version", headers={"X-LastDB-Client": "node-updater-proof"},
+        timeout=60, contract_check=False)
+    require(status == 200, f"/api/version: HTTP {status}: {raw[:300]!r}")
+    reply = json.loads(raw)
+    version = reply.get("app_api_version")
+    require(type(version) is int and version > 0, "missing or invalid app API version")
+    if version >= APP_API_FIRST_NAMESPACED_VERSION:
+        _contract().check_exchange("GET", "/api/version", None, status, raw)
+    return version
 
 
 def seed_and_write(sock, value):
@@ -78,13 +107,13 @@ def seed_and_write(sock, value):
         "field_descriptions": {f: "Updater proof " + f for f in fields}, "field_versions": {f: 1 for f in fields},
     }
     call(sock, "/api/schemas/seed-system", {"isolated_copy": True, "schema": schema})
-    reply = call(sock, "/v1/write", {"mutations": [
+    reply = call(sock, "/app/write", {"mutations": [
         {"schema": SCHEMA, "op": "create", "key": {"hash": KEY}, "record": {"id": KEY, "note": value}}]})
     require(reply.get("written") == 1, f"the known record was not written: {reply!r}")
 
 
 def read_record(sock):
-    reply = call(sock, "/v1/read", {"reads": [{"schema": SCHEMA, "key": {"hash": KEY}}]})
+    reply = call(sock, "/app/read", {"reads": [{"schema": SCHEMA, "key": {"hash": KEY}}]})
     records = reply["results"][0]["records"]
     require(len(records) == 1, f"the known record reads as {records!r}")
     return records[0]["record"]

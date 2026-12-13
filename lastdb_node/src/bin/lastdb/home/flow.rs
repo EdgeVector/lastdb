@@ -8,7 +8,7 @@ use lastdb_api::DatabasesListItem;
 
 use super::catalog::{
     self, create_database, declare_schema, field_keys_of, keys_of, members_of, split_databases,
-    RecordKey, READ_OUTER,
+    Endpoint, RecordKey, READ_OUTER,
 };
 use super::ops::{erase_old_copies, precheck, verify_records};
 use super::records::write_all;
@@ -25,10 +25,11 @@ pub(super) fn run(args: &Args) -> Result<i32, String> {
         .target_socket
         .as_ref()
         .ok_or_else(|| "name a target socket other than the source".to_owned())?;
-    let versions = (catalog::version(src)?, catalog::version(dst)?);
+    let src = &Endpoint::connect(src)?;
+    let dst = &Endpoint::connect(dst)?;
     let mut report = Report {
-        source_api: versions.0.api_version,
-        target_api: versions.1.api_version,
+        source_api: src.version.api_version,
+        target_api: dst.version.api_version,
         ..Report::default()
     };
     let rows = catalog::database_rows(src)?;
@@ -80,8 +81,8 @@ pub(super) fn run(args: &Args) -> Result<i32, String> {
 
 fn collect_units(
     args: &Args,
-    src: &Path,
-    dst: &Path,
+    src: &Endpoint,
+    dst: &Endpoint,
     owned: &[&DatabasesListItem],
     report: &mut Report,
 ) -> (Vec<Unit>, Vec<String>) {
@@ -107,8 +108,8 @@ fn collect_units(
 
 fn copy_units(
     args: &Args,
-    src: &Path,
-    dst: &Path,
+    src: &Endpoint,
+    dst: &Endpoint,
     units: &[Unit],
     files: Option<&Path>,
     report: &mut Report,
@@ -177,8 +178,8 @@ fn prepare_files_dir(args: &Args) -> Result<Option<PathBuf>, String> {
 
 fn prepare_owned(
     args: &Args,
-    src: &Path,
-    dst: &Path,
+    src: &Endpoint,
+    dst: &Endpoint,
     row: &DatabasesListItem,
     report: &mut Report,
 ) -> Result<Unit, String> {
@@ -226,7 +227,7 @@ fn prepare_owned(
 }
 
 fn target_database(
-    dst: &Path,
+    dst: &Endpoint,
     row: &DatabasesListItem,
     mode: Mode,
 ) -> Result<Option<String>, String> {
@@ -247,8 +248,8 @@ fn target_database(
 
 pub(super) fn copy_database(
     args: &Args,
-    src: &Path,
-    dst: &Path,
+    src: &Endpoint,
+    dst: &Endpoint,
     unit: &Unit,
     files: Option<&Path>,
     report: &mut Report,
@@ -295,8 +296,8 @@ pub(super) fn copy_database(
 
 struct SchemaCopy<'a> {
     args: &'a Args,
-    src: &'a Path,
-    dst: &'a Path,
+    src: &'a Endpoint,
+    dst: &'a Endpoint,
     unit: &'a Unit,
     files: Option<&'a Path>,
     sdb: Option<&'a str>,

@@ -29,6 +29,7 @@ from v1_records import contract  # noqa: E402
 
 CATEGORIES = ("database", "other_home")
 SIZES = ("logical_bytes", "allocated_bytes")
+APP_API_FIRST_NAMESPACED_VERSION = 5  # API 5 moved app-socket routes from /v1 to /app.
 
 
 def has_drafts(body):
@@ -238,7 +239,7 @@ class Node:
         method = method or ("GET" if body is None else "POST")
         sent = json.loads(body) if isinstance(body, (bytes, bytearray)) else body
         wire_path = path
-        if path.startswith("/app/") and self.app_api_version < contract.APP_API_VERSION:
+        if path.startswith("/app/") and self.app_api_version < APP_API_FIRST_NAMESPACED_VERSION:
             wire_path = path.replace("/app/", "/v1/", 1)
         try:
             operation = contract.operation_for(method, path)

@@ -70,7 +70,9 @@ version when it leaves existing operations and types unchanged.
 The canonical job checks every OpenAPI document for a matching version,
 unique operation IDs, success responses, local references that resolve
 and closed records whose required members are declared. Typed dictionaries
-remain available for data keyed by names supplied at runtime.
+remain available for data keyed by names supplied at runtime. The disk
+manifest receives the same record and reference checks. An app behavior
+keeps its ID and introduction version within a release line.
 
 | Path | Contract | Generated Snapshot(s) |
 |---|---|---|
@@ -82,7 +84,7 @@ remain available for data keyed by names supplied at runtime.
 | `contracts/lastdb_api_openapi/` | Unpublished generator that emits the app and owner OpenAPI snapshots from `lastdb_api` types and `ROUTES`. | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json` |
 | `contracts/openapi_emit/` | Shared route-table-to-OpenAPI helpers and the one schemars normalizer (`anyOf`→`oneOf`, `x-lastdb-keep-any-of`, `$ref` rewrite) used by `lastdb_api_openapi`, `lastdb_cloud_api`, and `relay_protocol`. Not published. | None; consumed by the three OpenAPI emitters |
 | `contracts/encrypted_mailbox/` | Generic encrypted mailbox and Deliver: fixed object addresses, secrets, Deliver links, the object envelope, seal framing, and header-bound signing checks. Pure Rust, no I/O or invitation policy. | None for this crate. The upload, voucher, and legacy-named invite-upload transport routes are in `lastdb-cloud.openapi.json`. |
-| `contracts/disk_format/` | LastDB disk versions, all 6 `vendor/laststore` binary formats, 41 HKDF/HMAC/AAD crypto domains & hash tags, home directory layout, single canonical snapshot whitelist, physical collections, KV prefixes, key escaping, and the type of every stored file and row. Every stored type refuses an unknown member, and a member is required or absent, never `null` or defaulted. The manifest is built from the crate's own items: each constant of a `manifest_consts!` block, and each file and row of `src/stored.rs` with the schema of its type. `scripts/lints/disk_manifest.py` refuses a stored type or constant that is not in it | `disk-format.manifest.json` |
+| `contracts/disk_format/` | LastDB disk versions, all 6 `vendor/laststore` binary formats, 41 HKDF/HMAC/AAD crypto domains & hash tags, home directory layout, single canonical snapshot whitelist, physical collections, KV prefixes, key escaping, and the type of every stored file and row. Stored records reject unknown members. Optional members are omitted unless the signed body or upgrade handoff schema explicitly permits null. The manifest is built from the crate's own items: each constant of a `manifest_consts!` block, and each file and row of `src/stored.rs` with the schema of its type. `scripts/lints/disk_manifest.py` refuses a stored type or constant that is not in it | `disk-format.manifest.json` |
 | `schema_service/crates/schema_types/` (`schema_id`) | The schema id: SHA-256 of `lastdb:schema-id:v2\0` and the JCS form of each schema's identity document (name, primary key, field names and types, `file_required`). One id is the catalog identity and the portable definition id. The snapshot pins real definitions, their documents and ids, so an id that moves fails CI. | `schema-ids.json` |
 
 ## App contract: shape and behavior
@@ -210,11 +212,13 @@ LastDB provides grants and the mailbox. Sharing belongs to the app that does it.
 
 These exist, and no others:
 
-- A stored snapshot manifest may have no `version` (every manifest already in LastDB Cloud has
-  none).
+- A legacy stored snapshot manifest may omit `version`. A present version must be a number.
 - The refusal checks for retired home layouts stay. They are guards, not readers.
 - The members of a signed entry's stored body (`KeyValueRow`, `FileMarkerRow` and the `Accepted*`
   rows of the spool) keep the form the entry was signed in.
+- The upgrade handoff retains its nullable fields across releases. A change to that
+  exchange requires a new `UPGRADE_HANDOFF_VERSION`.
+- Home copy selects the old app paths only for a source advertising an app API below 5.
 - `scripts/one-time/strict_move.py` reads an older node as plain JSON for the one move across
   the strict-contract change. It is deleted after that move.
 

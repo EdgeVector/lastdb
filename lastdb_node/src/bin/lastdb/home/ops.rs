@@ -5,14 +5,15 @@ use std::path::Path;
 use lastdb_api::route::BackupSnapshotRequestRoute;
 use lastdb_api::BackupSnapshotRequest;
 
-use super::catalog::{self, keys_of, split_databases, READ_OUTER};
+use super::catalog::{self, keys_of, split_databases, Endpoint, READ_OUTER};
 use super::flow::Unit;
 use super::records::{has_file, inline_matches, read_records};
 use super::report::{ErasedDatabase, KeptDatabase, Report};
 use super::{Args, Mode};
 use crate::uds_client::describe;
 
-pub(super) fn precheck(src: &Path) -> Result<i32, String> {
+pub(super) fn precheck(path: &Path) -> Result<i32, String> {
+    let src = &Endpoint::connect(path)?;
     let mut total = PrecheckTotal::default();
     let rows = catalog::database_rows(src)?;
     let (_default, owned, _joined) = split_databases(&rows);
@@ -61,8 +62,8 @@ struct FileCounts {
 }
 
 pub(super) fn verify_records(
-    src: &Path,
-    dst: &Path,
+    src: &Endpoint,
+    dst: &Endpoint,
     schema: &str,
     keys: &[(String, Option<String>)],
     sdb: Option<&str>,
@@ -94,8 +95,8 @@ pub(super) fn verify_records(
 
 pub(super) fn erase_old_copies(
     args: &Args,
-    src: &Path,
-    dst: &Path,
+    src: &Endpoint,
+    dst: &Endpoint,
     units: &[Unit],
     report: &mut Report,
 ) -> Result<Vec<String>, String> {
@@ -162,7 +163,7 @@ pub(super) fn erase_old_copies(
     Ok(problems)
 }
 
-fn erase_relay_copy(src: &Path, database_id: &str) -> Result<(), String> {
+fn erase_relay_copy(src: &Endpoint, database_id: &str) -> Result<(), String> {
     let body = BackupSnapshotRequest {
         database: Some(database_id.to_owned()),
         reclaim: false,

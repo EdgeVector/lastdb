@@ -29,6 +29,13 @@ impl Client {
         self.any_build = true;
         self
     }
+
+    /// Use the old app-route namespace for a migration source that advertises app API < 5.
+    #[must_use]
+    pub(crate) fn legacy_app_routes(mut self) -> Self {
+        self.legacy_app_routes = true;
+        self
+    }
 }
 
 /// Refuse route `R` when the daemon on the client's socket is another build. A daemon that
