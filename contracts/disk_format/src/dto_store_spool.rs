@@ -326,9 +326,6 @@ impl SchemaRetentionPolicyRow {
     /// Construct an operator override preserving any prior manifest TTL.
     #[must_use]
     pub fn operator_over(
-        #[serde(default, deserialize_with = "crate::some")]
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "schema", schemars(with = "&Self"))]
         previous: Option<&Self>,
         ttl_seconds: u64,
         mut hash_partitions: Vec<String>,
