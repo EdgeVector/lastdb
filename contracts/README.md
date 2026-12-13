@@ -175,11 +175,10 @@ changes a snapshot, so each moves its contract's number when it lands:
 - `cloud_backup_protocol` holds contract types outside this directory and has no snapshot.
 - Some `disk_format` stored types accept unknown fields or default a missing one, a few stored
   rows have no `disk_format` type, and the manifest sections are listed by hand.
-- The app API mixes two field casings and carries a few fields nothing reads.
-- The list of frozen CLI commands is not generated into a snapshot yet.
-- The share contact code in the node, the `contact` and `recipient_public_key` fields of the
-  database list reply, and the JSON types of the deleted `lastdb share` commands are still here.
-  The sharing app makes its own contact, and nothing reads them.
+- The list of frozen CLI commands is not generated into a snapshot yet, and the CLI does not
+  compare `api_version` with its daemon.
+- `disk_format` still names the key-derivation label and the two contact constants of the
+  share contact code that the node no longer has.
 
 ## Encrypted mailbox
 

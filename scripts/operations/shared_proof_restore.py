@@ -7,7 +7,7 @@ that needs those entries is behind (HTTP 410). It catches up when its node start
 before it serves: it takes the snapshot in place of its store, in the same home.
 
 - member C, stopped before the sweep, catches up when it starts;
-- a third publisher device that joins by `databaseId` after the sweep takes the snapshot before
+- a third publisher device that joins by `database_id` after the sweep takes the snapshot before
   its store opens. A new member D accepts the link after the sweep and before its grant: the
   database waits, with its store closed, and the turn after the grant takes the snapshot and opens
   the store. Neither node restarts;
@@ -170,7 +170,7 @@ def prove_restore(pub, pub3, c, d, nodes, kit):
     pub3.db = pub.db
     booted, pid, joined = boots(pub3), pub3.node.process.pid, {}
     at = position(pub3.out / "node.log")
-    pub3.act(action="create", name="circles", databaseId=pub.db)
+    pub3.act(action="create", name="circles", database_id=pub.db)
     joins_in_place(pub3, booted, pid)
     kit.converge((pub3,), "s1", "before-sweep", pub.key, pub.key)
     installed(pub3, kit, seq)

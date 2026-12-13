@@ -198,13 +198,13 @@ fn schema_name(namespace: &str) -> Result<String, String> {
 fn declare_request(name: &str, namespace: &str) -> AppDeclareSchemaRequest {
     AppDeclareSchemaRequest {
         app_id: namespace.to_owned(),
-        schema: item_schema(name, namespace),
+        schema: item_schema(name),
         intent: None,
         retention: None,
     }
 }
 
-fn item_schema(name: &str, namespace: &str) -> DatabasesSchema {
+fn item_schema(name: &str) -> DatabasesSchema {
     DatabasesSchema {
         name: name.to_owned(),
         descriptive_name: None,
@@ -233,9 +233,6 @@ fn item_schema(name: &str, namespace: &str) -> DatabasesSchema {
         field_hashes: BTreeMap::new(),
         field_versions: BTreeMap::from([("id".into(), 1), ("body".into(), 1)]),
         field_declarations: BTreeMap::new(),
-        identity_hash: None,
-        identity_hash_algo_version: None,
-        owner_app_id: Some(namespace.to_owned()),
     }
 }
 

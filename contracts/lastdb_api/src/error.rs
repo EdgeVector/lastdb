@@ -1,6 +1,6 @@
 //! The one error envelope of every route, its closed error codes, and typed error detail.
 //!
-//! Every refusal on the app socket and on the owner socket, at every status (404 and 405
+//! Every refusal on the app socket and on the owner socket, at every status (404
 //! included), is one [`ErrorEnvelope`]. There is no plain-text error and no other error shape.
 
 use serde::{Deserialize, Serialize};
@@ -66,7 +66,6 @@ error_codes! {
     CasConflict = "cas_conflict",
     FieldValueTooLarge = "field_value_too_large",
     UnknownFields = "unknown_fields",
-    UdsWorkerQueueFull = "uds_worker_queue_full",
 }
 
 /// Runs in all, the first one included, of a call a client sends again after a retryable refusal.
@@ -94,7 +93,6 @@ impl ErrorCode {
                 | Self::SchemaBlocked
                 | Self::WriteResourceLimit
                 | Self::CompactionBehind
-                | Self::UdsWorkerQueueFull
         )
     }
 
@@ -123,8 +121,7 @@ impl ErrorCode {
             | Self::ShareConfigurationUnconfirmed
             | Self::SchemaBlocked
             | Self::WriteResourceLimit
-            | Self::CompactionBehind
-            | Self::UdsWorkerQueueFull => 503,
+            | Self::CompactionBehind => 503,
             Self::StorageFull => 507,
             Self::Internal => 500,
         }
@@ -138,7 +135,7 @@ impl ErrorCode {
             Self::Upgrading => Some(crate::limits::UPGRADING_RETRY_AFTER_MS.div_ceil(1000)),
             Self::BirthPending => Some(crate::limits::BIRTH_PENDING_RETRY_SECS),
             Self::KeyFilling => Some(crate::limits::KEY_FILLING_RETRY_SECS),
-            Self::SchemaBlocked | Self::Busy | Self::UdsWorkerQueueFull => Some(1),
+            Self::SchemaBlocked | Self::Busy => Some(1),
             Self::WriteResourceLimit | Self::CompactionBehind => Some(2),
             Self::ShareConfigurationUnconfirmed => Some(crate::limits::SHARE_RETRY_AFTER_SECS),
             _ => None,

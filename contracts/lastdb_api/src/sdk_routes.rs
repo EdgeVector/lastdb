@@ -19,8 +19,8 @@ pub struct VersionReply {
     pub ok: bool,
     pub api_version: u32,
     pub build: String,
-    pub capabilities: BTreeMap<String, bool>,
-    pub extensions: Vec<String>,
+    pub capabilities: Vec<crate::version::Capability>,
+    pub extensions: Vec<crate::version::Extension>,
     pub instance_id: String,
     /// The one app API version this node binds.
     pub app_api_version: u32,
@@ -71,11 +71,7 @@ pub struct SchemaDetailReply {
 #[serde(deny_unknown_fields)]
 pub struct CreateDatabaseRequest {
     pub name: String,
-    #[serde(
-        rename = "databaseId",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     #[serde(deserialize_with = "crate::some")]
     pub database_id: Option<String>,

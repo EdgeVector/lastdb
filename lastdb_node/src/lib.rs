@@ -37,7 +37,6 @@ pub(crate) mod personal_identity;
 pub(crate) mod personal_seal;
 pub mod prepare_stop;
 pub mod profile;
-pub mod share_invitation;
 pub(crate) mod share_link;
 pub mod shutdown;
 pub mod snapshot_move;

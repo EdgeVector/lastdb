@@ -45,14 +45,14 @@ fn error_status_codes() -> Value {
 
 fn status_note(status: u16) -> &'static str {
     match status {
-        400 => "unknown_fields: a request or mutation names fields its type does not have. read_resource_limit: a read over its resource limit. key_filling: a read through an alternate key that is still being filled, after the node's 10 second wait (Retry-After on a whole-request refusal; an item of a /v1/read list carries the code only). invalid_share_configuration: the share configuration is refused.",
+        400 => "invalid_request: also a known path with another method, and an HTTP version other than 1.0 and 1.1. unknown_fields: a request or mutation names a field, an action or another name its type does not have, on both sockets. read_resource_limit: a read over its resource limit. key_filling: a read through an alternate key that is still being filled, after the node's 10 second wait (Retry-After on a whole-request refusal; an item of a /v1/read list carries the code only). invalid_share_configuration: the share configuration is refused.",
         402 => "payment_required: the cloud account must pay before this call.",
         403 => "not_record_creator: a submit member's change to a record another node created, refused by this node before it is sent.",
         404 => "not_found, also for an unknown route. schema_absent: a schema name that no schema on this node has.",
         409 => "no_cloud_account: a share call with no cloud account. expected_state_mismatch: a proposal whose expected record state this node's replica does not have. cas_conflict: a write condition did not hold. version_mismatch: the app declares another app API version than this node serves.",
-        413 => "field_value_too_large: a record over the record cap.",
+        413 => "too_large: a request body or request headers over the limit. field_value_too_large: a record over the record cap.",
         500 => "message is replaced with \"internal error\".",
-        503 => "upgrading: a write refused while a prepare-stop hold is set. birth_pending: a write or schema declaration on a joined database before its birth arrived. share_configuration_unconfirmed: the share configuration or a signed grant is not confirmed yet. uds_worker_queue_full: owner socket only. Each carries Retry-After.",
+        503 => "upgrading: a write refused while a prepare-stop hold is set. birth_pending: a write or schema declaration on a joined database before its birth arrived. share_configuration_unconfirmed: the share configuration or a signed grant is not confirmed yet. busy: also a full worker queue, on both sockets. Each carries Retry-After.",
         _ => "",
     }
 }

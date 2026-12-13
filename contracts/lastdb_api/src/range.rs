@@ -21,7 +21,8 @@ pub struct RangePrefix {
     pub prefix: String,
 }
 
-/// Ranges under one hash from start through end.
+/// Ranges under one hash from start up to end. start is included and end is not: the one
+/// convention of every range form.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]

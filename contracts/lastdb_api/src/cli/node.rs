@@ -1,5 +1,5 @@
 //! `lastdb` CLI `--json` outputs of the home and device commands: `setup`, `telemetry status`,
-//! `pair`, `share contact` and `share verify-contact`, and the node rows of `lastdb dev`.
+//! `pair`, and the node rows of `lastdb dev`.
 
 use serde::{Deserialize, Serialize};
 
@@ -141,24 +141,6 @@ pub struct PairCanaryJson {
     pub object: String,
 }
 
-/// `lastdb share verify-contact`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct ShareVerifiedContactJson {
-    pub contact_code: String,
-    pub node_key: String,
-}
-
-/// `lastdb share contact`: the file the contact was written to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct ShareContactJson {
-    pub contact: String,
-    pub recipient_public_key: String,
-}
-
 /// One node of `lastdb dev status --json` (`nodes`), composed by `scripts/dev/session.py`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -195,7 +177,5 @@ pub(crate) fn register_schemas(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<PairQrDoneJson>();
     let _ = generator.subschema_for::<PairCodeJson>();
     let _ = generator.subschema_for::<PairCanaryJson>();
-    let _ = generator.subschema_for::<ShareVerifiedContactJson>();
-    let _ = generator.subschema_for::<ShareContactJson>();
     let _ = generator.subschema_for::<DevSessionNodeJson>();
 }

@@ -86,6 +86,20 @@ pub const MAX_SCHEMA_NAME_BYTES: usize = 128;
 pub const MAX_EXTENSION_NAME_BYTES: usize = 40;
 /// Maximum byte length of a database selector (`DatabaseName` / `DatabaseSelector`).
 pub const MAX_DATABASE_SELECTOR_BYTES: usize = 64;
+/// The characters of a database selector: ASCII letters, digits, hyphen and underscore.
+pub const DATABASE_SELECTOR_PATTERN: &str = "^[A-Za-z0-9_-]+$";
+/// The characters of a schema or extension name in an app manifest or listing.
+pub const MANIFEST_NAME_PATTERN: &str = "^[A-Za-z0-9_./-]+$";
+/// An app id: 1 to 40 lowercase ASCII letters, digits or hyphens.
+pub const APP_ID_PATTERN: &str = "^[a-z0-9-]{1,40}$";
+/// 64 lowercase hex characters: a node key, a database id, an entry hash.
+pub const HEX_64_PATTERN: &str = "^[0-9a-f]{64}$";
+/// A lowercase hyphenated UUID: the `Idempotency-Key` of a write.
+pub const UUID_PATTERN: &str = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+/// Visible ASCII: the `Idempotency-Key` of a database create or grant.
+pub const VISIBLE_ASCII_PATTERN: &str = "^[!-~]+$";
+/// A process id above 1, in decimal: `X-LastDB-Consumer-Pid`.
+pub const PROCESS_ID_PATTERN: &str = "^([2-9]|[1-9][0-9]+)$";
 /// Maximum byte length of an inline file attached to a record (64 KiB).
 pub const MAX_INLINE_FILE_BYTES: usize = 64 * 1024;
 /// Maximum byte length of an owner `file_dir` or grant `data` directory path.

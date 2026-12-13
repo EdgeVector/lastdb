@@ -317,8 +317,8 @@ fn parse_error(body: &[u8], error: &serde_json::Error) -> HostError {
                 })
         });
     match refused {
-        Some((index, error)) => bad(format!("mutation {index}: {error}")).at(index),
-        None => bad(format!("invalid /v1/write body: {error}")),
+        Some((index, error)) => super::refused_body(format!("mutation {index}: {error}")).at(index),
+        None => super::refused_body(format!("invalid /v1/write body: {error}")),
     }
 }
 

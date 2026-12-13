@@ -132,6 +132,9 @@ pub const EVENTS: &[EventSpec] = &[
     ),
     ev("app_upgrade", &[]),
     ev("app_uninstall", &[]),
+    // No build at this commit sends the two share events or the `share` command name. They
+    // stay in the list because released builds still send them and LastDB Cloud refuses an
+    // event that is not listed.
     ev(
         "share_link_created",
         &[en("role", &["read", "write", "submit", "other"])],

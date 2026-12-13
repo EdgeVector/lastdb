@@ -7,7 +7,7 @@ use fold_db::schema::{
     SchemaError, SchemaRetentionPolicy,
 };
 use lastdb_api::schema_def::{RetentionSourceManifest, RetentionStillRunning};
-use lastdb_api::tags::{ConstFalse, NullValue};
+use lastdb_api::tags::ConstFalse;
 use lastdb_api::{
     AppDeclareRetention, AppDeclareRetentionApplied, AppDeclareRetentionStillRunning,
     RetentionChange, RetentionStatus,
@@ -162,9 +162,7 @@ async fn still_running(
             status: RetentionStillRunning,
             ttl_seconds: m_ttl,
             anchor: anchor.to_owned(),
-            notes: Vec::new(),
             warnings: vec![warn],
-            blocked: NullValue,
         },
     )))
 }

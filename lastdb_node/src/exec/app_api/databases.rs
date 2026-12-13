@@ -72,11 +72,7 @@ async fn run(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> Result<UdsRe
     Ok(match request {
         DatabasesRequest::List(_) => {
             let reply = owner(ctx, budget, database_owned::list(ctx, host)).await?;
-            ok::<DatabasesRoute>(super::databases_contact::list_with_contact(
-                reply,
-                bound.as_deref(),
-                host,
-            )?)
+            ok::<DatabasesRoute>(bound_list(reply, bound.as_deref()))
         }
         DatabasesRequest::Create(request) => {
             let body = create_body(request)?;
@@ -260,4 +256,19 @@ pub(super) fn database_id(
         Some(_) => Err(bad("invalid database identifier")),
         None => Ok(host.owned.default_id().to_owned()),
     }
+}
+
+/// The database list of one socket. A bound app socket sees only its database, as the
+/// default one.
+fn bound_list(
+    mut reply: lastdb_api::DatabasesListReply,
+    bound: Option<&str>,
+) -> lastdb_api::DatabasesListReply {
+    if let Some(bound) = bound {
+        reply.databases.retain(|row| row.id == bound);
+        if let Some(row) = reply.databases.first_mut() {
+            row.default = Some(true);
+        }
+    }
+    reply
 }

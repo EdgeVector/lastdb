@@ -109,7 +109,7 @@ macro_rules! routes {
             }
         )+
 
-        /// Every route of both sockets: the 6 app routes first, then the 49 owner routes.
+        /// Every route of both sockets: the 7 app routes first, then the 49 owner routes.
         pub const ROUTES: &[RouteInfo] = &[$(<$marker as Route>::INFO),+];
 
         /// Register the request and response schemas of every route of `surface`.

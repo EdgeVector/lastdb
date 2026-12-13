@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::define_literal_tag;
 use crate::owner_db::DbRetentionPolicy;
-use crate::tags::{ConstFalse, NullValue};
+use crate::tags::ConstFalse;
 #[cfg(feature = "schema")]
 use crate::types::Nullable;
 
@@ -62,9 +62,8 @@ impl schemars::JsonSchema for DefinitionIdText {
 pub use crate::schema_parts::*;
 
 /// The declared schema in the stored list form: fields is a list of names and each field's
-/// type is in field_types. record_keys is required. The node recomputes identity_hash and
-/// identity_hash_algo_version and sets owner_app_id to the namespace; seed-system refuses
-/// owner_app_id.
+/// type is in field_types. record_keys is required. A declaration does not carry
+/// identity_hash, identity_hash_algo_version or owner_app_id: the node computes them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -107,21 +106,6 @@ pub struct DatabasesSchema {
     pub field_versions: BTreeMap<String, u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub field_declarations: BTreeMap<String, String>,
-    /// Ignored on declare: the node recomputes it.
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    pub identity_hash: Option<String>,
-    /// Ignored on declare: the node recomputes it.
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "u32"))]
-    pub identity_hash_algo_version: Option<u32>,
-    /// Ignored on declare: the node sets it to the namespace. Must be absent on seed-system.
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    pub owner_app_id: Option<String>,
 }
 
 /// Declare a stored definition struct: the fields every stored form shares, then `$extra`.
@@ -255,10 +239,6 @@ stored_definition! {
         #[cfg_attr(feature = "schema", schemars(with = "Nullable<BTreeMap<String, SchemaFieldKey>>"))]
         pub field_keys: Option<Option<BTreeMap<String, SchemaFieldKey>>>,
         pub state: SchemaState,
-        /// Always null: the listing does not count records.
-        pub record_count: NullValue,
-        /// Always null.
-        pub has_data: NullValue,
         /// With include_definition_ids. The portable definition id, 64 lowercase hex characters; null when it cannot be computed.
         #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::types::present")]
         #[cfg_attr(feature = "schema", schemars(with = "DefinitionIdText"))]
@@ -330,11 +310,7 @@ pub struct AppDeclareRetentionStillRunning {
     pub status: RetentionStillRunning,
     pub ttl_seconds: u64,
     pub anchor: String,
-    /// Always empty.
-    #[cfg_attr(feature = "schema", schemars(extend("maxItems" = 0)))]
-    pub notes: Vec<String>,
     pub warnings: Vec<String>,
-    pub blocked: NullValue,
 }
 
 /// The retention result of a declaration.

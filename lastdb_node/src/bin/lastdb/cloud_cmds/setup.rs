@@ -175,7 +175,7 @@ fn account_from_seed_bytes(seed: &[u8]) -> Result<(Ed25519KeyPair, AccountId), S
 
 pub(super) fn daemon_socket(data_dir_explicit: bool, home: &Path) -> PathBuf {
     (!data_dir_explicit)
-        .then(|| std::env::var_os("LASTDB_SOCKET_PATH"))
+        .then(|| std::env::var_os(lastdb_api::limits::sockets::SOCKET_RULE.path_env))
         .flatten()
         .filter(|value| !value.is_empty())
         .and_then(|value| lastdb_node::profile::paths::expand_tilde_path(value).ok())

@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use super::managed_manifest::{InstallPlan, InstallStep};
 use super::str_err;
 use crate::app_run::{self, AppSandboxContext, ENV_BOUND_APP_SOCKETS};
+use lastdb_api::LaunchEnvironment;
 use crate::app_sandbox::{self, SandboxSpec, ENV_IN_APP_SANDBOX};
 
 #[path = "managed_step_log.rs"]
@@ -279,25 +280,25 @@ fn configure_restricted_env(
     phase: StepPhase,
     sandboxed: bool,
 ) {
-    cmd.env("LASTDB_HOME", step_paths.probe_home.path())
+    cmd.env(LaunchEnvironment::LASTDB_HOME, step_paths.probe_home.path())
         .env("LASTDB_DATA_DIR", step_paths.probe_home.path())
-        .env("LASTDB_APP_DATA", &step_paths.ctx.paths.data_dir)
-        .env("TMPDIR", &step_paths.tmp)
+        .env(LaunchEnvironment::LASTDB_APP_DATA, &step_paths.ctx.paths.data_dir)
+        .env(LaunchEnvironment::TMPDIR, &step_paths.tmp)
         .env_remove("LASTDB_SOCKET");
     if phase == StepPhase::Registered {
-        cmd.env("LASTDB_APP", app);
+        cmd.env(LaunchEnvironment::LASTDB_APP, app);
         if step_paths.has_access
             && (step_paths.ctx.paths.bound || app_sandbox::allow_home_app_socket_fallback())
         {
-            cmd.env("LASTDB_SOCKET_PATH", &step_paths.ctx.paths.socket);
+            cmd.env(LaunchEnvironment::LASTDB_SOCKET_PATH, &step_paths.ctx.paths.socket);
         } else {
-            cmd.env_remove("LASTDB_SOCKET_PATH");
+            cmd.env_remove(LaunchEnvironment::LASTDB_SOCKET_PATH);
         }
         if let Some(bound_sockets) = &step_paths.ctx.bound_sockets_env {
             cmd.env(ENV_BOUND_APP_SOCKETS, bound_sockets);
         }
     } else {
-        cmd.env_remove("LASTDB_SOCKET_PATH")
+        cmd.env_remove(LaunchEnvironment::LASTDB_SOCKET_PATH)
             .env_remove(ENV_BOUND_APP_SOCKETS);
     }
     if sandboxed {

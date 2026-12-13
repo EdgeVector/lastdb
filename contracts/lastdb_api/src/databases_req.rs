@@ -107,11 +107,7 @@ pub struct DatabasesCreateRequest {
     pub action: ActionCreate,
     pub name: String,
     /// A 64-character lowercase hex database id. Join a database another device of this owner created. Takes no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After.
-    #[serde(
-        rename = "databaseId",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     #[serde(deserialize_with = "crate::some")]
     pub database_id: Option<String>,
