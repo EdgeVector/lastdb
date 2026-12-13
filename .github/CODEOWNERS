@@ -9,7 +9,6 @@
 /.github/workflows/sdk-release.yml @shiba4life @iceh6
 /contracts/ @shiba4life @iceh6
 /app_identity_crypto/ @shiba4life @iceh6
-/cloud_backup_protocol/ @shiba4life @iceh6
 /scripts/ci/check_contracts.py @shiba4life @iceh6
 /scripts/ci/sync_contracts.py @shiba4life @iceh6
 /scripts/lints/api_surface.py @shiba4life @iceh6

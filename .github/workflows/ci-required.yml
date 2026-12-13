@@ -7,7 +7,7 @@ name: CI required
 # proof, device pairing proof, embedded node proof, app contract conformance (every request and reply checked
 # against the contract, including shared databases), schema advisor CLI proof, upgrade proof, the contract
 # snapshots with the one API_VERSION rule, and
-# cloud_backup_protocol vs deployed LastDB Cloud prod-relay-source. No job installs or
+# the Cloud API document vs deployed LastDB Cloud prod-relay-source. No job installs or
 # checks out an app. The single required check is the `ci-required` job at the bottom.
 
 on:
@@ -159,7 +159,7 @@ jobs:
             -- -D warnings
       - name: cargo clippy (domain & canonical contract libs)
         run: >-
-          cargo clippy --locked -p schema_service_core -p app_identity_crypto -p cloud_backup_protocol
+          cargo clippy --locked -p schema_service_core -p app_identity_crypto
           -p mutation_log -p disk_format -p encrypted_mailbox -p lastdb_cloud_api -p lastdb_api -p lastdb_api_openapi -p openapi_emit -p relay_protocol -p usage_events --lib
           -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
       - name: cargo clippy (canonical contracts with optional features)

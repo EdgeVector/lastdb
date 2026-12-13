@@ -186,46 +186,77 @@
       },
       "CloudApiError": {
         "additionalProperties": false,
-        "description": "Shared non-2xx / refusal JSON error envelope returned by LastDB Cloud account and registry APIs.",
+        "description": "The refusal body of every LastDB Cloud API route, at every non-2xx status.\n\n`code` decides what a client does. `field` names the request field or the check that\nrefused, from a fixed set per route (for example [`crate::mailbox::QUOTA_BYTES_FIELD`]).\n`error` and `message` are text for a person; a client shows them and never matches them.",
         "properties": {
           "check": {
+            "description": "App registry: which publish check refused (`signature`, `account`, ...).",
             "type": [
               "string",
               "null"
             ]
           },
           "code": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "$ref": "#/components/schemas/CloudErrorCode",
+            "description": "The refusal, from the closed list."
           },
           "error": {
+            "description": "Text for a person.",
             "type": [
               "string",
               "null"
             ]
           },
           "field": {
+            "description": "The request field or the check that refused.",
             "type": [
               "string",
               "null"
             ]
           },
           "message": {
+            "description": "Text for a person. The mailbox routes repeat `error` here.",
             "type": [
               "string",
               "null"
             ]
           },
           "ok": {
+            "description": "Always `false` when present.",
             "type": [
               "boolean",
               "null"
             ]
           }
         },
+        "required": [
+          "code"
+        ],
         "type": "object"
+      },
+      "CloudErrorCode": {
+        "description": "Every refusal code of the LastDB Cloud API. The list is closed: a code that is not\nhere does not decode.\n\nThe wire spellings are the ones the services answer. The account API spells its\ncodes in capitals, the mailbox and the app registry in lower case; one code is one\nspelling.",
+        "enum": [
+          "AUTH_FAILED",
+          "PAID_ACCOUNT_REQUIRED",
+          "NOT_FOUND",
+          "CONFLICT",
+          "VALIDATION_ERROR",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE",
+          "invalid_request",
+          "rate_limited",
+          "already_exists",
+          "forbidden",
+          "unavailable",
+          "not_found",
+          "app_api_version_mismatch",
+          "app_not_found",
+          "invalid_app_manifest",
+          "listing_not_found",
+          "version_not_found",
+          "stale_publisher_key"
+        ],
+        "type": "string"
       },
       "Dependencies": {
         "description": "Dependency declaration: app ids mapped to npm-compatible version ranges.",
@@ -592,195 +623,6 @@
           "read",
           "write",
           "extensions"
-        ],
-        "type": "object"
-      },
-      "InterfaceListDoc": {
-        "additionalProperties": false,
-        "description": "Signed app interface list served at `GET /v1/lists/{channel}/api/{api_version}.json`\nand `GET /v1/lists/private/{prefix}/{channel}/api/{api_version}.json`.",
-        "properties": {
-          "api_version": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "apps": {
-            "items": {
-              "$ref": "#/components/schemas/InterfaceListEntry"
-            },
-            "type": "array"
-          },
-          "channel": {
-            "type": "string"
-          },
-          "environment": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "expires_at": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "generated_at": {
-            "type": "string"
-          },
-          "key_rotations": {
-            "items": {
-              "$ref": "#/components/schemas/SignedAppKeyRotation"
-            },
-            "type": "array"
-          },
-          "list_version": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "releases": {
-            "items": {
-              "$ref": "#/components/schemas/InterfaceListEntry"
-            },
-            "type": "array"
-          },
-          "revocations": {
-            "items": {
-              "$ref": "#/components/schemas/SignedAppRevocation"
-            },
-            "type": "array"
-          },
-          "seq": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "tarballs": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/RegistryTarballMeta"
-            },
-            "type": "object"
-          }
-        },
-        "required": [
-          "list_version",
-          "channel",
-          "api_version",
-          "generated_at",
-          "seq",
-          "apps"
-        ],
-        "type": "object"
-      },
-      "InterfaceListEntry": {
-        "additionalProperties": false,
-        "description": "One publisher-signed release, parameterized by the dependency wire grammar.\n\nClosed: unknown fields refuse the entry (and the catalogue that carries it).",
-        "properties": {
-          "access": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/InterfaceAccess"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "api_version": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "app_id": {
-            "type": "string"
-          },
-          "app_version": {
-            "type": "string"
-          },
-          "audience": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "channel": {
-            "type": "string"
-          },
-          "dependencies": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "description": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "indexer": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "indexers": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "lastdb_build": {
-            "type": "string"
-          },
-          "published_at": {
-            "type": "string"
-          },
-          "publisher_account": {
-            "type": "string"
-          },
-          "publisher_delegation": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/PublisherDelegation"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "publisher_key": {
-            "type": "string"
-          },
-          "publisher_sig": {
-            "type": "string"
-          },
-          "sha": {
-            "type": "string"
-          },
-          "source": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "app_id",
-          "channel",
-          "app_version",
-          "source",
-          "sha",
-          "api_version",
-          "lastdb_build",
-          "publisher_account",
-          "publisher_key",
-          "publisher_sig",
-          "status",
-          "published_at"
         ],
         "type": "object"
       },
@@ -1429,19 +1271,19 @@
       },
       "RankLinksDto": {
         "additionalProperties": false,
-        "description": "Link counts in a signed rank document.",
+        "description": "Link counts in a signed rank document. Every counter is required.",
         "properties": {
           "adoption": {
             "minimum": 0,
             "type": "integer"
           },
           "dependency": {
-            "description": "Legacy wire counter for deployed readers. Current producers always emit zero.",
+            "description": "Always zero. Dependencies give no rank.",
             "minimum": 0,
             "type": "integer"
           },
           "indexer": {
-            "description": "Schema-owner opted-in indexer links. Historical signed ranks omit this counter.",
+            "description": "Schema-owner opted-in indexer links.",
             "minimum": 0,
             "type": "integer"
           },
@@ -1453,7 +1295,8 @@
         "required": [
           "dependency",
           "reader_writer",
-          "adoption"
+          "adoption",
+          "indexer"
         ],
         "type": "object"
       },
@@ -1957,7 +1800,7 @@
       },
       "VersionedInterfaceListDoc": {
         "additionalProperties": false,
-        "description": "Signed app interface list served at `GET /v1/lists/{channel}/api/{api_version}.json`\nand `GET /v1/lists/private/{prefix}/{channel}/api/{api_version}.json`.",
+        "description": "The signed app catalogue: the payload of a [`SignedInterfaceListEnvelope`]\n(`releases.signed.json`). `list_version` is [`INTERFACE_RELEASE_LIST_VERSION`].",
         "properties": {
           "api_version": {
             "minimum": 0,
@@ -2032,7 +1875,7 @@
       },
       "VersionedInterfaceListEntry": {
         "additionalProperties": false,
-        "description": "One publisher-signed release, parameterized by the dependency wire grammar.\n\nClosed: unknown fields refuse the entry (and the catalogue that carries it).",
+        "description": "One publisher-signed release of a catalogue.\n\nClosed: unknown fields refuse the entry (and the catalogue that carries it).",
         "properties": {
           "access": {
             "oneOf": [
@@ -2194,7 +2037,7 @@
   "info": {
     "description": "Generated from the lastdb_cloud_api crate by `cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi`. Do not edit: change the types under `contracts/lastdb_cloud_api`. Covers LastDB Cloud account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{address}` and `GET /d/{address}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration. Every request object and every reply object is closed: an unknown field is refused.",
     "title": "LastDB Cloud API (non-relay)",
-    "version": "1"
+    "version": "2"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -2788,7 +2631,7 @@
     },
     "/mailbox/v1/invite-upload": {
       "post": {
-        "description": "Contract only. No account. The caller presents the raw voucher and request address. LastDB Cloud hashes the voucher, verifies that the stored hash is unused, unexpired, and bound to `address`, atomically burns it and reserves write-once `m/<address>`, and returns one presigned PUT for `m/<address>` with `If-None-Match: *`, at most 65536 bytes, bound to `size` and `sha256`, valid for 300 seconds. A later upload with the same voucher is rejected, and an existing object at `m/<address>` answers HTTP 409 `already_exists`.",
+        "description": "Contract only. No account. The caller presents the raw voucher and request address. LastDB Cloud hashes the voucher, verifies that the stored hash is unused, unexpired, and bound to `address`, atomically burns it and reserves write-once `m/<address>`, and returns one presigned PUT for `m/<address>` with `If-None-Match: *`, at most 65536 bytes, bound to `size` and `sha256`, valid for 300 seconds. A later upload with the same voucher is rejected, and an existing object at `m/<address>` is refused with code `already_exists`.",
         "operationId": "mailboxInviteUpload",
         "requestBody": {
           "content": {
@@ -2868,7 +2711,7 @@
     },
     "/mailbox/v1/upload": {
       "post": {
-        "description": "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned HTTPS PUT for the object key of `kind` and `address`. The URL is valid for 300 seconds and is bound to `size` and `sha256`. Mailbox objects are at most 65536 bytes, use key `m/<address>`, and are write-once: any upload to an `m/<address>` that already exists is rejected atomically with HTTP 409 `already_exists`, and presigned `m/` PUTs enforce `If-None-Match: *`. A deliver object is at most 10485760 bytes, uses key `d/<address>`, and while live is bound to its creating account: same-account uploads overwrite the object and restart its retention window, while a cross-account overwrite is rejected with HTTP 403. Over quota answers HTTP 429 `rate_limited` with field `quota.bytes`. Public reads use GET /m/{address} and GET /d/{address} against the environment's `mailbox_origin` (`lastdb_node/environments.json` and runtime DEV config).",
+        "description": "Contract only; no handler is deployed by this change. An authenticated account that is currently paid receives one presigned HTTPS PUT for the object key of `kind` and `address`. The URL is valid for 300 seconds and is bound to `size` and `sha256`. Mailbox objects are at most 65536 bytes, use key `m/<address>`, and are write-once: any upload to an `m/<address>` that already exists is refused atomically with code `already_exists`, and presigned `m/` PUTs enforce `If-None-Match: *`. A deliver object is at most 10485760 bytes, uses key `d/<address>`, and while live is bound to its creating account: same-account uploads overwrite the object and restart its retention window, while a cross-account overwrite is refused with code `forbidden` and field `address`. Over quota is refused with code `rate_limited` and field `quota.bytes`. A `size` over the cap is refused with code `invalid_request` and field `size.max`. Public reads use GET /m/{address} and GET /d/{address} against the environment's `mailbox_origin` (`lastdb_node/environments.json` and runtime DEV config).",
         "operationId": "mailboxUpload",
         "requestBody": {
           "content": {
@@ -3497,112 +3340,6 @@
         "summary": "Check app registry API health, active environment, and deployed commit"
       }
     },
-    "/v1/lists/private/{prefix}/{channel}/api/{api_version}.json": {
-      "get": {
-        "operationId": "registryPrivateList",
-        "parameters": [
-          {
-            "description": "32-character lowercase hex owner private list prefix",
-            "in": "path",
-            "name": "prefix",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Release channel (stable | next)",
-            "in": "path",
-            "name": "channel",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "App API major version (e.g. 1)",
-            "in": "path",
-            "name": "api_version",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InterfaceListDoc"
-                }
-              }
-            },
-            "description": "Fetch signed private app interface list"
-          },
-          "403": {
-            "description": "Object absent or inaccessible"
-          },
-          "404": {
-            "description": "Object absent"
-          }
-        },
-        "summary": "Fetch signed private app interface list"
-      }
-    },
-    "/v1/lists/private/{prefix}/{channel}/api/{api_version}.json.sig": {
-      "get": {
-        "operationId": "registryPrivateListSig",
-        "parameters": [
-          {
-            "description": "32-character lowercase hex owner private list prefix",
-            "in": "path",
-            "name": "prefix",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Release channel (stable | next)",
-            "in": "path",
-            "name": "channel",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "App API major version (e.g. 1)",
-            "in": "path",
-            "name": "api_version",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IndexSignatureEnvelope"
-                }
-              }
-            },
-            "description": "Fetch Ed25519 signature envelope for private app interface list"
-          },
-          "403": {
-            "description": "Object absent or inaccessible"
-          },
-          "404": {
-            "description": "Object absent"
-          }
-        },
-        "summary": "Fetch Ed25519 signature envelope for private app interface list"
-      }
-    },
     "/v1/lists/private/{prefix}/{channel}/api/{api_version}/releases.json": {
       "get": {
         "operationId": "registryPrivateReleaseList",
@@ -3760,94 +3497,6 @@
           }
         },
         "summary": "Fetch atomic versioned catalogue and signature"
-      }
-    },
-    "/v1/lists/{channel}/api/{api_version}.json": {
-      "get": {
-        "operationId": "registryList",
-        "parameters": [
-          {
-            "description": "Release channel (stable | next)",
-            "in": "path",
-            "name": "channel",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "App API major version (e.g. 1)",
-            "in": "path",
-            "name": "api_version",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InterfaceListDoc"
-                }
-              }
-            },
-            "description": "Fetch signed public app interface list"
-          },
-          "403": {
-            "description": "Object absent or inaccessible"
-          },
-          "404": {
-            "description": "Object absent"
-          }
-        },
-        "summary": "Fetch signed public app interface list"
-      }
-    },
-    "/v1/lists/{channel}/api/{api_version}.json.sig": {
-      "get": {
-        "operationId": "registryListSig",
-        "parameters": [
-          {
-            "description": "Release channel (stable | next)",
-            "in": "path",
-            "name": "channel",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "App API major version (e.g. 1)",
-            "in": "path",
-            "name": "api_version",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IndexSignatureEnvelope"
-                }
-              }
-            },
-            "description": "Fetch Ed25519 signature envelope for public app interface list"
-          },
-          "403": {
-            "description": "Object absent or inaccessible"
-          },
-          "404": {
-            "description": "Object absent"
-          }
-        },
-        "summary": "Fetch Ed25519 signature envelope for public app interface list"
       }
     },
     "/v1/lists/{channel}/api/{api_version}/releases.json": {
