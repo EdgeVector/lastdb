@@ -50,6 +50,7 @@ pub(in crate::upgrade) enum Drain {
 /// the spool holds.
 pub(in crate::upgrade) fn prepare_stop(socket: &Path) -> Drain {
     let reply = Client::at(socket)
+        .any_build()
         .timeout(Duration::from_secs(180))
         .call::<SystemPrepareStopRoute>(&PrepareStopRequest::default());
     match reply {
@@ -105,6 +106,7 @@ fn drained_reply(reply: PrepareStopReply) -> Result<Drained, String> {
 /// is already gone, has nothing to cancel.
 pub(in crate::upgrade) fn cancel_stop(socket: &Path) {
     let _ = Client::at(socket)
+        .any_build()
         .timeout(SOCKET_TIMEOUT)
         .get::<SystemPrepareStopCancelRoute>();
 }

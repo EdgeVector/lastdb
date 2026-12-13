@@ -25,7 +25,7 @@ fn busy() -> Outcome {
 
 pub(super) fn running(paths: &Paths) -> Result<Running, String> {
     let version = paths.link_version(&paths.current()).ok_or_else(|| {
-        "current does not name a program folder under programs/; run 'lastdb service install' or 'lastdb service adopt --label <label>' first"
+        "current does not name a program folder under programs/; run 'lastdb setup' first"
             .to_string()
     })?;
     let release = read_release(&paths.program(&version));
@@ -239,7 +239,6 @@ fn release_flow(
         to: staged.version,
         trigger: "manual",
         accept_behind: args.accept_backup_behind,
-        adopt: false,
         reject_from: false,
     }
     .run();
@@ -288,7 +287,6 @@ fn pair(
         to: staged.version,
         trigger: "manual",
         accept_behind,
-        adopt: false,
         reject_from: false,
     }
     .run())
@@ -321,7 +319,6 @@ fn rollback(paths: &Paths, cfg: &Config, accept_behind: bool) -> Result<Outcome,
         to: previous,
         trigger: "manual",
         accept_behind,
-        adopt: false,
         reject_from: true,
     }
     .run())

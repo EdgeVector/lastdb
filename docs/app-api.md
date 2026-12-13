@@ -27,7 +27,7 @@ Versions:
 
 | Constant | Value | Meaning |
 |---|---|---|
-| `API_VERSION` | 66 | The version of the owner socket and the CLI of one LastDB build. The `lastdb` CLI and the daemon are one build and agree on it. An app and an SDK do not check it. |
+| `API_VERSION` | 67 | The version of the owner socket and the CLI of one LastDB build. The `lastdb` CLI and the daemon are one build and agree on it. An app and an SDK do not check it. |
 | `APP_API_VERSION` | 3 | The version of the app contract (`/v1/read`, `/v1/write`, the extension mechanism). An app declares it as `app_api_version` in `lastdb-app.json`; a node registers no app that declares another version. It is the only version an app or an SDK checks. |
 
 Both live in `contracts/lastdb_api/src/version.rs`. There is no supported range
@@ -922,7 +922,7 @@ adds it to the list and proves it from then on.
 
 ## Versions and listings
 
-`API_VERSION` (66) and `APP_API_VERSION` (3) live in
+`API_VERSION` (67) and `APP_API_VERSION` (3) live in
 `contracts/lastdb_api/src/version.rs`. An app asks `GET /v1/version`, on its own
 socket. The `AppVersionReply` carries the app API version, the node key, the
 build, and the closed lists of capabilities and extensions. It does not carry
@@ -946,7 +946,7 @@ The owner socket alone serves `GET /api/version`. Its `VersionReply` adds
 ```json
 {
   "ok": true,
-  "api_version": 66,
+  "api_version": 67,
   "build": "lastdb 0.0.0",
   "capabilities": ["atomic_owned_mutations_v1", "owned_app_schemas_v1"],
   "extensions": ["app_bind", "changes", "databases", "mailbox"],

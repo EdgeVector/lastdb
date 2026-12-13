@@ -122,6 +122,20 @@ fn telemetry_home_from_args() -> Option<std::path::PathBuf> {
 }
 
 fn main() {
+    // The contracts job of CI reads the frozen command list from the program that ships.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == cli_defs::frozen::EMIT_ARGUMENT)
+    {
+        match cli_defs::frozen::frozen_list_json() {
+            Ok(list) => println!("{list}"),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     // Before any event. The daemon installs the same resolver when it pins the home.
     lastdb_node::cloud::install_usage_credentials_resolver();
     observability::set_service_name("lastdb");

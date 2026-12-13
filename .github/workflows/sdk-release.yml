@@ -91,6 +91,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The job token has no `workflows` permission. GitHub answers 403 to a ref it creates at a
+  # commit whose workflow files differ from the files of `main` at that moment. The release
+  # job runs after the wait for `ci-required`, and `main` can move in that time (run
+  # 49051882001: no `sdk-v3.0.0`). This job creates the tag in the first seconds of the run.
+  tag:
+    name: Create the sdk-v tag for a new version
+    if: >-
+      github.repository == 'EdgeVector/lastdb' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Create sdk-v<version> at this commit when missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="sdk-v$(jq -r .version lastdb_app_sdk/package.json)"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null 2>&1; then
+            echo "Tag $tag already exists"
+            exit 0
+          fi
+          # API create does not re-trigger workflows (unlike git push with a PAT).
+          if gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
+            -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" > /dev/null; then
+            echo "Created tag $tag at $GITHUB_SHA"
+          else
+            # The release job tries once more and names the manual step when it also fails.
+            echo "::warning::could not create $tag at $GITHUB_SHA"
+          fi
+
   check:
     name: SDK build, checks, single tarball pack
     runs-on: ubuntu-24.04
@@ -429,8 +465,11 @@ jobs:
             tag="sdk-v${SDK_VERSION}"
             if ! git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null 2>&1; then
               # API create does not re-trigger workflows (unlike git push with a PAT).
-              gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
-                -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" > /dev/null
+              if ! gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
+                -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" > /dev/null; then
+                echo "::error::could not create $tag at $GITHUB_SHA. The packages are published. The job token cannot create a ref at a commit whose workflow files differ from main. An owner pushes the tag: git push origin $GITHUB_SHA:refs/tags/$tag (see docs/runbooks/app-sdk-release.md)"
+                exit 1
+              fi
               echo "Created tag $tag at $GITHUB_SHA"
             else
               echo "Tag $tag already exists"

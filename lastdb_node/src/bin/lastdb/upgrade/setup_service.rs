@@ -80,7 +80,7 @@ fn guard_fresh(paths: &Paths, label: &str) -> Result<(), String> {
         && (service::definition_path("homebrew.mxcl.lastdb")?.exists()
             || service::is_loaded("homebrew.mxcl.lastdb")?)
     {
-        return Err("start the existing homebrew.mxcl.lastdb job, then rerun setup; see lastdb service adopt --help".into());
+        return Err("a homebrew.mxcl.lastdb job exists; stop and remove it ('brew services stop lastdb'), then rerun setup".into());
     }
     if paths
         .home

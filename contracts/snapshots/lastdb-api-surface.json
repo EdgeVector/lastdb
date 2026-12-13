@@ -1,5 +1,5 @@
 {
-  "api_version": 66,
+  "api_version": 67,
   "app_api_version": 3,
   "capabilities": [
     "atomic_owned_mutations_v1",
@@ -184,5 +184,1528 @@
       "since": 1,
       "promise": "A write that is applied or published in a shared database is returned by the same read call on every node that accepted the share, and still after that node restarts."
     }
-  ]
+  ],
+  "cli": {
+    "usage_error_exit_code": 2,
+    "global_args": [
+      {
+        "name": "--data-dir",
+        "kind": "option",
+        "required": false,
+        "multiple": false
+      },
+      {
+        "name": "--db",
+        "kind": "option",
+        "required": false,
+        "multiple": false
+      }
+    ],
+    "commands": [
+      {
+        "program": "lastdb",
+        "path": "app install",
+        "args": [
+          {
+            "name": "--accept-install",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--accept-publisher",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--channel",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--env",
+            "kind": "option",
+            "required": false,
+            "multiple": false,
+            "values": [
+              "dev",
+              "prod"
+            ]
+          },
+          {
+            "name": "--exclude-app",
+            "kind": "option",
+            "required": false,
+            "multiple": true
+          },
+          {
+            "name": "--from-checkout",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--inactive",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--index",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--json",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--trust-key",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "<app_ids>",
+            "kind": "positional",
+            "index": 1,
+            "required": false,
+            "multiple": true
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "done"
+          },
+          {
+            "code": 1,
+            "meaning": "failed; the reason is on stderr"
+          },
+          {
+            "code": 3,
+            "meaning": "no app of that name"
+          }
+        ],
+        "json": [
+          {
+            "when": "always",
+            "type": "ManagedAppReceiptFile",
+            "list": true,
+            "document": "home"
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "app list",
+        "args": [
+          {
+            "name": "--catalog-entry",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--channel",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--env",
+            "kind": "option",
+            "required": false,
+            "multiple": false,
+            "values": [
+              "dev",
+              "prod"
+            ]
+          },
+          {
+            "name": "--index",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--json",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--trust-key",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "<app_id>",
+            "kind": "positional",
+            "index": 1,
+            "required": false,
+            "multiple": false
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "done"
+          },
+          {
+            "code": 1,
+            "meaning": "failed; the reason is on stderr"
+          },
+          {
+            "code": 3,
+            "meaning": "no app of that name"
+          }
+        ],
+        "json": [
+          {
+            "when": "--json",
+            "type": "VersionedInterfaceListDoc",
+            "list": false,
+            "document": "cloud"
+          },
+          {
+            "when": "APP --json, or APP --catalog-entry",
+            "type": "VersionedInterfaceListEntry",
+            "list": false,
+            "document": "cloud"
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "app prepare",
+        "args": [
+          {
+            "name": "--command",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "<app_id>",
+            "kind": "positional",
+            "index": 1,
+            "required": true,
+            "multiple": false
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "done"
+          },
+          {
+            "code": 1,
+            "meaning": "failed; the reason is on stderr"
+          }
+        ],
+        "json": [],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "app publish",
+        "args": [
+          {
+            "name": "--api-key",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--channel",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--check",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--dry-run",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--env",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--json",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--key-file",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--manifest",
+            "kind": "option",
+            "required": true,
+            "multiple": false
+          },
+          {
+            "name": "--prepare",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--publish-key",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--registry-url",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "done"
+          },
+          {
+            "code": 1,
+            "meaning": "failed; the reason is on stderr"
+          },
+          {
+            "code": 3,
+            "meaning": "no app of that name"
+          }
+        ],
+        "json": [
+          {
+            "when": "always",
+            "type": "AppPublishJson",
+            "list": false,
+            "document": "owner"
+          },
+          {
+            "when": "--check --json",
+            "type": "PublishCheckSummary",
+            "list": false,
+            "document": null
+          },
+          {
+            "when": "--dry-run --json",
+            "type": "PreviewSummary",
+            "list": false,
+            "document": null
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "app remove",
+        "args": [
+          {
+            "name": "--delete-data",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--json",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--post-install-stopped",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "<app_id>",
+            "kind": "positional",
+            "index": 1,
+            "required": true,
+            "multiple": false
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "done"
+          },
+          {
+            "code": 1,
+            "meaning": "failed; the reason is on stderr"
+          }
+        ],
+        "json": [
+          {
+            "when": "always",
+            "type": "AppRemoveJson",
+            "list": false,
+            "document": "owner"
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "app review",
+        "args": [
+          {
+            "name": "--channel",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--env",
+            "kind": "option",
+            "required": false,
+            "multiple": false,
+            "values": [
+              "dev",
+              "prod"
+            ]
+          },
+          {
+            "name": "--json",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "<input>",
+            "kind": "positional",
+            "index": 1,
+            "required": true,
+            "multiple": false
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "done"
+          },
+          {
+            "code": 1,
+            "meaning": "failed; the reason is on stderr"
+          }
+        ],
+        "json": [
+          {
+            "when": "--json",
+            "type": "SchemaFindings",
+            "list": true,
+            "document": null
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "app rollback",
+        "args": [
+          {
+            "name": "--json",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "<app_id>",
+            "kind": "positional",
+            "index": 1,
+            "required": true,
+            "multiple": false
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "done"
+          },
+          {
+            "code": 1,
+            "meaning": "failed; the reason is on stderr"
+          }
+        ],
+        "json": [
+          {
+            "when": "always",
+            "type": "ManagedAppReceiptFile",
+            "list": false,
+            "document": "home"
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "app run",
+        "args": [
+          {
+            "name": "<app_id>",
+            "kind": "positional",
+            "index": 1,
+            "required": true,
+            "multiple": false
+          },
+          {
+            "name": "<args>",
+            "kind": "positional",
+            "index": 3,
+            "required": false,
+            "multiple": true
+          },
+          {
+            "name": "<command>",
+            "kind": "positional",
+            "index": 2,
+            "required": true,
+            "multiple": false
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 1,
+            "meaning": "the program did not start"
+          }
+        ],
+        "json": [],
+        "passes_through": true
+      },
+      {
+        "program": "lastdb",
+        "path": "app show",
+        "args": [
+          {
+            "name": "--api-key",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--env",
+            "kind": "option",
+            "required": false,
+            "multiple": false,
+            "values": [
+              "dev",
+              "prod"
+            ]
+          },
+          {
+            "name": "--json",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--registry-url",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--save",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "<app_id>",
+            "kind": "positional",
+            "index": 1,
+            "required": true,
+            "multiple": false
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "done"
+          },
+          {
+            "code": 1,
+            "meaning": "failed; the reason is on stderr"
+          },
+          {
+            "code": 3,
+            "meaning": "no app of that name"
+          }
+        ],
+        "json": [
+          {
+            "when": "--json",
+            "type": "AppShowSummary",
+            "list": false,
+            "document": null
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "app skills list",
+        "args": [
+          {
+            "name": "--json",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "<app_id>",
+            "kind": "positional",
+            "index": 1,
+            "required": false,
+            "multiple": false
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "done"
+          },
+          {
+            "code": 1,
+            "meaning": "failed; the reason is on stderr"
+          }
+        ],
+        "json": [
+          {
+            "when": "APP --json",
+            "type": "AppSkillsJson",
+            "list": false,
+            "document": "owner"
+          },
+          {
+            "when": "--json",
+            "type": "AppSkillsJson",
+            "list": true,
+            "document": "owner"
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "app skills show",
+        "args": [
+          {
+            "name": "--json",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "<app_id>",
+            "kind": "positional",
+            "index": 1,
+            "required": true,
+            "multiple": false
+          },
+          {
+            "name": "<skill>",
+            "kind": "positional",
+            "index": 2,
+            "required": true,
+            "multiple": false
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "done"
+          },
+          {
+            "code": 1,
+            "meaning": "failed; the reason is on stderr"
+          }
+        ],
+        "json": [
+          {
+            "when": "--json",
+            "type": "AppSkillShowJson",
+            "list": false,
+            "document": "owner"
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "app status",
+        "args": [
+          {
+            "name": "--check",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--json",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--offline",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--table",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "<app_id>",
+            "kind": "positional",
+            "index": 1,
+            "required": false,
+            "multiple": false
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "done"
+          },
+          {
+            "code": 1,
+            "meaning": "failed, or an app is not healthy"
+          }
+        ],
+        "json": [
+          {
+            "when": "--json, or stdout is not a terminal and --table is absent",
+            "type": "StatusRow",
+            "list": true,
+            "document": null
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "app upgrade",
+        "args": [
+          {
+            "name": "--accept-publisher",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--all",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--channel",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--env",
+            "kind": "option",
+            "required": false,
+            "multiple": false,
+            "values": [
+              "dev",
+              "prod"
+            ]
+          },
+          {
+            "name": "--exclude-app",
+            "kind": "option",
+            "required": false,
+            "multiple": true
+          },
+          {
+            "name": "--index",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--json",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--trust-key",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "<app_ids>",
+            "kind": "positional",
+            "index": 1,
+            "required": false,
+            "multiple": true
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "done"
+          },
+          {
+            "code": 1,
+            "meaning": "failed; the reason is on stderr"
+          }
+        ],
+        "json": [
+          {
+            "when": "--json",
+            "type": "UpgradeRow",
+            "list": true,
+            "document": null
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "dev",
+        "args": [
+          {
+            "name": "<args>",
+            "kind": "positional",
+            "index": 1,
+            "required": false,
+            "multiple": true
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 1,
+            "meaning": "the program did not start"
+          }
+        ],
+        "json": [],
+        "passes_through": true
+      },
+      {
+        "program": "lastdb",
+        "path": "ops",
+        "args": [
+          {
+            "name": "--by-count",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--json",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--since",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "done"
+          },
+          {
+            "code": 1,
+            "meaning": "failed; the reason is on stderr"
+          }
+        ],
+        "json": [
+          {
+            "when": "--json",
+            "type": "CliOpsJson",
+            "list": false,
+            "document": "owner"
+          },
+          {
+            "when": "--json --since",
+            "type": "CliOpsSinceJson",
+            "list": false,
+            "document": "owner"
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "pair qr",
+        "args": [
+          {
+            "name": "--for",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--json",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--no-wait",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "done"
+          },
+          {
+            "code": 1,
+            "meaning": "failed, or the code expired"
+          }
+        ],
+        "json": [
+          {
+            "when": "--json, the first line",
+            "type": "PairQrLineJson",
+            "list": false,
+            "document": "owner"
+          },
+          {
+            "when": "--json without --no-wait, the second line",
+            "type": "PairQrDoneJson",
+            "list": false,
+            "document": "owner"
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "read",
+        "args": [
+          {
+            "name": "<request>",
+            "kind": "positional",
+            "index": 1,
+            "required": false,
+            "multiple": false
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "done"
+          },
+          {
+            "code": 1,
+            "meaning": "failed; the reason is on stderr"
+          }
+        ],
+        "json": [
+          {
+            "when": "always",
+            "type": "ReadReply",
+            "list": false,
+            "document": "app"
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "service install",
+        "args": [
+          {
+            "name": "--json",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--replace-existing-jobs",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "done"
+          },
+          {
+            "code": 1,
+            "meaning": "failed before the service was touched"
+          },
+          {
+            "code": 2,
+            "meaning": "refused before any change"
+          },
+          {
+            "code": 4,
+            "meaning": "needs a human"
+          },
+          {
+            "code": 5,
+            "meaning": "busy: another upgrade holds the lock"
+          }
+        ],
+        "json": [
+          {
+            "when": "--json",
+            "type": "UpgradeOutcomeJson",
+            "list": false,
+            "document": "owner"
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "service restart",
+        "args": [
+          {
+            "name": "--json",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "done"
+          },
+          {
+            "code": 1,
+            "meaning": "failed before the service was touched"
+          },
+          {
+            "code": 2,
+            "meaning": "refused before any change"
+          },
+          {
+            "code": 4,
+            "meaning": "needs a human"
+          },
+          {
+            "code": 5,
+            "meaning": "busy: another upgrade holds the lock"
+          }
+        ],
+        "json": [
+          {
+            "when": "--json",
+            "type": "UpgradeOutcomeJson",
+            "list": false,
+            "document": "owner"
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "setup",
+        "args": [
+          {
+            "name": "--app",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--channel",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--env",
+            "kind": "option",
+            "required": false,
+            "multiple": false,
+            "values": [
+              "dev",
+              "prod"
+            ]
+          },
+          {
+            "name": "--exclude-app",
+            "kind": "option",
+            "required": false,
+            "multiple": true
+          },
+          {
+            "name": "--index",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--json",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--non-interactive",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--replace-existing-jobs",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--trust-key",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "done"
+          },
+          {
+            "code": 1,
+            "meaning": "failed; the reason is on stderr"
+          },
+          {
+            "code": 3,
+            "meaning": "no app of that name"
+          }
+        ],
+        "json": [
+          {
+            "when": "--json",
+            "type": "SetupJson",
+            "list": false,
+            "document": "owner"
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "status",
+        "args": [
+          {
+            "name": "--json",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--timeout",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "the node is running"
+          },
+          {
+            "code": 1,
+            "meaning": "the node is not running"
+          }
+        ],
+        "json": [
+          {
+            "when": "--json",
+            "type": "CliStatusJson",
+            "list": false,
+            "document": "owner"
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "upgrade",
+        "args": [
+          {
+            "name": "--accept-backup-behind",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--auto",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--channel",
+            "kind": "option",
+            "required": false,
+            "multiple": false,
+            "values": [
+              "stable",
+              "nightly"
+            ]
+          },
+          {
+            "name": "--check",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--clear-rejected",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--json",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--pair",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--rollback",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--set-auto",
+            "kind": "option",
+            "required": false,
+            "multiple": false,
+            "values": [
+              "off",
+              "check",
+              "apply"
+            ]
+          },
+          {
+            "name": "--set-window",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--status",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--version",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "upgraded, or already current"
+          },
+          {
+            "code": 1,
+            "meaning": "failed before the upgrade began"
+          },
+          {
+            "code": 2,
+            "meaning": "refused before any change"
+          },
+          {
+            "code": 3,
+            "meaning": "rolled back"
+          },
+          {
+            "code": 4,
+            "meaning": "needs a human"
+          },
+          {
+            "code": 5,
+            "meaning": "busy: another upgrade holds the lock"
+          }
+        ],
+        "json": [
+          {
+            "when": "--json",
+            "type": "UpgradeOutcomeJson",
+            "list": false,
+            "document": "owner"
+          },
+          {
+            "when": "--status --json, the first line",
+            "type": "UpgradeStatusJson",
+            "list": false,
+            "document": "owner"
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "upgrade step after",
+        "args": [
+          {
+            "name": "--apps",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--expect",
+            "kind": "option",
+            "required": true,
+            "multiple": false
+          },
+          {
+            "name": "--handoff",
+            "kind": "option",
+            "required": true,
+            "multiple": false
+          },
+          {
+            "name": "--label",
+            "kind": "option",
+            "required": true,
+            "multiple": false
+          },
+          {
+            "name": "--must-differ",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--readable",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--rss-limit-mb",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--soak-secs",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--verify-secs",
+            "kind": "option",
+            "required": false,
+            "multiple": false
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "the reply was printed"
+          },
+          {
+            "code": 1,
+            "meaning": "no reply"
+          }
+        ],
+        "json": [
+          {
+            "when": "always",
+            "type": "UpgradeStepReply",
+            "list": false,
+            "document": "home"
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "upgrade step before",
+        "args": [
+          {
+            "name": "--accept-backup-behind",
+            "kind": "flag",
+            "required": false,
+            "multiple": false
+          },
+          {
+            "name": "--label",
+            "kind": "option",
+            "required": true,
+            "multiple": false
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "the reply was printed"
+          },
+          {
+            "code": 1,
+            "meaning": "no reply"
+          }
+        ],
+        "json": [
+          {
+            "when": "always",
+            "type": "UpgradeStepReply",
+            "list": false,
+            "document": "home"
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "upgrade step cancel-stop",
+        "args": [],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "the reply was printed"
+          },
+          {
+            "code": 1,
+            "meaning": "no reply"
+          }
+        ],
+        "json": [
+          {
+            "when": "always",
+            "type": "UpgradeStepReply",
+            "list": false,
+            "document": "home"
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "upgrade step probe",
+        "args": [],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "the reply was printed"
+          },
+          {
+            "code": 1,
+            "meaning": "no reply"
+          }
+        ],
+        "json": [
+          {
+            "when": "always",
+            "type": "UpgradeProbe",
+            "list": false,
+            "document": "home"
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdb",
+        "path": "write",
+        "args": [
+          {
+            "name": "<request>",
+            "kind": "positional",
+            "index": 1,
+            "required": false,
+            "multiple": false
+          }
+        ],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "done"
+          },
+          {
+            "code": 1,
+            "meaning": "failed; the reason is on stderr"
+          }
+        ],
+        "json": [
+          {
+            "when": "always",
+            "type": "WriteReply",
+            "list": false,
+            "document": "app"
+          }
+        ],
+        "passes_through": false
+      },
+      {
+        "program": "lastdbd",
+        "path": "--accepted-home-format",
+        "args": [],
+        "exit_codes": [
+          {
+            "code": 0,
+            "meaning": "the node marker bytes this build opens are on stdout"
+          },
+          {
+            "code": 1,
+            "meaning": "failed"
+          }
+        ],
+        "json": [],
+        "passes_through": false
+      }
+    ]
+  }
 }

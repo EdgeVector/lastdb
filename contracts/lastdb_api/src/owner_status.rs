@@ -183,15 +183,6 @@ pub struct StatusReclaim {
     pub message: Option<String>,
 }
 
-/// The contract revision of the relay this node syncs with. Empty until the relay answered.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct StatusRelay {
-    #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
-    pub revision: Option<u64>,
-}
-
 /// What this device put on the relay and the relay accepted, for one database.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -309,5 +300,4 @@ pub struct StatusCloudSync {
     pub databases: BTreeMap<String, StatusCloudSyncDatabase>,
     pub snapshot: StatusSnapshot,
     pub reclaim: StatusReclaim,
-    pub relay: StatusRelay,
 }

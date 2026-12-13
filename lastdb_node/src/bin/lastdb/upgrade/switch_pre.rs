@@ -122,7 +122,6 @@ impl Switch<'_> {
             old_current: std::fs::read_link(self.paths.current()).ok(),
             old_previous: std::fs::read_link(self.paths.previous()).ok(),
             switched: false,
-            rewrote: false,
             started_new: false,
         })
     }

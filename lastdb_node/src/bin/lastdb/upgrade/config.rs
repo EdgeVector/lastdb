@@ -152,7 +152,7 @@ impl Config {
     /// The label of the service, or the refusal that explains none is set.
     pub(super) fn label(&self) -> Result<&str, String> {
         self.service_label.as_deref().ok_or_else(|| {
-            "no service is configured; run 'lastdb service install' or 'lastdb service adopt --label <label>' first"
+            "no service is configured; run 'lastdb setup' first"
                 .to_string()
         })
     }
