@@ -1225,7 +1225,7 @@
       },
       "RankDocumentDto": {
         "additionalProperties": false,
-        "description": "Signed rank document served at `GET /v1/rank/{channel}/api/{api_version}.json`.",
+        "description": "Signed rank document: the payload of the bundle at\n`GET /v1/rank/{channel}/api/{api_version}/rank.signed.json`. `api_version` is the\napp API version it is filed under; a reader refuses a document that states\nanother one than it asked for.",
         "properties": {
           "api_version": {
             "minimum": 0,
@@ -1609,10 +1609,10 @@
       },
       "SignedInterfaceListEnvelope": {
         "additionalProperties": false,
-        "description": "Atomic signed catalogue object; payload is base64 of exact list bytes.",
+        "description": "Atomic signed object; payload is base64 of the exact signed bytes: a catalogue\n(`releases.signed.json`) or a rank document (`rank.signed.json`).",
         "properties": {
           "payload": {
-            "description": "Base64 of the exact bytes of a [`VersionedInterfaceListDoc`].",
+            "description": "Base64 of the exact bytes of a [`VersionedInterfaceListDoc`] or a [`RankDocumentDto`].",
             "type": "string"
           },
           "signature": {
@@ -3805,6 +3805,50 @@
           }
         },
         "summary": "Fetch Ed25519 signature envelope for rank document"
+      }
+    },
+    "/v1/rank/{channel}/api/{api_version}/rank.signed.json": {
+      "get": {
+        "operationId": "registrySignedRank",
+        "parameters": [
+          {
+            "description": "Release channel (stable | next)",
+            "in": "path",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "App API major version (e.g. 1)",
+            "in": "path",
+            "name": "api_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedInterfaceListEnvelope"
+                }
+              }
+            },
+            "description": "Fetch atomic signed rank document and signature"
+          },
+          "403": {
+            "description": "Object absent or inaccessible"
+          },
+          "404": {
+            "description": "Object absent"
+          }
+        },
+        "summary": "Fetch atomic signed rank document and signature"
       }
     },
     "/v1/usage": {
