@@ -20,7 +20,7 @@ alternate key finds the open or done items.
 
 You need a [LastDB release](../../README.md#install-on-an-apple-silicon-mac),
 Python 3 and [Bun](https://bun.sh/) 1.2 or newer. On a fresh installation
-`lastdb dev up --preset org` fetches its sharing preset with Git once.
+`lastdb dev up --preset org` fetches its sharing preset with Git once: the People release that the registry lists for this build's app API.
 
 ```sh
 cd examples/shared-list

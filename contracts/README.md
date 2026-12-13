@@ -60,7 +60,7 @@ Who checks which number:
 | `contracts/usage_events/` | The one allowlist of anonymous usage events: each event, key and value comes from a fixed list, and nothing holds free text. The client builds every event through it and LastDB Cloud rejects any other. | In `lastdb-cloud.openapi.json` as the body of `POST /v1/usage` |
 | `contracts/lastdb_api_openapi/` | Unpublished generator that emits the app and owner OpenAPI snapshots from `lastdb_api` types and `ROUTES`. | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json` |
 | `contracts/openapi_emit/` | Shared route-table-to-OpenAPI helpers and the one schemars normalizer (`anyOf`→`oneOf`, `x-lastdb-keep-any-of`, `$ref` rewrite) used by `lastdb_api_openapi`, `lastdb_cloud_api`, and `relay_protocol`. Not published. | None; consumed by the three OpenAPI emitters |
-| `contracts/encrypted_mailbox/` | Generic encrypted mailbox and Deliver: fixed object addresses, secrets, Deliver links, public node contacts, the object envelope, seal framing, and header-bound signing checks. Pure Rust, no I/O or invitation policy. | None for this crate. The upload, voucher, and legacy-named invite-upload transport routes are in `lastdb-cloud.openapi.json`. |
+| `contracts/encrypted_mailbox/` | Generic encrypted mailbox and Deliver: fixed object addresses, secrets, Deliver links, the object envelope, seal framing, and header-bound signing checks. Pure Rust, no I/O or invitation policy. | None for this crate. The upload, voucher, and legacy-named invite-upload transport routes are in `lastdb-cloud.openapi.json`. |
 | `contracts/disk_format/` | LastDB format-18 disk versions, all 6 `vendor/laststore` binary formats, 41 HKDF/HMAC/AAD crypto domains & hash tags, home directory layout, single canonical snapshot whitelist, physical collections, KV prefixes, key escaping, and the type of every stored file and row. Every stored type refuses an unknown member, and a member is required or absent, never `null` or defaulted. The manifest is built from the crate's own items: each constant of a `manifest_consts!` block, and each file and row of `src/stored.rs` with the schema of its type. `scripts/lints/disk_manifest.py` refuses a stored type or constant that is not in it | `disk-format.manifest.json` |
 | `schema_service/crates/schema_types/` (`schema_id`) | The schema id: SHA-256 of `lastdb:schema-id:v2\0` and the JCS form of each schema's identity document (name, primary key, field names and types, `file_required`). One id is the catalog identity and the portable definition id. The snapshot pins real definitions, their documents and ids, so an id that moves fails CI. | `schema-ids.json` |
 
@@ -198,8 +198,6 @@ changes a snapshot, so each moves its contract's number when it lands:
 - A developer API key has two spellings, `ldc_` and the older `em_`. The node and LastDB Cloud
   accept both until every `em_` key in use is replaced; then the `em_` spelling is removed
   from both in one Cloud API version.
-- The app registry does not put a `CloudErrorCode` on every refusal yet. A refusal without one
-  reaches the CLI as the undeclared refusal, with its status and no text.
 - The diagnostic `releases.json` and `releases.json.sig` routes serve the catalogue a second
   time beside `releases.signed.json`. No node reads them.
 - The detached rank routes `/v1/rank/{channel}/api/{api_version}.json` and `.json.sig` are
@@ -217,7 +215,7 @@ changes a snapshot, so each moves its contract's number when it lands:
 ## Encrypted mailbox
 
 `encrypted_mailbox` is the pure wire contract for generic encrypted mailbox and Deliver objects:
-opaque 32-byte object addresses, vouchers, Deliver links, public node contacts, sealed object
+opaque 32-byte object addresses, vouchers, Deliver links, sealed object
 headers and seal framing, and header-bound signing checks. Application invitation protocols live
 in the calling app; this crate performs no seal decryption or network I/O. `POST /mailbox/v1/upload`,
 `POST /mailbox/v1/voucher`, and the legacy-named `POST /mailbox/v1/invite-upload` voucher upload route

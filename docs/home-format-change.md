@@ -203,8 +203,8 @@ CAUTION: the erase cannot be undone. After it, the old backup is gone; the
 recovery phrase restores the new home's backup. Keep the old home folder (see
 "Going back") until a restore of the new backup works for you.
 
-The erase needs a relay that serves relay protocol revision 9. An older relay
-refuses it and leaves the old backup unchanged. It applies to the personal
+The new home speaks relay protocol 2 (`/relay/v2/`). A relay that does not
+serve protocol 2 answers `426 upgrade_required` and leaves the old backup unchanged. It applies to the personal
 database only: a shared database is never erased this way. If anything stops
 you, [open an issue](https://github.com/EdgeVector/lastdb/issues/new/choose).
 
@@ -232,8 +232,8 @@ The steps above handle the default database. Every other owned database has a ne
 - **A shared database keeps its old copy.** If you copied a database that has members with `--accept-new-id`, its
   old copy is kept, because the members still read it. Remove it after they have moved to the new database.
 - **Old nodes and relays.** The old node must be a build that has this erase; an older one refuses with
-  `the source node is too old`. The relay must serve relay protocol revision 9; an older relay refuses and the old
-  copy stays. In both cases the copy itself is complete, and the old copy stays until you run the erase with a
+  `the source node is too old`. The old node speaks relay protocol 1 (`/relay/v1/`), which LastDB Cloud still serves
+  for released builds; a relay that refuses the erase leaves the old copy. In both cases the copy itself is complete, and the old copy stays until you run the erase with a
   newer build.
 
 Homes with no cloud connection can follow every step above.
