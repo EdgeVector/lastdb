@@ -689,7 +689,7 @@
       },
       "DatabasesAcceptLinkRequest": {
         "additionalProperties": false,
-        "description": "POST /api/databases/accept. Registers open material as a received signed_log database. This action has no database field. The token is opaque, not a URL. People may wrap it as a consent code.",
+        "description": "POST /api/databases/accept. Registers open material as a received signed_log database. This action has no database field. The token is opaque, not a URL. An app may carry it inside its own message.",
         "properties": {
           "action": {
             "const": "accept"
@@ -1606,7 +1606,7 @@
       },
       "DatabasesShareLinkReply": {
         "additionalProperties": false,
-        "description": "The owner open-material envelope. link is one opaque token People can wrap as a consent code, not a URL.",
+        "description": "The owner open-material envelope. link is one opaque token, not a URL. An app may carry it inside its own message.",
         "properties": {
           "database_id": {
             "type": "string"

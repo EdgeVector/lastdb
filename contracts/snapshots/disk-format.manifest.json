@@ -396,7 +396,6 @@
     "STAGED_NODE_MARKER": ".laststore-pack-node-v1.tmp",
     "TARBALL_MANIFEST_FILE": ".lastdb-tarball-manifest.json",
     "TELEMETRY_OPT_IN_FILE": "telemetry-opt-in",
-    "UPGRADE_BEFORE_ADOPT_FILE": "job-definition.before-adopt",
     "UPGRADE_CONFIG_FILE": "config.toml",
     "UPGRADE_DIR": "upgrade",
     "UPGRADE_HANDOFF_FILE": "handoff.json",
@@ -4895,7 +4894,7 @@
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 18,
+    "HOME_FORMAT": 19,
     "IDENTITY_HASH_ALGO_VERSION": 5,
     "KEY_FORMAT_VALUE": {
       "hex": "74797065642d72616e676573",
@@ -4914,8 +4913,8 @@
     "NODE_CLEANUP_VERSION": 1,
     "PRIVATE_LISTS_VERSION": 1,
     "RECORD_NODE_BYTES": {
-      "hex": "666f726d61743d31380a686f6d653d6469736b2d72756e0a6361733d6469736b2d6361730a",
-      "utf8": "format=18\nhome=disk-run\ncas=disk-cas\n"
+      "hex": "666f726d61743d31390a686f6d653d6469736b2d72756e0a6361733d6469736b2d6361730a",
+      "utf8": "format=19\nhome=disk-run\ncas=disk-cas\n"
     },
     "RECORD_PROFILE": 14,
     "RECORD_VALUE_VERSION": 3,

@@ -1077,17 +1077,6 @@
         "description": "Opaque Stripe thin-notification JSON for `POST /api/auth/payments/webhook`.\n\nHandlers verify `Stripe-Signature` over the exact request bytes, then decode.\nLastDB does not model Stripe's notification fields; unknown keys are kept.",
         "type": "object"
       },
-      "PropValue": {
-        "description": "One property value: a bool, or a word from the property's fixed list.",
-        "oneOf": [
-          {
-            "type": "boolean"
-          },
-          {
-            "type": "string"
-          }
-        ]
-      },
       "PublishAppRequest": {
         "additionalProperties": false,
         "description": "Request body for `POST /v1/apps`.",
@@ -1707,32 +1696,690 @@
       },
       "UsageEvent": {
         "additionalProperties": false,
-        "description": "The request body of `POST /v1/usage`: one event in its envelope.",
+        "description": "The request body of `POST /v1/usage`: one event in its envelope. Every value comes from the usage event allowlist: the event name, the channel, os and arch, and for each event the property keys it may carry and their values. `props` is absent or null when the event has no properties.",
+        "oneOf": [
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "setup_started"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "setup_done"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {
+                  "first_install": {
+                    "type": "boolean"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "setup_failed"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {
+                  "stage": {
+                    "enum": [
+                      "download",
+                      "service",
+                      "identity",
+                      "daemon_start",
+                      "other"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "dev_init"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {
+                  "template": {
+                    "enum": [
+                      "starter",
+                      "other"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "dev_up"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {
+                  "nodes": {
+                    "enum": [
+                      "1",
+                      "2",
+                      "3+"
+                    ],
+                    "type": "string"
+                  },
+                  "preset": {
+                    "enum": [
+                      "none",
+                      "org",
+                      "other"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "dev_install"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "dev_exec_ok"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "dev_check_ok"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "dev_check_failed"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {
+                  "area": {
+                    "enum": [
+                      "manifest",
+                      "schemas",
+                      "probe",
+                      "lockfile",
+                      "other"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "cloud_signup_started"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "cloud_account_created"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "cloud_checkout_started"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "cloud_subscription_active"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "backup_snapshot_done"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "first",
+                      "later",
+                      "erase_old"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "restore_done"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {
+                  "from": {
+                    "enum": [
+                      "phrase",
+                      "device"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "app_publish_dry_run"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {
+                  "ok": {
+                    "type": "boolean"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "app_publish"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {
+                  "audience": {
+                    "enum": [
+                      "public",
+                      "private"
+                    ],
+                    "type": "string"
+                  },
+                  "channel": {
+                    "enum": [
+                      "next",
+                      "stable"
+                    ],
+                    "type": "string"
+                  },
+                  "first_publish": {
+                    "type": "boolean"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "app_install"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {
+                  "audience": {
+                    "enum": [
+                      "public",
+                      "private"
+                    ],
+                    "type": "string"
+                  },
+                  "source": {
+                    "enum": [
+                      "registry",
+                      "dev"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "app_upgrade"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "app_uninstall"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "share_link_created"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {
+                  "role": {
+                    "enum": [
+                      "read",
+                      "write",
+                      "submit",
+                      "other"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "share_joined"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "device_paired"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "upgrade_applied"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "auto",
+                      "manual"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "upgrade_rolled_back"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "command_failed"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "network",
+                      "auth",
+                      "payment",
+                      "permission",
+                      "not_found",
+                      "conflict",
+                      "invalid_input",
+                      "internal",
+                      "other"
+                    ],
+                    "type": "string"
+                  },
+                  "command": {
+                    "enum": [
+                      "setup",
+                      "dev",
+                      "app",
+                      "cloud",
+                      "backup",
+                      "upgrade",
+                      "home",
+                      "share",
+                      "pair",
+                      "other"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "additionalProperties": true,
+            "properties": {
+              "event": {
+                "const": "daily_active"
+              },
+              "props": {
+                "additionalProperties": false,
+                "properties": {
+                  "apps": {
+                    "enum": [
+                      "0",
+                      "1",
+                      "2-5",
+                      "6+"
+                    ],
+                    "type": "string"
+                  },
+                  "auto_upgrade": {
+                    "type": "boolean"
+                  },
+                  "cloud": {
+                    "type": "boolean"
+                  },
+                  "databases": {
+                    "enum": [
+                      "1",
+                      "2-5",
+                      "6+"
+                    ],
+                    "type": "string"
+                  },
+                  "shared_databases": {
+                    "enum": [
+                      "0",
+                      "1+"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          }
+        ],
         "properties": {
           "arch": {
+            "enum": [
+              "arm64",
+              "x86_64"
+            ],
             "type": "string"
           },
           "channel": {
+            "enum": [
+              "stable",
+              "nightly",
+              "dev"
+            ],
             "type": "string"
           },
           "event": {
+            "enum": [
+              "setup_started",
+              "setup_done",
+              "setup_failed",
+              "dev_init",
+              "dev_up",
+              "dev_install",
+              "dev_exec_ok",
+              "dev_check_ok",
+              "dev_check_failed",
+              "cloud_signup_started",
+              "cloud_account_created",
+              "cloud_checkout_started",
+              "cloud_subscription_active",
+              "backup_snapshot_done",
+              "restore_done",
+              "app_publish_dry_run",
+              "app_publish",
+              "app_install",
+              "app_upgrade",
+              "app_uninstall",
+              "share_link_created",
+              "share_joined",
+              "device_paired",
+              "upgrade_applied",
+              "upgrade_rolled_back",
+              "command_failed",
+              "daily_active"
+            ],
             "type": "string"
           },
           "install_id": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
             "type": "string"
           },
           "os": {
+            "enum": [
+              "macos",
+              "linux"
+            ],
             "type": "string"
           },
           "os_major": {
+            "maximum": 999,
             "minimum": 0,
             "type": "integer"
           },
           "props": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/PropValue"
-            },
-            "description": "Absent when the event has no properties.",
             "type": [
               "object",
               "null"
@@ -1743,6 +2390,9 @@
             "type": "integer"
           },
           "version": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9.+-]*$",
             "type": "string"
           }
         },
@@ -1756,7 +2406,8 @@
           "os_major",
           "arch"
         ],
-        "type": "object"
+        "type": "object",
+        "x-lastdb-max-body-bytes": 2048
       },
       "UsageLink": {
         "additionalProperties": false,
@@ -2037,7 +2688,7 @@
   "info": {
     "description": "Generated from the lastdb_cloud_api crate by `cargo run -p lastdb_cloud_api --features schema --bin lastdb-cloud-openapi`. Do not edit: change the types under `contracts/lastdb_cloud_api`. Covers LastDB Cloud account registration, billing/payments, developer API keys, app registry publication/inspection/withdrawal, signed static index, rank, and node release documents, and the contract-only encrypted mailbox upload, invite voucher, and invite upload. Public mailbox reads use `GET /m/{address}` and `GET /d/{address}` against the environment's `mailbox_origin`. Environment-specific origins and pinned Ed25519 keys live in `lastdb_node/environments.json` and runtime DEV configuration. Every request object and every reply object is closed: an unknown field is refused.",
     "title": "LastDB Cloud API (non-relay)",
-    "version": "2"
+    "version": "3"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -3340,112 +3991,6 @@
         "summary": "Check app registry API health, active environment, and deployed commit"
       }
     },
-    "/v1/lists/private/{prefix}/{channel}/api/{api_version}/releases.json": {
-      "get": {
-        "operationId": "registryPrivateReleaseList",
-        "parameters": [
-          {
-            "description": "32-character lowercase hex owner private list prefix",
-            "in": "path",
-            "name": "prefix",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Release channel (stable | next)",
-            "in": "path",
-            "name": "channel",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "App API major version (e.g. 1)",
-            "in": "path",
-            "name": "api_version",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VersionedInterfaceListDoc"
-                }
-              }
-            },
-            "description": "Fetch diagnostic versioned release catalogue"
-          },
-          "403": {
-            "description": "Object absent or inaccessible"
-          },
-          "404": {
-            "description": "Object absent"
-          }
-        },
-        "summary": "Fetch diagnostic versioned release catalogue"
-      }
-    },
-    "/v1/lists/private/{prefix}/{channel}/api/{api_version}/releases.json.sig": {
-      "get": {
-        "operationId": "registryPrivateReleaseListSig",
-        "parameters": [
-          {
-            "description": "32-character lowercase hex owner private list prefix",
-            "in": "path",
-            "name": "prefix",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Release channel (stable | next)",
-            "in": "path",
-            "name": "channel",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "App API major version (e.g. 1)",
-            "in": "path",
-            "name": "api_version",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IndexSignatureEnvelope"
-                }
-              }
-            },
-            "description": "Fetch diagnostic catalogue signature"
-          },
-          "403": {
-            "description": "Object absent or inaccessible"
-          },
-          "404": {
-            "description": "Object absent"
-          }
-        },
-        "summary": "Fetch diagnostic catalogue signature"
-      }
-    },
     "/v1/lists/private/{prefix}/{channel}/api/{api_version}/releases.signed.json": {
       "get": {
         "operationId": "registryPrivateSignedReleaseList",
@@ -3497,94 +4042,6 @@
           }
         },
         "summary": "Fetch atomic versioned catalogue and signature"
-      }
-    },
-    "/v1/lists/{channel}/api/{api_version}/releases.json": {
-      "get": {
-        "operationId": "registryReleaseList",
-        "parameters": [
-          {
-            "description": "Release channel (stable | next)",
-            "in": "path",
-            "name": "channel",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "App API major version (e.g. 1)",
-            "in": "path",
-            "name": "api_version",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VersionedInterfaceListDoc"
-                }
-              }
-            },
-            "description": "Fetch diagnostic versioned release catalogue"
-          },
-          "403": {
-            "description": "Object absent or inaccessible"
-          },
-          "404": {
-            "description": "Object absent"
-          }
-        },
-        "summary": "Fetch diagnostic versioned release catalogue"
-      }
-    },
-    "/v1/lists/{channel}/api/{api_version}/releases.json.sig": {
-      "get": {
-        "operationId": "registryReleaseListSig",
-        "parameters": [
-          {
-            "description": "Release channel (stable | next)",
-            "in": "path",
-            "name": "channel",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "App API major version (e.g. 1)",
-            "in": "path",
-            "name": "api_version",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IndexSignatureEnvelope"
-                }
-              }
-            },
-            "description": "Fetch diagnostic catalogue signature"
-          },
-          "403": {
-            "description": "Object absent or inaccessible"
-          },
-          "404": {
-            "description": "Object absent"
-          }
-        },
-        "summary": "Fetch diagnostic catalogue signature"
       }
     },
     "/v1/lists/{channel}/api/{api_version}/releases.signed.json": {
@@ -3717,94 +4174,6 @@
           }
         },
         "summary": "Fetch Ed25519 signature envelope for node release list"
-      }
-    },
-    "/v1/rank/{channel}/api/{api_version}.json": {
-      "get": {
-        "operationId": "registryRank",
-        "parameters": [
-          {
-            "description": "Release channel (stable | next)",
-            "in": "path",
-            "name": "channel",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "App API major version (e.g. 1)",
-            "in": "path",
-            "name": "api_version",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RankDocumentDto"
-                }
-              }
-            },
-            "description": "Fetch signed app and schema dependency rank document"
-          },
-          "403": {
-            "description": "Object absent or inaccessible"
-          },
-          "404": {
-            "description": "Object absent"
-          }
-        },
-        "summary": "Fetch signed app and schema dependency rank document"
-      }
-    },
-    "/v1/rank/{channel}/api/{api_version}.json.sig": {
-      "get": {
-        "operationId": "registryRankSig",
-        "parameters": [
-          {
-            "description": "Release channel (stable | next)",
-            "in": "path",
-            "name": "channel",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "App API major version (e.g. 1)",
-            "in": "path",
-            "name": "api_version",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IndexSignatureEnvelope"
-                }
-              }
-            },
-            "description": "Fetch Ed25519 signature envelope for rank document"
-          },
-          "403": {
-            "description": "Object absent or inaccessible"
-          },
-          "404": {
-            "description": "Object absent"
-          }
-        },
-        "summary": "Fetch Ed25519 signature envelope for rank document"
       }
     },
     "/v1/rank/{channel}/api/{api_version}/rank.signed.json": {

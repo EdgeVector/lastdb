@@ -60,6 +60,113 @@
         ],
         "type": "object"
       },
+      "AdviceClassification": {
+        "additionalProperties": false,
+        "description": "A data classification label of a canonical vocabulary field.",
+        "properties": {
+          "data_domain": {
+            "description": "Data domain tag identifying the type of data (e.g. `\"financial\"`, `\"identity\"`).",
+            "type": "string"
+          },
+          "sensitivity_level": {
+            "description": "Sensitivity level: `0` (Public) through `4` (Highly Restricted).",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sensitivity_level",
+          "data_domain"
+        ],
+        "type": "object"
+      },
+      "AdviceEvidence": {
+        "additionalProperties": false,
+        "description": "Catalog facts behind a finding. Every member is optional. `RankLinks` is the link count\nrow of the signed rank document.",
+        "properties": {
+          "canonical_field_hash": {
+            "type": "string"
+          },
+          "rank_apps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rank_links": {
+            "$ref": "#/components/schemas/RankLinksDto"
+          },
+          "rank_score": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "schema": {
+            "$ref": "#/components/schemas/SchemaProvenance"
+          },
+          "suggested_classification": {
+            "$ref": "#/components/schemas/AdviceClassification"
+          },
+          "suggested_name": {
+            "type": "string"
+          },
+          "suggested_type": {
+            "$ref": "#/components/schemas/SchemaFieldValueType"
+          }
+        },
+        "type": "object"
+      },
+      "AdviceFinding": {
+        "additionalProperties": false,
+        "description": "One suggestion of `lastdb app review`. No finding blocks anything.",
+        "properties": {
+          "evidence": {
+            "$ref": "#/components/schemas/AdviceEvidence"
+          },
+          "field": {
+            "description": "The field the finding is about; null for a schema-level finding.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AdviceKind"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "field",
+          "message",
+          "evidence"
+        ],
+        "type": "object"
+      },
+      "AdviceKind": {
+        "description": "What a finding of `lastdb app review` is about.",
+        "oneOf": [
+          {
+            "enum": [
+              "canonical_match",
+              "same_name_different_meaning",
+              "near_match",
+              "abbreviation",
+              "missing_type",
+              "suggested_classification",
+              "similar_schema"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "promotion_candidate",
+            "description": "A widely used non-canonical name; never auto-promoted.",
+            "type": "string"
+          }
+        ]
+      },
       "AllSchemas": {
         "description": "Every schema on the node. It names none of them.",
         "enum": [
@@ -374,6 +481,31 @@
         ],
         "type": "object"
       },
+      "AppKeyRotationStatement": {
+        "additionalProperties": false,
+        "description": "Canonical RFC 8785 statement signed by `old_publisher_key`.",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "new_publisher_key": {
+            "type": "string"
+          },
+          "old_publisher_key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "app_id",
+          "old_publisher_key",
+          "new_publisher_key"
+        ],
+        "type": "object"
+      },
       "AppPublishJson": {
         "additionalProperties": false,
         "description": "`lastdb app publish`: the registry reply and where the listing lives.",
@@ -561,6 +693,88 @@
           "steps"
         ],
         "type": "object"
+      },
+      "AppRevocationStatement": {
+        "additionalProperties": false,
+        "description": "Canonical RFC 8785 statement signed by an owner's root publisher key to\nrevoke a broken app release or a compromised signing key.",
+        "properties": {
+          "api_version": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "app_id": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revoked_at": {
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/AppRevocationTarget"
+          }
+        },
+        "required": [
+          "kind",
+          "app_id",
+          "channel",
+          "api_version",
+          "target",
+          "revoked_at"
+        ],
+        "type": "object"
+      },
+      "AppRevocationTarget": {
+        "additionalProperties": false,
+        "description": "Target selector inside [`AppRevocationStatement`].",
+        "properties": {
+          "type": {
+            "$ref": "#/components/schemas/AppRevocationTargetType"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "value"
+        ],
+        "type": "object"
+      },
+      "AppRevocationTargetType": {
+        "description": "Target kind named inside a signed app revocation statement.",
+        "oneOf": [
+          {
+            "const": "version",
+            "description": "Revoke one published `app_version`.",
+            "type": "string"
+          },
+          {
+            "const": "sha",
+            "description": "Revoke one exact git commit `sha`.",
+            "type": "string"
+          },
+          {
+            "const": "delegate_key",
+            "description": "Revoke all releases signed by one delegated CI `delegate_key`.",
+            "type": "string"
+          },
+          {
+            "const": "publisher_key",
+            "description": "Revoke all releases signed under one compromised root `publisher_key`.",
+            "type": "string"
+          }
+        ]
       },
       "AppRevokeJson": {
         "additionalProperties": false,
@@ -761,6 +975,88 @@
         ],
         "type": "object"
       },
+      "AppShowSummary": {
+        "additionalProperties": false,
+        "description": "What `lastdb app show --json` prints: the owner's registry documents as the registry sent\nthem. Fields are in sorted order, the key order of the output.",
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "app_id": {
+            "type": "string"
+          },
+          "audience": {
+            "type": "string"
+          },
+          "environment": {
+            "description": "The registry environment, `prod` or `dev`.",
+            "type": "string"
+          },
+          "index": {
+            "description": "The saved private list locator; null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "interfaces": {
+            "items": {
+              "$ref": "#/components/schemas/OwnerAppInterface"
+            },
+            "type": "array"
+          },
+          "key_rotations": {
+            "items": {
+              "$ref": "#/components/schemas/SignedAppKeyRotation"
+            },
+            "type": "array"
+          },
+          "list_url": {
+            "description": "The private list URL; absent when the list is public or the environment is unknown.",
+            "type": "string"
+          },
+          "publisher_key": {
+            "type": "string"
+          },
+          "revocations": {
+            "items": {
+              "$ref": "#/components/schemas/SignedAppRevocation"
+            },
+            "type": "array"
+          },
+          "saved": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "tarballs": {
+            "items": {
+              "$ref": "#/components/schemas/OwnerAppTarball"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "account",
+          "app_id",
+          "audience",
+          "environment",
+          "index",
+          "interfaces",
+          "key_rotations",
+          "publisher_key",
+          "revocations",
+          "saved",
+          "source",
+          "status",
+          "tarballs"
+        ],
+        "type": "object"
+      },
       "AppSkillJson": {
         "additionalProperties": false,
         "description": "One agent skill an app declares in its manifest.",
@@ -938,6 +1234,25 @@
           "user_id",
           "user_hash",
           "public_key"
+        ],
+        "type": "object"
+      },
+      "BackgroundCommand": {
+        "additionalProperties": false,
+        "description": "A follower process the launcher keeps running after install. It names one of the app's\nown link commands.",
+        "properties": {
+          "args": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "command": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command"
         ],
         "type": "object"
       },
@@ -2542,7 +2857,7 @@
       },
       "DatabasesShareLinkReply": {
         "additionalProperties": false,
-        "description": "The owner open-material envelope. link is one opaque token People can wrap as a consent code, not a URL.",
+        "description": "The owner open-material envelope. link is one opaque token, not a URL. An app may carry it inside its own message.",
         "properties": {
           "database_id": {
             "type": "string"
@@ -3637,6 +3952,18 @@
         ],
         "type": "object"
       },
+      "Dependencies": {
+        "description": "Dependency declaration: app ids mapped to npm-compatible version ranges.",
+        "oneOf": [
+          {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "App ids mapped to npm-compatible version ranges.",
+            "type": "object"
+          }
+        ]
+      },
       "DevKeyListJson": {
         "additionalProperties": false,
         "description": "`lastdb cloud developer-key list --json`.",
@@ -4015,6 +4342,95 @@
           "credited_cents",
           "clawed_back_cents",
           "clearing_hold_days"
+        ],
+        "type": "object"
+      },
+      "EntrySignedFields": {
+        "additionalProperties": false,
+        "description": "Fields of a catalogue entry that the publisher signs (excludes key, sig, status, timestamps).",
+        "properties": {
+          "access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InterfaceAccess"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "api_version": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "app_id": {
+            "type": "string"
+          },
+          "app_version": {
+            "type": "string"
+          },
+          "audience": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channel": {
+            "type": "string"
+          },
+          "dependencies": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Dependencies"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "indexer": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "indexers": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "lastdb_build": {
+            "type": "string"
+          },
+          "publisher_delegation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PublisherDelegation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sha": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "channel",
+          "app_version",
+          "source",
+          "sha",
+          "api_version",
+          "lastdb_build"
         ],
         "type": "object"
       },
@@ -4738,6 +5154,360 @@
         ],
         "type": "object"
       },
+      "InstallLink": {
+        "additionalProperties": false,
+        "description": "One command an install links onto the PATH.",
+        "properties": {
+          "command": {
+            "description": "The command name. A reserved system or LastDB command name is refused.",
+            "type": "string"
+          },
+          "source": {
+            "description": "Path of the executable inside the app source tree.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "command"
+        ],
+        "type": "object"
+      },
+      "InstallPlan": {
+        "description": "The install plan the owner consents to: the manifest's `install` block and the app ids\nwhose commands the app runs (`uses`). Its JSON form is `uses` next to the fields of the\n`install` block; the consent hash covers that form.",
+        "properties": {
+          "background": {
+            "description": "At most 4 follower processes.",
+            "items": {
+              "$ref": "#/components/schemas/BackgroundCommand"
+            },
+            "type": "array"
+          },
+          "links": {
+            "description": "At least one command link.",
+            "items": {
+              "$ref": "#/components/schemas/InstallLink"
+            },
+            "type": "array"
+          },
+          "post_install": {
+            "description": "Steps that run after the links are made.",
+            "items": {
+              "$ref": "#/components/schemas/InstallStep"
+            },
+            "type": "array"
+          },
+          "prepare": {
+            "description": "Steps that run before the links are made.",
+            "items": {
+              "$ref": "#/components/schemas/InstallStep"
+            },
+            "type": "array"
+          },
+          "probe": {
+            "description": "At least one step that proves the install works.",
+            "items": {
+              "$ref": "#/components/schemas/InstallStep"
+            },
+            "type": "array"
+          },
+          "requires": {
+            "description": "Programs that must be on the PATH.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "uninstall": {
+            "description": "Steps that stop what post_install started. They run before a removal deletes anything.",
+            "items": {
+              "$ref": "#/components/schemas/InstallStep"
+            },
+            "type": "array"
+          },
+          "uses": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "uses",
+          "probe",
+          "links"
+        ],
+        "type": "object"
+      },
+      "InstallStep": {
+        "additionalProperties": false,
+        "description": "One command an install runs.",
+        "properties": {
+          "accept_exit": {
+            "description": "Exit codes that count as success. Default `[0]`.",
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "argv": {
+            "description": "The program and its arguments. No shell runs it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "timeout_s": {
+            "description": "Seconds before the step is stopped. Default 30.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "argv"
+        ],
+        "type": "object"
+      },
+      "InterfaceAccess": {
+        "additionalProperties": false,
+        "description": "Signed access declaration carried in publish requests and interface listings.",
+        "properties": {
+          "extensions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "read": {
+            "$ref": "#/components/schemas/InterfaceSchemaSet"
+          },
+          "write": {
+            "$ref": "#/components/schemas/InterfaceSchemaSet"
+          }
+        },
+        "required": [
+          "read",
+          "write",
+          "extensions"
+        ],
+        "type": "object"
+      },
+      "InterfaceSchemaSet": {
+        "description": "Either an explicit schema-name-to-definition-id map or `\"*\"`.",
+        "oneOf": [
+          {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "ManagedAccessFile": {
+        "additionalProperties": false,
+        "description": "Signed access declaration embedded inside [`ManagedListingFile`].",
+        "properties": {
+          "extensions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "read": {
+            "$ref": "#/components/schemas/ManagedSchemaSetFile"
+          },
+          "write": {
+            "$ref": "#/components/schemas/ManagedSchemaSetFile"
+          }
+        },
+        "required": [
+          "read",
+          "write",
+          "extensions"
+        ],
+        "type": "object"
+      },
+      "ManagedAppReceiptFile": {
+        "additionalProperties": false,
+        "description": "Installed managed app receipt at\n`<apps_root>/<app_id>/versions/<sha>-<ts>/lastdb-app-install.json`. This is the one\nreceipt type: every reader and writer of the file uses it.",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "consent_hash": {
+            "type": "string"
+          },
+          "inactive": {
+            "type": "boolean"
+          },
+          "index": {
+            "type": "string"
+          },
+          "installed_at": {
+            "type": "string"
+          },
+          "listing": {
+            "$ref": "#/components/schemas/ManagedListingFile"
+          },
+          "publisher": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "trust": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "sha",
+          "version",
+          "channel",
+          "index",
+          "trust",
+          "publisher",
+          "consent_hash",
+          "inactive",
+          "installed_at",
+          "listing"
+        ],
+        "type": "object"
+      },
+      "ManagedDependenciesFile": {
+        "description": "Dependency declaration stored inside [`ManagedListingFile`]: app ids mapped to\nnpm-compatible version ranges.",
+        "oneOf": [
+          {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "App ids mapped to npm-compatible version ranges.",
+            "type": "object"
+          }
+        ]
+      },
+      "ManagedListingFile": {
+        "additionalProperties": false,
+        "description": "Publisher-signed listing record embedded inside [`ManagedAppReceiptFile`].",
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/ManagedAccessFile"
+          },
+          "api_version": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "app_id": {
+            "type": "string"
+          },
+          "app_version": {
+            "type": "string"
+          },
+          "audience": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "dependencies": {
+            "$ref": "#/components/schemas/ManagedDependenciesFile"
+          },
+          "indexer": {
+            "type": "boolean"
+          },
+          "indexers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "lastdb_build": {
+            "type": "string"
+          },
+          "published_at": {
+            "type": "string"
+          },
+          "publisher_account": {
+            "type": "string"
+          },
+          "publisher_delegation": {
+            "$ref": "#/components/schemas/ManagedPublisherDelegationFile"
+          },
+          "publisher_key": {
+            "type": "string"
+          },
+          "publisher_sig": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "channel",
+          "app_version",
+          "source",
+          "sha",
+          "api_version",
+          "lastdb_build",
+          "publisher_account",
+          "publisher_key",
+          "publisher_sig",
+          "status",
+          "published_at"
+        ],
+        "type": "object"
+      },
+      "ManagedPublisherDelegationFile": {
+        "additionalProperties": false,
+        "description": "Root-signed publisher delegation stored inside [`ManagedListingFile`].",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "delegate_key": {
+            "type": "string"
+          },
+          "root_sig": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "delegate_key",
+          "root_sig"
+        ],
+        "type": "object"
+      },
+      "ManagedSchemaSetFile": {
+        "description": "Schema access map or `\"*\"` inside [`ManagedAccessFile`].",
+        "oneOf": [
+          {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
       "NodeStatusBody": {
         "additionalProperties": false,
         "description": "`status` object inside [`StatusReply`].",
@@ -4954,6 +5724,66 @@
         ],
         "type": "object"
       },
+      "OwnerAppInterface": {
+        "additionalProperties": false,
+        "description": "One listed interface row returned by `GET /v1/apps/{app_id}`.",
+        "properties": {
+          "api_version": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "app_version": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "published_at": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "api_version",
+          "app_version",
+          "sha",
+          "status",
+          "published_at"
+        ],
+        "type": "object"
+      },
+      "OwnerAppTarball": {
+        "additionalProperties": false,
+        "description": "One mirrored source tarball row returned by `GET /v1/apps/{app_id}`.",
+        "properties": {
+          "sha": {
+            "type": "string"
+          },
+          "size": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tarball_sha256": {
+            "type": "string"
+          },
+          "uploaded_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha",
+          "tarball_sha256",
+          "size",
+          "uploaded_at"
+        ],
+        "type": "object"
+      },
       "PairCanaryJson": {
         "additionalProperties": false,
         "description": "`lastdb pair seal-canary --json`.",
@@ -5119,6 +5949,237 @@
         },
         "type": "object"
       },
+      "PreviewSummary": {
+        "additionalProperties": false,
+        "description": "What `lastdb app publish --dry-run --json` prints when every stage passes. `Listing` is\nthe publish request that would be sent.",
+        "properties": {
+          "install": {
+            "$ref": "#/components/schemas/InstallPlan"
+          },
+          "listing": {
+            "$ref": "#/components/schemas/PublishAppRequest"
+          },
+          "node_checked": {
+            "type": "boolean"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/AppSkillJson"
+            },
+            "type": "array"
+          },
+          "tarball": {
+            "$ref": "#/components/schemas/PreviewTarball"
+          }
+        },
+        "required": [
+          "ok",
+          "node_checked",
+          "listing",
+          "skills",
+          "tarball",
+          "install"
+        ],
+        "type": "object"
+      },
+      "PreviewTarball": {
+        "additionalProperties": false,
+        "description": "The source tarball of a publish preview.",
+        "properties": {
+          "size": {
+            "description": "Size in bytes.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tarball_sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "size",
+          "tarball_sha256"
+        ],
+        "type": "object"
+      },
+      "PublishAppRequest": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /v1/apps`.",
+        "properties": {
+          "access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InterfaceAccess"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "api_version": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "app_id": {
+            "type": "string"
+          },
+          "app_version": {
+            "type": "string"
+          },
+          "audience": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channel": {
+            "type": "string"
+          },
+          "dependencies": {
+            "$ref": "#/components/schemas/Dependencies"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "indexer": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "indexers": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "lastdb_build": {
+            "type": "string"
+          },
+          "publisher_delegation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PublisherDelegation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "publisher_key": {
+            "type": "string"
+          },
+          "publisher_sig": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "app_version",
+          "source",
+          "sha",
+          "channel",
+          "api_version",
+          "lastdb_build",
+          "publisher_key",
+          "publisher_sig"
+        ],
+        "type": "object"
+      },
+      "PublishCheckStatus": {
+        "description": "The outcome of one stage of a publish.",
+        "enum": [
+          "pass",
+          "fail",
+          "skip"
+        ],
+        "type": "string"
+      },
+      "PublishCheckStep": {
+        "additionalProperties": false,
+        "description": "One stage of a publish. Fields are in sorted order, the key order of the output.",
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PublishCheckStatus"
+          }
+        },
+        "required": [
+          "detail",
+          "name",
+          "status"
+        ],
+        "type": "object"
+      },
+      "PublishCheckSummary": {
+        "additionalProperties": false,
+        "description": "What `lastdb app publish --check --json` prints. `Listing` is the signed listing\nstatement. Fields are in sorted order, the key order of the output.",
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/PublishCheckStep"
+            },
+            "type": "array"
+          },
+          "listing": {
+            "description": "The exact canonical listing that was signed; null when planning failed.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EntrySignedFields"
+              }
+            ]
+          },
+          "listing_canonical": {
+            "description": "The same listing as the canonical JSON text that was signed; empty when planning failed.",
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "publisher_sig": {
+            "type": "string"
+          },
+          "sent": {
+            "description": "Always false: a check sends nothing.",
+            "type": "boolean"
+          },
+          "tarball_sig": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "checks",
+          "listing",
+          "listing_canonical",
+          "ok",
+          "publisher_sig",
+          "sent",
+          "tarball_sig"
+        ],
+        "type": "object"
+      },
       "PublishKeyCreatedJson": {
         "additionalProperties": false,
         "description": "`lastdb app publish-key create --json`: the delegated CI publish key, printed once.",
@@ -5214,6 +6275,63 @@
           "prefix",
           "removed_saved_key",
           "revoked"
+        ],
+        "type": "object"
+      },
+      "PublisherDelegation": {
+        "additionalProperties": false,
+        "description": "Root-signed authorization allowing an independent Ed25519 CI key to sign app listings\nunder the account's pinned root `publisher_key`.",
+        "properties": {
+          "app_id": {
+            "description": "Optional app id scope restricting which app this delegate key may sign.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "delegate_key": {
+            "description": "Canonical standard base64 32-byte Ed25519 verifying key that signs the listing.",
+            "type": "string"
+          },
+          "root_sig": {
+            "description": "Standard base64 64-byte Ed25519 signature by the root `publisher_key` over the\nRFC 8785 canonical delegation statement.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "delegate_key",
+          "root_sig"
+        ],
+        "type": "object"
+      },
+      "RankLinksDto": {
+        "additionalProperties": false,
+        "description": "Link counts in a signed rank document. Every counter is required.",
+        "properties": {
+          "adoption": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "dependency": {
+            "description": "Always zero. Dependencies give no rank.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "indexer": {
+            "description": "Schema-owner opted-in indexer links.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reader_writer": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dependency",
+          "reader_writer",
+          "adoption",
+          "indexer"
         ],
         "type": "object"
       },
@@ -5519,6 +6637,26 @@
           }
         ]
       },
+      "SchemaFindings": {
+        "additionalProperties": false,
+        "description": "One schema's findings in `lastdb app review --json`.",
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/AdviceFinding"
+            },
+            "type": "array"
+          },
+          "schema": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema",
+          "findings"
+        ],
+        "type": "object"
+      },
       "SchemaListRow": {
         "additionalProperties": false,
         "description": "One schema of GET /api/schemas and of the databases schemas action. Without\ninclude_full only name, descriptive_name, purpose_statement, schema_type, record_keys,\nfields, identity_hash, owner_app_id and state come from the definition; include_full\nadds the other definition fields.",
@@ -5700,6 +6838,44 @@
         },
         "required": [
           "field"
+        ],
+        "type": "object"
+      },
+      "SchemaProvenance": {
+        "additionalProperties": false,
+        "description": "The signed registry listing behind a catalog suggestion.",
+        "properties": {
+          "api_version": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "app_id": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "identity_hash": {
+            "type": "string"
+          },
+          "schema_name": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "schema_name",
+          "identity_hash",
+          "source",
+          "sha",
+          "channel",
+          "api_version"
         ],
         "type": "object"
       },
@@ -6138,6 +7314,60 @@
           "target_met",
           "records_purged",
           "error"
+        ],
+        "type": "object"
+      },
+      "SignedAppKeyRotation": {
+        "additionalProperties": false,
+        "description": "Root-signed key-rotation link projected in top-level `key_rotations` on `list_version: 2` catalogues.",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "new_publisher_key": {
+            "type": "string"
+          },
+          "old_publisher_key": {
+            "type": "string"
+          },
+          "old_sig": {
+            "type": "string"
+          },
+          "rotated_at": {
+            "type": "string"
+          },
+          "statement": {
+            "$ref": "#/components/schemas/AppKeyRotationStatement"
+          }
+        },
+        "required": [
+          "app_id",
+          "old_publisher_key",
+          "new_publisher_key",
+          "statement",
+          "old_sig",
+          "rotated_at"
+        ],
+        "type": "object"
+      },
+      "SignedAppRevocation": {
+        "additionalProperties": false,
+        "description": "Root-signed revocation statement carried in `POST /v1/apps/{app_id}/revoke`\nand in top-level `revocations` on `list_version: 2` catalogues.",
+        "properties": {
+          "sig": {
+            "type": "string"
+          },
+          "signer_key": {
+            "type": "string"
+          },
+          "statement": {
+            "$ref": "#/components/schemas/AppRevocationStatement"
+          }
+        },
+        "required": [
+          "statement",
+          "signer_key",
+          "sig"
         ],
         "type": "object"
       },
@@ -6832,6 +8062,91 @@
         ],
         "type": "object"
       },
+      "StatusRow": {
+        "description": "One row of `lastdb app status --json`: an installed app, or an app with no readable receipt.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/StatusRowInstalled"
+          },
+          {
+            "$ref": "#/components/schemas/StatusRowNotInstalled"
+          }
+        ]
+      },
+      "StatusRowInstalled": {
+        "additionalProperties": false,
+        "description": "An installed app in `lastdb app status --json`. Fields are in sorted order, the key order\nof the output.",
+        "properties": {
+          "active_release": {
+            "description": "Where the app's `current` link points; null when it cannot be read.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "app": {
+            "type": "string"
+          },
+          "installed_release": {
+            "description": "The commit of the installed release.",
+            "type": "string"
+          },
+          "prior_release": {
+            "description": "Where the app's `previous` link points; null when there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "probe": {
+            "description": "Why the probe failed; null when it passed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/ManagedAppReceiptFile",
+            "description": "The install receipt, with private list locators redacted."
+          },
+          "state": {
+            "description": "`current`, `inactive` or `red`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "active_release",
+          "app",
+          "installed_release",
+          "prior_release",
+          "probe",
+          "receipt",
+          "state"
+        ],
+        "type": "object"
+      },
+      "StatusRowNotInstalled": {
+        "additionalProperties": false,
+        "description": "An app with no readable receipt in `lastdb app status --json`.",
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "state": {
+            "description": "`not_installed`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "error",
+          "state"
+        ],
+        "type": "object"
+      },
       "StatusSnapshot": {
         "additionalProperties": false,
         "description": "What this node knows about the newest snapshot of a database.",
@@ -7222,6 +8537,84 @@
         ],
         "type": "object"
       },
+      "UpgradeRow": {
+        "description": "One row of `lastdb app upgrade --json`: the app's receipt after the upgrade, or its error.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/UpgradeRowReceipt"
+          },
+          {
+            "$ref": "#/components/schemas/UpgradeRowError"
+          }
+        ]
+      },
+      "UpgradeRowError": {
+        "additionalProperties": false,
+        "description": "An app whose upgrade failed in `lastdb app upgrade --json`.",
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "state": {
+            "description": "`unlisted`, `blocked` or `red`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "error",
+          "state"
+        ],
+        "type": "object"
+      },
+      "UpgradeRowReceipt": {
+        "additionalProperties": false,
+        "description": "An app that has a receipt after `lastdb app upgrade`.",
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "receipt": {
+            "description": "Null for a current app that has no receipt.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ManagedAppReceiptFile"
+              }
+            ]
+          },
+          "revocation": {
+            "description": "The signed revocation that made the node leave a release; absent when none.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SignedAppRevocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "description": "`current`, `rolled_back` or `deactivated`.",
+            "type": "string"
+          },
+          "unsatisfied_dependency": {
+            "description": "The dependency that could not be met; absent when none.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "receipt",
+          "state"
+        ],
+        "type": "object"
+      },
       "UpgradeStatusJson": {
         "additionalProperties": false,
         "description": "`lastdb upgrade --status --json`. It reads only local files.",
@@ -7471,7 +8864,7 @@
   "info": {
     "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api_openapi --features schema --bin lastdb-api-openapi -- --owner`. Do not edit: change the types under `contracts/lastdb_api`. Owner-only control and maintenance API served on `owner.sock`. info.version is the node api_version; any change to this document changes it. The owner socket also serves every `/v1/*` route of `contracts/snapshots/lastdb-app-api.openapi.json` without requiring `X-LastDB-App` or enforcing the app body cap (an `X-LastDB-App` header is honored on `declare_schema`, `/api/apps/declare-schema`, and `/api/databases/{database}/apps/declare-schema` to apply cross-namespace `retention` and `field_keys` limits when it differs from `app_id`). Every request object and every reply object is closed, and every refusal is an ErrorEnvelope.",
     "title": "LastDB owner socket API",
-    "version": "67"
+    "version": "68"
   },
   "openapi": "3.1.0",
   "paths": {
