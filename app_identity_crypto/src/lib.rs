@@ -40,7 +40,7 @@ pub use envelope::{
     MAX_SIGNED_INDEX_BYTES,
 };
 pub use list::{
-    github_repo, interface_list_path, load_interface_list, load_interface_list_bundle,
+    github_repo, load_interface_list, load_interface_list_bundle,
     load_interface_list_bundle_with_bytes, load_interface_list_detailed, valid_app_id,
     valid_dependencies, valid_source, validate_channel, IncompatibleEntry, InterfaceList,
     ListEntry, LoadedInterfaceList, MAX_DEPENDENCIES,

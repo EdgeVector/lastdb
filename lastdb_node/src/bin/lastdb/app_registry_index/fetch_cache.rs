@@ -64,11 +64,6 @@ fn verify_downloaded_list(
             )
             .and_then(|loaded| {
                 check_list_constraints(location, &loaded.list)?;
-                if loaded.list.list_version != 2 {
-                    return Err(
-                        "registry catalogue grammar does not match the requested path".into(),
-                    );
-                }
                 Ok(loaded)
             }) {
                 Ok(loaded) => {

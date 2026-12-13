@@ -7,7 +7,7 @@ name: CI required
 # proof, device pairing proof, embedded node proof, app contract conformance (every request and reply checked
 # against the contract, including shared databases), schema advisor CLI proof, upgrade proof, the contract
 # snapshots with the one API_VERSION rule, and
-# cloud_backup_protocol vs deployed LastDB Cloud prod-relay-source. No job installs or
+# the Cloud API document vs deployed LastDB Cloud prod-relay-source. No job installs or
 # checks out an app. The single required check is the `ci-required` job at the bottom.
 
 on:
@@ -159,7 +159,7 @@ jobs:
             -- -D warnings
       - name: cargo clippy (domain & canonical contract libs)
         run: >-
-          cargo clippy --locked -p schema_service_core -p app_identity_crypto -p cloud_backup_protocol
+          cargo clippy --locked -p schema_service_core -p app_identity_crypto
           -p mutation_log -p disk_format -p encrypted_mailbox -p lastdb_cloud_api -p lastdb_api -p lastdb_api_openapi -p openapi_emit -p relay_protocol -p usage_events --lib
           -- -D warnings -F clippy::disallowed_methods -F clippy::disallowed_types
       - name: cargo clippy (canonical contracts with optional features)
@@ -264,15 +264,18 @@ jobs:
       contents: read
     uses: ./.github/workflows/upgrade-proof.yml
 
-  # Compares cloud_backup_protocol with the fold gitlink at LastDB Cloud's
-  # prod-relay-source ref, published only after a successful PROD deploy.
+  # Compares the Cloud API contract document (contracts/snapshots/lastdb-cloud.openapi.json)
+  # at this commit with the one at the fold gitlink of LastDB Cloud's prod-relay-source
+  # ref, published only after a successful PROD deploy: a request this commit sends must
+  # be one the deployed cloud accepts, and a 2xx reply the deployed cloud sends must be one
+  # this commit decodes.
   # No cloud credentials. Try PROTOCOL_PIN_READ_TOKEN and GH_PAT independently;
   # one stale credential must not suppress another.
   # A missing pin fails closed and reports safe per-credential access statuses.
   # External fork and Dependabot pull requests lack private-repo secrets: allow
-  # them only when cloud_backup_protocol and client usage are unchanged from base.
+  # them only when the Cloud API contract document is unchanged from base.
   protocol_pin:
-    name: cloud protocol vs deployed storage
+    name: cloud API vs deployed cloud
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -292,9 +295,7 @@ jobs:
           key: protocol-pin-v1-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             protocol-pin-v1-
-      - name: Install tree-sitter
-        run: python3 -m pip install --quiet tree-sitter==0.23.2 tree-sitter-rust==0.23.2
-      - name: Deployed storage must accept this protocol
+      - name: This Cloud API must work against the deployed cloud
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PROTOCOL_PIN_READ_TOKEN: ${{ secrets.PROTOCOL_PIN_READ_TOKEN }}

@@ -4,7 +4,7 @@ use super::{
     print_backup, print_connect_guidance, read_stdin_no_control, wake_and_check_restart,
     BackupConnectArgs, BackupInitArgs,
 };
-use cloud_backup_protocol::{AccountId, Id};
+use lastdb_cloud_api::scalar::{AccountId, Id};
 use fold_db::security::Ed25519KeyPair;
 use lastdb_api::cli::cloud::{
     CloudBackupInitJson, CloudConnectExistingJson, CloudConnectJson, BACKUP_INIT_SCHEMA,

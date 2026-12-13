@@ -51,9 +51,9 @@ mod wake;
 
 use std::sync::Arc;
 
-use cloud_backup_protocol::Digest;
 use fold_db::fold_db_core::FoldDB;
 use fold_db::schema::types::Schema;
+use lastdb_cloud_api::scalar::Digest;
 
 pub use crate::cloud::{explicit_relay_url, relay_base_url};
 #[cfg(feature = "embedded")]

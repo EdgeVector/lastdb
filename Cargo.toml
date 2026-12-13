@@ -19,8 +19,6 @@ members = [
     # workspace crate. Published on crates.io.
     "lastdb_app_client",
 
-    # Canonical cloud backup wire primitives shared with LastDB Cloud.
-    "cloud_backup_protocol",
     # Canonical contracts under contracts/ (no I/O).
     # The LastDB Disk Format contract: versions, binary layouts, crypto domains, layout, snapshot whitelist, and KV prefixes. No I/O.
     "contracts/disk_format",
@@ -78,7 +76,6 @@ default-members = [
     "schema_service/crates/core",
     "app_identity_crypto",
     "lastdb_app_client",
-    "cloud_backup_protocol",
     "contracts/disk_format",
     "contracts/encrypted_mailbox",
     "contracts/lastdb_cloud_api",

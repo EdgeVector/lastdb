@@ -49,7 +49,6 @@ CRATE_ALLOWED_DEPS: dict[str, frozenset[str]] = {
     "openapi_emit": frozenset({"serde_json"}),
     "relay_protocol": frozenset({"app_identity_crypto", "base64", "mutation_log", "openapi_emit", "schemars", "serde", "serde_json", "sha2", "url"}),
     "app_identity_crypto": frozenset({"base64", "ed25519-dalek", "lastdb_api", "lastdb_cloud_api", "json-canon", "node-semver", "serde", "serde_json", "sha2", "thiserror"}),
-    "cloud_backup_protocol": frozenset({"json-canon", "serde", "serde_json", "sha2"}),
     "usage_events": frozenset({"schemars", "serde", "serde_json"}),
 }
 DEFAULT_ALLOWED_DEPS = frozenset({"base64", "schemars", "serde", "serde_json", "sha2", "thiserror"})
@@ -166,7 +165,7 @@ def check_contracts_purity(repo: Path) -> bool:
     if not contracts.is_dir():
         return True
     crates = sorted(p for p in contracts.iterdir() if (p / "Cargo.toml").is_file() and (p / "src").is_dir())
-    for extra in ("app_identity_crypto", "cloud_backup_protocol"):
+    for extra in ("app_identity_crypto",):
         crate = repo / extra
         if (crate / "Cargo.toml").is_file() and (crate / "src").is_dir():
             crates.append(crate)
@@ -186,7 +185,7 @@ def check_contracts_purity(repo: Path) -> bool:
         print("FAIL: impurity in pure contract crate(s):", file=sys.stderr)
         print("\n".join([*hits, *dep_errors]), file=sys.stderr)
         return False
-    print(f"OK: {len(crates)} pure crate(s) verified (contracts/* + app_identity_crypto + cloud_backup_protocol: clippy.toml, allowlisted deps, optional schema/url, no I/O/clock/statics)")
+    print(f"OK: {len(crates)} pure crate(s) verified (contracts/* + app_identity_crypto: clippy.toml, allowlisted deps, optional schema/url, no I/O/clock/statics)")
     return True
 
 

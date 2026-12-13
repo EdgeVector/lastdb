@@ -1,282 +1,242 @@
 #!/usr/bin/env python3
-"""Fail when this client would be rejected by the deployed storage service.
+"""Fail when a node built from this commit would not work against the deployed LastDB Cloud.
 
-The service is `cloud_backup_protocol` pinned by the LastDB Cloud `prod-relay-source`
-branch, which identifies the exact source revision deployed to PROD. When the protocol
-tree SHA matches that revision's fold gitlink, exit immediately.
+The Cloud API contract is one generated document, `contracts/snapshots/lastdb-cloud.openapi.json`.
+LastDB Cloud's `prod-relay-source` branch names the source revision deployed to PROD, and its
+fold gitlink names the lastdb commit that revision was built against. This check compares the
+document at HEAD with the document at that commit, for the routes that deployment serves:
+
+- a request body this commit sends must be one the deployed service accepts;
+- a 2xx reply the deployed service sends must be one this commit decodes.
+
+It does not compare refusals: a non-2xx body that is not the contract's closed error type decodes
+as the undeclared refusal, which is a declared outcome. It does not cover the app registry or the
+signed index routes, which are released apart from that deployment.
 """
 from __future__ import annotations
 
 import argparse
+import json
 import re
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
-from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from protocol_pin.github_source import (  # noqa: E402
     DEPLOYED_SOURCE_REF,
+    SNAPSHOT,
     deployed_source_sha,
     git_run,
     pin_sha,
-    remote_service_sources,
     verify_untrusted_fork_pr,
 )
-from protocol_pin.wire import Field, Schema, TypeDef, Usage  # noqa: E402
 
+# Route prefixes served by the deployment that `prod-relay-source` names.
+DEPLOYED_PREFIXES = ("/api/", "/mailbox/", "/m/", "/d/", "/v1/usage")
+METHODS = ("get", "put", "post", "delete", "patch")
+BOUNDS = ("minimum", "maximum", "minLength", "maxLength", "pattern", "minItems", "maxItems")
 FIX = (
-    "Land and deploy the lastdb-infra pin bump first, or gate the client "
-    "so it does not send the incompatible field, variant, or shape."
+    "Deploy the LastDB Cloud change that serves the new shape first, or keep this commit "
+    "sending and reading the shape the deployed service speaks."
 )
 
 
-def incompatibilities(old: Schema, new: Schema, usage: Usage, variant_live: Callable[[str, str, str], bool] | None = None) -> list[str]:
-    """Wire changes that make the pinned service reject this client, or vice versa."""
-    errors: list[str] = []
-    seen: set[tuple[str, str, str]] = set()
-    is_live = variant_live or (lambda _path, _name, _wire: True)
-    for root in sorted(usage.request_roots):
-        if new.get(root) is not None:
-            _request(old, new, usage, f"ty({root})", f"ty({root})", errors, seen, root)
-    for root in sorted(usage.response_roots):
-        if old.get(root) is not None and new.get(root) is None:
-            errors.append(f"removed response type {root}")
-        elif old.get(root) is not None and new.get(root) is not None:
-            _response(old, new, is_live, f"ty({root})", f"ty({root})", errors, seen, root)
-    return list(dict.fromkeys(errors))
+class Side:
+    """One OpenAPI document and a label for messages."""
+
+    def __init__(self, doc: dict, label: str) -> None:
+        self.doc = doc
+        self.label = label
+
+    def resolve(self, schema: object) -> tuple[dict, str]:
+        name = ""
+        hops = 0
+        while isinstance(schema, dict) and "$ref" in schema and hops < 32:
+            name = str(schema["$ref"]).rsplit("/", 1)[-1]
+            schema = self.doc.get("components", {}).get("schemas", {}).get(name, {})
+            hops += 1
+        return (schema if isinstance(schema, dict) else {}), name
 
 
-def _check_header(old_ty: TypeDef, new_ty: TypeDef, old_b: str, new_b: str, errors: list[str], where: str) -> bool:
-    if old_ty.de_note != new_ty.de_note:
-        errors.append(f"{where} deserialization changed ({new_ty.path})")
-    if old_b != new_b:
-        errors.append(f"{where} bound changed from {old_b or 'none'} to {new_b or 'none'}")
-    if old_ty.note != new_ty.note:
-        errors.append(f"{where} scalar validation changed ({new_ty.path})")
-    if old_ty.custom or new_ty.custom:
-        if old_ty.custom != new_ty.custom:
-            errors.append(f"{where} serialization changed ({new_ty.path})")
-        return False
-    if (old_ty.repr, old_ty.tag, old_ty.content) != (new_ty.repr, new_ty.tag, new_ty.content):
-        errors.append(f"{where} wire representation changed from {old_ty.repr} to {new_ty.repr}")
-        return False
-    return True
+def _types(schema: dict) -> set[str]:
+    kind = schema.get("type")
+    if isinstance(kind, list):
+        return set(kind)
+    return {kind} if isinstance(kind, str) else set()
 
 
-def _as_inner(old_ty: TypeDef, new_ty: TypeDef) -> bool:
-    return old_ty.repr in {"transparent", "newtype"} and new_ty.repr in {"transparent", "newtype"} and len(old_ty.fields) == 1 and len(new_ty.fields) == 1
+def _alternatives(schema: dict) -> list[object]:
+    for key in ("oneOf", "anyOf"):
+        if isinstance(schema.get(key), list):
+            return list(schema[key])
+    return [schema]
 
 
-def _request(old_s: Schema, new_s: Schema, usage: Usage, old_enc: str, new_enc: str, errors: list[str], seen: set, where: str) -> None:
-    if ("req", old_enc, new_enc) in seen:
-        return
-    seen.add(("req", old_enc, new_enc))
-    peeled = _peel(old_enc, new_enc, errors, where)
-    if peeled is None:
-        return
-    old_ty, old_b = _named(old_s, peeled[0])
-    new_ty, new_b = _named(new_s, peeled[1])
-    if new_ty is None:
-        return
-    if old_ty is None:
-        errors.append(f"{where} uses {new_ty.path}, which the deployed service does not define")
-        return
-    if not _check_header(old_ty, new_ty, old_b, new_b, errors, where):
-        return
-    if _as_inner(old_ty, new_ty):
-        _request(old_s, new_s, usage, old_ty.fields[0].encoded, new_ty.fields[0].encoded, errors, seen, where)
-    elif new_ty.kind == "enum":
-        old_vars = {v.wire: v for v in old_ty.variants}
-        for v in new_ty.variants:
-            if (new_ty.path, v.name) not in usage.sent_variants:
-                continue
-            ov = old_vars.get(v.wire)
-            if ov is None and not old_ty.other_ok:
-                errors.append(f"client sends {new_ty.path}::{v.name}, which the deployed service rejects")
-            elif ov is not None:
-                _request_fields(old_s, new_s, usage, ov, v, new_ty.path, v.name, old_ty.deny, errors, seen, f"{where}::{v.name}")
-    else:
-        _request_fields(old_s, new_s, usage, old_ty, new_ty, new_ty.path, None, old_ty.deny, errors, seen, where)
+def _limited_to(schema: dict) -> list | None:
+    if "enum" in schema:
+        return list(schema["enum"])
+    return [schema["const"]] if "const" in schema else None
 
 
-def _response(old_s: Schema, new_s: Schema, is_live: Callable[[str, str, str], bool], old_enc: str, new_enc: str, errors: list[str], seen: set, where: str) -> None:
-    if ("res", old_enc, new_enc) in seen:
-        return
-    seen.add(("res", old_enc, new_enc))
-    peeled = _peel(old_enc, new_enc, errors, where)
-    if peeled is None:
-        return
-    old_ty, old_b = _named(old_s, peeled[0])
-    new_ty, new_b = _named(new_s, peeled[1])
-    if old_ty is None or new_ty is None:
-        if old_ty is not None and new_ty is None:
-            errors.append(f"{where} no longer accepts {old_ty.path}")
-        return
-    if not _check_header(old_ty, new_ty, old_b, new_b, errors, where):
-        return
-    if _as_inner(old_ty, new_ty):
-        _response(old_s, new_s, is_live, old_ty.fields[0].encoded, new_ty.fields[0].encoded, errors, seen, where)
-    elif old_ty.kind == "enum":
-        new_vars = {v.wire: v for v in new_ty.variants}
-        for v in old_ty.variants:
-            nv = new_vars.get(v.wire)
-            if nv is None and not new_ty.other_ok and is_live(old_ty.path, v.name, v.wire):
-                errors.append(f"removed {old_ty.path}::{v.name}; the deployed service can still send it")
-            elif nv is not None:
-                _response_fields(old_s, new_s, is_live, v, nv, new_ty.deny, errors, seen, f"{where}::{v.name}")
-    else:
-        _response_fields(old_s, new_s, is_live, old_ty, new_ty, new_ty.deny, errors, seen, where)
+def accepts(sender: Side, sent: object, receiver: Side, read: object, where: str, seen: frozenset) -> list[str]:
+    """Reasons `receiver` would refuse a value `sender` may produce. Empty when it accepts all."""
+    s_schema, s_name = sender.resolve(sent)
+    r_schema, r_name = receiver.resolve(read)
+    if s_name and r_name:
+        if (s_name, r_name) in seen:
+            return []
+        seen = seen | {(s_name, r_name)}
+    s_alts, r_alts = _alternatives(s_schema), _alternatives(r_schema)
+    if len(s_alts) > 1 or len(r_alts) > 1:
+        errors: list[str] = []
+        for index, alt in enumerate(s_alts):
+            if all(accepts(sender, alt, receiver, other, where, seen) for other in r_alts):
+                errors.append(f"{where}: no alternative of {receiver.label} accepts alternative {index} of {sender.label}")
+        return errors
+
+    errors = []
+    s_types, r_types = _types(s_schema), _types(r_schema)
+    if "number" in r_types:
+        r_types = r_types | {"integer"}
+    if r_types and not (s_types and s_types <= r_types):
+        return [f"{where}: {sender.label} type {sorted(s_types) or 'any'} is not within {receiver.label} type {sorted(r_types)}"]
+    r_enum = _limited_to(r_schema)
+    if r_enum is not None:
+        s_enum = _limited_to(s_schema)
+        if s_enum is None:
+            errors.append(f"{where}: {receiver.label} accepts only {r_enum}; {sender.label} is not limited")
+        else:
+            extra = [value for value in s_enum if value not in r_enum]
+            if extra:
+                errors.append(f"{where}: {sender.label} may send {extra}, which {receiver.label} refuses")
+    for key in BOUNDS:
+        if key in r_schema and s_schema.get(key) != r_schema[key]:
+            errors.append(f"{where}: {key} is {s_schema.get(key)!r} for {sender.label} and {r_schema[key]!r} for {receiver.label}")
+
+    s_props = s_schema.get("properties") if isinstance(s_schema.get("properties"), dict) else {}
+    r_props = r_schema.get("properties") if isinstance(r_schema.get("properties"), dict) else {}
+    r_extra = r_schema.get("additionalProperties")
+    for name, prop in s_props.items():
+        if name in r_props:
+            errors.extend(accepts(sender, prop, receiver, r_props[name], f"{where}.{name}", seen))
+        elif r_extra is False:
+            errors.append(f"{where}.{name}: {sender.label} may send it and {receiver.label} refuses unknown fields")
+        elif isinstance(r_extra, dict):
+            errors.extend(accepts(sender, prop, receiver, r_extra, f"{where}.{name}", seen))
+    s_required = set(s_schema.get("required", []))
+    for name in r_schema.get("required", []):
+        if name not in s_required:
+            errors.append(f"{where}.{name}: {receiver.label} requires it and {sender.label} may omit it")
+    s_extra = s_schema.get("additionalProperties")
+    if isinstance(s_extra, dict):
+        if isinstance(r_extra, dict):
+            errors.extend(accepts(sender, s_extra, receiver, r_extra, f"{where}.*", seen))
+        elif r_extra is False:
+            errors.append(f"{where}.*: {sender.label} sends a map and {receiver.label} refuses unknown fields")
+    if isinstance(s_schema.get("items"), dict) and isinstance(r_schema.get("items"), dict):
+        errors.extend(accepts(sender, s_schema["items"], receiver, r_schema["items"], f"{where}[]", seen))
+    return errors
 
 
-def _flat(schema: Schema, holder) -> list[Field]:
-    if not isinstance(holder, TypeDef):
-        return list(holder.fields)
-    found: list[Field] = []
-    for item in holder.fields:
-        inner, _ = _named(schema, item.encoded) if item.flatten else (None, "")
-        found.extend(inner.fields if inner is not None and inner.kind == "struct" else [item])
+def _operations(doc: dict) -> dict[tuple[str, str], dict]:
+    found: dict[tuple[str, str], dict] = {}
+    for path, item in doc.get("paths", {}).items():
+        if not path.startswith(DEPLOYED_PREFIXES) or not isinstance(item, dict):
+            continue
+        for method in METHODS:
+            if isinstance(item.get(method), dict):
+                found[(method.upper(), path)] = item[method]
     return found
 
 
-def _request_fields(old_s: Schema, new_s: Schema, usage: Usage, old_ty, new_ty, owner: str, variant: str | None, deny: bool, errors: list[str], seen: set, where: str) -> None:
-    old_f = {f.wire: f for f in _flat(old_s, old_ty)}
-    new_f = {f.wire: f for f in _flat(new_s, new_ty)}
-    for wire, fld in new_f.items():
-        if not usage.emits(owner, variant, fld):
-            continue
-        if wire not in old_f:
-            if deny:
-                errors.append(f"{where}.{fld.wire} is serialized by the client and the deployed type denies unknown fields")
-        else:
-            _request(old_s, new_s, usage, old_f[wire].encoded, fld.encoded, errors, seen, f"{where}.{fld.wire}")
-    for wire, fld in old_f.items():
-        if not (fld.default or fld.skip == "never"):
-            fresh = new_f.get(wire)
-            if fresh is None or not usage.emits(owner, variant, fresh):
-                errors.append(f"{where} no longer sends required field {wire}")
+def _json_schema(holder: object) -> object | None:
+    if not isinstance(holder, dict):
+        return None
+    media = holder.get("content", {}).get("application/json")
+    return media.get("schema") if isinstance(media, dict) else None
 
 
-def _response_fields(old_s: Schema, new_s: Schema, is_live: Callable[[str, str, str], bool], old_ty, new_ty, deny: bool, errors: list[str], seen: set, where: str) -> None:
-    old_f = {f.wire: f for f in _flat(old_s, old_ty)}
-    new_f = {f.wire: f for f in _flat(new_s, new_ty)}
-    for wire, fld in old_f.items():
-        if fld.skip == "never":
-            continue
-        fresh = new_f.get(wire)
-        if fresh is None:
-            if deny:
-                errors.append(f"removed {where}.{wire}; the deployed service can still send it and this client denies unknown fields")
-        else:
-            _response(old_s, new_s, is_live, fld.encoded, fresh.encoded, errors, seen, f"{where}.{wire}")
-    for wire, fld in new_f.items():
-        if wire not in old_f and not fld.default:
-            errors.append(f"client requires {where}.{wire}, which the deployed service does not send")
+def compare(deployed_doc: dict, head_doc: dict) -> tuple[list[str], list[str]]:
+    """(errors, notices) for the deployed routes of the two documents."""
+    deployed, head = Side(deployed_doc, "the deployed cloud"), Side(head_doc, "this commit")
+    old_ops, new_ops = _operations(deployed_doc), _operations(head_doc)
+    errors: list[str] = []
+    notices: list[str] = []
+    for key in sorted(new_ops.keys() - old_ops.keys()):
+        notices.append(f"{key[0]} {key[1]}: not in the deployed contract; the deployed cloud may not serve it yet")
+    for key in sorted(old_ops.keys() - new_ops.keys()):
+        notices.append(f"{key[0]} {key[1]}: in the deployed contract, removed by this commit")
+    for key in sorted(new_ops.keys() & old_ops.keys()):
+        where = f"{key[0]} {key[1]}"
+        old_op, new_op = old_ops[key], new_ops[key]
+        sent, read = _json_schema(new_op.get("requestBody")), _json_schema(old_op.get("requestBody"))
+        if sent is not None and read is not None:
+            errors.extend(accepts(head, sent, deployed, read, f"{where} request", frozenset()))
+        elif (sent is None) != (read is None):
+            errors.append(f"{where} request: this commit and the deployed cloud do not agree that there is a JSON body")
+        old_replies = old_op.get("responses", {})
+        new_replies = new_op.get("responses", {})
+        for status in sorted(old_replies):
+            if not re.fullmatch(r"2\d\d", str(status)):
+                continue
+            if status not in new_replies:
+                errors.append(f"{where} reply {status}: the deployed cloud sends it and this commit does not declare it")
+                continue
+            sent, read = _json_schema(old_replies[status]), _json_schema(new_replies[status])
+            if sent is not None and read is not None:
+                errors.extend(accepts(deployed, sent, head, read, f"{where} reply {status}", frozenset()))
+            elif (sent is None) != (read is None):
+                errors.append(f"{where} reply {status}: one side has a JSON body and the other has none")
+    return list(dict.fromkeys(errors)), notices
 
 
-def _peel(old_enc: str, new_enc: str, errors: list[str], where: str) -> tuple[str, str] | None:
-    while True:
-        if old_enc == new_enc and old_enc.startswith("p:"):
-            return None
-        w_old = next((p for p in ("list(", "opt(") if old_enc.startswith(p) and old_enc.endswith(")")), "")
-        w_new = next((p for p in ("list(", "opt(") if new_enc.startswith(p) and new_enc.endswith(")")), "")
-        if w_old and w_old == w_new:
-            old_enc, new_enc = old_enc[len(w_old) : -1], new_enc[len(w_new) : -1]
-            continue
-        for prefix, label in (("map(", "map shape changed"), ("tup(", "tuple shape changed")):
-            if old_enc.startswith(prefix) or new_enc.startswith(prefix):
-                if old_enc != new_enc:
-                    errors.append(f"{where} {label}")
-                return None
-        if old_enc.startswith("p:") or new_enc.startswith("p:"):
-            if old_enc != new_enc:
-                errors.append(f"{where} shape changed from {old_enc} to {new_enc}")
-            return None
-        return old_enc, new_enc
-
-
-def _named(schema: Schema, encoded: str) -> tuple[TypeDef | None, str]:
-    if not (encoded.startswith("ty(") and encoded.endswith(")")):
-        return None, ""
-    body = encoded[3:-1]
-    path, sep, bound = body.partition(",")
-    td = schema.get(path)
-    if td is None and sep:
-        td, bound = schema.get(body), ""
-    return td, bound
-
-
-def _make_variant_live(pinned: Schema, load_service: Callable[[], list[str] | None]) -> Callable[[str, str, str], bool]:
-    from protocol_pin.ast_scan import proto_non_self_sources
-    svc_cache: list[list[str] | None] = []
-    proto_cache: dict[str, list[str]] = {}
-
-    def check(enum_path: str, vname: str, vwire: str) -> bool:
-        pat = re.compile(rf"\b{re.escape(vname)}\b|\"{re.escape(vwire)}\"")
-        ename = enum_path.split("::")[-1]
-        if any(pat.search(src) for src in proto_cache.setdefault(ename, proto_non_self_sources(pinned, ename))):
-            return True
-        if not svc_cache:
-            svc_cache.append(load_service())
-        return True if not svc_cache[0] else any(pat.search(src) for src in svc_cache[0])
-
-    return check
+def _load(text: str, what: str) -> dict:
+    try:
+        doc = json.loads(text)
+    except ValueError as exc:
+        raise SystemExit(f"cloud-protocol-pin: {what} is not JSON: {exc}") from None
+    if not isinstance(doc, dict) or not isinstance(doc.get("paths"), dict):
+        raise SystemExit(f"cloud-protocol-pin: {what} is not an OpenAPI document")
+    return doc
 
 
 def main() -> None:
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--deployed-snapshot", type=Path, help="compare with this file instead of resolving the deployed pin")
+    args = parser.parse_args()
     repo = Path(__file__).resolve().parents[2]
-    if verify_untrusted_fork_pr(repo):
-        return
-    source_sha = deployed_source_sha()
-    sha = pin_sha(source_sha)
-    if not (re.fullmatch(r"[0-9a-f]{40}", sha) and git_run(repo, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0):
-        fetch = git_run(repo, "fetch", "--depth", "1", "origin", sha)
-        if fetch.returncode != 0:
-            raise SystemExit(f"could not fetch pinned lastdb commit {sha}: {fetch.stderr.strip()}")
-    pin_proc = git_run(repo, "rev-parse", "--verify", f"{sha}:cloud_backup_protocol")
-    if pin_proc.returncode != 0:
-        raise SystemExit(f"pinned commit {sha} has no cloud_backup_protocol tree")
-    pin_tree = pin_proc.stdout.strip()
-
-    clean = git_run(repo, "status", "--porcelain", "--", "cloud_backup_protocol")
-    if clean.returncode == 0 and not clean.stdout.strip():
-        head_proc = git_run(repo, "rev-parse", "--verify", "HEAD:cloud_backup_protocol")
-        if head_proc.returncode == 0 and head_proc.stdout.strip() == pin_tree:
-            print(
-                f"cloud-protocol-pin: cloud_backup_protocol tree matches LastDB Cloud "
-                f"{DEPLOYED_SOURCE_REF}@{source_sha} (fold @{sha}, tree {pin_tree})"
-            )
+    head_doc = _load((repo / SNAPSHOT).read_text(encoding="utf-8"), SNAPSHOT)
+    if args.deployed_snapshot is not None:
+        deployed_doc = _load(args.deployed_snapshot.read_text(encoding="utf-8"), str(args.deployed_snapshot))
+        origin = str(args.deployed_snapshot)
+    else:
+        if verify_untrusted_fork_pr(repo):
             return
+        source_sha = deployed_source_sha()
+        sha = pin_sha(source_sha)
+        if git_run(repo, "cat-file", "-e", f"{sha}^{{commit}}").returncode != 0:
+            fetch = git_run(repo, "fetch", "--depth", "1", "origin", sha)
+            if fetch.returncode != 0:
+                raise SystemExit(f"could not fetch pinned lastdb commit {sha}: {fetch.stderr.strip()}")
+        shown = git_run(repo, "show", f"{sha}:{SNAPSHOT}")
+        if shown.returncode != 0:
+            raise SystemExit(f"pinned commit {sha} has no {SNAPSHOT}")
+        deployed_doc = _load(shown.stdout, f"{sha}:{SNAPSHOT}")
+        origin = f"LastDB Cloud {DEPLOYED_SOURCE_REF}@{source_sha} (fold @{sha})"
 
-    from protocol_pin.ast_scan import collect_usage, load_protocol
-
-    head = load_protocol(repo)
-    with tempfile.TemporaryDirectory(prefix="protocol-pin-") as tmp:
-        arc = git_run(repo, "archive", sha, "cloud_backup_protocol", text=False)
-        if arc.returncode != 0:
-            raise SystemExit(f"pinned commit {sha} has no cloud_backup_protocol tree")
-        subprocess.run(["tar", "-x", "-C", tmp], input=arc.stdout, check=True)
-        pinned = load_protocol(Path(tmp))
-        errors = incompatibilities(
-            pinned,
-            head,
-            collect_usage(repo, head),
-            _make_variant_live(pinned, lambda: remote_service_sources(source_sha)),
-        )
-    _report(source_sha, sha, errors)
-
-
-def _report(source_sha: str, fold_sha: str, errors: list[str]) -> None:
-    deployed = f"LastDB Cloud {DEPLOYED_SOURCE_REF}@{source_sha} (fold @{fold_sha})"
+    errors, notices = compare(deployed_doc, head_doc)
+    for notice in notices:
+        print(f"note: {notice}")
     if errors:
-        print(f"cloud_backup_protocol is incompatible with the deployed storage source\n{deployed}.\n")
+        print(f"The Cloud API of this commit does not work against the deployed source\n{origin}.\n")
         for error in errors:
             print(f"- {error}")
         print(f"\n{FIX}")
         sys.exit(1)
-    print(f"cloud_backup_protocol matches the deployed storage source {deployed}.")
+    print(
+        f"cloud-protocol-pin: requests and 2xx replies of {len(_operations(head_doc))} deployed-cloud routes "
+        f"match {origin}."
+    )
 
 
 if __name__ == "__main__":

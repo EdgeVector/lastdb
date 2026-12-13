@@ -5,10 +5,10 @@ use crate::host::Host;
 use crate::log_sync::chain_author::{self, AuthorIdentity};
 use crate::personal_identity;
 use crate::personal_seal::Sealer;
-use cloud_backup_protocol::{AccountId, CloudScope, DecimalU64};
 use fold_db::fold_db_core::FoldDB;
 use fold_db::storage::disk_backup::accepted::UploadIdentity;
 use fold_db::storage::disk_pack::PackRuntime;
+use lastdb_cloud_api::scalar::{AccountId, CloudScope, DecimalU64};
 use mutation_log::{
     entry_hash, AcceptedMeta, DatabaseId, DeviceId, EntryHash, NodeKey, SignedEntry,
 };

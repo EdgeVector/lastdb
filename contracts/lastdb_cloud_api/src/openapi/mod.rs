@@ -17,7 +17,7 @@ pub const GENERATED_MARK: &str = "Generated from the lastdb_cloud_api crate";
 fn component_schemas() -> Map<String, Value> {
     let mut generator = SchemaGenerator::default();
     route::register_schemas(&mut generator);
-    let _ = generator.subschema_for::<crate::auth::CloudApiError>();
+    let _ = generator.subschema_for::<crate::error::CloudApiError>();
     let _ = generator.subschema_for::<crate::auth::DeveloperKeyRow>();
     let _ = generator.subschema_for::<crate::auth::UsageLink>();
     let _ = generator.subschema_for::<crate::registry::RegistryTarballMeta>();

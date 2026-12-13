@@ -71,7 +71,7 @@ fn cache_file(
             .is_ok_and(|pinned| app_identity_crypto::key_id(&pinned) == trust_id);
     if !pinned_prod {
         let key = fold_db::hex::sha256_hex(
-            format!("{trust_id}\0{}", location.fetch_address(channel, api)).as_bytes(),
+            format!("{trust_id}\0{}", location.cache_name(channel, api)).as_bytes(),
         );
         root = root.join("sources").join(key);
     }

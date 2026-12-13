@@ -10,8 +10,7 @@
 //! grant publication and delivery are confirmed by their own operations.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use cloud_backup_protocol::v2::share_access::ShareEnvironment;
-use cloud_backup_protocol::{canonical_bytes, AccountId, CloudScope, DecimalU64, Digest, Id};
+use lastdb_cloud_api::scalar::{AccountId, CloudScope, DecimalU64, Digest, Id, ShareEnvironment};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
@@ -192,6 +191,12 @@ pub(crate) fn issue(host: &Host, database: &Database) -> Result<String, IssueErr
         content_key: *content,
     })
     .map_err(IssueError::invalid)
+}
+
+/// RFC 8785 bytes of a link payload.
+fn canonical_bytes<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, ()> {
+    let value = serde_json::to_value(value).map_err(|_| ())?;
+    app_identity_crypto::canonicalize(&value).map_err(|_| ())
 }
 
 pub(crate) fn encode(opened: &OpenedLink) -> Result<String, &'static str> {

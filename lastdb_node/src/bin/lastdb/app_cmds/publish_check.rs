@@ -87,12 +87,10 @@ impl Steps {
     }
 }
 
-/// The owner read found no app of this account. A registry that sends the `app_not_found`
-/// code gives the typed message. An older registry gives only the status, which is matched.
+/// The owner read found no app of this account: the registry refused with the code
+/// `app_not_found`, which `read_registry_json` turns into this prefix.
 fn is_not_found(error: &str) -> bool {
     error.starts_with(super::APP_NOT_FOUND_PREFIX)
-        || error.contains("HTTP status 404")
-        || error.contains("(HTTP 404")
 }
 
 /// The credential a publish would use, resolved by the same rules as

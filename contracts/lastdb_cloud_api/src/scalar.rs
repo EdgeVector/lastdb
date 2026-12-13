@@ -1,7 +1,20 @@
-//! Strict scalar encodings shared by the wire types.
+//! Validated scalars of a LastDB Cloud account: the account identity, 64-hex ids and digests,
+//! and exact unsigned integers written as decimal strings. Construction is the only check; a
+//! value of one of these types is valid.
 
-use crate::ProtocolError;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+/// A string that is not the scalar it claims to be. The text names the scalar, never the value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvalidScalar(pub &'static str);
+
+impl std::fmt::Display for InvalidScalar {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for InvalidScalar {}
 
 /// An exact unsigned integer encoded as a canonical decimal JSON string.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -22,7 +35,7 @@ impl DecimalU64 {
 }
 
 impl TryFrom<String> for DecimalU64 {
-    type Error = ProtocolError;
+    type Error = InvalidScalar;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
         if value.is_empty()
@@ -30,12 +43,12 @@ impl TryFrom<String> for DecimalU64 {
             || !value.bytes().all(|byte| byte.is_ascii_digit())
             || (value.len() > 1 && value.starts_with('0'))
         {
-            return Err(ProtocolError::invalid("invalid decimal integer"));
+            return Err(InvalidScalar("invalid decimal integer"));
         }
         value
             .parse::<u64>()
             .map(Self)
-            .map_err(|_| ProtocolError::invalid("decimal integer exceeds its limit"))
+            .map_err(|_| InvalidScalar("decimal integer exceeds its limit"))
     }
 }
 
@@ -67,13 +80,13 @@ macro_rules! string_primitive {
         }
 
         impl TryFrom<String> for $name {
-            type Error = ProtocolError;
+            type Error = InvalidScalar;
 
             fn try_from(value: String) -> Result<Self, Self::Error> {
                 if $validate(&value) {
                     Ok(Self(value))
                 } else {
-                    Err(ProtocolError::invalid($message))
+                    Err(InvalidScalar($message))
                 }
             }
         }
@@ -104,7 +117,7 @@ string_primitive!(
     "invalid account identity",
     "32-character lowercase hex account identity."
 );
-pub(crate) fn exact_lower_hex(value: &str, len: usize) -> bool {
+fn exact_lower_hex(value: &str, len: usize) -> bool {
     value.len() == len
         && value
             .bytes()
@@ -123,37 +136,42 @@ fn valid_id(value: &str) -> bool {
     exact_lower_hex(value, 64)
 }
 
-fn valid_text(value: &str, max_bytes: usize) -> bool {
-    !value.is_empty() && value.len() <= max_bytes && !value.chars().any(char::is_control)
+/// One incarnation of an account: the identity and its generation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CloudScope {
+    /// 32-character lowercase hex account identity.
+    pub account_id: AccountId,
+    /// Account generation issued with this account id.
+    pub account_generation: DecimalU64,
 }
 
-/// Nonempty, control-free UTF-8 text, limited by its stored byte length.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
-#[serde(transparent)]
-pub struct Text<const N: usize>(String);
+/// The LastDB Cloud environment a credential addresses. DEV and PROD use the same routes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareEnvironment {
+    /// Development service.
+    Dev,
+    /// Production service.
+    Prod,
+}
 
-impl<const N: usize> Text<N> {
+impl ShareEnvironment {
+    /// Wire spelling: `dev` or `prod`.
     #[must_use]
-    /// Borrow the validated text.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl<const N: usize> TryFrom<String> for Text<N> {
-    type Error = ProtocolError;
-
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        if valid_text(&value, N) {
-            Ok(Self(value))
-        } else {
-            Err(ProtocolError::invalid("invalid bounded text"))
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Dev => "dev",
+            Self::Prod => "prod",
         }
     }
-}
 
-impl<'de, const N: usize> Deserialize<'de> for Text<N> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::try_from(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    /// Accept only `dev` or `prod`.
+    pub fn parse(value: &str) -> Result<Self, InvalidScalar> {
+        match value {
+            "dev" => Ok(Self::Dev),
+            "prod" => Ok(Self::Prod),
+            _ => Err(InvalidScalar("invalid share environment")),
+        }
     }
 }

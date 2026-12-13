@@ -1,8 +1,9 @@
 //! Prove cloud JSON replies decode by HTTP status, not by probing CloudApiError.
 //!
 //! For every JSON success reply named by ROUTES: serialize a minimal body, decode it
-//! as the route type at status 200, and refuse the old probe that parsed the body as
-//! the closed CloudApiError envelope. Non-2xx bodies decode as that envelope only.
+//! as the route type at status 200, and require that it does not also decode as the closed
+//! CloudApiError. Non-2xx bodies decode as that type only, for every code of the closed list;
+//! any other non-2xx body is the undeclared refusal.
 //! No network. Invoked from the contracts CI job.
 
 mod account;
@@ -11,8 +12,9 @@ mod registry;
 
 use std::collections::BTreeSet;
 
-use lastdb_cloud_api::auth::{CloudApiError, DeveloperKeyCreateResponse};
+use lastdb_cloud_api::auth::DeveloperKeyCreateResponse;
 use lastdb_cloud_api::decode::{decode_json_reply, CloudReplyError};
+use lastdb_cloud_api::error::{CloudApiError, CloudErrorCode};
 use lastdb_cloud_api::route::{ResponseBody, ROUTES};
 
 use account::cover_account;
@@ -49,24 +51,28 @@ fn require_routes(covered: &BTreeSet<String>) {
 }
 
 fn prove_error_path() {
-    let err_body = serde_json::to_vec(&CloudApiError {
-        ok: Some(false),
-        code: Some("PAID_ACCOUNT_REQUIRED".into()),
-        error: Some("paid account required".into()),
-        message: None,
-        field: None,
-        check: None,
-    })
-    .expect("error body");
-    match decode_json_reply::<DeveloperKeyCreateResponse>(403, &err_body) {
-        Err(CloudReplyError::Http {
-            status: 403,
-            detail: Some(detail),
-        }) if detail == "paid account required" => {}
-        other => panic!("expected HTTP 403 detail, got {other:?}"),
+    for code in CloudErrorCode::ALL {
+        let body = serde_json::to_vec(&CloudApiError::new(*code)).expect("error body");
+        match decode_json_reply::<DeveloperKeyCreateResponse>(403, &body) {
+            Err(CloudReplyError::Refused { status: 403, error }) if error.code == *code => {}
+            other => panic!("expected refusal {code}, got {other:?}"),
+        }
+        match decode_json_reply::<DeveloperKeyCreateResponse>(200, &body) {
+            Err(CloudReplyError::Shape) => {}
+            other => panic!("error body at 200 must be Shape, got {other:?}"),
+        }
     }
-    match decode_json_reply::<DeveloperKeyCreateResponse>(200, &err_body) {
-        Err(CloudReplyError::Shape) => {}
-        other => panic!("error body at 200 must be Shape, got {other:?}"),
+    // A code outside the closed list, a body without a code and a gateway body are all the
+    // undeclared refusal: the status, and nothing read from the body.
+    for body in [
+        br#"{"code":"not_a_declared_code"}"#.as_slice(),
+        br#"{"error":"text without a code"}"#.as_slice(),
+        br#"{"message":"Forbidden"}"#.as_slice(),
+        b"".as_slice(),
+    ] {
+        match decode_json_reply::<DeveloperKeyCreateResponse>(403, body) {
+            Err(CloudReplyError::Undeclared { status: 403 }) => {}
+            other => panic!("expected undeclared refusal, got {other:?}"),
+        }
     }
 }

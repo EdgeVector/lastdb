@@ -25,7 +25,8 @@ serde_json = { workspace = true }
 # Storage
 disk_format = { workspace = true }
 laststore = { workspace = true }
-cloud_backup_protocol = { path = "../../../cloud_backup_protocol" }
+json-canon = { workspace = true }
+lastdb_cloud_api = { workspace = true }
 
 # Core utilities
 uuid = { workspace = true, features = ["v4", "serde"] }

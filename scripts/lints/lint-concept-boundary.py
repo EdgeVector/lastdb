@@ -93,7 +93,6 @@ CONCEPTS: tuple[Concept, ...] = (
 SCAN_PREFIXES: tuple[str, ...] = (
     "fold_db/",
     "lastdb_node/",
-    "cloud_backup_protocol/",
     "contracts/",
     "lastdb_app_sdk/src/",
     "app_identity_crypto/",

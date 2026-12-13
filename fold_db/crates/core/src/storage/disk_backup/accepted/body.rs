@@ -75,8 +75,11 @@ pub(super) struct RecordParts<'a> {
 
 /// The canonical bytes of a body. The author seals and signs these bytes.
 pub(super) fn plain(body: &Body<'_>) -> StorageResult<Vec<u8>> {
-    let plain = cloud_backup_protocol::v2::hash::canonical_bytes(body)
-        .map_err(|_| StorageError::SerializationError("accepted body is not canonical".into()))?;
+    // RFC 8785 bytes. The author seals and signs exactly these.
+    let plain = serde_json::to_value(body)
+        .ok()
+        .and_then(|value| json_canon::to_vec(&value).ok())
+        .ok_or_else(|| StorageError::SerializationError("accepted body is not canonical".into()))?;
     if plain.len() > BODY_MAX {
         return Err(StorageError::MutationLimit {
             detail: "accepted body exceeds 1 MiB".into(),

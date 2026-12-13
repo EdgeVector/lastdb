@@ -3,7 +3,7 @@
 use super::enrollment_home::FreshHome;
 use super::{print_backup, read_stdin_secret, BackupRestoreArgs, RecoverCredentialsArgs};
 use base64::Engine as _;
-use cloud_backup_protocol::AccountId;
+use lastdb_cloud_api::scalar::AccountId;
 use fold_db::security::Ed25519KeyPair;
 use lastdb_api::cli::cloud::{
     CloudCredentialsRecoveryJson, CloudRestoreJson, CloudRestoredDatabase, CloudRestoredSnapshot,

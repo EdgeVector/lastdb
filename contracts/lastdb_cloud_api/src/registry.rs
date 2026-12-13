@@ -28,11 +28,6 @@ pub const REGISTRY_APP_WITHDRAW_PATH_TEMPLATE: &str = "/v1/apps/{app_id}/withdra
 pub const REGISTRY_APP_REVOKE_PATH_TEMPLATE: &str = "/v1/apps/{app_id}/revoke";
 /// Registry health endpoint (`GET`).
 pub const REGISTRY_HEALTH_PATH: &str = "/v1/health";
-/// Signed public app interface list path template (`GET`, paired with `.sig`).
-pub const REGISTRY_LIST_PATH_TEMPLATE: &str = "/v1/lists/{channel}/api/{api_version}.json";
-/// Signed private app interface list path template (`GET`, paired with `.sig`).
-pub const REGISTRY_PRIVATE_LIST_PATH_TEMPLATE: &str =
-    "/v1/lists/private/{prefix}/{channel}/api/{api_version}.json";
 /// Public versioned release projection (`GET`, paired with `.sig`).
 pub const REGISTRY_RELEASE_LIST_PATH_TEMPLATE: &str =
     "/v1/lists/{channel}/api/{api_version}/releases.json";
@@ -50,9 +45,7 @@ pub const REGISTRY_PRIVATE_SIGNED_RELEASE_LIST_PATH_TEMPLATE: &str =
 pub const MAX_REGISTRY_JSON_BYTES: usize = 262_144;
 /// Bounded object byte cap for signed list and rank documents (2 MiB).
 pub const MAX_INDEX_OBJECT_BYTES: usize = 2_097_152;
-/// Supported signed interface list grammar version.
-pub const INTERFACE_LIST_VERSION: u32 = 1;
-/// Versioned release-history catalogue grammar.
+/// The one catalogue grammar: `list_version` of every signed interface list.
 pub const INTERFACE_RELEASE_LIST_VERSION: u32 = 2;
 /// Bound for a base64 catalogue and signature delivered in one atomic object.
 pub const MAX_SIGNED_INDEX_OBJECT_BYTES: usize = 3_145_728;
@@ -275,15 +268,13 @@ pub struct OwnerAppResponse {
     pub revocations: Vec<SignedAppRevocation>,
 }
 
-/// One publisher-signed release, parameterized by the dependency wire grammar.
+/// One publisher-signed release of a catalogue.
 ///
 /// Closed: unknown fields refuse the entry (and the catalogue that carries it).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(rename = "RegistryReleaseEntry_{D}"))]
-#[serde(bound(deserialize = "D: Deserialize<'de>"))]
 #[serde(deny_unknown_fields)]
-pub struct RegistryReleaseEntry<D> {
+pub struct VersionedInterfaceListEntry {
     pub app_id: String,
     pub channel: String,
     pub app_version: String,
@@ -303,7 +294,7 @@ pub struct RegistryReleaseEntry<D> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<InterfaceAccess>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dependencies: Option<D>,
+    pub dependencies: Option<Dependencies>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub indexers: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -312,19 +303,12 @@ pub struct RegistryReleaseEntry<D> {
     pub description: Option<String>,
 }
 
-/// Legacy list entries retain array-shaped dependency declarations.
-pub type InterfaceListEntry = RegistryReleaseEntry<Vec<String>>;
-/// Versioned catalogue entries also accept npm range maps.
-pub type VersionedInterfaceListEntry = RegistryReleaseEntry<Dependencies>;
-
-/// Signed app interface list served at `GET /v1/lists/{channel}/api/{api_version}.json`
-/// and `GET /v1/lists/private/{prefix}/{channel}/api/{api_version}.json`.
+/// The signed app catalogue: the payload of a [`SignedInterfaceListEnvelope`]
+/// (`releases.signed.json`). `list_version` is [`INTERFACE_RELEASE_LIST_VERSION`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(rename = "RegistryListDoc_{E}"))]
-#[serde(bound(deserialize = "E: Deserialize<'de>"))]
 #[serde(deny_unknown_fields)]
-pub struct RegistryListDoc<E> {
+pub struct VersionedInterfaceListDoc {
     pub list_version: u32,
     pub channel: String,
     pub api_version: u32,
@@ -334,9 +318,9 @@ pub struct RegistryListDoc<E> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<String>,
     pub seq: u64,
-    pub apps: Vec<E>,
+    pub apps: Vec<VersionedInterfaceListEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub releases: Vec<E>,
+    pub releases: Vec<VersionedInterfaceListEntry>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tarballs: BTreeMap<String, RegistryTarballMeta>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -344,11 +328,6 @@ pub struct RegistryListDoc<E> {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub key_rotations: Vec<SignedAppKeyRotation>,
 }
-
-/// Legacy response grammar; it never emits npm range maps.
-pub type InterfaceListDoc = RegistryListDoc<InterfaceListEntry>;
-/// Versioned release catalogue grammar, authenticated as an atomic envelope.
-pub type VersionedInterfaceListDoc = RegistryListDoc<VersionedInterfaceListEntry>;
 
 /// Atomic signed catalogue object; payload is base64 of exact list bytes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

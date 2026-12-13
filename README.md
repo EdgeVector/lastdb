@@ -160,7 +160,6 @@ When crash reports are on, an event holds only the release SHA, `environment=use
 ├── Cargo.toml                  # workspace root, path deps for everything internal
 ├── .github/workflows/          # CI gates and GitHub release train (tag push → Homebrew)
 ├── app_identity_crypto/        # Ed25519 + JCS + signed registry-list helpers
-├── cloud_backup_protocol/      # canonical native cloud backup wire contract
 ├── contracts/                  # canonical wire & on-disk contracts + OpenAPI/manifest snapshots
 │   └── {disk_format,encrypted_mailbox,lastdb_cloud_api,lastdb_api,mutation_log,relay_protocol,snapshots}
 ├── docs/                       # app API contract, home format, developer guide, and designs
