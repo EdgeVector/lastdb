@@ -5,11 +5,11 @@
     "": {
       "name": "example-notes-files",
       "dependencies": {
-        "@lastdb/app-sdk": "5.1.2",
+        "@lastdb/app-sdk": "5.1.3",
       },
     },
   },
   "packages": {
-    "@lastdb/app-sdk": ["@lastdb/app-sdk@5.1.2", "", {}, "sha512-hYrh5uEsLZ1bKpI2vpVAdW+n0mrWhtkDkllJzZqXNLeTl5LzFwi0daofRZQqzdHx4rcqrOHs7bZ7dcqExSep6A=="],
+    "@lastdb/app-sdk": ["@lastdb/app-sdk@5.1.3", "", {}, "sha512-7xJXEiP4/n9Dxl3VLvrdobqcgb1VV1Fm85jw7Cp1OwrwlrWIYyZuVDHgxmjJp0r9yRhdtlixmMVGLlfhTjSrcw=="],
   }
 }
