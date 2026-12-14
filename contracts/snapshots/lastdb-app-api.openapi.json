@@ -1797,7 +1797,7 @@
         }
       },
       "ErrorCode": {
-        "description": "Machine-readable refusal code. version_mismatch: the app declares another app API version than this node serves. needs_upgrade: a write to a database that holds a change this LastDB does not understand; the device refuses writes to it until LastDB is upgraded.",
+        "description": "Machine-readable refusal code. version_mismatch: the app declares another app API version than this node serves.",
         "enum": [
           "invalid_request",
           "permission_denied",
