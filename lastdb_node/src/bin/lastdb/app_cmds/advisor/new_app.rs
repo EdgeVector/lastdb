@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SDK_VERSION: &str = "5.1.1";
+const SDK_VERSION: &str = "5.1.2";
 const SKILL_DIR: &str = "skills/notes-usage";
 const SKILL: &str = include_str!("../../../../../../scripts/dev/starter-skill.md");
 

@@ -45,7 +45,20 @@ def call(sock, path, body=None, headers=None):
         connection.close()
     if status != 200:
         raise RuntimeError(f"{wire_path}: HTTP {status}: {raw[:400]!r}")
-    return json.loads(raw)
+    reply = json.loads(raw)
+    # The old source predates generated contracts. Check the shared batch
+    # invariants before callers pair records with keys or advance a copy.
+    if path == "/app/read":
+        results = reply.get("results")
+        if not isinstance(results, list) or len(results) != len(body["reads"]):
+            raise RuntimeError(f"{wire_path}: expected one result per read")
+    elif path == "/app/write":
+        count = len(body["mutations"])
+        revisions, written = reply.get("revisions"), reply.get("written")
+        if (reply.get("status") != "applied" or type(written) is not int or written != count
+                or not isinstance(revisions, list) or len(revisions) != count):
+            raise RuntimeError(f"{wire_path}: expected one applied revision per mutation")
+    return reply
 
 
 def version_info(sock):
