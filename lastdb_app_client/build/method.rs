@@ -235,7 +235,8 @@ fn route_type(op: &Operation) -> String {
     format!("lastdb_api::route::{}Route", pascal(&op.id))
 }
 
-fn success_parse(op: &Operation, route: &str, generic_action: bool) -> String {
+fn success_parse(op: &Operation, route: &str, call: &Method<'_>) -> String {
+    let generic_action = call.action.is_none() && !op.actions.is_empty();
     if op.body == Body::Json && (op.batch.is_some() || generic_action) {
         let route_type = route_type(op);
         return format!(
@@ -359,11 +360,7 @@ pub fn method(op: &Operation, call: &Method<'_>) -> Fallible<String> {
     body.push(format!(
         "        let reply = self.exchange(&{route}, {path}, {send_body}, options)?;"
     ));
-    body.push(success_parse(
-        op,
-        &route,
-        call.action.is_none() && !op.actions.is_empty(),
-    ));
+    body.push(success_parse(op, &route, call));
     let item_retry = op
         .batch
         .as_ref()
