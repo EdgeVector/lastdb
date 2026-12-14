@@ -11,7 +11,8 @@
 //!   (a frame that does not verify is none), a seq that is not the one in the file name, a gap, a
 //!   first entry that does not follow the floor, or a `prev_hash` that is not the hash of the
 //!   entry before it. It also lists the file digests that stored data entries name and the
-//!   manifests that stored `snapshot` entries name. A segment item (a row keyed at its last seq
+//!   manifests that stored `snapshot` entries name, and every stored entry of a label this build
+//!   does not know (`not_understood`), with the label as the frame reader gives it. A segment item (a row keyed at its last seq
 //!   that names a blob under `DATA_DIR/blobs/`) is read as the entries its blob holds, and its
 //!   blob counts as a named file.
 //! - `entry_audit chain` reads `{"floor": null | {"seq", "hash"}, "entries": [...]}` on stdin
@@ -48,6 +49,7 @@ const fn kind_name(entry: &SignedEntry) -> &'static str {
         EntryKind::Grant => "grant",
         EntryKind::Heads => "heads",
         EntryKind::Snapshot => "snapshot",
+        EntryKind::NotUnderstood => "not_understood",
     }
 }
 
@@ -217,6 +219,7 @@ fn disk(data_dir: &Path) -> Result<Value, String> {
     let mut streams = Vec::new();
     let mut files: BTreeSet<String> = BTreeSet::new();
     let mut snapshots = Vec::new();
+    let mut not_understood = Vec::new();
     for (database, database_dir) in subdirs(&data_dir.join("logs")) {
         for (node, node_dir) in subdirs(&database_dir) {
             for (device, device_dir) in subdirs(&node_dir) {
@@ -232,6 +235,14 @@ fn disk(data_dir: &Path) -> Result<Value, String> {
                             "seq": seq,
                             "manifest_sha256": body.manifest_sha256.to_hex(),
                             "manifest_bytes": body.manifest_bytes,
+                        })),
+                        SignedEntry::NotUnderstood { label, .. } => not_understood.push(json!({
+                            "database_id": database,
+                            "node_key": node,
+                            "device_id": device,
+                            "seq": seq,
+                            "label": label,
+                            "hash": entry.id().to_hex(),
                         })),
                         _ => {}
                     }
@@ -258,6 +269,7 @@ fn disk(data_dir: &Path) -> Result<Value, String> {
         "streams": streams,
         "named_files": files,
         "snapshots": snapshots,
+        "not_understood": not_understood,
     }))
 }
 

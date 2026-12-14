@@ -45,6 +45,7 @@ pub(super) use database::upload_identity;
 use database::SyncDatabase;
 mod engine;
 mod erase_database;
+pub(super) mod hold;
 use engine::list_streams;
 mod incoming;
 mod incoming_kinds;

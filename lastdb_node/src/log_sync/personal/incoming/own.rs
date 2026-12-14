@@ -141,7 +141,7 @@ pub(in crate::log_sync::personal) async fn apply_spooled(
                         .into(),
                 );
             }
-            if cursor.head.as_ref().is_some_and(|head| head.frozen) {
+            if cursor.head.as_ref().is_some_and(|head| head.frozen) || !applied.held.is_empty() {
                 return Ok(());
             }
         }

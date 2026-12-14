@@ -25,9 +25,10 @@
 //! A change travels and is stored as its exact frame. The node, the relay protocol and the
 //! reference relay hold a [`SignedEntry`]: a frame that verified, read into typed fields, with
 //! the bytes of the frame kept ([`SignedEntry::frame`]). Nothing re-encodes an entry. A frame
-//! of a label this build does not know still verifies and reads with [`read_frame`], as
-//! [`FrameBody::NotUnderstood`]; it has no typed entry, and [`SignedEntry::from_frame`]
-//! answers [`EntryReadError::NewerLastDb`] for it.
+//! of a label this build does not know still verifies and reads, as
+//! [`FrameBody::NotUnderstood`] and as [`SignedEntry::NotUnderstood`]: a holder checks its
+//! signature and its chain link, keeps its exact bytes and applies nothing at or after it on
+//! its stream ([`SignedEntry::understood`]). A build that knows the label reads on from there.
 //!
 //! # Who signs what
 //!
@@ -77,14 +78,16 @@ pub use accept::{
     StreamHead, LAMPORT_LIMIT,
 };
 pub use admission::{admit, Operation, Refused};
+#[cfg(feature = "proof-future-label")]
+pub use author::author_proof_future;
 pub use author::{
     author_birth, author_data, author_grant, author_heads, author_snapshot, grant_renewing,
     grant_until, AuthorCtx, MAX_AUTHOR_SEEN_HEADS,
 };
 pub use creation::{author_creation, check_creation, CreationError, CREATION_TIME};
 pub use entry::{
-    newer_label, BirthBody, DataBody, DeviceHead, EntryHeader, EntryReadError, GrantBody,
-    HeadsBody, SignedEntry, SnapshotBody, SnapshotThrough,
+    BirthBody, DataBody, DeviceHead, EntryHeader, EntryReadError, GrantBody, HeadsBody,
+    SignedEntry, SnapshotBody, SnapshotThrough,
 };
 pub use frame::{author_frame, read_frame, Frame, FrameHeader, CREATION_STREAM, SNAPSHOT_STREAM};
 pub use frame_body::FrameBody;

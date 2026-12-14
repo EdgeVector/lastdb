@@ -858,10 +858,23 @@ schemas stay fixed, including their optional fields and error codes.
 - LastDB Cloud serves everything a released node speaks. A node that names a protocol the relay
   does not serve gets 426 `upgrade_required`, holds the sync of that database and reports
   "Upgrade LastDB".
-- An entry of a kind a node does not know has one outcome
-  (`mutation_log::EntryReadError::NewerLastDb`): the node applies nothing of that stream past
-  it, holds the sync of that database as for a 426, and reports that the database needs a newer
-  LastDB. It is never read as a damaged answer and never skipped.
+- An entry that verifies and that a node does not understand (a label, a seal wrapper byte or a
+  content kind that a newer LastDB wrote) is not damage and is never skipped. It reads as
+  `mutation_log::SignedEntry::NotUnderstood` (or, for a wrapper or a kind, as the data entry it
+  is). The node checks its signature and chain link, keeps its exact frame in the row
+  `signed-log:share/held/<signer>:<stream>`, and applies nothing at or after it on that stream.
+  No mark is written: the wait is recomputed each turn from "the frame after the head row is one
+  this build does not understand", so a build that understands it reads on from the head row
+  with no repair step. On a stream of the owner the whole database is paused: nothing later of
+  any stream is applied, and the node publishes no snapshot and sends no trim. On a member's
+  stream only that stream waits. `cloud_sync.databases.<id>.needs_upgrade` and `lastdb status`
+  name what is not understood; local reads and local writes go on. A stream is frozen only for
+  damage: an entry of a known label that is not valid.
+- A member of sealed content that a node does not know is read past, and the entry is applied.
+  The member stays in the signed frame, whose exact bytes every holder keeps and passes on.
+- A relay stores an owner's frame of a label it does not know, as it stores every owner entry,
+  and serves its exact bytes. It refuses a member's (403 `role`), as it refuses every member
+  entry that is not sealed data or a proposal, and it refuses a trim over one.
 - The frame layouts have committed vectors, `contracts/mutation_log/vectors/`: a frame of every
   label, its entry id and the database id. The `contracts` job regenerates them
   (`protocol-vectors`) and fails when the committed files differ.

@@ -90,6 +90,24 @@ pub fn open(key: &[u8; 32], bound: &[u8], sealed: &[u8]) -> CryptoResult<Vec<u8>
     decrypt_envelope_with_aad(key, bound, sealed)
 }
 
+/// The wrapper byte of `sealed` when it is not the one [`open`] opens: a newer LastDB made it.
+/// `None` for the wrapper this build opens, and for no bytes at all, which is damage.
+#[must_use]
+pub fn unknown_wrapper(sealed: &[u8]) -> Option<u8> {
+    sealed
+        .first()
+        .copied()
+        .filter(|wrapper| *wrapper != super::envelope::ENVELOPE_VERSION)
+}
+
+/// [`unknown_wrapper`] of the sealed part of what [`seal_to_key`] made.
+#[must_use]
+pub fn unknown_wrapper_to_key(object: &[u8]) -> Option<u8> {
+    object
+        .split_first_chunk::<32>()
+        .and_then(|(_, sealed)| unknown_wrapper(sealed))
+}
+
 fn to_key_key(
     shared: &[u8; 32],
     one_time_public: &[u8; 32],

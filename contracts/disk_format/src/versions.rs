@@ -2,10 +2,10 @@
 
 manifest_consts! {
     /// Current LastDB home disk format version.
-    pub const HOME_FORMAT: u32 = 21;
+    pub const HOME_FORMAT: u32 = 22;
 
     /// Exact contents of `<id>/data/laststore-pack-node-v1` for [`HOME_FORMAT`].
-    pub const RECORD_NODE_BYTES: &[u8] = b"format=21\nhome=disk-run\ncas=disk-cas\n";
+    pub const RECORD_NODE_BYTES: &[u8] = b"format=22\nhome=disk-run\ncas=disk-cas\n";
 
     /// Retired shared-store marker refused on open.
     pub const RETIRED_SHARED_NODE_BYTES: &[u8] =

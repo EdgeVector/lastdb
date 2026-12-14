@@ -191,9 +191,9 @@ pub enum IntentExpected {
 }
 
 /// The publisher decision envelope sealed into a signed proposal: `expected`,
-/// `mutation_type`, and `record` for a create or a replace.
+/// `mutation_type`, and `record` for a create or a replace. The form is open: a member this
+/// build does not know is read past, and it stays in the signed frame.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ProposalIntent {
     /// The record state the proposal expects.
     pub expected: IntentExpected,

@@ -20,6 +20,11 @@ pub mod label {
     pub const LOG_SNAPSHOT: &str = "log.snapshot";
     /// The label inside a database id: `SHA-256("id.database" ‖ 0x00 ‖ owner(32) ‖ salt(32))`.
     pub const ID_DATABASE: &str = "id.database";
+    /// A label that only a proof build knows, for the proof that a build without it pauses and
+    /// a build with it resumes. Its body is opaque bytes and applying it changes no record. No
+    /// release is built with the `proof-future-label` feature, so no release knows it.
+    #[cfg(feature = "proof-future-label")]
+    pub const LOG_PROOF_FUTURE: &str = "log.proof-future";
 }
 
 /// The shortest label, in bytes.

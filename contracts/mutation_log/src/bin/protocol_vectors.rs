@@ -91,7 +91,8 @@ impl Vectors {
         assert!(read.header == header, "{}: header", change.name);
         assert!(read.body == change.body, "{}: body", change.name);
         assert!(
-            mutation_log::SignedEntry::from_frame(&frame).is_ok() == change.body.understood(),
+            mutation_log::SignedEntry::from_frame(&frame)
+                .is_ok_and(|entry| entry.understood() == change.body.understood()),
             "{}: typed entry",
             change.name
         );

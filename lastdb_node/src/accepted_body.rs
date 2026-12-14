@@ -5,6 +5,7 @@
 //! schema put or drop. A receiving device opens the envelope and reads that
 //! body here.
 
+use disk_format::dto_store::accepted_kind;
 use fold_db::record_replacement::RecordTarget;
 use fold_db::record_value::{FileMarker, InlineFile, InlineWrite};
 use fold_db::schema::types::{CasExpectation, Mutation, MutationType, Schema};
@@ -60,14 +61,21 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<AcceptedBody, String> {
     Ok(body)
 }
 
+/// The kind of a body when this build does not know it. Such a body is not damage: a newer
+/// LastDB wrote it, and the stream that holds it waits for a build that knows the kind.
+pub(crate) fn unknown_kind(body: &AcceptedBody) -> Option<&str> {
+    let kind = body.kind.as_ref();
+    (!kind.is_empty() && !accepted_kind::known(kind)).then_some(kind)
+}
+
 /// The change of a body: a schema change or a record write.
 pub(crate) fn classify(body: &AcceptedBody) -> Result<Change, String> {
     if body.schema.is_empty() || body.contribution.is_some() {
         return Err(BAD.into());
     }
     match body.kind.as_ref() {
-        "schema" => schema_change(body).map(|change| Change::Schema(Box::new(change))),
-        "record" | "file" | "inline" => {
+        accepted_kind::SCHEMA => schema_change(body).map(|change| Change::Schema(Box::new(change))),
+        accepted_kind::RECORD | accepted_kind::FILE | accepted_kind::INLINE => {
             record_change(body).map(|change| Change::Record(Box::new(change)))
         }
         _ => Err(BAD.into()),
@@ -141,7 +149,7 @@ fn record_change(body: &AcceptedBody) -> Result<RecordChange, String> {
 
 fn record_file(body: &AcceptedBody) -> Result<RecordFile, String> {
     let Some(section) = &body.file else {
-        return if body.kind == "file" {
+        return if body.kind == accepted_kind::FILE {
             Err(BAD.into())
         } else {
             Ok(RecordFile::Keep)
@@ -153,13 +161,13 @@ fn record_file(body: &AcceptedBody) -> Result<RecordFile, String> {
             && section.size.is_none()
             && section.name.is_none()
             && section.media_type.is_none();
-        return if bare && body.kind != "file" {
+        return if bare && body.kind != accepted_kind::FILE {
             Ok(RecordFile::Clear)
         } else {
             Err(BAD.into())
         };
     }
-    if body.kind != "file" {
+    if body.kind != accepted_kind::FILE {
         return Err(BAD.into());
     }
     let marker = FileMarker {
@@ -179,7 +187,7 @@ fn record_file(body: &AcceptedBody) -> Result<RecordFile, String> {
 
 fn record_inline(body: &AcceptedBody, _file: &RecordFile) -> Result<Option<InlineWrite>, String> {
     let Some(section) = &body.inline_file else {
-        return if body.kind == "inline" {
+        return if body.kind == accepted_kind::INLINE {
             Err(BAD.into())
         } else {
             Ok(None)
@@ -188,7 +196,7 @@ fn record_inline(body: &AcceptedBody, _file: &RecordFile) -> Result<Option<Inlin
     // Inline may ride with a file write (kind "file") or stand alone (kind
     // "inline"). A plain record write does not carry an inline section.
     match body.kind.as_ref() {
-        "file" | "inline" => {}
+        accepted_kind::FILE | accepted_kind::INLINE => {}
         _ => return Err(BAD.into()),
     }
     if section.cleared {

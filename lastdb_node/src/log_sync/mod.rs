@@ -38,6 +38,8 @@ mod device {
 mod incorporate;
 mod incorporate_publish;
 mod personal;
+#[cfg(feature = "proof-future-label")]
+mod proof_future;
 mod proposal;
 mod publish_state;
 mod record_files;

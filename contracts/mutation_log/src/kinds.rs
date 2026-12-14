@@ -15,6 +15,8 @@ pub enum EntryKind {
     Heads,
     /// Publisher-signed name of a database snapshot and the stream positions it covers.
     Snapshot,
+    /// A frame of a label this build does not know.
+    NotUnderstood,
 }
 
 impl EntryKind {

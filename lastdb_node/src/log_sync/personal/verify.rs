@@ -31,6 +31,9 @@ pub(super) enum Verdict {
     /// The entry cites an entry this node does not hold yet. Nothing is written,
     /// and the stream is read again once more streams are listed.
     Wait,
+    /// The entry follows the head and carries a label this build does not know. It is kept,
+    /// and nothing at or after it on the stream is applied (`hold`).
+    NotUnderstood(String),
 }
 
 /// Check `entry`, which must be the entry after `head` on the stream of `device` (hex) of
@@ -55,9 +58,12 @@ pub(super) fn check(
         AcceptOutcome::Accept {
             entry_hash,
             duplicate: false,
-        } => Ok(match refusal(entry, ctx.owner_key()) {
-            Some(reason) => refused(reason),
-            None => Verdict::Next { hash: entry_hash },
+        } => Ok(match entry.not_understood_label() {
+            Some(label) => Verdict::NotUnderstood(label.to_owned()),
+            None => match refusal(entry, ctx.owner_key()) {
+                Some(reason) => refused(reason),
+                None => Verdict::Next { hash: entry_hash },
+            },
         }),
         AcceptOutcome::Pending {
             reason: PendingReason::MissingSeenHead { .. },
@@ -75,7 +81,9 @@ fn refusal(entry: &SignedEntry, owner: NodeKey) -> Option<&'static str> {
         SignedEntry::Data { body, .. } if by_owner => (body.stream != StreamKind::Direct)
             .then_some("an owner data entry is not a sealed direct entry"),
         // Every data entry of a frame is sealed: a member's entry needs no further check.
-        SignedEntry::Data { .. } => None,
+        // An entry of another label comes here only when this build applies it: the one
+        // extra label of a proof build.
+        SignedEntry::Data { .. } | SignedEntry::NotUnderstood { .. } => None,
         SignedEntry::Grant { .. } | SignedEntry::Heads { .. } | SignedEntry::Snapshot { .. }
             if by_owner =>
         {

@@ -55,12 +55,13 @@ pub(super) fn action_name(kind: MutationType) -> &'static str {
 /// Body kind for a record write. When both an external file and an inline file
 /// are present, the kind is still `"file"` so file transport dominates.
 pub(super) fn kind_name(file: bool, inline: bool) -> &'static str {
+    use disk_format::dto_store::accepted_kind;
     if file {
-        "file"
+        accepted_kind::FILE
     } else if inline {
-        "inline"
+        accepted_kind::INLINE
     } else {
-        "record"
+        accepted_kind::RECORD
     }
 }
 
@@ -190,7 +191,7 @@ pub(super) fn schema_body<'a>(
     Body {
         version: disk_format::versions::ACCEPTED_BODY_VERSION,
         mutation_id: Cow::Borrowed(mutation_id),
-        kind: Cow::Borrowed("schema"),
+        kind: Cow::Borrowed(disk_format::dto_store::accepted_kind::SCHEMA),
         schema: Cow::Borrowed(name),
         action: Cow::Borrowed(action),
         key: None,

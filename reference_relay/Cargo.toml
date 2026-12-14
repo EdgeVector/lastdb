@@ -26,6 +26,12 @@ test = false
 name = "entry_audit"
 path = "src/bin/entry_audit/main.rs"
 
+[features]
+# Proof builds only: the relay admits a member's entry of the one extra log label,
+# `log.proof-future`, as it admits a direct entry (`log-sync-proofs.yml`, job `pause_resume`).
+# No release build turns this on.
+proof-future-label = ["mutation_log/proof-future-label"]
+
 # Local-only ceiling: `reference_relay` is strictly a single-process,
 # local-filesystem harness for `lastdb dev` and isolated CI proofs. Never add
 # multi-tenant auth, billing/eligibility, durable cloud object-store backends
