@@ -8,8 +8,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::entry::{
-    BirthBody, BlobDeleteBody, BundleBody, DataBody, EntryHeader, GrantBody, HeadsBody, RelaysBody,
-    SchemaBody, SignedEntry, SnapshotBody,
+    BirthBody, DataBody, EntryHeader, GrantBody, HeadsBody, SignedEntry, SnapshotBody,
 };
 
 #[derive(Deserialize)]
@@ -28,13 +27,6 @@ enum OpenForm {
         #[serde(flatten)]
         body: DataBody,
     },
-    Bundle {
-        #[serde(flatten)]
-        header: EntryHeader,
-        namespace: String,
-        #[serde(flatten)]
-        body: BundleBody,
-    },
     Grant {
         #[serde(flatten)]
         header: EntryHeader,
@@ -42,33 +34,12 @@ enum OpenForm {
         #[serde(flatten)]
         body: GrantBody,
     },
-    Schema {
-        #[serde(flatten)]
-        header: EntryHeader,
-        #[serde(flatten)]
-        body: SchemaBody,
-    },
-    #[serde(rename = "blob_delete")]
-    BlobDelete {
-        #[serde(flatten)]
-        header: EntryHeader,
-        namespace: String,
-        #[serde(flatten)]
-        body: BlobDeleteBody,
-    },
     Heads {
         #[serde(flatten)]
         header: EntryHeader,
         namespace: String,
         #[serde(flatten)]
         body: HeadsBody,
-    },
-    Relays {
-        #[serde(flatten)]
-        header: EntryHeader,
-        namespace: String,
-        #[serde(flatten)]
-        body: RelaysBody,
     },
     Snapshot {
         #[serde(flatten)]

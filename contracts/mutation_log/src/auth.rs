@@ -1,35 +1,16 @@
 //! Who may sign what (AcceptEntry step 6).
 //!
-//! The owner signs direct data, bundles, and the publisher kinds. A member with
+//! The owner signs direct data and the publisher kinds. A member with
 //! a write grant signs direct entries on its own stream. A member with a submit
 //! grant signs proposals. A proposal has no effect until the owner incorporates
 //! it.
 
 use crate::accept::RejectReason;
-use crate::entry::{BundleBody, DataBody, EntryHeader, SignedEntry};
+use crate::entry::{DataBody, EntryHeader, SignedEntry};
 use crate::grant_book::may_propose;
 use crate::grants::{AcceptedMeta, GrantState};
 use crate::ids::{EntryHash, NodeKey};
 use crate::kinds::{Role, StreamKind};
-
-/// Authorize a bundle entry: the publisher's alone.
-pub fn authorize_bundle(
-    entry: &SignedEntry,
-    body: &BundleBody,
-    owner: Option<NodeKey>,
-) -> Option<RejectReason> {
-    if owner != Some(entry.header().node_key) {
-        return Some(RejectReason::Unauthorized(
-            "only the publisher signs bundle entries",
-        ));
-    }
-    if body.grant_at_device.is_some() || body.grant_at_seq.is_some() {
-        return Some(RejectReason::Malformed(
-            "publisher bundle must omit grant_at",
-        ));
-    }
-    None
-}
 
 /// Authorize a data entry: the owner and write-grant members sign direct
 /// entries; a submit grant signs proposals.

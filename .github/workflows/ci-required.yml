@@ -327,6 +327,20 @@ jobs:
           python3 scripts/lints/sdk_interface.py --emitted "$sdk/lastdb_app_sdk/src/client.generated.ts" "$sdk/cargo.jsonl"
       - name: Check Cloud HTTP status and reply bindings against the route table
         run: cargo run --locked --quiet -p lastdb_cloud_api --bin cloud-decode-proof
+      # The byte vectors of the unified protocol: one frame per log label, a label this
+      # build does not know, the database id and the stream names. The program signs them
+      # with fixed keys, reads each frame back and checks it, and prints the document. The
+      # committed file was first written by a second implementation, so equal bytes mean
+      # the codec and the file agree. The output is kept with the contract snapshots.
+      - name: Unified protocol byte vectors match the frame codec
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/contracts/protocol-vectors.json"
+          cargo run --locked --quiet -p mutation_log --bin protocol-vectors >"$out"
+          if ! diff -u contracts/mutation_log/vectors/protocol.json "$out"; then
+            echo "::error::contracts/mutation_log/vectors/protocol.json differs from what the frame codec writes"
+            exit 1
+          fi
       - name: Keep the generated contract snapshots
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

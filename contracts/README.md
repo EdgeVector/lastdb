@@ -16,6 +16,12 @@ generate, and a changed disk format manifest or schema id comes with a higher `H
 text below about rules 1 and 2, frozen forms and relay compatibility describes the contracts
 before the clean slate; no CI check enforces it.
 
+**Unified protocol byte vectors.** `contracts/mutation_log/vectors/protocol.json` holds one
+signed frame for each log label of the unified protocol, one frame of a label the build does
+not know, the database id and the fixed stream names, with the signing keys. The
+`protocol-vectors` program of `mutation_log` writes it and checks every frame against the
+frame codec; the `contracts` job requires the committed file to equal its output.
+
 Markdown documents under `docs/` explain behavior, workflows, and examples, and are never the
 normative wire or disk specification. This file states the rules; the crates and the snapshots
 are the contract.

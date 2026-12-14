@@ -33,9 +33,6 @@ pub enum EncodeError {
     /// Heads tip count out of 1..=256.
     #[error("publisher_heads count must be 1..=256")]
     BadHeadsCount,
-    /// Relays count out of 1..=32.
-    #[error("relays count must be 1..=32")]
-    BadRelaysCount,
     /// Invalid count, stream order, or redundant publisher qualifier.
     #[error("snapshot through requires at most 1024 distinct streams ordered by signer and device, with the publisher implicit")]
     BadSnapshotThrough,

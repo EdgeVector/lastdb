@@ -8,10 +8,7 @@
 //!
 //! - the path prefix and the value of the protocol header, which are part of the signed
 //!   message of a request;
-//! - a 426 `upgrade_required` answer names [`MINIMUM_PROTOCOL_VERSION`] 2 ([`error_answer`]);
-//! - the document does not bound the `blob_size` and `change_count` of a `bundle` entry, and a
-//!   protocol 2 relay applies no bundle caps of the protocol ([`crate::check_bundle_caps`] is
-//!   protocol 3's).
+//! - a 426 `upgrade_required` answer names [`MINIMUM_PROTOCOL_VERSION`] 2 ([`error_answer`]).
 //!
 //! Every request and answer uses the types of protocol 3: the bytes of a protocol 2 request and
 //! answer are the bytes of protocol 3.
@@ -148,7 +145,6 @@ pub fn document() -> serde_json::Value {
             path,
             revision_header: None,
             closed_entries: true,
-            bundle_caps: false,
         },
         &crate::v3::contract_schema(),
     )

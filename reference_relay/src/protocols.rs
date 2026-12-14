@@ -50,7 +50,7 @@ impl Served {
         caller: &Caller,
         body: &[u8],
     ) -> ApiResult<relay_protocol::LogAppendRequest> {
-        let request = match self {
+        match self {
             Self::V1 => parse_verified::<v1::LogAppend>(caller, body)?.into_current(),
             Self::V2 => parse_verified::<v2::LogAppend>(caller, body)?.into_current(),
             Self::V3 => {
@@ -58,14 +58,6 @@ impl Served {
             }
             Self::V4 => Some(parse_verified::<relay_protocol::LogAppend>(caller, body)?),
         }
-        .ok_or_else(|| ApiError::invalid(error_fields::SEGMENT))?;
-        if matches!(self, Self::V3 | Self::V4) {
-            if let relay_protocol::AppendBody::Entries(entries) = request.body() {
-                for entry in entries {
-                    relay_protocol::check_bundle_caps(entry).map_err(ApiError::from)?;
-                }
-            }
-        }
-        Ok(request)
+        .ok_or_else(|| ApiError::invalid(error_fields::SEGMENT))
     }
 }

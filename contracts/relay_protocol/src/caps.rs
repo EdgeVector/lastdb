@@ -3,9 +3,7 @@
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 
-pub use mutation_log::{BUNDLE_BLOB_SIZE_MAX, BUNDLE_CHANGE_COUNT_MAX};
-
-use crate::{decode_hex32, error_fields, Refusal};
+use crate::decode_hex32;
 
 /// The protocol version a 426 `upgrade_required` answer names as the minimum.
 pub const MINIMUM_PROTOCOL_VERSION: u32 = 4;
@@ -78,26 +76,4 @@ pub const MAX_MANIFEST_FILES: usize = 4096;
 pub fn checksum_sha256_header(sha256_hex: &str) -> Option<String> {
     let raw = decode_hex32(sha256_hex)?;
     Some(STANDARD.encode(raw))
-}
-
-/// Refuse a `bundle` entry of a `log.append` whose `blob_size` or `change_count` is zero or above
-/// its cap ([`BUNDLE_BLOB_SIZE_MAX`], [`BUNDLE_CHANGE_COUNT_MAX`], the caps every node applies to
-/// a bundle it accepts). Every relay asks this for each entry of a protocol 4 `log.append`, and
-/// the protocol 4 document carries the same caps as the schema bounds of the two members. Any
-/// other kind passes.
-///
-/// # Errors
-///
-/// 400 `invalid_request` naming `entries.blob_size` or `entries.change_count`.
-pub fn check_bundle_caps(entry: &mutation_log::SignedEntry) -> Result<(), Refusal> {
-    let mutation_log::SignedEntry::Bundle { body, .. } = entry else {
-        return Ok(());
-    };
-    if body.blob_size == 0 || body.blob_size > BUNDLE_BLOB_SIZE_MAX {
-        return Err(Refusal::invalid(error_fields::ENTRIES_BLOB_SIZE));
-    }
-    if body.change_count == 0 || body.change_count > BUNDLE_CHANGE_COUNT_MAX {
-        return Err(Refusal::invalid(error_fields::ENTRIES_CHANGE_COUNT));
-    }
-    Ok(())
 }

@@ -230,7 +230,6 @@ pub fn document() -> serde_json::Value {
             path,
             revision_header: None,
             closed_entries: true,
-            bundle_caps: true,
         },
         &contract_schema(),
     )

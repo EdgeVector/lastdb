@@ -47,17 +47,13 @@ pub(crate) struct Flavor {
     pub(crate) revision_header: Option<&'static str>,
     /// Whether a signed entry and the types inside it refuse unknown fields.
     pub(crate) closed_entries: bool,
-    /// Whether the `blob_size` and `change_count` of a `bundle` entry carry their caps
-    /// ([`crate::check_bundle_caps`]) as schema bounds. From protocol 3.
-    pub(crate) bundle_caps: bool,
 }
 
 /// The types inside a signed entry that are objects of their own in the document.
-const ENTRY_PARTS: [&str; 5] = [
+const ENTRY_PARTS: [&str; 4] = [
     "DeviceHead",
     "IncorporatedFrom",
     "MutationFileRef",
-    "RelayUrl",
     "SnapshotThrough",
 ];
 
@@ -97,36 +93,6 @@ fn close_entries(schemas: &mut Map<String, Value>) {
     }
 }
 
-/// Write into the `bundle` kind of a signed entry the caps [`crate::check_bundle_caps`] enforces:
-/// `blob_size` from 1 to [`crate::BUNDLE_BLOB_SIZE_MAX`] and `change_count` from 1 to
-/// [`crate::BUNDLE_CHANGE_COUNT_MAX`]. The bounds are read from those constants, the one
-/// definition of the caps.
-fn cap_bundles(schemas: &mut Map<String, Value>) {
-    let kinds = schemas
-        .get_mut("SignedEntry")
-        .and_then(|entry| entry.get_mut("oneOf"))
-        .and_then(Value::as_array_mut);
-    for kind in kinds.into_iter().flatten() {
-        let is_bundle = kind
-            .pointer("/properties/kind/const")
-            .and_then(Value::as_str)
-            == Some(mutation_log::EntryKind::Bundle.wire());
-        if !is_bundle {
-            continue;
-        }
-        for (member, maximum) in [
-            ("blob_size", crate::BUNDLE_BLOB_SIZE_MAX),
-            ("change_count", u64::from(crate::BUNDLE_CHANGE_COUNT_MAX)),
-        ] {
-            if let Some(Value::Object(schema)) = kind.pointer_mut(&format!("/properties/{member}"))
-            {
-                schema.insert("minimum".to_owned(), Value::from(1_u64));
-                schema.insert("maximum".to_owned(), Value::from(maximum));
-            }
-        }
-    }
-}
-
 /// The JSON Schema of every type of protocol 4.
 pub(crate) fn contract_schema() -> Value {
     serde_json::to_value(schemars::schema_for!(Contract)).unwrap_or(Value::Null)
@@ -142,7 +108,6 @@ pub fn document() -> Value {
             path: Route::path,
             revision_header: None,
             closed_entries: true,
-            bundle_caps: true,
         },
         &contract_schema(),
     )
@@ -160,9 +125,6 @@ pub(crate) fn build(flavor: &Flavor, root: &Value) -> Value {
     schemas.remove("Shared");
     if flavor.closed_entries {
         close_entries(&mut schemas);
-    }
-    if flavor.bundle_caps {
-        cap_bundles(&mut schemas);
     }
     let mut paths = Map::new();
     for info in ROUTES {

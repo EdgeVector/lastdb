@@ -4,7 +4,7 @@
 
 use disk_format::dto_share::{ShareHeadRow, ShareRelayRow};
 use disk_format::dto_store_replay::{ShareMineRow, ShareStubRow};
-use mutation_log::{DeviceHead, DeviceId, EntryHash, NodeKey, RelayUrl};
+use mutation_log::{DeviceHead, DeviceId, EntryHash, NodeKey};
 
 use super::{Mine, Stub};
 
@@ -100,17 +100,10 @@ impl Stub {
     }
 }
 
-pub(super) fn relays_to_disk(relays: &[RelayUrl]) -> Vec<ShareRelayRow> {
-    let row = |relay: &RelayUrl| ShareRelayRow {
-        url: relay.url.clone(),
-    };
-    relays.iter().map(row).collect()
-}
-
-pub(super) fn relays_from_disk(rows: Vec<ShareRelayRow>) -> Vec<RelayUrl> {
-    rows.into_iter()
-        .map(|row| RelayUrl { url: row.url })
-        .collect()
+/// The URLs of a stored relay list. No entry kind writes this row since the `relays` kind
+/// was dropped; a row an earlier build wrote still reads.
+pub(super) fn relays_from_disk(rows: Vec<ShareRelayRow>) -> Vec<String> {
+    rows.into_iter().map(|row| row.url).collect()
 }
 
 pub(super) fn heads_to_disk(heads: &[DeviceHead]) -> Vec<ShareHeadRow> {

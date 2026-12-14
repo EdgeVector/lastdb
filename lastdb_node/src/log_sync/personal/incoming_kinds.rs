@@ -9,7 +9,7 @@
 //!   this node; on an owner device, every proposal, which also leaves the inbox.
 //! - `heads`: a decision. Each proposal it cites is `not_accepted`, by the same
 //!   rule, and the device heads row is kept.
-//! - `relays`: the relay list row. `snapshot` and `blob_delete`: the head row only.
+//! - `snapshot`: the head row only.
 //!
 //! A member's published record is applied directly. A proposal leaves a cited
 //! stub and goes into the owner's inbox for a decision.
@@ -81,7 +81,6 @@ pub(super) fn rows(
             rows.push(cited::heads_row(&body.publisher_heads)?);
             Ok(rows)
         }
-        SignedEntry::Relays { body, .. } => Ok(vec![cited::relays_row(&body.relays)?]),
         _ => Ok(Vec::new()),
     }
 }

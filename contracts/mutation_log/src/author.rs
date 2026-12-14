@@ -4,8 +4,7 @@ use app_identity_crypto::SigningKey;
 
 use crate::accept::StreamHead;
 use crate::entry::{
-    BirthBody, BundleBody, DataBody, DeviceHead, EntryHeader, GrantBody, HeadsBody, SchemaBody,
-    SignedEntry, SnapshotBody,
+    BirthBody, DataBody, DeviceHead, EntryHeader, GrantBody, HeadsBody, SignedEntry, SnapshotBody,
 };
 use crate::ids::{DatabaseId, DeviceId, EntryHash, Hex32, NodeKey};
 use crate::kinds::{Grantee, Role, StreamKind};
@@ -119,21 +118,6 @@ pub fn author_birth(
     Ok(entry)
 }
 
-/// Author a signed bundle entry (blob must already be on the relay).
-pub fn author_bundle(
-    ctx: &AuthorCtx,
-    signing_key: &SigningKey,
-    body: BundleBody,
-) -> Result<SignedEntry, EncodeError> {
-    let mut entry = SignedEntry::Bundle {
-        header: ctx.header_unsigned(),
-        namespace: "bundle".into(),
-        body,
-    };
-    sign_entry(&mut entry, signing_key)?;
-    Ok(entry)
-}
-
 /// Author a direct or proposal data entry.
 pub fn author_data(
     ctx: &AuthorCtx,
@@ -157,20 +141,6 @@ pub fn author_grant(
     let mut entry = SignedEntry::Grant {
         header: ctx.header_unsigned(),
         namespace: "grant".into(),
-        body,
-    };
-    sign_entry(&mut entry, signing_key)?;
-    Ok(entry)
-}
-
-/// Author a schema declaration entry.
-pub fn author_schema(
-    ctx: &AuthorCtx,
-    signing_key: &SigningKey,
-    body: SchemaBody,
-) -> Result<SignedEntry, EncodeError> {
-    let mut entry = SignedEntry::Schema {
-        header: ctx.header_unsigned(),
         body,
     };
     sign_entry(&mut entry, signing_key)?;
