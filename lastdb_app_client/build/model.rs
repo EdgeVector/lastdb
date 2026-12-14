@@ -92,6 +92,7 @@ pub struct Operation {
 
 pub struct Model {
     pub app_api_version: u64,
+    pub owner_version: u64,
     pub socket: Vec<(&'static str, String)>,
     pub codes: Vec<String>,
     pub retryable: Vec<String>,
@@ -299,7 +300,9 @@ pub fn build(app: &Value, owner: &Value) -> Fallible<Model> {
                 .into(),
         );
     }
+    let owner_version = version(owner).ok_or("missing numeric owner API version")?;
     let mut model = Model {
+        owner_version,
         app_api_version,
         socket: socket_rule(app, owner)?,
         codes: Vec::new(),

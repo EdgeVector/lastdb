@@ -331,6 +331,9 @@ def build(app, owner):
     version = (app.get("info") or {}).get("version")
     if not str(version).isdigit() or int(version) != app.get("x-lastdb-app-api-version"):
         fail("info.version", "the app document must carry x-lastdb-app-api-version as its decimal version")
+    owner_version = (owner.get("info") or {}).get("version")
+    if not str(owner_version).isdigit():
+        fail("info.version", "missing numeric owner API version")
     schemas = merged_schemas(app, owner)
     operations = []
     for doc, surface in ((app, "app"), (owner, "owner")):
@@ -351,6 +354,7 @@ def build(app, owner):
             if header["source"] == "caller":
                 caller.setdefault(header["name"], (header["ts_option"], header["rust_option"]))
     return {
+        "owner_version": int(owner_version),
         "app_api_version": app.get("x-lastdb-app-api-version"),
         "limits": app.get("x-lastdb-limits") or {},
         "max_body_bytes": app.get("x-lastdb-app-socket-max-body-bytes"),

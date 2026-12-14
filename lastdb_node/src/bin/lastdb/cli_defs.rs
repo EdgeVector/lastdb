@@ -11,6 +11,8 @@ mod app;
 mod cloud;
 #[path = "cli_defs/frozen.rs"]
 pub(crate) mod frozen;
+#[path = "cli_defs/relations.rs"]
+mod relations;
 
 pub(crate) use advisor::*;
 pub(crate) use app::*;

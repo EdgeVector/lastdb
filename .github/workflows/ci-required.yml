@@ -356,6 +356,14 @@ jobs:
             format=*) ;;
             *) echo "::error::lastdbd --accepted-home-format did not print the node marker"; exit 1 ;;
           esac
+      - name: Check emitted SDK methods and owner guards against each socket
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/sdk-interfaces"
+          mkdir -p "$sdk"
+          python3 scripts/ci/ts_sdk_gen.py --write --out "$sdk"
+          cargo build --locked -p lastdb_app_client --message-format=json >"$sdk/cargo.jsonl"
+          python3 scripts/lints/sdk_interface.py --emitted "$sdk/lastdb_app_sdk/src/client.generated.ts" "$sdk/cargo.jsonl"
       - name: Check Cloud HTTP status and reply bindings against the route table
         run: cargo run --locked --quiet -p lastdb_cloud_api --bin cloud-decode-proof
       - name: Signed catalogue statement JCS matches typed Serialize vectors

@@ -673,10 +673,10 @@ export class ContractMismatchError extends LastDbError {
   }
 }
 
-/** The node serves another app API version than this SDK. There is no supported range. */
+/** The node serves another API version than this SDK. There is no supported range. */
 export class NodeVersionError extends LastDbError {
   constructor(
-    readonly field: 'app_api_version',
+    readonly field: 'app_api_version' | 'api_version',
     readonly expected: number,
     readonly reported: number,
     readonly build: string,
@@ -1192,6 +1192,15 @@ export class LastDbClient extends AppClient {
     return new LastDbClient({ ...this.options, socketPath: this.socketPath, appId });
   }
 
+  /** Read the owner version afresh before administrative operations. */
+  async checkOwnerVersion(): Promise<C.VersionReply> {
+    const node = await this.version();
+    if (node.api_version !== @@OWNER_VERSION@@) {
+      throw new NodeVersionError('api_version', @@OWNER_VERSION@@, node.api_version, node.build);
+    }
+    return node;
+  }
+
 @@OWNER_METHODS@@
 }
 
@@ -1333,10 +1342,13 @@ def ts_method(op, schemas, name, request_type, reply_type, action=None):
         doc = f"`{op['method']} {op['path']}` action `{action['action']}`. {ts_doc(op['summary'])}"
     else:
         doc = f"`{op['method']} {op['path']}`. {ts_doc(op['summary'])}"
+    guarded = op["surface"] == "owner" and op["id"] not in ("version", "health")
+    prefix = "async " if guarded else ""
+    check = "    await this.checkOwnerVersion();\n" if guarded else ""
     return (
         f"  /** {doc} */\n"
-        f"  {name}({', '.join(args)}): Promise<{reply_type}> {{\n"
-        f"    return this.call<{reply_type}>({route}, {params}, {request}, options{extra});\n"
+        f"  {prefix}{name}({', '.join(args)}): Promise<{reply_type}> {{\n"
+        f"{check}    return this.call<{reply_type}>({route}, {params}, {request}, options{extra});\n"
         f"  }}"
     )
 
@@ -1400,6 +1412,7 @@ def render_client(model):
         .replace("@@TIMEOUT_MS@@", str(retry["timeout_ms"]))
         .replace("@@CALLER_OPTIONS@@", caller_options)
         .replace("@@METHODS@@", "\n\n".join(by_surface["app"]))
+        .replace("@@OWNER_VERSION@@", str(model["owner_version"]))
         .replace("@@OWNER_METHODS@@", "\n\n".join(by_surface["owner"]))
     )
     parts = [

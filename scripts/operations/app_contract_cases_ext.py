@@ -101,9 +101,9 @@ def bound_capability_socket(app, tag, kept=False):
     with tempfile.TemporaryDirectory() as directory:
         module = Path(directory) / "lastdb_app_python.py"
         module.write_text(render(), encoding="utf-8")
-        connect = runpy.run_path(str(module))["connect"]
+        connect_app = runpy.run_path(str(module))["connect_app"]
     for sock, app_id in ((parent_sock, None), (app.sock, APP)):
-        client = connect(socket_path=str(sock), app_id=app_id)
+        client = connect_app(socket_path=str(sock), app_id=app_id)
         require(client.check_version() == ver, "Python SDK version differs from node")
         feature_status, features = client.call_with_status("appFeatures")
         operations = sorted(name for name, route in contract.ROUTES.items() if route["surface"] == "app")

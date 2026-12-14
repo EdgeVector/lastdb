@@ -178,6 +178,23 @@ impl<const OWNER: bool> SocketClient<OWNER> {
 }
 
 impl SocketClient<true> {
+    /// Check the owner API before administrative operations. Never cache across connections.
+    ///
+    /// # Errors
+    /// Returns the discovery error or [`Error::VersionMismatch`] on an incompatible daemon.
+    pub fn check_owner_version(&self) -> Result<VersionReply> {
+        let node = self.version(&CallOptions::NONE)?;
+        if node.api_version != lastdb_api::API_VERSION {
+            return Err(Error::VersionMismatch {
+                field: "api_version",
+                client: lastdb_api::API_VERSION,
+                node: node.api_version,
+                build: node.build,
+            });
+        }
+        Ok(node)
+    }
+
 @@OWNER_METHODS@@
 }
 

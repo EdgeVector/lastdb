@@ -313,6 +313,9 @@ pub fn method(op: &Operation, call: &Method<'_>) -> Fallible<String> {
     let request = call.request.unwrap_or_default();
     let route = format!("routes::{}", op.const_name);
     let mut body = Vec::new();
+    if op.owner_only && !matches!(op.id.as_str(), "version" | "health") {
+        body.push("        self.check_owner_version()?;".to_owned());
+    }
     let send_body = match op.body {
         Body::Query => {
             args.push(format!("request: &{request}"));

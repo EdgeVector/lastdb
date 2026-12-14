@@ -170,6 +170,8 @@ class _UnixConnection(http.client.HTTPConnection):
 class LastDbClient:
     """Synchronous client with an operation-id API; it never accepts raw app paths."""
 
+    _default_socket = "owner_socket"
+
     def __init__(self, *, socket_path: Optional[str] = None, app_id: Optional[str] = None,
                  timeout: float = 30.0):
         env = os.environ
@@ -177,7 +179,7 @@ class LastDbClient:
         home = env.get(SOCKET_RULE["home_env"])
         if not path:
             path = str(Path(home or (Path.home() / SOCKET_RULE["default_home"])) /
-                       SOCKET_RULE["owner_socket"])
+                       SOCKET_RULE[self._default_socket])
         self.socket_path = str(Path(path).expanduser())
         # Like the TypeScript SDK, distinguish inheritance from an explicit empty identity.
         selected = env.get(SOCKET_RULE["app_env"]) if app_id is None else app_id
@@ -309,6 +311,17 @@ class LastDbClient:
         if actual != APP_API_VERSION:
             raise ContractError(f"node app API version {actual!r} does not match client {APP_API_VERSION}")
         return reply
+
+
+class AppClient(LastDbClient):
+    """Only app operations. Honor explicit and launcher paths before the app socket."""
+
+    _default_socket = "app_socket"
+
+
+def connect_app(*, socket_path: Optional[str] = None, app_id: Optional[str] = None,
+                timeout: float = 30.0) -> AppClient:
+    return AppClient(socket_path=socket_path, app_id=app_id, timeout=timeout)
 
 
 def connect(*, socket_path: Optional[str] = None, app_id: Optional[str] = None,

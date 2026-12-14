@@ -14,6 +14,8 @@ Both derive their methods from the two OpenAPI snapshots through the same model
     scaffold pins differ from each other or run ahead of the workspace SDK version.
 """
 
+import argparse
+import json
 import re
 import subprocess
 import sys
@@ -142,17 +144,74 @@ def version_errors():
     return errors
 
 
+def rust_source(messages):
+    """Use Cargo's exact OUT_DIR, including on a cache hit."""
+    outputs = set()
+    for line in messages.read_text().splitlines():
+        item = json.loads(line)
+        if item["reason"] == "build-script-executed" and "lastdb_app_client" in item["package_id"]:
+            outputs.add(Path(item["out_dir"]) / "generated.rs")
+    if len(outputs) != 1:
+        raise SystemExit(f"sdk-interface: expected one Rust client output, got {outputs}")
+    return outputs.pop().read_text()
+
+
+def emitted_errors(model, source, rust):
+    """Compare public methods on each emitted implementation to the owning document."""
+    if rust:
+        impls = ("impl<const OWNER: bool> SocketClient<OWNER>", "impl SocketClient<true>")
+        aliases = ("pub type AppClient = SocketClient<false>;", "pub type OwnerClient = SocketClient<true>;")
+        helpers = ({"connect", "at", "with_app_id", "with_timeout", "with_retry", "socket", "app_id", "check_version"},
+                   {"check_owner_version"})
+        pattern = r"^    pub fn (\w+)\([^\n]*\{\n(.*?)^    \}$"
+        guard = "self.check_owner_version()?;"
+        language, key = "Rust", "rust_name"
+    else:
+        impls = ("export class AppClient", "export class LastDbClient extends AppClient")
+        aliases = ("export { LastDbClient as OwnerClient };",)
+        helpers = ({"constructor", "withAppId", "checkVersion"}, {"constructor", "withAppId", "checkOwnerVersion"})
+        pattern = r"^  (?:override )?(?:async )?(\w+)\([^\n]*\{\n(.*?)^  \}$"
+        guard = "await this.checkOwnerVersion();"
+        language, key = "TypeScript", "ts_name"
+    errors = [f"{language}: missing {alias}" for alias in aliases if alias not in source]
+    for surface, impl, extra in zip(("app", "owner"), impls, helpers):
+        blocks = re.findall(r"^" + re.escape(impl) + r" \{\n(.*?)^\}", source, re.M | re.S)
+        if len(blocks) != 1:
+            errors.append(f"{language}: expected one {impl}")
+            continue
+        methods = re.findall(pattern, blocks[0], re.M | re.S)
+        actual = dict(methods)
+        expected = {method[key]: op["id"] for op in model["operations"] if op["surface"] == surface
+                    for method in [op, *op["actions"]]}
+        diff = (set(expected) | extra) ^ actual.keys()
+        if diff or len(methods) != len(actual):
+            errors.append(f"{language} {surface}: duplicate or unexpected/missing methods {sorted(diff)}")
+        for name, operation in expected.items():
+            protected = surface == "owner" and operation not in ("version", "health")
+            if protected != actual.get(name, "").lstrip().startswith(guard):
+                errors.append(f"{language} {surface}: wrong owner version guard on {name}")
+    return errors
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--emitted", nargs=2, type=Path, metavar=("TS_CLIENT", "CARGO_MESSAGES"))
+    args = parser.parse_args()
     model = sdk_model.build(*sdk_model.load())
     wanted = sdk_model.method_names(model)
     errors = version_errors() + method_errors(wanted)
+    if args.emitted:
+        ts, messages = args.emitted
+        errors.extend(emitted_errors(model, ts.read_text(), False))
+        errors.extend(emitted_errors(model, rust_source(messages), True))
     for sdk in SDKS:
         errors += hand_written_errors(sdk)
     if errors:
         for error in errors:
             print(f"sdk-interface: FAIL {error}", file=sys.stderr)
         return 1
-    print(f"sdk-interface: OK {len(wanted)} methods in {len(SDKS)} SDKs: "
+    mode = "emitted" if args.emitted else "expected"
+    print(f"sdk-interface: OK {len(wanted)} {mode} methods in {len(SDKS)} SDKs: "
           + ", ".join(sdk["name"] for sdk in SDKS))
     return 0
 
