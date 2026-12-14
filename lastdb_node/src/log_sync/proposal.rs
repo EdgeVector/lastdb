@@ -54,6 +54,8 @@ pub(crate) enum ContributionError {
     /// The record rule: the record is not in the state the change expects
     /// (409, final for this change). Nothing was signed.
     ExpectedState,
+    /// The database waits for a newer LastDB and signs nothing on this device (409).
+    NeedsUpgrade,
 }
 
 impl std::fmt::Display for ContributionError {
@@ -68,6 +70,9 @@ impl std::fmt::Display for ContributionError {
                  another node created this record"
             }
             Self::ExpectedState => "the record is not in the state this change expects",
+            Self::NeedsUpgrade => {
+                "Upgrade LastDB: this database is paused; writes are refused until LastDB is upgraded"
+            }
         })
     }
 }
@@ -170,6 +175,9 @@ pub(crate) async fn submit(
     // write here, and its identity signs the proposal.
     let author = crate::database_author::of(&host.home, database_id)
         .ok_or(ContributionError::Unavailable)?;
+    author
+        .refuse_paused()
+        .map_err(|_| ContributionError::NeedsUpgrade)?;
     let identity = author.identity();
     let book = cited::grant_book(&store)
         .await

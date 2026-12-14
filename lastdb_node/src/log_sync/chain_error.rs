@@ -25,18 +25,28 @@ pub(crate) enum ChainError {
     Forbidden(&'static str),
     /// The first snapshot is still unpublished. Retryable: authority entries stay unsigned.
     FirstSnapshotPending,
+    /// The database waits for a newer LastDB and signs nothing on this device. The text is
+    /// the refusal of `database_author::paused_refusal`.
+    NeedsUpgrade(String),
 }
 
 /// What the app API answers: the contract code (its status and default `Retry-After` come
 /// from it), the message, and a longer `Retry-After` when the refusal names one.
 pub(crate) struct Reply {
     pub(crate) code: ErrorCode,
-    pub(crate) message: &'static str,
+    pub(crate) message: std::borrow::Cow<'static, str>,
     pub(crate) retry_after: Option<u64>,
 }
 
 impl ChainError {
-    pub(crate) const fn reply(&self) -> Reply {
+    pub(crate) fn reply(&self) -> Reply {
+        if let Self::NeedsUpgrade(refusal) = self {
+            return Reply {
+                code: ErrorCode::NeedsUpgrade,
+                message: refusal.clone().into(),
+                retry_after: None,
+            };
+        }
         let (code, message, retry_after) = match self {
             Self::NoAccount => (ErrorCode::NoCloudAccount, NO_ACCOUNT, None),
             Self::Unconfirmed => (ErrorCode::ShareConfigurationUnconfirmed, UNCONFIRMED, None),
@@ -50,10 +60,11 @@ impl ChainError {
                 FIRST_SNAPSHOT_PENDING,
                 Some(lastdb_api::limits::SHARE_RETRY_AFTER_SECS),
             ),
+            Self::NeedsUpgrade(_) => (ErrorCode::NeedsUpgrade, "", None),
         };
         Reply {
             code,
-            message,
+            message: message.into(),
             retry_after,
         }
     }

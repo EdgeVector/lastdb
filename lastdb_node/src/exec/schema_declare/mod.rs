@@ -126,6 +126,7 @@ async fn dispatch_declare(
     user_hash: &str,
 ) -> Result<lastdb_api::AppDeclareSchemaReply, HostError> {
     let _admitted = crate::prepare_stop::admit().ok_or_else(HostError::upgrading)?;
+    HostError::refuse_paused(host, &host.active_database_id()).await?;
     fold_db::schema::require_logical_layout(&d.catalog_schema.schema_type)
         .map_err(|e| HostError::new(lastdb_api::ErrorCode::InvalidRequest, e.to_string()))?;
     let conflict = |e| HostError::new(lastdb_api::ErrorCode::Conflict, e);

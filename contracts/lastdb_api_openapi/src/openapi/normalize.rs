@@ -65,7 +65,7 @@ fn status_note(status: u16) -> &'static str {
         402 => "payment_required: the cloud account must pay before this call.",
         403 => "not_record_creator: a submit member's change to a record another node created, refused by this node before it is sent.",
         404 => "not_found, also for an unknown route. schema_absent: a schema name that no schema on this node has.",
-        409 => "no_cloud_account: a share call with no cloud account. expected_state_mismatch: a proposal whose expected record state this node's replica does not have. cas_conflict: a write condition did not hold. version_mismatch: the app declares another app API version than this node serves.",
+        409 => "no_cloud_account: a share call with no cloud account. expected_state_mismatch: a proposal whose expected record state this node's replica does not have. cas_conflict: a write condition did not hold. version_mismatch: the app declares another app API version than this node serves. needs_upgrade: a write to a database that holds a change this LastDB does not understand; the device refuses writes to it until LastDB is upgraded.",
         413 => "too_large: a request body or request headers over the limit. field_value_too_large: a record over the record cap.",
         500 => "message is replaced with \"internal error\".",
         503 => "upgrading: a write refused while a prepare-stop hold is set. birth_pending: a write or schema declaration on a joined database before its birth arrived. share_configuration_unconfirmed: the share configuration or a signed grant is not confirmed yet. busy: also a full worker queue, on both sockets. Each carries Retry-After.",

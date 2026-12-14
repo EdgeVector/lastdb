@@ -220,6 +220,7 @@ async fn drop_schema_inner(
         ));
     }
     let admitted = crate::prepare_stop::admit().ok_or_else(HostError::upgrading)?;
+    HostError::refuse_paused(host, &host.active_database_id()).await?;
     let records = host.records()?;
     let mgr = records.schema_manager();
     let write_guard = mgr.lock_schema_writes_owned().await;

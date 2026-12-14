@@ -1,0 +1,76 @@
+//! The write gate of a database that waits for a newer LastDB.
+//!
+//! A database holds a change of its owner that this build does not understand
+//! (`log_sync::personal::hold`). Until a newer LastDB reads it, this device signs nothing in
+//! that database: no record write, no proposal, no grant, no decision. A change signed here
+//! would be ordered after one this build could not read. Reads go on, and what the spool
+//! already holds is still sent.
+//!
+//! Nothing on disk marks the database. The sync code derives the wait from the kept frames
+//! when the node starts and again each turn, and tells the author here. The author keeps
+//! the answer in memory only: a newer build derives no wait and signs again, with no command.
+
+use std::sync::{Mutex, PoisonError};
+
+use super::DatabaseAuthor;
+
+/// What the last derivation found.
+#[derive(Clone, Default)]
+enum Derived {
+    /// Nothing derived it yet in this process.
+    #[default]
+    NotYet,
+    /// The database does not wait.
+    Clear,
+    /// The database waits at this name, which this build does not understand.
+    Paused(String),
+}
+
+/// The answer of the last derivation, in memory only.
+#[derive(Default)]
+pub(super) struct Pause(Mutex<Derived>);
+
+/// What a refused write is told. The status line of `lastdb status` says the same.
+pub(crate) fn refusal(unknown: &str) -> String {
+    format!(
+        "Upgrade LastDB: this database is paused at `{unknown}`, which this LastDB does not understand. Reads continue; writes are refused until LastDB is upgraded."
+    )
+}
+
+impl DatabaseAuthor {
+    /// Record what the sync code just derived: `Some` names what this build does not
+    /// understand on a stream that holds the whole database, `None` says nothing waits.
+    pub(crate) fn set_paused(&self, unknown: Option<String>) {
+        *self.pause.0.lock().unwrap_or_else(PoisonError::into_inner) =
+            unknown.map_or(Derived::Clear, Derived::Paused);
+    }
+
+    fn derived(&self) -> Derived {
+        self.pause
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Whether this process derived the wait of the database yet.
+    pub(crate) fn pause_derived(&self) -> bool {
+        !matches!(self.derived(), Derived::NotYet)
+    }
+
+    /// What this build does not understand, while the database waits for a newer LastDB.
+    pub(crate) fn paused_at(&self) -> Option<String> {
+        match self.derived() {
+            Derived::Paused(unknown) => Some(unknown),
+            Derived::NotYet | Derived::Clear => None,
+        }
+    }
+
+    /// The refusal of a write while the database waits for a newer LastDB.
+    pub(crate) fn refuse_paused(&self) -> Result<(), String> {
+        match self.paused_at() {
+            Some(unknown) => Err(refusal(&unknown)),
+            None => Ok(()),
+        }
+    }
+}

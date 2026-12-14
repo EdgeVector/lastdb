@@ -102,7 +102,7 @@ impl SyncDatabase {
         let seed = Zeroizing::new(host.keypair.secret_key_bytes());
         let id = DatabaseId::from_hex(&database.id).map_err(|_| "database id is not hex")?;
         let identity =
-            chain_author::identity_of(host).map_err(|error| error.reply().message.to_owned())?;
+            chain_author::identity_of(host).map_err(|error| error.reply().message.into_owned())?;
         let birth_device = birth_entry.header().device_id;
         let keys = keys_of(database, id, &seed, identity.node_key)?;
         if birth_entry.header().node_key != keys.owner {
@@ -157,7 +157,7 @@ pub(in crate::log_sync) async fn held_birth(
         let seed = Zeroizing::new(host.keypair.secret_key_bytes());
         if personal_identity::database_id(&seed) == database.id {
             let identity = chain_author::identity_of(host)
-                .map_err(|error| error.reply().message.to_owned())?;
+                .map_err(|error| error.reply().message.into_owned())?;
             let (birth, _, _) = crate::database_birth::personal(&seed, &identity)?;
             return Ok(Some(birth));
         }

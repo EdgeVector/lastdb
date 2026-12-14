@@ -38,7 +38,9 @@ const NO_BIRTH: &str = "this database has no signed birth on this node; sync fir
 const NOT_OWNER: &str = "this node may not publish records in this database";
 
 mod member;
+mod pause;
 pub(crate) use member::{MemberWrite, MAX_MEMBER_CLIENT_FUTURE_SKEW_MS};
+pub(crate) use pause::refusal as paused_refusal;
 type Birth = (EntryHash, u64);
 
 /// Seals and signs captured writes for a specific database and device.
@@ -54,6 +56,8 @@ pub(crate) struct DatabaseAuthor {
     birth: OnceLock<Birth>,
     /// The signed birth of a shared database this node minted.
     birth_entry: Option<SignedEntry>,
+    /// Whether the database waits for a newer LastDB, as last derived (`pause`).
+    pause: pause::Pause,
 }
 
 type Authors = Mutex<HashMap<(PathBuf, String), Arc<DatabaseAuthor>>>;
@@ -109,6 +113,7 @@ impl DatabaseAuthor {
             owner,
             birth: OnceLock::new(),
             birth_entry: None,
+            pause: pause::Pause::default(),
             identity,
         };
         Ok(author.registered(home))
@@ -157,6 +162,7 @@ impl DatabaseAuthor {
             owner,
             birth: known,
             birth_entry,
+            pause: pause::Pause::default(),
             identity,
         };
         Ok(author.registered(home))
@@ -245,6 +251,7 @@ impl CaptureAuthor for DatabaseAuthor {
         file_sha256: Option<&str>,
         note: Option<&[u8]>,
     ) -> Result<SignedLocal, String> {
+        self.refuse_paused()?;
         let (birth_hash, birth_order) = self.birth().ok_or(NO_BIRTH)?;
         if order >= LAMPORT_LIMIT {
             return Err("the order value of a write is at or past the lamport limit".into());

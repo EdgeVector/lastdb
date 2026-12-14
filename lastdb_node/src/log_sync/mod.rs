@@ -58,6 +58,7 @@ use fold_db::schema::types::Schema;
 use lastdb_cloud_api::scalar::Digest;
 
 pub use crate::cloud::{explicit_relay_url, relay_base_url};
+pub(crate) use personal::hold::write_refusal;
 #[cfg(feature = "embedded")]
 pub(crate) use personal::snapshot_uploading;
 #[cfg(feature = "embedded")]
@@ -196,6 +197,8 @@ pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
 pub async fn catch_up_at_start(host: &Arc<crate::host::Host>) {
     let failures = personal::catch_up_at_start(host).await;
     personal::settle_replacing_at_start(host, &failures).await;
+    // A database that waits for a newer LastDB refuses local writes from the first request.
+    personal::hold::derive_at_start(host).await;
 }
 pub use spawn::{note_write, spawn, sync_changed, sync_once, Versions};
 

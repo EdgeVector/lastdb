@@ -196,6 +196,7 @@ async fn held_now(
             held.push(one.clone());
         }
     }
+    hold::note(ctx, &held);
     ctx.host.cloud_sync.record_needs_upgrade(
         &ctx.database_id,
         hold::status(&held),
