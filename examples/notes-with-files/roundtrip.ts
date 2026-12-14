@@ -2,14 +2,14 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { LastDbClient } from '@lastdb/app-sdk';
+import type { AppClient } from '@lastdb/app-sdk';
 import { addNotes, download, listKeys, listNotebook, listTagged, readNotes, sha256 } from './notes';
 
 function check(ok: boolean, message: string): void {
   if (!ok) throw new Error(`Round trip failed: ${message}`);
 }
 
-export async function roundtrip(db: LastDbClient): Promise<void> {
+export async function roundtrip(db: AppClient): Promise<void> {
   const run = randomUUID().slice(0, 8);
   const work = join(process.env.LASTDB_APP_DATA ?? process.env.TMPDIR ?? '/tmp', `roundtrip-${run}`);
   mkdirSync(work, { recursive: true });

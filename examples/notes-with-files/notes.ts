@@ -3,11 +3,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { copyFileSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import {
-  connect,
+  connectApp,
   type FileLink,
   type Key,
   type KeyInput,
-  type LastDbClient,
+  type AppClient,
   type ReadItem,
   type Record as Note,
   type WriteCreate,
@@ -20,12 +20,12 @@ export const schema = `${appId}/Note`;
 export type { Note };
 
 /** The node's app socket and app id come from `lastdb dev exec --as-app` (or the launcher). */
-export function open(): LastDbClient {
+export function open(): AppClient {
   const socketPath = process.env.LASTDB_SOCKET_PATH;
   if (!socketPath || process.env.LASTDB_APP !== appId) {
     throw new Error(`Run as ${appId} through lastdb dev exec --as-app or install it from the registry.`);
   }
-  return connect({ appId, socketPath });
+  return connectApp({ appId, socketPath });
 }
 
 export interface NewNote {
@@ -44,7 +44,7 @@ export function noteId(): string {
 }
 
 /** Write many notes in one request. The list commits all or nothing. */
-export async function addNotes(db: LastDbClient, notes: NewNote[]): Promise<Key[]> {
+export async function addNotes(db: AppClient, notes: NewNote[]): Promise<Key[]> {
   const mutations: WriteItem[] = notes.map((note) => {
     const id = noteId();
     const record: Record<string, string> = { notebook_id: note.notebook, note_id: id, note_title: note.title };
@@ -65,7 +65,7 @@ function keyInput(key: Key): KeyInput {
 }
 
 /** Follow `next_cursor` until the node says there are no more pages. */
-async function pages(db: LastDbClient, item: ReadItem): Promise<Array<Note | Key>> {
+async function pages(db: AppClient, item: ReadItem): Promise<Array<Note | Key>> {
   const found: Array<Note | Key> = [];
   let cursor: string | undefined;
   for (;;) {
@@ -80,22 +80,22 @@ async function pages(db: LastDbClient, item: ReadItem): Promise<Array<Note | Key
 }
 
 /** Every note of one notebook, in range order: a range read under one hash. */
-export async function listNotebook(db: LastDbClient, notebook: string): Promise<Note[]> {
+export async function listNotebook(db: AppClient, notebook: string): Promise<Note[]> {
   return (await pages(db, { schema, range: { hash: notebook } })) as Note[];
 }
 
 /** Every note that carries a tag, in any notebook: a read through the alternate key. */
-export async function listTagged(db: LastDbClient, tag: string): Promise<Note[]> {
+export async function listTagged(db: AppClient, tag: string): Promise<Note[]> {
   return (await pages(db, { schema, via: 'note_tag', range: { hash: tag } })) as Note[];
 }
 
 /** The primary key of every note. LastDB has no filter on a field value: list keys, then read by key. */
-export async function listKeys(db: LastDbClient): Promise<Key[]> {
+export async function listKeys(db: AppClient): Promise<Key[]> {
   return (await pages(db, { schema, keys_only: true })) as Key[];
 }
 
 /** Read many notes by key in one list. The client splits a list over 64 reads into several calls. */
-export async function readNotes(db: LastDbClient, keys: Key[], withFile = false): Promise<Note[]> {
+export async function readNotes(db: AppClient, keys: Key[], withFile = false): Promise<Note[]> {
   if (keys.length === 0) return [];
   const reads: ReadItem[] = keys.map((key) => ({ schema, key: keyInput(key), ...(withFile ? { file: true } : {}) }));
   const notes: Note[] = [];
@@ -107,7 +107,7 @@ export async function readNotes(db: LastDbClient, keys: Key[], withFile = false)
 }
 
 /** Copy the attached file of one note into `directory`. The node names the path of its bytes. */
-export async function download(db: LastDbClient, key: Key, directory: string): Promise<string> {
+export async function download(db: AppClient, key: Key, directory: string): Promise<string> {
   const [note] = await readNotes(db, [key], true);
   const path = note?.file?.path;
   if (note === undefined || note.file === null || !path) throw new Error('The note has no file on this device.');
