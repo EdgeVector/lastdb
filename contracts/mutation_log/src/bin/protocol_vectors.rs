@@ -18,10 +18,12 @@ use mutation_log::{
     SNAPSHOT_STREAM,
 };
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 const OWNER_SEED: [u8; 32] = [0x11; 32];
 const MEMBER_SEED: [u8; 32] = [0x22; 32];
-const SALT: Hex32 = Hex32::from_bytes([0x33; 32]);
+/// The text whose SHA-256 is the creation salt of the vector database.
+const SALT_TEXT: &[u8] = b"unified protocol vectors: creation salt";
 const OWNER_STREAM: DeviceId = Hex32::from_bytes([0x44; 32]);
 const MEMBER_STREAM: DeviceId = Hex32::from_bytes([0x55; 32]);
 const ONE_TIME_PUBLIC: Hex32 = Hex32::from_bytes([0x66; 32]);
@@ -65,6 +67,7 @@ struct Change<'a> {
 
 struct Vectors {
     database: DatabaseId,
+    creation: Hex32,
     frames: Vec<Value>,
 }
 
@@ -144,7 +147,9 @@ fn grants_and_proposal(
         prev: Hex32::ZERO,
         time: 1,
         seen: Vec::new(),
-        body: FrameBody::Create { salt: SALT },
+        body: FrameBody::Create {
+            salt: vectors.creation,
+        },
     });
     let grant = vectors.sign(Change {
         name: "a write grant to a member, with a renew time",
@@ -272,9 +277,11 @@ fn owner_changes(
 fn main() {
     let owner = Signer::new(&OWNER_SEED);
     let member = Signer::new(&MEMBER_SEED);
-    let database = database_id(&owner.public, &SALT);
+    let creation = Hex32::from_bytes(Sha256::digest(SALT_TEXT).into());
+    let database = database_id(&owner.public, &creation);
     let mut vectors = Vectors {
         database,
+        creation,
         frames: Vec::new(),
     };
     let (public, proposal) = grants_and_proposal(&mut vectors, &owner, &member);
@@ -286,7 +293,8 @@ fn main() {
         "database": {
             "id": database.to_hex(),
             "owner": owner.public.to_hex(),
-            "salt": SALT.to_hex(),
+            "salt": creation.to_hex(),
+            "salt_is": "SHA-256 of the text `unified protocol vectors: creation salt`",
         },
         "frames": vectors.frames,
         "keys": { "member": member.json(&MEMBER_SEED), "owner": owner.json(&OWNER_SEED) },
