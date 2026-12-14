@@ -2,10 +2,9 @@
 
 use mutation_log::{SealOpener, SignedEntry, StreamKind};
 
-use super::{
-    apply as entry_apply, apply_entry, body, cited, invalid_file_reason, verify, Applied, Ctx,
-    Cursor,
-};
+use super::super::body;
+use super::file::invalid_file_reason;
+use super::{apply as entry_apply, apply_entry, cited, verify, Applied, Ctx, Cursor};
 use crate::log_sync::relay::RelayClient;
 
 /// Apply the entries of the cursors in merge order.
