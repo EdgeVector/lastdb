@@ -58,6 +58,7 @@ use fold_db::schema::types::Schema;
 use lastdb_cloud_api::scalar::Digest;
 
 pub use crate::cloud::{explicit_relay_url, relay_base_url};
+pub(crate) use personal::hold::write_refusal;
 #[cfg(feature = "embedded")]
 pub(crate) use personal::snapshot_uploading;
 #[cfg(feature = "embedded")]
@@ -69,7 +70,6 @@ pub(crate) use personal::{
 };
 // publish_and_sweep is the only caller. The shipping lib has no embedded feature.
 #[cfg(feature = "embedded")]
-pub(crate) use personal::hold::write_refusal;
 pub(crate) use personal::pending;
 pub use personal::{restore_databases, RestoreReport, SnapshotBase};
 // A member's proposal: the owner socket's write call, and the embedded node's record write.
