@@ -164,14 +164,14 @@ def emitted_errors(model, source, rust):
         helpers = ({"connect", "at", "with_app_id", "with_timeout", "with_retry", "socket", "app_id", "check_version"},
                    {"check_owner_version"})
         pattern = r"^    pub fn (\w+)\([^\n]*\{\n(.*?)^    \}$"
-        guard = "self.check_owner_version()?;"
+        guard = "self.check_owner_version(options)?;"
         language, key = "Rust", "rust_name"
     else:
         impls = ("export class AppClient", "export class LastDbClient extends AppClient")
         aliases = ("export { LastDbClient as OwnerClient };",)
         helpers = ({"constructor", "withAppId", "checkVersion"}, {"constructor", "withAppId", "checkOwnerVersion"})
         pattern = r"^  (?:override )?(?:async )?(\w+)\([^\n]*\{\n(.*?)^  \}$"
-        guard = "await this.checkOwnerVersion();"
+        guard = "await this.checkOwnerVersion(options);"
         language, key = "TypeScript", "ts_name"
     errors = [f"{language}: missing {alias}" for alias in aliases if alias not in source]
     for surface, impl, extra in zip(("app", "owner"), impls, helpers):

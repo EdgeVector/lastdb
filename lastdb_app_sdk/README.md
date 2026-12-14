@@ -4,7 +4,9 @@ Use `connectApp()` for app operations and `connectOwner()` for administrative to
 The original `connect()` and `LastDbClient` retain access to both method sets.
 Both honor the launcher socket. Without an explicit socket, app clients select
 the app socket and owner clients select the owner socket. The node enforces
-permissions on each socket.
+permissions on each socket. Administrative calls first request the owner API
+version and require an exact match. Health and version discovery remain available
+on a mismatch. App operations do not depend on the owner version.
 
 The runtime SDK for LastDB apps. A dependency-free TypeScript client over a
 node's Unix socket.
@@ -39,7 +41,7 @@ For a new app, start with [Build and publish a LastDB app](https://github.com/Ed
 For an existing app, install the exact version from npm and commit the lockfile.
 
 ```bash
-bun add --exact @lastdb/app-sdk@5.0.0
+bun add --exact @lastdb/app-sdk@5.3.0
 ```
 
 See the [SDK release runbook](https://github.com/EdgeVector/lastdb/blob/main/docs/runbooks/app-sdk-release.md)

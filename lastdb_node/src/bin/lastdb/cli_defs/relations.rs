@@ -9,7 +9,15 @@ struct Requirement {
     kind: &'static str,
     target: &'static str,
 }
-impl clap::builder::ArgExt for Requirement {}
+#[derive(Clone, Debug, Default)]
+struct Requirements(Vec<Requirement>);
+impl clap::builder::ArgExt for Requirements {}
+
+fn record(arg: Arg, kind: &'static str, target: &'static str) -> Arg {
+    let mut rules = arg.get::<Requirements>().cloned().unwrap_or_default();
+    rules.0.push(Requirement { kind, target });
+    arg.add(rules)
+}
 
 pub(super) trait LinkedArg {
     fn contract_requires(self, target: &'static str) -> Self;
@@ -18,17 +26,15 @@ pub(super) trait LinkedArg {
 
 impl LinkedArg for Arg {
     fn contract_requires(self, target: &'static str) -> Self {
-        self.requires(target).add(Requirement {
-            kind: "requires",
-            target,
-        })
+        record(self.requires(target), "requires", target)
     }
 
     fn contract_required_unless(self, target: &'static str) -> Self {
-        self.required_unless_present(target).add(Requirement {
-            kind: "required_unless_present",
+        record(
+            self.required_unless_present(target),
+            "required_unless_present",
             target,
-        })
+        )
     }
 }
 
@@ -61,7 +67,11 @@ pub(super) fn relations(command: &Command) -> Result<Vec<Relation>, String> {
                 target,
             });
         }
-        if let Some(rule) = arg.get::<Requirement>() {
+        for rule in arg
+            .get::<Requirements>()
+            .into_iter()
+            .flat_map(|rules| &rules.0)
+        {
             let other = command
                 .get_arguments()
                 .find(|a| a.get_id().as_str() == rule.target && !a.is_hide_set())

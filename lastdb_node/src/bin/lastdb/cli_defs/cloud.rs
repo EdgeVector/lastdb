@@ -1,4 +1,5 @@
 //! Explicit cloud connection, payment, developer-key, and signed restore commands.
+use super::relations::LinkedArg as _;
 use super::*;
 
 #[derive(Subcommand, Debug)]
@@ -101,13 +102,13 @@ pub(crate) struct BackupConnectArgs {
     /// Shorthand for `--env dev`.
     #[arg(long, conflicts_with_all = ["env", "existing"])]
     pub(crate) dev: bool,
-    #[arg(long, conflicts_with = "dev", requires = "api_key_stdin")]
+    #[arg(long, conflicts_with = "dev", contract_requires = "api_key_stdin")]
     pub(crate) existing: bool,
     #[arg(long, value_parser = ["dev", "prod"], conflicts_with = "dev")]
     pub(crate) env: Option<String>,
-    #[arg(long, requires = "existing")]
+    #[arg(long, contract_requires = "existing")]
     pub(crate) api_key_stdin: bool,
-    #[arg(long, requires = "existing")]
+    #[arg(long, contract_requires = "existing")]
     pub(crate) expected_user_hash: Option<String>,
     #[arg(long)]
     pub(crate) json: bool,

@@ -138,6 +138,14 @@ def frozen_commands(cli_file):
 def cli_type_errors(cli):
     """Every frozen JSON output must name a document and a schema in it."""
     errors, schemas = [], {}
+    # Clap does not expose these rules after construction. Require the builders
+    # that register them for reflection as well as enforcing them in the parser.
+    for path in (ROOT / "lastdb_node/src/bin/lastdb/cli_defs").glob("*.rs"):
+        if path.name == "relations.rs":
+            continue
+        for attr in re.findall(r"#\[arg\((.*?)\)\]", path.read_text(), re.S):
+            if re.search(r"\b(?:requires\w*|required_unless\w*|required_if\w*)\s*[=(]", attr):
+                errors.append(f"{path.name}: use a LinkedArg builder for CLI requirements")
     for command in cli["commands"]:
         for row in command.get("json") or []:
             document = row.get("document")

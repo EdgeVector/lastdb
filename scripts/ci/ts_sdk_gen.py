@@ -1193,8 +1193,8 @@ export class LastDbClient extends AppClient {
   }
 
   /** Read the owner version afresh before administrative operations. */
-  async checkOwnerVersion(): Promise<C.VersionReply> {
-    const node = await this.version();
+  async checkOwnerVersion(options: CallOptions = {}): Promise<C.VersionReply> {
+    const node = await this.version(options);
     if (node.api_version !== @@OWNER_VERSION@@) {
       throw new NodeVersionError('api_version', @@OWNER_VERSION@@, node.api_version, node.build);
     }
@@ -1344,7 +1344,7 @@ def ts_method(op, schemas, name, request_type, reply_type, action=None):
         doc = f"`{op['method']} {op['path']}`. {ts_doc(op['summary'])}"
     guarded = op["surface"] == "owner" and op["id"] not in ("version", "health")
     prefix = "async " if guarded else ""
-    check = "    await this.checkOwnerVersion();\n" if guarded else ""
+    check = "    await this.checkOwnerVersion(options);\n" if guarded else ""
     return (
         f"  /** {doc} */\n"
         f"  {prefix}{name}({', '.join(args)}): Promise<{reply_type}> {{\n"

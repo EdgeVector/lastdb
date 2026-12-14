@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 ///
 /// Any change to the owner document shape changes this number in the same
 /// change, and the number changes with nothing else. The `lastdb` CLI and the daemon are one
-/// build and agree on it. Nothing outside that build compares it: an app and an SDK check
-/// [`APP_API_VERSION`] only.
+/// build and agree on it. Owner SDK methods check this before administrative calls.
+/// App clients check [`APP_API_VERSION`] only.
 pub const API_VERSION: u32 = 72;
 
 /// The app API version an installed app is built against.

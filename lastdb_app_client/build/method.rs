@@ -314,7 +314,7 @@ pub fn method(op: &Operation, call: &Method<'_>) -> Fallible<String> {
     let route = format!("routes::{}", op.const_name);
     let mut body = Vec::new();
     if op.owner_only && !matches!(op.id.as_str(), "version" | "health") {
-        body.push("        self.check_owner_version()?;".to_owned());
+        body.push("        self.check_owner_version(options)?;".to_owned());
     }
     let send_body = match op.body {
         Body::Query => {

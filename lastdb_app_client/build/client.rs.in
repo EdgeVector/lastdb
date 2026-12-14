@@ -182,8 +182,8 @@ impl SocketClient<true> {
     ///
     /// # Errors
     /// Returns the discovery error or [`Error::VersionMismatch`] on an incompatible daemon.
-    pub fn check_owner_version(&self) -> Result<VersionReply> {
-        let node = self.version(&CallOptions::NONE)?;
+    pub fn check_owner_version(&self, options: &CallOptions) -> Result<VersionReply> {
+        let node = self.version(options)?;
         if node.api_version != lastdb_api::API_VERSION {
             return Err(Error::VersionMismatch {
                 field: "api_version",

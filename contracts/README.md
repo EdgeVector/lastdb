@@ -41,12 +41,15 @@ a number cannot drift from its snapshot. A run of the gate without a base commit
 
 Who checks which number:
 
-- **An app and an SDK** check `APP_API_VERSION` only. A node binds only an app whose manifest
+- **App clients** check `APP_API_VERSION` only. A node binds only an app whose manifest
   declares it, the registry files a listing under it, and `checkVersion()` / `check_version()`
   compare nothing else. The major version of `@lastdb/app-sdk`, `lastdb_app_client` and
   `lastdb_api` is `APP_API_VERSION`.
-- **`API_VERSION`** belongs to one LastDB build: the `lastdb` CLI and the daemon. Nothing outside
-  that build compares it.
+- **`API_VERSION`** belongs to one LastDB build: the `lastdb` CLI and the daemon. Rust and TypeScript
+  owner clients also check it before each administrative call. Health and version
+  remain available for discovery. App operations only depend on the app version.
+  The CLI snapshot records conflicts and dependencies between arguments alongside
+  the flags for each frozen command.
 - **A node and LastDB Cloud** are released apart. LastDB Cloud serves everything a released node
   speaks, which rule 2 makes possible: within one `PROTOCOL` and one `CLOUD_API_VERSION` the
   shapes a released node uses do not change. A changed relay shape is a new protocol under a new
@@ -301,6 +304,6 @@ A downstream repository that pins this repository as a git submodule can consume
 Sync stays on the relay. There is no gossip crate to add.
 
 The app contract generates the standalone Python client through
-`scripts/ci/python_sdk_gen.py`. See [optional operations and Python apps](../docs/app-api.md#discover-optional-operations).
+`scripts/ci/python_sdk_gen.py`. Use `connect_app()` for the app socket. See [optional operations and Python apps](../docs/app-api.md#discover-optional-operations).
 Historical route translation is confined to migration tools. The namespace
 history in `scripts/app_namespace.json` is shared by Python and the Rust CLI.
