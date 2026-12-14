@@ -12,6 +12,10 @@
 //! turn also decides the proposals its inbox holds and renews the grants that are due, after
 //! the read and before the send, so the decisions go up in the same turn, and then sweeps and
 //! publishes the database's snapshot.
+//!
+//! A database that holds an entry this build does not understand on a stream of its owner is
+//! paused (`hold`): the turn still sends this device's own entries, and it sweeps nothing and
+//! publishes no snapshot. The status names what is not understood.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -22,7 +26,7 @@ use mutation_log::Operation;
 
 use super::turn::TurnOutcome;
 use super::{
-    catch_up, incoming, is_unborn_403, member_streams, normalize_error, outgoing, reclaim,
+    catch_up, hold, incoming, is_unborn_403, member_streams, normalize_error, outgoing, reclaim,
     shared_send, snapshot, snapshot_lane, snapshot_state, Ctx, SyncDatabase,
 };
 use crate::host::Host;
@@ -63,6 +67,15 @@ pub(super) async fn turn_of(
     let (streams, read) = match read_streams(&ctx, client).await {
         Ok(read) => read,
         Err(error) => {
+            // The relay gave no listing. What the kept frames say still shows: a database
+            // that waits for a newer LastDB says so with no relay in reach.
+            if let Ok(held) = hold::held(&ctx).await {
+                ctx.host.cloud_sync.record_needs_upgrade(
+                    &ctx.database_id,
+                    hold::status(&held),
+                    outgoing::owned(&ctx),
+                );
+            }
             outgoing::record_streams_error(&ctx, &error);
             return Err(error);
         }
@@ -87,6 +100,15 @@ pub(super) async fn turn_of(
             );
         }
     }
+    // The streams that wait at an entry this build does not understand. Nothing marks them:
+    // they are recomputed here each turn, and the status shows them.
+    let held = held_now(&ctx, read.as_ref().ok()).await?;
+    ctx.host.cloud_sync.record_needs_upgrade(
+        &ctx.database_id,
+        hold::status(&held),
+        outgoing::owned(&ctx),
+    );
+    let paused = held.iter().find(|one| one.database);
     // A database that reads behind what the relay kept sends nothing more: the next start
     // replaces its store (`catch_up`), and the restored store holds this device's spool and
     // sends it. Only the stream read (never a concurrent reclaim 410) triggers catch-up.
@@ -108,10 +130,17 @@ pub(super) async fn turn_of(
     } else {
         Ok(crate::log_sync::incorporate::ModerateOutcome::default())
     };
+    #[cfg(feature = "proof-future-label")]
+    crate::log_sync::proof_future::author_if_asked(host, &ctx.database_id).await;
     let sent = send(&ctx, client, &streams).await;
     // A sweep that is due or asked for runs after the send step: the relay then drops every
     // stored file that the newest snapshot and the entries after it do not name.
-    let swept = if ctx.may(Operation::Trim) && sent.is_ok() {
+    // No sweep while a stream waits at an entry this build does not understand: the sweep
+    // trims and drops by what the entries name, and this build cannot read what that one names.
+    let swept = if !held.is_empty() {
+        reclaim::paused(&ctx, &held[0].unknown);
+        Ok(())
+    } else if ctx.may(Operation::Trim) && sent.is_ok() {
         reclaim::run(&ctx, client, &streams).await
     } else {
         Ok(())
@@ -119,7 +148,12 @@ pub(super) async fn turn_of(
     // A snapshot is frozen only after a clean turn: the spool is on the relay and the streams
     // are applied, so the cut holds exactly what the relay holds. Its upload then goes on in
     // the snapshot lane, and the next turns send and read as usual.
-    let snapped = if ctx.may(Operation::DepositSegment)
+    // A paused database publishes no snapshot: its store does not hold what the owner wrote
+    // after the entry it waits at.
+    let snapped = if let Some(paused) = paused {
+        snapshot::paused(&ctx, &paused.unknown);
+        Ok(())
+    } else if ctx.may(Operation::DepositSegment)
         && sent.is_ok()
         && read.is_ok()
         && !crate::prepare_stop::holding()
@@ -142,6 +176,21 @@ pub(super) async fn turn_of(
         has_active_submitters,
         has_pending_proposals,
     })
+}
+
+/// The streams of the database that wait at an entry this build does not understand: those
+/// the kept frames give, and those the read of this turn found and could not keep.
+async fn held_now(
+    ctx: &Ctx<'_>,
+    read: Option<&incoming::Applied>,
+) -> Result<Vec<hold::Held>, String> {
+    let mut held = hold::held(ctx).await?;
+    for one in read.into_iter().flat_map(|applied| &applied.held) {
+        if !held.iter().any(|kept| kept.stream == one.stream) {
+            held.push(one.clone());
+        }
+    }
+    Ok(held)
 }
 
 /// Classify whether this database is actively shared and needs faster polling:

@@ -179,6 +179,23 @@ impl CloudSyncTracker {
         }
     }
 
+    /// The entry of one database that this build keeps and does not understand, as the turn
+    /// just recomputed it: `None` when no stream waits at one. A database with nothing to
+    /// report gets no entry here.
+    pub(crate) fn record_needs_upgrade(
+        &self,
+        database_id: &str,
+        needs_upgrade: Option<lastdb_api::StatusNeedsUpgrade>,
+        owned: bool,
+    ) {
+        let mut guard = self.lock();
+        if needs_upgrade.is_some() || guard.databases.contains_key(database_id) {
+            let entry = guard.databases.entry(database_id.to_owned()).or_default();
+            entry.owned = owned;
+            entry.needs_upgrade = needs_upgrade;
+        }
+    }
+
     /// The snapshot of the database `database_id` that this node just published or installed.
     pub(crate) fn record_snapshot(&self, database_id: &str, snapshot: SnapshotStatus) {
         self.lock().maintenance(database_id).snapshot = snapshot;

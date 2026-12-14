@@ -21,6 +21,11 @@
 //! cites one this node does not hold yet stops its stream for the pass, and the
 //! streams are listed again, a bounded number of times, so a grant read in one
 //! pass names the member streams of the next.
+//!
+//! An entry that verifies and that this build does not understand (a label, a seal wrapper or
+//! a content kind a newer LastDB wrote) is not damage. It is kept and its stream waits at it
+//! (`hold`); on a stream of the owner the read of the whole database stops there. A stream is
+//! frozen only for damage: an entry of a known label that is not valid.
 
 use std::path::PathBuf;
 
@@ -31,7 +36,7 @@ use mutation_log::{DataBody, EntryHeader, NodeKey, SealOpener, SignedEntry, Stre
 
 use super::body::{self, Change};
 use super::verify::{self, Verdict};
-use super::{apply, cited, incoming_kinds, member_streams, Ctx};
+use super::{apply, cited, hold, incoming_kinds, member_streams, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 use crate::profile::private_fs as disk;
 
@@ -56,6 +61,16 @@ pub(super) struct Applied {
     waited: bool,
     /// True when an owner stream paused earlier in this pass (`Wait` or `MissingBlob`).
     paused_earlier: bool,
+    /// The streams that wait at an entry this build does not understand.
+    pub(super) held: Vec<hold::Held>,
+}
+
+impl Applied {
+    /// True when a stream of the owner waits at an entry this build does not understand:
+    /// nothing later of any stream of the database is applied.
+    pub(super) fn database_held(&self) -> bool {
+        self.held.iter().any(|one| one.database)
+    }
 }
 
 /// The most listings of one turn.
@@ -174,6 +189,14 @@ async fn receive_inner(ctx: &Ctx<'_>, client: &RelayClient, own: bool) -> Receiv
         total.through = total.through.max(pass.through);
         total.tip = total.tip.max(pass.tip);
         total.streams = pass.streams;
+        for one in pass.held {
+            if !total.held.iter().any(|held| held.stream == one.stream) {
+                total.held.push(one);
+            }
+        }
+        if total.database_held() {
+            break;
+        }
         // Another pass helps only when this pass made progress (applied an entry or learned a
         // new member from a grant) and either an entry waited or new members need listing.
         let new_members = member_streams::members(ctx).await? != listed.members;
@@ -194,6 +217,17 @@ enum DataStep {
     /// The entry waits on state not held yet (such as an owner schema); stop this
     /// cursor and allow another listing pass in this turn.
     Wait,
+    /// The sealed content is of a kind this build does not know.
+    NotUnderstood(String),
+}
+
+/// What opening the sealed content of a direct data entry gave.
+enum Opened {
+    Change(Change),
+    /// The content is damage, and the stream was frozen.
+    Frozen,
+    /// The content is of a kind this build does not know.
+    NotUnderstood(String),
 }
 
 /// Verify and apply one entry. `false` when it waits for an entry or schema not held yet.
@@ -211,7 +245,17 @@ async fn apply_entry(
         Verdict::Next { hash } => hash,
         Verdict::Refused(reason) => return freeze(ctx, cursor, &reason).await.map(|()| true),
         Verdict::Wait => return Ok(false),
+        Verdict::NotUnderstood(label) => {
+            return wait_at(ctx, cursor, entry, label, applied)
+                .await
+                .map(|()| true)
+        }
     };
+    if let Some(wrapper) = hold::unknown_wrapper(entry) {
+        return wait_at(ctx, cursor, entry, wrapper, applied)
+            .await
+            .map(|()| true);
+    }
     let header = entry.header();
     let next = apply::head_of(header, &hash);
     let rows = incoming_kinds::rows(ctx, entry, &hash, &cites)?;
@@ -239,6 +283,11 @@ async fn apply_entry(
                     return Ok(true);
                 }
                 DataStep::Wait => return Ok(false),
+                DataStep::NotUnderstood(kind) => {
+                    return wait_at(ctx, cursor, entry, kind, applied)
+                        .await
+                        .map(|()| true)
+                }
             }
         }
         _ => apply::at_head(ctx, &cursor.name, &next, header, &rows).await?,
@@ -250,34 +299,37 @@ async fn apply_entry(
     Ok(true)
 }
 
-/// Open, parse, and validate a direct data entry's sealed payload. Returns `None` if the stream
-/// was frozen for an invalid payload.
+/// Open, parse, and validate a direct data entry's sealed payload. An invalid payload freezes
+/// the stream; content of a kind this build does not know does not.
 async fn open_direct_change(
     ctx: &Ctx<'_>,
     cursor: &mut Cursor,
     header: &EntryHeader,
     data: &DataBody,
     proposer: Option<NodeKey>,
-) -> Result<Option<Change>, String> {
+) -> Result<Opened, String> {
     let Some(plain) = ctx.sealer.open(header, &data.payload) else {
         freeze(ctx, cursor, "a payload does not open").await?;
-        return Ok(None);
+        return Ok(Opened::Frozen);
     };
     let Ok(accepted) = body::parse(&plain) else {
         freeze(ctx, cursor, "a payload is not an accepted write").await?;
-        return Ok(None);
+        return Ok(Opened::Frozen);
     };
+    if let Some(kind) = body::unknown_kind(&accepted) {
+        return Ok(Opened::NotUnderstood(hold::named_kind(kind)));
+    }
     let Ok(mut change) = body::classify(&accepted) else {
         freeze(ctx, cursor, "a payload is not a valid change").await?;
-        return Ok(None);
+        return Ok(Opened::Frozen);
     };
     if header.node_key != ctx.owner_key() && !matches!(&change, Change::Record(_)) {
         freeze(ctx, cursor, "a member may publish only record changes").await?;
-        return Ok(None);
+        return Ok(Opened::Frozen);
     }
     if let Some(reason) = invalid_file_reason(data, &change) {
         freeze(ctx, cursor, reason).await?;
-        return Ok(None);
+        return Ok(Opened::Frozen);
     }
     // An owner write that accepts a proposal names the proposer as the writer of
     // the record, as it does in the store of the owner device that signed it.
@@ -288,7 +340,7 @@ async fn open_direct_change(
             record.mutation.writer = Some(proposer.to_hex());
         }
     }
-    Ok(Some(change))
+    Ok(Opened::Change(change))
 }
 
 /// Open and apply a direct data entry.
@@ -300,8 +352,10 @@ async fn apply_data(
     next: &ReplayStreamHead,
     (rows, earlier_paused): (&[LogRow], bool),
 ) -> Result<DataStep, String> {
-    let Some(change) = open_direct_change(ctx, cursor, header, data, proposer).await? else {
-        return Ok(DataStep::Stopped);
+    let change = match open_direct_change(ctx, cursor, header, data, proposer).await? {
+        Opened::Change(change) => change,
+        Opened::Frozen => return Ok(DataStep::Stopped),
+        Opened::NotUnderstood(kind) => return Ok(DataStep::NotUnderstood(kind)),
     };
     match file::pre_fetch(ctx, header, &change, earlier_paused).await? {
         file::PreFetch::Proceed => {}
@@ -371,7 +425,38 @@ async fn apply_data(
     }
 }
 
-/// Mark a stream that carried an entry that is not valid. It is never read again.
+/// Keep an entry that verifies and that this build does not understand, and stop its stream at
+/// it for this turn. No mark is written: the next turn reads the stream from the same head row
+/// and decides again, so a build that understands the entry applies it and reads on.
+async fn wait_at(
+    ctx: &Ctx<'_>,
+    cursor: &mut Cursor,
+    entry: &SignedEntry,
+    unknown: String,
+    applied: &mut Applied,
+) -> Result<(), String> {
+    hold::keep(ctx, &cursor.name, entry).await?;
+    let database = cursor.reader.writer == ctx.publisher_hex;
+    tracing::info!(
+        target: "lastdbd::log_sync",
+        stream = %cursor.name,
+        seq = entry.header().writer_seq,
+        %unknown,
+        database,
+        "a stream waits at an entry this LastDB does not understand; upgrade LastDB"
+    );
+    cursor.reader.stop();
+    applied.held.push(hold::Held {
+        unknown,
+        stream: cursor.name.clone(),
+        seq: entry.header().writer_seq,
+        database,
+    });
+    Ok(())
+}
+
+/// Mark a stream that carried an entry that is damage: one of a known label that is not valid.
+/// It is never read again. An entry this build does not understand is not damage (`wait_at`).
 async fn freeze(ctx: &Ctx<'_>, cursor: &mut Cursor, reason: &str) -> Result<(), String> {
     tracing::warn!(
         target: "lastdbd::log_sync",

@@ -259,6 +259,10 @@ fn check_auth(entry: &SignedEntry, ctx: &AcceptContext<'_>) -> Option<RejectReas
             _ => Some(RejectReason::Malformed("data kind mismatch")),
         },
         EntryKind::Heads | EntryKind::Snapshot => None,
+        // Who may sign a label this build does not know is not known here. The signature
+        // verified and the chain and the order value were checked above; a holder keeps the
+        // frame and applies nothing of it.
+        EntryKind::NotUnderstood => None,
     }
 }
 

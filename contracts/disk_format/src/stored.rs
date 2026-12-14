@@ -202,6 +202,7 @@ const KV_METADATA: &[Stored] = &[
     plain!("kv:metadata", "signed-log:share/decided/<proposal hash>", "text: kv.SHARE_DECIDED_PUBLISHED or kv.SHARE_DECIDED_NOT_ACCEPTED"),
     foreign!("kv:metadata", "signed-log:share/inbox/<lamport:020>/<hash>", "bytes: the frame of a signed entry", "mutation_log::SignedEntry"),
     own!("kv:metadata", "signed-log:share/mine/<mutation id>", "json", replay::ShareMineRow),
+    foreign!("kv:metadata", "signed-log:share/held/<signer>:<stream>", "bytes: the frame of a signed entry", "mutation_log::SignedEntry"),
     own!("kv:metadata", "signed-log:operation/grant/<sha256(scope)>", "json", share::GrantOperationRow),
     own!("kv:metadata", "mutation_author_clock:<stream>", "json", store::AuthorClockRow),
     own!("kv:metadata", "changes:<stream>:<seq>", "json", store::ChangeFeedRow),

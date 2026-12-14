@@ -104,7 +104,7 @@ fn typed(header: FrameHeader, body: FrameBody, bytes: Vec<u8>) -> Result<SignedE
         signature,
         body,
     };
-    SignedEntry::of_frame(frame, Arc::from(bytes)).map_err(|_| FrameError::BadLabel)
+    Ok(SignedEntry::of_frame(frame, Arc::from(bytes)))
 }
 
 /// One more than the highest order value among the previous entry of the stream and the cited
@@ -184,6 +184,18 @@ pub fn author_snapshot(
     body.through
         .sort_by_key(|position| position.stream_id(ctx.node_key));
     ctx.sign(signing_key, FrameBody::Snapshot(body))
+}
+
+/// Author an entry of the label that only a proof build knows
+/// ([`crate::label::LOG_PROOF_FUTURE`]), with `body` as its opaque bytes.
+#[cfg(feature = "proof-future-label")]
+pub fn author_proof_future(
+    ctx: &AuthorCtx,
+    signing_key: &SigningKey,
+    body: Vec<u8>,
+) -> Result<SignedEntry, FrameError> {
+    let label = crate::labels::label::LOG_PROOF_FUTURE.to_owned();
+    ctx.sign(signing_key, FrameBody::NotUnderstood { label, body })
 }
 
 /// Convenience: a grant that ends at `until_ms` (exclusive). Every grant has an end.

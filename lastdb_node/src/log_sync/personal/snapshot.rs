@@ -137,6 +137,21 @@ pub(super) async fn run(
     Ok(())
 }
 
+/// A paused database publishes no snapshot. A request that waits for one gets the reason.
+pub(super) fn paused(ctx: &Ctx<'_>, unknown: &str) {
+    let home = &ctx.host.home;
+    if let Some(Some(nonce)) = erase_copy::later_request(home, &ctx.database_id) {
+        SNAPSHOT.fail(home, &ctx.database_id, &nonce, &needs_upgrade(unknown));
+    }
+}
+
+/// What a snapshot or sweep request is told while the database waits for a newer LastDB.
+pub(super) fn needs_upgrade(unknown: &str) -> String {
+    format!(
+        "Upgrade LastDB: this database holds `{unknown}`, which this LastDB does not understand. It publishes no snapshot and sweeps nothing until then."
+    )
+}
+
 /// The lane hashes, uploads, names and verifies one frozen snapshot, then persists the work that
 /// remains for later sync turns. It returns nothing, because no turn waits for it.
 async fn upload(ctx: &Ctx<'_>, base: String, frozen: Frozen, request: Option<String>) {

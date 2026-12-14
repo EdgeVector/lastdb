@@ -34,14 +34,6 @@ pub(super) async fn apply(
                 }
                 continue;
             }
-            if !apply_entry(ctx, client, &mut cursors[index], &entry, applied).await? {
-                cursors[index].reader.stop();
-                applied.waited = true;
-                if cursors[index].reader.writer == ctx.publisher_hex {
-                    applied.paused_earlier = true;
-                }
-            }
-            continue;
         }
         if !apply_entry(ctx, client, &mut cursors[index], &entry, applied).await? {
             cursors[index].reader.stop();
@@ -49,6 +41,14 @@ pub(super) async fn apply(
             if cursors[index].reader.writer == ctx.publisher_hex {
                 applied.paused_earlier = true;
             }
+        }
+        // A stream of the owner that waits at an entry this build does not understand holds
+        // the whole database: nothing later of any stream is applied.
+        if applied.database_held() {
+            for cursor in cursors.iter_mut() {
+                cursor.reader.stop();
+            }
+            return Ok(());
         }
     }
     Ok(())

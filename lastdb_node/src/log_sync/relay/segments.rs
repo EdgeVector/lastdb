@@ -114,7 +114,7 @@ impl RelayClient {
         // lifetime.
         let fetches: Vec<_> = items
             .iter()
-            .map(|item| self.open_item(database_id, item).boxed())
+            .map(|item| self.open_item(item).boxed())
             .collect();
         let opened: Vec<Option<Vec<SignedEntry>>> = futures::stream::iter(fetches)
             .buffered(SEGMENT_FETCHES)
@@ -157,15 +157,9 @@ impl RelayClient {
     }
 
     /// The entries of `item` when it is a segment, fetched and opened; `None` for an entry.
-    async fn open_item(
-        &self,
-        database_id: &str,
-        item: &ReadItem,
-    ) -> Result<Option<Vec<SignedEntry>>, String> {
+    async fn open_item(&self, item: &ReadItem) -> Result<Option<Vec<SignedEntry>>, String> {
         match item {
-            ReadItem::Segment { segment } => {
-                self.open_segment(database_id, segment).await.map(Some)
-            }
+            ReadItem::Segment { segment } => self.open_segment(segment).await.map(Some),
             ReadItem::Entry(_) => Ok(None),
         }
     }
@@ -173,13 +167,9 @@ impl RelayClient {
     /// The entries of a log segment, after a check that the blob holds exactly the entries the
     /// relay named: that stream, `first_seq` through `last_seq` in order, the last with hash
     /// `last_hash`. The signatures and the chain are the caller's to check, as for any entry.
-    /// A segment that holds an entry of a kind this build does not know has the one outcome of
-    /// such an entry ([`RelayClient::needs_newer`]).
-    async fn open_segment(
-        &self,
-        database_id: &str,
-        segment: &SegmentRef,
-    ) -> Result<Vec<SignedEntry>, String> {
+    /// An entry of a label this build does not know is an entry like the others here: the
+    /// reader of the stream keeps it and waits at it.
+    async fn open_segment(&self, segment: &SegmentRef) -> Result<Vec<SignedEntry>, String> {
         let bad = |what: &str| format!("log segment {}: {what}", segment.sha256);
         if segment.bytes == 0 || segment.bytes > MAX_SEGMENT_BYTES {
             return Err(bad("has an unusable length"));
@@ -195,11 +185,6 @@ impl RelayClient {
                 segment.bytes,
             )
             .await?;
-        decode_segment(segment, &bytes).map_err(
-            |error| match relay_protocol::newer_kind_in_segment(&bytes) {
-                Some(kind) => self.needs_newer(database_id, kind),
-                None => error,
-            },
-        )
+        decode_segment(segment, &bytes)
     }
 }

@@ -74,6 +74,16 @@ struct SweepTurn<'a> {
     tail: Option<Tail>,
 }
 
+/// No sweep runs while a stream waits at an entry this build does not understand. A request
+/// that waits for one gets the reason; a sweep that is due stays due.
+pub(super) fn paused(ctx: &Ctx<'_>, unknown: &str) {
+    let (home, database_id) = (&ctx.host.home, &ctx.database_id);
+    if let Some(nonce) = RECLAIM.waiting(home, database_id) {
+        let reason = super::snapshot::needs_upgrade(unknown);
+        RECLAIM.fail(home, database_id, &nonce, &reason);
+    }
+}
+
 /// Run the sweep when one is due or asked for. The caller is a sync turn, after its send step.
 pub(super) async fn run(
     ctx: &Ctx<'_>,

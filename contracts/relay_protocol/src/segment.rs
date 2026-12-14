@@ -5,7 +5,7 @@
 //! signed.
 
 use app_identity_crypto::hex_lower;
-use mutation_log::{EntryReadError, SignedEntry};
+use mutation_log::SignedEntry;
 use sha2::{Digest, Sha256};
 
 use crate::{error_fields, is_hex64, Refusal, SegmentAppend, SegmentRef, MAX_SEGMENT_BYTES};
@@ -124,34 +124,6 @@ pub fn decode_segment(segment: &SegmentRef, bytes: &[u8]) -> Result<Vec<SignedEn
         return Err(bad("does not end at the entry the relay named"));
     }
     Ok(entries)
-}
-
-/// The label of the first frame in the bytes of a log segment that verifies and that this
-/// build does not know. A reader whose [`decode_segment`] failed asks this, and on `Some`
-/// reports `mutation_log::EntryReadError::NewerLastDb` instead of a damaged segment. `None`
-/// when the blob is not a list of frames or every frame is of a known label.
-#[must_use]
-pub fn newer_kind_in_segment(bytes: &[u8]) -> Option<String> {
-    mutation_log::newer_label(segment_frames(bytes)?)
-}
-
-/// The label of the first entry in the body of a 200 `log.read` answer that verifies and that
-/// this build does not know. A reader whose parse of the answer failed asks this, and on
-/// `Some` reports `mutation_log::EntryReadError::NewerLastDb` instead of a damaged answer: the
-/// database needs a newer LastDB. `None` when the body is not JSON or every entry is of a
-/// known label.
-#[must_use]
-pub fn newer_kind_in_read(body: &str) -> Option<String> {
-    let answer: serde_json::Value = serde_json::from_str(body).ok()?;
-    answer
-        .get("entries")?
-        .as_array()?
-        .iter()
-        .filter_map(serde_json::Value::as_str)
-        .find_map(|text| match SignedEntry::from_text(text) {
-            Err(EntryReadError::NewerLastDb { kind }) => Some(kind),
-            _ => None,
-        })
 }
 
 impl SegmentAppend {

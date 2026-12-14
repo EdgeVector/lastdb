@@ -263,7 +263,29 @@ pub struct StatusCatchUp {
     pub relay_reached: Option<bool>,
 }
 
-/// Upload, download, snapshot and cleanup progress of one database, under `cloud_sync.databases.<id>`. `last_turn_error` is present only after a failed turn.
+/// An entry of one database that this LastDB keeps and does not understand, under
+/// `cloud_sync.databases.<id>.needs_upgrade`. Nothing at or after it on its stream is applied
+/// until a LastDB that understands it runs on this home; local reads and writes go on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StatusNeedsUpgrade {
+    /// What this LastDB does not know: a label (`log.name`), a seal wrapper byte
+    /// (`seal wrapper 0x02`) or a content kind (`content kind name`).
+    pub unknown: String,
+    /// The stream that holds the entry: `<signer key>:<stream id>`.
+    pub stream: String,
+    /// The sequence number of the entry on that stream.
+    pub seq: u64,
+    /// True when the entry is on a stream of the owner: nothing later of any stream of the
+    /// database is applied, and this node publishes no snapshot and sends no trim for it.
+    /// False when it is on a member's stream: only that stream waits.
+    pub database_paused: bool,
+    /// How many streams of the database wait at an entry this LastDB does not understand.
+    pub streams: u64,
+}
+
+/// Upload, download, snapshot and cleanup progress of one database, under `cloud_sync.databases.<id>`. `last_turn_error` is present only after a failed turn, and `needs_upgrade` only while an entry this LastDB does not understand waits.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -282,6 +304,10 @@ pub struct StatusCloudSyncDatabase {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub last_turn_error: Option<String>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "StatusNeedsUpgrade"))]
+    pub needs_upgrade: Option<StatusNeedsUpgrade>,
 }
 
 /// `status.cloud_sync` of `GET /api/status`. `snapshot` and `reclaim` are the default (personal) database's.

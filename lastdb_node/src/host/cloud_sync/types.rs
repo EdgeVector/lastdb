@@ -26,6 +26,7 @@ pub(crate) struct DatabaseSyncStatus {
     pub(crate) usage: Option<StatusCloudUsage>,
     pub(crate) catch_up: Option<StatusCatchUp>,
     pub(crate) last_turn_error: Option<String>,
+    pub(crate) needs_upgrade: Option<lastdb_api::StatusNeedsUpgrade>,
     pub(super) owned: bool,
 }
 
@@ -40,6 +41,7 @@ impl DatabaseSyncStatus {
             usage: self.usage,
             catch_up: self.catch_up,
             last_turn_error: self.last_turn_error,
+            needs_upgrade: self.needs_upgrade,
         }
     }
 }

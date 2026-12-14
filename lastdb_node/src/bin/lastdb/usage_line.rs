@@ -73,6 +73,17 @@ fn blocked_upload_lines(sync: &StatusCloudSync) -> Vec<String> {
         {
             lines.push(format!("Cloud sync ({label}): {error}"));
         }
+        if let Some(needs) = &database.needs_upgrade {
+            let scope = if needs.database_paused {
+                "the database is paused"
+            } else {
+                "one member stream waits"
+            };
+            lines.push(format!(
+                "Upgrade LastDB ({label}): needs_upgrade, this LastDB does not understand `{}` (entry {}); {scope}. Local reads and writes continue.",
+                needs.unknown, needs.seq
+            ));
+        }
     }
     lines
 }

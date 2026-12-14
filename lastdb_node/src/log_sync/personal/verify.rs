@@ -31,6 +31,9 @@ pub(super) enum Verdict {
     /// The entry cites an entry this node does not hold yet. Nothing is written,
     /// and the stream is read again once more streams are listed.
     Wait,
+    /// The entry follows the head and carries a label this build does not know. It is kept,
+    /// and nothing at or after it on the stream is applied (`hold`).
+    NotUnderstood(String),
 }
 
 /// Check `entry`, which must be the entry after `head` on the stream of `device` (hex) of
@@ -55,9 +58,12 @@ pub(super) fn check(
         AcceptOutcome::Accept {
             entry_hash,
             duplicate: false,
-        } => Ok(match refusal(entry, ctx.owner_key()) {
-            Some(reason) => refused(reason),
-            None => Verdict::Next { hash: entry_hash },
+        } => Ok(match entry.not_understood_label() {
+            Some(label) => Verdict::NotUnderstood(label.to_owned()),
+            None => match refusal(entry, ctx.owner_key()) {
+                Some(reason) => refused(reason),
+                None => Verdict::Next { hash: entry_hash },
+            },
         }),
         AcceptOutcome::Pending {
             reason: PendingReason::MissingSeenHead { .. },
@@ -81,6 +87,8 @@ fn refusal(entry: &SignedEntry, owner: NodeKey) -> Option<&'static str> {
         {
             None
         }
+        // Only an entry this build applies comes here: the one extra label of a proof build.
+        SignedEntry::NotUnderstood { .. } => None,
         _ => Some("an entry of this kind has no place in a stream of this database"),
     }
 }

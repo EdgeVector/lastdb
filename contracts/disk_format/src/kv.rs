@@ -93,6 +93,10 @@ manifest_consts! {
     pub const SIGNED_LOG_SHARE_INBOX_PREFIX: &str = "share/inbox/";
     /// `signed-log:` sub-prefix storing a member's own proposal idempotency rows.
     pub const SIGNED_LOG_SHARE_MINE_PREFIX: &str = "share/mine/";
+    /// `signed-log:` sub-prefix storing, by stream, the frame after the head row of a stream
+    /// that this build does not understand (`share/held/<signer>:<stream>`). The stream waits
+    /// at that frame while a row is there and the build does not understand it.
+    pub const SIGNED_LOG_SHARE_HELD_PREFIX: &str = "share/held/";
     /// The two values of a `share/decided/<proposal hash>` row: the row is this text, not JSON.
     pub const SHARE_DECIDED_PUBLISHED: &str = "published";
     pub const SHARE_DECIDED_NOT_ACCEPTED: &str = "not_accepted";

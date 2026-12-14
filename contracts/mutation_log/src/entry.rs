@@ -22,8 +22,10 @@
 //! | [`SignedEntry::Data`] with [`StreamKind::Proposal`] | `log.proposal`; the payload is `one_time_public(32) ‖ sealed` |
 //! | [`DataBody::incorporated_from`] | the entry id of the accepted proposal |
 //!
-//! A frame of a label this build does not know has no typed entry: reading it is
-//! [`EntryReadError::NewerLastDb`].
+//! A frame of a label this build does not know verifies and reads as
+//! [`SignedEntry::NotUnderstood`]: its header is typed, its body is only the bytes of the frame.
+//! A holder checks its signature and its chain link, keeps and passes on its exact bytes, and
+//! applies nothing of it ([`SignedEntry::understood`]).
 
 use std::sync::Arc;
 
@@ -43,13 +45,6 @@ pub use crate::snapshot_body::{SnapshotBody, SnapshotThrough};
 /// Why bytes were not read as a signed entry.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum EntryReadError {
-    /// The frame verifies and carries a label this build does not know. The database needs a
-    /// newer LastDB.
-    #[error("this database needs a newer LastDB: it holds a log entry of kind `{kind}`, which this LastDB does not know")]
-    NewerLastDb {
-        /// The label of the frame.
-        kind: String,
-    },
     /// The bytes are not a frame that verifies.
     #[error("not a signed entry: {0}")]
     Invalid(#[from] FrameError),
@@ -152,7 +147,7 @@ pub struct HeadsBody {
     pub publisher_heads: Vec<DeviceHead>,
 }
 
-/// A signed entry of a label this build knows.
+/// A signed entry: a frame that verified, of a label this build knows or of one it does not.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SignedEntry {
     /// The creation of the database (`log.create`).
@@ -190,6 +185,28 @@ pub enum SignedEntry {
         /// The body.
         body: SnapshotBody,
     },
+    /// A frame of a label this build does not know. Its signature verified and its header is
+    /// read; its body is not. The bytes of the frame are kept as received.
+    NotUnderstood {
+        /// The header.
+        header: EntryHeader,
+        /// The label of the frame.
+        label: String,
+    },
+}
+
+/// True when `label`, which is not one of the six log labels, is one this build still applies.
+/// Only a proof build has one: [`crate::label::LOG_PROOF_FUTURE`].
+#[cfg(feature = "proof-future-label")]
+fn applied_extra_label(label: &str) -> bool {
+    label == crate::labels::label::LOG_PROOF_FUTURE
+}
+
+/// True when `label`, which is not one of the six log labels, is one this build still applies.
+/// A build without the proof feature has none.
+#[cfg(not(feature = "proof-future-label"))]
+const fn applied_extra_label(_label: &str) -> bool {
+    false
 }
 
 impl SignedEntry {
@@ -197,16 +214,16 @@ impl SignedEntry {
     ///
     /// # Errors
     ///
-    /// [`EntryReadError::NewerLastDb`] for a frame that verifies and carries a label this build
-    /// does not know, and [`EntryReadError::Invalid`] for bytes that are not a frame that
-    /// verifies.
+    /// [`EntryReadError::Invalid`] for bytes that are not a frame that verifies. A frame that
+    /// verifies and carries a label this build does not know is not an error: it reads as
+    /// [`Self::NotUnderstood`].
     pub fn from_frame(bytes: &[u8]) -> Result<Self, EntryReadError> {
         let frame = read_frame(bytes)?;
-        Self::of_frame(frame, Arc::from(bytes))
+        Ok(Self::of_frame(frame, Arc::from(bytes)))
     }
 
     /// The typed entry of a frame that verified or that this process just signed.
-    pub(crate) fn of_frame(frame: Frame, bytes: Arc<[u8]>) -> Result<Self, EntryReadError> {
+    pub(crate) fn of_frame(frame: Frame, bytes: Arc<[u8]>) -> Self {
         let header = EntryHeader {
             database_id: frame.header.database,
             node_key: frame.header.signer,
@@ -218,7 +235,7 @@ impl SignedEntry {
             id: frame.id,
             frame: bytes,
         };
-        Ok(match frame.body {
+        match frame.body {
             FrameBody::Create { salt } => Self::Birth {
                 body: BirthBody {
                     owner: header.node_key,
@@ -262,10 +279,28 @@ impl SignedEntry {
                 body: HeadsBody { publisher_heads },
             },
             FrameBody::Snapshot(body) => Self::Snapshot { header, body },
-            FrameBody::NotUnderstood { label, .. } => {
-                return Err(EntryReadError::NewerLastDb { kind: label });
-            }
-        })
+            FrameBody::NotUnderstood { label, .. } => Self::NotUnderstood { header, label },
+        }
+    }
+
+    /// True when this build applies the entry: it is of one of the six log labels. `false` for
+    /// a frame of a label this build does not know. A holder keeps such a frame and applies
+    /// nothing at or after it on its stream until a build that knows the label reads it.
+    #[must_use]
+    pub fn understood(&self) -> bool {
+        match self {
+            Self::NotUnderstood { label, .. } => applied_extra_label(label),
+            _ => true,
+        }
+    }
+
+    /// The label of a frame this build does not apply. `None` for an entry it applies.
+    #[must_use]
+    pub fn not_understood_label(&self) -> Option<&str> {
+        match self {
+            Self::NotUnderstood { label, .. } if !applied_extra_label(label) => Some(label),
+            _ => None,
+        }
     }
 
     /// Read an entry from its JSON string form: the frame in base64url without padding.
@@ -306,7 +341,8 @@ impl SignedEntry {
             | Self::Data { header, .. }
             | Self::Grant { header, .. }
             | Self::Heads { header, .. }
-            | Self::Snapshot { header, .. } => header,
+            | Self::Snapshot { header, .. }
+            | Self::NotUnderstood { header, .. } => header,
         }
     }
 
@@ -319,20 +355,9 @@ impl SignedEntry {
             Self::Grant { .. } => EntryKind::Grant,
             Self::Heads { .. } => EntryKind::Heads,
             Self::Snapshot { .. } => EntryKind::Snapshot,
+            Self::NotUnderstood { .. } => EntryKind::NotUnderstood,
         }
     }
-}
-
-/// The label of the first frame among `frames` that verifies and that this build does not
-/// know. A reader whose read of an entry failed asks this, and on `Some` reports
-/// [`EntryReadError::NewerLastDb`] instead of damaged bytes.
-pub fn newer_label<'a>(frames: impl IntoIterator<Item = &'a [u8]>) -> Option<String> {
-    frames
-        .into_iter()
-        .find_map(|bytes| match SignedEntry::from_frame(bytes) {
-            Err(EntryReadError::NewerLastDb { kind }) => Some(kind),
-            _ => None,
-        })
 }
 
 /// In JSON an entry is its frame, in base64url without padding.

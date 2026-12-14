@@ -53,27 +53,12 @@ impl From<CallError> for String {
 }
 
 impl RelayClient {
-    /// A 426 with the protocol's upgrade code, or an entry of a kind this build does not know
-    /// ([`Self::needs_newer`]), even when a higher layer wrapped its error.
+    /// A 426 with the protocol's upgrade code, even when a higher layer wrapped its error.
     pub(in crate::log_sync) fn take_upgrade(&self, database_id: &str) -> Option<String> {
         self.upgrades
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(database_id)
-    }
-
-    /// The one outcome of an entry whose kind this build does not know
-    /// (`mutation_log::EntryReadError::NewerLastDb`): nothing of its stream is applied, the sync
-    /// of `database_id` holds as it does for a 426, and the status names the cause. Answers the
-    /// text of the error.
-    pub(super) fn needs_newer(&self, database_id: &str, kind: String) -> String {
-        let cause = mutation_log::EntryReadError::NewerLastDb { kind };
-        let message = format!("Upgrade LastDB to resume sync: {cause}.");
-        self.upgrades
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(database_id.to_owned(), message.clone());
-        message
     }
 
     /// A non-transient 4xx refusal status observed for `database_id` during the last turn.
@@ -198,15 +183,10 @@ impl RelayClient {
                 let answer = match serde_json::from_str::<E::Answer>(&text) {
                     Ok(answer) => answer,
                     Err(error) => {
-                        let newer = (E::ROUTE == relay_protocol::Route::LogRead)
-                            .then(|| relay_protocol::newer_kind_in_read(&text))
-                            .flatten();
-                        return Err(match newer {
-                            Some(kind) => CallError::text(self.needs_newer(database_id, kind)),
-                            None if error.is_data() => {
-                                CallError::text(format!("relay {path} returned an invalid answer"))
-                            }
-                            None => CallError::text("relay response is not JSON"),
+                        return Err(if error.is_data() {
+                            CallError::text(format!("relay {path} returned an invalid answer"))
+                        } else {
+                            CallError::text("relay response is not JSON")
                         });
                     }
                 };
