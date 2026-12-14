@@ -87,14 +87,14 @@ def main():
             session.start_node(args.node)
             return
         elif args.action == "install":
-            if not owned_process(session.home(args.node)) or not ready_node(session.home(args.node)):
+            if not owned_process(session.home(args.node)) or not ready_node(cli, session.home(args.node)):
                 raise ValueError(f"{args.node} is offline")
             session.install_app(args.node, args.directory)
             emit_usage(cli, "dev_install")
             return
         elif args.action == "exec":
             home = session.home(args.node)
-            if not owned_process(home) or not ready_node(home):
+            if not owned_process(home) or not ready_node(cli, home):
                 raise ValueError(f"{args.node} is offline")
             command = args.command
             if command[:1] == ["--"]:

@@ -53,11 +53,15 @@ def check_socket_path_limit(home):
             )
 
 
-def ready_node(home):
-    """True when owner.sock answers GET /api/version (via processes.socket_request)."""
+def ready_node(cli, home):
+    """Check the owner version with the CLI that started the session."""
     try:
-        return bool(socket_request(owner_socket(home), "/api/version"))
-    except (OSError, ValueError, RuntimeError, http.client.HTTPException):
+        owner_socket(home)
+        result = subprocess.run([str(cli), "--data-dir", str(home), "dev", "__ready"],
+                                env=node_environment(home, ""), stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=6, check=False)
+        return result.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
         return False
 
 
@@ -194,7 +198,7 @@ class Session:
         home = self.home(name)
         check_socket_path_limit(home)
         env = node_environment(home, self.relay_url())
-        start_process(home, [str(self.daemon), "--data-dir", str(home)], env, lambda: ready_node(home))
+        start_process(home, [str(self.daemon), "--data-dir", str(home)], env, lambda: ready_node(self.cli, home))
         if self.state.get("env"):
             self.connect_node(name, env)
 
@@ -210,7 +214,7 @@ class Session:
         self.persist()
         if report.get("restart_required"):
             stop_process(home)
-            start_process(home, [str(self.daemon), "--data-dir", str(home)], env, lambda: ready_node(home))
+            start_process(home, [str(self.daemon), "--data-dir", str(home)], env, lambda: ready_node(self.cli, home))
 
     def org(self):
         source = Path(self.state["people"])

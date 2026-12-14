@@ -319,8 +319,9 @@ def check_app(cli, directory, home, env, result):
             if installed["app"] != result.app:
                 raise RuntimeError("the app id changed during prepare")
         with result.stage("post_install"):
-            bound = socket_request(owner_socket(home), "/api/apps/bind", {"app": result.app})
-            bound_socket = Path(bound["socket"])
+            bound = subprocess.run([str(cli), "--data-dir", str(home), "dev", "__bind", result.app],
+                                   env=env, stdout=subprocess.PIPE, text=True, timeout=12, check=True)
+            bound_socket = Path(bound.stdout)
             if not bound_socket.is_socket():
                 raise RuntimeError("the local node's bound app capability socket is missing")
             (probe_home / "owner.sock").symlink_to(bound_socket)
@@ -348,7 +349,7 @@ def check_run(cli, directory, root, result):
     with check_process([str(daemon), "--data-dir", str(home)], env,
                        stdout=sys.stderr, stderr=sys.stderr) as child:
         with result.stage("node"):
-            await_check_process(child, lambda: ready_node(home), "lastdbd")
+            await_check_process(child, lambda: ready_node(cli, home), "lastdbd")
         check_app(cli, directory, home, env, result)
 
 

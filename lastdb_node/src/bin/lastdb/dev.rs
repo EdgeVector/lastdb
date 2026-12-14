@@ -31,7 +31,40 @@ const SCRIPT: &str = concat!(
 );
 
 pub(super) fn run(home: Option<&Path>, args: Vec<OsString>) -> Result<(), String> {
-    if home.is_some() {
+    if let Some(home) = home {
+        // The embedded session driver uses the same typed client as the CLI.
+        if std::env::var("LASTDB_DEV_ACTIVE").as_deref() == Ok("1")
+            && std::env::var_os("LASTDB_HOME").as_deref() == Some(home.as_os_str())
+        {
+            let client =
+                crate::uds_client::Client::owner(home).timeout(std::time::Duration::from_secs(4));
+            match args.as_slice() {
+                [verb] if verb == "__ready" => {
+                    let version = client
+                        .get::<lastdb_api::route::VersionRoute>()
+                        .map_err(|e| crate::uds_client::describe(&e))?;
+                    if !version.ok
+                        || version.api_version != lastdb_api::API_VERSION
+                        || version.app_api_version != lastdb_api::APP_API_VERSION
+                    {
+                        return Err("developer node is not ready for this CLI".into());
+                    }
+                    return Ok(());
+                }
+                [verb, app] if verb == "__bind" => {
+                    let request = lastdb_api::AppBindRequest {
+                        app: app.to_str().ok_or("invalid app id")?.to_owned(),
+                        database: None,
+                    };
+                    let bound = client
+                        .call::<lastdb_api::route::AppsBindRoute>(&request)
+                        .map_err(|e| crate::uds_client::describe(&e))?;
+                    print!("{}", bound.socket);
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
         return Err("dev owns its node homes; select a session with --session".into());
     }
     let cli = std::env::current_exe().map_err(|error| error.to_string())?;
