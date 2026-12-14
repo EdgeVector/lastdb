@@ -57,7 +57,7 @@ def native_run(plan):
             or run.get("event") not in ("push", "workflow_dispatch", "schedule")):
         raise ValueError("The native run is not the accepted stable publication context")
     required = {"plan", "source-gates", "build (aarch64-apple-darwin)",
-                "SDK compatibility with supported nodes", "smoke", "attest"}
+                "Packaged SDKs on the candidate node", "smoke", "attest"}
     final_jobs = {"publish", "Notify on failure",
                   "Notify on failure / Open, update, or close the workflow issue"}
     jobs = api(f"repos/{REPOSITORY}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
