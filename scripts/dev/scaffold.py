@@ -1,12 +1,12 @@
 """Generate an SDK app that uses the same manifest in development and in the registry."""
 
 
-STARTER_SDK_VERSION = "5.1.3"
+STARTER_SDK_VERSION = "5.2.0"
 STARTER_SKILL_DIR = "skills/notes-usage"
 
 STARTER_APP = """\
 import { randomUUID } from 'node:crypto';
-import { connect } from '@lastdb/app-sdk';
+import { connectApp } from '@lastdb/app-sdk';
 import manifest from './lastdb-app.json';
 
 const appId = manifest.app_id;
@@ -21,7 +21,7 @@ if (command === '--version') {
     throw new Error(`Run as ${appId} through lastdb dev exec or install it from the registry.`);
   }
 
-  const db = connect({ appId, socketPath });
+  const db = connectApp({ appId, socketPath });
   const id = randomUUID();
   const key = { hash: id };
   const write = await db.write({

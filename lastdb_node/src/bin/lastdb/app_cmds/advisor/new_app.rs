@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SDK_VERSION: &str = "5.1.3";
+const SDK_VERSION: &str = "5.2.0";
 const SKILL_DIR: &str = "skills/notes-usage";
 const SKILL: &str = include_str!("../../../../../../scripts/dev/starter-skill.md");
 
@@ -183,7 +183,7 @@ fn package_json(app_id: &str) -> PackageManifest {
 
 fn starter_app() -> &'static str {
     r#"import { randomUUID } from 'node:crypto';
-import { connect } from '@lastdb/app-sdk';
+import { connectApp } from '@lastdb/app-sdk';
 import manifest from './lastdb-app.json';
 
 const appId = manifest.app_id;
@@ -198,7 +198,7 @@ if (command === '--version') {
     throw new Error(`Run as ${appId} through lastdb dev exec or install it from the registry.`);
   }
 
-  const db = connect({ appId, socketPath });
+  const db = connectApp({ appId, socketPath });
   await db.checkVersion();
   const id = randomUUID();
   const key = { hash: id };
