@@ -32,7 +32,8 @@ Part `member` (the entry is on a member's stream, so only that stream waits):
    later record. It still applies V's writes and its own, and V applies the owner's.
 4. The owner's home starts on the proof build and holds W's later record with no other command.
 
-This script holds no definition of the format. The label comes from the proof build, which takes it
+This script starts programs, calls commands and compares what they print. It reads and writes no
+format bytes and holds no definition of the format. The label comes from the proof build, which takes it
 from the contract crate and writes it beside the entry it signed. What the relay stores is read by the
 product's own frame reader (`entry_audit`), and what a node waits at is read from its status.
 """
@@ -218,8 +219,17 @@ def prove_owner(args, relay, a, b):
 def prove_member(args, relay, out):
     from shared_database_proof import Member, SCHEMA, converge
     from shared_database_proof import definition as shared_definition
-    from shared_proof_multi_writer import applied, join
     from shared_proof_write import plain
+
+    def applied(result):
+        status, reply = result
+        require(status == 200 and reply.get("status") == "applied", f"direct write: HTTP {status} {reply!r}")
+
+    def join(owner, member, role):
+        member.db = owner.db
+        owner.act(action="grant", database=owner.db, grantee=member.key, role=role)
+        member.act(action="accept", link=owner.act(action="share_link", database=owner.db)["link"])
+        wait(f"{member.name} to read the owner's seed", lambda: member.row("seed"))
 
     def member(name, daemon):
         return Member(name, SimpleNamespace(cli=args.cli, relay_url=relay.url, daemon=daemon, revision=args.revision), out)

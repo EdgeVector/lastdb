@@ -81,14 +81,14 @@ fn refusal(entry: &SignedEntry, owner: NodeKey) -> Option<&'static str> {
         SignedEntry::Data { body, .. } if by_owner => (body.stream != StreamKind::Direct)
             .then_some("an owner data entry is not a sealed direct entry"),
         // Every data entry of a frame is sealed: a member's entry needs no further check.
-        SignedEntry::Data { .. } => None,
+        // An entry of another label comes here only when this build applies it: the one
+        // extra label of a proof build.
+        SignedEntry::Data { .. } | SignedEntry::NotUnderstood { .. } => None,
         SignedEntry::Grant { .. } | SignedEntry::Heads { .. } | SignedEntry::Snapshot { .. }
             if by_owner =>
         {
             None
         }
-        // Only an entry this build applies comes here: the one extra label of a proof build.
-        SignedEntry::NotUnderstood { .. } => None,
         _ => Some("an entry of this kind has no place in a stream of this database"),
     }
 }

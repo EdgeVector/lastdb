@@ -17,7 +17,8 @@ use fold_db::crypto::unified;
 use fold_db::fold_db_core::mutation_manager::LogRow;
 use mutation_log::{SealOpener, SignedEntry, StreamKind};
 
-use super::{body, Ctx};
+use super::snapshot_state::{RECLAIM, SNAPSHOT};
+use super::{body, snapshot_erase, Ctx};
 
 const HELD: &str = disk_format::kv::SIGNED_LOG_SHARE_HELD_PREFIX;
 const PAGE: usize = 1000;
@@ -189,4 +190,28 @@ pub(in crate::log_sync) fn status(held: &[Held]) -> Option<lastdb_api::StatusNee
         database_paused: shown.database,
         streams: held.len() as u64,
     })
+}
+
+/// What a snapshot or sweep request is told while the database waits for a newer LastDB.
+fn refusal(unknown: &str) -> String {
+    format!(
+        "Upgrade LastDB: this database holds `{unknown}`, which this LastDB does not understand. It publishes no snapshot and sweeps nothing until then."
+    )
+}
+
+/// A paused database publishes no snapshot. A request that waits for one gets the reason.
+pub(super) fn refuse_snapshot(ctx: &Ctx<'_>, unknown: &str) {
+    let home = &ctx.host.home;
+    if let Some(Some(nonce)) = snapshot_erase::later_request(home, &ctx.database_id) {
+        SNAPSHOT.fail(home, &ctx.database_id, &nonce, &refusal(unknown));
+    }
+}
+
+/// No sweep runs while a stream waits at an entry this build does not understand. A request
+/// that waits for one gets the reason; a sweep that is due stays due.
+pub(super) fn refuse_sweep(ctx: &Ctx<'_>, unknown: &str) {
+    let (home, database_id) = (&ctx.host.home, &ctx.database_id);
+    if let Some(nonce) = RECLAIM.waiting(home, database_id) {
+        RECLAIM.fail(home, database_id, &nonce, &refusal(unknown));
+    }
 }

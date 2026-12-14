@@ -14,10 +14,10 @@ pub fn named_blobs(entry: &SignedEntry) -> Vec<Hex32> {
     match entry {
         SignedEntry::Data { body, .. } => body.file.into_iter().collect(),
         SignedEntry::Snapshot { body, .. } => vec![body.manifest_sha256],
-        SignedEntry::Birth { .. } | SignedEntry::Grant { .. } | SignedEntry::Heads { .. } => {
-            Vec::new()
-        }
         // The body of a label this build does not know is not read, so no blob is known.
-        SignedEntry::NotUnderstood { .. } => Vec::new(),
+        SignedEntry::Birth { .. }
+        | SignedEntry::Grant { .. }
+        | SignedEntry::Heads { .. }
+        | SignedEntry::NotUnderstood { .. } => Vec::new(),
     }
 }

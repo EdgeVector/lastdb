@@ -7556,7 +7556,7 @@
       },
       "StatusCloudSyncDatabase": {
         "additionalProperties": false,
-        "description": "Upload, download, snapshot and cleanup progress of one database, under `cloud_sync.databases.<id>`. `last_turn_error` is present only after a failed turn.",
+        "description": "Upload, download, snapshot and cleanup progress of one database, under `cloud_sync.databases.<id>`. `last_turn_error` is present only after a failed turn, and `needs_upgrade` only while an entry this LastDB does not understand waits.",
         "properties": {
           "catch_up": {
             "oneOf": [
@@ -7583,6 +7583,9 @@
           },
           "last_turn_error": {
             "type": "string"
+          },
+          "needs_upgrade": {
+            "$ref": "#/components/schemas/StatusNeedsUpgrade"
           },
           "snapshot": {
             "oneOf": [
@@ -7803,6 +7806,42 @@
         "required": [
           "applied_through",
           "last_error"
+        ],
+        "type": "object"
+      },
+      "StatusNeedsUpgrade": {
+        "additionalProperties": false,
+        "description": "An entry of one database that this LastDB keeps and does not understand, under\n`cloud_sync.databases.<id>.needs_upgrade`. Nothing at or after it on its stream is applied\nuntil a LastDB that understands it runs on this home; local reads and writes go on.",
+        "properties": {
+          "database_paused": {
+            "description": "True when the entry is on a stream of the owner: nothing later of any stream of the\ndatabase is applied, and this node publishes no snapshot and sends no trim for it.\nFalse when it is on a member's stream: only that stream waits.",
+            "type": "boolean"
+          },
+          "seq": {
+            "description": "The sequence number of the entry on that stream.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stream": {
+            "description": "The stream that holds the entry: `<signer key>:<stream id>`.",
+            "type": "string"
+          },
+          "streams": {
+            "description": "How many streams of the database wait at an entry this LastDB does not understand.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unknown": {
+            "description": "What this LastDB does not know: a label (`log.name`), a seal wrapper byte\n(`seal wrapper 0x02`) or a content kind (`content kind name`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "unknown",
+          "stream",
+          "seq",
+          "database_paused",
+          "streams"
         ],
         "type": "object"
       },

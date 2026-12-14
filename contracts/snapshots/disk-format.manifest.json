@@ -250,6 +250,7 @@
     "SIGNED_LOG_SHARE_DECIDED_PREFIX": "share/decided/",
     "SIGNED_LOG_SHARE_GRANT_PREFIX": "share/grant/",
     "SIGNED_LOG_SHARE_HEADS": "share/heads",
+    "SIGNED_LOG_SHARE_HELD_PREFIX": "share/held/",
     "SIGNED_LOG_SHARE_INBOX_PREFIX": "share/inbox/",
     "SIGNED_LOG_SHARE_MINE_PREFIX": "share/mine/",
     "SIGNED_LOG_SHARE_RELAYS": "share/relays",
@@ -382,8 +383,7 @@
   "manifest_version": 2,
   "schemas": {
     "AcceptedBodyRow": {
-      "additionalProperties": false,
-      "description": "Canonical plaintext body sealed inside each signed log entry (`version = 1`).",
+      "description": "Canonical plaintext body sealed inside each signed log entry (`version = 1`).\n\nThe form is open: a member this build does not know is read past and the entry is applied.\nThe member is not lost: it stays in the signed frame, whose exact bytes every holder keeps\nand passes on. A `kind` this build does not know is not a member: the entry is not applied,\nand its stream waits for a build that knows the kind.",
       "properties": {
         "action": {
           "type": "string"
@@ -459,8 +459,7 @@
       "type": "object"
     },
     "AcceptedFileSectionRow": {
-      "additionalProperties": false,
-      "description": "File attachment section inside [`AcceptedBodyRow`].",
+      "description": "File attachment section inside [`AcceptedBodyRow`]. A member this build does not know is\nread past, as in the body.",
       "properties": {
         "cleared": {
           "type": "boolean"
@@ -504,8 +503,7 @@
       "type": "object"
     },
     "AcceptedInlineSectionRow": {
-      "additionalProperties": false,
-      "description": "Inline attachment section inside [`AcceptedBodyRow`].",
+      "description": "Inline attachment section inside [`AcceptedBodyRow`]. A member this build does not know is\nread past, as in the body.",
       "properties": {
         "cleared": {
           "type": "boolean"
@@ -4805,6 +4803,12 @@
       "type": "ShareMineRow"
     },
     {
+      "at": "signed-log:share/held/<signer>:<stream>",
+      "encoding": "bytes: the frame of a signed entry",
+      "foreign": "mutation_log::SignedEntry",
+      "root": "kv:metadata"
+    },
+    {
       "at": "signed-log:operation/grant/<sha256(scope)>",
       "encoding": "json",
       "root": "kv:metadata",
@@ -4857,7 +4861,7 @@
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 21,
+    "HOME_FORMAT": 22,
     "IDENTITY_HASH_ALGO_VERSION": 5,
     "KEY_FORMAT_VALUE": {
       "hex": "74797065642d72616e676573",
@@ -4876,8 +4880,8 @@
     "NODE_CLEANUP_VERSION": 1,
     "PRIVATE_LISTS_VERSION": 1,
     "RECORD_NODE_BYTES": {
-      "hex": "666f726d61743d32310a686f6d653d6469736b2d72756e0a6361733d6469736b2d6361730a",
-      "utf8": "format=21\nhome=disk-run\ncas=disk-cas\n"
+      "hex": "666f726d61743d32320a686f6d653d6469736b2d72756e0a6361733d6469736b2d6361730a",
+      "utf8": "format=22\nhome=disk-run\ncas=disk-cas\n"
     },
     "RECORD_PROFILE": 14,
     "RECORD_VALUE_VERSION": 3,

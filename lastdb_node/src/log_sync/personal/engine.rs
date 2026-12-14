@@ -69,13 +69,7 @@ pub(super) async fn turn_of(
         Err(error) => {
             // The relay gave no listing. What the kept frames say still shows: a database
             // that waits for a newer LastDB says so with no relay in reach.
-            if let Ok(held) = hold::held(&ctx).await {
-                ctx.host.cloud_sync.record_needs_upgrade(
-                    &ctx.database_id,
-                    hold::status(&held),
-                    outgoing::owned(&ctx),
-                );
-            }
+            let _ = held_now(&ctx, None).await;
             outgoing::record_streams_error(&ctx, &error);
             return Err(error);
         }
@@ -103,12 +97,6 @@ pub(super) async fn turn_of(
     // The streams that wait at an entry this build does not understand. Nothing marks them:
     // they are recomputed here each turn, and the status shows them.
     let held = held_now(&ctx, read.as_ref().ok()).await?;
-    ctx.host.cloud_sync.record_needs_upgrade(
-        &ctx.database_id,
-        hold::status(&held),
-        outgoing::owned(&ctx),
-    );
-    let paused = held.iter().find(|one| one.database);
     // A database that reads behind what the relay kept sends nothing more: the next start
     // replaces its store (`catch_up`), and the restored store holds this device's spool and
     // sends it. Only the stream read (never a concurrent reclaim 410) triggers catch-up.
@@ -133,35 +121,9 @@ pub(super) async fn turn_of(
     #[cfg(feature = "proof-future-label")]
     crate::log_sync::proof_future::author_if_asked(host, &ctx.database_id).await;
     let sent = send(&ctx, client, &streams).await;
-    // A sweep that is due or asked for runs after the send step: the relay then drops every
-    // stored file that the newest snapshot and the entries after it do not name.
-    // No sweep while a stream waits at an entry this build does not understand: the sweep
-    // trims and drops by what the entries name, and this build cannot read what that one names.
-    let swept = if !held.is_empty() {
-        reclaim::paused(&ctx, &held[0].unknown);
-        Ok(())
-    } else if ctx.may(Operation::Trim) && sent.is_ok() {
-        reclaim::run(&ctx, client, &streams).await
-    } else {
-        Ok(())
-    };
-    // A snapshot is frozen only after a clean turn: the spool is on the relay and the streams
-    // are applied, so the cut holds exactly what the relay holds. Its upload then goes on in
-    // the snapshot lane, and the next turns send and read as usual.
-    // A paused database publishes no snapshot: its store does not hold what the owner wrote
-    // after the entry it waits at.
-    let snapped = if let Some(paused) = paused {
-        snapshot::paused(&ctx, &paused.unknown);
-        Ok(())
-    } else if ctx.may(Operation::DepositSegment)
-        && sent.is_ok()
-        && read.is_ok()
-        && !crate::prepare_stop::holding()
-    {
-        snapshot::run(&ctx, client, host).await
-    } else {
-        Ok(())
-    };
+    let swept = sweep_step(&ctx, client, &streams, &held, sent.is_ok()).await;
+    let clean = sent.is_ok() && read.is_ok();
+    let snapped = snapshot_step(&ctx, client, host, &held, clean).await;
     let applied = read?;
     let moderated = moderated?;
     sent?;
@@ -178,8 +140,52 @@ pub(super) async fn turn_of(
     })
 }
 
+/// The sweep of a turn. A sweep that is due or asked for runs after the send step: the relay
+/// then drops every stored file that the newest snapshot and the entries after it do not name.
+/// No sweep runs while a stream waits at an entry this build does not understand: the sweep
+/// trims and drops by what the entries name, and this build cannot read what that one names.
+async fn sweep_step(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    streams: &[RelayStream],
+    held: &[hold::Held],
+    sent: bool,
+) -> Result<(), String> {
+    if let Some(first) = held.first() {
+        hold::refuse_sweep(ctx, &first.unknown);
+        Ok(())
+    } else if ctx.may(Operation::Trim) && sent {
+        reclaim::run(ctx, client, streams).await
+    } else {
+        Ok(())
+    }
+}
+
+/// The snapshot of a turn. A snapshot is frozen only after a clean turn: the spool is on the
+/// relay and the streams are applied, so the cut holds exactly what the relay holds. Its
+/// upload then goes on in the snapshot lane, and the next turns send and read as usual. A
+/// paused database publishes no snapshot: its store does not hold what the owner wrote after
+/// the entry it waits at.
+async fn snapshot_step(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    host: &Arc<Host>,
+    held: &[hold::Held],
+    clean: bool,
+) -> Result<(), String> {
+    if let Some(paused) = held.iter().find(|one| one.database) {
+        hold::refuse_snapshot(ctx, &paused.unknown);
+        Ok(())
+    } else if ctx.may(Operation::DepositSegment) && clean && !crate::prepare_stop::holding() {
+        snapshot::run(ctx, client, host).await
+    } else {
+        Ok(())
+    }
+}
+
 /// The streams of the database that wait at an entry this build does not understand: those
-/// the kept frames give, and those the read of this turn found and could not keep.
+/// the kept frames give, and those the read of this turn found and could not keep. The
+/// status shows them: nothing marks a stream, so this is recomputed each turn.
 async fn held_now(
     ctx: &Ctx<'_>,
     read: Option<&incoming::Applied>,
@@ -190,6 +196,11 @@ async fn held_now(
             held.push(one.clone());
         }
     }
+    ctx.host.cloud_sync.record_needs_upgrade(
+        &ctx.database_id,
+        hold::status(&held),
+        outgoing::owned(ctx),
+    );
     Ok(held)
 }
 
