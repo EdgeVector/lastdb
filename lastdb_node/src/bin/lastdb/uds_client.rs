@@ -139,7 +139,8 @@ impl Client {
         let target = format!("{path}{query}");
         let request = self.request_bytes(R::METHOD, &target, body)?;
         let response = self.exchange(&request, R::METHOD == Method::Get)?;
-        let reply = framing::parse(&response).map_err(|err| {
+        let mut fields = [httparse::EMPTY_HEADER; framing::MAX_HEADERS];
+        let reply = framing::parse(&response, &mut fields).map_err(|err| {
             Error::new(
                 ErrorCode::Internal,
                 format!("invalid {} response: {err}", R::PATH),

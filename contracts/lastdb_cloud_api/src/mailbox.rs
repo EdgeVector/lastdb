@@ -33,7 +33,7 @@ pub const MAX_MAILBOX_UPLOAD_BYTES: u64 = MAX_MAILBOX_OBJECT_BYTES as u64;
 pub const MAX_VOUCHER_LIFETIME_MS: u64 = 24 * 60 * 60 * 1000;
 /// Clock-skew leeway above [`MAX_VOUCHER_LIFETIME_MS`] accepted during voucher registration.
 pub const VOUCHER_CLOCK_SKEW_MS: u64 = 5 * 60 * 1000;
-/// Deliver object cap shared with the encrypted mailbox contract.
+/// Cap for a deliver object, in bytes.
 pub const MAX_DELIVER_UPLOAD_BYTES: u64 = MAX_DELIVER_OBJECT_BYTES as u64;
 /// `field` of a [`crate::error::CloudErrorCode::RateLimited`] refusal when the storage quota,
 /// not the hourly upload count, is spent.

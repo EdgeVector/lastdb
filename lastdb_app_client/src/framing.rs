@@ -13,9 +13,10 @@ fn invalid(message: &'static str) -> Error {
     Error::new(ErrorKind::InvalidData, message)
 }
 
-pub(crate) fn parse(raw: &[u8]) -> Result<Reply<'_>> {
-    let mut fields = [httparse::EMPTY_HEADER; 128];
-    let mut response = httparse::Response::new(&mut fields);
+pub(crate) const MAX_HEADERS: usize = 128;
+
+pub(crate) fn parse<'a>(raw: &'a [u8], fields: &mut [httparse::Header<'a>]) -> Result<Reply<'a>> {
+    let mut response = httparse::Response::new(fields);
     let httparse::Status::Complete(end) = response
         .parse(raw)
         .map_err(|_| invalid("invalid HTTP reply headers"))?

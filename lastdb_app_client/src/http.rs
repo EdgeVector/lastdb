@@ -4,6 +4,7 @@
 //!
 //! The request says `Connection: close`, so the reply ends where the node closes the socket.
 
+use crate::framing;
 use std::io::{Error, ErrorKind, Read, Result, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -55,7 +56,8 @@ pub(crate) fn send(
     }
     let mut raw = Vec::new();
     stream.read_to_end(&mut raw)?;
-    let reply = crate::framing::parse(&raw)?;
+    let mut fields = [httparse::EMPTY_HEADER; framing::MAX_HEADERS];
+    let reply = framing::parse(&raw, &mut fields)?;
     Ok(Response {
         status: reply.status,
         headers: reply.headers,
