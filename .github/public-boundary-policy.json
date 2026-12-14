@@ -1,9 +1,3 @@
 {
-  "allow": [
-    {
-      "path": "scripts/lints/protocol_pin/github_source.py",
-      "rule": "private-repo-reference",
-      "reason": "Internal Cloud API check against the deployed cloud revision"
-    }
-  ]
+  "allow": []
 }

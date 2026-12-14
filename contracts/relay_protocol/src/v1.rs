@@ -2,11 +2,8 @@
 //!
 //! Protocol 1 is what every LastDB released before protocol 2 speaks. A relay serves it beside
 //! protocol 2 until no released LastDB speaks it; then this module, and `mutation_log::v1`, are
-//! deleted, and nothing of protocol 2 changes. `v1/lastdb-cloud-relay-v1.openapi.json` is the
-//! document of protocol 1 as it was when protocol 2 began; `relay-v1-pin-proof` (CI job
-//! `contracts`) fails when the types here, or a type protocol 1 shares with protocol 2, no
-//! longer give that document. A change to a shared type that protocol 1 must not see is made
-//! by giving protocol 1 its own copy of the type here first.
+//! deleted, and nothing of protocol 2 changes. A change to a shared type that protocol 1 must
+//! not see is made by giving protocol 1 its own copy of the type here first.
 //!
 //! What differs from protocol 2, and nothing else:
 //!
@@ -306,8 +303,7 @@ impl SnapshotManifest {
     }
 }
 
-/// The OpenAPI document of protocol 1, as `relay-v1-pin-proof` holds it against the committed
-/// one.
+/// The OpenAPI document of protocol 1.
 #[cfg(feature = "schema")]
 #[must_use]
 pub fn document() -> serde_json::Value {

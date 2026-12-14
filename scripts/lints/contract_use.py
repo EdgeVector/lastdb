@@ -125,10 +125,6 @@ ALLOWLIST: tuple[tuple[str, str], ...] = (
         "app_identity_crypto/src/access.rs",
         "registration_value returns Value for FieldValues-shaped schema-set embedding",
     ),
-    (
-        "app_identity_crypto/src/bin/signed_statement_proof.rs",
-        "legacy json! vectors proving typed statement JCS byte-identity",
-    ),
 )
 
 JSON_MACRO = re.compile(r"(?<![A-Za-z0-9_])json!\s*[\(\[\{]")

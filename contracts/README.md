@@ -3,8 +3,18 @@
 This directory is the single source of truth for LastDB's external and on-disk contracts.
 Every contract is defined in pure, no-I/O Rust code here. Generated machine-readable snapshots
 for the existing runtime contracts live under `contracts/snapshots/` and are checked in CI by
-the unified `contracts` job (`scripts/ci/check_contracts.py` in
+the `contracts` job (`scripts/ci/check_contracts.py` in
 `.github/workflows/ci-required.yml`).
+
+**Clean-slate protocol (Tom, 2026-12-14).** CI no longer holds a contract to its earlier
+shape. The version rules 1 and 2 below, the additive-only rule of the frozen commands, the SDK
+release rule, the closed-record audit of the documents, the pinned documents of relay
+protocols 1 to 3, the signing vectors and the comparison with the deployed LastDB Cloud are
+removed from CI. What CI still checks: each committed snapshot equals what the crates
+generate, and a changed disk format manifest or schema id comes with a higher `HOME_FORMAT`
+(`lastdb upgrade` refuses a build of another home format and leaves the home unchanged). The
+text below about rules 1 and 2, frozen forms and relay compatibility describes the contracts
+before the clean slate; no CI check enforces it.
 
 Markdown documents under `docs/` explain behavior, workflows, and examples, and are never the
 normative wire or disk specification. This file states the rules; the crates and the snapshots
@@ -13,8 +23,8 @@ are the contract.
 ## The five contracts
 
 CI regenerates each snapshot from the crates and requires byte equality. Each contract has one
-version number, and `scripts/ci/check_contracts.py` holds it to one of two rules against the base
-commit. There are no break-glass labels and no compatibility modes.
+version number. Until 2026-12-14 `scripts/ci/check_contracts.py` held it to one of two rules
+against the base commit; now only `HOME_FORMAT` has a rule (it rises when a Home snapshot changes).
 
 | Contract | The two sides | Number | Snapshot | Rule |
 |---|---|---|---|---|
@@ -208,8 +218,8 @@ LastDB provides grants and the mailbox. Sharing belongs to the app that does it.
   The owner document defines all six app reports in `cli::app_outputs`, including
   the embedded home and cloud types. CI follows their references recursively.
   `lastdb __frozen-commands` prints the list, the `contracts` job writes it into
-  `lastdb-api-surface.json` as `cli`, and the gate (`scripts/ci/contract_cli.py`) compares it
-  with the base commit. A frozen command, its arguments, its exit codes, its `--json` types
+  `lastdb-api-surface.json` as `cli`, and the contracts job checks that the committed list is
+  current. A frozen command, its arguments, its exit codes, its `--json` types
   and the schemas of those types do not change. A new frozen command and a new argument that
   is not required need no number. CI rejects incompatible CLI changes independently
   of the app and owner versions. Keep the old form and introduce a new command.
@@ -237,8 +247,7 @@ These exist, and no others:
 Protocol 4 requires exactly one append payload, either `entries` or `segment`.
 A segment in a read response contains only `segment`. Protocol 3 introduced the
 bundle limits from `mutation_log`. The reference relay serves all four versions.
-The node speaks protocol 3. CI regenerates each frozen protocol's
-document and compares it with the copy pinned when the next version began.
+The node speaks protocol 3.
 
 ## Remaining work
 

@@ -24,7 +24,7 @@ behaviors and the frozen CLI lack their own entries in those documents.
 exit codes and `--json` types. It comes from the clap definitions of the build
 (`lastdb __frozen-commands`), which this script cannot run. `--cli FILE` gives that output;
 the `contracts` job and `scripts/ci/sync_contracts.py` pass it. Without `--cli` the committed
-list is kept as it is. Its rule is `scripts/ci/contract_cli.py`.
+list is kept as it is.
 
 `app_behaviors` is the list `APP_BEHAVIORS` of `contracts/lastdb_api/src/behaviors.rs`: what
 an installed app may rely on. `scripts/operations/app_contract_conformance.py` proves each

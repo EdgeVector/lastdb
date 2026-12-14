@@ -25,9 +25,3 @@ workspace = true
 test = false
 doctest = false
 bench = false
-
-[[bin]]
-name = "signed-statement-proof"
-path = "src/bin/signed_statement_proof.rs"
-test = false
-bench = false
