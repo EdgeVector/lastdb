@@ -69,6 +69,9 @@ async fn prepare(selector: &str, schema_change: bool, host: &Host) -> Result<Tar
 /// the birth yet, waits for it: the store signs the change in its commit, and every entry
 /// cites the birth.
 async fn schema_change_refusal(target: &Target, host: &Host) -> Option<HostError> {
+    if let Err(paused) = HostError::refuse_paused(host, &target.id).await {
+        return Some(paused);
+    }
     match crate::log_sync::write_path(host, &target.id, &target.store).await {
         Ok(WritePath::Direct) => {}
         Ok(WritePath::MemberDirect(_) | WritePath::Propose | WritePath::Neither) => {

@@ -37,5 +37,5 @@ pub(super) async fn decline(
     })
     .await
     .map(|_| ())
-    .map_err(|error| error.reply().message.to_owned())
+    .map_err(|error| error.reply().message.into_owned())
 }

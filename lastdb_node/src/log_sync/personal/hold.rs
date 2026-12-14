@@ -5,8 +5,10 @@
 //! verified and its chain link holds, so it is not damage. The node keeps its exact bytes in
 //! the row `share/held/<stream>` and applies nothing at or after it on that stream. On a stream
 //! of the owner the whole database waits: nothing later of any stream is applied, and the node
-//! publishes no snapshot and sends no trim. On a member's stream only that stream waits. Local
-//! reads and local writes go on.
+//! publishes no snapshot and sends no trim, and this device refuses every local write to the
+//! database ([`write_refusal`]): a change signed here would follow one this build could not
+//! read. Reads go on, and what the spool already holds is still sent. On a member's stream
+//! only that stream waits, and local writes go on.
 //!
 //! Nothing marks the stream. The wait is recomputed ([`held`]) from the kept frames: a stream
 //! waits while the frame after its head row is one this build does not understand. A build
@@ -17,8 +19,10 @@ use fold_db::crypto::unified;
 use fold_db::fold_db_core::mutation_manager::LogRow;
 use mutation_log::{SealOpener, SignedEntry, StreamKind};
 
+use super::database::held_birth;
 use super::snapshot_state::{RECLAIM, SNAPSHOT};
-use super::{body, snapshot_erase, Ctx};
+use super::{body, snapshot_erase, Ctx, SyncDatabase};
+use crate::host::Host;
 
 const HELD: &str = disk_format::kv::SIGNED_LOG_SHARE_HELD_PREFIX;
 const PAGE: usize = 1000;
@@ -113,6 +117,24 @@ pub(super) async fn keep(ctx: &Ctx<'_>, stream: &str, entry: &SignedEntry) -> Re
 /// A kept frame at or below its head row was applied by a build that understands it: its row
 /// is removed here.
 pub(in crate::log_sync) async fn held(ctx: &Ctx<'_>) -> Result<Vec<Held>, String> {
+    let (found, passed) = scan(ctx).await?;
+    if !passed.is_empty() {
+        let rows: Vec<LogRow> = passed
+            .into_iter()
+            .map(|key| LogRow { key, value: None })
+            .collect();
+        ctx.store
+            .mutation_manager()
+            .stage_signed_log_rows(&rows)
+            .await
+            .map_err(|error| format!("a kept frame could not be removed: {error}"))?;
+    }
+    Ok(found)
+}
+
+/// Read the kept frames and the head rows: the streams that wait, and the keys of the kept
+/// rows a build that understands them has passed. It writes nothing.
+async fn scan(ctx: &Ctx<'_>) -> Result<(Vec<Held>, Vec<String>), String> {
     let manager = ctx.store.mutation_manager();
     let mut rows = Vec::new();
     let mut after: Option<String> = None;
@@ -129,7 +151,7 @@ pub(in crate::log_sync) async fn held(ctx: &Ctx<'_>) -> Result<Vec<Held>, String
         }
     }
     if rows.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let names: Vec<String> = rows
         .iter()
@@ -166,17 +188,68 @@ pub(in crate::log_sync) async fn held(ctx: &Ctx<'_>) -> Result<Vec<Held>, String
             database: header.node_key == ctx.owner_key(),
         });
     }
-    if !passed.is_empty() {
-        let rows: Vec<LogRow> = passed
-            .into_iter()
-            .map(|key| LogRow { key, value: None })
-            .collect();
-        manager
-            .stage_signed_log_rows(&rows)
-            .await
-            .map_err(|error| format!("a kept frame could not be removed: {error}"))?;
+    Ok((found, passed))
+}
+
+/// The wait that makes this device refuse local writes to the database, if one of `held` is
+/// such a wait: one on a stream of the owner, which holds the whole database. A wait on a
+/// member's stream refuses nothing. This is the one place that rule is written.
+pub(in crate::log_sync) fn pauses_writes(held: &[Held]) -> Option<&Held> {
+    held.iter().find(|one| one.database)
+}
+
+/// Tell the author of the database what was just derived, so it signs nothing while the
+/// database waits. The author keeps it in memory only.
+pub(in crate::log_sync) fn note(ctx: &Ctx<'_>, held: &[Held]) {
+    if let Some(author) = crate::database_author::of(&ctx.host.home, &ctx.database_id) {
+        author.set_paused(pauses_writes(held).map(|one| one.unknown.clone()));
     }
-    Ok(found)
+}
+
+/// Derive the wait of the database `database_id` from its kept frames, with no relay, and
+/// tell its author. A database whose birth this node does not hold keeps no frame.
+async fn derive(host: &Host, database_id: &str) -> Result<(), String> {
+    let Some(database) = host.databases.get(database_id) else {
+        return Ok(());
+    };
+    let Some(birth) = held_birth(host, &database).await? else {
+        return Ok(());
+    };
+    let target = std::sync::Arc::new(SyncDatabase::of(host, &database, birth)?);
+    let ctx = Ctx { host, target };
+    let (held, _) = scan(&ctx).await?;
+    note(&ctx, &held);
+    Ok(())
+}
+
+/// What this build does not understand, when the database `database_id` waits for a newer
+/// LastDB and so refuses local writes on this device; `None` when it takes them. Every local
+/// write asks here before it starts. The answer of the last turn is used; before the first
+/// turn of this process it is derived from the kept frames, so it holds with no relay in
+/// reach. A store with no author keeps no signed log and never waits.
+pub(crate) async fn write_refusal(host: &Host, database_id: &str) -> Option<String> {
+    let author = crate::database_author::of(&host.home, database_id)?;
+    if author.pause_derived() {
+        return author.paused_at();
+    }
+    if let Err(error) = Box::pin(derive(host, database_id)).await {
+        tracing::warn!(
+            target: "lastdbd::log_sync",
+            id = %database_id,
+            %error,
+            "the kept frames of a database could not be read before a write"
+        );
+        // The next turn derives it again.
+        author.set_paused(None);
+    }
+    author.paused_at()
+}
+
+/// Derive the wait of every open database when the node starts, before it serves.
+pub(in crate::log_sync) async fn derive_at_start(host: &Host) {
+    for database in host.databases.all() {
+        let _ = write_refusal(host, &database.id).await;
+    }
 }
 
 /// The wait the status shows: the one that holds the whole database if there is one, else the

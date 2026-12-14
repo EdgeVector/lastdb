@@ -1789,7 +1789,7 @@
           "402": "payment_required. payment_required: the cloud account must pay before this call.",
           "403": "permission_denied, not_record_creator. not_record_creator: a submit member's change to a record another node created, refused by this node before it is sent.",
           "404": "not_found, schema_absent. not_found, also for an unknown route. schema_absent: a schema name that no schema on this node has.",
-          "409": "conflict, no_cloud_account, expected_state_mismatch, version_mismatch, cas_conflict. no_cloud_account: a share call with no cloud account. expected_state_mismatch: a proposal whose expected record state this node's replica does not have. cas_conflict: a write condition did not hold. version_mismatch: the app declares another app API version than this node serves.",
+          "409": "conflict, no_cloud_account, expected_state_mismatch, version_mismatch, cas_conflict, needs_upgrade. no_cloud_account: a share call with no cloud account. expected_state_mismatch: a proposal whose expected record state this node's replica does not have. cas_conflict: a write condition did not hold. version_mismatch: the app declares another app API version than this node serves. needs_upgrade: a write to a database that holds a change this LastDB does not understand; the device refuses writes to it until LastDB is upgraded.",
           "413": "too_large, field_value_too_large. too_large: a request body or request headers over the limit. field_value_too_large: a record over the record cap.",
           "500": "internal. message is replaced with \"internal error\".",
           "503": "busy, upgrading, birth_pending, share_configuration_unconfirmed, schema_blocked, write_resource_limit, compaction_behind. upgrading: a write refused while a prepare-stop hold is set. birth_pending: a write or schema declaration on a joined database before its birth arrived. share_configuration_unconfirmed: the share configuration or a signed grant is not confirmed yet. busy: also a full worker queue, on both sockets. Each carries Retry-After.",
@@ -1797,7 +1797,7 @@
         }
       },
       "ErrorCode": {
-        "description": "Machine-readable refusal code. version_mismatch: the app declares another app API version than this node serves.",
+        "description": "Machine-readable refusal code. version_mismatch: the app declares another app API version than this node serves. needs_upgrade: a write to a database that holds a change this LastDB does not understand; the device refuses writes to it until LastDB is upgraded.",
         "enum": [
           "invalid_request",
           "permission_denied",
@@ -1824,7 +1824,8 @@
           "storage_full",
           "cas_conflict",
           "field_value_too_large",
-          "unknown_fields"
+          "unknown_fields",
+          "needs_upgrade"
         ],
         "type": "string",
         "x-lastdb-retry": {
@@ -5246,6 +5247,7 @@
     "invalid_request": 400,
     "invalid_share_configuration": 400,
     "key_filling": 400,
+    "needs_upgrade": 409,
     "no_cloud_account": 409,
     "not_found": 404,
     "not_record_creator": 403,

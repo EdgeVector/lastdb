@@ -82,6 +82,7 @@ pub(super) async fn write_path(
     selector: Option<&str>,
 ) -> Result<(Target, WritePath), HostError> {
     let target = target(selector, host)?;
+    HostError::refuse_paused(host, &target.id).await?;
     let path = crate::log_sync::write_path(host, &target.id, &target.store)
         .await
         .map_err(|error| {
@@ -181,6 +182,7 @@ fn contribution_error(error: &ContributionError) -> HostError {
         ContributionError::Forbidden => HostError::new(ErrorCode::PermissionDenied, message),
         ContributionError::Invalid => HostError::new(ErrorCode::InvalidRequest, message),
         ContributionError::Conflict => HostError::new(ErrorCode::Conflict, message),
+        ContributionError::NeedsUpgrade => HostError::new(ErrorCode::NeedsUpgrade, message),
         ContributionError::NotCreator => rule_refusal(RuleRefusalCode::NotRecordCreator, message),
         ContributionError::ExpectedState => {
             rule_refusal(RuleRefusalCode::ExpectedStateMismatch, message)

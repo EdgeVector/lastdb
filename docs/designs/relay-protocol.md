@@ -866,10 +866,15 @@ schemas stay fixed, including their optional fields and error codes.
   No mark is written: the wait is recomputed each turn from "the frame after the head row is one
   this build does not understand", so a build that understands it reads on from the head row
   with no repair step. On a stream of the owner the whole database is paused: nothing later of
-  any stream is applied, and the node publishes no snapshot and sends no trim. On a member's
-  stream only that stream waits. `cloud_sync.databases.<id>.needs_upgrade` and `lastdb status`
-  name what is not understood; local reads and local writes go on. A stream is frozen only for
-  damage: an entry of a known label that is not valid.
+  any stream is applied, the node publishes no snapshot and sends no trim, and the device
+  refuses every local write to that database (409 `needs_upgrade`, naming what is not
+  understood): record writes, proposals, decisions, grants, renewals, schema changes and files.
+  It signs nothing there until a newer LastDB runs on the home; what its spool already holds is
+  still sent. The refusal is derived like the wait, when the node starts and each turn, and no
+  mark is written. On a member's stream only that stream waits, and local writes go on.
+  `cloud_sync.databases.<id>.needs_upgrade` and `lastdb status` name what is not understood;
+  local reads go on in both cases. A stream is frozen only for damage: an entry of a known
+  label that is not valid.
 - A member of sealed content that a node does not know is read past, and the entry is applied.
   The member stays in the signed frame, whose exact bytes every holder keeps and passes on.
 - A relay stores an owner's frame of a label it does not know, as it stores every owner entry,

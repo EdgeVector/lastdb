@@ -66,6 +66,7 @@ error_codes! {
     CasConflict = "cas_conflict",
     FieldValueTooLarge = "field_value_too_large",
     UnknownFields = "unknown_fields",
+    NeedsUpgrade = "needs_upgrade",
 }
 
 /// Runs in all, the first one included, of a call a client sends again after a retryable refusal.
@@ -113,7 +114,8 @@ impl ErrorCode {
             | Self::NoCloudAccount
             | Self::ExpectedStateMismatch
             | Self::VersionMismatch
-            | Self::CasConflict => 409,
+            | Self::CasConflict
+            | Self::NeedsUpgrade => 409,
             Self::TooLarge | Self::FieldValueTooLarge => 413,
             Self::Busy
             | Self::Upgrading

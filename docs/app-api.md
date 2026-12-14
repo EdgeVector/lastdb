@@ -630,7 +630,7 @@ Each code has one HTTP status:
 | 402 | `payment_required` (owner routes only) |
 | 403 | `permission_denied`, `not_record_creator` |
 | 404 | `not_found`, `schema_absent` |
-| 409 | `conflict`, `no_cloud_account`, `expected_state_mismatch`, `version_mismatch`, `cas_conflict` |
+| 409 | `conflict`, `no_cloud_account`, `expected_state_mismatch`, `version_mismatch`, `cas_conflict`, `needs_upgrade` |
 | 413 | `too_large`, `field_value_too_large` |
 | 503 | `busy`, `upgrading`, `birth_pending`, `share_configuration_unconfirmed`, `schema_blocked`, `write_resource_limit`, `compaction_behind` |
 | 500 | `internal` |
@@ -644,6 +644,9 @@ Each code has one HTTP status:
   `submit` member's proposal by the record rule (see [Write](#write)).
 - `version_mismatch`: an app registration that declares another
   `app_api_version` than this node serves.
+- `needs_upgrade`: the database holds a change of its owner that this LastDB does not
+  understand, so this device refuses every write to it until LastDB is upgraded. Reads
+  go on. The message names what is not understood. Not retryable.
 - `upgrading`: a prepare-stop upgrade hold is set. `birth_pending`: a joined
   database's birth has not arrived from the relay.
 - An unknown path answers 404 `not_found`. A known path with another method, and

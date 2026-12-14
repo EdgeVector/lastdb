@@ -116,6 +116,22 @@ impl HostError {
         )
     }
 
+    /// Refuse a local write to the database `database_id` while it waits for a newer LastDB:
+    /// it holds a change of its owner that this build does not understand. Every route that
+    /// writes asks here before it stages anything. The same write succeeds after the upgrade.
+    pub(in crate::exec) async fn refuse_paused(
+        host: &crate::host::Host,
+        database_id: &str,
+    ) -> Result<(), Self> {
+        match crate::log_sync::write_refusal(host, database_id).await {
+            Some(unknown) => Err(Self::new(
+                ErrorCode::NeedsUpgrade,
+                crate::database_author::paused_refusal(&unknown),
+            )),
+            None => Ok(()),
+        }
+    }
+
     /// The refusal of a write to a shared database this device joined by id
     /// before its birth arrived from the relay. The sync loop pulls the birth;
     /// the same write succeeds after it.

@@ -265,7 +265,9 @@ pub struct StatusCatchUp {
 
 /// An entry of one database that this LastDB keeps and does not understand, under
 /// `cloud_sync.databases.<id>.needs_upgrade`. Nothing at or after it on its stream is applied
-/// until a LastDB that understands it runs on this home; local reads and writes go on.
+/// until a LastDB that understands it runs on this home. Local reads go on. With
+/// `database_paused` this device refuses every local write to the database (`needs_upgrade`,
+/// 409) until then; without it local writes go on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]

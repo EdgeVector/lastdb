@@ -74,7 +74,7 @@ impl Node {
                     request,
                     host.user_hash.clone(),
                 )))
-                .map_err(|error| error.reply().message.to_owned())?;
+                .map_err(|error| error.reply().message.into_owned())?;
             crate::log_sync::note_write(&host.home, &id);
             Ok(SignedGrant {
                 entry_hash: reply.entry_hash,

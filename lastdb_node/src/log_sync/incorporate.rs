@@ -61,6 +61,13 @@ pub(super) async fn moderate(
     ctx: &Ctx<'_>,
     streams: &[RelayStream],
 ) -> Result<ModerateOutcome, String> {
+    // A database that waits for a newer LastDB signs nothing on this device: no decision
+    // and no renewal. Both are due again in the first turn of a build that reads on.
+    let paused = crate::database_author::of(&ctx.host.home, &ctx.database_id)
+        .is_some_and(|author| author.refuse_paused().is_err());
+    if paused {
+        return Ok(ModerateOutcome::default());
+    }
     let renewed = Box::pin(super::chain_renewal::renew_owned(
         ctx.host,
         &ctx.store,
@@ -82,7 +89,7 @@ async fn decide_inbox(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<Option<u
         return Ok(None);
     }
     let target = chain_author::owned_target(ctx.host, &ctx.database_id)
-        .map_err(|error| error.reply().message.to_owned())?;
+        .map_err(|error| error.reply().message.into_owned())?;
     let opener = OwnerOpener::new(&ctx.identity.signing_key, &ctx.database_id)?;
     let owner = ctx.birth_entry.header().node_key;
     let book = cited::grant_book(&ctx.store).await?;

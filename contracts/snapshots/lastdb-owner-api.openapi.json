@@ -4468,7 +4468,7 @@
           "402": "payment_required. payment_required: the cloud account must pay before this call.",
           "403": "permission_denied, not_record_creator. not_record_creator: a submit member's change to a record another node created, refused by this node before it is sent.",
           "404": "not_found, schema_absent. not_found, also for an unknown route. schema_absent: a schema name that no schema on this node has.",
-          "409": "conflict, no_cloud_account, expected_state_mismatch, version_mismatch, cas_conflict. no_cloud_account: a share call with no cloud account. expected_state_mismatch: a proposal whose expected record state this node's replica does not have. cas_conflict: a write condition did not hold. version_mismatch: the app declares another app API version than this node serves.",
+          "409": "conflict, no_cloud_account, expected_state_mismatch, version_mismatch, cas_conflict, needs_upgrade. no_cloud_account: a share call with no cloud account. expected_state_mismatch: a proposal whose expected record state this node's replica does not have. cas_conflict: a write condition did not hold. version_mismatch: the app declares another app API version than this node serves. needs_upgrade: a write to a database that holds a change this LastDB does not understand; the device refuses writes to it until LastDB is upgraded.",
           "413": "too_large, field_value_too_large. too_large: a request body or request headers over the limit. field_value_too_large: a record over the record cap.",
           "500": "internal. message is replaced with \"internal error\".",
           "503": "busy, upgrading, birth_pending, share_configuration_unconfirmed, schema_blocked, write_resource_limit, compaction_behind. upgrading: a write refused while a prepare-stop hold is set. birth_pending: a write or schema declaration on a joined database before its birth arrived. share_configuration_unconfirmed: the share configuration or a signed grant is not confirmed yet. busy: also a full worker queue, on both sockets. Each carries Retry-After.",
@@ -4476,7 +4476,7 @@
         }
       },
       "ErrorCode": {
-        "description": "Machine-readable refusal code. version_mismatch: the app declares another app API version than this node serves.",
+        "description": "Machine-readable refusal code. version_mismatch: the app declares another app API version than this node serves. needs_upgrade: a write to a database that holds a change this LastDB does not understand; the device refuses writes to it until LastDB is upgraded.",
         "enum": [
           "invalid_request",
           "permission_denied",
@@ -4503,7 +4503,8 @@
           "storage_full",
           "cas_conflict",
           "field_value_too_large",
-          "unknown_fields"
+          "unknown_fields",
+          "needs_upgrade"
         ],
         "type": "string",
         "x-lastdb-retry": {
@@ -7811,7 +7812,7 @@
       },
       "StatusNeedsUpgrade": {
         "additionalProperties": false,
-        "description": "An entry of one database that this LastDB keeps and does not understand, under\n`cloud_sync.databases.<id>.needs_upgrade`. Nothing at or after it on its stream is applied\nuntil a LastDB that understands it runs on this home; local reads and writes go on.",
+        "description": "An entry of one database that this LastDB keeps and does not understand, under\n`cloud_sync.databases.<id>.needs_upgrade`. Nothing at or after it on its stream is applied\nuntil a LastDB that understands it runs on this home. Local reads go on. With\n`database_paused` this device refuses every local write to the database (`needs_upgrade`,\n409) until then; without it local writes go on.",
         "properties": {
           "database_paused": {
             "description": "True when the entry is on a stream of the owner: nothing later of any stream of the\ndatabase is applied, and this node publishes no snapshot and sends no trim for it.\nFalse when it is on a member's stream: only that stream waits.",

@@ -3,7 +3,8 @@
 A newer LastDB may sign an entry of a label an older build does not know. The older build checks
 the signature and the chain link, keeps the frame, applies nothing at or after it on that stream,
 and says `needs_upgrade` with the unknown name. It writes no mark: the wait is recomputed each turn.
-The same home, started on a build that knows the label, reads on with no repair step.
+While the whole database waits, the device refuses every local write to it and signs nothing.
+The same home, started on a build that knows the label, reads on and writes again with no repair step.
 
 The proof runs real nodes of two builds of this revision against a reference relay. The proof build
 has the cargo feature `proof-future-label`: it knows one extra label and signs
@@ -16,12 +17,14 @@ Part `owner` (the entry is on a stream of the owner, so the whole database waits
 2. A signs one entry of the extra label, then writes more records. The relay (normal build) stores it.
 3. B says `needs_upgrade` with the label, the stream and the sequence number, in `/api/status` and in
    `lastdb status`. B holds none of the records A wrote after the entry.
-4. B reads and writes locally. Its write reaches the relay and A.
+4. B's local read works. B's local write is refused with the error `needs_upgrade`, which names the
+   label. B signs nothing: its spool, the relay and A hold no new entry from B.
 5. B publishes no snapshot and sends no trim: a snapshot request and a sweep request are refused with
    the reason, and the relay holds no snapshot entry and got no trim.
-6. B restarts with no relay in reach. It still says `needs_upgrade`: the frame is in its home.
+6. B restarts with no relay in reach. It refuses a local write at once and still says `needs_upgrade`:
+   the frame is in its home.
 7. B's home starts on the proof build. With no other command it applies everything and equals A, and
-   the status no longer says `needs_upgrade`.
+   the status no longer says `needs_upgrade`. A local write on B succeeds and reaches A.
 
 Part `member` (the entry is on a member's stream, so only that stream waits):
 
@@ -29,7 +32,8 @@ Part `member` (the entry is on a member's stream, so only that stream waits):
    of the proof build (a relay of a normal build refuses a member's entry of a label it does not know).
 2. W signs one entry of the extra label, then writes one more record.
 3. The owner says `needs_upgrade` for W's stream, with `database_paused` false. It does not hold W's
-   later record. It still applies V's writes and its own, and V applies the owner's.
+   later record. It still applies V's writes, and its own local write succeeds (only a wait of the
+   whole database refuses writes); V applies the owner's.
 4. The owner's home starts on the proof build and holds W's later record with no other command.
 
 This script starts programs, calls commands and compares what they print. It reads and writes no
@@ -80,6 +84,24 @@ def needs_upgrade(node, database):
     except Exception:  # noqa: BLE001 the node may be starting
         return None
     return ((sync.get("databases") or {}).get(database) or {}).get("needs_upgrade")
+
+
+def refused_write(device, mutations, label):
+    """The refusal of one local write of `device` while its database waits: what the node answered."""
+    try:
+        device.write(mutations)
+    except RuntimeError as error:
+        said = str(error)
+        require(getattr(error, "status", None) == 409 and "needs_upgrade" in said and "Upgrade LastDB" in said
+                and label in said and "writes are refused" in said, f"the refusal of a local write is {said!r}")
+        return said
+    raise RuntimeError("a database that waits for a newer LastDB took a local write")
+
+
+def stream_last(args, relay, database, device):
+    """The last sequence number the relay stores of one device's stream; 0 when it stores none."""
+    return max((one["last"] for one in audit(args, relay)["streams"]
+                if one["database_id"] == database and one["device_id"] == device), default=0)
 
 
 def cli_text(device, arguments):
@@ -167,14 +189,18 @@ def prove_owner(args, relay, a, b):
     report["status_line"] = lines[0]
     print(f"3. B says needs_upgrade ({lines[0]}) and holds nothing A wrote after the entry", flush=True)
 
-    # 4. Local reads and writes go on, and B's own entries still go up.
-    b.write([create(BETA, "local-b", "local")])
-    expect(state, BETA, "local-b", "local")
-    expect(after, BETA, "local-b", "local")
-    require(b.snapshot() == state, "B does not read what it wrote while it waits")
-    wait("B to upload its local write", b.synced_up)
-    wait("A to hold B's local write", lambda: a.snapshot() == after)
-    print("4. B read and wrote locally while it waited; its write reached the relay and A", flush=True)
+    # 4. Reads go on. A local write is refused with the named error, and B signs nothing.
+    require(b.snapshot() == state, "B does not read its records while it waits")
+    head, stored = b.spool_state()["head"], stream_last(args, relay, b.database, b.device_id())
+    refusal = refused_write(b, [create(BETA, "local-b", "local")], label)
+    time.sleep(SETTLE_SECONDS)
+    require(b.spool_state()["head"] == head, "B signed an entry for a write it refused")
+    require(stream_last(args, relay, b.database, b.device_id()) == stored, "the relay holds a new entry from B")
+    require(b.snapshot() == state, "B holds the record of a write it refused")
+    require(a.snapshot() == after, "A holds a record that B wrote while it waited")
+    report["write_refusal"] = refusal
+    print(f"4. B's local read works; B's local write is refused ({refusal}); the relay and A hold no new "
+          "entry from B", flush=True)
 
     # 5. No snapshot and no trim from B.
     code, said = cli_text(b, ["cloud", "snapshot", "--wait"])
@@ -195,9 +221,11 @@ def prove_owner(args, relay, a, b):
 
     # 6. The frame is in B's home: with no relay in reach, B still says where it waits.
     b.point_at(DeployedRelay.OFFLINE_URL)
+    refused_write(b, [create(BETA, "local-b-offline", "local")], label)
     offline = wait("B to say needs_upgrade with no relay in reach", lambda: needs_upgrade(b.node, b.database))
     require(offline == expected, f"B with no relay says {offline!r}")
-    print("6. B restarted with no relay in reach and still says needs_upgrade: the frame is in its home", flush=True)
+    print("6. B restarted with no relay in reach, refused a local write at once and still says needs_upgrade: "
+          "the frame is in its home", flush=True)
 
     # 7. The same home on the proof build reads on with no repair step.
     b.stop()
@@ -211,8 +239,8 @@ def prove_owner(args, relay, a, b):
     expect(after, ALPHA, "resumed-b", "resumed")
     wait("A to hold what B wrote after it resumed", lambda: converged((a, b), after))
     report["resumed_records"] = len(after)
-    print(f"7. B's home started on the proof build, applied everything with no other command and equals A "
-          f"({len(after)} records)", flush=True)
+    print(f"7. B's home started on the proof build, applied everything with no other command and equals A; "
+          f"a local write on B then succeeded and reached A ({len(after)} records)", flush=True)
     return report
 
 
@@ -272,7 +300,8 @@ def prove_member(args, relay, out):
                 "a normal build applied W's record from after the unknown entry")
         require(needs_upgrade(owner.node, owner.db) == expected, "the owner's needs_upgrade changed while W's stream waited")
         print("3. the owner says needs_upgrade for W's stream only (database_paused false), does not hold W's "
-              "later record, and still applied V's write; V applied the owner's", flush=True)
+              "later record, and still applied V's write; the owner's local write succeeded and V applied it",
+              flush=True)
 
         owner.node.stop()
         start_on(owner.node, args.proof_daemon)

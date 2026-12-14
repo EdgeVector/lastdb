@@ -52,8 +52,12 @@ pub(crate) fn identity_of(host: &Host) -> Result<AuthorIdentity, ChainError> {
 /// database `database_id`: an entry of this device's own stream. Asked the same way of
 /// every database. A store with no author signs nothing, which `owned_target` answers.
 pub(super) fn may_sign(host: &Host, database_id: &str) -> Result<(), ChainError> {
-    let refused = crate::database_author::of(&host.home, database_id)
-        .is_some_and(|author| !author.writes_directly());
+    let author = crate::database_author::of(&host.home, database_id);
+    // A database that waits for a newer LastDB signs nothing on this device.
+    if let Some(author) = &author {
+        author.refuse_paused().map_err(ChainError::NeedsUpgrade)?;
+    }
+    let refused = author.is_some_and(|author| !author.writes_directly());
     if refused {
         return Err(ChainError::Forbidden(
             "this node's key may not sign that entry in this database",

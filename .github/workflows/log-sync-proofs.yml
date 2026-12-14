@@ -819,7 +819,7 @@ jobs:
           {
             echo "## Pause and resume at an entry a build does not understand"
             echo "Source: $GITHUB_SHA"
-            echo "A node of the normal build receives an entry of a label only the proof build knows. It keeps the frame, applies nothing at or after it on that stream, says \`needs_upgrade\` with the label in \`/api/status\` and \`lastdb status\`, reads and writes locally, and publishes no snapshot and sends no trim. Its home then starts on the proof build and reads on with no repair step. Part owner: the entry is on a stream of the owner and the whole database waits. Part member: the entry is on a member's stream and only that stream waits."
+            echo "A node of the normal build receives an entry of a label only the proof build knows. It keeps the frame, applies nothing at or after it on that stream, says \`needs_upgrade\` with the label in \`/api/status\` and \`lastdb status\`, reads locally, refuses every local write with the error \`needs_upgrade\` that names the label, and publishes no snapshot and sends no trim. Its home then starts on the proof build, reads on with no repair step and writes again. Part owner: the entry is on a stream of the owner and the whole database waits. Part member: the entry is on a member's stream and only that stream waits and local writes go on."
             for part in owner member; do
               if [[ -f "${RUNNER_TEMP}/pause-resume/$part/nodes/summary.json" ]]; then
                 echo "### Part $part"
