@@ -107,7 +107,10 @@ def read_records(sock, schema, keys, files=None, db=None):
                 if files is None:
                     info = {"name": row["file"].get("name"), "media_type": row["file"].get("media_type"), "path": None}
                 else:
-                    again = call(sock, "/app/read", records_read(schema, [key], db, files))["results"][0]["records"][0]
+                    fetched = call(sock, "/app/read", records_read(schema, [key], db, files))["results"][0]
+                    if "error" in fetched or len(fetched["records"]) != 1:
+                        raise RuntimeError(f"{schema} {key}: expected one record when fetching the file")
+                    again = fetched["records"][0]
                     info = {"name": row["file"].get("name"), "media_type": row["file"].get("media_type"),
                             "path": (again.get("file") or {}).get("path")}
                     if not info["path"]:
