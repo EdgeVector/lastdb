@@ -293,6 +293,18 @@ pub struct Method<'a> {
     pub action: Option<&'a str>,
 }
 
+fn method_summary(op: &Operation, call: &Method<'_>) -> String {
+    call.action.map_or_else(
+        || format!("`{} {}`. {}", op.method, op.path, op.summary),
+        |action| {
+            format!(
+                "`{} {}` action `{action}`. {}",
+                op.method, op.path, op.summary
+            )
+        },
+    )
+}
+
 pub fn method(op: &Operation, call: &Method<'_>) -> Fallible<String> {
     let mut args = vec!["&self".to_owned()];
     for param in &op.path_params {
@@ -340,17 +352,8 @@ pub fn method(op: &Operation, call: &Method<'_>) -> Fallible<String> {
         path_arg(op)
     };
     args.push("options: &CallOptions".to_owned());
-    let summary = call.action.map_or_else(
-        || format!("`{} {}`. {}", op.method, op.path, op.summary),
-        |action| {
-            format!(
-                "`{} {}` action `{action}`. {}",
-                op.method, op.path, op.summary
-            )
-        },
-    );
     let mut lines = vec![
-        doc(&summary, "    "),
+        doc(&method_summary(op, call), "    "),
         "    ///".to_owned(),
         "    /// # Errors".to_owned(),
         "    /// A transport failure, the node's refusal, or a reply that is not the contract type."
