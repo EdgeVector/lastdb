@@ -33,6 +33,16 @@ pub struct EntryHeader {
     pub signature: String,
 }
 
+impl EntryHeader {
+    /// The one time a frame of the unified protocol carries: the order value, in
+    /// milliseconds. `authored_at_ms` is not carried by a frame; an entry filled from a frame
+    /// holds this value in both fields.
+    #[must_use]
+    pub const fn time(&self) -> u64 {
+        self.lamport
+    }
+}
+
 /// File attachment on a data entry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -103,24 +113,6 @@ pub struct BirthBody {
     pub birth_signature: String,
 }
 
-/// Bundle body fields (encrypted blob uploaded before append).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct BundleBody {
-    /// SHA-256 of encrypted bundle blob bytes.
-    pub blob_sha256: Hex32,
-    /// Encrypted blob length in bytes.
-    pub blob_size: u64,
-    /// Inner direct data changes (must match decrypted body).
-    pub change_count: u32,
-    /// Grant device binding. Bundles are the publisher's, so this is absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grant_at_device: Option<DeviceId>,
-    /// Grant seq binding. Bundles are the publisher's, so this is absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grant_at_seq: Option<u64>,
-}
-
 /// Data body fields.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -184,48 +176,12 @@ pub struct GrantBody {
     pub renew_until_ms: Option<u64>,
 }
 
-/// Schema declaration body fields.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct SchemaBody {
-    /// FoldDB schema name (history namespace).
-    pub namespace: String,
-    /// UTF-8 JSON schema definition (wire `definition_b64`).
-    #[serde(rename = "definition_b64", with = "payload_b64_serde")]
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    pub definition: Vec<u8>,
-}
-
-/// Blob-delete body.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct BlobDeleteBody {
-    /// Blob content hash.
-    pub sha256: Hex32,
-}
-
 /// Heads attestation body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct HeadsBody {
     /// Publisher tip vector.
     pub publisher_heads: Vec<DeviceHead>,
-}
-
-/// Relays body.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct RelaysBody {
-    /// Relay URLs.
-    pub relays: Vec<RelayUrl>,
-}
-
-/// One relay URL object (OpenAPI).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct RelayUrl {
-    /// Relay base URL.
-    pub url: String,
 }
 
 /// Full signed entry (OpenAPI `SignedEntry` oneOf).
@@ -253,17 +209,6 @@ pub enum SignedEntry {
         #[serde(flatten)]
         body: DataBody,
     },
-    /// Multi-change bundle.
-    Bundle {
-        /// Common signed header.
-        #[serde(flatten)]
-        header: EntryHeader,
-        /// Const namespace `"bundle"`.
-        namespace: String,
-        /// Bundle body fields.
-        #[serde(flatten)]
-        body: BundleBody,
-    },
     /// Grant.
     Grant {
         /// Common signed header.
@@ -275,27 +220,6 @@ pub enum SignedEntry {
         #[serde(flatten)]
         body: GrantBody,
     },
-    /// Schema declaration.
-    Schema {
-        /// Common signed header.
-        #[serde(flatten)]
-        header: EntryHeader,
-        /// Schema body fields (includes the schema name as `namespace`).
-        #[serde(flatten)]
-        body: SchemaBody,
-    },
-    /// Blob delete.
-    #[serde(rename = "blob_delete")]
-    BlobDelete {
-        /// Common signed header.
-        #[serde(flatten)]
-        header: EntryHeader,
-        /// Const namespace `"blob_delete"`.
-        namespace: String,
-        /// Blob-delete body fields.
-        #[serde(flatten)]
-        body: BlobDeleteBody,
-    },
     /// Heads.
     Heads {
         /// Common signed header.
@@ -306,17 +230,6 @@ pub enum SignedEntry {
         /// Heads body fields.
         #[serde(flatten)]
         body: HeadsBody,
-    },
-    /// Relays.
-    Relays {
-        /// Common signed header.
-        #[serde(flatten)]
-        header: EntryHeader,
-        /// Const namespace `"relays"`.
-        namespace: String,
-        /// Relays body fields.
-        #[serde(flatten)]
-        body: RelaysBody,
     },
     /// Snapshot.
     Snapshot {
@@ -338,12 +251,8 @@ impl SignedEntry {
         match self {
             Self::Birth { header, .. }
             | Self::Data { header, .. }
-            | Self::Bundle { header, .. }
             | Self::Grant { header, .. }
-            | Self::Schema { header, .. }
-            | Self::BlobDelete { header, .. }
             | Self::Heads { header, .. }
-            | Self::Relays { header, .. }
             | Self::Snapshot { header, .. } => header,
         }
     }
@@ -353,12 +262,8 @@ impl SignedEntry {
         match self {
             Self::Birth { header, .. }
             | Self::Data { header, .. }
-            | Self::Bundle { header, .. }
             | Self::Grant { header, .. }
-            | Self::Schema { header, .. }
-            | Self::BlobDelete { header, .. }
             | Self::Heads { header, .. }
-            | Self::Relays { header, .. }
             | Self::Snapshot { header, .. } => header,
         }
     }
@@ -369,12 +274,8 @@ impl SignedEntry {
         match self {
             Self::Birth { .. } => EntryKind::Birth,
             Self::Data { .. } => EntryKind::Data,
-            Self::Bundle { .. } => EntryKind::Bundle,
             Self::Grant { .. } => EntryKind::Grant,
-            Self::Schema { .. } => EntryKind::Schema,
-            Self::BlobDelete { .. } => EntryKind::BlobDelete,
             Self::Heads { .. } => EntryKind::Heads,
-            Self::Relays { .. } => EntryKind::Relays,
             Self::Snapshot { .. } => EntryKind::Snapshot,
         }
     }

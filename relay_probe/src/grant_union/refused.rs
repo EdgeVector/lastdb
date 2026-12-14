@@ -1,14 +1,11 @@
 //! What a relay refuses in the database of the grant union, and the read of a member's two
-//! devices: a member's `schema` and `bundle` entries (HTTP 403, as `admit` says), and an entry of
-//! a retired kind or a grant with a retired role (HTTP 400: neither is an entry).
+//! devices: an entry of a retired kind or a grant with a retired role (HTTP 400: neither is an
+//! entry). The kinds `schema` and `bundle` are gone from the entry type, so the probe no longer
+//! authors them to prove a refusal.
 
-use mutation_log::{
-    admit, author_bundle, author_schema, data_record, BundleBody, Hex32, Operation, Role,
-    SchemaBody, SignedEntry, StreamKind,
-};
+use mutation_log::{data_record, Role, SignedEntry, StreamKind};
 use relay_protocol::{LogRead, LogReadRequest, ReadItem};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 use super::{Member, Stage, LONG_GRANT_MS, NAMESPACE};
 use crate::chain::{Chain, Publisher};
@@ -74,46 +71,10 @@ impl Stage<'_> {
         Ok(read.len())
     }
 
-    /// A `write` member's `schema` entry and `bundle` entry are refused with HTTP 403: `admit`
-    /// refuses both. Its entry of a retired kind is refused with HTTP 400.
+    /// A member's entry of a retired kind is refused with HTTP 400.
     pub(super) async fn member_entries_refused(&self, member: &Member) -> Result<(), String> {
         let chain = Chain::new(new_device_id());
-        let ctx = member.ctx(self.database_id, &chain)?;
         let client = self.client(&member.actor, chain.device_id);
-        let schema = SchemaBody {
-            namespace: NAMESPACE.to_owned(),
-            definition: b"{}".to_vec(),
-        };
-        let schema =
-            author_schema(&ctx, &member.actor.signing_key, schema).map_err(|e| e.to_string())?;
-        let digest: [u8; 32] = Sha256::digest(b"bundle from a write member").into();
-        let bundle = BundleBody {
-            blob_sha256: Hex32::from_bytes(digest),
-            blob_size: 1,
-            change_count: 1,
-            grant_at_device: None,
-            grant_at_seq: None,
-        };
-        let bundle =
-            author_bundle(&ctx, &member.actor.signing_key, bundle).map_err(|e| e.to_string())?;
-        for (name, entry) in [("schema", &schema), ("bundle", &bundle)] {
-            let refused = admit(
-                &member.actor.node_key,
-                Some(&self.owner),
-                &self.grants,
-                now_ms(),
-                Operation::Deposit(entry),
-            )
-            .is_err();
-            if !refused {
-                return Err(format!("grant union: admit admits a member's {name} entry"));
-            }
-            expect_status(
-                &format!("a write member's {name} entry"),
-                403,
-                client.append(std::slice::from_ref(entry)).await,
-            )?;
-        }
         let proposal = member.proposal(self.database_id, &chain, "retired")?;
         expect_status(
             "a member's entry of the retired kind lease",

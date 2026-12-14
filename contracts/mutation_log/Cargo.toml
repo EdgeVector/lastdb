@@ -27,3 +27,11 @@ path = "src/lib.rs"
 test = false
 doctest = false
 bench = false
+
+# Prints the byte vectors of the unified protocol (`vectors/protocol.json`). The Contract
+# documents job of ci-required compares the output with the committed file.
+[[bin]]
+name = "protocol-vectors"
+path = "src/bin/protocol_vectors.rs"
+test = false
+bench = false

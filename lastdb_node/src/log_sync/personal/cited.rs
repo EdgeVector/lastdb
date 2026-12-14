@@ -35,7 +35,7 @@ use fold_db::fold_db_core::FoldDB;
 use fold_db::schema::types::SchemaError;
 use mutation_log::{
     entry_hash, AcceptedMeta, BookGrant, DeviceHead, DeviceId, EntryHash, GrantBody, Grantee,
-    IncorporatedFrom, NodeKey, RecordPosition, RelayUrl, SignedEntry,
+    IncorporatedFrom, NodeKey, RecordPosition, SignedEntry,
 };
 
 use super::Ctx;
@@ -191,17 +191,6 @@ pub(super) fn birth_row(birth: &SignedEntry) -> Result<LogRow, String> {
     })
 }
 
-/// The row of the owner's relay list.
-pub(super) fn relays_row(relays: &[RelayUrl]) -> Result<LogRow, String> {
-    Ok(LogRow {
-        key: RELAYS.to_owned(),
-        value: Some(
-            serde_json::to_vec(&codec::relays_to_disk(relays))
-                .map_err(|_| "cannot encode a relay list")?,
-        ),
-    })
-}
-
 /// The row of the owner's latest device heads.
 pub(super) fn heads_row(heads: &[DeviceHead]) -> Result<LogRow, String> {
     Ok(LogRow {
@@ -260,7 +249,7 @@ pub(in crate::log_sync) fn own_proposal_rows(
 /// owner's store: the rows a member replica keeps for the same entry. A grant
 /// leaves its cited row and its grant row; a `heads` entry marks each proposal in
 /// `declined` `not_accepted`, keeps its cited row, takes it out of the inbox and
-/// keeps the device heads; a relay list leaves the relay row.
+/// keeps the device heads.
 pub(in crate::log_sync) fn authored_rows(
     entry: &SignedEntry,
     hash: &EntryHash,
@@ -279,7 +268,6 @@ pub(in crate::log_sync) fn authored_rows(
             rows.push(heads_row(&body.publisher_heads)?);
             Ok(rows)
         }
-        SignedEntry::Relays { body, .. } => Ok(vec![relays_row(&body.relays)?]),
         _ => Ok(Vec::new()),
     }
 }

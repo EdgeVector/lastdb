@@ -20,20 +20,19 @@
 //!   former presence flag, kept so the signed bytes do not change) ·
 //!   when `renew_until_ms` is present, `2` u8 · `renew_until_ms` u64. A grant
 //!   without it keeps its original bytes.
-//! - **schema:** `namespace`(u16+utf8) · `definition`(u32+bytes, UTF-8 JSON)
-//! - **blob_delete:** `sha256`(32)
 //! - **heads:** tips (`u16` + `device_id`(32)·`writer_seq`(u64)·`entry_hash`(32)×)
 //! - **snapshot:** `manifest_sha256`(32) · `manifest_bytes`(u64) · through (`u16` count ≤ 1024,
 //!   ascending by (writer, device), each `device_id`(32)·`writer_seq`(u64)·`entry_hash`(32)·`order`(u64)).
 //!   If any writer differs from the publisher, bit 15 of the count is set and each position
 //!   starts with its 32-byte writer key. Publisher-only cuts retain their original signed bytes.
-//! - **relays:** urls (`u16` + per url `u16` len + utf8)
-//! - **bundle:** `blob_sha256`(32) · `blob_size`(u64) · `change_count`(u32) ·
-//!   `flags` u8 (bit2=`grant_at`) · grant optionals
+//!
+//! The kinds `bundle`, `schema`, `blob_delete` and `relays` had no writer in the product and
+//! are gone. This JSON-era encoding stays until step 3 of the unified protocol moves the node
+//! and the relays to frames ([`crate::read_frame`]); it is then deleted.
 
 use crate::entry::{
-    BundleBody, DataBody, DeviceHead, GrantBody, HeadsBody, IncorporatedFrom, MutationFileRef,
-    RelaysBody, SchemaBody, SignedEntry, SnapshotBody,
+    DataBody, DeviceHead, GrantBody, HeadsBody, IncorporatedFrom, MutationFileRef, SignedEntry,
+    SnapshotBody,
 };
 use crate::ids::Hex32;
 use crate::kinds::Grantee;
@@ -57,22 +56,11 @@ pub fn signed_bytes(entry: &SignedEntry) -> Result<Vec<u8>, EncodeError> {
     match entry {
         SignedEntry::Birth { body, .. } => encode_birth(&mut buf, body)?,
         SignedEntry::Data { body, .. } => encode_data(&mut buf, body)?,
-        SignedEntry::Bundle { body, .. } => encode_bundle(&mut buf, body)?,
         SignedEntry::Grant { body, .. } => encode_grant(&mut buf, body)?,
-        SignedEntry::Schema { body, .. } => encode_schema(&mut buf, body)?,
-        SignedEntry::BlobDelete { body, .. } => {
-            buf.extend_from_slice(body.sha256.as_bytes());
-        }
         SignedEntry::Heads { body, .. } => encode_heads(&mut buf, body)?,
-        SignedEntry::Relays { body, .. } => encode_relays(&mut buf, body)?,
         SignedEntry::Snapshot { body, .. } => encode_snapshot(&mut buf, h.node_key, body)?,
     }
     Ok(buf)
-}
-
-fn encode_schema(buf: &mut Vec<u8>, body: &SchemaBody) -> Result<(), EncodeError> {
-    put_str_u16(buf, &body.namespace)?;
-    put_bytes_u32(buf, &body.definition)
 }
 
 fn encode_seen_heads(buf: &mut Vec<u8>, heads: &[Hex32]) -> Result<(), EncodeError> {
@@ -96,24 +84,6 @@ fn encode_birth(buf: &mut Vec<u8>, body: &crate::entry::BirthBody) -> Result<(),
     buf.extend_from_slice(body.db_salt.as_bytes());
     let sig = decode_signature_b64url(&body.birth_signature)?;
     buf.extend_from_slice(&sig);
-    Ok(())
-}
-
-fn encode_bundle(buf: &mut Vec<u8>, body: &BundleBody) -> Result<(), EncodeError> {
-    buf.extend_from_slice(body.blob_sha256.as_bytes());
-    put_u64(buf, body.blob_size);
-    put_u32(buf, body.change_count);
-    let mut flags = 0u8;
-    if body.grant_at_device.is_some() || body.grant_at_seq.is_some() {
-        flags |= 0x04;
-    }
-    buf.push(flags);
-    if flags & 0x04 != 0 {
-        let device = body.grant_at_device.ok_or(EncodeError::GrantAtIncomplete)?;
-        let seq = body.grant_at_seq.ok_or(EncodeError::GrantAtIncomplete)?;
-        buf.extend_from_slice(&device.to_bytes());
-        put_u64(buf, seq);
-    }
     Ok(())
 }
 
@@ -225,22 +195,7 @@ fn encode_snapshot(
     Ok(())
 }
 
-fn encode_relays(buf: &mut Vec<u8>, body: &RelaysBody) -> Result<(), EncodeError> {
-    if body.relays.is_empty() || body.relays.len() > 32 {
-        return Err(EncodeError::BadRelaysCount);
-    }
-    put_u16(buf, body.relays.len() as u16);
-    for r in &body.relays {
-        put_str_u16(buf, &r.url)?;
-    }
-    Ok(())
-}
-
 fn put_u16(buf: &mut Vec<u8>, v: u16) {
-    buf.extend_from_slice(&v.to_be_bytes());
-}
-
-fn put_u32(buf: &mut Vec<u8>, v: u32) {
     buf.extend_from_slice(&v.to_be_bytes());
 }
 

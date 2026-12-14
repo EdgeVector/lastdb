@@ -95,10 +95,7 @@ pub(crate) async fn read(
         View::Relays | View::BootstrapRelay => {
             let urls: Vec<String> = cited::relays(&store)
                 .await
-                .map_err(|_| ChainError::Unconfirmed)?
-                .into_iter()
-                .map(|relay| relay.url)
-                .collect();
+                .map_err(|_| ChainError::Unconfirmed)?;
             if matches!(view, View::Relays) {
                 return Ok(DatabasesReply::Relays(DatabasesRelaysReply {
                     ok: true,

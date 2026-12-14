@@ -10,16 +10,8 @@ pub mod domain {
     pub const DATA: &str = "lastdb-mutation-v1";
     /// Grant domain.
     pub const GRANT: &str = "lastdb-grant-v1";
-    /// Schema declaration domain.
-    pub const SCHEMA: &str = "lastdb-schema-v1";
-    /// Blob delete domain.
-    pub const BLOB_DELETE: &str = "lastdb-blob-delete-v1";
     /// Publisher heads attestation domain.
     pub const HEADS: &str = "lastdb-heads-v1";
-    /// Publisher relay list domain.
-    pub const RELAYS: &str = "lastdb-relays-v1";
-    /// Multi-change bundle domain.
-    pub const BUNDLE: &str = "lastdb-bundle-v1";
     /// Snapshot domain.
     pub const SNAPSHOT: &str = "lastdb-snapshot-v1";
 }
@@ -33,33 +25,21 @@ pub enum EntryKind {
     Birth,
     /// Record mutation (direct or proposal).
     Data,
-    /// Encrypted multi-change batch, signed by the publisher.
-    Bundle,
     /// Grant of a role, optionally until a time. Grants only add.
     Grant,
-    /// Schema declaration for a namespace used by later data entries.
-    Schema,
-    /// Publisher blob reclaim marker.
-    BlobDelete,
     /// Publisher tip vector for hidden-entry detection.
     Heads,
-    /// Publisher-signed relay URL list.
-    Relays,
     /// Publisher-signed name of a database snapshot and the stream positions it covers.
     Snapshot,
 }
 
 impl EntryKind {
     /// Every kind this build knows, in the order of the wire documents.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 5] = [
         Self::Birth,
         Self::Data,
-        Self::Bundle,
         Self::Grant,
-        Self::Schema,
-        Self::BlobDelete,
         Self::Heads,
-        Self::Relays,
         Self::Snapshot,
     ];
 
@@ -69,12 +49,8 @@ impl EntryKind {
         match self {
             Self::Birth => "birth",
             Self::Data => "data",
-            Self::Bundle => "bundle",
             Self::Grant => "grant",
-            Self::Schema => "schema",
-            Self::BlobDelete => "blob_delete",
             Self::Heads => "heads",
-            Self::Relays => "relays",
             Self::Snapshot => "snapshot",
         }
     }
@@ -86,19 +62,13 @@ impl EntryKind {
     }
 
     /// The `namespace` every entry of this kind carries: the kind's own name. `None` for
-    /// `data` and `schema`, whose namespace is the application's (or
-    /// [`crate::SEALED_NAMESPACE`]) and is part of the signed bytes.
+    /// `data`, whose namespace is the application's (or [`crate::SEALED_NAMESPACE`]) and is
+    /// part of the signed bytes.
     #[must_use]
     pub const fn fixed_namespace(self) -> Option<&'static str> {
         match self {
-            Self::Data | Self::Schema => None,
-            Self::Birth
-            | Self::Bundle
-            | Self::Grant
-            | Self::BlobDelete
-            | Self::Heads
-            | Self::Relays
-            | Self::Snapshot => Some(self.wire()),
+            Self::Data => None,
+            Self::Birth | Self::Grant | Self::Heads | Self::Snapshot => Some(self.wire()),
         }
     }
 
@@ -108,12 +78,8 @@ impl EntryKind {
         match self {
             Self::Birth => domain::BIRTH,
             Self::Data => domain::DATA,
-            Self::Bundle => domain::BUNDLE,
             Self::Grant => domain::GRANT,
-            Self::Schema => domain::SCHEMA,
-            Self::BlobDelete => domain::BLOB_DELETE,
             Self::Heads => domain::HEADS,
-            Self::Relays => domain::RELAYS,
             Self::Snapshot => domain::SNAPSHOT,
         }
     }
@@ -123,13 +89,7 @@ impl EntryKind {
     pub const fn is_publisher_kind(self) -> bool {
         matches!(
             self,
-            Self::Birth
-                | Self::Grant
-                | Self::Schema
-                | Self::BlobDelete
-                | Self::Heads
-                | Self::Relays
-                | Self::Snapshot
+            Self::Birth | Self::Grant | Self::Heads | Self::Snapshot
         )
     }
 }

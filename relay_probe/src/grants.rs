@@ -1,7 +1,7 @@
 //! Grants against the relay, with entries a real node never sends.
 //!
 //! A `write` member whose grant has an end deposits a direct entry. The relay refuses a proposal
-//! from a `read` member, and a bundle entry and a `blob.put` from a `submit` member. Once the
+//! from a `read` member, and a `blob.put` from a `submit` member. Once the
 //! grant's end has passed the relay refuses the member's next `log.append` and `blob.put` with
 //! HTTP 403.
 //! Grants only add and there is no revoke; access ends only when `until_ms` passes. A node key
@@ -16,8 +16,8 @@
 
 use bytes::Bytes;
 use mutation_log::{
-    author_bundle, author_data, data_record, entry_hash, verify_entry_signature, AuthorCtx,
-    BundleBody, DatabaseId, DeviceId, Grantee, Hex32, NodeKey, Role, SignedEntry, StreamKind,
+    author_data, data_record, entry_hash, verify_entry_signature, AuthorCtx, DatabaseId, DeviceId,
+    Grantee, Hex32, NodeKey, Role, SignedEntry, StreamKind,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -84,7 +84,7 @@ impl Member {
 
 /// The member reads the publisher's root stream, checks every signature, finds its own `write`
 /// grant, and appends one direct entry. The relay refuses a proposal from a `read` member, and a
-/// bundle entry and a blob from a `submit` member.
+/// blob from a `submit` member.
 pub async fn propose_as_member(
     scene: &Scene<'_>,
     actor: Actor,
@@ -138,34 +138,9 @@ pub async fn propose_as_member(
     Ok(member)
 }
 
-/// A `submit` member is refused a bundle entry and a blob.
+/// A `submit` member is refused a blob.
 async fn submit_refusals(scene: &Scene<'_>, submit: &Actor) -> Result<(), String> {
-    let device = new_device_id();
-    let client = scene.client(submit, device);
-    let ctx = AuthorCtx {
-        database_id: scene.database_id,
-        node_key: submit.node_key,
-        device_id: device,
-        stream_head: None,
-        seen_heads: Vec::new(),
-        seen_lamports: Vec::new(),
-        authored_at_ms: now_ms(),
-    };
-    let blob: [u8; 32] = Sha256::digest(b"bundle from a submit member").into();
-    let body = BundleBody {
-        blob_sha256: Hex32::from_bytes(blob),
-        blob_size: 1,
-        change_count: 1,
-        grant_at_device: None,
-        grant_at_seq: None,
-    };
-    let bundle = author_bundle(&ctx, &submit.signing_key, body).map_err(|e| e.to_string())?;
-    refused(
-        "submit member",
-        "log.append of a bundle entry",
-        403,
-        client.append(std::slice::from_ref(&bundle)).await,
-    )?;
+    let client = scene.client(submit, new_device_id());
     let probe = Bytes::from_static(b"blob from a submit member");
     let digest: [u8; 32] = Sha256::digest(&probe).into();
     refused(

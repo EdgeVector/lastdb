@@ -322,7 +322,6 @@ pub fn document() -> serde_json::Value {
             path,
             revision_header: Some(answer_headers::REVISION),
             closed_entries: false,
-            bundle_caps: false,
         },
         &serde_json::to_value(schemars::schema_for!(Contract)).unwrap_or(serde_json::Value::Null),
     )

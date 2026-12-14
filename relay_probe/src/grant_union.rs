@@ -17,7 +17,7 @@
 //!
 //! Also here, because a node never sends them: the same batch of grants appended twice is
 //! stored once; a `write` member's direct entries on two devices come back from one read by writer;
-//! a member's `schema` and `bundle` entries are refused (HTTP 403); and an entry of a retired
+//! and an entry of a retired
 //! kind (`lease`) or a grant with a retired role (`revoked`) is refused as not an entry at all
 //! (HTTP 400), from the owner and from a member.
 
@@ -236,8 +236,6 @@ pub async fn prove(
         "bytes": blobs * BLOB_BYTES,
         "duplicate_batch_stored_once": true,
         "two_device_entries": two_devices,
-        "member_schema_refused": true,
-        "member_bundle_refused": true,
         "retired_kinds_refused": true,
         "renewed_stream_seq": stream_seq,
     }))

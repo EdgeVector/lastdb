@@ -62,16 +62,13 @@ pub(super) fn check(
         AcceptOutcome::Pending {
             reason: PendingReason::MissingSeenHead { .. },
         } => Ok(Verdict::Wait),
-        AcceptOutcome::Pending {
-            reason: PendingReason::BundleBlob { .. },
-        } => Ok(refused("a database takes no bundle entries")),
         outcome => otherwise(outcome, member_stream),
     }
 }
 
 /// Why an entry that passed `AcceptEntry` has no place in a stream of the
 /// database, if it has none. The owner signs every kind but a proposal; a member
-/// signs only proposals. A bundle and a schema entry of the old format are refused.
+/// signs only proposals.
 fn refusal(entry: &SignedEntry, owner: NodeKey) -> Option<&'static str> {
     let by_owner = entry.header().node_key == owner;
     match entry {
@@ -81,11 +78,7 @@ fn refusal(entry: &SignedEntry, owner: NodeKey) -> Option<&'static str> {
         SignedEntry::Data { body, .. } => (body.stream == StreamKind::Direct
             && body.namespace != SEALED_NAMESPACE)
             .then_some("a member's direct entry must be sealed"),
-        SignedEntry::Grant { .. }
-        | SignedEntry::Heads { .. }
-        | SignedEntry::Snapshot { .. }
-        | SignedEntry::Relays { .. }
-        | SignedEntry::BlobDelete { .. }
+        SignedEntry::Grant { .. } | SignedEntry::Heads { .. } | SignedEntry::Snapshot { .. }
             if by_owner =>
         {
             None

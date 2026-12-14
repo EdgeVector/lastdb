@@ -848,10 +848,6 @@ continues to serve earlier protocols while released nodes use them.
   absent field, and the kind's own name as the `namespace` of a kind that has a fixed one. The
   schema says the same (`additionalProperties: false` on every kind and on every object inside
   an entry).
-- A bundle entry's `blob_size` is at most `mutation_log::BUNDLE_BLOB_SIZE_MAX` (64 MiB) and its
-  `change_count` at most `mutation_log::BUNDLE_CHANGE_COUNT_MAX` (10,000). The schema carries
-  both as maximums, generated from the constants, and every relay refuses an entry over them with
-  `relay_protocol::check_bundle_caps` (400, naming the field).
 - The version of the contract is `relay_protocol::PROTOCOL` and nothing else. There is no
   revision within a protocol, and a relay announces none.
 - A relay stores the entry its writer signed, in its closed form, under a row that names its
