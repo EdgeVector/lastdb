@@ -6,6 +6,9 @@
 //! `busy` for a client timeout, `internal` for anything else. An owner route on a daemon of
 //! another build is `version_mismatch` (`build_check`).
 
+#[path = "../../../../lastdb_app_client/src/framing.rs"]
+mod framing;
+
 use lastdb_api::limits::headers::X_LASTDB_CLIENT;
 use lastdb_api::limits::sockets::OWNER_SOCKET_FILE_NAME;
 use lastdb_api::read::{ReadItem, ReadRequest, ReadResult};
@@ -136,7 +139,16 @@ impl Client {
         let target = format!("{path}{query}");
         let request = self.request_bytes(R::METHOD, &target, body)?;
         let response = self.exchange(&request, R::METHOD == Method::Get)?;
-        let (status, payload) = split_response(&response, R::PATH)?;
+        let mut fields = [httparse::EMPTY_HEADER; framing::MAX_HEADERS];
+        let reply = framing::parse(&response, &mut fields).map_err(|err| {
+            Error::new(
+                ErrorCode::Internal,
+                format!("invalid {} response: {err}", R::PATH),
+            )
+        })?;
+        let status = reply.status;
+        drop(reply.headers);
+        let payload = reply.body.as_ref();
         if let Some(reply) = R::decode_for(original, status, payload) {
             return reply.map_err(|error| {
                 Error::new(
@@ -311,23 +323,6 @@ fn socket_error(socket: &Path, op: &str, err: &std::io::Error, timeout: Duration
         ErrorCode::Internal,
         format!("failed to {op} at {}: {err}", socket.display()),
     )
-}
-
-/// The status code and the body of one HTTP response.
-fn split_response<'a>(response: &'a [u8], route: &str) -> Result<(u16, &'a [u8]), Error> {
-    let bad = |what: &str| Error::new(ErrorCode::Internal, format!("the {route} response {what}"));
-    let end = response
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .ok_or_else(|| bad("has no body"))?;
-    let head = std::str::from_utf8(&response[..end]).map_err(|_| bad("headers are not UTF-8"))?;
-    let status = head
-        .lines()
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .and_then(|code| code.parse::<u16>().ok())
-        .ok_or_else(|| bad("has no status line"))?;
-    Ok((status, &response[end + 4..]))
 }
 
 /// The query string of a `Body::Query` request: each present scalar member as `name=value`.

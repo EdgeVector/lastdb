@@ -14,6 +14,7 @@
 //! `GET /d/{address}` on the environment's `mailbox_origin`
 //! (`lastdb_node/environments.json` and runtime DEV configuration).
 
+use mailbox_limits::{MAX_DELIVER_OBJECT_BYTES, MAX_MAILBOX_OBJECT_BYTES};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -26,14 +27,14 @@ pub const MAILBOX_VOUCHER_PATH: &str = "/mailbox/v1/voucher";
 pub const MAILBOX_INVITE_UPLOAD_PATH: &str = "/mailbox/v1/invite-upload";
 /// Presigned PUT lifetime, in seconds.
 pub const PRESIGN_TTL_SECONDS: u64 = 300;
-/// Mailbox object cap. Same number as `encrypted_mailbox::MAX_MAILBOX_OBJECT_BYTES`.
-pub const MAX_MAILBOX_UPLOAD_BYTES: u64 = 64 * 1024;
+/// Mailbox object cap shared with the encrypted mailbox contract.
+pub const MAX_MAILBOX_UPLOAD_BYTES: u64 = MAX_MAILBOX_OBJECT_BYTES as u64;
 /// Invite voucher lifetime cap, in milliseconds. Same 24-hour invite end.
 pub const MAX_VOUCHER_LIFETIME_MS: u64 = 24 * 60 * 60 * 1000;
 /// Clock-skew leeway above [`MAX_VOUCHER_LIFETIME_MS`] accepted during voucher registration.
 pub const VOUCHER_CLOCK_SKEW_MS: u64 = 5 * 60 * 1000;
-/// Cap for a deliver object. Same number as `encrypted_mailbox::MAX_DELIVER_OBJECT_BYTES`.
-pub const MAX_DELIVER_UPLOAD_BYTES: u64 = 10 * 1024 * 1024;
+/// Cap for a deliver object, in bytes.
+pub const MAX_DELIVER_UPLOAD_BYTES: u64 = MAX_DELIVER_OBJECT_BYTES as u64;
 /// `field` of a [`crate::error::CloudErrorCode::RateLimited`] refusal when the storage quota,
 /// not the hourly upload count, is spent.
 pub const QUOTA_BYTES_FIELD: &str = "quota.bytes";

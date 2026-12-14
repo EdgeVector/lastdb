@@ -69,7 +69,7 @@ def send_unix_request(socket_path, method, path, body=None, headers=None, *, tim
     """One HTTP exchange over a node socket: (status, raw, headers, elapsed_ms, request_bytes).
 
     Every exchange is checked against scripts/lib/lastdb_contract.py: the
-    request and the reply. unchecked=True is the one path for a body that
+    request and the reply. unchecked=True is the one path for a request that
     breaks the contract on purpose (a proof that the node refuses it): the
     request is not checked, and the reply must be an error status with a
     contract ErrorEnvelope. A caller that checks the exchange itself passes

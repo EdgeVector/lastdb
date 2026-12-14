@@ -41,8 +41,9 @@ PATH_ATTR_RE = re.compile(r'#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]')
 
 CRATE_ALLOWED_DEPS: dict[str, frozenset[str]] = {
     "disk_format": frozenset({"schemars", "serde", "serde_json"}),
-    "encrypted_mailbox": frozenset({"app_identity_crypto", "base64", "mutation_log", "serde", "serde_json", "sha2", "subtle", "thiserror", "zeroize"}),
-    "lastdb_cloud_api": frozenset({"openapi_emit", "schemars", "serde", "serde_json", "usage_events"}),
+    "encrypted_mailbox": frozenset({"app_identity_crypto", "base64", "mailbox_limits", "mutation_log", "serde", "serde_json", "sha2", "subtle", "thiserror", "zeroize"}),
+    "lastdb_cloud_api": frozenset({"mailbox_limits", "openapi_emit", "schemars", "serde", "serde_json", "usage_events"}),
+    "mailbox_limits": frozenset(),
     "lastdb_api": frozenset({"schemars", "serde", "serde_json"}),
     "lastdb_api_openapi": frozenset({"disk_format", "lastdb_api", "lastdb_cloud_api", "openapi_emit", "schemars", "serde_json"}),
     "mutation_log": frozenset({"app_identity_crypto", "base64", "schemars", "serde", "serde_json", "sha2", "thiserror"}),

@@ -109,7 +109,7 @@ def bound_capability_socket(app, tag, kept=False):
         operations = sorted(name for name, route in contract.ROUTES.items() if route["surface"] == "app")
         require(feature_status == 200 and features["operations"] == operations,
                 "feature discovery must list exactly the app operations")
-        owner_status, owner_ver = _sock_json(sock, "GET", "/api/version", app_id=app_id)
+        owner_status, owner_ver = _sock_json(sock, "GET", "/api/version", app_id=app_id, expect_refusal=True)
         require(owner_status == 404 and (owner_ver.get("error") or {}).get("code") == "not_found",
                 f"an app socket served the owner route /api/version: {owner_status} {owner_ver!r}")
     wrong_status, wrong = _sock_json(parent_sock, "POST", "/app/version", {}, expect_refusal=True)

@@ -10,6 +10,7 @@ description = "Encrypted mailbox and Deliver contract: addresses, links, envelop
 app_identity_crypto = { path = "../../app_identity_crypto" }
 base64 = { workspace = true }
 mutation_log = { path = "../mutation_log" }
+mailbox_limits = { path = "../mailbox_limits" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

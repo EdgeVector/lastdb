@@ -232,7 +232,7 @@ def check_reply(operation_id, status, reply, request=None):
 def check_outgoing(method, path, request, headers=None):
     """Validate the actual target, declared headers and payload before opening a socket."""
     operation_id = operation_for(method, path)
-    check_headers(operation_id, headers, transport=True)
+    check_headers(operation_id, headers)
     return operation_id, check_request(operation_id, request)
 
 def decode_reply(operation_id, request, status, raw):

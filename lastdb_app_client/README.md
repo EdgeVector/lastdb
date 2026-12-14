@@ -10,7 +10,7 @@ documents of the [`lastdb_api`](https://docs.rs/lastdb_api) contract crate and w
 `$OUT_DIR/generated.rs`: one method for each route of the app socket and the owner socket, and one
 for each action of `/app/x/databases` and `/app/x/mailbox` (`databases_create_action`,
 `mailbox_sign_action`, ...). The TypeScript SDK `@lastdb/app-sdk` has the same methods. The only
-hand-written code is `src/http.rs`, which moves the bytes of one request over the socket.
+hand-written code is `src/http.rs` and `framing.rs`, which moves the bytes of one request over the socket.
 
 The generated client is not committed. Inside the LastDB workspace `build.rs` reads
 `contracts/snapshots/lastdb-app-api.openapi.json` and `lastdb-owner-api.openapi.json`. A
