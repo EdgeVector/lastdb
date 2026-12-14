@@ -6,12 +6,12 @@ depends on whether its two sides are released together.
 
 | Contract | Number | Snapshot | Rule |
 |---|---|---|---|
-| Owner socket and CLI | `API_VERSION` | owner document, socket surface | 1 |
+| Owner socket | `API_VERSION` | owner document | 1 |
 | Home | `HOME_FORMAT` | disk format manifest, schema ids | 1 |
 | App socket | `APP_API_VERSION` | app document | 2 |
 | Relay | `relay_protocol::PROTOCOL` | relay document | 2 |
 | Cloud API | `CLOUD_API_VERSION` | cloud document | 2 |
-| Frozen commands | `APP_API_VERSION` | `cli` of the socket surface | 2 (`contract_cli.py`) |
+| Frozen commands | additive only | `cli` of the socket surface | 2 (`contract_cli.py`) |
 
 Rule 1 (one build, or stored bytes): the snapshot changed if and only if the number
 changed. The number itself is left out of the comparison where the snapshot repeats it.
@@ -24,8 +24,8 @@ A number only rises. There is no label and no run without a base commit.
 
 The SDK release rule: the major version of `@lastdb/app-sdk`, `lastdb_app_client` and
 `lastdb_api` is `APP_API_VERSION`, the client names its `lastdb_api` exactly, and when
-`API_VERSION` or the app document shape changes the three package versions advance
-(the client is generated from both documents, and `lastdb_api` holds both sockets' types).
+the app document changes all three packages advance. An owner-only change advances
+only the shared Rust types and the exact workspace dependency on them.
 An app checks `app_api_version` only, so it does not have to move with them.
 """
 
@@ -61,7 +61,7 @@ OWNER_DOC = "lastdb-owner-api.openapi.json"
 DISK_MANIFEST = "disk-format.manifest.json"
 # (label, number, rule, snapshot files). Every snapshot belongs to exactly one contract.
 CONTRACTS = (
-    ("Owner socket and CLI", "API_VERSION", 1, (OWNER_DOC, SURFACE_SNAPSHOT)),
+    ("Owner socket", "API_VERSION", 1, (OWNER_DOC,)),
     ("Home", "HOME_FORMAT", 1, ("disk-format.manifest.json", "schema-ids.json")),
     ("App socket", "APP_API_VERSION", 2, (APP_DOC,)),
     ("Relay", "PROTOCOL", 2, ("lastdb-cloud-relay.openapi.json",)),
@@ -113,10 +113,9 @@ def _without_number(filename: str, doc):
         return doc
     if filename == OWNER_DOC:
         info = {k: v for k, v in (doc.get("info") or {}).items() if k != "version"}
-        return {**doc, "info": info}
-    if filename == SURFACE_SNAPSHOT:
-        # `cli` is the frozen command list: rule 2, in `scripts/ci/contract_cli.py`.
-        return {k: v for k, v in doc.items() if k not in ("api_version", "cli")}
+        # Publishing checks use the same distinction between prose and wire
+        # shapes for both sockets. Regeneration still compares every byte.
+        return _shape({**doc, "info": info})
     if filename == DISK_MANIFEST:
         versions = dict(doc.get("versions") or {})
         number = versions.pop("HOME_FORMAT", None)
@@ -201,8 +200,7 @@ def _changed_files(base: str, files: tuple[str, ...], rule: int) -> list[str]:
     return found
 
 
-def check_contract(base: str, label: str, name: str, rule: int, files: tuple[str, ...],
-                   cli_changes: list[str]) -> tuple[bool, str]:
+def check_contract(base: str, label: str, name: str, rule: int, files: tuple[str, ...]) -> tuple[bool, str]:
     """One contract against the base commit: rule 1 or rule 2 for its own number."""
     head = head_number(name)
     if head is None:
@@ -211,9 +209,9 @@ def check_contract(base: str, label: str, name: str, rule: int, files: tuple[str
     prior = base_number(name, base)
     changed = _changed_files(base, files, rule)
     if name == "APP_API_VERSION":
-        changed += changed_behaviors(base) + cli_changes
+        changed += changed_behaviors(base)
     shown = ", ".join(changed[:12]) + (f" and {len(changed) - 12} more" if len(changed) > 12 else "")
-    what = "snapshot" if rule == 1 else "existing shape"
+    what = "snapshot shape" if rule == 1 else "existing shape"
     if prior is None:
         # The number is new in this change: there is nothing to compare it with yet.
         if rule == 2 and changed:
@@ -226,7 +224,7 @@ def check_contract(base: str, label: str, name: str, rule: int, files: tuple[str
         return False, f"{name} {prior} -> {head}"
     if changed and head == prior:
         print(
-            f"::error::{label}: {'the snapshot changed' if rule == 1 else 'an existing shape changed or went away'} "
+            f"::error::{label}: {'the snapshot shape changed' if rule == 1 else 'an existing shape changed or went away'} "
             f"but {name} did not. Set {name} to {prior + 1} in {NUMBERS[name][0]} in the same change"
             + ("" if rule == 1 else ", or add a new path, schema or action and leave what exists as it is")
             + f". Changed: {shown}"
@@ -249,10 +247,15 @@ def check_version_rules(base: str, snapshot_files: tuple[str, ...],
                         cli_changes: list[str]) -> list[tuple[str, str, int, bool, str]]:
     """(label, number, rule, ok, note) for each contract."""
     owned = [name for _label, _number, _rule, files in CONTRACTS for name in files]
-    if sorted(owned) != sorted(snapshot_files):
-        raise SystemExit("check_contracts: every snapshot must belong to exactly one contract")
-    return [(label, name, rule, *check_contract(base, label, name, rule, files, cli_changes))
-            for label, name, rule, files in CONTRACTS]
+    if sorted([*owned, SURFACE_SNAPSHOT]) != sorted(snapshot_files):
+        raise SystemExit("check_contracts: unclassified or missing snapshot")
+    results = [(label, name, rule, *check_contract(base, label, name, rule, files))
+               for label, name, rule, files in CONTRACTS]
+    for change in cli_changes:
+        print(f"::error::Frozen CLI: {change}. Preserve this command and add a new form.")
+    results.append(("Frozen CLI", "additive only", 2, not cli_changes,
+                    f"{len(cli_changes)} breaking changes"))
+    return results
 
 
 def package_version(path: str, text: str | None) -> str | None:
@@ -275,7 +278,7 @@ def _release_key(version: str) -> tuple:
 
 
 def check_sdk_release_rule(base: str) -> tuple[bool, str]:
-    """SDK majors are APP_API_VERSION; owner changes and new app shapes publish the packages."""
+    """SDK majors are APP_API_VERSION; owner-only changes require only the shared Rust types."""
     head_api = api_version(_read_path(VERSION_RS))
     head_app_api = head_number("APP_API_VERSION")
     head_npm = package_version(NPM_PACKAGE, _read_path(NPM_PACKAGE))
@@ -322,7 +325,6 @@ def check_sdk_release_rule(base: str) -> tuple[bool, str]:
     current = _json((SNAP_DIR / APP_DOC).read_text(encoding="utf-8"))
     # Additions keep the app major but still require published clients that expose them.
     app_changed = not json_equal(_shape(previous), _shape(current))
-    requires_release = head_api != base_api or app_changed
     problems = []
     for path, version in (
         (NPM_PACKAGE, head_npm),
@@ -332,6 +334,7 @@ def check_sdk_release_rule(base: str) -> tuple[bool, str]:
         old = package_version(path, git_show(base, path))
         if old is None:
             continue
+        requires_release = app_changed or (path == API_CRATE_TOML and head_api != base_api)
         if version == old and not requires_release:
             continue
         try:

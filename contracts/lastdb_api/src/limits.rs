@@ -30,10 +30,12 @@ pub mod sockets {
 
     /// How a client finds the node's socket and the app id it acts as.
     ///
+    /// An explicit path takes precedence. Otherwise use
     /// 1. `path_env` (`LASTDB_SOCKET_PATH`) when set and not empty. The launcher sets it to
     ///    the app's capability socket for a launched app.
-    /// 2. Else `<home>/owner_socket`, where `<home>` is `home_env` (`LASTDB_HOME`) when set and
-    ///    not empty, else `default_home` under the user's home directory (`HOME`).
+    /// 2. `<home>/app_socket` for Rust and TypeScript `AppClient`, or `<home>/owner_socket`
+    ///    for owner and legacy clients. Use nonempty `home_env` (`LASTDB_HOME`) for the home,
+    ///    else `default_home` under the user's home directory (`HOME`).
     ///
     /// A leading `~/` in either variable is the user's home directory. The app id a client
     /// sends as `X-LastDB-App` is the caller's choice, else `app_env` (`LASTDB_APP`) when set

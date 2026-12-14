@@ -1,7 +1,7 @@
 /// A connection to a node's Unix socket. Each call opens the socket, sends one request and
 /// reads the reply, so a `Client` is cheap to clone and share between threads.
 #[derive(Debug, Clone)]
-pub struct Client {
+pub struct SocketClient<const OWNER: bool> {
     socket: PathBuf,
     client_name: String,
     app_id: Option<String>,
@@ -9,14 +9,25 @@ pub struct Client {
     retry: Retry,
 }
 
-impl Client {
-    /// Find the socket by [`socket_path`] and name this client (`X-LastDB-Client`). The app id
+/// App socket methods only. Defaults to the app socket.
+pub type AppClient = SocketClient<false>;
+/// Administrative and app methods. Defaults to the owner socket.
+pub type OwnerClient = SocketClient<true>;
+/// Existing callers retain the original combined client.
+pub type Client = OwnerClient;
+
+impl<const OWNER: bool> SocketClient<OWNER> {
+    /// Resolve the selected socket (honoring the launcher path) and name this client (`X-LastDB-Client`). The app id
     /// is [`app_id`].
     ///
     /// # Errors
     /// [`Error::NoSocket`] when the path is unknown or no socket is there.
     pub fn connect(client_name: &str) -> Result<Self> {
-        let socket = socket_path()?;
+        let socket = if OWNER {
+            socket_path()?
+        } else {
+            resolve_socket(SOCKET_RULE.app_socket)?
+        };
         if !socket.exists() {
             return Err(Error::NoSocket(format!(
                 "nothing at {}; set {}",
@@ -164,6 +175,10 @@ impl Client {
             run += 1;
         }
     }
+}
+
+impl SocketClient<true> {
+@@OWNER_METHODS@@
 }
 
 mod routes {

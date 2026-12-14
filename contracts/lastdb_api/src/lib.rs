@@ -12,7 +12,7 @@
 //! - [`route::ROUTES`] lists every route. Each route is a marker type that implements
 //!   [`Route`] with its method, path, request type and reply type.
 //! - Any change to a type here changes the generated OpenAPI documents. A change to the
-//!   owner document or the socket surface bumps [`API_VERSION`] in the same change. A change
+//!   shape of the owner document bumps [`API_VERSION`] in the same change. A change
 //!   to something that exists in the app document bumps [`APP_API_VERSION`]; an addition
 //!   does not. There is no supported range and no compatibility shape.
 //!

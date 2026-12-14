@@ -1,5 +1,11 @@
 # @lastdb/app-sdk
 
+Use `connectApp()` for app operations and `connectOwner()` for administrative tools.
+The original `connect()` and `LastDbClient` retain access to both method sets.
+Both honor the launcher socket. Without an explicit socket, app clients select
+the app socket and owner clients select the owner socket. The node enforces
+permissions on each socket.
+
 The runtime SDK for LastDB apps. A dependency-free TypeScript client over a
 node's Unix socket.
 
@@ -57,11 +63,11 @@ warnings; it never blocks on them.
 ## Quickstart
 
 ```ts
-import { connect } from '@lastdb/app-sdk';
+import { connectApp } from '@lastdb/app-sdk';
 
-// Uses socketPath when passed, else LASTDB_SOCKET_PATH, else owner.sock inside
+// Uses socketPath when passed, else LASTDB_SOCKET_PATH, else apps.sock inside
 // LASTDB_HOME (default ~/.lastdb). The app id defaults to LASTDB_APP.
-const db = connect({ appId: 'my-app' });
+const db = connectApp({ appId: 'my-app' });
 await db.checkVersion();
 
 await db.write({
@@ -83,7 +89,7 @@ if (page !== undefined && 'records' in page) {
 }
 ```
 
-`connect()` throws a `TransportError` when no socket is at the path; `new LastDbClient(options)`
+`connectApp()` throws a `TransportError` when no socket is at the path; `new AppClient(options)`
 checks nothing until the first call.
 
 ## Run a local org
@@ -103,7 +109,7 @@ The owner, writer, contributor and reader are real nodes. Each gets a fresh
 identity, its own home and app state, and uses the CLI's bundled loopback relay.
 Python 3 is required. Once People is available, setup and sync run locally.
 
-Run one app in each terminal. The ordinary `connect({appId})` selects that
+Run one app in each terminal. The ordinary `connectApp({appId})` selects that
 terminal's node. Use `process.env.LASTDB_DEV_DATABASE_ID` as the `database`
 on each read and write. There is no global change of active identity.
 A `writer` holds a `write` grant and writes directly as `applied` on its own
@@ -175,7 +181,7 @@ the database with the `database` field of each read, write and action, or omit i
 default database.
 
 ```ts
-const root = connect({ appId: 'photos' });
+const root = connectApp({ appId: 'photos' });
 const { database } = await root.databasesCreateAction({ action: 'create', name: 'photo-drafts' });
 const { results: [album] } = await root.read({
   reads: [{ database: database.id, schema: 'photos/Album', key: { hash: 'vacation' } }],

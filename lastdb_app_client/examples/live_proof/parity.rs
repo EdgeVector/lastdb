@@ -235,7 +235,7 @@ fn idempotent(key: &str) -> CallOptions {
 }
 
 pub fn grants_and_publication() -> Result<(), String> {
-    let client = Client::connect("grants-proof").map_err(|e| text(&e))?;
+    let client = lastdb_app_client::AppClient::connect("grants-proof").map_err(|e| text(&e))?;
     let created = client
         .databases_create_action(
             &DatabasesCreateRequest {

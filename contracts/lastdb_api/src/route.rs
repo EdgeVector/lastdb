@@ -140,7 +140,8 @@ use crate::sdk_routes::{
 use crate::version::{AppFeaturesReply, AppVersionReply};
 use crate::write::{WritePending, WriteReply, WriteRequest, WriteResult};
 
-routes! {
+database_routes! {
+    {
     // App routes.
     ReadRoute: App Post "/app/read", "read",
         Json(ReadRequest) => ReadReply,
@@ -260,126 +261,65 @@ routes! {
         headers [],
         "Mint a share link for a database.";
 
-    // Owner routes: the default database.
-    ListSchemasRoute: Owner Get "/api/schemas", "listSchemas",
+    }
+    // The same operation on the default database and on a named database.
+    ListSchemasRoute, DatabaseListSchemasRoute: Get "/schemas", "listSchemas", "databaseListSchemas",
         Query(ListSchemasQuery) => SchemasListReply,
         headers [],
         "List loaded schemas.";
-    GetSchemaRoute: Owner Get "/api/schema/{name}", "getSchema",
+    GetSchemaRoute, DatabaseGetSchemaRoute: Get "/schema/{name}", "getSchema", "databaseGetSchema",
         None(NoRequest) => SchemaDetailReply,
         headers [],
         "Read one schema and its alternate-key fill states.";
-    AppsDeclareSchemaRoute: Owner Post "/api/apps/declare-schema", "appsDeclareSchema",
+    AppsDeclareSchemaRoute, DatabaseAppsDeclareSchemaRoute: Post "/apps/declare-schema", "appsDeclareSchema", "databaseAppsDeclareSchema",
         Json(AppDeclareSchemaRequest) => AppDeclareSchemaReply,
         headers [APP_HEADER],
         "Declare an app-owned schema.";
-    SeedSystemSchemaRoute: Owner Post "/api/schemas/seed-system", "seedSystemSchema",
+    SeedSystemSchemaRoute, DatabaseSeedSystemSchemaRoute: Post "/schemas/seed-system", "seedSystemSchema", "databaseSeedSystemSchema",
         Json(SeedSystemSchemaRequest) => SeedSystemSchemaReply,
         headers [],
         "Seed a system schema.";
-    DropSchemaRoute: Owner Post "/api/schemas/drop", "dropSchema",
+    DropSchemaRoute, DatabaseDropSchemaRoute: Post "/schemas/drop", "dropSchema", "databaseDropSchema",
         Json(DropSchemaRequest) => DropSchemaReply,
         headers [],
         "Drop a schema or all schemas owned by an app.";
-    AdminShedRoute: Owner Post "/api/admin/shed", "adminShed",
+    AdminShedRoute, DatabaseAdminShedRoute: Post "/admin/shed", "adminShed", "databaseAdminShed",
         None(NoRequest) => AdminShedReply,
         headers [],
         "Run immediate retention shedding.";
-    DbSchemasRoute: Owner Get "/api/db/schemas", "dbSchemas",
+    DbSchemasRoute, DatabaseDbSchemasRoute: Get "/db/schemas", "dbSchemas", "databaseDbSchemas",
         None(NoRequest) => DbSchemasReply,
         headers [],
         "Report physical schema storage statistics.";
-    DbFlushRoute: Owner Post "/api/db/flush", "dbFlush",
+    DbFlushRoute, DatabaseDbFlushRoute: Post "/db/flush", "dbFlush", "databaseDbFlush",
         None(NoRequest) => DbFlushReply,
         headers [],
         "Flush pending native storage writes to disk.";
-    DbCleanupStatusRoute: Owner Get "/api/db/cleanup", "dbCleanupStatus",
+    DbCleanupStatusRoute, DatabaseDbCleanupStatusRoute: Get "/db/cleanup", "dbCleanupStatus", "databaseDbCleanupStatus",
         None(NoRequest) => DbCleanupReply,
         headers [],
         "Read native disk cleanup status.";
-    DbCleanupRequestRoute: Owner Post "/api/db/cleanup", "dbCleanupRequest",
+    DbCleanupRequestRoute, DatabaseDbCleanupRequestRoute: Post "/db/cleanup", "dbCleanupRequest", "databaseDbCleanupRequest",
         OptionalJson(DbCleanupRequest) => DbCleanupReply,
         headers [],
         "Trigger native disk cleanup.";
-    DbNativeStatusGetRoute: Owner Get "/api/db/native-status", "dbNativeStatusGet",
+    DbNativeStatusGetRoute, DatabaseDbNativeStatusGetRoute: Get "/db/native-status", "dbNativeStatusGet", "databaseDbNativeStatusGet",
         None(NoRequest) => DbNativeStatusReply,
         headers [],
         "Read native disk pack status.";
-    DbNativeStatusPostRoute: Owner Post "/api/db/native-status", "dbNativeStatusPost",
+    DbNativeStatusPostRoute, DatabaseDbNativeStatusPostRoute: Post "/db/native-status", "dbNativeStatusPost", "databaseDbNativeStatusPost",
         OptionalJson(DbNativeStatusRequest) => DbNativeStatusReply,
         headers [],
         "Read native disk pack status with optional timing diagnostics.";
-    DbDeleteLedgerRoute: Owner Get "/api/db/delete-ledger", "dbDeleteLedger",
+    DbDeleteLedgerRoute, DatabaseDbDeleteLedgerRoute: Get "/db/delete-ledger", "dbDeleteLedger", "databaseDbDeleteLedger",
         Query(DeleteLedgerQuery) => DbDeleteLedgerReply,
         headers [],
         "List recent record delete tombstones.";
-    DbSchemaRetentionRoute: Owner Post "/api/db/schema-retention", "dbSchemaRetention",
+    DbSchemaRetentionRoute, DatabaseDbSchemaRetentionRoute: Post "/db/schema-retention", "dbSchemaRetention", "databaseDbSchemaRetention",
         Json(DbSchemaRetentionRequest) => DbSchemaRetentionReply,
         headers [],
         "Inspect or update schema TTL retention policy.";
-    DbAlternateIndexRoute: Owner Post "/api/db/alternate-index", "dbAlternateIndex",
-        Json(DbAlternateIndexRequest) => DbAlternateIndexReply,
-        headers [],
-        "Check or rebuild alternate-key rows.";
-
-    // Owner routes: one named database.
-    DatabaseListSchemasRoute: Owner Get "/api/databases/{database}/schemas", "databaseListSchemas",
-        Query(ListSchemasQuery) => SchemasListReply,
-        headers [],
-        "List loaded schemas.";
-    DatabaseGetSchemaRoute: Owner Get "/api/databases/{database}/schema/{name}", "databaseGetSchema",
-        None(NoRequest) => SchemaDetailReply,
-        headers [],
-        "Read one schema and its alternate-key fill states.";
-    DatabaseAppsDeclareSchemaRoute: Owner Post "/api/databases/{database}/apps/declare-schema", "databaseAppsDeclareSchema",
-        Json(AppDeclareSchemaRequest) => AppDeclareSchemaReply,
-        headers [APP_HEADER],
-        "Declare an app-owned schema.";
-    DatabaseSeedSystemSchemaRoute: Owner Post "/api/databases/{database}/schemas/seed-system", "databaseSeedSystemSchema",
-        Json(SeedSystemSchemaRequest) => SeedSystemSchemaReply,
-        headers [],
-        "Seed a system schema.";
-    DatabaseDropSchemaRoute: Owner Post "/api/databases/{database}/schemas/drop", "databaseDropSchema",
-        Json(DropSchemaRequest) => DropSchemaReply,
-        headers [],
-        "Drop a schema or all schemas owned by an app.";
-    DatabaseAdminShedRoute: Owner Post "/api/databases/{database}/admin/shed", "databaseAdminShed",
-        None(NoRequest) => AdminShedReply,
-        headers [],
-        "Run immediate retention shedding.";
-    DatabaseDbSchemasRoute: Owner Get "/api/databases/{database}/db/schemas", "databaseDbSchemas",
-        None(NoRequest) => DbSchemasReply,
-        headers [],
-        "Report physical schema storage statistics.";
-    DatabaseDbFlushRoute: Owner Post "/api/databases/{database}/db/flush", "databaseDbFlush",
-        None(NoRequest) => DbFlushReply,
-        headers [],
-        "Flush pending native storage writes to disk.";
-    DatabaseDbCleanupStatusRoute: Owner Get "/api/databases/{database}/db/cleanup", "databaseDbCleanupStatus",
-        None(NoRequest) => DbCleanupReply,
-        headers [],
-        "Read native disk cleanup status.";
-    DatabaseDbCleanupRequestRoute: Owner Post "/api/databases/{database}/db/cleanup", "databaseDbCleanupRequest",
-        OptionalJson(DbCleanupRequest) => DbCleanupReply,
-        headers [],
-        "Trigger native disk cleanup.";
-    DatabaseDbNativeStatusGetRoute: Owner Get "/api/databases/{database}/db/native-status", "databaseDbNativeStatusGet",
-        None(NoRequest) => DbNativeStatusReply,
-        headers [],
-        "Read native disk pack status.";
-    DatabaseDbNativeStatusPostRoute: Owner Post "/api/databases/{database}/db/native-status", "databaseDbNativeStatusPost",
-        OptionalJson(DbNativeStatusRequest) => DbNativeStatusReply,
-        headers [],
-        "Read native disk pack status with optional timing diagnostics.";
-    DatabaseDbDeleteLedgerRoute: Owner Get "/api/databases/{database}/db/delete-ledger", "databaseDbDeleteLedger",
-        Query(DeleteLedgerQuery) => DbDeleteLedgerReply,
-        headers [],
-        "List recent record delete tombstones.";
-    DatabaseDbSchemaRetentionRoute: Owner Post "/api/databases/{database}/db/schema-retention", "databaseDbSchemaRetention",
-        Json(DbSchemaRetentionRequest) => DbSchemaRetentionReply,
-        headers [],
-        "Inspect or update schema TTL retention policy.";
-    DatabaseDbAlternateIndexRoute: Owner Post "/api/databases/{database}/db/alternate-index", "databaseDbAlternateIndex",
+    DbAlternateIndexRoute, DatabaseDbAlternateIndexRoute: Post "/db/alternate-index", "dbAlternateIndex", "databaseDbAlternateIndex",
         Json(DbAlternateIndexRequest) => DbAlternateIndexReply,
         headers [],
         "Check or rebuild alternate-key rows.";

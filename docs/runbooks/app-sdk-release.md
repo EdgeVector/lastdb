@@ -12,8 +12,10 @@ The SDKs speak exactly one `app_api_version` and carry no supported range, so
 there is no older-node compatibility proof. `Client.checkVersion` /
 `check_version` refuses a node whose `app_api_version` differs; `api_version` is
 not compared. The SDK major version is `APP_API_VERSION`. The contracts gate
-(`scripts/ci/check_contracts.py`) requires all three packages to advance when the
-owner version changes or the app contract gains or changes a shape. An additive
+(`scripts/ci/check_contracts.py`) requires all three packages to advance for an
+app contract shape change. An owner-only version change advances the shared Rust
+types and updates their exact dependency pin. It does not require publishing
+either client. Publish a client release when distributing new owner methods. An additive
 app change keeps the same app major. Apps can keep using their existing SDK
 until they need the new operation. CI checks the generated clients against the
 node from the same commit.
@@ -61,7 +63,7 @@ remove it after the first publish. Do not leave a long-lived publish token after
 
 ## Release the SDK
 
-1. Raise the TypeScript package version in `lastdb_app_sdk/package.json` and
+1. For a client release, raise the TypeScript package version in `lastdb_app_sdk/package.json` and
    `package-lock.json`. Use the same version in `lastdb_app_client/Cargo.toml`
    and its `Cargo.lock` entry. For an owner version change or app shape change,
    also raise the version in `contracts/lastdb_api/Cargo.toml`, update its lock

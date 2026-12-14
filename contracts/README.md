@@ -19,13 +19,14 @@ commit. There are no break-glass labels and no compatibility modes.
 | Contract | The two sides | Number | Snapshot | Rule |
 |---|---|---|---|---|
 | App socket | an installed app, the node | `APP_API_VERSION` | `lastdb-app-api.openapi.json` | 2 |
-| Owner socket and CLI | the `lastdb` CLI, the daemon (one build) | `API_VERSION` | `lastdb-owner-api.openapi.json`, `lastdb-api-surface.json` | 1 |
+| Owner socket | the `lastdb` CLI, the daemon (one build) | `API_VERSION` | `lastdb-owner-api.openapi.json` | 1 |
 | Relay and signed entry | a node, LastDB Cloud; a node and another member's node, through stored entries | `relay_protocol::PROTOCOL` | `lastdb-cloud-relay.openapi.json` | 2 |
 | Cloud API | a node or CLI, LastDB Cloud | `CLOUD_API_VERSION` | `lastdb-cloud.openapi.json` | 2 |
 | Home | a node and its own disk | `HOME_FORMAT` | `disk-format.manifest.json`, `schema-ids.json` | 1 |
 
 - **Rule 1** (the two sides are one build, or the bytes are stored): the snapshot changed if and
-  only if the number changed.
+  only if the number changed. Both sockets exclude description text from the version
+  decision. Regeneration compares every byte, including prose.
 - **Rule 2** (the two sides are released apart): what exists never changes. A new path, schema or
   action is an addition and needs no new number. A change to anything that exists, or a removal,
   needs a higher number, and a higher number without such a change is refused. `description` text
@@ -52,6 +53,11 @@ Who checks which number:
   path prefix.
 - **A node and its home**: `lastdb upgrade` refuses a home of another `HOME_FORMAT`. A new format
   is never opened in place; it is a move to a new home. There is no migration code.
+
+The supplementary `lastdb-api-surface.json` contains only app behavior promises and
+frozen command definitions. Read routes, capabilities, extensions and versions from
+the corresponding OpenAPI documents. A default and a named database operation share
+one declaration. Both paths retain their operation IDs and database selection rules.
 
 ## App paths and release boundaries
 
@@ -137,8 +143,8 @@ registry app.
    and the OpenAPI snapshot read both from there. The closed crates are `lastdb_api`,
    `lastdb_cloud_api`, `relay_protocol`, `encrypted_mailbox`, and the signed proposal documents of
    `mutation_log`.
-3. **One version per contract:** a change to `lastdb-owner-api.openapi.json` or the socket
-   surface bumps `API_VERSION` in the same change; a change to something that exists in
+3. **One version per contract:** a shape change to `lastdb-owner-api.openapi.json`
+   bumps `API_VERSION` in the same change; a change to something that exists in
    `lastdb-app-api.openapi.json` bumps `APP_API_VERSION` (see [The five contracts](#the-five-contracts)).
    `lastdb_api` has no old formats, no fallbacks, no minimum supported versions and no
    compatibility shims.
@@ -202,9 +208,8 @@ LastDB provides grants and the mailbox. Sharing belongs to the app that does it.
   `lastdb-api-surface.json` as `cli`, and the gate (`scripts/ci/contract_cli.py`) compares it
   with the base commit. A frozen command, its arguments, its exit codes, its `--json` types
   and the schemas of those types do not change. A new frozen command and a new argument that
-  is not required need no number. Any other difference needs a higher `APP_API_VERSION`, the
-  number an outside caller follows. The gate evaluates the CLI and the app API together.
-  A breaking change to either requires the increase even if the other stays unchanged.
+  is not required need no number. CI rejects incompatible CLI changes independently
+  of the app and owner versions. Keep the old form and introduce a new command.
 - The CLI and the daemon are one build. Before its first owner route on a socket, the CLI
   reads `GET /api/version` once; when `api_version` differs it ends with the typed
   `version_mismatch` that names both builds. The home copy and the upgrade steps work across

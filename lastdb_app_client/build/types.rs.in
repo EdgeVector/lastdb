@@ -57,11 +57,15 @@ fn expand_home(path: &str) -> PathBuf {
 /// # Errors
 /// [`Error::NoSocket`] when no variable names a socket and `HOME` is not set.
 pub fn socket_path() -> Result<PathBuf> {
+    resolve_socket(SOCKET_RULE.owner_socket)
+}
+
+fn resolve_socket(default_socket: &str) -> Result<PathBuf> {
     if let Some(path) = variable(SOCKET_RULE.path_env) {
         return Ok(expand_home(&path));
     }
     if let Some(home) = variable(SOCKET_RULE.home_env) {
-        return Ok(expand_home(&home).join(SOCKET_RULE.owner_socket));
+        return Ok(expand_home(&home).join(default_socket));
     }
     let home = user_home().ok_or_else(|| {
         Error::NoSocket(format!(
@@ -69,7 +73,7 @@ pub fn socket_path() -> Result<PathBuf> {
             SOCKET_RULE.path_env, SOCKET_RULE.home_env
         ))
     })?;
-    Ok(home.join(SOCKET_RULE.default_home).join(SOCKET_RULE.owner_socket))
+    Ok(home.join(SOCKET_RULE.default_home).join(default_socket))
 }
 
 /// The app id the launcher set (`LASTDB_APP`), trimmed, when set and not empty.

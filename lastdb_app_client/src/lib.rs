@@ -15,9 +15,9 @@
 //! before a failed part). A transport failure is never sent again.
 //!
 //! ```ignore
-//! use lastdb_app_client::{CallOptions, Client, ReadRequest};
+//! use lastdb_app_client::{AppClient, CallOptions, ReadRequest};
 //!
-//! let client = Client::connect("my-app")?;
+//! let client = AppClient::connect("my-app")?;
 //! let reply = client.read(&ReadRequest { reads }, &CallOptions::NONE)?;
 //! ```
 //!

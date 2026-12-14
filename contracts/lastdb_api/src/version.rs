@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the owner socket and the CLI of one LastDB build.
 ///
-/// Any change to the owner document or the socket surface changes this number in the same
+/// Any change to the owner document shape changes this number in the same
 /// change, and the number changes with nothing else. The `lastdb` CLI and the daemon are one
 /// build and agree on it. Nothing outside that build compares it: an app and an SDK check
 /// [`APP_API_VERSION`] only.

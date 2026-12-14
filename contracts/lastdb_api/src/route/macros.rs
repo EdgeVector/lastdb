@@ -73,7 +73,7 @@ macro_rules! route_query_schema {
 
 macro_rules! routes {
     ($(
-        $marker:ident: $surface:ident $method:ident $path:literal, $id:literal,
+        $marker:ident: $surface:ident $method:ident $path:expr, $id:literal,
         $body:ident($req:ident) => $reply:ident $([$($status:literal $ok:ident),+])?,
         headers [$($header:expr),*],
         $(batch $bfield:literal => $breply:literal max $blimit:ident $(sum $bsum:literal)?,)?
@@ -159,6 +159,29 @@ macro_rules! routes {
         pub fn query_schema(operation_id: &str) -> Option<schemars::Schema> {
             $( route_query_schema!(operation_id, $id, $body, $req); )+
             None
+        }
+    };
+}
+
+// Keep the published marker names, operation IDs and route order. Only the
+// database selector differs between the two paths of each operation.
+macro_rules! database_routes {
+    ({ $($single:tt)* } $(
+        $default:ident, $named:ident: $method:ident $suffix:literal, $id:literal, $named_id:literal,
+        $body:ident($req:ident) => $reply:ident,
+        headers $headers:tt,
+        $summary:literal;
+    )+) => {
+        routes! {
+            $($single)*
+            $(
+                $default: Owner $method concat!("/api", $suffix), $id,
+                    $body($req) => $reply, headers $headers, $summary;
+            )+
+            $(
+                $named: Owner $method concat!("/api/databases/{database}", $suffix), $named_id,
+                    $body($req) => $reply, headers $headers, $summary;
+            )+
         }
     };
 }

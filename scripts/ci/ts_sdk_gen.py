@@ -633,11 +633,15 @@ function expandHome(path: string): string {
  * in `~/.lastdb` ({@link SOCKET_RULE}).
  */
 export function resolveSocketPath(env: Env = process.env): string {
+  return socketPathFor(env, SOCKET_RULE.ownerSocket);
+}
+
+function socketPathFor(env: Env, defaultSocket: string): string {
   const explicit = env[SOCKET_RULE.pathEnv];
   if (explicit !== undefined && explicit.length > 0) return expandHome(explicit);
   const home = env[SOCKET_RULE.homeEnv];
   const base = home !== undefined && home.length > 0 ? expandHome(home) : join(homedir(), SOCKET_RULE.defaultHome);
-  return join(base, SOCKET_RULE.ownerSocket);
+  return join(base, defaultSocket);
 }
 
 /** The app id the launcher set (`LASTDB_APP`), or `undefined`. */
@@ -871,7 +875,7 @@ function describe(error: unknown): string {
 }
 
 /** A client of one node socket. Cheap: each call opens the socket, sends one request and reads the reply. */
-export class LastDbClient {
+export class AppClient {
   /** The socket this client talks to. */
   readonly socketPath: string;
   /** The app id sent as `X-LastDB-App`, or `undefined` to send none. */
@@ -880,12 +884,12 @@ export class LastDbClient {
   readonly clientName: string;
   private readonly timeoutMs: number;
   private readonly retry: RetryPolicy;
-  private readonly options: ClientOptions;
+  protected readonly options: ClientOptions;
 
   constructor(options: ClientOptions = {}) {
     const env = options.env ?? process.env;
     this.options = options;
-    this.socketPath = options.socketPath ?? resolveSocketPath(env);
+    this.socketPath = options.socketPath ?? socketPathFor(env, SOCKET_RULE.appSocket);
     this.appId = options.appId === null || options.appId?.trim() === '' ? undefined : (nonEmpty(options.appId) ?? resolveAppId(env));
     this.clientName = nonEmpty(options.clientName) ?? this.appId ?? 'lastdb-app-sdk';
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -893,8 +897,8 @@ export class LastDbClient {
   }
 
   /** The same client with another app id; `null` or `''` sends none. */
-  withAppId(appId: string | null): LastDbClient {
-    return new LastDbClient({ ...this.options, socketPath: this.socketPath, appId });
+  withAppId(appId: string | null): AppClient {
+    return new AppClient({ ...this.options, socketPath: this.socketPath, appId });
   }
 
   /**
@@ -951,7 +955,7 @@ export class LastDbClient {
     if (problem !== null) throw new ContractMismatchError(`${route.id} request: ${problem}`, 0, request);
   }
 
-  private async call<T>(
+  protected async call<T>(
     route: RouteFact,
     params: { readonly [name: string]: string },
     request: unknown,
@@ -1178,14 +1182,39 @@ export class LastDbClient {
   }
 }
 
-/** A client for the socket the options or the environment name. A {@link TransportError} when no socket is there. */
-export function connect(options: ClientOptions = {}): LastDbClient {
-  const client = new LastDbClient(options);
+/** Administrative operations on the owner socket, which also serves app routes. */
+export class LastDbClient extends AppClient {
+  constructor(options: ClientOptions = {}) {
+    super({ ...options, socketPath: options.socketPath ?? resolveSocketPath(options.env) });
+  }
+
+  override withAppId(appId: string | null): LastDbClient {
+    return new LastDbClient({ ...this.options, socketPath: this.socketPath, appId });
+  }
+
+@@OWNER_METHODS@@
+}
+
+export { LastDbClient as OwnerClient };
+
+function connected<T extends AppClient>(client: T): T {
   if (!existsSync(client.socketPath)) {
     throw new TransportError(`no LastDB socket at ${client.socketPath}; set ${SOCKET_RULE.pathEnv} or pass socketPath`);
   }
   return client;
 }
+
+/** Only app operations. Use the launcher socket or the app socket in the selected home. */
+export function connectApp(options: ClientOptions = {}): AppClient {
+  return connected(new AppClient(options));
+}
+
+/** An administrative client. The original connect() entry point keeps its behavior. */
+export function connect(options: ClientOptions = {}): LastDbClient {
+  return connected(new LastDbClient(options));
+}
+
+export { connect as connectOwner };
 '''
 
 
@@ -1335,8 +1364,9 @@ def render_client(model):
         f"  /** `{h['name']}`. */\n  {h['ts_option']}?: string;" for h in model["caller_headers"]
     )
     caller_options = "[" + ", ".join(ts_literal(h["ts_option"]) for h in model["caller_headers"]) + "]"
-    methods, facts = [], []
+    by_surface, facts = {"app": [], "owner": []}, []
     for op in model["operations"]:
+        methods = by_surface[op["surface"]]
         facts.append(route_fact(op, schemas))
         if op["body"] == "query":
             request_type = qualify(ts_query_type(op), schemas)
@@ -1351,7 +1381,7 @@ def render_client(model):
         "SOCKET_RULE", "Env", "resolveSocketPath", "resolveAppId", "LastDbError", "TransportError",
         "ContractMismatchError", "NodeVersionError", "RetryPolicy", "RETRY_POLICY", "NO_RETRY",
         "RETRYABLE_CODES", "AppApiError", "apiError", "SplitCallError", "contractMismatch",
-        "ClientOptions", "CallerHeaders", "CallOptions", "LastDbClient", "connect",
+        "ClientOptions", "CallerHeaders", "CallOptions", "LastDbClient", "connect", "AppClient", "OwnerClient", "connectApp", "connectOwner",
     }
     if exported & statics:
         fail("client", "an error class has the name of a client export: " + ", ".join(sorted(exported & statics)))
@@ -1369,7 +1399,8 @@ def render_client(model):
         CLIENT_REST.replace("@@CALLER_FIELDS@@", caller_fields)
         .replace("@@TIMEOUT_MS@@", str(retry["timeout_ms"]))
         .replace("@@CALLER_OPTIONS@@", caller_options)
-        .replace("@@METHODS@@", "\n\n".join(methods))
+        .replace("@@METHODS@@", "\n\n".join(by_surface["app"]))
+        .replace("@@OWNER_METHODS@@", "\n\n".join(by_surface["owner"]))
     )
     parts = [
         header("").rstrip("\n"),

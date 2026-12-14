@@ -266,7 +266,7 @@ def write_summary(rows: list[tuple[str, str, str, str]],
         lines.append(f"| {label} | `{name}` | {rule} | {'pass' if ok else 'FAIL'} ({note}) |")
     lines += [
         "",
-        "Rule 1: the snapshot changed if and only if the number changed. "
+        "Rule 1: the snapshot shape changed if and only if the number changed. "
         "Rule 2: what exists never changes; additions need no new number.",
         "",
         f"SDK release rule: {'pass' if sdk_ok else 'FAIL'} ({sdk_note})",
@@ -323,12 +323,12 @@ def main() -> int:
         (label, filename, deltas[filename], "match" if matched.get(filename) else "MISMATCH")
         for filename, label, _cmd in CRATE_SNAPSHOTS
     ]
-    rows.append(("LastDB Socket Surface", SURFACE_SNAPSHOT, deltas[SURFACE_SNAPSHOT],
+    rows.append(("App behaviors and frozen CLI", SURFACE_SNAPSHOT, deltas[SURFACE_SNAPSHOT],
                  "current" if surface_ok else "FAIL"))
     rows.append(("OpenAPI and disk schemas", "versions, operations, references, closed records and route labels", "n/a", "pass" if docs_ok else "FAIL"))
     rows.append(("SDK interface", "method sets + versions", "n/a", "pass" if sdk_ok else "FAIL"))
     rows.append(("Disk format manifest", "stored types + constants", "n/a", "pass" if disk_ok else "FAIL"))
-    rows.append(("SDK release rule", "major = APP_API_VERSION, app shape or owner version change requires newer packages", "n/a",
+    rows.append(("SDK release rule", "major = APP_API_VERSION, app shape advances all packages, owner alone advances the Rust types", "n/a",
                  "pass" if sdk_release_ok else "FAIL"))
     rows.append(("Cloud status decode", "decode_json_reply", "n/a",
                  "pass" if cloud_decode_ok else "FAIL"))
