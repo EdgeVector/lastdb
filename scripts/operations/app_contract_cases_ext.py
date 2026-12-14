@@ -50,11 +50,11 @@ def ext_manifests():
     ]
 
 
-def _sock_json(sock: Path, method: str, path: str, body=None, app_id=None):
+def _sock_json(sock: Path, method: str, path: str, body=None, app_id=None, *, expect_refusal=False):
     headers = {"Content-Type": "application/json", "X-LastDB-Client": "app-contract-ext"}
     if app_id is not None:
         headers["X-LastDB-App"] = app_id
-    status, raw, *_ = send_unix_request(sock, method, path, body, headers, timeout=60)
+    status, raw, *_ = send_unix_request(sock, method, path, body, headers, timeout=60, unchecked=expect_refusal)
     return status, json.loads(raw)
 
 
@@ -112,7 +112,7 @@ def bound_capability_socket(app, tag, kept=False):
         owner_status, owner_ver = _sock_json(sock, "GET", "/api/version", app_id=app_id)
         require(owner_status == 404 and (owner_ver.get("error") or {}).get("code") == "not_found",
                 f"an app socket served the owner route /api/version: {owner_status} {owner_ver!r}")
-    wrong_status, wrong = _sock_json(parent_sock, "POST", "/app/version", {})
+    wrong_status, wrong = _sock_json(parent_sock, "POST", "/app/version", {}, expect_refusal=True)
     require(wrong_status == 400 and (wrong.get("error") or {}).get("code") == "invalid_request",
             f"a known path with another method was not 400 invalid_request: {wrong_status} {wrong!r}")
     parent_client = _bound_app(app.node, parent_sock)

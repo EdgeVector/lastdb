@@ -36,6 +36,7 @@ ALLOWED = {
 }
 PROSE = {"description", "title", "default", "examples"}
 SCHEMA_PREFIX = "#/components/schemas/"
+TARGET = Path(__file__).with_name("python_contract_target.py")
 RUNTIME = Path(__file__).with_name("python_contract_runtime.py")
 
 
@@ -88,6 +89,13 @@ def resolve(document, node, where):
     return target
 
 
+def store_schema(schemas, name, schema, where):
+    """Shared definitions must agree as JSON, including boolean constants."""
+    previous = schemas.setdefault(name, schema)
+    if previous is not schema and json.dumps(previous, sort_keys=True) != json.dumps(schema, sort_keys=True):
+        fail(where, f"component {name} differs between the app and owner documents")
+
+
 def body_schema(document, node, where, schemas):
     """The component name of a JSON body, or None when the body is not JSON.
 
@@ -105,8 +113,7 @@ def body_schema(document, node, where, schemas):
         fail(where, "an inline body schema must sit in a response component")
     name = "response:" + shared.rsplit("/", 1)[1]
     stripped = strip(schema, where)
-    if schemas.setdefault(name, stripped) != stripped:
-        fail(where, f"response {name} differs between the app and owner documents")
+    store_schema(schemas, name, stripped, where)
     return name
 
 
@@ -115,20 +122,23 @@ def operation_entry(document, surface, method, path, operation, security_headers
     entry = {
         "surface": surface, "method": method.upper(), "path": path,
         "request": None, "request_required": False,
-        "path_params": [], "query": {}, "headers": sorted(security_headers),
+        "path_params": {}, "query": {}, "headers": {h.lower(): {"type": "string"} for h in security_headers},
+        "required_query": [], "required_headers": [],
         "replies": {}, "action_replies": {}, "batch_limit": operation.get("x-lastdb-batch-limit"),
     }
     for param in operation.get("parameters") or []:
         param = resolve(document, param, where)
         place, name = param.get("in"), param.get("name")
-        if place == "path":
-            entry["path_params"].append(name)
-        elif place == "query":
-            entry["query"][name] = strip(param.get("schema") or {}, f"{where} query {name}")
-        elif place == "header":
-            entry["headers"] = sorted(set(entry["headers"]) | {name})
-        else:
+        field = {"path": "path_params", "query": "query", "header": "headers"}.get(place)
+        if field is None:
             fail(where, f"unsupported parameter location {place!r}")
+        key = name.lower() if place == "header" else name
+        schema = strip(param.get("schema", {}), f"{where} {place} {name}")
+        if place == "query" and schema.get("type") not in ("string", "boolean", "integer"):
+            fail(where, f"unsupported query type for {name}")
+        entry[field][key] = schema
+        if place != "path" and param.get("required"):
+            entry["required_" + field].append(key)
     if "requestBody" in operation:
         request = operation["requestBody"]
         entry["request"] = body_schema(document, request, where + " request", schemas)
@@ -143,9 +153,7 @@ def operation_entry(document, surface, method, path, operation, security_headers
 def merge_schemas(schemas, document, label):
     for name, schema in ((document.get("components") or {}).get("schemas") or {}).items():
         stripped = strip(schema, f"{label} {name}")
-        if name in schemas and schemas[name] != stripped:
-            fail(label, f"component {name} differs between the app and owner documents")
-        schemas[name] = stripped
+        store_schema(schemas, name, stripped, label)
 
 
 def load():
@@ -271,6 +279,7 @@ def render(data):
     for name, value in data.items():
         lines.append(f"{name} = {pprint.pformat(value, width=110, sort_dicts=True)}\n")
     lines.append(tail)
+    lines.append("\n" + TARGET.read_text(encoding="utf-8"))
     return "".join(lines)
 
 
@@ -278,7 +287,7 @@ def inputs():
     """The files the generated module is made from; it is stale when one is newer."""
     return (
         [ROOT / rel for _surface, rel in SOURCES]
-        + [ROOT / CLOUD_SOURCE, Path(__file__).resolve(), RUNTIME]
+        + [ROOT / CLOUD_SOURCE, Path(__file__).resolve(), RUNTIME, TARGET]
     )
 
 

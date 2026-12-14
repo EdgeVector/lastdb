@@ -78,6 +78,9 @@ def send_unix_request(socket_path, method, path, body=None, headers=None, *, tim
     payload = body
     if payload is not None and not isinstance(payload, (bytes, bytearray)):
         payload = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    checked = None
+    if contract_check and not unchecked:
+        checked = _contract().check_outgoing(method, path, payload, headers)
     connection = UnixConnection(socket_path, timeout=timeout)
     started = time.perf_counter_ns()
     try:
@@ -90,8 +93,11 @@ def send_unix_request(socket_path, method, path, body=None, headers=None, *, tim
         connection.close()
     if unchecked:
         _contract().check_refusal(method, path, response.status, raw)
-    elif contract_check and (max_bytes is None or len(raw) <= max_bytes):
-        _contract().check_exchange(method, path, payload, response.status, raw)
+    elif checked is not None:
+        if max_bytes is not None and len(raw) > max_bytes:
+            raise _contract().ContractError(f"{method} {path}: reply exceeds {max_bytes} bytes")
+        operation_id, decoded = checked
+        _contract().decode_reply(operation_id, decoded, response.status, raw)
     return response.status, raw, reply_headers, elapsed_ms, len(payload or b"")
 
 

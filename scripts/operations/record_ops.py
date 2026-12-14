@@ -37,7 +37,7 @@ def check(node):
     ]})
     require(status == 403 and reply.get("error", {}).get("code") == "permission_denied",
             f"ops proof refused write was not permission_denied: {status} {reply!r}")
-    status, reply = app_call(apps, "GET", "/api/query", None)
+    status, reply = app_call(apps, "GET", "/api/query", None, unchecked=True)
     require(status == 404 and reply.get("error", {}).get("code") == "not_found",
             f"ops proof deleted route was not not_found: {status} {reply!r}")
     status, reply = app_call(apps, "POST", "/app/x/databases", {"action": "list"})
@@ -76,11 +76,11 @@ def check(node):
           flush=True)
 
 
-def app_call(sock, method, path, body):
+def app_call(sock, method, path, body, *, unchecked=False):
     # Look up the wrapped sender at call time, after the schema install.
     status, raw, _, _, _ = record_app_api_calls.send_unix_request(
         sock, method, path, body,
-        {"Content-Type": "application/json", "X-LastDB-App": APP})
+        {"Content-Type": "application/json", "X-LastDB-App": APP}, unchecked=unchecked)
     try:
         reply = json.loads(raw) if raw else {}
     except json.JSONDecodeError as error:

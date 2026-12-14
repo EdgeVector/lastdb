@@ -16,6 +16,7 @@
 /scripts/ci/ts_sdk_gen.py @shiba4life @iceh6
 /scripts/ci/python_contract.py @shiba4life @iceh6
 /scripts/ci/python_contract_runtime.py @shiba4life @iceh6
+/scripts/ci/python_contract_target.py @shiba4life @iceh6
 /scripts/lints/contract_use.py @shiba4life @iceh6
 /scripts/lints/contract_scripts.py @shiba4life @iceh6
 /scripts/lints/docs_contract.py @shiba4life @iceh6
