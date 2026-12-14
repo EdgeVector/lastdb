@@ -36,6 +36,18 @@ pub trait Route {
     /// The success reply type.
     type Reply;
 
+    /// Decode a success in the context of its original request.
+    fn decode_for(
+        _request: &Self::Request,
+        status: u16,
+        payload: &[u8],
+    ) -> Option<serde_json::Result<Self::Reply>>
+    where
+        Self::Reply: serde::de::DeserializeOwned,
+    {
+        Self::decode_success(status, payload)
+    }
+
     /// Decode the body type declared for this status. None means no such success.
     fn decode_success(status: u16, payload: &[u8]) -> Option<serde_json::Result<Self::Reply>>
     where
@@ -152,10 +164,12 @@ routes! {
     DatabasesRoute: App Post "/app/x/databases", "databases",
         Json(DatabasesRequest) => DatabasesReply,
         headers [APP_HEADER, IDEMPOTENCY_HEADER],
+        action decode_reply,
         "Database administration and schema metadata, one action per call.";
     MailboxRoute: App Post "/app/x/mailbox", "mailbox",
         Json(MailboxRequest) => MailboxReply,
         headers [APP_HEADER],
+        action decode_reply,
         "App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension.";
     AppFeaturesRoute: App Get "/app/features", "appFeatures",
         None(NoRequest) => AppFeaturesReply,

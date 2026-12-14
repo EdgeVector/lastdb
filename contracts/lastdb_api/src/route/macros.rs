@@ -78,6 +78,7 @@ macro_rules! routes {
         headers [$($header:expr),*],
         $(batch $bfield:literal => $breply:literal max $blimit:ident $(sum $bsum:literal)?,)?
         $(retry $item_retry:ident,)?
+        $(action $decode:ident,)?
         $summary:literal;
     )+) => {
         $(
@@ -106,6 +107,25 @@ macro_rules! routes {
                 };
                 type Request = $req;
                 type Reply = $reply;
+                $(
+                    fn decode_for(request: &$req, status: u16, payload: &[u8]) -> Option<serde_json::Result<$reply>> {
+                        Self::INFO.responses.iter().any(|r| r.status.parse::<u16>().ok() == Some(status))
+                            .then(|| request.$decode(payload))
+                    }
+                )?
+                $(
+                    fn decode_for(request: &$req, status: u16, payload: &[u8]) -> Option<serde_json::Result<$reply>> {
+                        Self::decode_success(status, payload).map(|parsed| {
+                            parsed.and_then(|reply| {
+                                if request.matches_reply(&reply) {
+                                    Ok(reply)
+                                } else {
+                                    Err(serde::de::Error::custom(concat!("reply inconsistent with submitted ", $bfield)))
+                                }
+                            })
+                        })
+                    }
+                )?
                 $(
                     fn decode_success(status: u16, payload: &[u8]) -> Option<serde_json::Result<Self::Reply>> {
                         $(

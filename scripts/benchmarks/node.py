@@ -48,8 +48,9 @@ def fill_revisions(send, mutations):
     reads = [v1.point(mutations[index]["schema"], mutations[index]["key"]) for index in drafts]
     current = []
     for start in range(0, len(reads), v1.READ_LIMIT):
-        reply = v1.reply_body(send("/app/read", contract.read_request(reads[start:start + v1.READ_LIMIT]), receipt=True))
-        for index, page in enumerate(contract.check_reply("read", 200, reply)["results"]):
+        request = contract.read_request(reads[start:start + v1.READ_LIMIT])
+        reply = v1.reply_body(send(contract.route("read")["path"], request, receipt=True))
+        for index, page in enumerate(contract.check_reply("read", 200, reply, request)["results"]):
             if "error" in page:
                 raise RuntimeError(f"/app/read item {index}: {page['error']}")
             current.append(page["records"])

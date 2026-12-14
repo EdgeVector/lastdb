@@ -796,6 +796,11 @@ interface BatchFact {
   readonly schema: string;
 }
 
+interface PendingWriteFact {
+  readonly status: string;
+  readonly field: string;
+}
+
 interface RouteFact {
   readonly id: string;
   readonly method: 'GET' | 'POST';
@@ -807,6 +812,9 @@ interface RouteFact {
   readonly responses: { readonly [status: string]: string };
   readonly headers: readonly HeaderFact[];
   readonly batch: BatchFact | null;
+  readonly pendingWrite: PendingWriteFact | null;
+  /** Reply schema selected by the request action for a generic action route. */
+  readonly actions: { readonly [action: string]: { readonly request: string; readonly reply: string } };
   /** `x-lastdb-item-retry`: a failed item of the batch list is sent again on its own. */
   readonly itemRetry: boolean;
 }
@@ -951,12 +959,26 @@ export class LastDbClient {
     action?: { readonly request: string; readonly reply: string },
   ): Promise<T> {
     const headers = this.headers(route, options);
-    const reply = await this.send(route, params, request, headers, options, action);
+    const selectedAction = action ?? this.actionFor(route, request);
+    const reply = await this.send(route, params, request, headers, options, selectedAction);
     const batch = route.batch;
-    if (route.itemRetry && action === undefined && batch !== null && isPlainObject(request)) {
+    if (route.itemRetry && selectedAction === undefined && batch !== null && isPlainObject(request)) {
       return (await this.retryItems(route, params, request, reply, batch, headers, options)) as T;
     }
     return reply as T;
+  }
+
+  /** Select the action reply from the request and contract metadata. */
+  private actionFor(
+    route: RouteFact,
+    request: unknown,
+  ): { readonly request: string; readonly reply: string } | undefined {
+    if (Object.keys(route.actions).length === 0 || !isPlainObject(request)) return undefined;
+    const name = request.action;
+    if (typeof name !== 'string' || !Object.prototype.hasOwnProperty.call(route.actions, name)) {
+      throw new ContractMismatchError(`${route.id} request names an action absent from the contract`, 0, request);
+    }
+    return route.actions[name];
   }
 
   /** One call: a list over its limit is split, and the reply is checked against the contract. */
@@ -983,7 +1005,48 @@ export class LastDbClient {
     }
     const problem = contractMismatch(action?.reply ?? schema, body);
     if (problem !== null) throw new ContractMismatchError(`${route.id} reply: ${problem}`, status, body);
+    this.checkBatchReply(route, request, body, status);
+    this.checkPendingWrite(route, request, body, status);
     return body;
+  }
+
+  /** A pending write carries one mutation and no file links. */
+  private checkPendingWrite(route: RouteFact, request: unknown, reply: unknown, status: number): void {
+    const pending = route.pendingWrite;
+    if (pending === null || String(status) !== pending.status) return;
+    const mutations = isPlainObject(request) ? request[pending.field] : undefined;
+    if (!Array.isArray(mutations) || mutations.length !== 1) {
+      throw new ContractMismatchError(`${route.id}: a pending write must contain exactly one mutation`, status, request);
+    }
+    const mutation = mutations[0];
+    if (isPlainObject(mutation) && ['file', 'inline_file'].some((field) => mutation[field] !== undefined)) {
+      throw new ContractMismatchError(`${route.id}: a pending write cannot contain a file`, status, reply);
+    }
+  }
+
+  /** Check the result count for each unsplit or retried list call. */
+  private checkBatchReply(route: RouteFact, request: unknown, reply: unknown, status: number): void {
+    const batch = route.batch;
+    if (batch === null || String(status) !== batch.status || !isPlainObject(request)) return;
+    const submitted = request[batch.field];
+    const returned = isPlainObject(reply) ? reply[batch.replyField] : undefined;
+    if (!Array.isArray(submitted) || !Array.isArray(returned) || returned.length !== submitted.length) {
+      throw new ContractMismatchError(
+        `${route.id}: the reply result count does not match the ${batch.field} request count`,
+        status,
+        reply,
+      );
+    }
+    if (batch.sumField !== undefined) {
+      const count = isPlainObject(reply) ? reply[batch.sumField] : undefined;
+      if (!Number.isSafeInteger(count) || count !== submitted.length) {
+        throw new ContractMismatchError(
+          `${route.id}: ${batch.sumField} does not match the ${batch.field} request count`,
+          status,
+          reply,
+        );
+      }
+    }
   }
 
   /**
@@ -1044,6 +1107,7 @@ export class LastDbClient {
         }
         const problem = contractMismatch(batch.schema, body);
         if (problem !== null) throw new ContractMismatchError(`${route.id} reply: ${problem}`, status, body);
+        this.checkBatchReply(route, part, body, status);
         reply = body as { [key: string]: unknown };
       } catch (error) {
         throw new SplitCallError(`${route.id}: the part from item ${start} failed after ${done} items: ${describe(error)}`, done, error);
@@ -1133,7 +1197,20 @@ def ts_doc(text):
     return " ".join(str(text).split()).replace("*/", "* /")
 
 
-def route_fact(op):
+def pending_write_fact(op, schemas):
+    """Find a pending reply from its response schema discriminator."""
+    batch = op["batch"]
+    if batch is None:
+        return None
+    for status, name in op["responses"].items():
+        reply = schemas.get(name) or {}
+        status_schema = (reply.get("properties") or {}).get("status") or {}
+        if status_schema.get("const") == "pending" or "pending" in status_schema.get("enum", []):
+            return {"status": status, "field": batch["field"]}
+    return None
+
+
+def route_fact(op, schemas):
     headers = []
     for header in op["headers"]:
         option = f", option: {ts_literal(header['ts_option'])}" if header["ts_option"] else ""
@@ -1159,6 +1236,14 @@ def route_fact(op):
             f"limit: {b['limit']}, status: {ts_literal(b['status'])}, schema: {ts_literal(b['schema'])} }}"
         )
     responses = ", ".join(f"{ts_literal(status)}: {ts_literal(name)}" for status, name in op["responses"].items())
+    actions = ", ".join(
+        f"{ts_literal(action['action'])}: {{ request: {ts_literal(action['request'])}, reply: {ts_literal(action['reply'])} }}"
+        for action in op["actions"]
+    )
+    pending = pending_write_fact(op, schemas)
+    pending_fact = "null" if pending is None else (
+        f"{{ status: {ts_literal(pending['status'])}, field: {ts_literal(pending['field'])} }}"
+    )
     lines = [
         f"/** `{op['method']} {op['path']}`. */",
         f"const ROUTE_{op['const_name']}: RouteFact = {{",
@@ -1172,6 +1257,8 @@ def route_fact(op):
         f"  responses: {{ {responses} }},",
         "  headers: [" + ", ".join(headers) + "],",
         f"  batch: {batch},",
+        f"  pendingWrite: {pending_fact},",
+        f"  actions: {{ {actions} }},",
         f"  itemRetry: {str(op['item_retry']).lower()},",
         "};",
     ]
@@ -1250,7 +1337,7 @@ def render_client(model):
     caller_options = "[" + ", ".join(ts_literal(h["ts_option"]) for h in model["caller_headers"]) + "]"
     methods, facts = [], []
     for op in model["operations"]:
-        facts.append(route_fact(op))
+        facts.append(route_fact(op, schemas))
         if op["body"] == "query":
             request_type = qualify(ts_query_type(op), schemas)
         elif op["request"]:

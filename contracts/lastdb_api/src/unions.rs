@@ -141,11 +141,11 @@ macro_rules! action_contract {
             #[doc = $request_doc:literal]
             $(#[$request_meta:meta])*
             pub enum $request_union:ident by $tag_field:literal {
-                $( $variant:ident($request:ident) = $tag:ident($action:literal) => $reply:ident ),+ $(,)?
+                $( $variant:ident($request:ident) = $tag:ident($action:literal) => $reply:ident as $reply_variant:ident ),+ $(,)?
             }
         }
         $(#[$table_meta:meta])*
-        pub const $table:ident;
+        pub const $table:ident -> $reply_union:ident;
     ) => {
         $( $crate::define_literal_tag!(const $tag = $action); )+
 
@@ -154,6 +154,17 @@ macro_rules! action_contract {
             $(#[$request_meta])*
             pub enum $request_union by $tag_field {
                 $( $variant($request) = $action ),+
+            }
+        }
+
+        impl $request_union {
+            /// Decode the success type selected by the request. Untagged replies
+            /// can share a wire shape, so decoding the whole union is ambiguous.
+            pub fn decode_reply(&self, payload: &[u8]) -> serde_json::Result<$reply_union> {
+                match self {
+                    $( Self::$variant(_) => serde_json::from_slice::<$reply>(payload)
+                        .map($reply_union::$reply_variant), )+
+                }
             }
         }
 

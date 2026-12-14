@@ -23,11 +23,17 @@ The contract is strict:
   code, and the app contract checks in CI validate every request and every reply
   they send against the generated documents.
 
+Clients check every batch response before joining parts or retrying individual
+items. Each read has one result. An applied write has one revision per mutation,
+and its `written` count agrees with both lists. A pending proposal has its own
+reply type. For database and mailbox calls the request action determines the
+reply type, even when two actions return the same JSON fields.
+
 Versions:
 
 | Constant | Value | Meaning |
 |---|---|---|
-| `API_VERSION` | 71 | The version of the owner socket and the CLI of one LastDB build. The `lastdb` CLI and the daemon are one build and agree on it. An app and an SDK do not check it. |
+| `API_VERSION` | 72 | The version of the owner socket and the CLI of one LastDB build. The `lastdb` CLI and the daemon are one build and agree on it. An app and an SDK do not check it. |
 | `APP_API_VERSION` | 5 | The version of the app contract (`/app/read`, `/app/write`, the extension mechanism). An app declares it as `app_api_version` in `lastdb-app.json`; a node registers no app that declares another version. It is the only version an app or an SDK checks. |
 
 App API 5 moves all app socket paths to `/app/`. The owner socket serves
@@ -935,7 +941,7 @@ adds it to the list and proves it from then on.
 
 ## Versions and listings
 
-`API_VERSION` (71) and `APP_API_VERSION` (5) live in
+`API_VERSION` (72) and `APP_API_VERSION` (5) live in
 `contracts/lastdb_api/src/version.rs`. An app asks `GET /app/version`, on its own
 socket. The `AppVersionReply` carries the app API version, the node key, the
 build, and the closed lists of capabilities and extensions. It does not carry
@@ -959,7 +965,7 @@ The owner socket alone serves `GET /api/version`. Its `VersionReply` adds
 ```json
 {
   "ok": true,
-  "api_version": 71,
+  "api_version": 72,
   "build": "lastdb 0.0.0",
   "capabilities": ["atomic_owned_mutations_v1", "owned_app_schemas_v1"],
   "extensions": ["app_bind", "changes", "databases", "mailbox"],

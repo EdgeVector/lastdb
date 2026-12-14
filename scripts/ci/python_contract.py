@@ -116,7 +116,7 @@ def operation_entry(document, surface, method, path, operation, security_headers
         "surface": surface, "method": method.upper(), "path": path,
         "request": None, "request_required": False,
         "path_params": [], "query": {}, "headers": sorted(security_headers),
-        "replies": {}, "action_replies": {},
+        "replies": {}, "action_replies": {}, "batch_limit": operation.get("x-lastdb-batch-limit"),
     }
     for param in operation.get("parameters") or []:
         param = resolve(document, param, where)

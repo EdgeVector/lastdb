@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
 import os
 import re
 import socket
@@ -41,6 +42,8 @@ class ApiError(RuntimeError):
 
 
 def _mismatch(schema: Any, value: Any, where: str) -> Optional[str]:
+    if isinstance(value, float) and not math.isfinite(value):
+        return f"{where}: number is not finite"
     if schema is True:
         return None
     if schema is False:
@@ -55,9 +58,9 @@ def _mismatch(schema: Any, value: Any, where: str) -> Optional[str]:
         matches = problems.count(None)
         if not matches or ("oneOf" in schema and matches != 1):
             return f"{where}: does not match the required alternatives"
-    if "const" in schema and value != schema["const"]:
+    if "const" in schema and not _same(value, schema["const"]):
         return f"{where}: value is not {schema['const']!r}"
-    if "enum" in schema and value not in schema["enum"]:
+    if "enum" in schema and not any(_same(value, item) for item in schema["enum"]):
         return f"{where}: value is not one of {schema['enum']!r}"
     kind = schema.get("type")
     kinds = kind if isinstance(kind, list) else [kind]
@@ -114,6 +117,36 @@ def _is_type(kind: str, value: Any) -> bool:
     if kind == "number":
         return isinstance(value, (int, float)) and not isinstance(value, bool)
     return {"string": str, "boolean": bool, "null": type(None)}.get(kind) is type(value)
+
+
+def _same(value: Any, expected: Any) -> bool:
+    if isinstance(value, bool) or isinstance(expected, bool):
+        return isinstance(value, bool) and isinstance(expected, bool) and value is expected
+    return value == expected
+
+
+def _json_loads(raw: Any) -> Any:
+    def reject(value: str) -> None:
+        raise ValueError(f"non-finite JSON number {value}")
+    return json.loads(raw, parse_constant=reject)
+
+
+def _check_batch(route: Mapping[str, Any], request: Any, status: int, reply: Any, operation_id: str) -> None:
+    meta = route.get("batch_limit")
+    if not meta or status >= 400:
+        return
+    submitted = request.get(meta["field"]) if isinstance(request, dict) else None
+    if not isinstance(submitted, list) or not submitted:
+        raise ContractError(f"{operation_id}: missing submitted batch for reply")
+    field = meta["reply_field"]
+    if isinstance(reply, dict) and field in reply:
+        if len(reply[field]) != len(submitted):
+            raise ContractError(f"{operation_id}: reply {field} count does not match submitted {meta['field']}")
+        if meta.get("sum_field") and reply.get(meta["sum_field"]) != len(submitted):
+            raise ContractError(f"{operation_id}: reply {meta['sum_field']} does not match submitted {meta['field']}")
+    if isinstance(reply, dict) and reply.get("status") == "pending":
+        if len(submitted) != 1 or any(name in submitted[0] for name in ("file", "inline_file")):
+            raise ContractError(f"{operation_id}: pending reply requires one mutation without a file")
 
 
 # contract-raw: generated SDK binds contract operation ids and validates request/reply schemas.
@@ -179,6 +212,9 @@ class LastDbClient:
             problem = _mismatch(SCHEMAS[route["request"]], body, f"{operation_id} request")
             if problem:
                 raise ContractError(problem)
+            action = body.get("action")
+            if route["action_replies"] and action is not None and action not in route["action_replies"]:
+                raise ContractError(f"{operation_id}: no reply type for action {action!r}")
         path = route["path"]
         supplied_paths = set(path_params or {})
         missing_paths = set(route["path_params"]) - supplied_paths
@@ -240,7 +276,7 @@ class LastDbClient:
         finally:
             connection.close()
         try:
-            decoded = json.loads(raw) if raw else None
+            decoded = _json_loads(raw) if raw else None
         except ValueError as error:
             raise ContractError(f"{operation_id}: HTTP {status} reply is not JSON") from error
         reply = route["replies"].get(str(status))
@@ -258,10 +294,13 @@ class LastDbClient:
             raise ApiError(operation_id, status, decoded, retry_after)
         action = body.get("action") if body else None
         if isinstance(action, str):
+            if route["action_replies"] and action not in route["action_replies"]:
+                raise ContractError(f"{operation_id}: no reply type for action {action!r}")
             reply = route["action_replies"].get(action, reply)
         problem = _mismatch(SCHEMAS[reply], decoded, f"{operation_id} reply")
         if problem:
             raise ContractError(problem)
+        _check_batch(route, body, status, decoded, operation_id)
         return status, decoded
 
     def check_version(self) -> Any:

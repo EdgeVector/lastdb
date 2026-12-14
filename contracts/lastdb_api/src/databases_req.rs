@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::databases_reply::{
     DatabasesBootstrapRelayReply, DatabasesDatabaseReply, DatabasesGrantReply,
     DatabasesGrantsReply, DatabasesHeadsReply, DatabasesListReply, DatabasesRelaysReply,
-    DatabasesShareLinkReply, DatabasesStatusReply,
+    DatabasesReply, DatabasesShareLinkReply, DatabasesStatusReply,
 };
 use crate::define_literal_tag;
 use crate::grantee::GranteeSelector;
@@ -296,22 +296,22 @@ action_contract! {
         /// One action, selected by action. A field from another action is invalid_request.
         #[derive(Debug, Clone, PartialEq, Eq)]
         pub enum DatabasesRequest by "action" {
-            List(DatabasesListRequest) = ActionList("list") => DatabasesListReply,
-            Create(DatabasesCreateRequest) = ActionCreate("create") => DatabasesDatabaseReply,
-            Accept(DatabasesAcceptLinkRequest) = ActionAccept("accept") => DatabasesDatabaseReply,
-            Schemas(DatabasesSchemasRequest) = ActionSchemas("schemas") => SchemasListReply,
-            DeclareSchema(DatabasesDeclareRequest) = ActionDeclareSchema("declare_schema") => AppDeclareSchemaReply,
-            Grant(DatabasesGrantRequest) = ActionGrant("grant") => DatabasesGrantReply,
-            RemoveMember(DatabasesRemoveMemberRequest) = ActionRemoveMember("remove_member") => DatabasesGrantReply,
-            Grants(DatabasesGrantsRequest) = ActionGrants("grants") => DatabasesGrantsReply,
-            Heads(DatabasesHeadsRequest) = ActionHeads("heads") => DatabasesHeadsReply,
-            Relays(DatabasesRelaysRequest) = ActionRelays("relays") => DatabasesRelaysReply,
-            BootstrapRelay(DatabasesBootstrapRelayRequest) = ActionBootstrapRelay("bootstrap_relay") => DatabasesBootstrapRelayReply,
-            ShareLink(DatabasesShareLinkRequest) = ActionShareLink("share_link") => DatabasesShareLinkReply,
-            WriteStatus(DatabasesWriteStatusRequest) = ActionWriteStatus("write_status") => DatabasesStatusReply,
-            PublicationStatus(DatabasesPublicationStatusRequest) = ActionPublicationStatus("publication_status") => DatabasesGrantReply,
+            List(DatabasesListRequest) = ActionList("list") => DatabasesListReply as List,
+            Create(DatabasesCreateRequest) = ActionCreate("create") => DatabasesDatabaseReply as Database,
+            Accept(DatabasesAcceptLinkRequest) = ActionAccept("accept") => DatabasesDatabaseReply as Database,
+            Schemas(DatabasesSchemasRequest) = ActionSchemas("schemas") => SchemasListReply as Schemas,
+            DeclareSchema(DatabasesDeclareRequest) = ActionDeclareSchema("declare_schema") => AppDeclareSchemaReply as Declare,
+            Grant(DatabasesGrantRequest) = ActionGrant("grant") => DatabasesGrantReply as Grant,
+            RemoveMember(DatabasesRemoveMemberRequest) = ActionRemoveMember("remove_member") => DatabasesGrantReply as Grant,
+            Grants(DatabasesGrantsRequest) = ActionGrants("grants") => DatabasesGrantsReply as Grants,
+            Heads(DatabasesHeadsRequest) = ActionHeads("heads") => DatabasesHeadsReply as Heads,
+            Relays(DatabasesRelaysRequest) = ActionRelays("relays") => DatabasesRelaysReply as Relays,
+            BootstrapRelay(DatabasesBootstrapRelayRequest) = ActionBootstrapRelay("bootstrap_relay") => DatabasesBootstrapRelayReply as BootstrapRelay,
+            ShareLink(DatabasesShareLinkRequest) = ActionShareLink("share_link") => DatabasesShareLinkReply as ShareLink,
+            WriteStatus(DatabasesWriteStatusRequest) = ActionWriteStatus("write_status") => DatabasesStatusReply as Status,
+            PublicationStatus(DatabasesPublicationStatusRequest) = ActionPublicationStatus("publication_status") => DatabasesGrantReply as Grant,
         }
     }
     /// `(action, request schema name, reply schema name)` for every databases action.
-    pub const DATABASES_ACTION_REPLIES;
+    pub const DATABASES_ACTION_REPLIES -> DatabasesReply;
 }
