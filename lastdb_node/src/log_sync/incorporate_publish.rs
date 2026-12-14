@@ -1,11 +1,6 @@
-//! Sign that the owner does not accept a proposal, and name a proposal in the
-//! `incorporated_from` of the owner write that accepts it.
+//! Sign that the owner does not accept a proposal.
 
-use mutation_log::{
-    author_heads, decode_signature_b64url, entry_hash, DeviceHead, Hex32, IncorporatedFrom,
-    SignedEntry,
-};
-use sha2::{Digest as _, Sha256};
+use mutation_log::{author_heads, DeviceHead, SignedEntry};
 
 use super::chain_author::{author_publisher, OwnedTarget};
 use super::chain_error::ChainError;
@@ -21,8 +16,8 @@ pub(super) async fn decline(
     proposal: &SignedEntry,
     mut others: Vec<DeviceHead>,
 ) -> Result<(), String> {
-    let hash = entry_hash(proposal).map_err(|error| error.to_string())?;
-    let cites = [(hash, proposal.header().lamport)];
+    let hash = proposal.id();
+    let cites = [(hash, proposal.header().time)];
     let signing_key = &target.identity.signing_key;
     author_publisher(target, &cites, std::slice::from_ref(proposal), move |ctx| {
         if let Some(own) = ctx.stream_head {
@@ -43,16 +38,4 @@ pub(super) async fn decline(
     .await
     .map(|_| ())
     .map_err(|error| error.reply().message.to_owned())
-}
-
-pub(super) fn citation(proposal: &SignedEntry) -> Result<IncorporatedFrom, String> {
-    let header = proposal.header();
-    let sig = decode_signature_b64url(&header.signature).map_err(|e| e.to_string())?;
-    let digest = Sha256::digest(sig);
-    Ok(IncorporatedFrom {
-        node_key: header.node_key,
-        device_id: header.device_id,
-        writer_seq: header.writer_seq,
-        signature_sha256: Hex32::from_bytes(digest.into()),
-    })
 }

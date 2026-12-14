@@ -1,25 +1,9 @@
-//! Entry kinds, roles, domains, and grant/data wire enums.
+//! Entry kinds, roles and the grantee of a grant.
 
 use serde::{Deserialize, Serialize};
 
-/// Domain strings written into `signed_bytes` (UTF-8 + 0x00 terminator).
-pub mod domain {
-    /// Birth entry domain (`lastdb-birth-v1`). Doc prose said "birth material in chain"; OpenAPI/kind uses this fixed string.
-    pub const BIRTH: &str = "lastdb-birth-v1";
-    /// Data / mutation domain.
-    pub const DATA: &str = "lastdb-mutation-v1";
-    /// Grant domain.
-    pub const GRANT: &str = "lastdb-grant-v1";
-    /// Publisher heads attestation domain.
-    pub const HEADS: &str = "lastdb-heads-v1";
-    /// Snapshot domain.
-    pub const SNAPSHOT: &str = "lastdb-snapshot-v1";
-}
-
-/// Wire kind discriminant (OpenAPI `kind` field).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
+/// The kind of a typed entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EntryKind {
     /// First publisher-device chain entry.
     Birth,
@@ -34,56 +18,6 @@ pub enum EntryKind {
 }
 
 impl EntryKind {
-    /// Every kind this build knows, in the order of the wire documents.
-    pub const ALL: [Self; 5] = [
-        Self::Birth,
-        Self::Data,
-        Self::Grant,
-        Self::Heads,
-        Self::Snapshot,
-    ];
-
-    /// The wire `kind` string.
-    #[must_use]
-    pub const fn wire(self) -> &'static str {
-        match self {
-            Self::Birth => "birth",
-            Self::Data => "data",
-            Self::Grant => "grant",
-            Self::Heads => "heads",
-            Self::Snapshot => "snapshot",
-        }
-    }
-
-    /// The kind a wire `kind` string names. `None` for a kind this build does not know.
-    #[must_use]
-    pub fn from_wire(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.wire() == name)
-    }
-
-    /// The `namespace` every entry of this kind carries: the kind's own name. `None` for
-    /// `data`, whose namespace is the application's (or [`crate::SEALED_NAMESPACE`]) and is
-    /// part of the signed bytes.
-    #[must_use]
-    pub const fn fixed_namespace(self) -> Option<&'static str> {
-        match self {
-            Self::Data => None,
-            Self::Birth | Self::Grant | Self::Heads | Self::Snapshot => Some(self.wire()),
-        }
-    }
-
-    /// Domain string for this kind.
-    #[must_use]
-    pub const fn domain(self) -> &'static str {
-        match self {
-            Self::Birth => domain::BIRTH,
-            Self::Data => domain::DATA,
-            Self::Grant => domain::GRANT,
-            Self::Heads => domain::HEADS,
-            Self::Snapshot => domain::SNAPSHOT,
-        }
-    }
-
     /// Publisher-only kinds (owner from birth may author).
     #[must_use]
     pub const fn is_publisher_kind(self) -> bool {
@@ -94,26 +28,13 @@ impl EntryKind {
     }
 }
 
-/// Data stream flag: direct mutation vs proposal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
+/// Direct data (`log.data`) or a proposal (`log.proposal`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StreamKind {
     /// Applied content (publisher or granted write).
     Direct,
     /// Proposal; content only after publisher incorporation.
     Proposal,
-}
-
-impl StreamKind {
-    /// Wire `u8` in signed bytes: 0=direct, 1=proposal.
-    #[must_use]
-    pub const fn wire_byte(self) -> u8 {
-        match self {
-            Self::Direct => 0,
-            Self::Proposal => 1,
-        }
-    }
 }
 
 /// Grant role (OpenAPI `GrantRole`), weakest first: the derived order is strength.
@@ -168,17 +89,6 @@ pub enum Grantee {
     Any,
     /// Member node public key (hex).
     Member(super::ids::NodeKey),
-}
-
-impl Grantee {
-    /// Wire tag: 0=`any`, 1=member (+32-byte key).
-    #[must_use]
-    pub const fn tag(self) -> u8 {
-        match self {
-            Self::Any => 0,
-            Self::Member(_) => 1,
-        }
-    }
 }
 
 impl Serialize for Grantee {

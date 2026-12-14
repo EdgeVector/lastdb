@@ -5,7 +5,6 @@
 //! the relay cannot be reached.
 
 use fold_db::fold_db_core::mutation_manager::LogRow;
-use mutation_log::entry_hash;
 
 use super::super::snapshot_manifest as manifest;
 use super::super::snapshot_restore::{adopt, SnapshotBase};
@@ -30,7 +29,7 @@ pub(super) async fn adopt_and_apply(
     let home = &host.home;
     // The files are the owner's signed snapshot of this database: a birth they hold is its birth.
     if let Some(held) = cited::birth(&ctx.store).await? {
-        if entry_hash(&held).ok() != entry_hash(&ctx.birth_entry).ok() {
+        if held.id() != ctx.birth_entry.id() {
             return Err("the snapshot of this database holds another birth".into());
         }
     }

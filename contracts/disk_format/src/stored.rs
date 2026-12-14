@@ -129,7 +129,7 @@ const LOG_SYNC: &[Stored] = &[
     own!("log-sync", "reclaim-result", "json", sync::AsyncOpResultFile),
     own!("log-sync", "reclaim-error", "json", sync::AsyncOpErrorFile),
     own!("log-sync", "restore-pending", "json", sync::CatchUpMarkFile),
-    foreign!("log-sync", "restore-own/<seq:020>.entry", "json", "mutation_log::SignedEntry"),
+    foreign!("log-sync", "restore-own/<seq:020>.entry", "bytes: the frame of a signed entry", "mutation_log::SignedEntry"),
     plain!("log-sync", "restore-own/<seq:020>.bin", "bytes of a sealed file"),
 ];
 
@@ -179,7 +179,7 @@ const KV_RECORDS: &[Stored] = &[
     own!("kv:schema_states", "\\0retention_age\\0..., \\0retention_age_latest\\0...", "json", replay::SchemaRetentionAgeRow),
     own!("kv:accepted_state", "state", "json", store::SpoolStateRow),
     own!("kv:accepted_entries", "<sequence:020>", "framed: binary_formats.SPOOL_ENTRY_HEADER_LEN_BYTES, then json", store::SpoolEntryMetaRow),
-    foreign!("kv:accepted_entries", "<sequence:020> (after the header)", "json", "mutation_log::SignedEntry"),
+    foreign!("kv:accepted_entries", "<sequence:020> (after the header)", "bytes: the frame of a signed entry", "mutation_log::SignedEntry"),
     own!("signed entry", "the sealed body of a record or schema entry", "json", store::AcceptedBodyRow<'static>),
 ];
 
@@ -195,12 +195,12 @@ const KV_METADATA: &[Stored] = &[
     own!("kv:metadata", "signed-replay-chain:<device>", "json", sync::LocalEntryFile),
     own!("kv:metadata", "signed-replay-head:<stream>", "json", store::ReplayStreamHeadRow),
     plain!("kv:metadata", "signed-replay-receipt:<mutation id hex>", "32 raw bytes: a digest"),
-    foreign!("kv:metadata", "signed-log:share/cited/birth", "json", "mutation_log::SignedEntry"),
+    foreign!("kv:metadata", "signed-log:share/cited/birth", "bytes: the frame of a signed entry", "mutation_log::SignedEntry"),
     own!("kv:metadata", "signed-log:share/relays", "json array", share::ShareRelayRow),
     own!("kv:metadata", "signed-log:share/heads", "json array", share::ShareHeadRow),
     own!("kv:metadata", "signed-log:share/cited/<hash>, signed-log:share/grant/<grantee>/<hash>", "json", replay::ShareStubRow),
     plain!("kv:metadata", "signed-log:share/decided/<proposal hash>", "text: kv.SHARE_DECIDED_PUBLISHED or kv.SHARE_DECIDED_NOT_ACCEPTED"),
-    foreign!("kv:metadata", "signed-log:share/inbox/<lamport:020>/<hash>", "json", "mutation_log::SignedEntry"),
+    foreign!("kv:metadata", "signed-log:share/inbox/<lamport:020>/<hash>", "bytes: the frame of a signed entry", "mutation_log::SignedEntry"),
     own!("kv:metadata", "signed-log:share/mine/<mutation id>", "json", replay::ShareMineRow),
     own!("kv:metadata", "signed-log:operation/grant/<sha256(scope)>", "json", share::GrantOperationRow),
     own!("kv:metadata", "mutation_author_clock:<stream>", "json", store::AuthorClockRow),

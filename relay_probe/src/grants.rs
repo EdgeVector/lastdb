@@ -8,33 +8,31 @@
 //! that was never granted gets 403 on `log.append` and on `log.read`.
 //!
 //! The relay also checks the publisher's grants: a grant whose signature does not verify and a
-//! grant with no `until_ms` are refused with HTTP 400, and a grant that names `renew_until_ms` is
-//! stored and gives its member the database.
+//! signed grant whose body has no `until_ms` are refused with HTTP 400, and a grant that names
+//! `renew_until_ms` is stored and gives its member the database.
 //!
 //! Which entries count is the node's rule, and real nodes prove it
 //! (`scripts/operations/shared_database_proof.py`). This file holds no copy of that rule.
 
 use bytes::Bytes;
 use mutation_log::{
-    author_data, data_record, entry_hash, verify_entry_signature, AuthorCtx, DatabaseId, DeviceId,
-    Grantee, Hex32, NodeKey, Role, SignedEntry, StreamKind,
+    author_data, AuthorCtx, DatabaseId, DeviceId, Grantee, Hex32, NodeKey, Role, SignedEntry,
+    StreamKind,
 };
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::chain::{Chain, Publisher};
+use crate::chain::{bad_signature, data_body, resigned, Chain, Publisher};
 use crate::identity::{new_device_id, now_ms, Actor};
 use crate::relay::RelayClient;
 
-/// Namespace of the records the members propose.
-const MEMBER_NAMESPACE: &str = "relay_probe_member";
 /// Record key of the member's stored proposal.
 const MEMBER_KEY: &str = "from-member";
 /// How long past a grant's end the probe waits before it expects a refusal, for
 /// the difference between this runner's clock and the relay's.
 pub const CLOCK_MARGIN_MS: u64 = 5_000;
 
-/// Where the database lives: relay, owner and the publisher's first device stream.
+/// Where the database lives: relay, owner and the publisher's first device stream, which holds
+/// the grants.
 pub struct Scene<'a> {
     pub http: &'a reqwest::Client,
     pub relay_url: &'a str,
@@ -67,23 +65,24 @@ impl Member {
         text: &str,
     ) -> Result<SignedEntry, String> {
         let grant = self.grant.header();
-        let grant_hash = entry_hash(&self.grant).map_err(|e| e.to_string())?;
+        let grant_hash = self.grant.id();
         let ctx = AuthorCtx {
             database_id,
             node_key: self.actor.node_key,
             device_id: self.chain.device_id,
             stream_head: self.chain.head(),
             seen_heads: vec![grant_hash],
-            seen_lamports: vec![grant.lamport],
+            seen_lamports: vec![grant.time],
             authored_at_ms: now_ms(),
         };
-        let body = data_record(stream, MEMBER_NAMESPACE, record_key, text.as_bytes());
+        let body = data_body(stream, record_key, text.as_bytes(), None);
         author_data(&ctx, &self.actor.signing_key, body).map_err(|e| e.to_string())
     }
 }
 
-/// The member reads the publisher's root stream, checks every signature, finds its own `write`
-/// grant, and appends one direct entry. The relay refuses a proposal from a `read` member, and a
+/// The member reads the publisher's root stream (every entry of the answer is a frame whose
+/// signature verified, or the answer does not parse), finds its own `write` grant, and appends
+/// one direct entry. The relay refuses a proposal from a `read` member, and a
 /// blob from a `submit` member.
 pub async fn propose_as_member(
     scene: &Scene<'_>,
@@ -96,11 +95,6 @@ pub async fn propose_as_member(
     let entries = client
         .read(&scene.owner.to_hex(), &scene.root_device.to_hex(), 1)
         .await?;
-    for entry in &entries {
-        verify_entry_signature(entry).map_err(|e| {
-            format!("the relay returned a publisher entry that does not verify: {e}")
-        })?;
-    }
     let grant = entries
         .into_iter()
         .find(|entry| names_member(entry, actor.node_key))
@@ -134,7 +128,7 @@ pub async fn propose_as_member(
         "written by a write member",
     )?;
     client.append(std::slice::from_ref(&first)).await?;
-    member.chain.advance(&first)?;
+    member.chain.advance(&first);
     Ok(member)
 }
 
@@ -169,7 +163,7 @@ fn plain_data(
         seen_lamports: Vec::new(),
         authored_at_ms: now_ms(),
     };
-    let body = data_record(stream, MEMBER_NAMESPACE, MEMBER_KEY, b"not granted");
+    let body = data_body(stream, MEMBER_KEY, b"not granted", None);
     author_data(&ctx, &actor.signing_key, body).map_err(|e| e.to_string())
 }
 
@@ -244,7 +238,7 @@ pub async fn expect_nongrantee(scene: &Scene<'_>) -> Result<u16, String> {
 /// for the grant the relay stores.
 ///
 /// 1. A grant whose signature was changed after signing is refused with HTTP 400.
-/// 2. A grant with no `until_ms` is refused with HTTP 400.
+/// 2. A grant whose body ends before `until_ms`, signed by the publisher, is refused with HTTP 400.
 /// 3. A grant that names `renew_until_ms` is stored, and its member then reads the stream.
 pub async fn expect_grant_rules(
     scene: &Scene<'_>,
@@ -254,18 +248,17 @@ pub async fn expect_grant_rules(
     let client = scene.client(&publisher.actor, chain.device_id);
     let end = now_ms() + 3_600_000;
 
-    let mut tampered = publisher.grant_until(
+    let tampered = publisher.grant_until(
         &mut chain.clone(),
         Actor::generate().node_key,
         Role::Read,
         end,
     )?;
-    tamper_signature(&mut tampered);
     refused(
         "publisher",
         "log.append of a grant with a changed signature",
         400,
-        client.append(std::slice::from_ref(&tampered)).await,
+        client.append_values(&[bad_signature(&tampered)]).await,
     )?;
 
     let whole = publisher.grant_until(
@@ -274,10 +267,10 @@ pub async fn expect_grant_rules(
         Role::Read,
         end,
     )?;
-    let mut endless = serde_json::to_value(&whole).map_err(|e| format!("encode grant: {e}"))?;
-    if !remove_key(&mut endless, "until_ms") {
-        return Err("the grant JSON has no until_ms to leave out".into());
-    }
+    // A grant body ends with `until_ms(8) ‖ renew_until_ms(8)`.
+    let endless = resigned(&publisher.actor.signing_key, &whole, None, |signed| {
+        signed.truncate(signed.len().saturating_sub(16));
+    })?;
     refused(
         "publisher",
         "log.append of a grant with no until_ms",
@@ -302,33 +295,6 @@ pub async fn expect_grant_rules(
         );
     }
     Ok(())
-}
-
-/// Change the first character of the signature, so the entry no longer verifies.
-pub fn tamper_signature(entry: &mut SignedEntry) {
-    let signature = &mut entry.header_mut().signature;
-    let flipped = if signature.starts_with('A') { "B" } else { "A" };
-    signature.replace_range(..1, flipped);
-}
-
-/// Remove `key` from `value` wherever it is; whether it was there.
-fn remove_key(value: &mut Value, key: &str) -> bool {
-    let mut found = false;
-    match value {
-        Value::Object(map) => {
-            found = map.remove(key).is_some();
-            for inner in map.values_mut() {
-                found |= remove_key(inner, key);
-            }
-        }
-        Value::Array(items) => {
-            for inner in items {
-                found |= remove_key(inner, key);
-            }
-        }
-        _ => {}
-    }
-    found
 }
 
 fn refused(who: &str, call: &str, status: u16, outcome: Result<(), String>) -> Result<(), String> {

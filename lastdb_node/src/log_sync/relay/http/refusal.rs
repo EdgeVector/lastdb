@@ -15,7 +15,7 @@ pub(super) fn decode(
         .ok_or_else(|| {
             CallError::text(format!(
                 "relay {} returned an invalid HTTP {status} response",
-                relay_protocol::v3::path(route)
+                route.path()
             ))
         })
 }

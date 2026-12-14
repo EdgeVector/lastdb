@@ -17,19 +17,19 @@
 //!
 //! Also here, because a node never sends them: the same batch of grants appended twice is
 //! stored once; a `write` member's direct entries on two devices come back from one read by writer;
-//! and an entry of a retired
-//! kind (`lease`) or a grant with a retired role (`revoked`) is refused as not an entry at all
-//! (HTTP 400), from the owner and from a member.
+//! and a signed frame of a label that is no kind of entry (`log.lease`) or a grant with a role
+//! byte that is no role is refused as not an entry at all (HTTP 400), from the owner and from a
+//! member.
 
 use bytes::Bytes;
 use mutation_log::{
-    admit, author_data, data_record, entry_hash, AuthorCtx, DatabaseId, DeviceId, GrantState,
-    Hex32, NodeKey, Operation, Role, SignedEntry, StreamKind,
+    admit, author_data, AuthorCtx, DatabaseId, DeviceId, GrantState, Hex32, NodeKey, Operation,
+    Role, SignedEntry, StreamKind,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::chain::{Chain, Publisher};
+use crate::chain::{data_body, Chain, Publisher};
 use crate::grants::{http_status, CLOCK_MARGIN_MS};
 use crate::identity::{new_device_id, now_ms, random_32, Actor};
 use crate::ledger::Ledger;
@@ -43,8 +43,6 @@ const SHORT_GRANT_MS: u64 = 40_000;
 const LONG_GRANT_MS: u64 = 3_600_000;
 /// The length of the blob an admitted `blob.put` stores: one `random_32`.
 const BLOB_BYTES: usize = 32;
-/// Namespace of the records the members propose.
-const NAMESPACE: &str = "relay_probe_grant_union";
 
 /// What a member tries.
 #[derive(Clone, Copy)]
@@ -97,16 +95,16 @@ impl Member {
     }
 
     /// The author context of the member's next entry on `chain`, citing its grant.
-    fn ctx(&self, database_id: DatabaseId, chain: &Chain) -> Result<AuthorCtx, String> {
-        Ok(AuthorCtx {
+    fn ctx(&self, database_id: DatabaseId, chain: &Chain) -> AuthorCtx {
+        AuthorCtx {
             database_id,
             node_key: self.actor.node_key,
             device_id: chain.device_id,
             stream_head: chain.head(),
-            seen_heads: vec![entry_hash(&self.grant).map_err(|e| e.to_string())?],
-            seen_lamports: vec![self.grant.header().lamport],
+            seen_heads: vec![self.grant.id()],
+            seen_lamports: vec![self.grant.header().time],
             authored_at_ms: now_ms(),
-        })
+        }
     }
 
     /// The member's next data entry on `chain`. It does not move the chain.
@@ -118,13 +116,9 @@ impl Member {
         key: &str,
         plain: &[u8],
     ) -> Result<SignedEntry, String> {
-        let body = data_record(stream, NAMESPACE, key, plain);
-        author_data(
-            &self.ctx(database_id, chain)?,
-            &self.actor.signing_key,
-            body,
-        )
-        .map_err(|e| e.to_string())
+        let body = data_body(stream, key, plain, None);
+        author_data(&self.ctx(database_id, chain), &self.actor.signing_key, body)
+            .map_err(|e| e.to_string())
     }
 
     fn proposal(
@@ -159,7 +153,7 @@ pub async fn prove(
         database_id: birth.database_id,
     };
     let mut chain = Chain::new(new_device_id());
-    let born = publisher.birth(&mut chain, &birth)?;
+    let born = publisher.birth(&birth)?;
     let mut stage = Stage {
         http,
         relay_url,
@@ -340,7 +334,7 @@ impl Stage<'_> {
             ));
         }
         if let Some(entry) = entry.as_ref().filter(|_| admitted) {
-            member.chain.advance(entry)?;
+            member.chain.advance(entry);
         }
         self.cases.push(json!({
             "when": when,

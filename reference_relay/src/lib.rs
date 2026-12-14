@@ -19,7 +19,6 @@ mod handlers;
 mod heads;
 mod mailbox;
 mod presign;
-mod protocols;
 mod refusal;
 mod request_log;
 mod reset;
@@ -34,8 +33,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::HeaderValue;
+use axum::extract::{DefaultBodyLimit, Request};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -143,10 +141,7 @@ async fn serve(
     announce_file: bool,
     ready: Option<tokio::sync::oneshot::Sender<SocketAddr>>,
 ) -> Result<(), String> {
-    // lint:fn-size-ok the relay's one setup sequence (store, routes, listener); unchanged in
-    // shape, one line longer since the revision header became fixed.
-    let announced =
-        HeaderValue::from_str(&relay_protocol::v1::revision()).map_err(|e| e.to_string())?;
+    // lint:fn-size-ok the relay's one setup sequence (store, routes, listener).
     let store = Store::open(cli.data_dir.clone())
         .await
         .map_err(|e| format!("open data-dir: {e:?}"))?;
@@ -192,11 +187,7 @@ async fn serve(
         download_ignore_range: cli.download_ignore_range,
     });
     let refusals = refusal::Refusals::parse(&cli.refuse_first)?;
-    // Protocol 4, and protocols 3, 2 and 1 beside it until no released LastDB speaks them.
-    let app = protocol_routes(Router::new(), Route::path);
-    let app = protocol_routes(app, relay_protocol::v3::path);
-    let app = protocol_routes(app, relay_protocol::v2::path);
-    let app = protocol_routes(app, relay_protocol::v1::path)
+    let app = protocol_routes(Router::new())
         // The object-store stand-in behind the presigned URLs; not protocol routes.
         .route(
             &format!("{BLOB_UPLOAD_PATH}/{{database_id}}/{{token}}"),
@@ -213,7 +204,6 @@ async fn serve(
             refusals,
             refusal::auth_and_refuse,
         ))
-        .layer(middleware::from_fn_with_state(announced, announce_revision))
         .layer(middleware::from_fn(request_log::log_request))
         .with_state(state);
     axum::serve(listener, app)
@@ -221,12 +211,9 @@ async fn serve(
         .map_err(|e| format!("serve: {e}"))
 }
 
-/// The protocol routes under the paths `path` gives: every protocol has the same handlers,
-/// and what differs between protocols is decided in `protocols.rs`, `auth.rs` and `refusal.rs`.
-fn protocol_routes(
-    router: Router<Arc<AppState>>,
-    path: fn(Route) -> &'static str,
-) -> Router<Arc<AppState>> {
+/// The routes of the relay protocol.
+fn protocol_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
+    let path = Route::path;
     router
         .route(
             path(Route::LogAppend),
@@ -267,24 +254,6 @@ async fn run_detached(request: Request, next: Next) -> Response {
     tokio::spawn(next.run(request)).await.unwrap_or_else(|_| {
         error::ApiError::unavailable(relay_protocol::error_fields::STORAGE).into_response()
     })
-}
-
-/// Every answer of a protocol 1 route, a refusal included, names the last revision of protocol 1
-/// (`relay_protocol::v1::answer_headers::REVISION`). Protocol 2 has no such header.
-/// The object-store stand-in routes are not protocol routes and do not.
-async fn announce_revision(
-    State(announced): State<HeaderValue>,
-    request: Request,
-    next: Next,
-) -> Response {
-    let protocol = relay_protocol::v1::route_from_path(request.uri().path()).is_some();
-    let mut response = next.run(request).await;
-    if protocol {
-        response
-            .headers_mut()
-            .insert(relay_protocol::v1::answer_headers::REVISION, announced);
-    }
-    response
 }
 
 async fn load_or_create_secret(root: &std::path::Path) -> Result<Vec<u8>, String> {

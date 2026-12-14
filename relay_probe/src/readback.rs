@@ -2,7 +2,8 @@
 //! entry, checks what the relay returned, and downloads every blob an entry names.
 //!
 //! The relay is untrusted transport, so the reader checks the bytes itself with the product's
-//! wire code: every signature verifies, every stream is one unbroken chain from sequence 1
+//! wire code: every entry is a frame whose signature verified when the answer was read, every
+//! stream is one unbroken chain from sequence 1
 //! (`prev_hash` is the hash of the entry before), and the head `log.streams` lists is the hash of
 //! the last entry. Each blob comes back into a file through `relay_transfer`, the node's
 //! downloader, which lets the file stand only with the length and the SHA-256 its entry names.
@@ -14,7 +15,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use futures::stream::{self, StreamExt, TryStreamExt};
-use mutation_log::{entry_hash, verify_entry_signature, EntryHash, Hex32, SignedEntry};
+use mutation_log::{EntryHash, Hex32, SignedEntry};
 use serde_json::{json, Value};
 
 use crate::relay::{RelayClient, READ_LIMIT};
@@ -186,14 +187,13 @@ pub async fn range_get(client: &RelayClient, up: &UploadReport) -> Result<Value,
     }))
 }
 
-/// Every signature verifies and the entries are sequence 1, 2, ... of `device_hex`, each naming
-/// the hash of the one before. Returns the hash of the last entry.
+/// The entries are sequence 1, 2, ... of `device_hex`, each naming the id of the one before.
+/// Returns the id of the last entry. Every signature verified when the answer was read: a
+/// `SignedEntry` holds only a frame that verifies.
 fn check_chain(device_hex: &str, entries: &[SignedEntry]) -> Result<EntryHash, String> {
     let mut prev = EntryHash::ZERO;
     for (index, entry) in entries.iter().enumerate() {
         let header = entry.header();
-        verify_entry_signature(entry)
-            .map_err(|e| format!("stream {device_hex} entry {}: {e}", index + 1))?;
         if header.device_id.to_hex() != device_hex
             || header.writer_seq != index as u64 + 1
             || header.prev_hash != prev
@@ -203,7 +203,7 @@ fn check_chain(device_hex: &str, entries: &[SignedEntry]) -> Result<EntryHash, S
                 index + 1
             ));
         }
-        prev = entry_hash(entry).map_err(|e| e.to_string())?;
+        prev = entry.id();
     }
     if entries.is_empty() {
         return Err(format!("stream {device_hex} came back empty"));
@@ -214,7 +214,7 @@ fn check_chain(device_hex: &str, entries: &[SignedEntry]) -> Result<EntryHash, S
 /// The blob a data entry names as its file.
 fn file_of(entry: &SignedEntry) -> Option<Hex32> {
     match entry {
-        SignedEntry::Data { body, .. } => body.file.as_ref().map(|file| file.sha256),
+        SignedEntry::Data { body, .. } => body.file,
         _ => None,
     }
 }

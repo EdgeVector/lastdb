@@ -1,6 +1,6 @@
 //! Authority carried into the store transaction by a member's record write.
 
-use mutation_log::{AuthorCtx, BookGrant, EntryHash, IncorporatedFrom, LAMPORT_LIMIT};
+use mutation_log::{AuthorCtx, BookGrant, EntryHash, LAMPORT_LIMIT};
 use serde::{Deserialize, Serialize};
 
 use super::{Acceptance, DatabaseAuthor, NOT_OWNER};
@@ -51,12 +51,12 @@ impl DatabaseAuthor {
         author: &mut AuthorCtx,
         order: u64,
         note: Option<&[u8]>,
-    ) -> Result<Option<IncorporatedFrom>, String> {
+    ) -> Result<Option<EntryHash>, String> {
         if self.writes_directly() {
             return note.map(Acceptance::decode).transpose().map(|acceptance| {
                 acceptance.map(|accepted| {
                     author.cite(accepted.proposal, accepted.lamport);
-                    accepted.from
+                    accepted.proposal
                 })
             });
         }

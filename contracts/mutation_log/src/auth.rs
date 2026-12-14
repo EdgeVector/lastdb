@@ -40,18 +40,12 @@ fn authorize_publisher_data<'s>(
             "publisher data entry must use direct stream",
         ));
     }
-    if body.grant_at_device.is_some() || body.grant_at_seq.is_some() {
-        return Some(RejectReason::Malformed(
-            "publisher data entry must omit grant_at",
-        ));
-    }
-    let Some(inc) = &body.incorporated_from else {
+    let Some(accepted) = &body.incorporated_from else {
         return None;
     };
-    let matched = h
-        .seen_heads
-        .iter()
-        .any(|hash| lookup(hash).is_some_and(|meta| meta.proposal.as_ref() == Some(inc)));
+    // The accepted proposal is named by its entry id, and the owner write cites it.
+    let matched =
+        h.seen_heads.contains(accepted) && lookup(accepted).is_some_and(|meta| meta.proposal);
     if matched {
         None
     } else {
@@ -66,16 +60,13 @@ fn authorize_writer<'s>(
     body: &DataBody,
     lookup: &dyn Fn(&EntryHash) -> Option<&'s AcceptedMeta>,
 ) -> Option<RejectReason> {
-    if body.grant_at_device.is_some()
-        || body.grant_at_seq.is_some()
-        || body.incorporated_from.is_some()
-    {
+    if body.incorporated_from.is_some() {
         return Some(RejectReason::Malformed(
             "a member's direct entry only cites its grant",
         ));
     }
     let window = GrantState::fold_window_from_seen(&h.seen_heads, lookup);
-    (window.role_at(&h.node_key, h.lamport) != Some(Role::Write)).then_some(
+    (window.role_at(&h.node_key, h.time) != Some(Role::Write)).then_some(
         RejectReason::Unauthorized("a direct entry requires a cited write grant"),
     )
 }
@@ -85,9 +76,6 @@ fn authorize_proposal<'s>(
     body: &DataBody,
     lookup: &dyn Fn(&EntryHash) -> Option<&'s AcceptedMeta>,
 ) -> Option<RejectReason> {
-    if body.grant_at_device.is_some() || body.grant_at_seq.is_some() {
-        return Some(RejectReason::Malformed("proposal must not carry grant_at"));
-    }
     if body.incorporated_from.is_some() {
         return Some(RejectReason::Malformed(
             "non-publisher proposal must not carry incorporated_from",
@@ -99,7 +87,7 @@ fn authorize_proposal<'s>(
     // folded grants.
     let window = GrantState::fold_window_from_seen(&h.seen_heads, |h| lookup(h));
     // The grant must be in force at the proposal's own signed order value.
-    if may_propose(window.role_at(&h.node_key, h.lamport)) {
+    if may_propose(window.role_at(&h.node_key, h.time)) {
         None
     } else {
         Some(RejectReason::Unauthorized(

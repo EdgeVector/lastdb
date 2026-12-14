@@ -193,9 +193,7 @@ impl Ledger {
             let entry_len = if in_segment {
                 0
             } else {
-                serde_json::to_vec(entry)
-                    .map_err(|_| "cannot measure an entry")?
-                    .len() as u64
+                entry.frame().len() as u64
             };
             saved.usage.entries = saved.usage.entries.saturating_add(1);
             saved.usage.entry_bytes = saved.usage.entry_bytes.saturating_add(entry_len);

@@ -9,11 +9,11 @@
 
 use std::collections::BTreeSet;
 
-use serde_json::Value;
+use mutation_log::SignedEntry;
 
 use crate::{
-    BlobDropRequest, ErrorAnswer, ErrorCode, StreamPosition, MAX_DROP_DIGESTS, MAX_DROP_HEADS,
-    MINIMUM_PROTOCOL_VERSION,
+    BlobDropRequest, ErrorAnswer, ErrorCode, StoredItem, StreamPosition, MAX_DROP_DIGESTS,
+    MAX_DROP_HEADS, MINIMUM_PROTOCOL_VERSION,
 };
 
 /// A refusal by a protocol rule: the code and the field of the error answer.
@@ -85,59 +85,47 @@ pub fn is_hex64(s: &str) -> bool {
 pub enum TrimItem<'a> {
     /// A log segment: a run of sealed entries of a device stream, held in one blob.
     Segment,
-    /// An inline signed entry: the JSON of `mutation_log::SignedEntry`.
-    Entry(&'a Value),
+    /// An inline signed entry.
+    Entry(&'a SignedEntry),
 }
 
 impl<'a> TrimItem<'a> {
-    /// The item of a stored JSON value. A segment item is `{"segment": {...}}`; a signed entry
-    /// never has a top-level `segment` field.
+    /// The item of a stored row.
     #[must_use]
-    pub fn of(stored: &'a Value) -> Self {
-        if stored.get("segment").is_some() {
-            Self::Segment
-        } else {
-            Self::Entry(stored)
+    pub fn of(stored: &'a StoredItem) -> Self {
+        match stored {
+            StoredItem::Segment(_) => Self::Segment,
+            StoredItem::Entry(entry) => Self::Entry(entry),
         }
     }
 
-    fn kind(self) -> Option<&'a str> {
-        match self {
-            Self::Segment => None,
-            Self::Entry(entry) => entry.get("kind").and_then(Value::as_str),
-        }
-    }
-
-    /// Whether the item is the `birth` entry of a database.
+    /// Whether the item is the creation of a database.
     #[must_use]
-    pub fn is_birth(self) -> bool {
-        self.kind() == Some("birth")
+    pub const fn is_birth(self) -> bool {
+        matches!(self, Self::Entry(SignedEntry::Birth { .. }))
     }
 }
 
 /// May a trim drop this stored item?
 ///
-/// On a device stream that a snapshot covers (`snapshot_stream` false): a `data` or `schema`
-/// entry with the namespace `sealed` (a member's proposal is sealed `data`), a segment, and the
-/// owner's `grant`, `heads`, `relays` and `blob_delete` entries, which the snapshot carries as
-/// signed-log rows. On the snapshot stream: only `snapshot` entries. Never a `birth` or a
-/// `bundle`. A relay refuses the call for an item this function does not permit (403
+/// On a device stream that a snapshot covers (`snapshot_stream` false): a data entry or a
+/// proposal (both are sealed), a segment, and the owner's grant and heads entries, which the
+/// snapshot carries as signed-log rows. On the snapshot stream: only snapshot entries. Never
+/// the creation. A relay refuses the call for an item this function does not permit (403
 /// `forbidden`, field `namespace`).
 #[must_use]
-pub fn trim_permits(snapshot_stream: bool, item: TrimItem<'_>) -> bool {
+pub const fn trim_permits(snapshot_stream: bool, item: TrimItem<'_>) -> bool {
     let TrimItem::Entry(entry) = item else {
         // A segment holds sealed entries of a device stream.
         return !snapshot_stream;
     };
-    let kind = item.kind();
     if snapshot_stream {
-        return kind == Some("snapshot");
+        return matches!(entry, SignedEntry::Snapshot { .. });
     }
-    match kind {
-        Some("data" | "schema") => entry.get("namespace").and_then(Value::as_str) == Some("sealed"),
-        Some("grant" | "heads" | "relays" | "blob_delete") => true,
-        _ => false,
-    }
+    matches!(
+        entry,
+        SignedEntry::Data { .. } | SignedEntry::Grant { .. } | SignedEntry::Heads { .. }
+    )
 }
 
 /// The refusal for a stored item that [`trim_permits`] does not permit.
@@ -202,7 +190,7 @@ pub fn trim_stop(
     Err(refused)
 }
 
-/// The birth never goes. `first` is the item stored at sequence number 1 of a stream that no trim
+/// The creation never goes. `first` is the item stored at sequence number 1 of a stream that no trim
 /// has dropped anything from (`None` when there is none, or the stream has a floor), and `stop`
 /// the sequence number the trim of the stream would end at.
 ///

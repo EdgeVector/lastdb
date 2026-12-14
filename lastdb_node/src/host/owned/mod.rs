@@ -13,7 +13,6 @@ use std::sync::{Arc, RwLock};
 use fold_db::crypto::E2eKeys;
 use fold_db::fold_db_core::FoldDB;
 use lastdb_api::ErrorCode;
-use zeroize::Zeroizing;
 
 use super::Host;
 
@@ -179,10 +178,10 @@ impl Tables {
             .join(disk_format::layout::DATABASE_DATA_DIR)
     }
 
-    fn allocate(&self, name: &str) -> Result<(String, Zeroizing<[u8; 32]>), OwnedError> {
+    fn allocate(&self, name: &str, owner: [u8; 32]) -> Result<(String, [u8; 32]), OwnedError> {
         let state = self.read()?;
         ensure_free(&state, name)?;
-        registry::fresh_db_key(&used_ids(&state))
+        registry::fresh_db_salt(owner, &used_ids(&state))
     }
 
     fn commit_create(&self, home: &Path, entry: Entry) -> Result<(), CommitError> {

@@ -208,8 +208,8 @@ CAUTION: the erase cannot be undone. After it, the old backup is gone; the
 recovery phrase restores the new home's backup. Keep the old home folder (see
 "Going back") until a restore of the new backup works for you.
 
-The new home speaks relay protocol 3 (`/relay/v3/`). A relay that does not
-serve protocol 3 answers `426 upgrade_required` and leaves the old backup unchanged. It applies to the personal
+The new home speaks relay protocol 5 (`/relay/v5/`). A relay that does not
+serve protocol 5 answers `426 upgrade_required` and leaves the old backup unchanged. It applies to the personal
 database only: a shared database is never erased this way. If anything stops
 you, [open an issue](https://github.com/EdgeVector/lastdb/issues/new/choose).
 

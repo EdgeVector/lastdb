@@ -6,7 +6,7 @@ use openapi_emit::{insert_operation, normalize_schemas, schema_ref, NormalizeOpt
 use schemars::JsonSchema;
 use serde_json::{json, Map, Value};
 
-use crate::{headers, ErrorAnswer, Route, RouteInfo, PROTOCOL, ROUTES};
+use crate::{headers, ErrorAnswer, RouteInfo, PROTOCOL, ROUTES};
 
 /// The request and answer types that carry no signed entry and no manifest.
 #[derive(JsonSchema)]
@@ -23,8 +23,7 @@ pub(crate) struct Shared {
     error: ErrorAnswer,
 }
 
-/// Every type a route sends or answers, as the schema roots of the document. Protocols 2 and 3
-/// have the same types; their documents differ only as [`Flavor`] says.
+/// Every type a route sends or answers, as the schema roots of the document.
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 pub(crate) struct Contract {
@@ -35,86 +34,15 @@ pub(crate) struct Contract {
     stored_row: crate::StoredRow,
 }
 
-/// What one protocol's document differs in.
-pub(crate) struct Flavor {
-    /// The value of the protocol header.
-    pub(crate) protocol: &'static str,
-    /// `info.version`.
-    pub(crate) version: String,
-    /// The path of a route.
-    pub(crate) path: fn(Route) -> &'static str,
-    /// The answer header that names a revision, where the protocol has one.
-    pub(crate) revision_header: Option<&'static str>,
-    /// Whether a signed entry and the types inside it refuse unknown fields.
-    pub(crate) closed_entries: bool,
-}
-
-/// The types inside a signed entry that are objects of their own in the document.
-const ENTRY_PARTS: [&str; 4] = [
-    "DeviceHead",
-    "IncorporatedFrom",
-    "MutationFileRef",
-    "SnapshotThrough",
-];
-
-/// Write into the schemas what `mutation_log::read_closed_entry` enforces: an entry of any kind
-/// and every object inside it has no other field, and the `namespace` of a kind that has a
-/// fixed one is that name. serde cannot say the first on a type that flattens its header and
-/// body, so the derived schema does not carry it.
-fn close_entries(schemas: &mut Map<String, Value>) {
-    for part in ENTRY_PARTS {
-        if let Some(Value::Object(schema)) = schemas.get_mut(part) {
-            schema.insert("additionalProperties".to_owned(), Value::Bool(false));
-        }
-    }
-    let kinds = schemas
-        .get_mut("SignedEntry")
-        .and_then(|entry| entry.get_mut("oneOf"))
-        .and_then(Value::as_array_mut);
-    for kind in kinds.into_iter().flatten() {
-        let Value::Object(schema) = kind else {
-            continue;
-        };
-        schema.insert("additionalProperties".to_owned(), Value::Bool(false));
-        let fixed = schema
-            .get("properties")
-            .and_then(|properties| properties.get("kind"))
-            .and_then(|kind| kind.get("const"))
-            .and_then(Value::as_str)
-            .and_then(mutation_log::EntryKind::from_wire)
-            .and_then(mutation_log::EntryKind::fixed_namespace);
-        let namespace = schema
-            .get_mut("properties")
-            .and_then(|properties| properties.get_mut("namespace"))
-            .and_then(Value::as_object_mut);
-        if let (Some(fixed), Some(namespace)) = (fixed, namespace) {
-            namespace.insert("const".to_owned(), Value::from(fixed));
-        }
-    }
-}
-
-/// The JSON Schema of every type of protocol 4.
+/// The JSON Schema of every type of the protocol.
 pub(crate) fn contract_schema() -> Value {
     serde_json::to_value(schemars::schema_for!(Contract)).unwrap_or(Value::Null)
 }
 
-/// The OpenAPI 3.1 document of the relay protocol (protocol 4).
+/// The OpenAPI 3.1 document of the relay protocol.
 #[must_use]
 pub fn document() -> Value {
-    build(
-        &Flavor {
-            protocol: PROTOCOL,
-            version: PROTOCOL.to_owned(),
-            path: Route::path,
-            revision_header: None,
-            closed_entries: true,
-        },
-        &contract_schema(),
-    )
-}
-
-/// The document of one protocol from the JSON Schema of its types.
-pub(crate) fn build(flavor: &Flavor, root: &Value) -> Value {
+    let root = contract_schema();
     let raw = root
         .get("$defs")
         .or_else(|| root.get("definitions"))
@@ -123,12 +51,9 @@ pub(crate) fn build(flavor: &Flavor, root: &Value) -> Value {
         .unwrap_or_default();
     let mut schemas = normalize_schemas(raw, &NormalizeOptions::relay());
     schemas.remove("Shared");
-    if flavor.closed_entries {
-        close_entries(&mut schemas);
-    }
     let mut paths = Map::new();
     for info in ROUTES {
-        let (path, item) = operation(flavor, info);
+        let (path, item) = operation(info);
         // Each relay route is POST-only; the path item already holds the method.
         if let Value::Object(methods) = item {
             for (method, op) in methods {
@@ -140,8 +65,8 @@ pub(crate) fn build(flavor: &Flavor, root: &Value) -> Value {
         "openapi": "3.1.0",
         "info": {
             "title": "LastDB relay protocol",
-            "version": flavor.version,
-            "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types under `contracts/relay_protocol` or `contracts/mutation_log`. Behavior: docs/designs/relay-protocol.md. Every request object and every answer object is closed: an unknown field is refused."
+            "version": PROTOCOL,
+            "description": "Generated from the relay_protocol crate by `cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`. Do not edit: change the types under `contracts/relay_protocol` or `contracts/mutation_log`. Behavior: docs/designs/relay-protocol.md. Every request object and every answer object is closed: an unknown field is refused. A signed entry is one string: the exact bytes of its frame in base64url without padding."
         },
         "x-relay-limits": {
             "list_page": crate::LIST_PAGE,
@@ -160,28 +85,12 @@ fn header_param(name: &str, schema: &Value) -> Value {
     json!({ "name": name, "in": "header", "required": true, "schema": schema })
 }
 
-fn operation(flavor: &Flavor, info: &RouteInfo) -> (String, Value) {
-    let announced = flavor.revision_header.map(|header| {
-        let revision_pattern = format!("^{}\\.[0-9]+$", flavor.protocol);
-        json!({
-            (header): {
-                "description": "The contract revision the relay serves, `<protocol>.<revision>` (info.version names the revision of this document).",
-                "required": true,
-                "schema": { "type": "string", "pattern": revision_pattern }
-            }
-        })
-    });
+fn operation(info: &RouteInfo) -> (String, Value) {
     let answer = |description: &str, schema: Value| {
-        let mut answer = Map::new();
-        answer.insert("description".to_owned(), Value::from(description));
-        if let Some(announced) = &announced {
-            answer.insert("headers".to_owned(), announced.clone());
-        }
-        answer.insert(
-            "content".to_owned(),
-            json!({ "application/json": { "schema": schema } }),
-        );
-        Value::Object(answer)
+        json!({
+            "description": description,
+            "content": { "application/json": { "schema": schema } }
+        })
     };
     let mut responses = Map::new();
     responses.insert(
@@ -198,7 +107,7 @@ fn operation(flavor: &Flavor, info: &RouteInfo) -> (String, Value) {
     let parameters = vec![
         header_param(
             headers::PROTOCOL,
-            &json!({ "type": "string", "const": flavor.protocol }),
+            &json!({ "type": "string", "const": PROTOCOL }),
         ),
         header_param(headers::NODE_KEY, &hex64),
         header_param(headers::DATABASE_ID, &hex64),
@@ -214,7 +123,7 @@ fn operation(flavor: &Flavor, info: &RouteInfo) -> (String, Value) {
         ),
     ];
     (
-        (flavor.path)(info.route).to_owned(),
+        info.route.path().to_owned(),
         json!({
             "post": {
                 "operationId": info.operation_id,

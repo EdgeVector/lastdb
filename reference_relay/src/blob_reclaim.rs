@@ -207,10 +207,7 @@ pub(crate) async fn check_record_files(
         if entry_already_held(store, database_id, entry).await {
             continue;
         }
-        if !store
-            .record_file_exists(database_id, &file.sha256.to_hex())
-            .await
-        {
+        if !store.record_file_exists(database_id, &file.to_hex()).await {
             return Err(ApiError::not_found(error_fields::ENTRIES_FILE));
         }
     }
@@ -271,10 +268,7 @@ async fn check_joined_pending_files(
             Ok(bytes) => {
                 if let Some(SignedEntry::Data { body, .. }) = crate::segment::stored_entry(&bytes) {
                     if let Some(file) = body.file {
-                        if !store
-                            .record_file_exists(database_id, &file.sha256.to_hex())
-                            .await
-                        {
+                        if !store.record_file_exists(database_id, &file.to_hex()).await {
                             return Err(ApiError::not_found(error_fields::ENTRIES_FILE));
                         }
                     }

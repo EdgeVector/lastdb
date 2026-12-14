@@ -8,7 +8,7 @@ use base64::Engine as _;
 use mutation_log::NodeKey;
 use sha2::{Digest, Sha256};
 
-use crate::{error_fields, headers, is_hex64, Refusal, PROTOCOL, SKEW_SECS};
+use crate::{error_fields, headers, is_hex64, Refusal, PROTOCOL, REQUEST_LABEL, SKEW_SECS};
 
 /// Exact length of an unpadded base64url-encoded 64-byte Ed25519 signature.
 const SIGNATURE_B64_LEN: usize = 86;
@@ -38,26 +38,10 @@ pub fn sign_request_headers(
     key: &SigningKey,
     input: &SignInput<'_>,
 ) -> [(&'static str, String); 8] {
-    sign_for(PROTOCOL, key, input)
-}
-
-/// The message a request signature covers under `protocol`. `fields` are the node key, the
-/// database id, the SHA-256 of the body in hex, the issue time and the nonce.
-pub(crate) fn message_for(protocol: &str, path: &str, fields: [&str; 5]) -> String {
-    let [node_key, database_id, body_sha256_hex, issued_at, nonce] = fields;
-    format!("POST\n{path}\n{protocol}\n{node_key}\n{database_id}\n{body_sha256_hex}\n{issued_at}\n{nonce}")
-}
-
-/// [`sign_request_headers`] for a request that names `protocol`.
-pub(crate) fn sign_for(
-    protocol: &'static str,
-    key: &SigningKey,
-    input: &SignInput<'_>,
-) -> [(&'static str, String); 8] {
+    let protocol = PROTOCOL;
     let issued_at = input.issued_at_secs.to_string();
     let body_hash = hex_lower(&Sha256::digest(input.body));
     let message = message_for(
-        protocol,
         input.path,
         [
             input.node_key,
@@ -67,7 +51,7 @@ pub(crate) fn sign_for(
             input.nonce,
         ],
     );
-    let sig = sign(key, message.as_bytes());
+    let sig = sign(key, &labelled(&message));
     let signature = URL_SAFE_NO_PAD.encode(sig);
     [
         (headers::PROTOCOL, protocol.to_owned()),
@@ -79,6 +63,22 @@ pub(crate) fn sign_for(
         (headers::SIGNATURE, signature),
         ("content-type", "application/json".to_owned()),
     ]
+}
+
+/// The message of a request. `fields` are the node key, the database id, the SHA-256 of the
+/// body in hex, the issue time and the nonce.
+pub(crate) fn message_for(path: &str, fields: [&str; 5]) -> String {
+    let [node_key, database_id, body_sha256_hex, issued_at, nonce] = fields;
+    format!("POST\n{path}\n{node_key}\n{database_id}\n{body_sha256_hex}\n{issued_at}\n{nonce}")
+}
+
+/// The bytes a request signature covers: `label ‖ 0x00 ‖ message`, the Unified signing rule.
+fn labelled(message: &str) -> Vec<u8> {
+    let mut signed = Vec::with_capacity(REQUEST_LABEL.len() + 1 + message.len());
+    signed.extend_from_slice(REQUEST_LABEL.as_bytes());
+    signed.push(0);
+    signed.extend_from_slice(message.as_bytes());
+    signed
 }
 
 /// The 7 `X-LastDB-*` request header values extracted from an incoming HTTP request.
@@ -136,7 +136,8 @@ impl VerifiedCaller {
 /// - 64 lowercase hex on `node_key`, `database_id`, `device_id`, `nonce`
 /// - Decimal `issued_at` within `±SKEW_SECS` of `now_secs`
 /// - Non-weak Ed25519 `node_key` (`!vk.is_weak()`)
-/// - Exact 86-character unpadded base64url signature verifying [`signed_message`] strictly.
+/// - Exact 86-character unpadded base64url signature verifying
+///   `"cloud.request" ‖ 0x00 ‖` [`signed_message`] strictly.
 ///
 /// # Errors
 ///
@@ -147,18 +148,7 @@ pub fn verify_request(
     body: &[u8],
     now_secs: u64,
 ) -> Result<VerifiedCaller, Refusal> {
-    verify_for(PROTOCOL, hdrs, path, body, now_secs)
-}
-
-/// [`verify_request`] for a route served under `served`: a request that names another protocol
-/// is answered 426.
-pub(crate) fn verify_for(
-    served: &str,
-    hdrs: &RequestHeaders<'_>,
-    path: &str,
-    body: &[u8],
-    now_secs: u64,
-) -> Result<VerifiedCaller, Refusal> {
+    let served = PROTOCOL;
     let protocol = hdrs
         .protocol
         .ok_or_else(|| Refusal::unauthorized(error_fields::RELAY_PROTOCOL))?;
@@ -196,12 +186,8 @@ pub(crate) fn verify_for(
     }
     let sig = decode_signature(signature)?;
     let body_hash = hex_lower(&Sha256::digest(body));
-    let message = message_for(
-        served,
-        path,
-        [node_key, database_id, &body_hash, issued_at, nonce],
-    );
-    verify(&vk, &sig, message.as_bytes())
+    let message = message_for(path, [node_key, database_id, &body_hash, issued_at, nonce]);
+    verify(&vk, &sig, &labelled(&message))
         .map_err(|_| Refusal::unauthorized(error_fields::SIGNATURE))?;
 
     Ok(VerifiedCaller {

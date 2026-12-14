@@ -24,6 +24,7 @@ import sys
 
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
+from frame_view import entries_in  # noqa: E402
 from personal_proof_nodes import (  # noqa: E402
     ALPHA, BETA, FIELDS, FILE_MARK, GAMMA, GROUPS, MARK, NAME_MARK, Device, Relay, converged, create, delete, expect,
     relay_holds_none, replace, wait)
@@ -49,11 +50,10 @@ def snapshots_on(relay, database):
     total = 0
     for path in found.glob("*/*/*.json"):
         try:
-            text = path.read_text()
+            data = path.read_bytes()
         except FileNotFoundError:
             continue
-        if '"kind":"snapshot"' in text:
-            total += 1
+        total += sum(1 for entry in entries_in(data) if entry["kind"] == "snapshot")
     return total
 
 

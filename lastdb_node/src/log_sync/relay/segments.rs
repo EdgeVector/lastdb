@@ -3,9 +3,8 @@
 
 use mutation_log::SignedEntry;
 use relay_protocol::{
-    decode_segment,
-    v3::{LogAppend, LogAppendRequest, LogRead, LogReadAnswer, ReadItem},
-    LogReadRequest, SegmentAppend, SegmentRef, MAX_SEGMENT_BYTES,
+    decode_segment, LogAppend, LogAppendRequest, LogRead, LogReadAnswer, LogReadRequest, ReadItem,
+    SegmentAppend, SegmentRef, MAX_SEGMENT_BYTES,
 };
 
 use futures::{FutureExt, StreamExt, TryStreamExt};
@@ -108,7 +107,6 @@ impl RelayClient {
                     error.message
                 }
             })?;
-        const BAD: &str = "relay log.read returned invalid entries";
         let skip_below = device_id.is_some().then_some(from_seq);
         // The segments of the page are fetched a few at a time, and opened in their place.
         // The futures are made and boxed before the stream, so that no closure is part of its
@@ -130,9 +128,7 @@ impl RelayClient {
         for (index, (item, opened)) in items.into_iter().zip(opened).enumerate() {
             match item {
                 ReadItem::Entry(entry) => {
-                    let inline_bytes = serde_json::to_vec(&entry)
-                        .map_err(|_| BAD.to_owned())?
-                        .len() as u64;
+                    let inline_bytes = entry.frame().len() as u64;
                     page.entries.push(ReadEntry {
                         entry: *entry,
                         inline_bytes,

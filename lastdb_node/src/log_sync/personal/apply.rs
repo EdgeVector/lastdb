@@ -40,7 +40,7 @@ pub(super) async fn at_head(
     rows: &[LogRow],
 ) -> Result<(), String> {
     let manager = ctx.store.mutation_manager();
-    let observed = observed_order(ctx, header.node_key, header.lamport);
+    let observed = observed_order(ctx, header.node_key, header.time);
     manager
         .write_replay_at_head(stream, next, async {
             manager.observe_replay_time(observed).await?;

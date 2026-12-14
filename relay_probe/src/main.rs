@@ -11,7 +11,7 @@
 //!
 //! Steps: signed append and read-back with ~300 MiB of blobs (each phase under the time limit), a
 //! grant that ends at its `until_ms` (403 after), member roles (403), never-granted calls (403), a
-//! grant with a changed signature or no `until_ms` (400), a grant with `renew_until_ms` (stored),
+//! grant with a changed signature or a body with no `until_ms` (400), a grant with `renew_until_ms` (stored),
 //! forged entries handed to the node's `evaluate`, and the admission table (`admission.rs`): every
 //! kind of caller tries every operation and the relay must answer as `mutation_log::admit` does,
 //! the one rule both relays call, and the union of grants (`grant_union.rs`): grants that add
@@ -207,12 +207,14 @@ async fn prove(
         up.blobs.len()
     );
 
-    // The second publisher stream starts with a direct entry: the control of the forged ones.
-    let birth = back.first(&up.root_device.to_hex())?;
+    // The second publisher device stream starts with a direct entry: the control of the forged
+    // ones. The creation is the one entry of the creation stream.
+    let creation = mutation_log::CREATION_STREAM.to_hex();
+    let birth = back.first(&creation)?;
     let first = back
         .streams
         .iter()
-        .find(|(device, _)| **device != up.root_device.to_hex())
+        .find(|(device, _)| **device != up.root_device.to_hex() && **device != creation)
         .and_then(|(_, entries)| entries.first())
         .ok_or("the reader got no second publisher stream")?;
     forge::prove(birth, first)?;

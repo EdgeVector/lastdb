@@ -54,27 +54,19 @@ fn is_grant(item: &StoredLogItem) -> bool {
     )
 }
 
-fn permits(is_snapshot: bool, item: &StoredLogItem) -> ApiResult<bool> {
+fn trim_item(item: &StoredLogItem) -> TrimItem<'_> {
     match item {
-        StoredLogItem::Segment { .. } => Ok(trim_permits(is_snapshot, TrimItem::Segment)),
-        StoredLogItem::Entry(entry) => {
-            let value = serde_json::to_value(entry)
-                .map_err(|_| ApiError::invalid(error_fields::ENTRIES))?;
-            Ok(trim_permits(is_snapshot, TrimItem::of(&value)))
-        }
+        StoredLogItem::Segment { .. } => TrimItem::Segment,
+        StoredLogItem::Entry(entry) => TrimItem::Entry(entry),
     }
 }
 
+fn permits(is_snapshot: bool, item: &StoredLogItem) -> bool {
+    trim_permits(is_snapshot, trim_item(item))
+}
+
 fn keeps_birth(first: Option<&StoredLogItem>, stop: u64) -> ApiResult<bool> {
-    match first {
-        None => Ok(trim_keeps_birth(None, stop)?),
-        Some(StoredLogItem::Segment { .. }) => Ok(trim_keeps_birth(Some(TrimItem::Segment), stop)?),
-        Some(StoredLogItem::Entry(entry)) => {
-            let value = serde_json::to_value(entry)
-                .map_err(|_| ApiError::invalid(error_fields::ENTRIES))?;
-            Ok(trim_keeps_birth(Some(TrimItem::of(&value)), stop)?)
-        }
-    }
+    Ok(trim_keeps_birth(first.map(trim_item), stop)?)
 }
 
 pub(crate) async fn plan(
@@ -110,7 +102,7 @@ pub(crate) async fn plan(
             Ok(bytes) => {
                 let last: StoredLogItem = serde_json::from_slice(&bytes)
                     .map_err(|_| ApiError::invalid(error_fields::THROUGH))?;
-                let hash = segment::last_hash(&last)?;
+                let hash = segment::last_hash(&last);
                 let (first_seq, last_seq) = segment::covers(through, &last);
                 let holder = Holder {
                     first_seq,
@@ -159,7 +151,7 @@ pub(crate) async fn plan(
     }
     for seq in &covered {
         let item = read_log_item(&dir.join(format!("{seq}.json"))).await?;
-        if !permits(is_snapshot, &item)? {
+        if !permits(is_snapshot, &item) {
             return Err(trim_refused().into());
         }
     }
@@ -199,7 +191,7 @@ async fn inside_segment(
         return Ok(None);
     };
     let item = read_log_item(&dir.join(format!("{last}.json"))).await?;
-    Ok(Some((*last, segment::last_hash(&item)?)))
+    Ok(Some((*last, segment::last_hash(&item))))
 }
 
 /// Drop what a plan names. `done` counts the entries that went and the length of their files,
@@ -267,15 +259,12 @@ pub(crate) fn kept_grants_dir(root: &Path, database_id: &str) -> PathBuf {
 }
 
 /// The entries and the bytes a trim releases for one stored item of `stored` bytes. An entry
-/// weighs as the signed entry an append counted: the row it is stored under adds nothing. The
-/// entries of a segment weigh as its blob.
+/// weighs as its frame: the row it is stored under adds nothing. The entries of a segment weigh
+/// as its blob.
 fn released(item: Option<&StoredLogItem>, stored: usize) -> (u64, u64) {
     match item {
         Some(StoredLogItem::Segment { segment }) => (segment.last_seq - segment.first_seq + 1, 0),
-        Some(StoredLogItem::Entry(entry)) => {
-            let entry = serde_json::to_vec(entry).map_or(stored, |entry| entry.len());
-            (1, entry as u64)
-        }
+        Some(StoredLogItem::Entry(entry)) => (1, entry.frame().len() as u64),
         None => (1, stored as u64),
     }
 }
@@ -285,7 +274,7 @@ async fn keep_grant(scope: &TrimScope<'_>, grant: &SignedEntry) -> ApiResult<()>
     fs::create_dir_all(&dir)
         .await
         .map_err(|_| ApiError::unavailable(error_fields::DATA_DIR))?;
-    let hash = crate::heads::hash_of(grant)?;
+    let hash = crate::heads::hash_of(grant);
     let bytes =
         segment::entry_row(grant).ok_or_else(|| ApiError::unavailable(error_fields::STORAGE))?;
     atomic_write(&dir.join(format!("{hash}.json")), &bytes).await

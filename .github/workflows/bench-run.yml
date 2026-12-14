@@ -140,6 +140,23 @@ jobs:
           CARGO_TARGET_DIR: ${{ runner.temp }}/relay-target
         run: cargo build --locked --release -p reference_relay --bin reference_relay
 
+      # Each build syncs with a relay of its own source: a node and a relay of different relay
+      # protocols do not speak.
+      - name: Checkout the baseline source for its reference relay
+        if: matrix.lane == 'capture'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.baseline }}
+          path: baseline
+          persist-credentials: false
+
+      - name: Build the reference relay from the baseline source
+        if: matrix.lane == 'capture'
+        working-directory: baseline
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/relay-target-baseline
+        run: cargo build --locked --release -p reference_relay --bin reference_relay
+
       - name: Measure what capturing a write costs the caller
         if: matrix.lane == 'capture'
         env:
@@ -150,6 +167,7 @@ jobs:
           timeout --signal=TERM --kill-after=120s 90m \
             python3 driver/scripts/operations/capture_cost.py \
               --relay-bin "$RUNNER_TEMP/relay-target/release/reference_relay" \
+              --baseline-relay-bin "$RUNNER_TEMP/relay-target-baseline/release/reference_relay" \
               --baseline-daemon "$BENCH_BINARY_ROOT/$BASELINE_SHA/lastdbd" \
               --baseline-cli "$BENCH_BINARY_ROOT/$BASELINE_SHA/lastdb" \
               --baseline-revision "$BASELINE_SHA" \

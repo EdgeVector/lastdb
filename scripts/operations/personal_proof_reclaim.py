@@ -176,7 +176,7 @@ def released_blobs(device):
 def relay_view(relay, device):
     """What the relay holds of the database of `device`: its one snapshot, its entries and its stored files."""
     database, node = device.database, node_hex(device)
-    status, answer = relay_post(relay, device, database, node, "/relay/v3/log/streams",
+    status, answer = relay_post(relay, device, database, node, "/relay/v5/log/streams",
                                 {"database_id": database, "writer_key": node})
     require(status == 200, f"log/streams: {status} {answer!r}")
     entries, inline, segments = [], 0, set()

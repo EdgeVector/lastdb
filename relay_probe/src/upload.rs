@@ -1,4 +1,4 @@
-//! Upload: birth, read, write and submit grants (the write grant ends soon), a member proposal,
+//! Upload: creation, read, write and submit grants (the write grant ends soon), a member proposal,
 //! ~300 MiB of blobs, a direct entry that names each blob as a file, then `heads`; then the grant
 //! checks, the write grant's end and the never-granted calls.
 //!
@@ -10,15 +10,12 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use futures::stream::{self, StreamExt, TryStreamExt};
-use mutation_log::{
-    data_record_with_file, DatabaseId, DeviceHead, DeviceId, Hex32, MutationFileRef, NodeKey, Role,
-    StreamKind, SEALED_NAMESPACE,
-};
+use mutation_log::{DatabaseId, DeviceHead, DeviceId, Hex32, NodeKey, Role, StreamKind};
 use rand::RngCore;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::chain::{Chain, Publisher};
+use crate::chain::{data_body, Chain, Publisher};
 use crate::grants::{self, Scene};
 use crate::identity::{new_device_id, now_ms, Actor};
 use crate::ledger::Ledger;
@@ -43,7 +40,7 @@ pub struct UploadPlan {
 pub struct UploadReport {
     pub database_id: DatabaseId,
     pub owner: NodeKey,
-    /// The publisher's first device stream; it holds the birth.
+    /// The publisher's first device stream; it holds the grants.
     pub root_device: DeviceId,
     pub seconds: f64,
     /// Digest and length of each blob, in upload order.
@@ -101,7 +98,7 @@ pub async fn bootstrap(http: &reqwest::Client, plan: &UploadPlan) -> Result<Uplo
 
     let member_until = now_ms() + MEMBER_GRANT_MS;
     let opening = [
-        publisher.birth(&mut chain_a, &birth)?,
+        publisher.birth(&birth)?,
         publisher.grant_read(&mut chain_a, plan.reader)?,
         publisher.grant_until(
             &mut chain_a,
@@ -129,16 +126,11 @@ pub async fn bootstrap(http: &reqwest::Client, plan: &UploadPlan) -> Result<Uplo
     let mut entries_a = Vec::new();
     let mut entries_b = Vec::new();
     for put in &puts {
-        let file = MutationFileRef {
-            file_handle: format!("relay-probe-{}", put.index),
-            sha256: put.sha256,
-        };
-        let body = data_record_with_file(
+        let body = data_body(
             StreamKind::Direct,
-            SEALED_NAMESPACE,
             &format!("file-{}", put.index),
             b"sealed bytes",
-            Some(file),
+            Some(put.sha256),
         );
         if put.index.is_multiple_of(2) {
             entries_b.push(publisher.data(&mut chain_b, body)?);

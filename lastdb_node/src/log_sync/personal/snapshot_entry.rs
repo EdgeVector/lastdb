@@ -1,9 +1,8 @@
 //! The relay side of a snapshot: the positions of a cut and the signed `snapshot` entry.
 
 use mutation_log::{
-    author_snapshot, entry_hash, verify_entry_signature, AuthorCtx, DatabaseId, DeviceId,
-    EntryHash, Hex32, NodeKey, SignedEntry, SnapshotBody, SnapshotThrough, StreamHead,
-    LAMPORT_LIMIT,
+    author_snapshot, AuthorCtx, DatabaseId, DeviceId, EntryHash, Hex32, NodeKey, SignedEntry,
+    SnapshotBody, SnapshotThrough, StreamHead, LAMPORT_LIMIT,
 };
 
 use super::snapshot_manifest::MANIFEST_LIMIT;
@@ -168,20 +167,19 @@ pub(super) async fn read_verified_head(
     let entry = entries
         .first()
         .ok_or("the relay lacks the head of the snapshot stream")?;
-    let hash = entry_hash(entry).map_err(|error| error.to_string())?;
+    let hash = entry.id();
     let SignedEntry::Snapshot { header, body, .. } = entry else {
         return Err("the head of the snapshot stream is not a snapshot entry".into());
     };
     if header.writer_seq != listed.head_seq || hash.to_hex() != listed.head_hash {
         return Err("the head of the snapshot stream differs from the listing".into());
     }
-    verify_entry_signature(entry).map_err(|error| format!("the snapshot entry: {error}"))?;
     let valid = header.node_key == stream.node_key
         && header.database_id == stream.database
         && header.device_id == stream.device
         && (listed.head_seq == 1) == (header.prev_hash == EntryHash::ZERO)
         && header.seen_heads == [stream.birth_hash]
-        && header.lamport < LAMPORT_LIMIT
+        && header.time < LAMPORT_LIMIT
         && body.manifest_bytes > 0
         && body.manifest_bytes <= MANIFEST_LIMIT;
     if !valid {
@@ -193,10 +191,10 @@ pub(super) async fn read_verified_head(
         head: StreamHead {
             entry_hash: hash,
             writer_seq: listed.head_seq,
-            lamport: header.lamport,
+            lamport: header.time,
         },
         body: body.clone(),
-        authored_at_ms: header.authored_at_ms,
+        authored_at_ms: header.time,
     }))
 }
 

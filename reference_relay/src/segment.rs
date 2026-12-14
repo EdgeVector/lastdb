@@ -18,9 +18,9 @@ use crate::store::{atomic_write, EntryKey, Store};
 pub(crate) use relay_protocol::StoredSegment;
 
 /// One stored item of a stream: a signed entry, or a segment. On disk it is a
-/// `relay_protocol::StoredRow`; a file stored before rows named a version is still read.
+/// `relay_protocol::StoredRow`, which holds an entry as the exact frame the relay received.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(into = "StoredRow", try_from = "serde_json::Value")]
+#[serde(into = "StoredRow", try_from = "StoredRow")]
 pub(crate) enum StoredLogItem {
     /// A log segment.
     Segment {
@@ -41,11 +41,11 @@ impl From<StoredLogItem> for StoredRow {
     }
 }
 
-impl TryFrom<serde_json::Value> for StoredLogItem {
+impl TryFrom<StoredRow> for StoredLogItem {
     type Error = String;
 
-    fn try_from(value: serde_json::Value) -> Result<Self, String> {
-        Ok(match StoredRow::read_stored(value)? {
+    fn try_from(row: StoredRow) -> Result<Self, String> {
+        Ok(match row.item()? {
             StoredItem::Segment(segment) => Self::Segment { segment },
             StoredItem::Entry(entry) => Self::Entry(entry),
         })
@@ -93,9 +93,9 @@ pub(crate) fn covers(key: u64, item: &StoredLogItem) -> (u64, u64) {
 }
 
 /// The hash of the last entry a stored item covers.
-pub(crate) fn last_hash(item: &StoredLogItem) -> ApiResult<String> {
+pub(crate) fn last_hash(item: &StoredLogItem) -> String {
     match item {
-        StoredLogItem::Segment { segment } => Ok(segment.last_hash.clone()),
+        StoredLogItem::Segment { segment } => segment.last_hash.clone(),
         StoredLogItem::Entry(entry) => crate::heads::hash_of(entry),
     }
 }

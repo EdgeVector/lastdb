@@ -82,8 +82,9 @@ that publisher’s relay data.
 
 ## Order value
 
-The wire field `lamport` is the order value of an entry: a time in
-milliseconds, set when the write was made. A node accepts an entry only if its
+The `time` of a frame is the order value of an entry: a time in
+milliseconds, set when the write was made (a refusal still names it as the field
+`entries.lamport`). A node accepts an entry only if its
 value is above the previous entry of the same stream, above every entry it
 cites in `seen_heads`, and below `4102444800000` (2100-01-01 in milliseconds).
 Nothing else ties the value to the entries before it. An author signs the
@@ -101,22 +102,20 @@ rejects any **member** (non-owner) `data` entry whose
 ## Surface
 
 ```
-POST /relay/v4/log/append
-POST /relay/v4/log/read
-POST /relay/v4/log/streams
-POST /relay/v4/log/trim
-POST /relay/v4/blob/put
-POST /relay/v4/blob/get
-POST /relay/v4/blob/list
-POST /relay/v4/blob/drop
-POST /relay/v4/database/reset
-POST /relay/v4/log/changed
+POST /relay/v5/log/append
+POST /relay/v5/log/read
+POST /relay/v5/log/streams
+POST /relay/v5/log/trim
+POST /relay/v5/blob/put
+POST /relay/v5/blob/get
+POST /relay/v5/blob/list
+POST /relay/v5/blob/drop
+POST /relay/v5/database/reset
+POST /relay/v5/log/changed
 ```
 
-Protocols 1 through 3 have the same routes under their own version prefixes.
-Each request names the protocol of its path. The route examples here show
-protocol 4. The current LastDB node sends requests under `/relay/v3/` with
-protocol 3, including `database/reset` and `log/changed`.
+There is one protocol, `relay_protocol::PROTOCOL` (`"5"`), under `/relay/v5/`. The LastDB node
+and the reference relay of this repository speak it and no other.
 
 Batching/caps match cloud-api. **Every** relay request is signed
 (`nodeSignature` + `X-LastDB-Relay-Protocol`), including reads.
@@ -133,7 +132,7 @@ is computed by `relay_protocol::sign_request_headers` and verified by `relay_pro
 
 | Header | Role |
 |---|---|
-| `X-LastDB-Relay-Protocol` | the protocol of the path: `"4"` (`relay_protocol::PROTOCOL`) under `/relay/v4/`, `"3"` under `/relay/v3/`, `"2"` under `/relay/v2/`, `"1"` under `/relay/v1/`; any other value → **426** `upgrade_required` |
+| `X-LastDB-Relay-Protocol` | the protocol of the path: `"5"` (`relay_protocol::PROTOCOL`) under `/relay/v5/`; any other value → **426** `upgrade_required` |
 | `X-LastDB-Node-Key` | caller’s non-weak Ed25519 public key (64 lowercase hex) |
 | `X-LastDB-Database-Id` | target database id (64 lowercase hex, must match body `database_id`) |
 | `X-LastDB-Device-Id` | caller’s device stream id (64 lowercase hex; required header, not signed or grant-gated) |
@@ -399,7 +398,7 @@ any file, before the append that names it, and is charged like any blob.
 }
 ```
 
-The writer is the caller's node key. Protocol 4 requires exactly one of `entries`
+The writer is the caller's node key. An append holds exactly one of `entries`
 and `segment`. A missing, null or extra payload returns 400 `invalid_request`
 with field `body`. The answer is the answer of an entry append, counted
 in entries: `{ "stored": last_seq - first_seq + 1 }`, with `"duplicate": true` for a
@@ -483,22 +482,18 @@ from the first entry. The relay stores the entry like any publisher entry and
 reads nothing in it. The files and the manifest are blobs (`blob.put` before
 the entry is appended).
 
-- **Kind string:** `snapshot` (JSON `"kind":"snapshot"`, `"namespace":"snapshot"`).
-- **Who may sign it:** the publisher only (`is_publisher_kind`), like `heads` and
-  `relays`. The personal database puts its snapshot entries on a stream of their
-  own, whose `device_id` is derived from the birth device and the database id
-  (HKDF-SHA256, `info` = `lastdb:owned-database:v1:snapshot-device:` and the database id, as for every
-  database), so every device of the owner signs snapshots on the one stream and no data entry shares it.
-- **JSON body fields** (beside the common header: `database_id`, `node_key`,
-  `device_id`, `writer_seq`, `prev_hash`, `authored_at_ms`, `lamport`,
-  `seen_heads`, `signature`): `manifest_sha256` (64 hex, the SHA-256 of the
-  manifest blob), `manifest_bytes` (integer, its length, at most `relay_protocol::MANIFEST_LIMIT`, 16 MiB),
-  `through` (array, at most 1024, strictly ascending by `(writer_key, device_id)`) of
-  `{ "writer_key"?, "device_id", "writer_seq", "entry_hash", "order" }` (`writer_key` omitted
-  for the publisher's own streams, present for member streams in a shared database): the last
-  entry of each stream that the snapshot holds, its hash, and its order value (`lamport`).
-- **Signed bytes:** defined canonically in `contracts/mutation_log` (`encode::signed_bytes`,
-  internal `encode_snapshot`). All integers big-endian; `entry_hash = SHA-256(signed_bytes ‖ signature_raw_64)` as for every kind.
+- **Label:** `log.snapshot`.
+- **Who may sign it:** the publisher only (`is_publisher_kind`), like `heads`. Every database
+  puts its snapshot entries on the fixed snapshot stream (`mutation_log::SNAPSHOT_STREAM`: 31
+  zero bytes and `0x01`), so every device of the owner signs snapshots on the one stream and no
+  data entry shares it.
+- **Body** (after the common header of a frame): `manifest_sha256` (32 bytes, the SHA-256 of the
+  manifest blob), `manifest_bytes` (8 bytes, its length, at most `relay_protocol::MANIFEST_LIMIT`,
+  16 MiB), a two-byte count (at most 1024) and that many positions, strictly ascending by
+  `(signer, stream)`: `signer(32) ‖ stream(32) ‖ seq(8) ‖ entry id(32) ‖ time(8)`, the last entry
+  of each stream that the snapshot holds, its id, and its order value.
+- **Signed bytes:** the frame (`contracts/mutation_log/src/frame.rs`, `frame_body.rs`). All
+  integers big-endian; the entry id is SHA-256 of the frame, as for every label.
 - **Order value:** the normal rule, and above every `order` in `through`. A
   personal snapshot entry cites only the birth in `seen_heads`.
 - **The manifest** is `relay_protocol::SnapshotManifest`, JSON `{ "version": 1, "upload_id":
@@ -692,7 +687,7 @@ an accepted `bundle` (or other entry) is invalid; nodes ignore it.
 
 ### `database.reset`
 
-`POST /relay/v4/database/reset` with
+`POST /relay/v5/database/reset` with
 `{database_id, heads}` erases everything a relay holds of one personal database and
 keeps no tombstone, so the next `birth` of the same id is a first birth. It exists for a
 home copied across a home format change (`lastdb home`): the copy keeps the node identity
@@ -718,7 +713,7 @@ only as the first step of a first snapshot.
 
 ### `log.changed`
 
-`POST /relay/v4/log/changed` with
+`POST /relay/v5/log/changed` with
 `{database_id, databases}` answers one version for each of up to `MAX_CHANGED_DATABASES`
 (64) databases in one signed request, so a node that holds several databases (a phone with
 Family and Friends) asks once which of them moved instead of running a turn for each.
@@ -834,66 +829,31 @@ digest and length answers like the first.
 
 ## Contract rule
 
-The current contract is `relay_protocol::PROTOCOL` 4 under `/relay/v4/`.
-A new route or schema can be added within a protocol. Existing routes and
-schemas stay fixed, including their optional fields and error codes. Changing
-an existing shape requires a new protocol under its own path prefix. The relay
-continues to serve earlier protocols while released nodes use them.
+The contract is `relay_protocol::PROTOCOL` 5 under `/relay/v5/`. It is the one protocol of the
+unified LastDB protocol: no earlier protocol is kept in this repository, and no module reads an
+earlier form. A new route or schema can be added within the protocol. Existing routes and
+schemas stay fixed, including their optional fields and error codes.
 
 - Request and answer types refuse fields they do not know (`deny_unknown_fields`). A relay
   never silently drops what a newer node asked for, and a node never silently drops what a
   newer relay answered.
-- A signed entry is closed too: serde reads a `SignedEntry` only in its closed form
-  (`mutation_log::read_closed_entry`): every field of its kind and no other, no `null` for an
-  absent field, and the kind's own name as the `namespace` of a kind that has a fixed one. The
-  schema says the same (`additionalProperties: false` on every kind and on every object inside
-  an entry).
+- A signed entry is its frame (`contracts/mutation_log/src/frame.rs`): `signer(32) ‖
+  signature(64) ‖ label ‖ 0x00 ‖ database(32) ‖ stream(32) ‖ seq(8) ‖ prev(32) ‖ time(8) ‖
+  n(2) ‖ n×seen(32) ‖ body`. In JSON it is the base64url text of the frame, without padding.
+  The entry id is SHA-256 of the frame. A relay and a node verify the signature over the bytes
+  as received and never encode an entry again: an entry is stored, sent and hashed as the bytes
+  its writer signed. A frame whose signature does not verify, or whose bytes are not exactly
+  those of its label, is no entry: an append that holds one is refused with **400**.
+- A request is signed by the same rule under the label `cloud.request`
+  (`relay_protocol::REQUEST_LABEL`): the signature covers `"cloud.request" ‖ 0x00 ‖ message`.
+  The protocol number is in the path and in `X-LastDB-Relay-Protocol`, and the path is signed.
+- A log segment is the frames of its entries, each after its four-byte big-endian length
+  (`relay_protocol::encode_segment`, `segment_frames`, `decode_segment`).
 - The version of the contract is `relay_protocol::PROTOCOL` and nothing else. There is no
   revision within a protocol, and a relay announces none.
-- A relay stores the entry its writer signed, in its closed form, under a row that names its
-  own version: `relay_protocol::StoredRow`, `{"row": 1, "entry": {...}}` or `{"row": 1,
-  "segment": {...}}`. The one exception is a row stored before rows named a version (a bare
-  entry, or `{"segment": {...}}`), which `StoredRow::read_stored` reads.
-
-### Protocol 3
-
-Protocol 3 is frozen in `relay_protocol::v3`. The contracts job runs
-`relay-v3-pin-proof` to compare its generated document with
-`contracts/relay_protocol/v3/lastdb-cloud-relay-v3.openapi.json`.
-Protocol 4 closes the segment wrapper in a read and requires exactly one
-non-null payload in an append, either `entries` or `segment`.
-
-### Protocol 2
-
-Protocol 2 (`/relay/v2/`, `X-LastDB-Relay-Protocol: 2`) is `relay_protocol::v2`. It is frozen:
-`contracts/relay_protocol/v2/lastdb-cloud-relay-v2.openapi.json` is its document as it was when
-protocol 3 began, and `relay-v2-pin-proof` (job `contracts`) fails when the `v2` module no longer
-gives it. It differs from protocol 3 only in the path prefix and protocol value, and in the
-bundle caps: its schema has no maximums for `blob_size` and `change_count`, and a relay keeps the
-limits it had for protocol 2. Protocol 2 is served for the LastDB builds released before
-protocol 3, which speak it.
-
-### Protocol 1
-
-Protocol 1 (`/relay/v1/`, `X-LastDB-Relay-Protocol: 1`) is `relay_protocol::v1` and
-`mutation_log::v1`. It is frozen: `contracts/relay_protocol/v1/lastdb-cloud-relay-v1.openapi.json`
-is its document as it was when protocol 2 began, and `relay-v1-pin-proof` (job `contracts`)
-fails when the `v1` modules no longer give it. It differs from protocol 2 in this and nothing
-else:
-
-- the path prefix and the protocol value, which the request signature covers;
-- every answer names a revision in `X-LastDB-Relay-Revision` (`1.13`, the last one);
-- a signed entry is read openly: a field its kind does not have is dropped;
-- a snapshot manifest may leave out `version`.
-
-The bytes an entry signature covers, the entry hash and the JSON an entry is written as are the
-same in both protocols, so an entry stored under protocol 1 in its closed form is an entry of
-protocol 2 unchanged. The reference relay serves protocols 1 through 4 side by side. The node of this
-repository speaks protocol 3 only: every request goes to `/relay/v3/` and names protocol `3`, it
-reads no revision header, and every entry it sends or reads is in its closed form. Protocol 1 is served for the
-LastDB builds released before it, which speak only protocol 1. Protocol 1 is retired when no released
-LastDB speaks it: the `v1` modules, the pinned document and its proof are deleted, and nothing
-of protocol 2 changes.
+- A relay stores the frame its writer signed under a row that names its own version:
+  `relay_protocol::StoredRow`, `{"row": 2, "entry": "<frame>"}` or `{"row": 2, "segment":
+  {...}}`. No other row is read.
 
 - LastDB Cloud serves everything a released node speaks. A node that names a protocol the relay
   does not serve gets 426 `upgrade_required`, holds the sync of that database and reports
@@ -902,11 +862,9 @@ of protocol 2 changes.
   (`mutation_log::EntryReadError::NewerLastDb`): the node applies nothing of that stream past
   it, holds the sync of that database as for a 426, and reports that the database needs a newer
   LastDB. It is never read as a damaged answer and never skipped.
-- The signing layouts have committed vectors, `contracts/relay_protocol/vectors/signing.json`:
-  the bytes an entry signature covers for every kind, the entry hash, and the message and
-  signature of a relay request under each protocol. The same entry vectors are read with the
-  open and closed entry readers. `relay-signing-vectors-proof` checks them in the `contracts`
-  job.
+- The frame layouts have committed vectors, `contracts/mutation_log/vectors/`: a frame of every
+  label, its entry id and the database id. The `contracts` job regenerates them
+  (`protocol-vectors`) and fails when the committed files differ.
 - `ci-required` job `contracts` regenerates `contracts/snapshots/lastdb-cloud-relay.openapi.json`
   and fails when the committed file differs. Within one `PROTOCOL` what exists in that document
   never changes; a change to a route or type that exists, or a removal, requires a higher `PROTOCOL`
@@ -924,7 +882,7 @@ of protocol 2 changes.
     `MAX_MEMBER_FUTURE_SKEW_MS`, `MAX_CHANGED_DATABASES`, `CHECKSUM_SHA256_HEADER`), `database_version`, canonical `error_fields`, request validators (`LogReadRequest::check`,
     `LogStreamsRequest::check`, `LogChangedRequest::check`, `LogTrimRequest::check`, `BlobPutRequest::check`,
     `BlobGetRequest::check`, `BlobListRequest::check`, `BlobDropRequest::check`,
-    `SegmentAppend::check`), NDJSON segment framing (`encode_segment`, `decode_segment`),
+    `SegmentAppend::check`), length-prefixed segment framing (`encode_segment`, `decode_segment`),
     `SnapshotManifest`, presigned URL/header validation (`presigned`), and cleanup rules
     (`trim_permits`, `trim_stop`, `trim_keeps_birth`, `BlobDropRequest::fenced`,
     `BlobDropRequest::fenced_for`).

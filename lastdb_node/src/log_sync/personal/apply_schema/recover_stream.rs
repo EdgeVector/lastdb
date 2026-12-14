@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use fold_db::fold_db_core::mutation_manager::{ReplayStamp, ReplayStreamHead};
-use mutation_log::{entry_hash, verify_entry_signature, EntryHash, LAMPORT_LIMIT};
+use mutation_log::{EntryHash, LAMPORT_LIMIT};
 
 use super::super::{snapshot_entry, Ctx};
 use super::recover::{consider_entry, Candidate, RecoveryScope};
@@ -172,31 +172,20 @@ async fn scan_authenticated_stream(
                 stream.device_id
             ));
         }
-        if header.lamport == 0
-            || header.lamport >= LAMPORT_LIMIT
-            || last_lamport.is_some_and(|prev| header.lamport <= prev)
+        if header.time == 0
+            || header.time >= LAMPORT_LIMIT
+            || last_lamport.is_some_and(|prev| header.time <= prev)
         {
             return Err(format!(
                 "entry {expected_seq} of stream {} carries an invalid lamport during recovery",
                 stream.device_id
             ));
         }
-        verify_entry_signature(&entry).map_err(|error| {
-            format!(
-                "entry {expected_seq} of stream {} failed signature verification during recovery: {error}",
-                stream.device_id
-            )
-        })?;
-        let hash = entry_hash(&entry).map_err(|error| {
-            format!(
-                "entry {expected_seq} of stream {} failed hash verification during recovery: {error}",
-                stream.device_id
-            )
-        })?;
+        let hash = entry.id();
         let snapshot_covered = expected_seq <= anchor.snap_seq;
         expected_prev = hash;
         last_hash = Some(hash);
-        last_lamport = Some(header.lamport);
+        last_lamport = Some(header.time);
         expected_seq += 1;
         consider_entry(ctx, scope, entry, None, snapshot_covered, &mut found);
     }

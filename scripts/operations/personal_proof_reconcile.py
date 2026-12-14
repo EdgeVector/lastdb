@@ -11,9 +11,9 @@ On the reference relay (`reconcile_reference`), for the one database of the proo
   say the relay acknowledged, with no extra and no missing entry; every stored entry carries a valid
   signature and its `prev_hash` is the hash of the entry before it (`entry_audit`, which uses the
   `mutation_log` code that the nodes and the relay use); the hash of the last entry is the head that
-  the relay's `log/streams` reports; the head of A's stream is the confirmed position A keeps on disk;
-  every stored entry, and every line of a stored segment, is in the closed form of its kind
-  (`entry_audit closed` over an export of the stored bytes: no field its kind does not have);
+  the relay's `log/streams` reports; the head of A's stream is the confirmed position A keeps on disk.
+  An entry is stored as its frame, and `entry_audit` reads it with the product's reader, which takes
+  only a frame whose signature verifies and whose bytes are exactly those of its label;
 - blobs: every blob on the relay has the SHA-256 in its name; the relay holds one snapshot entry, and
   its blobs are exactly the manifest of that snapshot, the files the manifest names and the files that
   stored entries name, each with the named length. A blob that nothing names fails the proof: the
@@ -32,14 +32,12 @@ names, returns the named length and SHA-256. That the relay holds no other blob 
 """
 import hashlib
 import json
-import shutil
 import subprocess
-import tempfile
 import time
-from pathlib import Path
 import urllib.error
 import urllib.request
 
+from frame_view import frame_of
 from personal_proof_deployed_trim import node_hex
 from personal_proof_segments import expand_read, stored_items
 from personal_proof_snapshot import stored_seqs, stream_dirs
@@ -141,10 +139,9 @@ def check_entries(relay, database, audit, streams_through):
         require(seqs == list(range(floor + 1, position + 1)),
                 f"stream {device_id[:8]} holds {seqs[:3]}..{seqs[-3:]} ({len(seqs)} entries), expected {floor + 1} to {position}")
         require(stream["count"] == len(seqs), f"stream {device_id[:8]}: the audit read {stream['count']} entries, disk has {len(seqs)}")
-        # The accounts weigh the entries stored inline: the signed entry, without the frame of its
-        # stored row. A segment's entries weigh as its blob.
-        length = sum((directory / f"{key}.json").stat().st_size - ROW_FRAME
-                     for key, value in stored_items(directory) if "segment" not in value)
+        # The accounts weigh the entries stored inline: the bytes of the frame of each. A segment's
+        # entries weigh as its blob.
+        length = sum(value["frame_bytes"] for _key, value in stored_items(directory) if "segment" not in value)
         count += len(seqs)
         size += length
         seen[device_id] = {"floor": floor, "head": position, "entries": len(seqs), "bytes": length,
@@ -155,7 +152,7 @@ def check_entries(relay, database, audit, streams_through):
 def check_heads(relay, database, a, seen):
     """The hash of the last entry is the head the relay reports, and A's confirmed position is A's head."""
     node = node_hex(a)
-    status, answer = relay_post(relay, a, database, node, "/relay/v3/log/streams",
+    status, answer = relay_post(relay, a, database, node, "/relay/v5/log/streams",
                                 {"database_id": database, "writer_key": node})
     require(status == 200, f"log/streams: {status} {answer!r}")
     listed = {item["device_id"]: item for item in answer["streams"]}
@@ -215,30 +212,6 @@ def check_blobs(relay, audit, pending):
 
 # Reference relay --------------------------------------------------------------------------
 
-# What a stored row (`relay_protocol::StoredRow`) adds around its signed entry.
-ROW_FRAME = len('{"row":1,"entry":}')
-
-
-def check_closed(relay, database, count):
-    """Export the stored bytes of every entry of `database` (inline entries as one line each, segment
-    blobs as stored) and hold them against the closed form of their kinds. Returns the kinds found."""
-    with tempfile.TemporaryDirectory(prefix="entry-export-") as export:
-        export = Path(export)
-        for directory in stream_dirs(relay, database):
-            lines = []
-            for key, value in stored_items(directory):
-                if "segment" in value and "kind" not in value:
-                    digest = value["segment"]["sha256"]
-                    shutil.copyfile(relay.data / "blobs" / digest, export / f"segment-{digest}.ndjson")
-                else:
-                    lines.append((directory / f"{key}.json").read_bytes().strip())
-            (export / f"stream-{directory.name}.ndjson").write_bytes(b"\n".join(lines) + b"\n")
-        report = run_audit(audit_binary(relay), "closed", str(export))
-    require(not report["problems"], f"stored entries are not in their closed form: {report['problems'][:3]}")
-    require(report["entries"] == count, f"the closed-form check read {report['entries']} entries, the relay holds {count}")
-    return report["kinds"]
-
-
 def reconcile_reference(relay, a, devices, label):
     """Hold the disk of the reference relay against the accounts of every device of the database."""
     started = time.monotonic()
@@ -247,7 +220,6 @@ def reconcile_reference(relay, a, devices, label):
     require_complete(devices)
     audit = run_audit(audit_binary(relay), "disk", str(relay.data))
     count, size, seen = check_entries(relay, database, audit, streams_through)
-    kinds = check_closed(relay, database, count)
     check_heads(relay, database, a, seen)
     check_positions(devices, streams_through)
     blobs = check_blobs(relay, audit, pending)
@@ -270,7 +242,7 @@ def reconcile_reference(relay, a, devices, label):
           f"{total['released_entries']} released, {total['blobs']} blobs put, {total['released_blobs']} released, "
           f"{blobs['cut_off_on_the_relay']} cut off and on the relay); {seconds}s", flush=True)
     return {"label": label, "seconds": seconds, "streams": seen, "entries": count, "entry_bytes": size,
-            "blobs": blobs, "accounts": total, "cut_off_blobs_recorded": len(pending), "closed_form_kinds": kinds}
+            "blobs": blobs, "accounts": total, "cut_off_blobs_recorded": len(pending)}
 
 
 # Deployed relay ---------------------------------------------------------------------------
@@ -280,7 +252,7 @@ def read_stream(relay, a, database, node, device_id, head):
     the length of the entries it stores inline, and the digests of its segment blobs. A segment item is read
     as the entries its blob holds."""
     def readable(seq):
-        status, answer = relay_post(relay, a, database, node, "/relay/v3/log/read",
+        status, answer = relay_post(relay, a, database, node, "/relay/v5/log/read",
                                     {"database_id": database, "writer_key": node, "device_id": device_id,
                                      "from_seq": seq, "limit": 1})
         require(status in (200, 410), f"log/read of {device_id[:8]} at {seq}: {status} {answer!r}")
@@ -295,13 +267,13 @@ def read_stream(relay, a, database, node, device_id, head):
     floor = low - 1
     entries, seq, inline, segments = [], floor + 1, 0, set()
     while seq <= head:
-        status, answer = relay_post(relay, a, database, node, "/relay/v3/log/read",
+        status, answer = relay_post(relay, a, database, node, "/relay/v5/log/read",
                                     {"database_id": database, "writer_key": node, "device_id": device_id,
                                      "from_seq": seq, "limit": 90})
         require(status == 200 and answer["entries"], f"log/read of {device_id[:8]} at {seq}: {status} {answer!r}")
-        inline += sum(len(json.dumps(item, separators=(",", ":"), ensure_ascii=False).encode())
-                      for item in answer["entries"] if "segment" not in item)
-        segments.update(item["segment"]["sha256"] for item in answer["entries"] if "segment" in item)
+        segments.update(item["segment"]["sha256"] for item in answer["entries"] if not isinstance(item, str))
+        # An entry stored inline weighs the bytes of its frame.
+        inline += sum(len(frame_of(item)) for item in answer["entries"] if isinstance(item, str))
         # The first segment can begin below `seq`.
         found = [entry for entry in expand_read(answer["entries"]) if entry["writer_seq"] >= seq]
         require(found, f"log/read of {device_id[:8]} at {seq} returned no entry at or after it")
@@ -313,7 +285,7 @@ def read_stream(relay, a, database, node, device_id, head):
 def get_blob(relay, a, database, node, digest, length, what):
     """`blob.get`, then the download: it must be `length` bytes with SHA-256 `digest`."""
     from personal_proof_segments import store_download
-    status, answer = relay_post(relay, a, database, node, "/relay/v3/blob/get",
+    status, answer = relay_post(relay, a, database, node, "/relay/v5/blob/get",
                                 {"database_id": database, "sha256": digest})
     require(status == 200, f"blob.get of {what} {digest[:12]}: {status} {answer!r}")
     try:
@@ -338,7 +310,7 @@ def reconcile_deployed(relay, a, devices, binary):
     database, node = a.database, node_hex(a)
     total, streams_through, pending = stable_usage(devices)
     require_complete(devices)
-    status, answer = relay_post(relay, a, database, node, "/relay/v3/log/streams",
+    status, answer = relay_post(relay, a, database, node, "/relay/v5/log/streams",
                                 {"database_id": database, "writer_key": node})
     require(status == 200, f"log/streams: {status} {answer!r}")
     listed = {item["device_id"]: item for item in answer["streams"]}
@@ -351,7 +323,7 @@ def reconcile_deployed(relay, a, devices, binary):
     for device_id, head in sorted(heads.items()):
         floor, entries, length, _segments = read_stream(relay, a, database, node, device_id, head)
         require(len(entries) == head - floor, f"stream {device_id[:8]}: read {len(entries)} entries, expected {head - floor}")
-        checked = run_audit(binary, "chain", text=json.dumps({"floor": None, "entries": entries}))
+        checked = run_audit(binary, "chain", text=json.dumps({"floor": None, "entries": [entry["frame"] for entry in entries]}))
         require(not checked["problems"], f"stream {device_id[:8]}: {checked['problems'][:3]}")
         if entries:
             require(checked["last_hash"] == listed[device_id]["head_hash"],
@@ -379,7 +351,7 @@ def reconcile_deployed(relay, a, devices, binary):
     for digest in files:
         if digest not in {file["sha256"] for file in listed_files}:
             # The sealed length is not in the entry: download it and hash it.
-            status, answer = relay_post(relay, a, database, node, "/relay/v3/blob/get",
+            status, answer = relay_post(relay, a, database, node, "/relay/v5/blob/get",
                                         {"database_id": database, "sha256": digest})
             require(status == 200 and answer.get("bytes"), f"blob.get of a file of a retained entry: {status} {answer!r}")
             downloaded += len(get_blob(relay, a, database, node, digest, answer["bytes"], "a file of a retained entry"))

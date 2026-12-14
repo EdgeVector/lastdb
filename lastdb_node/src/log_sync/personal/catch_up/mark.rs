@@ -53,11 +53,7 @@ impl Mark {
             Self::Replacing { own, base, birth } => CatchUpMarkFile::Replacing {
                 own: own.clone(),
                 base: base.as_deref().map(|b| Box::new(base_to_disk(b))),
-                birth: birth
-                    .as_deref()
-                    .map(serde_json::to_value)
-                    .transpose()
-                    .map_err(|_| "cannot encode the catch-up mark".to_owned())?,
+                birth: birth.as_deref().map(mutation_log::SignedEntry::to_text),
             },
             Self::Applying { through } => CatchUpMarkFile::Applying { through: *through },
         })
@@ -74,7 +70,7 @@ impl Mark {
                     .transpose()?,
                 birth: birth
                     .map(|v| {
-                        mutation_log::read_closed_entry(&v)
+                        mutation_log::SignedEntry::from_text(&v)
                             .map(Box::new)
                             .map_err(|_| invalid())
                     })

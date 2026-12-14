@@ -34,9 +34,9 @@ pub(super) async fn create(
                 name: &body.name,
                 source,
             },
-            |id, seed, keyed_salt| {
+            |id, salt| {
                 let owner = host.keypair.public_key_bytes();
-                crate::log_sync::birth::mint(&host.home, id, owner, seed, keyed_salt)
+                crate::log_sync::birth::mint(&host.home, id, owner, salt)
             },
         )
         .await;

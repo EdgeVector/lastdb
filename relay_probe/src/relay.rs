@@ -32,24 +32,9 @@ pub fn http_client() -> Result<reqwest::Client, String> {
         .map_err(|e| format!("http client: {e}"))
 }
 
-/// `LASTDB_RELAY_PROBE_PROTOCOL` `4`, `3`, or `2`, else `1`; only path and signed protocol differ.
-fn protocol() -> &'static str {
-    match std::env::var("LASTDB_RELAY_PROBE_PROTOCOL").as_deref() {
-        Ok("4") => relay_protocol::PROTOCOL,
-        Ok("3") => relay_protocol::v3::PROTOCOL,
-        Ok("2") => relay_protocol::v2::PROTOCOL,
-        _ => relay_protocol::v1::PROTOCOL,
-    }
-}
-
-/// The path of `route` under the protocol the probe speaks.
-fn route_path(route: Route) -> &'static str {
-    match protocol() {
-        relay_protocol::PROTOCOL => route.path(),
-        relay_protocol::v3::PROTOCOL => relay_protocol::v3::path(route),
-        relay_protocol::v2::PROTOCOL => relay_protocol::v2::path(route),
-        _ => relay_protocol::v1::path(route),
-    }
+/// The path of `route`.
+const fn route_path(route: Route) -> &'static str {
+    route.path()
 }
 
 struct Failure {
@@ -95,8 +80,9 @@ impl RelayClient {
         Ok(())
     }
 
-    /// Probe-only quarantine: `log.append` of raw JSON that cannot deserialize as
-    /// `SignedEntry` (retired kinds, missing fields). Posts outside the typed request.
+    /// Probe only: `log.append` of items that are no valid signed entry (a frame whose signature
+    /// does not verify, an unknown label, a body with a part missing). Posts outside the typed
+    /// request, because a `SignedEntry` holds only a frame that verified.
     pub async fn append_values(&self, values: &[Value]) -> Result<(), String> {
         let path = route_path(LogAppend::ROUTE);
         for chunk in values.chunks(MAX_BATCH) {
@@ -369,13 +355,7 @@ impl RelayClient {
     /// [`relay_protocol::signed_message`] signed by this client's node key.
     fn sign_headers(&self, path: &str, raw: &[u8]) -> [(&'static str, String); 8] {
         let nonce = nonce_hex();
-        let sign = match protocol() {
-            relay_protocol::PROTOCOL => relay_protocol::sign_request_headers,
-            relay_protocol::v3::PROTOCOL => relay_protocol::v3::sign_request_headers,
-            relay_protocol::v2::PROTOCOL => relay_protocol::v2::sign_request_headers,
-            _ => relay_protocol::v1::sign_request_headers,
-        };
-        sign(
+        relay_protocol::sign_request_headers(
             &self.signing_key,
             &SignInput {
                 node_key: &self.node_key_hex,

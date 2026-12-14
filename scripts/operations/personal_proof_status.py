@@ -135,7 +135,7 @@ def prove_taken(device, report, entry, relay, state):
     seq, signed = entry
     snapshot = snapshot_object(device)
     own = {position["device_id"]: position["writer_seq"] for position in signed["through"]}
-    expected = {"state": state, "taken_at_ms": signed["authored_at_ms"], "files": report["files"],
+    expected = {"state": state, "taken_at_ms": signed["time"], "files": report["files"],
                 "bytes": report["snapshot_bytes"], "relay": relay.url, "manifest_sha256": signed["manifest_sha256"],
                 "through_seq": own.get(device.device_id(), 0), "snapshot_seq": seq, "streams": len(signed["through"]),
                 "message": None}

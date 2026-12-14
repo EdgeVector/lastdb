@@ -13,9 +13,7 @@ use app_identity_crypto::SigningKey;
 use fold_db::fold_db_core::mutation_manager::LogRow;
 use fold_db::fold_db_core::FoldDB;
 use fold_db::storage::disk_backup::accepted::{LocalEntry, SignedLocal};
-use mutation_log::{
-    entry_hash, AuthorCtx, DatabaseId, EntryHash, NodeKey, SignedEntry, StreamHead,
-};
+use mutation_log::{AuthorCtx, DatabaseId, EntryHash, NodeKey, SignedEntry, StreamHead};
 
 use super::chain_error::ChainError;
 use crate::host::Host;
@@ -154,15 +152,14 @@ pub(super) async fn author_publisher_rows(
             ctx.cite(*hash, *lamport);
         }
         let entry = build(ctx).map_err(|error| fail(error, "entry build failed"))?;
-        if entry.header().lamport != order {
+        if entry.header().time != order {
             return Err(fail(
                 ChainError::Unconfirmed,
                 "the entry's order value is not the one the store gave",
             ));
         }
-        let hash = entry_hash(&entry).map_err(|_| fail(ChainError::Unconfirmed, "no hash"))?;
-        let bytes = serde_json::to_vec(&entry)
-            .map_err(|_| fail(ChainError::Unconfirmed, "cannot encode a signed entry"))?;
+        let hash = entry.id();
+        let bytes = entry.frame().to_vec();
         let mut rows = super::personal::cited::authored_rows(&entry, &hash, declined)
             .map_err(|detail| fail(ChainError::Unconfirmed, &detail))?;
         rows.extend(describe(&entry).map_err(|error| fail(error, "operation marker failed"))?);
@@ -190,7 +187,7 @@ pub(super) async fn author_publisher_rows(
         .ok_or(ChainError::Unconfirmed)?;
     super::wake::wake_retry_database(&target.database_id);
     Ok(Authored {
-        entry_hash: entry_hash(&entry).map_err(|_| ChainError::Unconfirmed)?,
+        entry_hash: entry.id(),
         writer_seq: entry.header().writer_seq,
     })
 }

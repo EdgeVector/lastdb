@@ -14,7 +14,7 @@ use app_identity_crypto::hex_lower;
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 
-use crate::chain::{Chain, Publisher};
+use crate::chain::Publisher;
 use crate::identity::{new_device_id, Actor};
 use crate::ledger::Ledger;
 use crate::relay::RelayClient;
@@ -46,8 +46,7 @@ pub async fn prove(
     };
     let device = new_device_id();
     let client = RelayClient::new(relay_url, http, &publisher.actor, birth.database_id, device);
-    let mut chain = Chain::new(device);
-    let opening = publisher.birth(&mut chain, &birth)?;
+    let opening = publisher.birth(&birth)?;
     client.append(std::slice::from_ref(&opening)).await?;
 
     let source = work.join("blob-source");

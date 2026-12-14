@@ -12,7 +12,7 @@ use crate::ids::Hex32;
 #[must_use]
 pub fn named_blobs(entry: &SignedEntry) -> Vec<Hex32> {
     match entry {
-        SignedEntry::Data { body, .. } => body.file.iter().map(|file| file.sha256).collect(),
+        SignedEntry::Data { body, .. } => body.file.into_iter().collect(),
         SignedEntry::Snapshot { body, .. } => vec![body.manifest_sha256],
         SignedEntry::Birth { .. } | SignedEntry::Grant { .. } | SignedEntry::Heads { .. } => {
             Vec::new()

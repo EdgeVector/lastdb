@@ -59,7 +59,7 @@ impl StreamReader {
 
     pub(super) fn front(&self) -> Option<(u64, NodeKey, DeviceId, u64)> {
         let h = self.buffered.front()?.header();
-        Some((h.lamport, h.node_key, h.device_id, h.writer_seq))
+        Some((h.time, h.node_key, h.device_id, h.writer_seq))
     }
 
     pub(super) fn pop(&mut self) -> Option<SignedEntry> {
