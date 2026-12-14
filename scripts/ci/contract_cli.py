@@ -27,7 +27,7 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 
-from contract_versions import APP_DOC, OWNER_DOC, SNAP_DIR, SURFACE_SNAPSHOT, _json, _shape, git_show
+from contract_versions import APP_DOC, OWNER_DOC, SNAP_DIR, SURFACE_SNAPSHOT, _json, _shape, git_show, json_equal
 
 # The contract document that holds a `--json` type, by the name the frozen list gives it.
 DOCUMENTS = {
@@ -89,7 +89,7 @@ def _codes(command: dict) -> list:
 
 
 def _outputs(command: dict) -> list[tuple]:
-    return sorted((row.get("type"), bool(row.get("list")), row["document"], row.get("when"))
+    return sorted((row.get("type"), row.get("list", False), row["document"], row.get("when"))
                   for row in command.get("json") or [])
 
 
@@ -108,7 +108,7 @@ def _types(command: dict):
 
 def _arg_changes(owner: str, before: list, after: list) -> list[str]:
     now = {arg.get("name"): arg for arg in after or []}
-    found = [f"{owner}: argument {arg.get('name')}" for arg in before or [] if now.get(arg.get("name")) != arg]
+    found = [f"{owner}: argument {arg.get('name')}" for arg in before or [] if not json_equal(now.get(arg.get("name")), arg)]
     old = {arg.get("name") for arg in before or []}
     found += [f"{owner}: new required argument {name}" for name, arg in now.items()
               if name not in old and arg.get("required")]
@@ -121,8 +121,8 @@ def _type_changes(command: dict, base_docs, head_docs) -> list[str]:
         before = closure(schemas_of(document, base_docs(document)), name)
         current = schemas_of(document, head_docs(document))
         after = closure(current, name) if name in current else {}
-        if before and before != after:
-            parts = sorted(part for part in before if after.get(part) != before[part])
+        if before and not json_equal(before, after):
+            parts = sorted(part for part in before if not json_equal(after.get(part), before[part]))
             found.append(f"{_name(command)}: --json type {name} ({', '.join(parts) or 'a new schema'})")
     return found
 
@@ -130,7 +130,7 @@ def _type_changes(command: dict, base_docs, head_docs) -> list[str]:
 def cli_changes(before: dict, after: dict, base_docs, head_docs) -> list[str]:
     """Everything of the base list that is gone or different. `*_docs(document)` loads a document."""
     found: list[str] = []
-    if before.get("usage_error_exit_code") != after.get("usage_error_exit_code"):
+    if not json_equal(before.get("usage_error_exit_code"), after.get("usage_error_exit_code")):
         found.append("usage_error_exit_code")
     found += _arg_changes("lastdb", before.get("global_args"), after.get("global_args"))
     now = {_key(command): command for command in after.get("commands") or []}
@@ -139,13 +139,13 @@ def cli_changes(before: dict, after: dict, base_docs, head_docs) -> list[str]:
         if new is None:
             found.append(f"{_name(old)} (removed)")
             continue
-        if _codes(old) != _codes(new):
+        if not json_equal(_codes(old), _codes(new)):
             found.append(f"{_name(old)}: exit codes")
-        if _outputs(old) != _outputs(new):
+        if not json_equal(_outputs(old), _outputs(new)):
             found.append(f"{_name(old)}: --json output")
         if _failure_bindings(old) - _failure_bindings(new):
             found.append(f"{_name(old)}: --json failure output")
-        if bool(old.get("passes_through")) != bool(new.get("passes_through")):
+        if not json_equal(old.get("passes_through", False), new.get("passes_through", False)):
             found.append(f"{_name(old)}: passes_through")
         found += _arg_changes(_name(old), old.get("args"), new.get("args"))
         found += _type_changes(old, base_docs, head_docs)

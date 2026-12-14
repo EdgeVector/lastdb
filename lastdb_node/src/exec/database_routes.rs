@@ -18,7 +18,7 @@ use crate::lastdb_uds::uds_router::Matched;
 use crate::log_sync::WritePath;
 
 /// A schema or store route on the database `selector` names. Every database of this node is
-/// reached through the one selector of the `/v1` calls.
+/// reached through the database selector shared by app calls.
 pub(in crate::exec) async fn in_database(
     selector: &str,
     matched: &Matched,

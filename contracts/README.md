@@ -32,7 +32,7 @@ commit. There are no break-glass labels and no compatibility modes.
   is not a shape.
 
 An action addition must extend both action maps together. Its new request type must
-select the new action, and its reply must belong to the corresponding reply union. An existing
+select the new action as a required field, and its reply must belong to the corresponding reply union. An existing
 action keeps its request and reply types. Other unions, including read results, stay closed.
 
 A number only rises. The five numbers are edited by hand, and the gate fails in both directions, so
@@ -63,7 +63,9 @@ remain versioned because a relay serves multiple node releases at once.
 Group incompatible changes to the same contract into one release. Preserve
 released snapshots. Check the registry and dependent apps before upgrading
 an installation. A new route or schema can be added within the current
-version when it leaves existing operations and types unchanged.
+version when it leaves existing operations and types unchanged. Publish newer
+SDK packages for those additions so clients can use them. The SDK major stays
+equal to `APP_API_VERSION`.
 
 ## Crates and snapshots
 

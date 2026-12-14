@@ -114,7 +114,9 @@ POST /relay/v4/log/changed
 ```
 
 Protocols 1 through 3 have the same routes under their own version prefixes.
-Each request names the protocol of its path.
+Each request names the protocol of its path. The route examples here show
+protocol 4. The current LastDB node sends requests under `/relay/v3/` with
+protocol 3, including `database/reset` and `log/changed`.
 
 Batching/caps match cloud-api. **Every** relay request is signed
 (`nodeSignature` + `X-LastDB-Relay-Protocol`), including reads.
@@ -171,8 +173,10 @@ publisher, **or** a publisher-signed grant in that database’s chain
 gives that key **`submit`** or **`write`** and is in force (its `until_ms`,
 if any, has not passed by the relay's clock). A member holding `submit` may
 append only `data` entries with `stream = proposal` to its own stream. A member
-holding `write` may append only `data` entries with `stream = direct` to its own
-stream. Member bundles and the publisher kinds remain the publisher’s alone
+holding `write` may append direct data entries to its own stream. The relay
+also accepts proposal entries from that member so a promotion from `submit`
+to `write` can finish uploading proposals signed before the promotion.
+Member bundles and the publisher kinds remain the publisher’s alone
 (403 `forbidden`). When the last such grant ends, new appends get **403**
 `forbidden`. Entries the relay already stored before the end **stay**; the
 relay does **not** retroactively delete them.
@@ -688,7 +692,7 @@ an accepted `bundle` (or other entry) is invalid; nodes ignore it.
 
 ### `database.reset`
 
-`POST /relay/v3/database/reset` with
+`POST /relay/v4/database/reset` with
 `{database_id, heads}` erases everything a relay holds of one personal database and
 keeps no tombstone, so the next `birth` of the same id is a first birth. It exists for a
 home copied across a home format change (`lastdb home`): the copy keeps the node identity
@@ -714,7 +718,7 @@ only as the first step of a first snapshot.
 
 ### `log.changed`
 
-`POST /relay/v3/log/changed` with
+`POST /relay/v4/log/changed` with
 `{database_id, databases}` answers one version for each of up to `MAX_CHANGED_DATABASES`
 (64) databases in one signed request, so a node that holds several databases (a phone with
 Family and Friends) asks once which of them moved instead of running a turn for each.
@@ -830,11 +834,11 @@ digest and length answers like the first.
 
 ## Contract rule
 
-The protocol is `relay_protocol::PROTOCOL`, `4`, under `/relay/v4/`. Within one protocol a
-change may only add: a new route, a new optional request field, a new answer field, a new error
-code. A removed or renamed field, a field made required, a changed type or a removed route is
-the next protocol under its own path prefix, served beside the one before it until no released
-LastDB speaks that one.
+The current contract is `relay_protocol::PROTOCOL` 4 under `/relay/v4/`.
+A new route or schema can be added within a protocol. Existing routes and
+schemas stay fixed, including their optional fields and error codes. Changing
+an existing shape requires a new protocol under its own path prefix. The relay
+continues to serve earlier protocols while released nodes use them.
 
 - Request and answer types refuse fields they do not know (`deny_unknown_fields`). A relay
   never silently drops what a newer node asked for, and a node never silently drops what a

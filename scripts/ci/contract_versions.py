@@ -24,7 +24,7 @@ A number only rises. There is no label and no run without a base commit.
 
 The SDK release rule: the major version of `@lastdb/app-sdk`, `lastdb_app_client` and
 `lastdb_api` is `APP_API_VERSION`, the client names its `lastdb_api` exactly, and when
-`API_VERSION` changes against the base commit the three package versions change with it
+`API_VERSION` or the app document shape changes the three package versions advance
 (the client is generated from both documents, and `lastdb_api` holds both sockets' types).
 An app checks `app_api_version` only, so it does not have to move with them.
 """
@@ -34,6 +34,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 
 from contract_actions import normalize_action_additions
@@ -66,11 +67,6 @@ CONTRACTS = (
     ("Relay", "PROTOCOL", 2, ("lastdb-cloud-relay.openapi.json",)),
     ("Cloud API", "CLOUD_API_VERSION", 2, ("lastdb-cloud.openapi.json",)),
 )
-TOML_PKG_VERSION_RE = re.compile(r'(?m)^version\s*=\s*"([^"]+)"')
-TOML_API_DEP_VERSION_RE = re.compile(
-    r'(?m)^lastdb_api\s*=\s*\{[^}]*version\s*=\s*"([^"]+)"'
-)
-NPM_VERSION_RE = re.compile(r'(?m)^\s*"version":\s*"([^"]+)"')
 
 
 def git_show(base: str, rel_path: str) -> str | None:
@@ -100,6 +96,17 @@ def _json(text: str | None):
     return json.loads(text) if text else None
 
 
+def json_equal(a, b) -> bool:
+    """Compare contract values without Python treating booleans as 0 and 1."""
+    if type(a) is not type(b):
+        return type(a) in (int, float) and type(b) in (int, float) and a == b
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(json_equal(val, b[key]) for key, val in a.items())
+    if isinstance(a, (list, tuple)):
+        return len(a) == len(b) and all(json_equal(x, y) for x, y in zip(a, b))
+    return a == b
+
+
 def _without_number(filename: str, doc):
     """A rule 1 snapshot without the place where it repeats its own number."""
     if not isinstance(doc, dict):
@@ -111,8 +118,18 @@ def _without_number(filename: str, doc):
         # `cli` is the frozen command list: rule 2, in `scripts/ci/contract_cli.py`.
         return {k: v for k, v in doc.items() if k not in ("api_version", "cli")}
     if filename == DISK_MANIFEST:
-        own = ("HOME_FORMAT", "RECORD_NODE_BYTES")
-        versions = {k: v for k, v in (doc.get("versions") or {}).items() if k not in own}
+        versions = dict(doc.get("versions") or {})
+        number = versions.pop("HOME_FORMAT", None)
+        marker = versions.get("RECORD_NODE_BYTES")
+        if isinstance(marker, dict):
+            # Ignore just the repeated number, preserving the rest of the marker bytes.
+            prefix = f"format={number}\n"
+            normalized = marker.copy()
+            for key, start in (("hex", prefix.encode().hex()), ("utf8", prefix)):
+                value = marker.get(key)
+                if isinstance(value, str) and value.startswith(start):
+                    normalized[key] = ("format", value[len(start):])
+            versions["RECORD_NODE_BYTES"] = normalized
         return {**doc, "versions": versions}
     return doc
 
@@ -143,16 +160,16 @@ def existing_shape_changes(base_doc, head_doc) -> list[str]:
                 if path not in (new or {}):
                     found.append(f"path {path} (removed)")
                     continue
-                found += [f"{part} {path}" for part, value in item.items() if new[path].get(part) != value]
+                found += [f"{part} {path}" for part, value in item.items() if part not in new[path] or not json_equal(new[path][part], value)]
         elif key == "components":
             for group, entries in old.items():
                 now = (new or {}).get(group) or {}
                 for name, entry in entries.items():
                     if name not in now:
                         found.append(f"{group}/{name} (removed)")
-                    elif now[name] != entry:
+                    elif not json_equal(now[name], entry):
                         found.append(f"{group}/{name}")
-        elif new != old:
+        elif key not in after or not json_equal(new, old):
             found.append(key)
     return found
 
@@ -164,7 +181,7 @@ def changed_behaviors(base: str) -> list[str]:
     now = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     kept = {entry["id"]: entry["since"] for entry in now.get("app_behaviors") or []}
     return [f"behavior {entry['id']} (removed or since changed)"
-            for entry in prior.get("app_behaviors") or [] if kept.get(entry["id"]) != entry["since"]]
+            for entry in prior.get("app_behaviors") or [] if not json_equal(kept.get(entry["id"]), entry["since"])]
 
 
 def _changed_files(base: str, files: tuple[str, ...], rule: int) -> list[str]:
@@ -175,7 +192,7 @@ def _changed_files(base: str, files: tuple[str, ...], rule: int) -> list[str]:
         path = SNAP_DIR / filename
         now = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
         if rule == 1:
-            if _without_number(filename, prior) != _without_number(filename, now):
+            if not json_equal(_without_number(filename, prior), _without_number(filename, now)):
                 found.append(filename)
         elif prior is not None and now is None:
             found.append(f"{filename} (removed)")
@@ -238,25 +255,34 @@ def check_version_rules(base: str, snapshot_files: tuple[str, ...],
             for label, name, rule, files in CONTRACTS]
 
 
-def _first_match(pattern: re.Pattern[str], text: str | None) -> str | None:
+def package_version(path: str, text: str | None) -> str | None:
     if text is None:
         return None
-    match = pattern.search(text)
-    return match.group(1) if match else None
+    package = json.loads(text) if path == NPM_PACKAGE else tomllib.loads(text).get("package", {})
+    version = package.get("version")
+    return version if isinstance(version, str) else None
 
 
 def _read_path(rel_path: str) -> str:
     return Path(rel_path).read_text(encoding="utf-8")
 
 
+def _release_key(version: str) -> tuple:
+    """SemVer precedence. Numeric prerelease parts precede text and final releases."""
+    core, sep, suffix = version.split("+", 1)[0].partition("-")
+    parts = tuple((0, int(v)) if v.isdigit() else (1, v) for v in suffix.split("."))
+    return tuple(map(int, core.split("."))), not sep, parts
+
+
 def check_sdk_release_rule(base: str) -> tuple[bool, str]:
-    """SDK majors are APP_API_VERSION; an API_VERSION change publishes the three packages."""
+    """SDK majors are APP_API_VERSION; owner changes and new app shapes publish the packages."""
     head_api = api_version(_read_path(VERSION_RS))
     head_app_api = head_number("APP_API_VERSION")
-    head_npm = _first_match(NPM_VERSION_RE, _read_path(NPM_PACKAGE))
-    head_client = _first_match(TOML_PKG_VERSION_RE, _read_path(CLIENT_TOML))
-    head_api_crate = _first_match(TOML_PKG_VERSION_RE, _read_path(API_CRATE_TOML))
-    head_api_dep = _first_match(TOML_API_DEP_VERSION_RE, _read_path(CLIENT_TOML))
+    head_npm = package_version(NPM_PACKAGE, _read_path(NPM_PACKAGE))
+    head_client = package_version(CLIENT_TOML, _read_path(CLIENT_TOML))
+    head_api_crate = package_version(API_CRATE_TOML, _read_path(API_CRATE_TOML))
+    dependency = tomllib.loads(_read_path(CLIENT_TOML)).get("dependencies", {}).get("lastdb_api")
+    head_api_dep = dependency.get("version") if isinstance(dependency, dict) else dependency
     for label, value in (
         ("API_VERSION", head_api),
         (NPM_PACKAGE, head_npm),
@@ -288,29 +314,37 @@ def check_sdk_release_rule(base: str) -> tuple[bool, str]:
     if base_api is None:
         print(f"sdk release rule: {base} has no {VERSION_RS}; first baseline")
         return True, f"API_VERSION {head_api}, SDK {head_npm} (first baseline)"
-    if head_api == base_api:
-        print(f"sdk release rule: API_VERSION {head_api} unchanged; SDK {head_npm}")
-        return True, f"API_VERSION {head_api}, SDK {head_npm}"
-    base_npm = _first_match(NPM_VERSION_RE, git_show(base, NPM_PACKAGE))
-    base_client = _first_match(TOML_PKG_VERSION_RE, git_show(base, CLIENT_TOML))
-    base_api_crate = _first_match(TOML_PKG_VERSION_RE, git_show(base, API_CRATE_TOML))
-    stuck = []
-    if head_npm == base_npm:
-        stuck.append(f"{NPM_PACKAGE} still {head_npm}")
-    if head_client == base_client:
-        stuck.append(f"{CLIENT_TOML} still {head_client}")
-    if head_api_crate == base_api_crate:
-        stuck.append(f"{API_CRATE_TOML} still {head_api_crate}")
-    if stuck:
-        print(
-            f"::error::API_VERSION changed ({base_api} -> {head_api}) but the published SDK "
-            "versions did not. Raise @lastdb/app-sdk, lastdb_app_client, and lastdb_api in the "
-            "same change so the release pipeline publishes the client generated from the new "
-            f"documents. Still unchanged: {', '.join(stuck)}"
-        )
-        return False, f"API_VERSION {base_api} -> {head_api} without an SDK version bump"
-    print(
-        f"sdk release rule: API_VERSION {base_api} -> {head_api}; "
-        f"SDK {base_npm} -> {head_npm}; lastdb_api {base_api_crate} -> {head_api_crate}"
-    )
-    return True, f"API_VERSION {base_api} -> {head_api}, SDK {base_npm} -> {head_npm}"
+    if head_npm != head_client:
+        problem = f"TypeScript SDK {head_npm} differs from Rust SDK {head_client}"
+        print(f"::error::{problem}")
+        return False, problem
+    previous = _json(git_show(base, f"contracts/snapshots/{APP_DOC}"))
+    current = _json((SNAP_DIR / APP_DOC).read_text(encoding="utf-8"))
+    # Additions keep the app major but still require published clients that expose them.
+    app_changed = not json_equal(_shape(previous), _shape(current))
+    requires_release = head_api != base_api or app_changed
+    problems = []
+    for path, version in (
+        (NPM_PACKAGE, head_npm),
+        (CLIENT_TOML, head_client),
+        (API_CRATE_TOML, head_api_crate),
+    ):
+        old = package_version(path, git_show(base, path))
+        if old is None:
+            continue
+        if version == old and not requires_release:
+            continue
+        try:
+            advanced = _release_key(version) > _release_key(old)
+        except ValueError:
+            problems.append(f"{path} cannot compare versions {old!r} and {version!r}")
+            continue
+        if not advanced:
+            problems.append(f"{path} must advance beyond {old}, got {version}")
+    if problems:
+        reason = "app contract changed" if app_changed else f"API_VERSION {base_api} -> {head_api}"
+        print(f"::error::SDK release rule ({reason}): " + ", ".join(problems))
+        return False, ", ".join(problems)
+    note = f"API_VERSION {head_api}, SDK {head_npm}, lastdb_api {head_api_crate}"
+    print(f"sdk release rule: {note}")
+    return True, note
