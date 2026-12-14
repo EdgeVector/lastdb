@@ -44,7 +44,7 @@ import http from 'node:http';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const { BusyError, LastDbClient, TooLargeError, connect } = await import(
+const { BusyError, LastDbClient, TooLargeError, connectApp } = await import(
   pathToFileURL(process.env.TS_SDK_ENTRY).href
 );
 const parentApp = process.env.LASTDB_APP;
@@ -53,7 +53,7 @@ const schema = process.env.TS_SDK_SCHEMA;
 const readA = (client) => client.read({ reads: [{ schema, key: { hash: 'child-k' } }] });
 
 assert.equal(parentApp, process.env.TS_SDK_APP_ID);
-const parent = connect();
+const parent = connectApp();
 assert.equal(parent.appId, parentApp);
 await parent.write({
   mutations: [
@@ -64,10 +64,10 @@ const bound = await parent.appBind({ app: childApp });
 assert.ok(bound.socket.length > 0 && bound.data_dir.length > 0);
 console.log('ok: parent.appBind bound child capability socket');
 
-const child = connect({ appId: childApp, socketPath: bound.socket });
+const child = connectApp({ appId: childApp, socketPath: bound.socket });
 const { results: [childPage] } = await readA(child);
 assert.ok('records' in childPage && childPage.records.length === 1);
-console.log('ok: connect({ appId, socketPath: bound.socket }) prefers child appId over LASTDB_APP');
+console.log('ok: connectApp({ appId, socketPath: bound.socket }) prefers child appId over LASTDB_APP');
 
 const clearedBound = new LastDbClient({ appId: 'worker-label', socketPath: bound.socket }).withAppId('');
 assert.equal(clearedBound.appId, undefined);

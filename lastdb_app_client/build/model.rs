@@ -67,6 +67,7 @@ pub struct Action {
 }
 
 pub struct Operation {
+    pub owner_only: bool,
     pub id: String,
     pub rust_name: String,
     pub const_name: String,
@@ -309,14 +310,15 @@ pub fn build(app: &Value, owner: &Value) -> Fallible<Model> {
         caller_headers: Vec::new(),
     };
     error_model(&mut model)?;
-    for doc in [app, owner] {
+    for (doc, owner_only) in [(app, false), (owner, true)] {
         let Some(paths) = doc.get("paths").and_then(Value::as_object) else {
             continue;
         };
         for (path, item) in paths {
             for method in METHODS {
                 if let Some(op) = item.get(method) {
-                    let operation = crate::operation::operation(method, path, op, &model.schemas)?;
+                    let operation =
+                        crate::operation::operation(method, path, op, &model.schemas, owner_only)?;
                     model.operations.push(operation);
                 }
             }

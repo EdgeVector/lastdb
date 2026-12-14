@@ -10,15 +10,15 @@ the `ROUTES` table of `contracts/lastdb_api/src/route.rs`.
 
 This script derives one committed file from those sources:
 
-  contracts/snapshots/lastdb-api-surface.json  routes, capabilities, versions, app behaviors
+  contracts/snapshots/lastdb-api-surface.json  app behaviors and frozen CLI commands
 
 `--write` regenerates it. `--check` fails when it is out of date, when `Extension` does
 not name exactly the `/app/x/<name>` routes, or when an app behavior names a `since` above
 `APP_API_VERSION`. The SDKs take their routes and versions from the generated contract
 clients (`scripts/ci/ts_sdk_gen.py`, `lastdb_app_client/build.rs`), not from this file.
 
-There is no supported range. The version rules (one number per contract; any change to this
-surface changes `API_VERSION` in the same change) are `scripts/ci/check_contracts.py`.
+The OpenAPI documents own the routes, versions and closed name lists. Only app
+behaviors and the frozen CLI lack their own entries in those documents.
 
 `cli` is the frozen command list: the commands other programs call, with their arguments,
 exit codes and `--json` types. It comes from the clap definitions of the build
@@ -158,13 +158,7 @@ def cli_type_errors(cli):
 
 
 def current_surface(cli_file=None):
-    routes, extensions = contract_routes()
     return {
-        "api_version": constant("API_VERSION"),
-        "app_api_version": constant("APP_API_VERSION"),
-        "capabilities": capabilities(),
-        "routes": routes,
-        "extensions": extensions,
         "app_behaviors": app_behaviors(),
         "cli": frozen_commands(cli_file),
     }
@@ -176,14 +170,23 @@ def surface_text(surface):
 
 def errors_of(surface):
     errors = []
-    if extensions_json() != surface["extensions"]:
+    _, extensions = contract_routes()
+    for rel, version in ((APP_API, "APP_API_VERSION"), (OWNER_API, "API_VERSION")):
+        doc = json.loads((ROOT / rel).read_text())
+        if doc["info"]["version"] != str(constant(version)):
+            errors.append(f"{rel}: expected {version}")
+        for kind, names in (("Capability", capabilities()), ("Extension", extensions_json())):
+            if doc["components"]["schemas"][kind]["enum"] != names:
+                errors.append(f"{rel}: {kind} names differ from {VERSION}")
+    if extensions_json() != extensions:
         errors.append(
             "Extension does not name exactly the /app/x/ routes of the contract "
-            f"{json.dumps(surface['extensions'])}; edit the Extension block in {VERSION}"
+            f"{json.dumps(extensions)}; edit the Extension block in {VERSION}"
         )
-    ahead = sorted(row["id"] for row in surface["app_behaviors"] if not 1 <= row["since"] <= surface["app_api_version"])
+    version = constant("APP_API_VERSION")
+    ahead = sorted(row["id"] for row in surface["app_behaviors"] if not 1 <= row["since"] <= version)
     if ahead:
-        errors.append(f"a behavior names a `since` outside 1 through APP_API_VERSION {surface['app_api_version']}: "
+        errors.append(f"a behavior names a `since` outside 1 through APP_API_VERSION {version}: "
                       + ", ".join(ahead))
     return errors + cli_type_errors(surface["cli"])
 
@@ -213,10 +216,8 @@ def main():
         for error in errors:
             print(f"api-surface: FAIL {error}", file=sys.stderr)
         return 1
-    print(f"api-surface: OK api_version={surface['api_version']} "
-          f"app_api_version={surface['app_api_version']} "
-          f"routes={len(surface['routes'])} capabilities={len(surface['capabilities'])} "
-          f"extensions={len(surface['extensions'])} frozen_commands={len(surface['cli']['commands'])}")
+    print(f"api-surface: OK app_behaviors={len(surface['app_behaviors'])} "
+          f"frozen_commands={len(surface['cli']['commands'])}")
     return 0
 
 

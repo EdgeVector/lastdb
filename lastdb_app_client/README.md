@@ -1,5 +1,11 @@
 # lastdb_app_client
 
+Use `AppClient::connect("my-app")` for app operations and `OwnerClient::connect("admin")`
+for administrative tools. The original `Client` remains an alias for `OwnerClient`.
+Both honor the launcher socket. Without an explicit socket, app clients select
+the app socket and owner clients select the owner socket. The node enforces
+permissions on each socket.
+
 The blocking Rust SDK for the [LastDB app API](https://github.com/EdgeVector/lastdb/blob/main/docs/app-api.md).
 It reads and writes records, binds app capability sockets, follows changes,
 operates on named databases, and executes app-scoped mailbox actions through the

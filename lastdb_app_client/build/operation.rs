@@ -309,6 +309,7 @@ pub fn operation(
     path: &str,
     op: &Value,
     schemas: &Map<String, Value>,
+    owner_only: bool,
 ) -> Fallible<Operation> {
     let location = format!("{} {path}", method.to_uppercase());
     let location = location.as_str();
@@ -364,6 +365,7 @@ pub fn operation(
     let actions = action_model(op, location, schemas, op_id)?;
     let rust_name = snake(op_id);
     Ok(Operation {
+        owner_only,
         id: op_id.to_owned(),
         const_name: rust_name.to_uppercase(),
         rust_name,

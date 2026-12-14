@@ -1,5 +1,11 @@
 # @lastdb/app-sdk
 
+Use `connectApp()` for app operations and `connectOwner()` for administrative tools.
+The original `connect()` and `LastDbClient` retain access to both method sets.
+Both honor the launcher socket. Without an explicit socket, app clients select
+the app socket and owner clients select the owner socket. The node enforces
+permissions on each socket.
+
 The runtime SDK for LastDB apps. A dependency-free TypeScript client over a
 node's Unix socket.
 

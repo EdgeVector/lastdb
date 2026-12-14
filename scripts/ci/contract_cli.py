@@ -17,8 +17,8 @@ apart from the build it calls. What exists at the base commit never changes:
   every schema it refers to.
 
 A new frozen command, and a new argument that is not required, are additions and need no
-new number. Any other difference needs a higher `APP_API_VERSION`: that is the number an
-outside caller checks, and `API_VERSION` promises nothing across builds. The meaning text
+new number. An incompatible change fails even if an API version rises. Keep the
+published command and introduce a new form. The meaning text
 of an exit code and `description` text are not shapes.
 """
 
@@ -159,7 +159,7 @@ def _head_doc(document: str):
 
 
 def frozen_changes(base: str) -> list[str]:
-    """Report CLI changes to the same version decision as app socket changes."""
+    """Report incompatible changes independently of every socket version."""
     path = SNAP_DIR / SURFACE_SNAPSHOT
     now = json.loads(path.read_text(encoding="utf-8"))["cli"]
     for command in now["commands"]:
