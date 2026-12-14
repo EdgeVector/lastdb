@@ -63,7 +63,22 @@ pub(super) async fn author_if_asked(host: &Host, database_id: &str) {
 }
 
 async fn author(host: &Host, database_id: &str) -> Result<Authored, ChainError> {
-    let target = chain_author::owned_target(host, database_id)?;
+    // Not `owned_target`: that one asks whether this key is the owner. A member with a write
+    // grant signs this entry on its own stream too, and the relay decides whether it takes it.
+    let store = super::open_store(host, database_id).ok_or(ChainError::NotFound(
+        "this database is not open on this node",
+    ))?;
+    let birth = crate::database_author::of(&host.home, database_id)
+        .and_then(|author| author.birth())
+        .ok_or(ChainError::Conflict(
+            "this database has no signed birth on this node",
+        ))?;
+    let target = chain_author::OwnedTarget {
+        database_id: database_id.to_owned(),
+        store,
+        identity: chain_author::identity_of(host)?,
+        birth,
+    };
     let key = &target.identity.signing_key;
     chain_author::author_publisher(&target, &[], &[], |ctx| {
         mutation_log::author_proof_future(&ctx, key, b"a change of a newer LastDB".to_vec())
