@@ -1,11 +1,9 @@
 //! Relay protocol 3 (`/relay/v3/`). Frozen.
 //!
 //! A relay serves protocol 3 beside
-//! protocol 4 until no released LastDB speaks it; then this module and its pinned document are
-//! deleted, and nothing of protocol 4 changes. `v3/lastdb-cloud-relay-v3.openapi.json` records
-//! protocol 3 as it was when protocol 4 began. The `relay-v3-pin-proof` CI job checks that this
-//! module still produces that document. Types that protocol 3 must not inherit from protocol 4
-//! live here.
+//! protocol 4 until no released LastDB speaks it; then this module is
+//! deleted, and nothing of protocol 4 changes. Types that protocol 3 must not inherit from
+//! protocol 4 live here.
 //!
 //! Protocol 3 differs from protocol 4 in its path and the protocol value covered by the request
 //! signature. Its request and answer shapes are the original protocol 3 shapes.
@@ -221,7 +219,7 @@ pub(crate) fn contract_schema() -> serde_json::Value {
     serde_json::to_value(schemars::schema_for!(Contract)).unwrap_or(serde_json::Value::Null)
 }
 
-/// The OpenAPI document of protocol 3, as `relay-v3-pin-proof` holds it against the committed one.
+/// The OpenAPI document of protocol 3.
 #[cfg(feature = "schema")]
 #[must_use]
 pub fn document() -> serde_json::Value {

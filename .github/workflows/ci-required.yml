@@ -4,11 +4,15 @@ name: CI required
 # GitHub owns the required gate; retired Forgejo workflows are absent from this tree.
 # mutation_log clippy checks --lib only. The gate runs fmt, clippy, lints, lastdb_app_sdk
 # typecheck, contract-use and docs-contract lints, secret scan, cargo-deny, cargo-machete, builds, record home
-# proof, device pairing proof, embedded node proof, app contract conformance (every request and reply checked
-# against the contract, including shared databases), schema advisor CLI proof, upgrade proof, the contract
-# snapshots with the one API_VERSION rule, and
-# the Cloud API document vs deployed LastDB Cloud prod-relay-source. No job installs or
-# checks out an app. The single required check is the `ci-required` job at the bottom.
+# proof, app contract conformance on one node (every request and reply checked against the contract),
+# alternate keys and the Rust and TypeScript app clients on one node, schema advisor CLI proof, upgrade
+# proof, and the contract documents (current, with the home rule). No job installs or checks out an app.
+# The single required check is the `ci-required` job at the bottom.
+#
+# Clean-slate protocol (Tom, 2026-12-14): this gate holds no check that pins the earlier sync protocol.
+# The contract version rules, the pinned relay protocol documents and signing vectors, and the comparison
+# with the deployed LastDB Cloud are removed. The proofs that need a relay (device pairing, the embedded
+# node, shared databases) run in log-sync-proofs.yml, which is not a merge gate.
 
 on:
   push:
@@ -55,7 +59,6 @@ jobs:
         run: >-
           python3 -m py_compile
           scripts/lints/*.py
-          scripts/lints/protocol_pin/*.py
           scripts/harness.py
           scripts/check-app-versioning.py
           scripts/operations/*.py
@@ -264,56 +267,14 @@ jobs:
       contents: read
     uses: ./.github/workflows/upgrade-proof.yml
 
-  # Compares the Cloud API contract document (contracts/snapshots/lastdb-cloud.openapi.json)
-  # at this commit with the one at the fold gitlink of LastDB Cloud's prod-relay-source
-  # ref, published only after a successful PROD deploy: a request this commit sends must
-  # be one the deployed cloud accepts, and a 2xx reply the deployed cloud sends must be one
-  # this commit decodes.
-  # No cloud credentials. Try PROTOCOL_PIN_READ_TOKEN and GH_PAT independently;
-  # one stale credential must not suppress another.
-  # A missing pin fails closed and reports safe per-credential access statuses.
-  # External fork and Dependabot pull requests lack private-repo secrets: allow
-  # them only when the Cloud API contract document is unchanged from base.
-  protocol_pin:
-    name: cloud API vs deployed cloud
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-      - name: Cache protocol pin metadata
-        if: >-
-          !(github.event_name == 'pull_request' &&
-            (github.event.pull_request.head.repo.full_name != github.repository ||
-             github.actor == 'dependabot[bot]' ||
-             github.event.pull_request.user.login == 'dependabot[bot]'))
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/protocol-pin-cache
-          key: protocol-pin-v1-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            protocol-pin-v1-
-      - name: This Cloud API must work against the deployed cloud
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          PROTOCOL_PIN_READ_TOKEN: ${{ secrets.PROTOCOL_PIN_READ_TOKEN }}
-          GH_PAT: ${{ secrets.GH_PAT }}
-          PROTOCOL_PIN_CACHE_DIR: ${{ runner.temp }}/protocol-pin-cache
-          IS_FORK_PR: >-
-            ${{ github.event_name == 'pull_request' &&
-                (github.event.pull_request.head.repo.full_name != github.repository ||
-                 github.actor == 'dependabot[bot]' ||
-                 github.event.pull_request.user.login == 'dependabot[bot]') }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: python3 scripts/lints/lint-cloud-protocol-pin.py
-
-  # Canonical contracts: regenerate all machine-readable snapshots from `contracts/*`,
-  # verify byte-for-byte equality with `contracts/snapshots/`, and apply the one version
-  # rule: a snapshot change <=> an API_VERSION change in the same change. No labels.
+  # Contract documents: regenerate every machine-readable document from `contracts/*` and
+  # require the committed copies under `contracts/snapshots/` to be current (the SDK clients
+  # and the script contract module are built from them). The one rule against the base
+  # commit is the home rule: a changed disk format manifest needs a higher HOME_FORMAT, so
+  # `lastdb upgrade` refuses the build on an installed home. No other version rule and no
+  # pinned protocol document (removed 2026-12-14 for the clean-slate protocol).
   contracts:
-    name: Canonical contracts (generated, one version each)
+    name: Contract documents (generated, current)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -366,16 +327,6 @@ jobs:
           python3 scripts/lints/sdk_interface.py --emitted "$sdk/lastdb_app_sdk/src/client.generated.ts" "$sdk/cargo.jsonl"
       - name: Check Cloud HTTP status and reply bindings against the route table
         run: cargo run --locked --quiet -p lastdb_cloud_api --bin cloud-decode-proof
-      - name: Signed catalogue statement JCS matches typed Serialize vectors
-        run: cargo run --locked --quiet -p app_identity_crypto --bin signed-statement-proof
-      - name: Signed entry and relay request signing vectors match the committed bytes
-        run: cargo run --locked --quiet -p relay_protocol --bin relay-signing-vectors-proof
-      - name: Relay protocol 1 (frozen) still gives its pinned document
-        run: cargo run --locked --quiet -p relay_protocol --features schema --bin relay-v1-pin-proof
-      - name: Relay protocol 2 (frozen) still gives its pinned document
-        run: cargo run --locked --quiet -p relay_protocol --features schema --bin relay-v2-pin-proof
-      - name: Relay protocol 3 (frozen) still gives its pinned document
-        run: cargo run --locked --quiet -p relay_protocol --features schema --bin relay-v3-pin-proof
       - name: Keep the generated contract snapshots
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -385,7 +336,7 @@ jobs:
           retention-days: 14
           overwrite: true
           if-no-files-found: ignore
-      - name: Verify snapshots and one version per contract
+      - name: Verify the committed documents are current and the home rule
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || '' }}
         run: |
@@ -393,8 +344,8 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = "pull_request" ] && git rev-parse --verify -q HEAD^2 >/dev/null 2>&1; then
             base="$(git rev-parse HEAD^1)"
           fi
-          # A manual run and a first push carry no base. The gate refuses to run without
-          # one, so compare with the parent commit.
+          # A manual run and a first push carry no base. The home rule needs one, so
+          # compare with the parent commit.
           case "$base" in
             ''|*[!0]*) ;;
             *) base="" ;;
@@ -406,10 +357,13 @@ jobs:
             --base "$base" \
             --generated-dir "$RUNNER_TEMP/contracts"
 
-  pairing_proof:
-    name: Device pairing proof
+  alternate_keys:
+    # The one-node proofs of native alternate keys. They ran inside `shared_nodes` until that job
+    # passed ten minutes (613 s on main at f00921864). The proof on several devices is part `keys`
+    # of `personal_nodes`.
+    name: alternate keys on one real node
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     env:
       CARGO_BUILD_JOBS: "2"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -421,54 +375,91 @@ jobs:
       - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          shared-key: schema-node-operations-debug
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build the product and the reference relay
+          shared-key: log-sync-shared-nodes
+          save-if: false
+      - name: Build lastdbd and lastdb
         run: |
+          set -euo pipefail
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
-          cargo build --locked -p reference_relay --bin reference_relay
-          mkdir -p "$RUNNER_TEMP/pairing-bins"
-          cp target/debug/lastdbd target/debug/lastdb target/debug/reference_relay "$RUNNER_TEMP/pairing-bins/"
-      - name: Pair two fresh homes through a loopback mailbox
+      - name: Fields marked as alternate keys are computed by LastDB and read in typed order
         run: |
-          python3 scripts/operations/pairing_proof.py \
-            --daemon "$RUNNER_TEMP/pairing-bins/lastdbd" \
-            --cli "$RUNNER_TEMP/pairing-bins/lastdb" \
-            --relay "$RUNNER_TEMP/pairing-bins/reference_relay" \
-            --revision "$GITHUB_SHA"
-      - name: Pair an embedded node through the FFI
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/marked-fields"
+          mkdir -p "$OUT"
+          python3 scripts/operations/marked_field_proof.py \
+            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
+            --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
+      - name: An alternate key is added, changed and removed on a schema that holds records
         run: |
-          cargo build -p lastdb_ffi --features embedded --locked --bin pairing_ffi_proof
-          python3 scripts/operations/pairing_ffi_proof.py \
-            --daemon "$RUNNER_TEMP/pairing-bins/lastdbd" \
-            --cli "$RUNNER_TEMP/pairing-bins/lastdb" \
-            --relay "$RUNNER_TEMP/pairing-bins/reference_relay" \
-            --ffi target/debug/pairing_ffi_proof \
-            --revision "$GITHUB_SHA"
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/key-change"
+          mkdir -p "$OUT"
+          python3 scripts/operations/key_change_proof.py \
+            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
+            --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: log-sync-alternate-keys-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/marked-fields/proof.log
+            ${{ runner.temp }}/key-change/proof.log
+          retention-days: 7
+          if-no-files-found: warn
 
-  embedded_node:
-    name: embedded node proof
+  app_client:
+    # The Rust app client against one real node. It builds the node, the `lastdb` command and the proof
+    # program only, so it stays far under ten minutes.
+    name: Rust app client on a real node
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Install Rust
-        uses: ./.github/actions/setup-rust
+      - uses: ./.github/actions/setup-rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          profile: minimal
-      - name: Cache cargo and target (embedded_node)
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+          shared-key: log-sync-shared-nodes
+          save-if: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          shared-key: embedded
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build lastdb_ffi with the embedded and proofs features and prove catch-up, restore and sharing
+          node-version: '24'
+      - name: Build lastdbd, the proof program of lastdb_app_client, and @lastdb/app-sdk
         run: |
-          cargo build -p lastdb_ffi --features embedded,proofs --locked --bin embedded_proof --bin social_proof --bin share_proof
-          ./target/debug/embedded_proof
-          ./target/debug/social_proof
-          ./target/debug/share_proof
+          set -euo pipefail
+          cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
+          cargo build --locked -p lastdb_app_client --example live_proof
+          (cd lastdb_app_sdk && npm ci --no-audit --no-fund && npm run build)
+      - name: The crate writes, reads, conflicts, reads through a marked field, follows the changes feed, retries, splits long lists and runs the status command
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/app-client"
+          mkdir -p "$OUT"
+          python3 scripts/operations/app_client_proof.py \
+            --daemon "$PWD/target/debug/lastdbd" --program "$PWD/target/debug/examples/live_proof" \
+            --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
+      - name: The TypeScript SDK writes, reads, handles inline files, conflicts, marked fields, changes, databases, and app-socket isolation
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/app-client"
+          mkdir -p "$OUT"
+          python3 scripts/operations/ts_sdk_proof.py \
+            --daemon "$PWD/target/debug/lastdbd" --sdk "$PWD/lastdb_app_sdk" \
+            --revision "$GITHUB_SHA" --output "$OUT/ts-nodes" 2>&1 | tee "$OUT/ts-proof.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: log-sync-app-client-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/app-client/proof.log
+            ${{ runner.temp }}/app-client/ts-proof.log
+          retention-days: 7
+          if-no-files-found: warn
 
   ci-required:
     name: ci-required
@@ -483,10 +474,9 @@ jobs:
       - app_contract
       - app_advisor
       - upgrade_proof
-      - protocol_pin
       - contracts
-      - pairing_proof
-      - embedded_node
+      - alternate_keys
+      - app_client
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -498,7 +488,7 @@ jobs:
           echo "Required job results: $RESULTS"
           # Every non-test required job must succeed.
           # A skip is a failure.
-          if [ "$RESULTS" != "success,success,success,success,success,success,success,success,success,success,success,success,success,success" ]; then
+          if [ "$RESULTS" != "success,success,success,success,success,success,success,success,success,success,success,success,success" ]; then
             echo "A required job did not succeed"
             exit 1
           fi

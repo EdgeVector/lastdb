@@ -18,13 +18,25 @@ import argparse
 import json
 import re
 import subprocess
+import tomllib
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import sdk_model  # noqa: E402
-from contract_versions import CLIENT_TOML, NPM_PACKAGE, package_version  # noqa: E402
+
+CLIENT_TOML = "lastdb_app_client/Cargo.toml"
+NPM_PACKAGE = "lastdb_app_sdk/package.json"
+
+
+def package_version(path, text):
+    if text is None:
+        return None
+    package = json.loads(text) if path == NPM_PACKAGE else tomllib.loads(text).get("package", {})
+    version = package.get("version")
+    return version if isinstance(version, str) else None
+
 
 SDKS = [
     {

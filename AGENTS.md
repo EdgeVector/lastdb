@@ -46,12 +46,14 @@ the hosted LastDB Cloud service, which is not in this repository. `scripts/lints
 (`_check_reference_relay_ceiling`) enforces its `Cargo.toml` dependency
 allowlist and scans `reference_relay/src/` for cloud/AWS markers.
 
-A pull request merges only when the check `log-sync-proofs-complete` of that
-workflow passes (ruleset `log-sync-proofs-required` on main). The check reports
-on every pull request. It passes when every proof in scope passed, and when the pull
-request changes no file of the proofs. The files in scope are one list, in job `scope`
-of the workflow: add a path there when a proof starts to depend on it. Do not merge
-around a red proof; fix the cause or the proof.
+Since 2026-12-14 (the clean-slate protocol, Tom: "Do not worry about breaking main")
+the check `log-sync-proofs-complete` of that workflow is not a merge gate: its ruleset
+on main is removed, and a pull request that rewrites the sync protocol merges while the
+proofs are red. The check stays a release gate: the nightly and the stable release are
+cut only from a commit where it passed (`scripts/release/nightly_plan.py`). It passes
+when every proof in scope passed, and when the change touches no file of the proofs.
+The files in scope are one list, in job `scope` of the workflow. Rewrite or delete a
+proof there together with the protocol it proves.
 
 The cloud matches the local store. For a personal database the relay
 holds the newest snapshot, the entries after its positions, and the files they name.
@@ -271,7 +273,7 @@ This authorizes only:
 - `lastdb_ffi/src/bin/pairing_ffi_proof.rs`
 - `scripts/operations/pairing_ffi_proof.py`
 - the `embedded_node` job in `.github/workflows/ci-required.yml`
-- the embedded pairing leg of the `pairing_proof` job in `.github/workflows/ci-required.yml`
+- the embedded pairing leg of the `pairing_proof` job in `.github/workflows/log-sync-proofs.yml`
 - `.github/workflows/embedded-ios.yml`
 
 `embedded_node` builds `lastdb_ffi` with `--features embedded` on the existing

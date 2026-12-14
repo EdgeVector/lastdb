@@ -2,9 +2,7 @@
 //!
 //! Protocol 2 is what earlier LastDB releases speak. A relay serves it beside protocols 3 and 4
 //! until no released LastDB speaks it; then this module is deleted, and neither later protocol
-//! changes. `v2/lastdb-cloud-relay-v2.openapi.json` is the document of protocol 2 as it was when
-//! protocol 3 began; `relay-v2-pin-proof` (CI job `contracts`) checks that this module still
-//! gives that document. Protocol 2 uses protocol 3's frozen request and answer types.
+//! changes. Protocol 2 uses protocol 3's frozen request and answer types.
 //!
 //! What differs from protocol 3, and nothing else:
 //!
@@ -139,8 +137,7 @@ impl Endpoint for LogRead {
     }
 }
 
-/// The OpenAPI document of protocol 2, as `relay-v2-pin-proof` holds it against the committed
-/// one.
+/// The OpenAPI document of protocol 2.
 #[cfg(feature = "schema")]
 #[must_use]
 pub fn document() -> serde_json::Value {

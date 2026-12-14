@@ -1,15 +1,15 @@
 //! The frozen commands: the part of the command line that other programs call.
 //!
 //! An app, an installer, a CI job and another LastDB build run these commands, so their
-//! name, arguments, exit codes and `--json` output do not change (contract rule 2 in
-//! `scripts/ci/contract_versions.py`). Every other command is for the owner and stays free.
+//! name, arguments, exit codes and `--json` output are listed here. Every other command is
+//! for the owner and stays free.
 //!
 //! [`FROZEN`] marks a command by its path and adds what clap does not know: the exit codes
 //! and the type printed as JSON. The arguments are read from the clap definitions of this
 //! build, so the list cannot differ from the command line that ships. `lastdb
 //! __frozen-commands` prints the list; the `contracts` job of CI writes it into
-//! `contracts/snapshots/lastdb-api-surface.json`, and the contracts gate compares it with
-//! the base commit.
+//! `contracts/snapshots/lastdb-api-surface.json`, and the contracts job checks that the
+//! committed list is current.
 
 use super::relations::{name, relations, Relation};
 use clap::{Arg, ArgAction, Command, CommandFactory as _};

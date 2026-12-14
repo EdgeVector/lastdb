@@ -84,8 +84,9 @@ The required gate (`ci-required`, `.github/workflows/ci-required.yml`) runs fmt,
 clippy, the source lints, a tracked-text secret scan, builds and the mandatory
 fresh-home record/Share/Files product operation. The source lints discover
 workspace crates from `Cargo.toml`. The required checks for a merge are
-`ci-required`, `generated-evidence`, `benchmark-complete`, and
-`log-sync-proofs-complete`.
+`ci-required`, `generated-evidence`, and `benchmark-complete`.
+`log-sync-proofs-complete` is not a merge gate since 2026-12-14 (clean-slate
+protocol); it gates the nightly and the stable release.
 
 Benchmarks:
 
