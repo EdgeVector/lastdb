@@ -1,0 +1,74 @@
+{
+  "about": "Byte vectors of the Unified key rule and the Unified encryption wrapper. Written once by a second implementation; `cargo run -p fold_db --example unified_crypto_vectors` checks the product functions against this file.",
+  "derive": [
+    {
+      "context": "28448904738e7015d82c83e0362803f70808ab50d516ec586670bb447f64bad1",
+      "key": "1111111111111111111111111111111111111111111111111111111111111111",
+      "label": "key.read",
+      "name": "the read key of a database: key.read, node seed, database id",
+      "output": "200a1598872640a33208f61e386484bb89b7d2585cf7cd1d30e2716bf7536d99"
+    },
+    {
+      "context": "00",
+      "key": "1111111111111111111111111111111111111111111111111111111111111111",
+      "label": "db.salt",
+      "name": "a creation salt: db.salt, node seed, a context the node chooses",
+      "output": "1f3cd05ad046625bd831f413798bdd6b6daa8d66ec48674932990a26a9f6bd9e"
+    },
+    {
+      "context": "",
+      "key": "1111111111111111111111111111111111111111111111111111111111111111",
+      "label": "db.salt",
+      "name": "a derivation with an empty context",
+      "output": "0664d373af96f12e28f8475c5f75236547822436b77963092145a459138be012"
+    },
+    {
+      "context": "ba193836cff1f4e866c139715d306408d26a76f76d638a39afc1001084d25411d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c977873728448904738e7015d82c83e0362803f70808ab50d516ec586670bb447f64bad1a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f055555555555555555555555555555555555555555555555555555555555555550000000000000001",
+      "key": "2ed92525b966c8566e9ff86bf1350fe26cf22664fb24131403fb63c14bbc697f",
+      "label": "seal.to-key",
+      "name": "the key of a to-a-key seal: seal.to-key, X25519 secret, one_time_public || recipient || bound",
+      "output": "3f8ff59e35d2f2466bf5af4314cbfc65e946e6cea07fc6c6f40120fa811ac934"
+    }
+  ],
+  "log_seal_bound": {
+    "bound": "28448904738e7015d82c83e0362803f70808ab50d516ec586670bb447f64bad1a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f055555555555555555555555555555555555555555555555555555555555555550000000000000001",
+    "database": "28448904738e7015d82c83e0362803f70808ab50d516ec586670bb447f64bad1",
+    "seq": 1,
+    "signer": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+    "stream": "5555555555555555555555555555555555555555555555555555555555555555"
+  },
+  "rules": {
+    "derive": "HKDF-SHA256(ikm = key, salt = empty, info = label || 0x00 || context) -> 32 bytes",
+    "log_seal_bound": "database(32) || signer(32) || stream(32) || seq(8)",
+    "sealed": "0x01 || nonce(12) || ciphertext || tag(16), AES-256-GCM, bound data as the additional data",
+    "to_a_key": "one_time_public(32) || sealed, key = derive(X25519 secret, \"seal.to-key\", one_time_public || recipient(32) || bound); recipient is an Ed25519 public key, used for X25519 in its Montgomery form"
+  },
+  "sealed": [
+    {
+      "bound": "28448904738e7015d82c83e0362803f70808ab50d516ec586670bb447f64bad1a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f055555555555555555555555555555555555555555555555555555555555555550000000000000001",
+      "key": "200a1598872640a33208f61e386484bb89b7d2585cf7cd1d30e2716bf7536d99",
+      "name": "a log seal under the read key, bound to its position",
+      "plain": "74686520636f6e74656e74206f66206f6e65206368616e6765",
+      "sealed": "01a1a1a1a1a1a1a1a1a1a1a1a1ee80b9cc8860ff57ff9a56a30ceb6733eef49653d9bcb2cefbd2e359b9b0c334a1add94ff64f22dbe3"
+    },
+    {
+      "bound": "",
+      "key": "200a1598872640a33208f61e386484bb89b7d2585cf7cd1d30e2716bf7536d99",
+      "name": "a seal with no bound data and an empty plaintext",
+      "plain": "",
+      "sealed": "01b2b2b2b2b2b2b2b2b2b2b2b24e055884ae3e2306202c9368753bb3f3"
+    }
+  ],
+  "to_a_key": [
+    {
+      "bound": "28448904738e7015d82c83e0362803f70808ab50d516ec586670bb447f64bad1a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f055555555555555555555555555555555555555555555555555555555555555550000000000000001",
+      "name": "a proposal sealed to the owner",
+      "object": "ba193836cff1f4e866c139715d306408d26a76f76d638a39afc1001084d2541101a1a1a1a1a1a1a1a1a1a1a1a18acd3bc82936feb09af418f4b983cbf6f027d187ddb6a0e022f0fd2f6aa7eb708163f98d44b0b102d9",
+      "one_time_public": "ba193836cff1f4e866c139715d306408d26a76f76d638a39afc1001084d25411",
+      "plain": "74686520636f6e74656e74206f66206f6e65206368616e6765",
+      "recipient": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+      "recipient_signing_seed": "1111111111111111111111111111111111111111111111111111111111111111",
+      "shared_secret": "2ed92525b966c8566e9ff86bf1350fe26cf22664fb24131403fb63c14bbc697f"
+    }
+  ]
+}

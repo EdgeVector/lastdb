@@ -5,6 +5,8 @@ use sha2::Sha256;
 use thiserror::Error;
 use zeroize::{Zeroize, Zeroizing};
 
+pub mod unified;
+
 pub use envelope::decrypt_envelope;
 
 #[derive(Debug, Error)]

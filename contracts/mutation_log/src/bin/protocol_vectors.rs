@@ -12,10 +12,10 @@
 
 use app_identity_crypto::{hex_lower, SigningKey};
 use mutation_log::{
-    author_frame, database_id, entry_id, grant_renewing, grant_until, label, read_frame,
-    verify_labelled, DatabaseId, DeviceHead, DeviceId, EntryHash, FrameBody, FrameHeader, Grantee,
-    Hex32, LogLabel, NodeKey, Role, SnapshotBody, SnapshotThrough, StreamId, CREATION_STREAM,
-    SNAPSHOT_STREAM,
+    author_creation, author_frame, check_creation, database_id, entry_id, grant_renewing,
+    grant_until, label, read_frame, verify_labelled, DatabaseId, DeviceHead, DeviceId, EntryHash,
+    FrameBody, FrameHeader, Grantee, Hex32, LogLabel, NodeKey, Role, SnapshotBody, SnapshotThrough,
+    StreamId, CREATION_STREAM, SNAPSHOT_STREAM,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -274,6 +274,19 @@ fn owner_changes(
     });
 }
 
+/// The creation function gives the first vector frame, and that frame is the creation of the
+/// vector database by the owner.
+fn check_creation_frame(owner: &Signer, salt: Hex32, database: DatabaseId, vector: &Value) {
+    let (id, frame) = author_creation(&owner.key, salt).expect("a creation is signed");
+    assert!(id == database, "creation: database id");
+    assert!(
+        vector["frame"].as_str() == Some(hex_lower(&frame).as_str()),
+        "creation: frame"
+    );
+    let read = read_frame(&frame).expect("a creation frame reads");
+    assert!(check_creation(&read) == Ok(owner.public), "creation: owner");
+}
+
 fn main() {
     let owner = Signer::new(&OWNER_SEED);
     let member = Signer::new(&MEMBER_SEED);
@@ -286,6 +299,7 @@ fn main() {
     };
     let (public, proposal) = grants_and_proposal(&mut vectors, &owner, &member);
     owner_changes(&mut vectors, &owner, &member, public, proposal);
+    check_creation_frame(&owner, creation, database, &vectors.frames[0]);
     let mut labels: Vec<&str> = LogLabel::ALL.into_iter().map(LogLabel::as_str).collect();
     labels.push(label::ID_DATABASE);
     let document = json!({
