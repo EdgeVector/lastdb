@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use mutation_log::{SignedEntry, StreamKind, SEALED_NAMESPACE};
+use mutation_log::{SignedEntry, StreamKind};
 use relay_protocol::{error_fields, ErrorCode};
 
 use super::relay::{CallError, RelayClient};
@@ -69,7 +69,7 @@ pub(super) async fn send_batch(
 
 /// Grants, proposals and decisions with their own entry kind need per-entry admission.
 fn segment_entry(entry: &SignedEntry) -> bool {
-    matches!(entry, SignedEntry::Data { body, .. } if body.stream == StreamKind::Direct && body.namespace == SEALED_NAMESPACE)
+    matches!(entry, SignedEntry::Data { body, .. } if body.stream == StreamKind::Direct)
 }
 
 type FileSlices<'a> = Vec<(&'a str, &'a Path)>;
@@ -96,7 +96,7 @@ async fn partition_files<'a>(
         let Some(file) = &body.file else {
             continue;
         };
-        let sha = file.sha256.to_hex();
+        let sha = file.to_hex();
         if header.writer_seq > known_head {
             fresh_digests.insert(sha);
         } else {

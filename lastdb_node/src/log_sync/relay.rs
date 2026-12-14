@@ -1,4 +1,4 @@
-//! HTTP client for `/relay/v3/`, speaking relay protocol 3 through [`relay_protocol::v3`].
+//! HTTP client for the relay protocol ([`relay_protocol`]). Entries travel as their frames.
 
 mod changed;
 mod http;
@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use app_identity_crypto::SigningKey;
 use mutation_log::{DatabaseId, DeviceId, SignedEntry};
 use relay_protocol::{
-    v3::{LogAppend, LogAppendRequest},
-    LogAppendAnswer, LogStreams, LogStreamsRequest, LogTrim, LogTrimRequest,
+    LogAppend, LogAppendAnswer, LogAppendRequest, LogStreams, LogStreamsRequest, LogTrim,
+    LogTrimRequest,
 };
 
 /// Bound a hung peer so the sync loop can return and re-push the log.

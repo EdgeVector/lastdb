@@ -30,7 +30,7 @@ use fold_db::storage::disk_backup::accepted::{
     Entry, EntryFile, Error as SpoolError, UploadIdentity, UploadPosition,
 };
 use fold_db::storage::disk_pack::PackRuntime;
-use mutation_log::{entry_hash, SignedEntry};
+use mutation_log::SignedEntry;
 
 use super::{apply, normalize_error, Ctx};
 use crate::host::cloud_sync::BlockedUploadStatus;
@@ -177,12 +177,10 @@ async fn drain(
         .find(|stream| stream.is(&ctx.node_hex, &ctx.device_hex))
         .map_or(0, |stream| stream.head_seq);
     while let Some(batch) = next_batch(ctx, streams).await? {
-        let first = batch.entries.first().map(|entry| {
-            (
-                entry.header().writer_seq,
-                Some(entry.header().authored_at_ms),
-            )
-        });
+        let first = batch
+            .entries
+            .first()
+            .map(|entry| (entry.header().writer_seq, Some(entry.header().time)));
         finish(ctx, client, &batch, &mut birth_known, &mut relay_head)
             .await
             .map_err(|err| (err, first))?;
@@ -304,7 +302,7 @@ async fn next_batch(
 /// this device signed at that position, and name the file the spool holds.
 fn signed_entry(ctx: &Ctx<'_>, item: Entry) -> Result<(SignedEntry, Option<EntryFile>), String> {
     const BAD: &str = "a spool entry is not a signed entry of this device";
-    let entry = serde_json::from_slice::<SignedEntry>(&item.signed).map_err(|_| BAD.to_owned())?;
+    let entry = mutation_log::SignedEntry::from_frame(&item.signed).map_err(|_| BAD.to_owned())?;
     let header = entry.header();
     if header.database_id != ctx.database
         || header.writer_seq != item.sequence
@@ -314,7 +312,7 @@ fn signed_entry(ctx: &Ctx<'_>, item: Entry) -> Result<(SignedEntry, Option<Entry
         return Err(BAD.into());
     }
     let named = match &entry {
-        SignedEntry::Data { body, .. } => body.file.as_ref().map(|file| file.sha256.to_hex()),
+        SignedEntry::Data { body, .. } => body.file.as_ref().map(mutation_log::Hex32::to_hex),
         _ => None,
     };
     if named != item.file.as_ref().map(|file| file.sha256.clone()) {
@@ -379,7 +377,7 @@ async fn commit_head(ctx: &Ctx<'_>, last: &SignedEntry) -> Result<(), String> {
     {
         return Ok(());
     }
-    let hash = entry_hash(last).map_err(|e| e.to_string())?;
+    let hash = last.id();
     ctx.store
         .mutation_manager()
         .set_replay_stream_head(&ctx.own_stream, &apply::head_of(header, &hash))

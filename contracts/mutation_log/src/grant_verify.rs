@@ -2,8 +2,8 @@
 //! into its grant index, and the snapshot entry a cleanup call names.
 
 use crate::{
-    verify_birth_signature, verify_entry_signature, DatabaseId, DeviceId, EntryHash, Grantee,
-    Hex32, NodeKey, Role, SignedEntry, SnapshotBody,
+    database_id, DatabaseId, DeviceId, EntryHash, Grantee, Hex32, NodeKey, Role, SignedEntry,
+    SnapshotBody, CREATION_STREAM,
 };
 
 /// Database identity established by its signed birth.
@@ -32,9 +32,12 @@ pub fn verify_birth(db: &DatabaseId, entry: &SignedEntry) -> Result<VerifiedBirt
     if header.prev_hash != EntryHash::ZERO {
         return Err("entries.prev_hash");
     }
-    verify_entry_signature(entry).map_err(|_| "entries.signature")?;
-    verify_birth_signature(*db, body.owner, body.db_salt, &body.birth_signature)
-        .map_err(|_| "entries.birth_signature")?;
+    if header.device_id != CREATION_STREAM || !header.seen_heads.is_empty() {
+        return Err("entries.device_id");
+    }
+    if *db != database_id(&body.owner, &body.db_salt) {
+        return Err("entries.database_id");
+    }
     Ok(VerifiedBirth {
         owner: body.owner,
         db_salt: body.db_salt,
@@ -59,7 +62,7 @@ pub fn verify_publisher_grant(
     if body.grantee == Grantee::Any && body.role != Role::Read {
         return Err("grants.any.role");
     }
-    verify_entry_signature(entry).map_err(|_| "entries.signature")
+    Ok(())
 }
 
 /// Verify the stored `snapshot` entry that a `log.trim` or a `blob.drop` names by its place: its
@@ -73,7 +76,6 @@ pub fn verify_named_snapshot<'a>(
     writer_seq: u64,
     entry: &'a SignedEntry,
 ) -> Result<&'a SnapshotBody, &'static str> {
-    verify_entry_signature(entry).map_err(|_| "signature")?;
     let SignedEntry::Snapshot { header, body, .. } = entry else {
         return Err("kind");
     };

@@ -108,8 +108,8 @@ keeps its ID and introduction version within a release line.
 | Path | Contract | Generated Snapshot(s) |
 |---|---|---|
 | `contracts/lastdb_api/` | The LastDB wire format: every route of the app socket (`/app/*`, `/app/x/*`) and the owner socket (`/health`, `/api/*`, `/api/databases/{database}/*`) as a marker type in `route.rs` (`ROUTES`), every request and reply body, the one `ErrorEnvelope`, the app manifest (`AppManifest`), the launch environment (`LaunchEnvironment`), versions, capabilities, extensions, and limits | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json`, `lastdb-api-surface.json` |
-| `contracts/relay_protocol/` | Relay protocol 4 (`/relay/v4/`), with paths generated from `ROUTES`, request and reply types, bundle limits, `SnapshotManifest`, `StoredRow` and trim/drop rules. Modules `v1`, `v2` and `v3` preserve the earlier versions. | `lastdb-cloud-relay.openapi.json` |
-| `contracts/mutation_log/` | Signed log entry wire format (`SignedEntry`, 9 kinds), its closed form and the one outcome of an unknown kind (`read_closed_entry`, `EntryReadError::NewerLastDb`), binary signing layout (vectors in `contracts/relay_protocol/vectors/signing.json`), `AcceptEntry`, and grant book | Embedded into `lastdb-cloud-relay.openapi.json` via feature `schema` |
+| `contracts/relay_protocol/` | Relay protocol 5 (`/relay/v5/`), the one protocol, with paths generated from `ROUTES`, request and reply types, the request signature under the label `cloud.request`, binary log segments, bundle limits, `SnapshotManifest`, `StoredRow` and trim/drop rules. | `lastdb-cloud-relay.openapi.json` |
+| `contracts/mutation_log/` | The signed log entry: a frame (`frame.rs`, `SignedEntry::from_frame`), read as the exact bytes its writer signed and never encoded again, the one outcome of an unknown label (`EntryReadError::NewerLastDb`), database creation (`author_creation`, `check_creation`), committed vectors (`vectors/`), `AcceptEntry`, and grant book | Embedded into `lastdb-cloud-relay.openapi.json` via feature `schema` |
 | `contracts/lastdb_cloud_api/` | Non-relay LastDB Cloud HTTP API as marker types in `route.rs` (`ROUTES`): device self-registration, billing/payments, developer API keys (including `POST /api/developer/validate-key`), anonymous `POST /v1/usage` (`usage_events::UsageEvent`), app registry publish/inspect/withdraw, signed static list/rank/node release documents, and contract-only encrypted mailbox upload (`mailbox.rs`; paid accounts; write-once `m/<address>`, owner-bound `d/<address>`, address-bound vouchers; public read URLs). Every refusal is the one `CloudApiError` (`error.rs`). The validated account scalars (`scalar.rs`: account identity, 64-hex id and digest, decimal integer) have no route of their own. OpenAPI `paths` come from `ROUTES`. | `lastdb-cloud.openapi.json` |
 | `contracts/usage_events/` | The one allowlist of anonymous usage events: each event, key and value comes from a fixed list, and nothing holds free text. The client builds every event through it and LastDB Cloud rejects any other. The schema of `UsageEvent` is built from the same lists: one closed `oneOf` branch per event, with its event name, its property keys and their values, and `channel`, `os` and `arch` as closed enums. | In `lastdb-cloud.openapi.json` as the body of `POST /v1/usage` |
 | `contracts/lastdb_api_openapi/` | Unpublished generator that emits the app and owner OpenAPI snapshots from `lastdb_api` types and `ROUTES`. | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json` |
@@ -254,10 +254,10 @@ These exist, and no others:
 
 ## Relay compatibility
 
-Protocol 4 requires exactly one append payload, either `entries` or `segment`.
-A segment in a read response contains only `segment`. Protocol 3 introduced the
-bundle limits from `mutation_log`. The reference relay serves all four versions.
-The node speaks protocol 3.
+There is one relay protocol, 5 (`/relay/v5/`). An append holds exactly one payload,
+either `entries` (frames as base64url text) or `segment`. A segment in a read response
+contains only `segment`. The node and the reference relay speak protocol 5 and no other;
+no earlier protocol is kept.
 
 ## Remaining work
 

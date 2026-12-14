@@ -20,7 +20,7 @@ use std::time::Instant;
 
 use app_identity_crypto::SigningKey;
 use fold_db::storage::disk_backup::accepted::OwnStream;
-use mutation_log::{entry_hash, DatabaseId, NodeKey, SnapshotThrough};
+use mutation_log::{DatabaseId, NodeKey, SnapshotThrough};
 
 use super::member_birth;
 use super::snapshot_entry::{read_verified_head, SnapshotStream};
@@ -102,8 +102,7 @@ pub(super) async fn install_newest_snapshot(
     else {
         return Ok(None);
     };
-    let snapshot_device =
-        crate::database_birth::shared_snapshot_device(birth.header().device_id, database_id);
+    let snapshot_device = mutation_log::SNAPSHOT_STREAM;
     let snapshot_device_hex = snapshot_device.to_hex();
     let stream = SnapshotStream {
         database_id,
@@ -112,7 +111,7 @@ pub(super) async fn install_newest_snapshot(
         node_key: birth.header().node_key,
         device: snapshot_device,
         device_hex: &snapshot_device_hex,
-        birth_hash: entry_hash(&birth).map_err(|error| error.to_string())?,
+        birth_hash: birth.id(),
     };
     let data = crate::host::owned::Tables::data_dir(home, database_id);
     install_database_snapshot(&data, &stream, &client, &streams).await
@@ -313,7 +312,7 @@ async fn restored_clock_floor(
         .map(|grant| clamp_remote(grant.position.lamport, true))
         .max()
         .unwrap_or(0);
-    let birth_floor = clamp_remote(ctx.birth_entry.header().lamport, true);
+    let birth_floor = clamp_remote(ctx.birth_entry.header().time, true);
     Ok((
         through_floor
             .max(grant_floor)

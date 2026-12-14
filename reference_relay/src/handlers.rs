@@ -9,9 +9,9 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use mutation_log::{DatabaseId, NodeKey, Operation, SignedEntry};
 use relay_protocol::{
-    database_version, error_fields, AppendBody, DatabaseVersion, Endpoint, LogAppendAnswer,
-    LogChanged, LogChangedAnswer, LogReadAnswer, LogReadRequest, LogStreams, LogStreamsAnswer,
-    ReadItem, MAX_MEMBER_FUTURE_SKEW_MS,
+    database_version, error_fields, AppendBody, DatabaseVersion, Endpoint, LogAppend,
+    LogAppendAnswer, LogChanged, LogChangedAnswer, LogReadAnswer, LogReadRequest, LogStreams,
+    LogStreamsAnswer, ReadItem, MAX_MEMBER_FUTURE_SKEW_MS,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -78,10 +78,9 @@ impl AppState {
 pub(crate) async fn log_append(
     State(state): State<Arc<AppState>>,
     Extension(verified): Extension<Caller>,
-    Extension(protocol): Extension<crate::protocols::Served>,
     body: Bytes,
 ) -> ApiResult<Json<LogAppendAnswer>> {
-    let req = protocol.parse_append(&verified, &body)?;
+    let req = parse_verified::<LogAppend>(&verified, &body)?;
     require_hex64(req.database_id(), error_fields::DATABASE_ID)?;
     let caller = verified.node_key;
     let db = gate::parse_id(req.database_id(), error_fields::DATABASE_ID)?;
@@ -107,7 +106,7 @@ pub(crate) async fn log_append(
     }))
 }
 
-/// Reject member (non-owner) `data` entries whose `lamport` order value is too far in the future.
+/// Reject member (non-owner) `data` entries whose `time` order value is too far in the future.
 fn check_member_lamport(
     birth: Option<Birth>,
     caller: &NodeKey,
@@ -119,7 +118,7 @@ fn check_member_lamport(
     let max_lamport = now_ms().saturating_add(MAX_MEMBER_FUTURE_SKEW_MS);
     for entry in entries {
         if let SignedEntry::Data { header, .. } = entry {
-            if header.lamport > max_lamport {
+            if header.time > max_lamport {
                 return Err(ApiError::invalid(error_fields::ENTRIES_LAMPORT));
             }
         }

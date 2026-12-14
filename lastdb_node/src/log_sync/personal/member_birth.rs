@@ -10,7 +10,7 @@
 
 use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
 use fold_db::fold_db_core::FoldDB;
-use mutation_log::{entry_hash, verify_birth, DatabaseId, SignedEntry};
+use mutation_log::{verify_birth, DatabaseId, SignedEntry};
 
 use super::cited;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream, BEHIND_THE_TRIM};
@@ -42,14 +42,14 @@ pub(super) async fn learn(
         return Ok(None);
     };
     let name = names.get(at).ok_or("the birth stream has no name")?;
-    let hash = entry_hash(&entry).map_err(|error| error.to_string())?;
+    let hash = entry.id();
     let next = ReplayStreamHead {
         seq: 1,
         hash: hash.to_hex(),
-        order: entry.header().lamport,
+        order: entry.header().time,
         frozen: false,
     };
-    let rows = [cited::birth_row(&entry)?];
+    let rows = [cited::birth_row(&entry)];
     manager
         .write_replay_at_head(name, &next, manager.stage_signed_log_rows(&rows))
         .await

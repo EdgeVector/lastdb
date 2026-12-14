@@ -1,6 +1,7 @@
 """Log segments for the personal database proof: a relay stores the signed entries of a batch as
 one blob, and names it with one item keyed at the last seq (`docs/designs/relay-protocol.md`,
-"Log segments"). These read stored and returned segment items as the entries they hold.
+"Log segments"). These read stored and returned segment items as the entries they hold. An entry
+is read as the view of its frame (`frame_view.view`); its frame is `entry["frame"]`.
 """
 import hashlib
 import json
@@ -8,6 +9,7 @@ import time
 import urllib.error
 import urllib.request
 
+from frame_view import segment_frames, view
 from record_runs import require
 
 # Presigned store GETs (segment blobs, manifests, named files) can answer a bare 5xx; relay_post
@@ -32,8 +34,8 @@ def store_download(url, headers, label, timeout=120):
 
 
 def segment_lines(blob):
-    """The signed entries a log segment's bytes hold: one JSON entry and a newline each."""
-    return [json.loads(line) for line in blob.split(b"\n") if line]
+    """The signed entries a log segment's bytes hold: the frames, each after its length."""
+    return [view(frame) for frame in segment_frames(blob)]
 
 
 def segment_blob(segment):
@@ -57,12 +59,12 @@ def stored_items(directory):
 
 
 def stored_row(row):
-    """The item of one stored row (`relay_protocol::StoredRow`): the signed entry, or
-    `{"segment": {...}}` for a log segment."""
-    require(row.get("row") == 1, f"a stored row names version {row.get('row')!r}, not 1")
+    """The item of one stored row (`relay_protocol::StoredRow`): the view of the signed entry,
+    or `{"segment": {...}}` for a log segment."""
+    require(row.get("row") == 2, f"a stored row names version {row.get('row')!r}, not 2")
     held = [name for name in ("entry", "segment") if name in row]
     require(len(held) == 1 and set(row) == {"row", held[0]}, f"a stored row holds {sorted(row)}")
-    return row["entry"] if held == ["entry"] else {"segment": row["segment"]}
+    return view(row["entry"]) if held == ["entry"] else {"segment": row["segment"]}
 
 
 def stored_entries(directory):
@@ -71,7 +73,7 @@ def stored_entries(directory):
     blobs = directory.parents[3] / "blobs"
     entries = {}
     for key, value in stored_items(directory):
-        segment = value.get("segment")
+        segment = None if "kind" in value else value.get("segment")
         if segment is None:
             entries[key] = value
             continue
@@ -90,14 +92,14 @@ def stored_entries(directory):
 
 
 def expand_read(entries):
-    """The entries of a `log/read` answer, with each segment item replaced by the entries its blob
-    holds, fetched from the item's `url` with its `headers`."""
+    """The entries of a `log/read` answer as views, with each segment item replaced by the entries
+    its blob holds, fetched from the item's `url` with its `headers`."""
     found = []
     for item in entries:
-        segment = item.get("segment") if isinstance(item, dict) else None
-        if segment is None:
-            found.append(item)
+        if isinstance(item, str):
+            found.append(view(item))
             continue
+        segment = item["segment"]
         blob = segment_blob(segment)
         require(hashlib.sha256(blob).hexdigest() == segment["sha256"] and len(blob) == segment["bytes"],
                 f"the segment blob {segment['sha256'][:12]} came back with other bytes")

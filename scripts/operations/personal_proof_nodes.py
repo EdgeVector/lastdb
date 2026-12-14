@@ -15,6 +15,7 @@ import time
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from benchmarks.node import Node  # noqa: E402
+from frame_view import entries_in, frame_of  # noqa: E402
 from record_runs import held, require  # noqa: E402
 import v1_records as v1  # noqa: E402
 from personal_proof_segments import stored_entries  # noqa: E402
@@ -386,15 +387,19 @@ def prove_hidden(relay, state, signed):
     secrets = [ALPHA, BETA, f"{MARK}-key-", f"{MARK}-value-"]
     for (_schema, key), fields in state.items():
         secrets += [key, fields["note"]]
-    kinds, sealed = dict.fromkeys(("birth", "schema", "data", "bundle"), 0), 0
+    kinds, sealed = dict.fromkeys(("birth", "data", "grant", "heads", "snapshot"), 0), 0
     for path in files:
         data = path.read_bytes()
         for secret in secrets:
             require(secret.encode() not in data, f"the relay file {path.name} holds {secret!r}")
-        sealed += data.count(b'"namespace":"sealed"')
-        for kind in kinds:
-            kinds[kind] += data.count(f'"kind":"{kind}"'.encode())
+        # A stored row holds the frame of its entry as text: the search reads the bytes of the frame too.
+        for entry in entries_in(data):
+            frame = frame_of(entry["frame"])
+            for secret in secrets:
+                require(secret.encode() not in frame, f"an entry in the relay file {path.name} holds {secret!r}")
+            kinds[entry["kind"]] += 1
+            sealed += entry["kind"] == "data" and entry["sealed_bytes"] > 0
     require(sealed > 0, "the relay holds no sealed entry: the search read nothing")
-    require(kinds["birth"] == 1 and kinds["data"] >= signed and kinds["schema"] == 0 and kinds["bundle"] == 0,
-            f"every write is one data entry and only the birth has another kind: {kinds!r}")
+    require(kinds["birth"] == 1 and kinds["data"] >= signed and sealed == kinds["data"],
+            f"every write is one sealed data entry and there is one birth: {kinds!r}")
     return {"relay_files": len(files), "entries": kinds, "sealed_entries": sealed}

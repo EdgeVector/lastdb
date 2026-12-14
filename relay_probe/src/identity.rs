@@ -1,9 +1,7 @@
 //! Writer identities, database birth material, clocks and random ids.
 
-use app_identity_crypto::{hex_lower, sign, SigningKey};
-use mutation_log::{
-    birth_proof_bytes, encode_signature_b64url, DatabaseId, DeviceId, Hex32, NodeKey,
-};
+use app_identity_crypto::{hex_lower, SigningKey};
+use mutation_log::{database_id, DatabaseId, DeviceId, Hex32, NodeKey};
 use rand::RngCore;
 
 /// One Ed25519 node identity.
@@ -33,24 +31,18 @@ pub fn new_device_id() -> DeviceId {
     DeviceId::from_bytes(random_32())
 }
 
-/// Self-certifying database id plus the birth proof.
+/// A database to create: its creation salt and the id the owner key and the salt give.
 pub struct DbBirth {
     pub database_id: DatabaseId,
     pub db_salt: Hex32,
-    pub birth_signature: String,
 }
 
 impl DbBirth {
     pub fn generate(owner: NodeKey) -> Self {
-        let db_key = SigningKey::from_bytes(&random_32());
-        let database_id = DatabaseId::from_bytes(db_key.verifying_key().to_bytes());
         let db_salt = Hex32::from_bytes(random_32());
-        let proof = birth_proof_bytes(owner, db_salt);
-        let birth_signature = encode_signature_b64url(&sign(&db_key, &proof));
         Self {
-            database_id,
+            database_id: database_id(&owner, &db_salt),
             db_salt,
-            birth_signature,
         }
     }
 }

@@ -32,27 +32,12 @@ manifest_consts! {
     /// Record file blob deterministic nonce HKDF info.
     pub const FILE_NONCE_INFO: &[u8] = b"aes-256-gcm-nonce";
 
-    /// Owned database content-seed HKDF salt (`lastdb_node/src/host/owned/store.rs`).
-    pub const OWNED_CONTENT_DOMAIN: &[u8] = b"lastdb:owned-database:content:v1";
-
-    /// Personal database key-seed HKDF info.
-    pub const PERSONAL_DB_KEY_INFO: &[u8] = b"lastdb:personal-database:v1:database-key";
-    /// Personal database birth-salt HKDF info.
-    pub const PERSONAL_BIRTH_SALT_INFO: &[u8] = b"lastdb:personal-database:v1:birth-salt";
-    /// Personal database birth-device HKDF info.
-    pub const PERSONAL_BIRTH_DEVICE_INFO: &[u8] = b"lastdb:personal-database:v1:birth-device";
-
-    /// Owned database birth-device HKDF info prefix (`prefix || db_id`).
-    pub const OWNED_BIRTH_DEVICE_PREFIX: &[u8] = b"lastdb:owned-database:v1:birth-device:";
-    /// Owned/shared database snapshot-device HKDF info prefix (`prefix || db_id`).
-    pub const OWNED_SNAPSHOT_DEVICE_PREFIX: &[u8] = b"lastdb:owned-database:v1:snapshot-device:";
-    /// Idempotent shared-database create seed HKDF info prefix (`prefix || key`).
-    pub const KEYED_SEED_PREFIX: &[u8] = b"lastdb:shared-database:v1:keyed-seed:";
-    /// Idempotent shared-database create salt HKDF info prefix (`prefix || key`).
-    pub const KEYED_SALT_PREFIX: &[u8] = b"lastdb:shared-database:v1:keyed-salt:";
-
-    /// Moderated proposal owner-seal AES-key HKDF salt (`lastdb_node/src/owner_seal.rs`).
-    pub const PROPOSAL_OWNER_SEAL_DOMAIN: &[u8] = b"lastdb:proposal-owner-seal:v1";
+    /// Context of the creation salt of the personal database: `db.salt` of the Unified key
+    /// rule over the node seed and this context (`lastdb_node/src/personal_identity.rs`).
+    pub const PERSONAL_SALT_CONTEXT: &[u8] = b"personal";
+    /// Context prefix of the creation salt of a database made with an idempotency key
+    /// (`prefix || key`, `lastdb_node/src/database_birth.rs`).
+    pub const KEYED_SALT_CONTEXT_PREFIX: &[u8] = b"keyed:";
 
     /// App-registry publisher signing key HKDF info (`lastdb_node/src/cloud/enrollment.rs`).
     pub const APP_PUBLISHER_KEY_INFO: &[u8] = b"lastdb:app-registry:publisher-key:v1";

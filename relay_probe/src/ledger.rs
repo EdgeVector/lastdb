@@ -1,7 +1,7 @@
 //! What this run created on the relay, recorded as it happens so the cleanup can find it after
 //! any step fails.
 //!
-//! Only databases the run mints are recorded: each id comes from a fresh random database key, and
+//! Only databases the run mints are recorded: each id comes from a fresh random creation salt, and
 //! its publisher is a node key the run generated. The cleanup acts on nothing else.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

@@ -17,9 +17,8 @@
 //! stream, `seq`, `prev`, `time`, the cited ids and the entry id are all known, so a node can
 //! check the chain link, keep the bytes and pause.
 //!
-//! Step 3 of the unified protocol moves the node, the relay segment and the reference relay to
-//! frames. Until then the node reads and stores the JSON form of [`crate::SignedEntry`], and
-//! [`Frame::entry`] fills that typed entry from a frame.
+//! The node, the relay segment and the reference relay store and send frames. The typed entry
+//! they work with is [`crate::SignedEntry`], which keeps the bytes of its frame.
 
 use app_identity_crypto::SigningKey;
 

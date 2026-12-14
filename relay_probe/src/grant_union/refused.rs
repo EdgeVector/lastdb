@@ -1,14 +1,14 @@
 //! What a relay refuses in the database of the grant union, and the read of a member's two
-//! devices: an entry of a retired kind or a grant with a retired role (HTTP 400: neither is an
-//! entry). The kinds `schema` and `bundle` are gone from the entry type, so the probe no longer
-//! authors them to prove a refusal.
+//! devices: a signed frame of a label that is no kind of entry, or a grant with a role byte that
+//! is no role (HTTP 400: neither is an entry).
 
-use mutation_log::{data_record, Role, SignedEntry, StreamKind};
+use app_identity_crypto::SigningKey;
+use mutation_log::{Role, SignedEntry, StreamKind};
 use relay_protocol::{LogRead, LogReadRequest, ReadItem};
-use serde_json::{json, Value};
+use serde_json::Value;
 
-use super::{Member, Stage, LONG_GRANT_MS, NAMESPACE};
-use crate::chain::{Chain, Publisher};
+use super::{Member, Stage, LONG_GRANT_MS};
+use crate::chain::{data_body, resigned, Chain, Publisher};
 use crate::grants::http_status;
 use crate::identity::{new_device_id, now_ms, Actor};
 use crate::relay::RelayClient;
@@ -71,34 +71,37 @@ impl Stage<'_> {
         Ok(read.len())
     }
 
-    /// A member's entry of a retired kind is refused with HTTP 400.
+    /// A member's signed frame of a label that is no kind of entry is refused with HTTP 400.
     pub(super) async fn member_entries_refused(&self, member: &Member) -> Result<(), String> {
         let chain = Chain::new(new_device_id());
         let client = self.client(&member.actor, chain.device_id);
         let proposal = member.proposal(self.database_id, &chain, "retired")?;
         expect_status(
-            "a member's entry of the retired kind lease",
+            "a member's frame of the label log.lease",
             400,
-            client.append_values(&[retired_kind(&proposal)?]).await,
+            client
+                .append_values(&[unknown_label(&member.actor.signing_key, &proposal)?])
+                .await,
         )
     }
 }
 
-/// The owner's entry of a retired kind and its grant with a retired role are refused with
-/// HTTP 400. Neither moves the owner's chain.
+/// The owner's signed frame of a label that is no kind of entry, and its grant with a role byte
+/// that is no role, are refused with HTTP 400. Neither moves the owner's chain.
 pub(super) async fn retired_from_owner(
     root: &RelayClient,
     publisher: &Publisher,
     chain: &Chain,
 ) -> Result<(), String> {
+    let key = &publisher.actor.signing_key;
     let data = publisher.data(
         &mut chain.clone(),
-        data_record(StreamKind::Direct, NAMESPACE, "retired", b"lease"),
+        data_body(StreamKind::Direct, "retired", b"lease", None),
     )?;
     expect_status(
-        "the owner's entry of the retired kind lease",
+        "the owner's frame of the label log.lease",
         400,
-        root.append_values(&[retired_kind(&data)?]).await,
+        root.append_values(&[unknown_label(key, &data)?]).await,
     )?;
     let grant = publisher.grant_until(
         &mut chain.clone(),
@@ -106,20 +109,26 @@ pub(super) async fn retired_from_owner(
         Role::Read,
         now_ms() + LONG_GRANT_MS,
     )?;
-    let mut revoked = serde_json::to_value(&grant).map_err(|e| format!("encode grant: {e}"))?;
-    revoked["role"] = json!("revoked");
+    // A grant body ends with `role(1) ‖ until_ms(8) ‖ renew_until_ms(8)`.
+    let no_role = resigned(key, &grant, None, |signed| {
+        if let Some(role) = signed
+            .len()
+            .checked_sub(17)
+            .and_then(|at| signed.get_mut(at))
+        {
+            *role = 9;
+        }
+    })?;
     expect_status(
-        "a grant with the retired role revoked",
+        "a grant with a role byte that is no role",
         400,
-        root.append_values(&[revoked]).await,
+        root.append_values(&[no_role]).await,
     )
 }
 
-/// `entry` as JSON with its kind changed to `lease`, a kind that no longer exists.
-fn retired_kind(entry: &SignedEntry) -> Result<Value, String> {
-    let mut value = serde_json::to_value(entry).map_err(|e| format!("encode entry: {e}"))?;
-    value["kind"] = json!("lease");
-    Ok(value)
+/// The signed fields of `entry` signed again under `log.lease`, a label that is no kind of entry.
+fn unknown_label(key: &SigningKey, entry: &SignedEntry) -> Result<Value, String> {
+    resigned(key, entry, Some("log.lease"), |_| {})
 }
 
 fn expect_status(what: &str, status: u16, outcome: Result<(), String>) -> Result<(), String> {

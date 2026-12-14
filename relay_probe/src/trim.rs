@@ -1,7 +1,7 @@
 //! A shared database is trimmed and reclaimed like a personal one. Reference relay only: the step
 //! restarts the relay, so it runs on a `reference_relay` process of its own (`--relay-bin`).
 //!
-//! The owner appends the birth on a stream of its own, then a grant, a sealed direct write and a
+//! The owner appends the creation on the creation stream, then a grant, a sealed direct write and a
 //! `heads` entry on a second stream; a member with a `write` grant appends two sealed direct
 //! entries. One owner snapshot names every writer's streams. `log/trim` drops the grant, the
 //! write, the heads and both member entries and keeps the birth. After a restart the member is
@@ -16,13 +16,12 @@ use std::path::Path;
 
 use bytes::Bytes;
 use mutation_log::{
-    data_record, Hex32, NodeKey, Role, SignedEntry, SnapshotBody, SnapshotThrough, StreamId,
-    StreamKind, SEALED_NAMESPACE,
+    Hex32, NodeKey, Role, SignedEntry, SnapshotBody, SnapshotThrough, StreamId, StreamKind,
 };
 use relay_protocol::{BlobDrop, BlobDropRequest, StreamPosition};
 use sha2::{Digest, Sha256};
 
-use crate::chain::{Chain, Publisher};
+use crate::chain::{data_body, Chain, Publisher};
 use crate::grants::http_status;
 use crate::identity::{new_device_id, now_ms, Actor, DbBirth};
 use crate::relay::RelayClient;
@@ -46,7 +45,7 @@ impl Stream {
     }
 
     fn sealed(&mut self, stream: StreamKind, key: &str) -> Result<SignedEntry, String> {
-        let body = data_record(stream, SEALED_NAMESPACE, key, b"sealed bytes");
+        let body = data_body(stream, key, b"sealed bytes", None);
         self.signer.data(&mut self.chain, body)
     }
 
@@ -101,7 +100,8 @@ pub async fn prove(http: &reqwest::Client, relay_bin: &Path, work: &Path) -> Res
     let mut snap = Stream::new(&owner, db);
     let mut member = Stream::new(&Actor::generate(), db);
 
-    let birth_entry = root.signer.birth(&mut root.chain, &birth)?;
+    let birth_entry = root.signer.birth(&birth)?;
+    root.chain = Chain::creation(&birth_entry);
     let grant = work_stream.signer.grant_until(
         &mut work_stream.chain,
         member.signer.actor.node_key,

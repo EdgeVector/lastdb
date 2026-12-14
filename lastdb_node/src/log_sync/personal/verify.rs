@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 use mutation_log::{
     evaluate, AcceptContext, AcceptOutcome, AcceptedMeta, EntryHash, GrantState, NodeKey,
-    PendingReason, RejectReason, SignedEntry, StreamHead, StreamKind, SEALED_NAMESPACE,
+    PendingReason, RejectReason, SignedEntry, StreamHead, StreamKind,
 };
 
 use super::Ctx;
@@ -72,12 +72,10 @@ pub(super) fn check(
 fn refusal(entry: &SignedEntry, owner: NodeKey) -> Option<&'static str> {
     let by_owner = entry.header().node_key == owner;
     match entry {
-        SignedEntry::Data { body, .. } if by_owner => (body.stream != StreamKind::Direct
-            || body.namespace != SEALED_NAMESPACE)
+        SignedEntry::Data { body, .. } if by_owner => (body.stream != StreamKind::Direct)
             .then_some("an owner data entry is not a sealed direct entry"),
-        SignedEntry::Data { body, .. } => (body.stream == StreamKind::Direct
-            && body.namespace != SEALED_NAMESPACE)
-            .then_some("a member's direct entry must be sealed"),
+        // Every data entry of a frame is sealed: a member's entry needs no further check.
+        SignedEntry::Data { .. } => None,
         SignedEntry::Grant { .. } | SignedEntry::Heads { .. } | SignedEntry::Snapshot { .. }
             if by_owner =>
         {
@@ -130,10 +128,7 @@ fn otherwise(outcome: AcceptOutcome, member_stream: bool) -> Result<Verdict, Str
             Err(format!("a stream entry is out of place: {reason:?}"))
         }
         AcceptOutcome::Reject {
-            reason:
-                reason @ (RejectReason::Signature(_)
-                | RejectReason::Encode(_)
-                | RejectReason::DatabaseMismatch),
+            reason: reason @ RejectReason::DatabaseMismatch,
         } if !member_stream => Err(format!(
             "the relay returned an unverified entry: {reason:?}"
         )),

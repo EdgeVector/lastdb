@@ -149,7 +149,7 @@ pub(super) async fn fetch(
         .file
         .as_ref()
         .ok_or("a record sets a file that its entry does not name")?;
-    let sha256 = file.sha256.to_hex();
+    let sha256 = file.to_hex();
     let dest = ctx
         .host
         .home

@@ -8,8 +8,9 @@
 use std::collections::BTreeMap;
 
 use crate::accept::position_of;
-use crate::entry::{GrantBody, IncorporatedFrom, SignedEntry};
+use crate::entry::{GrantBody, SignedEntry};
 use crate::ids::{EntryHash, NodeKey};
+use crate::kinds::StreamKind;
 use crate::kinds::{Grantee, Role};
 use crate::payload::RecordPosition;
 
@@ -205,9 +206,8 @@ pub struct AcceptedMeta {
     pub is_publisher: bool,
     /// Kind was grant; body retained for folding.
     pub grant_body: Option<GrantBody>,
-    /// The identity of a data proposal, which an incorporation must name.
-    /// `None` for every other kind.
-    pub proposal: Option<IncorporatedFrom>,
+    /// True for a data proposal: an owner write may accept it by its entry id.
+    pub proposal: bool,
     /// The full entry, when the holder keeps it. A verified history keeps every
     /// entry; a node that keeps only rows for the entries it cites does not.
     pub entry: Option<SignedEntry>,
@@ -225,7 +225,7 @@ impl AcceptedMeta {
             position: position_of(&entry),
             is_publisher,
             grant_body,
-            proposal: IncorporatedFrom::of_proposal(&entry),
+            proposal: matches!(&entry, SignedEntry::Data { body, .. } if body.stream == StreamKind::Proposal),
             entry: Some(entry),
         }
     }

@@ -59,11 +59,7 @@ impl Stub {
                 .map(serde_json::to_value)
                 .transpose()
                 .map_err(|_| "cannot encode a cited row".to_owned())?,
-            proposal: proposal
-                .as_ref()
-                .map(serde_json::to_value)
-                .transpose()
-                .map_err(|_| "cannot encode a cited row".to_owned())?,
+            proposal: *proposal,
             writer_seq: *writer_seq,
             authored_at_ms: *authored_at_ms,
         })
@@ -90,10 +86,7 @@ impl Stub {
                 .map(serde_json::from_value)
                 .transpose()
                 .map_err(|_| bad())?,
-            proposal: proposal
-                .map(serde_json::from_value)
-                .transpose()
-                .map_err(|_| bad())?,
+            proposal,
             writer_seq,
             authored_at_ms,
         })

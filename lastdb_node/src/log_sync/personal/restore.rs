@@ -16,7 +16,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use mutation_log::{entry_hash, DatabaseId};
+use mutation_log::DatabaseId;
 
 use super::snapshot_restore::{adopt, install_newest_snapshot, SnapshotBase};
 use super::{cited, incoming, is_unborn_403, turn, Ctx, SyncDatabase};
@@ -162,9 +162,7 @@ async fn restore_one(
     // The snapshot was verified and installed under the birth the relay gave. The database runs
     // with the birth `birth_of` found. They must be one birth, or the sync would read other streams.
     if let Some(base) = &base {
-        let running = entry_hash(&birth)
-            .map_err(|error| error.to_string())?
-            .to_hex();
+        let running = birth.id().to_hex();
         if running != base.birth_hash() {
             return Err(format!(
                 "the snapshot of database {} was installed under a birth that is not the one this node runs the database with",

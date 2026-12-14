@@ -42,10 +42,9 @@ pub(crate) async fn log_request(request: Request, next: Next) -> Response {
 /// The first two segments after the protocol prefix, so a token or digest is not logged.
 pub(crate) fn route_of(path: &str) -> String {
     let rest = path
-        .strip_prefix("/relay/v1/")
-        .or_else(|| path.strip_prefix("/relay/v2/"))
-        .or_else(|| path.strip_prefix("/relay/v3/"))
-        .or_else(|| path.strip_prefix("/relay/v4/"))
+        .strip_prefix("/relay/v5/")
+        // The object-store stand-in behind the presigned URLs (`presign.rs`).
+        .or_else(|| path.strip_prefix("/relay/v1/"))
         .unwrap_or(path);
     rest.split('/').take(2).collect::<Vec<_>>().join("/")
 }

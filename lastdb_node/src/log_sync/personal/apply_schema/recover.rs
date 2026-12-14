@@ -7,11 +7,11 @@ use std::sync::Arc;
 
 use fold_db::fold_db_core::mutation_manager::ReplayStamp;
 use fold_db::schema::types::{KeyValue, Mutation, Schema};
-use mutation_log::{EntryHeader, SealOpener, SignedEntry, StreamKind};
+use mutation_log::{EntryHash, EntryHeader, SealOpener, SignedEntry, StreamKind};
 
 use super::super::apply::{failed, stamp_of};
 use super::super::body::{self, Change, RecordChange, RecordFile};
-use super::super::{member_streams, Ctx};
+use super::super::{cited, member_streams, Ctx};
 use super::recover_blob::MaterializedStream;
 use super::recover_select::{combine_with_snapshot, materialize_digest};
 use super::recover_snapshot::{collect_from_snapshot, has_snapshot_stream, SnapshotQuery};
@@ -47,6 +47,8 @@ pub(super) struct Candidate {
     pub(super) header: EntryHeader,
     pub(super) file_sha256: Option<String>,
     pub(super) record: RecordChange,
+    /// The member proposal this owner write accepts. Its signer is the writer of the record.
+    pub(super) accepted: Option<EntryHash>,
     pub(super) spooled_file: Option<PathBuf>,
     pub(super) snapshot_covered: bool,
 }
@@ -160,6 +162,7 @@ async fn collect_materialized(
     )
     .await?;
     collect_from_spool(ctx, scope, &mut candidates).await?;
+    name_proposers(ctx, &mut candidates).await?;
     let (mut snap_entries, snap_tombstones) = if has_snapshot || used_snapshot {
         let mut all_known_keys = known_keys.clone();
         for cand in candidates.values() {
@@ -201,6 +204,33 @@ async fn collect_materialized(
         }
     }
     Ok((out, snap_tombstones))
+}
+
+/// An owner write that accepts a proposal names the proposer as the writer of the record.
+/// The write names the proposal by its entry id; the row of the cited proposal names its
+/// signer.
+async fn name_proposers(
+    ctx: &Ctx<'_>,
+    candidates: &mut BTreeMap<ReplayStamp, Candidate>,
+) -> Result<(), String> {
+    let accepted: Vec<EntryHash> = candidates
+        .values()
+        .filter_map(|candidate| candidate.accepted)
+        .collect();
+    if accepted.is_empty() {
+        return Ok(());
+    }
+    let proposals = cited::load(ctx, &accepted).await?;
+    for candidate in candidates.values_mut() {
+        let proposer = candidate
+            .accepted
+            .and_then(|proposal| proposals.get(&proposal))
+            .filter(|meta| meta.proposal);
+        if let Some(meta) = proposer {
+            candidate.record.mutation.writer = Some(meta.position.node_key.to_hex());
+        }
+    }
+    Ok(())
 }
 
 async fn collect_from_relay(
@@ -275,7 +305,7 @@ async fn collect_from_spool(
                 return Ok(());
             }
             after = item.sequence;
-            let entry = serde_json::from_slice::<SignedEntry>(&item.signed)
+            let entry = mutation_log::SignedEntry::from_frame(&item.signed)
                 .map_err(|_| "a spool entry is not a signed entry of this device".to_owned())?;
             consider_entry(
                 ctx,
@@ -318,11 +348,11 @@ pub(super) fn consider_entry(
     if record.mutation.schema_name != scope.target.name {
         return;
     }
-    if header.node_key != ctx.owner_key() {
+    let by_owner = header.node_key == ctx.owner_key();
+    if !by_owner {
         record.mutation.writer = Some(header.node_key.to_hex());
-    } else if let Some(from) = &body.incorporated_from {
-        record.mutation.writer = Some(from.node_key.to_hex());
     }
+    let accepted = body.incorporated_from.filter(|_| by_owner);
     let file_marker = match &record.file {
         RecordFile::Put(marker) => {
             if body.file.is_none() || marker.size_bytes > fold_db::storage::MAX_RECORD_FILE_BYTES {
@@ -344,7 +374,7 @@ pub(super) fn consider_entry(
     else {
         return;
     };
-    let file_sha256 = body.file.map(|file| file.sha256.to_hex());
+    let file_sha256 = body.file.map(|file| file.to_hex());
     merge_candidate(
         candidates,
         stamp,
@@ -353,6 +383,7 @@ pub(super) fn consider_entry(
             header,
             file_sha256,
             record: *record,
+            accepted,
             spooled_file,
             snapshot_covered,
         },

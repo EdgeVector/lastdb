@@ -27,7 +27,7 @@ use std::path::PathBuf;
 use crate::log_sync::stream_reader::StreamReader;
 
 use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStreamHead};
-use mutation_log::{DataBody, EntryHeader, SealOpener, SignedEntry, StreamKind};
+use mutation_log::{DataBody, EntryHeader, NodeKey, SealOpener, SignedEntry, StreamKind};
 
 use super::body::{self, Change};
 use super::verify::{self, Verdict};
@@ -217,11 +217,18 @@ async fn apply_entry(
     let rows = incoming_kinds::rows(ctx, entry, &hash, &cites)?;
     match entry {
         SignedEntry::Data { body: data, .. } if data.stream == StreamKind::Direct => {
+            // An owner write that accepts a proposal names it by its entry id and cites it:
+            // the cited proposal names its signer.
+            let proposer = data
+                .incorporated_from
+                .and_then(|proposal| cites.get(&proposal))
+                .filter(|meta| meta.proposal)
+                .map(|meta| meta.position.node_key);
             match apply_data(
                 ctx,
                 client,
                 cursor,
-                (header, data),
+                (header, data, proposer),
                 &next,
                 (&rows, applied.paused_earlier),
             )
@@ -254,6 +261,7 @@ async fn open_direct_change(
     cursor: &mut Cursor,
     header: &EntryHeader,
     data: &DataBody,
+    proposer: Option<NodeKey>,
 ) -> Result<Option<Change>, String> {
     let Some(plain) = ctx.sealer.open(header, &data.payload) else {
         freeze(ctx, cursor, "a payload does not open").await?;
@@ -280,8 +288,8 @@ async fn open_direct_change(
     if let Change::Record(record) = &mut change {
         if header.node_key != ctx.owner_key() {
             record.mutation.writer = Some(header.node_key.to_hex());
-        } else if let Some(from) = &data.incorporated_from {
-            record.mutation.writer = Some(from.node_key.to_hex());
+        } else if let Some(proposer) = proposer {
+            record.mutation.writer = Some(proposer.to_hex());
         }
     }
     Ok(Some(change))
@@ -292,11 +300,11 @@ async fn apply_data(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     cursor: &mut Cursor,
-    (header, data): (&EntryHeader, &DataBody),
+    (header, data, proposer): (&EntryHeader, &DataBody, Option<NodeKey>),
     next: &ReplayStreamHead,
     (rows, earlier_paused): (&[LogRow], bool),
 ) -> Result<DataStep, String> {
-    let Some(change) = open_direct_change(ctx, cursor, header, data).await? else {
+    let Some(change) = open_direct_change(ctx, cursor, header, data, proposer).await? else {
         return Ok(DataStep::Stopped);
     };
     match file::pre_fetch(ctx, header, &change, earlier_paused).await? {

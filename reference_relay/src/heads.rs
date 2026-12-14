@@ -29,7 +29,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use mutation_log::{entry_hash, SignedEntry};
+use mutation_log::SignedEntry;
 use serde::{Deserialize, Serialize};
 use tokio::fs;
 
@@ -296,9 +296,7 @@ impl Heads {
             let crate::segment::StoredLogItem::Entry(entry) = item else {
                 continue;
             };
-            if let Ok(hash) = entry_hash(&entry) {
-                self.record(&db, &writer, &device, seq, hash.to_hex());
-            }
+            self.record(&db, &writer, &device, seq, hash_of(&entry));
         }
         Ok(())
     }
@@ -336,10 +334,8 @@ impl Heads {
 }
 
 /// The entry hash of a signed entry, as 64 lowercase hex characters.
-pub(crate) fn hash_of(entry: &SignedEntry) -> ApiResult<String> {
-    entry_hash(entry)
-        .map(|hash| hash.to_hex())
-        .map_err(|_| ApiError::invalid(error_fields::ENTRIES))
+pub(crate) fn hash_of(entry: &SignedEntry) -> String {
+    entry.id().to_hex()
 }
 
 fn name(path: &Path) -> Option<String> {

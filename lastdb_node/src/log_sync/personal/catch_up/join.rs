@@ -19,7 +19,7 @@
 use std::path::Path;
 
 use fold_db::storage::disk_pack::NODE_MARKER;
-use mutation_log::{entry_hash, DatabaseId};
+use mutation_log::DatabaseId;
 
 use super::super::snapshot_entry::SnapshotStream;
 use super::super::snapshot_manifest as manifest;
@@ -80,8 +80,7 @@ pub(in crate::log_sync) async fn prepare(
         return Ok(Asked::Waits(NO_GRANT.to_owned()));
     };
     let database = DatabaseId::from_hex(database_id).map_err(|_| "database id is not hex")?;
-    let device =
-        crate::database_birth::shared_snapshot_device(birth.header().device_id, database_id);
+    let device = mutation_log::SNAPSHOT_STREAM;
     let device_hex = device.to_hex();
     let stream = SnapshotStream {
         database_id,
@@ -90,7 +89,7 @@ pub(in crate::log_sync) async fn prepare(
         node_key: birth.header().node_key,
         device,
         device_hex: &device_hex,
-        birth_hash: entry_hash(&birth).map_err(|error| error.to_string())?,
+        birth_hash: birth.id(),
     };
     let staged = crate::snapshot_move::staging_of(store);
     let folders = |error: std::io::Error| format!("prepare the folders of this database: {error}");

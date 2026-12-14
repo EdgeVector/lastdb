@@ -254,8 +254,6 @@ pub struct CloudUsageFile {
 #[serde(deny_unknown_fields)]
 pub struct BirthMaterialFile {
     pub db_salt: String,
-    pub birth_signature: String,
-    pub authored_at_ms: u64,
 }
 /// One stream frontier entry inside [`SnapshotLastFile`] and [`SnapshotBaseFile`].
 /// Mirrors `mutation_log::SnapshotThrough`.
@@ -386,11 +384,12 @@ pub enum CatchUpMarkFile {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "schema", schemars(with = "Box<SnapshotBaseFile>"))]
         base: Option<Box<SnapshotBaseFile>>,
-        /// Verified birth entry learned during first-snapshot join, retained until stored in the DB.
+        /// Verified birth entry learned during first-snapshot join, retained until stored in the DB:
+        /// the frame of the entry in base64url without padding.
         #[serde(default, deserialize_with = "crate::some")]
         #[serde(skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "schema", schemars(with = "serde_json::Value"))]
-        birth: Option<serde_json::Value>,
+        #[cfg_attr(feature = "schema", schemars(with = "String"))]
+        birth: Option<String>,
     },
     Applying {
         through: u64,

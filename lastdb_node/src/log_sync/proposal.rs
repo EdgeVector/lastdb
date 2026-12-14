@@ -26,9 +26,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use fold_db::fold_db_core::FoldDB;
 use fold_db::storage::disk_backup::accepted::LocalEntry;
-use mutation_log::{
-    admit, entry_hash, DatabaseId, GrantBook, Grantee, NodeKey, Operation, ProposalChange,
-};
+use mutation_log::{admit, DatabaseId, GrantBook, Grantee, NodeKey, Operation, ProposalChange};
 use sha2::{Digest as _, Sha256};
 
 use draft::Draft;
@@ -197,7 +195,7 @@ pub(crate) async fn submit(
         .flatten();
     let min_order = now
         .max(prev.map_or(0, |h| h.order.saturating_add(1)))
-        .max(birth.header().lamport.saturating_add(1));
+        .max(birth.header().time.saturating_add(1));
     let max_order = now.saturating_add(crate::database_author::MAX_MEMBER_CLIENT_FUTURE_SKEW_MS);
     let (grant_hash, grant_lamport, grant_until_ms) = book
         .propose_grant_for_bounded(
@@ -214,10 +212,7 @@ pub(crate) async fn submit(
     let draft = Draft {
         database: DatabaseId::from_hex(database_id).map_err(|_| ContributionError::Unavailable)?,
         owner,
-        birth: (
-            entry_hash(&birth).map_err(|_| ContributionError::Unavailable)?,
-            birth.header().lamport,
-        ),
+        birth: (birth.id(), birth.header().time),
         grant: (grant_hash, grant_lamport),
         grant_until_ms,
         namespace: &proposed.namespace,

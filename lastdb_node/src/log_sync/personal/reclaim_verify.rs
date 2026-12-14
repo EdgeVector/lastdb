@@ -2,10 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use mutation_log::{
-    entry_hash, verify_entry_signature, EntryHash, SignedEntry, SnapshotBody, StreamHead,
-    LAMPORT_LIMIT,
-};
+use mutation_log::{EntryHash, SignedEntry, SnapshotBody, StreamHead, LAMPORT_LIMIT};
 
 use super::reclaim_view::Tail;
 use super::snapshot_manifest::Manifest;
@@ -136,9 +133,9 @@ pub(super) fn verify_entry(
             ),
         );
     }
-    if header.lamport == 0
-        || header.lamport >= LAMPORT_LIMIT
-        || prev.lamport.is_some_and(|last| header.lamport <= last)
+    if header.time == 0
+        || header.time >= LAMPORT_LIMIT
+        || prev.lamport.is_some_and(|last| header.time <= last)
     {
         return reject_entry(
             is_member,
@@ -148,21 +145,7 @@ pub(super) fn verify_entry(
             ),
         );
     }
-    if let Err(error) = verify_entry_signature(entry) {
-        return reject_entry(
-            is_member,
-            format!("entry {next} of stream {}: {error}", stream.device_id),
-        );
-    }
-    let hash = match entry_hash(entry) {
-        Ok(hash) => hash,
-        Err(error) => {
-            return reject_entry(
-                is_member,
-                format!("entry {next} of stream {}: {error}", stream.device_id),
-            );
-        }
-    };
+    let hash = entry.id();
     if stream.is(&ctx.publisher_hex, &ctx.snapshot_device_hex)
         && next == snapshot_head.writer_seq
         && hash != snapshot_head.entry_hash
@@ -183,7 +166,7 @@ pub(super) fn verify_entry(
     }
     Ok(EntryCheck::Valid {
         hash,
-        lamport: header.lamport,
+        lamport: header.time,
     })
 }
 

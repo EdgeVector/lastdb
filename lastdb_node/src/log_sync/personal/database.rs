@@ -9,9 +9,7 @@ use fold_db::fold_db_core::FoldDB;
 use fold_db::storage::disk_backup::accepted::UploadIdentity;
 use fold_db::storage::disk_pack::PackRuntime;
 use lastdb_cloud_api::scalar::{AccountId, CloudScope, DecimalU64};
-use mutation_log::{
-    entry_hash, AcceptedMeta, DatabaseId, DeviceId, EntryHash, NodeKey, SignedEntry,
-};
+use mutation_log::{AcceptedMeta, DatabaseId, DeviceId, EntryHash, NodeKey, SignedEntry};
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
@@ -76,21 +74,18 @@ fn keys_of(
     id: DatabaseId,
     seed: &[u8; 32],
     node: NodeKey,
-    birth_device: DeviceId,
 ) -> Result<Keys, String> {
-    let shared = || crate::database_birth::shared_snapshot_device(birth_device, &database.id);
     Ok(match &database.keys {
         KeySource::SeedAndId => Keys {
             owner: node,
             sealer: Sealer::for_read_key(id, owned::content_encryption_key(seed, &database.id)?),
-            // The snapshot stream is another stream of the owner, named from the birth
-            // device.
-            snapshot_device: shared(),
+            // The snapshot stream is another stream of the owner: the fixed snapshot stream.
+            snapshot_device: mutation_log::SNAPSHOT_STREAM,
         },
         KeySource::Link { key, owner } => Keys {
             owner: *owner,
             sealer: Sealer::for_read_key(id, key.clone()),
-            snapshot_device: shared(),
+            snapshot_device: mutation_log::SNAPSHOT_STREAM,
         },
     })
 }
@@ -109,15 +104,15 @@ impl SyncDatabase {
         let identity =
             chain_author::identity_of(host).map_err(|error| error.reply().message.to_owned())?;
         let birth_device = birth_entry.header().device_id;
-        let keys = keys_of(database, id, &seed, identity.node_key, birth_device)?;
+        let keys = keys_of(database, id, &seed, identity.node_key)?;
         if birth_entry.header().node_key != keys.owner {
             return Err("the birth of this database does not name its owner".into());
         }
-        let birth_hash = entry_hash(&birth_entry).map_err(|error| error.to_string())?;
+        let birth_hash = birth_entry.id();
         // The author of the store cites the birth in every entry it signs. A device that
         // joined the database signs once it holds the birth.
         if let Some(author) = crate::database_author::of(&host.home, &database.id) {
-            author.bind_birth(birth_hash, birth_entry.header().lamport);
+            author.bind_birth(birth_hash, birth_entry.header().time);
         }
         let birth = AcceptedMeta::of(birth_entry.clone(), true);
         let node_hex = identity.node_key.to_hex();

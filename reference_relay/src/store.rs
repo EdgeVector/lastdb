@@ -89,7 +89,7 @@ impl Store {
             if meta.database_id != database_id {
                 return Err(ApiError::invalid(error_fields::ENTRIES_DATABASE_ID));
             }
-            let hash = heads::hash_of(entry)?;
+            let hash = heads::hash_of(entry);
             let stream_key = (
                 meta.node_key.clone(),
                 meta.device_id.clone(),

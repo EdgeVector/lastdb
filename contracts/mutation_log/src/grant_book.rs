@@ -43,7 +43,7 @@ pub struct BookGrant {
     pub position: RecordPosition,
     /// `writer_seq` of the entry on its owner device stream, when the holder kept it.
     pub writer_seq: Option<u64>,
-    /// The entry's signed `authored_at_ms`, when the holder kept it.
+    /// The entry's signed time, when the holder kept it.
     pub authored_at_ms: Option<u64>,
     /// The grant itself.
     pub body: GrantBody,
@@ -62,7 +62,7 @@ impl BookGrant {
             entry_hash,
             position,
             writer_seq: Some(header.writer_seq),
-            authored_at_ms: Some(header.authored_at_ms),
+            authored_at_ms: Some(header.time),
             body,
         }
     }
@@ -94,7 +94,7 @@ pub struct NewestGrant {
     pub entry_hash: EntryHash,
     /// Order value (`lamport`) of the grant entry.
     pub lamport: u64,
-    /// The grant entry's signed `authored_at_ms`.
+    /// The grant entry's signed time.
     pub authored_at_ms: u64,
     /// The grant itself.
     pub body: GrantBody,

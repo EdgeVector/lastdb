@@ -13,6 +13,7 @@ publisher lists and downloads the stored files (`blob/list`, `blob/get`).
 import json
 import types
 
+from frame_view import frame_of
 from personal_proof_blobs import list_blobs
 from personal_proof_deployed_trim import node_hex
 from personal_proof_reclaim import check_exact
@@ -31,7 +32,7 @@ def signer(member, database):
 def held_entries(relay, member, database):
     """Every entry the relay still holds of the streams `member` writes, and the segment blobs that hold them."""
     device, node = signer(member, database), node_hex(member)
-    status, answer = relay_post(relay, device, database, node, "/relay/v3/log/streams",
+    status, answer = relay_post(relay, device, database, node, "/relay/v5/log/streams",
                                 {"database_id": database, "writer_key": node})
     require(status == 200, f"{member.name}: log/streams of {database[:12]}: {status} {answer!r}")
     entries, segments = [], set()
@@ -45,7 +46,7 @@ def held_entries(relay, member, database):
 def stream_head(relay, member, database):
     """The sequence number the relay holds this device's own stream of the database through. 0 for none."""
     device, node = signer(member, database), node_hex(member)
-    status, answer = relay_post(relay, device, database, node, "/relay/v3/log/streams",
+    status, answer = relay_post(relay, device, database, node, "/relay/v5/log/streams",
                                 {"database_id": database, "writer_key": node})
     require(status == 200, f"{member.name}: log/streams of {database[:12]}: {status} {answer!r}")
     own = device.device_id()
@@ -58,7 +59,7 @@ def relay_bytes(relay, pub, writers, database):
     for member in writers:
         entries, _ = held_entries(relay, member, database)
         found += [(f"relay entry {member.name} seq {entry.get('writer_seq')}",
-                   json.dumps(entry, separators=(",", ":")).encode()) for entry in entries]
+                   frame_of(entry["frame"])) for entry in entries]
     owner = signer(pub, database)
     for digest, length in sorted(list_blobs(relay, owner, node_hex(pub)).items()):
         found.append((f"relay file {digest[:12]}", get_blob(relay, owner, database, node_hex(pub), digest, length,

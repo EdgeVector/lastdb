@@ -16,7 +16,7 @@ pub enum LogAppendRequest {
     Entries {
         /// The database, 64 lowercase hex.
         database_id: String,
-        /// Signed entries, each a `mutation_log::SignedEntry`, in stream order.
+        /// Signed entries in stream order, each its frame in base64url without padding.
         entries: Vec<SignedEntry>,
     },
     /// The append contains one log segment.
@@ -75,8 +75,8 @@ impl LogAppendRequest {
 }
 
 /// A log segment in a `log.append`: the signed entries `first_seq` through `last_seq` of the
-/// caller's stream `device_id`, whose bytes are the blob `sha256` (each entry's JSON followed by
-/// one `\n`, in order). The blob is committed through `blob.put` before the append.
+/// caller's stream `device_id`, whose bytes are the blob `sha256` (each entry's frame after its
+/// 4-byte big-endian length, in order). The blob is committed through `blob.put` before the append.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -170,21 +170,6 @@ pub enum ReadItem {
     },
     /// One signed entry (boxed: the enum would otherwise trip `large_enum_variant`).
     Entry(Box<SignedEntry>),
-}
-
-/// The `kind` of the first entry in the body of a 200 `log.read` answer that this build does
-/// not know, reduced for display. A reader whose parse of the answer failed asks this, and on
-/// `Some` reports `mutation_log::EntryReadError::NewerLastDb` instead of a damaged answer: the
-/// database needs a newer LastDB. `None` when the body is not JSON or every entry is of a
-/// known kind.
-#[must_use]
-pub fn newer_kind_in_read(body: &str) -> Option<String> {
-    let answer: serde_json::Value = serde_json::from_str(body).ok()?;
-    answer
-        .get("entries")?
-        .as_array()?
-        .iter()
-        .find_map(mutation_log::unknown_kind)
 }
 
 /// A stored log segment as `log.read` names it, with the `blob.get` answer for its blob. The

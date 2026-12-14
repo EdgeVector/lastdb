@@ -215,18 +215,17 @@ impl WriteError {
     }
 }
 
-/// A fresh database id and the seed of the key whose verifying key is that id.
-/// Only a database that signs its own birth keeps the seed, and only until then.
-pub(super) fn fresh_db_key(
+/// A fresh creation salt and the id of the database of `owner` with that salt.
+pub(super) fn fresh_db_salt(
+    owner: [u8; 32],
     used: &HashSet<String>,
-) -> Result<(String, zeroize::Zeroizing<[u8; 32]>), OwnedError> {
+) -> Result<(String, [u8; 32]), OwnedError> {
     for _ in 0..8 {
-        let mut seed = zeroize::Zeroizing::new([0u8; 32]);
-        rand::RngCore::fill_bytes(&mut rand::thread_rng(), seed.as_mut());
-        let key = app_identity_crypto::SigningKey::from_bytes(&seed);
-        let id = app_identity_crypto::hex_lower(&key.verifying_key().to_bytes());
+        let mut salt = [0u8; 32];
+        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut salt);
+        let id = crate::database_birth::id_of(owner, salt);
         if require_id(&id).is_ok() && !used.contains(&id) {
-            return Ok((id, seed));
+            return Ok((id, salt));
         }
     }
     Err(OwnedError::Unavailable)

@@ -5,7 +5,7 @@
 //! submodule) all send and parse only these types, so a route or field that is not here cannot be
 //! sent or answered. `contracts/snapshots/lastdb-cloud-relay.openapi.json` is generated from them
 //! (`cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`), and CI refuses a
-//! committed file that differs and any change to what exists within one protocol. The behavior behind the
+//! committed file that differs. The behavior behind the
 //! shapes (what a relay stores, trims, drops and charges) is in `docs/designs/relay-protocol.md`.
 //! The cleanup rules of that behavior, what a `log.trim` and a `blob.drop` may delete, are the
 //! functions of [`trim_permits`], [`trim_stop`], [`trim_keeps_birth`] and
@@ -13,18 +13,25 @@
 //!
 //! # The rule
 //!
-//! [`PROTOCOL`] is the one version of this contract. Within one protocol a change may only add:
-//! a route, an optional request field, or an answer field. Anything else is the next protocol,
-//! under its own path prefix. Every request and answer object refuses unknown fields, and so
-//! does a signed entry. A relay serves every protocol a released LastDB speaks and answers any
-//! other with 426 `upgrade_required`.
+//! [`PROTOCOL`] is the one version of this contract, and it names the path prefix
+//! (`/relay/v5/`). Every request and answer object refuses unknown fields. A relay answers a
+//! request that names another protocol with 426 `upgrade_required`. The protocols before the
+//! unified protocol (1 to 4) are gone from this crate.
 //!
-//! Protocols 1, 2 and 3 are frozen in [`v1`], [`v2`] and [`v3`]. The crate root is protocol 4
-//! (`/relay/v4/`).
+//! # Frames
 //!
-//! Signed log entries are defined in `contracts/mutation_log` (`mutation_log::SignedEntry`) and
-//! included in the generated OpenAPI document under feature `schema`. There is no `lease` kind:
-//! `mutation_log` does not decode one, so a relay that decodes entries refuses it.
+//! A signed change travels and is stored as its exact frame (`contracts/mutation_log`). In a
+//! JSON request or answer an entry is one string, the frame in base64url without padding
+//! (`mutation_log::SignedEntry`); reading it verifies the signature over the bytes as received.
+//! A log segment is a blob of frames, each after its length ([`encode_segment`]). A relay never
+//! rebuilds the bytes of an entry.
+//!
+//! # The request signature
+//!
+//! A request is signed by the Unified signing rule under the label [`REQUEST_LABEL`]:
+//! `Ed25519(node key, "cloud.request" ‖ 0x00 ‖ message)`, with the message of
+//! [`signed_message`]. The protocol number is not in the signed bytes. Nothing stored is
+//! signed with this label.
 
 mod auth;
 mod blob;
@@ -41,9 +48,6 @@ pub mod presigned;
 mod reset;
 mod segment;
 mod stored;
-pub mod v1;
-pub mod v2;
-pub mod v3;
 mod validate;
 
 pub use auth::*;
@@ -60,7 +64,7 @@ pub use stored::*;
 
 /// The protocol version every request names in [`headers::PROTOCOL`]. It is the one version of
 /// this contract: there is no revision within a protocol, and a relay announces none.
-pub const PROTOCOL: &str = "4";
+pub const PROTOCOL: &str = "5";
 
 /// HTTP status of a successful relay JSON call across the supported protocols.
 pub const SUCCESS_STATUS: u16 = 200;
@@ -95,8 +99,10 @@ pub fn user_agent(build_version: &str) -> String {
     format!("lastdb/{build_version}")
 }
 
-/// The bytes a request signature covers:
-/// `POST\n<path>\n<protocol>\n<node_key>\n<database_id>\n<body_sha256 hex>\n<issued_at>\n<nonce>`.
+/// The label a request signature is made under, by the Unified signing rule.
+pub const REQUEST_LABEL: &str = "cloud.request";
+/// The message of a request. Its signature covers `"cloud.request" ‖ 0x00 ‖ message`:
+/// `POST\n<path>\n<node_key>\n<database_id>\n<body_sha256 hex>\n<issued_at>\n<nonce>`.
 #[must_use]
 pub fn signed_message(
     path: &str,
@@ -107,7 +113,6 @@ pub fn signed_message(
     nonce: &str,
 ) -> String {
     auth::message_for(
-        PROTOCOL,
         path,
         [node_key, database_id, body_sha256_hex, issued_at, nonce],
     )
@@ -157,16 +162,16 @@ impl Route {
     #[must_use]
     pub const fn path(self) -> &'static str {
         match self {
-            Self::LogAppend => "/relay/v4/log/append",
-            Self::LogRead => "/relay/v4/log/read",
-            Self::LogStreams => "/relay/v4/log/streams",
-            Self::LogTrim => "/relay/v4/log/trim",
-            Self::BlobPut => "/relay/v4/blob/put",
-            Self::BlobGet => "/relay/v4/blob/get",
-            Self::BlobList => "/relay/v4/blob/list",
-            Self::BlobDrop => "/relay/v4/blob/drop",
-            Self::DatabaseReset => "/relay/v4/database/reset",
-            Self::LogChanged => "/relay/v4/log/changed",
+            Self::LogAppend => "/relay/v5/log/append",
+            Self::LogRead => "/relay/v5/log/read",
+            Self::LogStreams => "/relay/v5/log/streams",
+            Self::LogTrim => "/relay/v5/log/trim",
+            Self::BlobPut => "/relay/v5/blob/put",
+            Self::BlobGet => "/relay/v5/blob/get",
+            Self::BlobList => "/relay/v5/blob/list",
+            Self::BlobDrop => "/relay/v5/blob/drop",
+            Self::DatabaseReset => "/relay/v5/database/reset",
+            Self::LogChanged => "/relay/v5/log/changed",
         }
     }
 

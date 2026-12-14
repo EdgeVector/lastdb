@@ -10,9 +10,8 @@
 //! so no other signer and no other salt give that id. There is no database key and no birth
 //! proof.
 //!
-//! The node still creates a database with the birth entry of the JSON form (a database key and
-//! its birth proof). Step 3 of the unified protocol moves it to these functions with the new
-//! home format, because the id of a database changes with them.
+//! The typed entry of a creation is [`crate::SignedEntry::Birth`], authored with
+//! [`crate::author_birth`].
 
 use app_identity_crypto::SigningKey;
 

@@ -34,8 +34,8 @@ use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStreamHead};
 use fold_db::fold_db_core::FoldDB;
 use fold_db::schema::types::SchemaError;
 use mutation_log::{
-    entry_hash, AcceptedMeta, BookGrant, DeviceHead, DeviceId, EntryHash, GrantBody, Grantee,
-    IncorporatedFrom, NodeKey, RecordPosition, SignedEntry,
+    AcceptedMeta, BookGrant, DeviceHead, DeviceId, EntryHash, GrantBody, Grantee, NodeKey,
+    RecordPosition, SignedEntry,
 };
 
 use super::Ctx;
@@ -74,7 +74,7 @@ struct Stub {
     device_id: DeviceId,
     publisher: bool,
     grant: Option<GrantBody>,
-    proposal: Option<IncorporatedFrom>,
+    proposal: bool,
     /// `writer_seq` of a grant entry, for the grant book.
     writer_seq: Option<u64>,
     /// `authored_at_ms` of a grant entry, for the grant book.
@@ -89,7 +89,7 @@ impl Stub {
             device_id: meta.position.device_id,
             publisher: meta.is_publisher,
             grant: meta.grant_body.clone(),
-            proposal: meta.proposal.clone(),
+            proposal: meta.proposal,
             writer_seq: None,
             authored_at_ms: None,
         }
@@ -100,7 +100,7 @@ impl Stub {
         let header = meta.entry.as_ref().map(SignedEntry::header);
         Self {
             writer_seq: header.map(|header| header.writer_seq),
-            authored_at_ms: header.map(|header| header.authored_at_ms),
+            authored_at_ms: header.map(|header| header.time),
             ..Self::of(meta)
         }
     }
@@ -184,11 +184,11 @@ pub(super) fn decided_row(proposal: &EntryHash, outcome: &str) -> LogRow {
 }
 
 /// The row of the signed birth.
-pub(super) fn birth_row(birth: &SignedEntry) -> Result<LogRow, String> {
-    Ok(LogRow {
+pub(super) fn birth_row(birth: &SignedEntry) -> LogRow {
+    LogRow {
         key: BIRTH.to_owned(),
-        value: Some(serde_json::to_vec(birth).map_err(|_| "cannot encode a birth")?),
-    })
+        value: Some(birth.frame().to_vec()),
+    }
 }
 
 /// The row of the owner's latest device heads.
@@ -207,11 +207,11 @@ fn inbox_key(lamport: u64, hash: &EntryHash) -> String {
 }
 
 /// The inbox row of a member proposal an owner device read and has not decided.
-pub(super) fn inbox_row(proposal: &SignedEntry, hash: &EntryHash) -> Result<LogRow, String> {
-    Ok(LogRow {
-        key: inbox_key(proposal.header().lamport, hash),
-        value: Some(serde_json::to_vec(proposal).map_err(|_| "cannot encode a proposal")?),
-    })
+pub(super) fn inbox_row(proposal: &SignedEntry, hash: &EntryHash) -> LogRow {
+    LogRow {
+        key: inbox_key(proposal.header().time, hash),
+        value: Some(proposal.frame().to_vec()),
+    }
 }
 
 /// The row that takes a decided proposal out of the inbox.
@@ -279,12 +279,12 @@ pub(in crate::log_sync) fn accepted_rows(proposal: &SignedEntry) -> Result<Vec<L
 }
 
 fn decision_rows(proposal: &SignedEntry, outcome: &str) -> Result<Vec<LogRow>, String> {
-    let hash = entry_hash(proposal).map_err(|error| error.to_string())?;
+    let hash = proposal.id();
     let meta = AcceptedMeta::of(proposal.clone(), false);
     Ok(vec![
         cited_row(&hash, &meta)?,
         decided_row(&hash, outcome),
-        inbox_delete(proposal.header().lamport, &hash),
+        inbox_delete(proposal.header().time, &hash),
     ])
 }
 
@@ -306,14 +306,14 @@ pub(in crate::log_sync) async fn keep_birth(
     }
     let header = birth.header();
     let stream = format!("{}:{}", header.node_key.to_hex(), header.device_id.to_hex());
-    let hash = entry_hash(birth).map_err(|error| error.to_string())?;
+    let hash = birth.id();
     let next = ReplayStreamHead {
         seq: header.writer_seq,
         hash: hash.to_hex(),
-        order: header.lamport,
+        order: header.time,
         frozen: false,
     };
-    let rows = [birth_row(birth)?];
+    let rows = [birth_row(birth)];
     manager
         .write_replay_at_head(&stream, &next, manager.stage_signed_log_rows(&rows))
         .await

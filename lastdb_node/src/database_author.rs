@@ -26,9 +26,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use fold_db::storage::disk_backup::accepted::{CaptureAuthor, LocalEntry, SignedLocal};
 use mutation_log::{
-    admit, author_data, entry_hash, AuthorCtx, DataBody, DatabaseId, EntryHash, GrantState, Hex32,
-    MutationFileRef, NodeKey, Operation, SignedEntry, StreamHead, StreamKind, LAMPORT_LIMIT,
-    SEALED_NAMESPACE,
+    admit, author_data, AuthorCtx, DataBody, DatabaseId, EntryHash, GrantState, Hex32, NodeKey,
+    Operation, SignedEntry, StreamHead, StreamKind, LAMPORT_LIMIT,
 };
 use zeroize::Zeroizing;
 
@@ -141,8 +140,8 @@ impl DatabaseAuthor {
             let birth_entry = match crate::database_birth::load(home, database_id)? {
                 Some(material) => {
                     let (entry, hash) =
-                        crate::database_birth::owned(&material, node_seed, database_id, &identity)?;
-                    let _ = known.set((hash, entry.header().lamport));
+                        crate::database_birth::owned(&material, database_id, &identity)?;
+                    let _ = known.set((hash, entry.header().time));
                     Some(entry)
                 }
                 None => None,
@@ -212,8 +211,8 @@ impl DatabaseAuthor {
         if birth.header().node_key != self.owner {
             return Err("the birth of this database does not name its owner".into());
         }
-        let hash = entry_hash(birth).map_err(|error| error.to_string())?;
-        self.bind_birth(hash, birth.header().lamport);
+        let hash = birth.id();
+        self.bind_birth(hash, birth.header().time);
         Ok(())
     }
 }
@@ -260,11 +259,9 @@ impl CaptureAuthor for DatabaseAuthor {
             None => None,
         };
         let file = match file_sha256 {
-            Some(sha256) => Some(MutationFileRef {
-                file_handle: "file".to_owned(),
-                sha256: Hex32::from_hex(sha256)
-                    .map_err(|_| "a file digest is not hex".to_owned())?,
-            }),
+            Some(sha256) => {
+                Some(Hex32::from_hex(sha256).map_err(|_| "a file digest is not hex".to_owned())?)
+            }
             None => None,
         };
         let mut author = AuthorCtx {
@@ -280,13 +277,12 @@ impl CaptureAuthor for DatabaseAuthor {
         let entry = sign_direct(&author, &self.identity, &self.sealer, body, file, from)?;
         // The store stamped the write with this order value. An entry that could
         // only be signed under a higher one would disagree with its own record.
-        if entry.header().lamport != order {
+        if entry.header().time != order {
             return Err("the order value of a write is not above the entry before it".into());
         }
-        let hash = entry_hash(&entry).map_err(|error| error.to_string())?;
-        let bytes = serde_json::to_vec(&entry).map_err(|_| "cannot encode a signed entry")?;
+        let hash = entry.id();
         Ok(SignedLocal {
-            entry: bytes,
+            entry: entry.frame().to_vec(),
             hash: hash.to_hex(),
         })
     }
@@ -299,7 +295,6 @@ impl CaptureAuthor for DatabaseAuthor {
 pub(crate) struct Acceptance {
     pub(crate) proposal: EntryHash,
     pub(crate) lamport: u64,
-    pub(crate) from: mutation_log::IncorporatedFrom,
 }
 
 impl Acceptance {
@@ -319,8 +314,8 @@ pub(crate) fn sign_direct(
     identity: &AuthorIdentity,
     sealer: &Sealer,
     plain: &[u8],
-    file: Option<MutationFileRef>,
-    incorporated_from: Option<mutation_log::IncorporatedFrom>,
+    file: Option<Hex32>,
+    incorporated_from: Option<EntryHash>,
 ) -> Result<mutation_log::SignedEntry, String> {
     let seq = ctx
         .stream_head
@@ -328,12 +323,9 @@ pub(crate) fn sign_direct(
         .ok_or("the device stream sequence is exhausted")?;
     let body = DataBody {
         stream: StreamKind::Direct,
-        namespace: SEALED_NAMESPACE.to_owned(),
         payload: sealer.seal(ctx.node_key, ctx.device_id, seq, plain)?,
         file,
         incorporated_from,
-        grant_at_device: None,
-        grant_at_seq: None,
     };
     author_data(ctx, &identity.signing_key, body).map_err(|error| error.to_string())
 }

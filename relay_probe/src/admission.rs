@@ -11,20 +11,20 @@
 //! `any` read grant. Operations: read, deposit a proposal, deposit a direct entry, `blob.put`,
 //! `log.trim` and `blob.drop`.
 //!
-//! The owner's `log.trim` and `blob.drop` name the birth entry where a snapshot belongs, so a
+//! The owner's `log.trim` and `blob.drop` name a grant entry where a snapshot belongs, so a
 //! relay that admits them refuses the request for its content (HTTP 400 or 409, not 403) and
 //! deletes nothing. The cleanup step and the shared trim step make the owner's real calls.
 
 use bytes::Bytes;
 use mutation_log::{
-    admit, author_data, data_record, entry_hash, AuthorCtx, DatabaseId, DeviceId, GrantState,
-    Hex32, NodeKey, Operation, Role, SignedEntry, StreamKind,
+    admit, author_data, AuthorCtx, DatabaseId, DeviceId, GrantState, Hex32, NodeKey, Operation,
+    Role, SignedEntry, StreamKind,
 };
 use relay_protocol::{BlobDrop, BlobDropRequest, StreamPosition};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::chain::{Chain, Publisher};
+use crate::chain::{data_body, Chain, Publisher};
 use crate::grants::{http_status, CLOCK_MARGIN_MS};
 use crate::identity::{new_device_id, now_ms, random_32, Actor};
 use crate::ledger::Ledger;
@@ -73,7 +73,8 @@ impl Tried {
     }
 }
 
-/// One database of the table: its owner's first stream and the grants the owner signed.
+/// One database of the table: its owner's first device stream, which holds the grants, and the
+/// grants the owner signed.
 struct Database {
     database_id: DatabaseId,
     owner: NodeKey,
@@ -205,7 +206,7 @@ impl Probe<'_> {
             database_id: birth.database_id,
         };
         let mut chain = Chain::new(new_device_id());
-        let mut entries = vec![publisher.birth(&mut chain, &birth)?];
+        let mut entries = vec![publisher.birth(&birth)?];
         let mut grants = GrantState::empty();
         let mut callers = Vec::new();
         let end = now_ms() + 3_600_000;
@@ -357,10 +358,7 @@ fn data(
     stream: StreamKind,
 ) -> Result<SignedEntry, String> {
     let (seen_heads, seen_lamports) = match &caller.grant {
-        Some(grant) => (
-            vec![entry_hash(grant).map_err(|e| e.to_string())?],
-            vec![grant.header().lamport],
-        ),
+        Some(grant) => (vec![grant.id()], vec![grant.header().time]),
         None => (Vec::new(), Vec::new()),
     };
     let ctx = AuthorCtx {
@@ -372,6 +370,6 @@ fn data(
         seen_lamports,
         authored_at_ms: now_ms(),
     };
-    let body = data_record(stream, "relay_probe_admission", caller.name, b"admission");
+    let body = data_body(stream, caller.name, b"admission", None);
     author_data(&ctx, &caller.actor.signing_key, body).map_err(|e| e.to_string())
 }

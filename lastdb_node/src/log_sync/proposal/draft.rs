@@ -2,10 +2,7 @@
 
 use fold_db::fold_db_core::mutation_manager::LogRow;
 use fold_db::storage::disk_backup::accepted::{LocalEntry, SignedLocal};
-use mutation_log::{
-    author_data, data_record, entry_hash, AuthorCtx, DatabaseId, EntryHash, NodeKey, SignedEntry,
-    StreamKind,
-};
+use mutation_log::{author_data, AuthorCtx, DatabaseId, EntryHash, NodeKey};
 
 use super::super::chain_author::{head_of, AuthorIdentity};
 use super::super::personal::cited::{self, Mine};
@@ -60,19 +57,14 @@ impl Draft<'_> {
             device_id: ctx.device_id,
             writer_seq: ctx.next_writer_seq(),
         };
-        let record = data_record(
-            StreamKind::Proposal,
-            self.namespace,
-            self.record_key,
-            self.value,
-        );
-        let body = seal_proposal(&slot, record).map_err(|_| "the proposal could not be sealed")?;
+        let body = seal_proposal(&slot, self.namespace, self.record_key, self.value)
+            .map_err(|_| "the proposal could not be sealed")?;
         let entry = author_data(&ctx, &identity.signing_key, body)
             .map_err(|_| "the proposal could not be signed")?;
-        if entry.header().lamport != order {
+        if entry.header().time != order {
             return Err("the proposal's order value is not the one the store gave".to_owned());
         }
-        let hash = entry_hash(&entry).map_err(|_| "the proposal has no hash")?;
+        let hash = entry.id();
         let mine = Mine {
             writer_seq: entry.header().writer_seq,
             entry_hash: hash,
@@ -80,13 +72,9 @@ impl Draft<'_> {
         };
         let rows = cited::own_proposal_rows(&entry, &hash, self.mutation_id, &mine)?;
         let signed = SignedLocal {
-            entry: encode(&entry)?,
+            entry: entry.frame().to_vec(),
             hash: hash.to_hex(),
         };
         Ok((signed, rows))
     }
-}
-
-fn encode(entry: &SignedEntry) -> Result<Vec<u8>, String> {
-    serde_json::to_vec(entry).map_err(|_| "cannot encode a signed entry".to_owned())
 }

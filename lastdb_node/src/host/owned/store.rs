@@ -5,16 +5,11 @@ use std::path::Path;
 
 use fold_db::crypto::E2eKeys;
 use fold_db::security::Ed25519KeyPair;
-use hkdf::Hkdf;
-use sha2::Sha256;
 use zeroize::Zeroizing;
 
 use super::{ensure_free, validate_create, Entry, OwnedError, ReadKey, Tables};
 use crate::host::databases;
 use crate::share_link::OpenedLink;
-
-/// Domain for owned-database content keys (including the default database).
-const OWNED_CONTENT_DOMAIN: &[u8] = disk_format::crypto::OWNED_CONTENT_DOMAIN;
 
 /// Inputs for [`Tables::create`] besides the home, signer, and birth mint.
 pub(crate) struct CreateArgs<'a> {
@@ -37,7 +32,7 @@ pub(crate) enum Source {
 
 /// The id of a new database and, when this node makes the birth, its database
 /// key seed and the derived salt of a keyed create.
-type Resolved = (String, Option<(Zeroizing<[u8; 32]>, Option<[u8; 32]>)>);
+type Resolved = (String, Option<[u8; 32]>);
 
 impl Tables {
     pub(crate) async fn lock_creating(&self) -> tokio::sync::MutexGuard<'_, ()> {
@@ -49,7 +44,7 @@ impl Tables {
         _creating: &tokio::sync::MutexGuard<'_, ()>,
         host: &crate::host::Host,
         args: CreateArgs<'_>,
-        mint_birth: impl FnOnce(&str, &[u8; 32], Option<[u8; 32]>) -> Result<(), String>,
+        mint_birth: impl FnOnce(&str, [u8; 32]) -> Result<(), String>,
     ) -> Result<Entry, OwnedError> {
         validate_create(args.name)?;
         let (id, birth) = self.resolve_source(&args, &host.keypair)?;
@@ -70,8 +65,8 @@ impl Tables {
             }
             ensure_free(&state, args.name)?;
         }
-        if let Some((seed, salt)) = &birth {
-            mint_birth(&entry.id, seed, *salt).map_err(|_| OwnedError::Unavailable)?;
+        if let Some(salt) = birth {
+            mint_birth(&entry.id, salt).map_err(|_| OwnedError::Unavailable)?;
         }
         self.create_registered(host, entry).await
     }
@@ -155,16 +150,14 @@ impl Tables {
     ) -> Result<Resolved, OwnedError> {
         match &args.source {
             Source::Fresh => {
-                let (id, seed) = self.allocate(args.name)?;
-                Ok((id, Some((seed, None))))
+                let (id, salt) = self.allocate(args.name, signer.public_key_bytes())?;
+                Ok((id, Some(salt)))
             }
             Source::Keyed(key) => {
                 let node_seed = Zeroizing::new(signer.secret_key_bytes());
-                let keyed = crate::database_birth::keyed(&node_seed, key);
-                let db_key = app_identity_crypto::SigningKey::from_bytes(&keyed.seed);
-                let id = app_identity_crypto::hex_lower(&db_key.verifying_key().to_bytes());
-                mutation_log::DatabaseId::from_hex(&id).map_err(|_| OwnedError::Unavailable)?;
-                Ok((id, Some((keyed.seed, Some(keyed.salt)))))
+                let salt = crate::database_birth::keyed_salt(&node_seed, key);
+                let id = crate::database_birth::id_of(signer.public_key_bytes(), salt);
+                Ok((id, Some(salt)))
             }
             Source::Join(id) => {
                 mutation_log::DatabaseId::from_hex(id).map_err(|_| OwnedError::InvalidName)?;
@@ -215,19 +208,19 @@ impl Tables {
 }
 
 pub(super) fn content_keys(node_seed: &[u8; 32], id: &str) -> Result<E2eKeys, String> {
-    let mut seed = Zeroizing::new([0u8; 32]);
-    Hkdf::<Sha256>::new(Some(OWNED_CONTENT_DOMAIN), node_seed)
-        .expand(id.as_bytes(), seed.as_mut())
-        .map_err(|_| "cannot derive owned database content key")?;
-    E2eKeys::from_ed25519_seed(&seed).map_err(|_| "cannot derive owned database content key".into())
+    E2eKeys::from_content_key(*content_encryption_key(node_seed, id)?)
+        .map_err(|_| "cannot derive owned database content key".into())
 }
 
 pub(super) fn content_encryption_key(
     node_seed: &[u8; 32],
     id: &str,
 ) -> Result<Zeroizing<[u8; 32]>, String> {
-    Ok(Zeroizing::new(
-        content_keys(node_seed, id)?.encryption_key(),
+    let database =
+        mutation_log::DatabaseId::from_hex(id).map_err(|_| "database id is not hex".to_owned())?;
+    Ok(fold_db::crypto::unified::read_key(
+        node_seed,
+        database.as_bytes(),
     ))
 }
 

@@ -1,26 +1,30 @@
-//! Pure NDJSON framing and validation for log segments.
+//! Pure framing and validation for log segments.
+//!
+//! A log segment is a blob of frames in stream order, each after its length:
+//! `count × (length(4, big-endian) ‖ frame)`. The frames are the exact bytes their writer
+//! signed.
 
 use app_identity_crypto::hex_lower;
-use mutation_log::{entry_hash, SignedEntry};
+use mutation_log::{EntryReadError, SignedEntry};
 use sha2::{Digest, Sha256};
 
 use crate::{error_fields, is_hex64, Refusal, SegmentAppend, SegmentRef, MAX_SEGMENT_BYTES};
 
-/// A serialized NDJSON segment blob together with its [`SegmentAppend`] descriptor.
+/// A serialized segment blob together with its [`SegmentAppend`] descriptor.
 #[derive(Clone, Debug)]
 pub struct EncodedSegment {
-    /// Raw NDJSON bytes (each signed entry serialized as JSON followed by `\n`).
+    /// The blob: each frame after its 4-byte big-endian length.
     pub bytes: Vec<u8>,
     /// Wire descriptor for `log.append` (`segment`).
     pub append: SegmentAppend,
 }
 
-/// Encode a contiguous non-empty slice of signed entries from one stream into an NDJSON segment.
+/// Encode a contiguous non-empty slice of signed entries from one stream into a segment.
 ///
 /// # Errors
 ///
 /// Returns an error if `entries` is empty, spans multiple writers/devices, is not contiguous in
-/// `writer_seq`, exceeds [`MAX_SEGMENT_BYTES`], or fails JSON/hash encoding.
+/// `writer_seq`, or exceeds [`MAX_SEGMENT_BYTES`].
 pub fn encode_segment(entries: &[&SignedEntry]) -> Result<EncodedSegment, String> {
     let (Some(first), Some(last)) = (entries.first(), entries.last()) else {
         return Err("cannot encode an empty log segment".into());
@@ -39,9 +43,11 @@ pub fn encode_segment(entries: &[&SignedEntry]) -> Result<EncodedSegment, String
         {
             return Err("log segment entries are not contiguous on one stream".into());
         }
-        serde_json::to_writer(&mut bytes, entry)
-            .map_err(|_| "cannot encode signed entry".to_owned())?;
-        bytes.push(b'\n');
+        let frame = entry.frame();
+        let length =
+            u32::try_from(frame.len()).map_err(|_| "a signed entry is too long".to_owned())?;
+        bytes.extend_from_slice(&length.to_be_bytes());
+        bytes.extend_from_slice(frame);
     }
     let byte_len = bytes.len() as u64;
     if byte_len > MAX_SEGMENT_BYTES {
@@ -53,33 +59,43 @@ pub fn encode_segment(entries: &[&SignedEntry]) -> Result<EncodedSegment, String
         device_id: last_header.device_id.to_hex(),
         first_seq: first_header.writer_seq,
         last_seq: last_header.writer_seq,
-        last_hash: entry_hash(last).map_err(|e| e.to_string())?.to_hex(),
+        last_hash: last.id().to_hex(),
         sha256,
         bytes: byte_len,
     };
     Ok(EncodedSegment { bytes, append })
 }
 
-/// Decode and validate the NDJSON bytes of a fetched log segment against its [`SegmentRef`].
+/// The frames of a segment blob, in order. `None` when the blob is not a list of frames each
+/// after its length.
+#[must_use]
+pub fn segment_frames(bytes: &[u8]) -> Option<Vec<&[u8]>> {
+    let mut frames = Vec::new();
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        let (length, after) = rest.split_first_chunk::<4>()?;
+        let length = usize::try_from(u32::from_be_bytes(*length)).ok()?;
+        if length == 0 || after.len() < length {
+            return None;
+        }
+        let (frame, after) = after.split_at(length);
+        frames.push(frame);
+        rest = after;
+    }
+    Some(frames)
+}
+
+/// Decode and validate the bytes of a fetched log segment against its [`SegmentRef`].
 ///
-/// Verifies byte bounds, trailing newline, stream identity (`node_key`, `device_id`), contiguous
-/// sequence numbers `first_seq..=last_seq`, and `entry_hash(last) == last_hash`. Entry signatures
-/// and chain hashes remain the caller's responsibility.
+/// Verifies byte bounds, the framing, the signature of every frame over its bytes, stream
+/// identity (`node_key`, `device_id`), contiguous sequence numbers `first_seq..=last_seq`, and
+/// that the id of the last entry is `last_hash`. The chain links remain the caller's
+/// responsibility.
 ///
 /// # Errors
 ///
 /// Returns a descriptive error naming `segment.sha256` if any framing or metadata check fails.
 pub fn decode_segment(segment: &SegmentRef, bytes: &[u8]) -> Result<Vec<SignedEntry>, String> {
-    decode_segment_with(segment, bytes, |line| serde_json::from_slice(line).ok())
-}
-
-/// [`decode_segment`] with the reader of one line: an entry, or `None` for a line that is not
-/// one.
-pub(crate) fn decode_segment_with(
-    segment: &SegmentRef,
-    bytes: &[u8],
-    read: fn(&[u8]) -> Option<SignedEntry>,
-) -> Result<Vec<SignedEntry>, String> {
     let bad = |what: &str| format!("log segment {}: {what}", segment.sha256);
     if segment.bytes == 0 || segment.bytes > MAX_SEGMENT_BYTES {
         return Err(bad("has an unusable length"));
@@ -90,15 +106,10 @@ pub(crate) fn decode_segment_with(
     if segment.last_seq < segment.first_seq {
         return Err(bad("not a list of entries"));
     }
-    if bytes.last() != Some(&b'\n') {
-        return Err(bad("not a list of entries"));
-    }
-    let mut entries = Vec::new();
-    for (offset, line) in bytes[..bytes.len() - 1]
-        .split(|byte| *byte == b'\n')
-        .enumerate()
-    {
-        let entry = read(line).ok_or_else(|| bad("holds an invalid entry"))?;
+    let frames = segment_frames(bytes).ok_or_else(|| bad("not a list of entries"))?;
+    let mut entries = Vec::with_capacity(frames.len());
+    for (offset, frame) in frames.into_iter().enumerate() {
+        let entry = SignedEntry::from_frame(frame).map_err(|_| bad("holds an invalid entry"))?;
         let header = entry.header();
         if header.node_key.to_hex() != segment.node_key
             || header.device_id.to_hex() != segment.device_id
@@ -109,26 +120,37 @@ pub(crate) fn decode_segment_with(
         entries.push(entry);
     }
     let last = entries.last().ok_or_else(|| bad("is empty"))?;
-    if last.header().writer_seq != segment.last_seq
-        || !entry_hash(last).is_ok_and(|hash| hash.to_hex() == segment.last_hash)
-    {
+    if last.header().writer_seq != segment.last_seq || last.id().to_hex() != segment.last_hash {
         return Err(bad("does not end at the entry the relay named"));
     }
     Ok(entries)
 }
 
-/// The `kind` of the first entry in the bytes of a log segment that this build does not know,
-/// reduced for display. A reader whose [`decode_segment`] failed asks this, and on `Some`
+/// The label of the first frame in the bytes of a log segment that verifies and that this
+/// build does not know. A reader whose [`decode_segment`] failed asks this, and on `Some`
 /// reports `mutation_log::EntryReadError::NewerLastDb` instead of a damaged segment. `None`
-/// when every line that is JSON is an entry of a known kind.
+/// when the blob is not a list of frames or every frame is of a known label.
 #[must_use]
 pub fn newer_kind_in_segment(bytes: &[u8]) -> Option<String> {
-    bytes
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty())
-        .find_map(|line| {
-            let entry: serde_json::Value = serde_json::from_slice(line).ok()?;
-            mutation_log::unknown_kind(&entry)
+    mutation_log::newer_label(segment_frames(bytes)?)
+}
+
+/// The label of the first entry in the body of a 200 `log.read` answer that verifies and that
+/// this build does not know. A reader whose parse of the answer failed asks this, and on
+/// `Some` reports `mutation_log::EntryReadError::NewerLastDb` instead of a damaged answer: the
+/// database needs a newer LastDB. `None` when the body is not JSON or every entry is of a
+/// known label.
+#[must_use]
+pub fn newer_kind_in_read(body: &str) -> Option<String> {
+    let answer: serde_json::Value = serde_json::from_str(body).ok()?;
+    answer
+        .get("entries")?
+        .as_array()?
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .find_map(|text| match SignedEntry::from_text(text) {
+            Err(EntryReadError::NewerLastDb { kind }) => Some(kind),
+            _ => None,
         })
 }
 

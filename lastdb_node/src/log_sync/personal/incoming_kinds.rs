@@ -32,12 +32,12 @@ pub(super) fn rows(
     let owner = ctx.birth_entry.header().node_key;
     if entry.header().node_key != owner {
         let meta = AcceptedMeta::of(entry.clone(), false);
-        if meta.proposal.is_none() {
+        if !meta.proposal {
             return Ok(Vec::new());
         }
         let mut rows = vec![cited::cited_row(hash, &meta)?];
         if ctx.may(Operation::DepositSegment) {
-            rows.push(cited::inbox_row(entry, hash)?);
+            rows.push(cited::inbox_row(entry, hash));
         }
         return Ok(rows);
     }
@@ -53,14 +53,14 @@ pub(super) fn rows(
             let Some(from) = body.incorporated_from.as_ref() else {
                 return Ok(Vec::new());
             };
-            let accepted = entry.header().seen_heads.iter().find_map(|seen| {
-                cites
-                    .get(seen)
-                    .filter(|meta| meta.proposal.as_ref() == Some(from))
-                    .map(|meta| (seen, meta))
-            });
+            // The accepted proposal is named by its entry id, and the entry cites it.
+            let cited = entry.header().seen_heads.contains(from);
+            let accepted = cites
+                .get(from)
+                .filter(|meta| cited && meta.proposal)
+                .map(|meta| (from, meta));
             Ok(accepted
-                .filter(|_| decides_for(ctx, from.node_key))
+                .filter(|(_, meta)| decides_for(ctx, meta.position.node_key))
                 .map(|(proposal, meta)| decision(ctx, proposal, meta, cited::PUBLISHED))
                 .into_iter()
                 .flatten()
@@ -72,8 +72,10 @@ pub(super) fn rows(
                 .iter()
                 .filter_map(|seen| {
                     let meta = cites.get(seen)?;
-                    let proposer = meta.proposal.as_ref()?.node_key;
-                    decides_for(ctx, proposer)
+                    if !meta.proposal {
+                        return None;
+                    }
+                    decides_for(ctx, meta.position.node_key)
                         .then(|| decision(ctx, seen, meta, cited::NOT_ACCEPTED))
                 })
                 .flatten()

@@ -53,9 +53,7 @@ pub(crate) async fn log_trim(
         let StoredLogItem::Entry(entry) = &item else {
             return Err(ApiError::forbidden(error_fields::NAMESPACE));
         };
-        let value =
-            serde_json::to_value(entry).map_err(|_| ApiError::invalid(error_fields::KIND))?;
-        if !trim_permits(true, TrimItem::of(&value)) {
+        if !trim_permits(true, TrimItem::Entry(entry)) {
             return Err(ApiError::invalid(error_fields::KIND));
         }
         return Ok(Json(LogTrimAnswer {

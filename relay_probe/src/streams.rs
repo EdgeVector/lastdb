@@ -11,7 +11,7 @@
 //! The member's read grant ends soon after the start. Grants only add and there
 //! is no revoke, so the last step waits for that end.
 
-use mutation_log::{entry_hash, DatabaseId, Role, SignedEntry};
+use mutation_log::{DatabaseId, Role, SignedEntry};
 
 use crate::chain::{Chain, Publisher};
 use crate::grants::{http_status, CLOCK_MARGIN_MS};
@@ -66,8 +66,11 @@ pub async fn prove(http: &reqwest::Client, relay_url: &str) -> Result<Vec<&'stat
     );
 
     let member_until = now_ms() + MEMBER_GRANT_MS;
+    let born = publisher.birth(&birth)?;
+    // The creation stream is a stream of the owner like any other: every listing names it.
+    let creation = Chain::creation(&born);
     let opening = [
-        publisher.birth(&mut a, &birth)?,
+        born.clone(),
         publisher.grant_read(&mut a, reader.node_key)?,
         publisher.grant_until(&mut a, member.node_key, Role::Read, member_until)?,
     ];
@@ -79,7 +82,11 @@ pub async fn prove(http: &reqwest::Client, relay_url: &str) -> Result<Vec<&'stat
     let mut on_b = vec![publisher.heads(&mut b, a_tips(&a))?];
     on_b.push(publisher.heads(&mut b, a_tips(&a))?);
     as_publisher.append(&on_b).await?;
-    let mut expected = vec![head(&a, &opening[2])?, head(&b, &on_b[1])?];
+    let mut expected = vec![
+        head(&creation, &born),
+        head(&a, &opening[2]),
+        head(&b, &on_b[1]),
+    ];
     expected.sort();
     expect(
         "two device streams",
@@ -96,7 +103,11 @@ pub async fn prove(http: &reqwest::Client, relay_url: &str) -> Result<Vec<&'stat
 
     let more = publisher.heads(&mut b, a_tips(&a))?;
     as_publisher.append(std::slice::from_ref(&more)).await?;
-    expected = vec![head(&a, &opening[2])?, head(&b, &more)?];
+    expected = vec![
+        head(&creation, &born),
+        head(&a, &opening[2]),
+        head(&b, &more),
+    ];
     expected.sort();
     expect(
         "a stream that grew",
@@ -139,13 +150,13 @@ async fn contiguous_head(
     client.append(std::slice::from_ref(&first)).await?;
     client.append(std::slice::from_ref(&third)).await?;
     let listed = client.streams(owner_hex).await?;
-    expect_head("a stream with a gap", find(&listed, c)?, &head(c, &first)?)?;
+    expect_head("a stream with a gap", find(&listed, c)?, &head(c, &first))?;
     client.append(std::slice::from_ref(&second)).await?;
     let listed = client.streams(owner_hex).await?;
     expect_head(
         "a stream whose gap was filled",
         find(&listed, c)?,
-        &head(c, &third)?,
+        &head(c, &third),
     )
 }
 
@@ -153,13 +164,12 @@ fn a_tips(chain: &Chain) -> Vec<mutation_log::DeviceHead> {
     chain.tip().into_iter().collect()
 }
 
-fn head(chain: &Chain, last: &SignedEntry) -> Result<Expected, String> {
-    let hash = entry_hash(last).map_err(|e| e.to_string())?;
-    Ok((
+fn head(chain: &Chain, last: &SignedEntry) -> Expected {
+    (
         chain.device_id.to_hex(),
         last.header().writer_seq,
-        hash.to_hex(),
-    ))
+        last.id().to_hex(),
+    )
 }
 
 fn find<'a>(listed: &'a [StreamHead], chain: &Chain) -> Result<&'a StreamHead, String> {

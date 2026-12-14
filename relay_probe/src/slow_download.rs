@@ -26,7 +26,7 @@ use relay_transfer::{DownloadAttempt, SLOW_FLOOR_BYTES_PER_SECOND, SLOW_WINDOW};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::chain::{Chain, Publisher};
+use crate::chain::Publisher;
 use crate::identity::{new_device_id, Actor, DbBirth};
 use crate::relay::RelayClient;
 use crate::spawn::SpawnedRelay;
@@ -226,8 +226,7 @@ pub(crate) async fn open(
         birth.database_id,
         device,
     );
-    let mut chain = Chain::new(device);
-    let opening = publisher.birth(&mut chain, &birth)?;
+    let opening = publisher.birth(&birth)?;
     client.append(std::slice::from_ref(&opening)).await?;
     Ok((relay, client))
 }

@@ -55,11 +55,6 @@ impl ApiError {
         Self::new(ErrorCode::Unavailable, field)
     }
 
-    /// An error answer as a protocol writes it (`crate::protocols::refusal`).
-    pub(crate) const fn answer(answer: ErrorAnswer) -> Self {
-        Self(answer)
-    }
-
     fn new(code: ErrorCode, field: impl Into<String>) -> Self {
         Self(ErrorAnswer::new(code, field))
     }

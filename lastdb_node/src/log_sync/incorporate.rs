@@ -35,13 +35,13 @@ use fold_db::record_replacement::RecordTarget;
 use fold_db::schema::types::{CasExpectation, Mutation, MutationType};
 use fold_db::schema::SchemaError;
 use mutation_log::{
-    entry_hash, stream_id_of, DeviceHead, DeviceId, EntryHash, GrantBook, IntentMutation, NodeKey,
+    stream_id_of, DeviceHead, DeviceId, EntryHash, GrantBook, IntentMutation, NodeKey,
     ProposalIntent, SignedEntry,
 };
 use serde_json::Value;
 
 use super::chain_author;
-use super::incorporate_publish::{citation, decline};
+use super::incorporate_publish::decline;
 use super::personal::{cited, Ctx};
 use super::proposal::rule::{self, Expect};
 use super::relay::StreamHead as RelayStream;
@@ -98,9 +98,9 @@ async fn decide_inbox(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<Option<u
         if waiting.contains(&stream) {
             continue;
         }
-        if entry.header().lamport >= now_ms {
+        if entry.header().time >= now_ms {
             waiting.insert(stream);
-            let due = entry.header().lamport.saturating_add(1);
+            let due = entry.header().time.saturating_add(1);
             next_due_ms = Some(next_due_ms.map_or(due, |prev| prev.min(due)));
             continue;
         }
@@ -190,7 +190,7 @@ async fn plan(
     };
     let live = rule::live(store, &namespace, &record_key, &at, owner).await?;
     // The role in force when the member signed the proposal.
-    let signed_at = entry.header().lamport;
+    let signed_at = entry.header().time;
     if !rule::may_write(book, &proposer, signed_at, &intent.expected, live.as_ref()) {
         return Ok(None);
     }
@@ -210,7 +210,7 @@ async fn plan(
     {
         return Ok(None);
     }
-    let proposal = entry_hash(entry).map_err(|error| error.to_string())?;
+    let proposal = entry.id();
     // Every owner device names the acceptance of a proposal the same way.
     let mut mutation = Mutation::with_uuid(
         format!("accept-{}", proposal.to_hex()),
@@ -222,8 +222,7 @@ async fn plan(
     mutation.writer = Some(proposer.to_hex());
     let acceptance = Acceptance {
         proposal,
-        lamport: entry.header().lamport,
-        from: citation(entry)?,
+        lamport: entry.header().time,
     };
     mutation.log_note = Some(acceptance.encode()?);
     // The proposal's cited row and decided row `published` commit with the

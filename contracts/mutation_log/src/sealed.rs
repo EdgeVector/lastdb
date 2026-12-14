@@ -1,10 +1,9 @@
-//! Sealed payloads: namespace constant and opener trait.
+//! Sealed payloads: the opener trait and the packing of a namespace inside the sealed bytes.
 //!
 //! The owner of a personal database and every member of a shared database sign
 //! entries whose content only holders of the database read key may read. The
-//! payload of such an entry is sealed before it is signed, and the entry names
-//! the fixed namespace [`SEALED_NAMESPACE`] instead of the schema. The relay and
-//! every other reader see only that namespace and the length of the ciphertext.
+//! payload of such an entry is sealed before it is signed. The relay and every
+//! other reader see only the length of the ciphertext.
 //! This crate holds no keys and does no cryptography.
 //!
 //! Shared data and schema entries pack the real namespace in front of the
@@ -13,9 +12,6 @@
 use std::fmt::Debug;
 
 use crate::entry::EntryHeader;
-
-/// The namespace every sealed data and schema entry carries on the wire.
-pub const SEALED_NAMESPACE: &str = "sealed";
 
 /// Opens the sealed payload of an entry.
 ///

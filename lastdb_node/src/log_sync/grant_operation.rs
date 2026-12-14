@@ -3,7 +3,7 @@
 use disk_format::dto_share::{GrantOperationGrantRow, GrantOperationRow, GrantRoleRow};
 use fold_db::fold_db_core::mutation_manager::LogRow;
 use lastdb_api::DatabasesGrantReply;
-use mutation_log::{entry_hash, SignedEntry};
+use mutation_log::SignedEntry;
 use sha2::{Digest, Sha256};
 
 use super::{
@@ -59,13 +59,11 @@ impl Marker {
         let grant = GrantOperationGrantRow {
             user_hash: self.user_hash.clone(),
             database_id: self.database.clone(),
-            entry_hash: entry_hash(entry)
-                .map_err(|_| ChainError::Unconfirmed)?
-                .to_hex(),
+            entry_hash: entry.id().to_hex(),
             writer_seq: head.writer_seq,
             role: role_to_row(body.role),
             until_ms: body.until_ms,
-            period_ms: body.until_ms.saturating_sub(head.authored_at_ms),
+            period_ms: body.until_ms.saturating_sub(head.time),
             renew_until_ms: body.renew_until_ms,
         };
         let value = serde_json::to_vec(&GrantOperationRow {

@@ -94,7 +94,7 @@ jobs:
           key: capture-macos
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Build both programs and the reference relay
+      - name: Build both programs and the reference relay of each
         env:
           CANDIDATE_SHA: ${{ needs.plan.outputs.candidate }}
           BASELINE_SHA: ${{ needs.plan.outputs.baseline }}
@@ -112,6 +112,10 @@ jobs:
           done
           (cd driver && CARGO_TARGET_DIR="$RUNNER_TEMP/capture-target-relay" \
             cargo build --locked --release -p reference_relay --bin reference_relay)
+          # Each build syncs with a relay of its own source: a node and a relay of different
+          # relay protocols do not speak.
+          (cd baseline && CARGO_TARGET_DIR="$RUNNER_TEMP/capture-target-baseline" \
+            cargo build --locked --release -p reference_relay --bin reference_relay)
 
       - name: Measure what capturing a write costs the caller
         env:
@@ -121,6 +125,7 @@ jobs:
           work="$RUNNER_TEMP/capture-work"
           python3 driver/scripts/operations/capture_cost.py \
             --relay-bin "$RUNNER_TEMP/capture-target-relay/release/reference_relay" \
+            --baseline-relay-bin "$RUNNER_TEMP/capture-target-baseline/release/reference_relay" \
             --baseline-daemon "$CAPTURE_PROGRAMS/baseline/lastdbd" \
             --baseline-cli "$CAPTURE_PROGRAMS/baseline/lastdb" \
             --baseline-revision "$BASELINE_SHA" \

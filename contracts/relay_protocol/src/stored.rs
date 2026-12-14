@@ -1,21 +1,17 @@
 //! The row a relay stores for one item of a device stream.
 //!
-//! A relay stores the entry the node signed: the signed entry in its closed form, with nothing
-//! added and nothing dropped, so the stored value is the value the node sent. The row names its
-//! own version, so a relay can change what it keeps beside the entry without a second reader.
-//!
-//! The one declared exception: a row stored before rows named a version is a bare signed entry,
-//! or `{"segment": {...}}`. [`StoredRow::read_stored`] reads both. A relay writes only rows of
-//! [`STORED_ROW`].
+//! A relay stores the frame the node signed: in a row, an entry is its frame in base64url
+//! without padding, the exact bytes the node sent, with nothing added and nothing dropped. The
+//! row names its own version, so a relay can change what it keeps beside the entry without a
+//! second reader. A relay writes and reads only rows of [`STORED_ROW`].
 
 use mutation_log::SignedEntry;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::SegmentAppend;
 
 /// The version every stored row names.
-pub const STORED_ROW: u32 = 1;
+pub const STORED_ROW: u32 = 2;
 
 /// A stored log segment: the appended segment and its writer. The entries are in its blob.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,7 +57,7 @@ impl StoredSegment {
 pub struct StoredRow {
     /// [`STORED_ROW`].
     pub row: u32,
-    /// The signed entry, as its writer signed it.
+    /// The signed entry: the exact frame its writer signed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry: Option<Box<SignedEntry>>,
     /// A log segment in place of its entries.
@@ -76,13 +72,6 @@ pub enum StoredItem {
     Entry(Box<SignedEntry>),
     /// A log segment.
     Segment(StoredSegment),
-}
-
-/// A segment row stored before rows named a version.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BareSegment {
-    segment: StoredSegment,
 }
 
 impl From<StoredItem> for StoredRow {
@@ -122,27 +111,15 @@ impl StoredRow {
         }
     }
 
-    /// Read a stored row from its JSON value. A value without `row` is a row stored before rows
-    /// named a version: a bare signed entry, or `{"segment": {...}}`.
+    /// Read a stored row from its JSON bytes.
     ///
     /// # Errors
     ///
-    /// A message when the value is no stored row. An entry that is not in its closed form is
-    /// not one.
-    pub fn read_stored(value: Value) -> Result<StoredItem, String> {
-        let invalid = |error: serde_json::Error| format!("not a stored row: {error}");
-        if value.get("row").is_some() {
-            return serde_json::from_value::<Self>(value)
-                .map_err(invalid)?
-                .item();
-        }
-        if value.get("kind").is_none() && value.get("segment").is_some() {
-            return serde_json::from_value::<BareSegment>(value)
-                .map(|bare| StoredItem::Segment(bare.segment))
-                .map_err(invalid);
-        }
-        serde_json::from_value::<SignedEntry>(value)
-            .map(|entry| StoredItem::Entry(Box::new(entry)))
-            .map_err(invalid)
+    /// A message when the bytes are no stored row of [`STORED_ROW`]. An entry whose frame does
+    /// not verify is not one.
+    pub fn read_stored(bytes: &[u8]) -> Result<StoredItem, String> {
+        serde_json::from_slice::<Self>(bytes)
+            .map_err(|error| format!("not a stored row: {error}"))?
+            .item()
     }
 }
