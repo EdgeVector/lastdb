@@ -184,7 +184,7 @@ def removed_routes(node):
         paths.append((method, f"/api/databases/gone/{name}"))
     for method, path in paths:
         status, raw, _, _, _ = send_unix_request(
-            node.socket, method, path, {} if method == "POST" else None, headers)
+            node.socket, method, path, {} if method == "POST" else None, headers, unchecked=True)
         code = json.loads(raw).get("error", {}).get("code") if status == 404 else None
         require(code == "not_found", f"{method} {path} was not a 404 not_found: {status} {raw[:120]!r}")
     print("Owner socket: the old record routes answer 404", flush=True)

@@ -246,15 +246,15 @@ def app_socket(node):
         require(reply.get("app") == "exercise" and "expires_in_seconds" not in reply, "the registration reply is not the app id without an expiry: " + repr(reply))
         return reply["app"]
 
-    def call(app_id, path, body=None):
+    def call(app_id, path, body=None, *, unchecked=False):
         headers = {"Content-Type": "application/json"}
         if app_id is not None:
             headers["X-LastDB-App"] = app_id
-        status, raw, _, _, _ = send_unix_request(sock, "GET" if body is None else "POST", path, body, headers)
+        status, raw, _, _, _ = send_unix_request(sock, "GET" if body is None else "POST", path, body, headers, unchecked=unchecked)
         return status, json.loads(raw)
 
-    def refused(app_id, path, body, status, code):
-        got, reply = call(app_id, path, body)
+    def refused(app_id, path, body, status, code, *, unchecked=False):
+        got, reply = call(app_id, path, body, unchecked=unchecked)
         require(got == status and reply["error"]["code"] == code, f"the app socket did not refuse {path} with {status} {code}: {got} {reply!r}")
 
     plain = register_app([BY_ID], [BY_BUCKET], [])
@@ -268,10 +268,10 @@ def app_socket(node):
     require(value_of(node, "sock") is None, "an undeclared write wrote a record")
     refused(plain, "/app/x/changes", {"limit": 0}, 403, "permission_denied")
     refused(plain, "/api/version", None, 404, "not_found")
-    refused(plain, "/api/query", {"schema_name": BY_ID, "filter": {"HashKey": "dup"}}, 404, "not_found")
+    refused(plain, "/api/query", {"schema_name": BY_ID, "filter": {"HashKey": "dup"}}, 404, "not_found", unchecked=True)
     refused(plain, "/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "exercise"}, 404, "not_found")
     refused(None, "/app/read", reads, 403, "permission_denied")
-    refused("0" * 64, "/app/read", reads, 403, "permission_denied")
+    refused("0" * 64, "/app/read", reads, 403, "permission_denied", unchecked=True)
 
     follower = register_app([BY_ID], [], ["changes"])
     head = changed(node, limit=0)["head"]

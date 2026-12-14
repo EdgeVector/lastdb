@@ -181,26 +181,20 @@ def route(operation_id):
         raise ContractError(f"no operation {operation_id!r} in the contract")
     return ROUTES[operation_id]
 
-def operation_for(method, path):
-    """The operation id of METHOD /path (path parameters filled, query allowed)."""
-    path = path.split("?", 1)[0]
-    for operation_id, entry in ROUTES.items():
-        pattern = re.sub(r"\\\{[a-z_]+\\\}", "[^/]+", re.escape(entry["path"]))
-        if entry["method"] == method.upper() and re.fullmatch(pattern, path):
-            return operation_id
-    raise ContractError(f"no operation for {method} {path}")
-
 def check_request(operation_id, body):
     """Validate a request body for one operation. Return the body."""
     entry = route(operation_id)
-    if isinstance(body, (bytes, bytearray, str)):
-        body = _json_loads(body)
     if body is None:
         if entry["request_required"]:
             raise ContractError(f"{operation_id}: a request body is required")
         return body
     if entry["request"] is None:
         raise ContractError(f"{operation_id}: takes no request body")
+    if isinstance(body, (bytes, bytearray, str)):
+        try:
+            body = _json_loads(body)
+        except ValueError as error:
+            raise ContractError(f"{operation_id}: invalid request JSON") from error
     return validate(entry["request"], body, f"{operation_id} request")
 
 def reply_schema(operation_id, status, request=None):
@@ -235,26 +229,23 @@ def check_reply(operation_id, status, reply, request=None):
     _check_batch(operation_id, status, checked, request)
     return checked
 
-def check_exchange(method, path, request, status, raw):
-    """Check one exchange found by METHOD and path. Return the decoded reply.
+def check_outgoing(method, path, request, headers=None):
+    """Validate the actual target, declared headers and payload before opening a socket."""
+    operation_id = operation_for(method, path)
+    check_headers(operation_id, headers, transport=True)
+    return operation_id, check_request(operation_id, request)
 
-    The request and the reply are checked at every status; an unknown route
-    must be refused with an ErrorEnvelope. A proof that sends a body the
-    contract refuses on purpose uses check_refusal instead.
-    """
+def decode_reply(operation_id, request, status, raw):
     try:
         reply = _json_loads(raw)
     except ValueError as error:
-        raise ContractError(f"{method} {path}: HTTP {status} reply is not JSON: {raw[:200]!r}") from error
-    try:
-        operation_id = operation_for(method, path)
-    except ContractError:
-        if status < 400:
-            raise
-        return check_error_status(status, reply, f"{method} {path} {status} reply")
-    decoded = _json_loads(request) if isinstance(request, (bytes, bytearray, str)) else request
-    check_request(operation_id, decoded)
-    return check_reply(operation_id, status, reply, decoded)
+        raise ContractError(f"{operation_id}: HTTP {status} reply is not JSON") from error
+    return check_reply(operation_id, status, reply, request)
+
+def check_exchange(method, path, request, status, raw):
+    """Validate an exchange captured by a caller. Deliberate refusals use check_refusal."""
+    operation_id, decoded = check_outgoing(method, path, request)
+    return decode_reply(operation_id, decoded, status, raw)
 
 def check_refusal(method, path, status, raw):
     """Check the reply to a request that breaks the contract on purpose. Return the decoded reply.
@@ -271,30 +262,13 @@ def check_refusal(method, path, status, raw):
     if status < 400:
         raise ContractError(f"{method} {path}: a request that breaks the contract was accepted with HTTP {status}")
     try:
-        operation = operation_for(method, path)
+        operation = operation_for(method, path, check_target=False)
     except ContractError:
         # Unknown paths and methods have no operation-specific reply table.
         operation = None
     if operation is not None:
         return check_reply(operation, status, reply)
     return check_error_status(status, reply, f"{method} {path} {status} reply")
-
-def url(operation_id, path_params=None, query=None):
-    """The request target: the route path with its parameters filled, plus the query."""
-    entry = route(operation_id)
-    params = dict(path_params or {})
-    if sorted(params) != sorted(entry["path_params"]):
-        raise ContractError(f"{operation_id}: path parameters are {entry['path_params']}, got {sorted(params)}")
-    target = entry["path"]
-    for name, value in params.items():
-        target = target.replace("{" + name + "}", urllib.parse.quote(str(value), safe=""))
-    pairs = []
-    for name, value in (query or {}).items():
-        if name not in entry["query"]:
-            raise ContractError(f"{operation_id}: unknown query parameter {name}")
-        validate(entry["query"][name], value, f"{operation_id} query {name}")
-        pairs.append((name, str(value).lower() if isinstance(value, bool) else str(value)))
-    return target + ("?" + urllib.parse.urlencode(pairs) if pairs else "")
 
 def exchange(socket_path, operation_id, request=None, path_params=None, *, query=None, headers=None,
              timeout=30, check=True):
@@ -308,23 +282,17 @@ def exchange(socket_path, operation_id, request=None, path_params=None, *, query
 
     entry = route(operation_id)
     if check:
-        check_request(operation_id, request)
-    allowed = {name.lower() for name in entry["headers"]} | {"content-type", "x-lastdb-client"}
-    for name in headers or {}:
-        if name.lower() not in allowed:
-            raise ContractError(f"{operation_id}: header {name} is not in the contract")
+        decoded = check_request(operation_id, request)
+    check_headers(operation_id, headers)
     sent = dict(headers or {})
-    if request is not None:
-        sent.setdefault("Content-Type", "application/json")
+    if request is not None and not any(key.lower() == "content-type" for key in sent):
+        sent["Content-Type"] = "application/json"
+    payload = request.encode("utf-8") if isinstance(request, str) else request
     status, raw, reply_headers, _elapsed, _size = send_unix_request(
-        socket_path, entry["method"], url(operation_id, path_params, query), request, sent, timeout=timeout,
+        socket_path, entry["method"], url(operation_id, path_params, query), payload, sent, timeout=timeout,
         contract_check=False, unchecked=not check)
-    try:
-        reply = _json_loads(raw)
-    except ValueError as error:
-        raise ContractError(f"{operation_id}: HTTP {status} reply is not JSON: {raw[:200]!r}") from error
-    decoded = _json_loads(request) if isinstance(request, (bytes, bytearray, str)) else request
-    check_reply(operation_id, status, reply, decoded)
+    # The transport has already validated an intentional refusal.
+    reply = decode_reply(operation_id, decoded, status, raw) if check else _json_loads(raw)
     return status, reply, reply_headers
 
 def call(socket_path, operation_id, request=None, path_params=None, **options):
