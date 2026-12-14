@@ -155,10 +155,40 @@ def push_formula(plan, mac_hash, tag):
     return commit
 
 
+def failed_tap_publisher(plan):
+    """Return the latest concluded failed/cancelled tap publisher run URL, else None."""
+    from stable_plan import TAP
+    branch = "stable/" + plan["version"]
+    path = ".github/workflows/stable-publisher.yml"
+    rows = api(f"repos/{TAP}/actions/workflows/stable-publisher.yml/runs"
+               f"?branch={branch}&event=push&per_page=100").get("workflow_runs", [])
+    candidates = [run for run in rows
+                  if run.get("head_branch") == branch
+                  and run.get("path") == path
+                  and run.get("event") == "push"
+                  and run.get("head_repository", {}).get("full_name") == TAP]
+    if not candidates:
+        return None
+    latest = max(candidates, key=lambda item: item["id"])
+    if latest.get("status") == "completed" and latest.get("conclusion") in ("failure", "cancelled"):
+        return latest.get("html_url") or f"https://github.com/{TAP}/actions/runs/{latest['id']}"
+    return None
+
+
 def wait_for_tap(plan, mac_hash, hashes, deadline):
     from stable_publish import merged_promotion
     from stable_plan import TAP
     while time.monotonic() < deadline:
+        try:
+            failed = failed_tap_publisher(plan)
+        except (MetadataError, RuntimeError) as error:
+            if not _is_transient_api_error(error, deadline):
+                raise
+            print("Transient GitHub API failure during bounded stable publication wait", flush=True)
+            time.sleep(min(30, max(0, deadline - time.monotonic())))
+            continue
+        if failed:
+            raise RuntimeError("Tap publisher did not succeed: " + failed)
         try:
             promoted = merged_promotion(plan, mac_hash)
             if promoted is not None:
