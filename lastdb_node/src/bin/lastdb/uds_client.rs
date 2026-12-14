@@ -99,10 +99,10 @@ impl Client {
                         format!("cannot encode the {} request: {error}", R::PATH),
                     )
                 })?;
-                self.send::<R>("", Some(&body))
+                self.send::<R>(request, "", Some(&body))
             }
-            Body::Query => self.send::<R>(&query_string(request)?, None),
-            Body::None => self.send::<R>("", None),
+            Body::Query => self.send::<R>(request, &query_string(request)?, None),
+            Body::None => self.send::<R>(request, "", None),
         }
     }
 
@@ -112,10 +112,15 @@ impl Client {
         R: Route<Request = NoRequest>,
         R::Reply: DeserializeOwned,
     {
-        self.send::<R>("", None)
+        self.send::<R>(&NoRequest, "", None)
     }
 
-    fn send<R>(&self, query: &str, body: Option<&[u8]>) -> Result<R::Reply, Error>
+    fn send<R>(
+        &self,
+        original: &R::Request,
+        query: &str,
+        body: Option<&[u8]>,
+    ) -> Result<R::Reply, Error>
     where
         R: Route,
         R::Reply: DeserializeOwned,
@@ -132,7 +137,7 @@ impl Client {
         let request = self.request_bytes(R::METHOD, &target, body)?;
         let response = self.exchange(&request, R::METHOD == Method::Get)?;
         let (status, payload) = split_response(&response, R::PATH)?;
-        if let Some(reply) = R::decode_success(status, payload) {
+        if let Some(reply) = R::decode_for(original, status, payload) {
             return reply.map_err(|error| {
                 Error::new(
                     ErrorCode::Internal,

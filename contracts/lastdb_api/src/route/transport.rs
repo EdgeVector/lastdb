@@ -47,3 +47,37 @@ pub enum Body {
     /// No body and no query parameters. The request type is [`NoRequest`].
     None,
 }
+
+impl crate::ReadRequest {
+    pub(super) fn matches_reply(&self, reply: &crate::ReadReply) -> bool {
+        !self.reads.is_empty() && reply.results.len() == self.reads.len()
+    }
+}
+
+impl crate::WriteItem {
+    /// Proposals cannot link or clear a file.
+    #[must_use]
+    pub fn has_file_change(&self) -> bool {
+        match self {
+            Self::Create(m) => m.file.is_some() || m.inline_file.is_some(),
+            Self::Replace(m) => !m.file.is_absent() || !m.inline_file.is_absent(),
+            Self::Delete(_) => false,
+        }
+    }
+}
+
+impl crate::WriteRequest {
+    pub(super) fn matches_reply(&self, reply: &crate::WriteReply) -> bool {
+        match reply {
+            crate::WriteReply::Applied(result) => {
+                result.written > 0
+                    && result.written == self.mutations.len()
+                    && result.revisions.len() == result.written
+            }
+            crate::WriteReply::Pending(pending) => {
+                pending.submission_sequence > 0
+                    && matches!(self.mutations.as_slice(), [item] if !item.has_file_change())
+            }
+        }
+    }
+}

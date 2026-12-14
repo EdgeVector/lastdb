@@ -11,6 +11,7 @@ Scripts import it as `lastdb_contract`, which regenerates it when stale.
 """
 
 import json
+import math
 import os
 import re
 import urllib.parse
@@ -22,10 +23,8 @@ CHECKS = os.environ.get("LASTDB_CONTRACT_CHECKS", "on") != "off"
 
 # --- generated data ---
 
-
 class ContractError(ValueError):
     """A request or reply that does not match the contract."""
-
 
 class ApiError(RuntimeError):
     """A refusal reply: HTTP status >= 400 with a valid ErrorEnvelope body."""
@@ -36,7 +35,6 @@ class ApiError(RuntimeError):
         self.code, self.message, self.detail = error["code"], error["message"], error.get("detail")
         super().__init__(f"{operation_id}: HTTP {status} {self.code}: {self.message}")
 
-
 def validate(schema, value, path="$"):
     """Return value when it matches schema (a component name or a schema); raise ContractError."""
     if not CHECKS:
@@ -46,9 +44,10 @@ def validate(schema, value, path="$"):
         raise ContractError(problem)
     return value
 
-
 def mismatch(schema, value, path="$"):
     """The first mismatch as text, or None when value matches schema."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return f"{path}: number is not finite"
     if schema is True:
         return None
     if schema is False:
@@ -82,7 +81,6 @@ def mismatch(schema, value, path="$"):
         return _object(schema, value, path)
     return None
 
-
 def _union(schema, value, path):
     branches = schema.get("oneOf") or schema.get("anyOf")
     problems = [mismatch(branch, value, path) for branch in branches]
@@ -93,7 +91,6 @@ def _union(schema, value, path):
         return f"{path}: matches {matched} alternatives, oneOf needs exactly one"
     return None
 
-
 def _string(schema, value, path):
     if len(value) < schema.get("minLength", 0):
         return f"{path}: shorter than {schema['minLength']}"
@@ -102,7 +99,6 @@ def _string(schema, value, path):
     if "pattern" in schema and not re.search(schema["pattern"], value):
         return f"{path}: does not match {schema['pattern']}"
     return None
-
 
 def _array(schema, value, path):
     if len(value) < schema.get("minItems", 0):
@@ -116,7 +112,6 @@ def _array(schema, value, path):
         if found:
             return found
     return None
-
 
 def _object(schema, value, path):
     props = schema.get("properties", {})
@@ -138,14 +133,12 @@ def _object(schema, value, path):
             return found
     return None
 
-
 def _is(name, value):
     if name == "integer":
         return isinstance(value, int) and not isinstance(value, bool)
     if name == "number":
         return isinstance(value, (int, float)) and not isinstance(value, bool)
     return _kind(value) == name
-
 
 def _kind(value):
     for kind, types in (("null", type(None)), ("boolean", bool), ("integer", int), ("number", float),
@@ -154,16 +147,39 @@ def _kind(value):
             return kind
     return type(value).__name__
 
-
 def _same(value, expected):
-    return value == expected and _kind(value) == _kind(expected)
+    if isinstance(value, bool) or isinstance(expected, bool):
+        return isinstance(value, bool) and isinstance(expected, bool) and value is expected
+    numeric = isinstance(value, (int, float)) and isinstance(expected, (int, float))
+    return (numeric or type(value) is type(expected)) and value == expected
 
+def _json_loads(raw):
+    def reject(value):
+        raise ValueError(f"non-finite JSON number {value}")
+    return json.loads(raw, parse_constant=reject)
+
+def _check_batch(operation_id, status, reply, request):
+    meta = route(operation_id).get("batch_limit")
+    if not CHECKS or not meta or status >= 400:
+        return
+    submitted = request.get(meta["field"]) if isinstance(request, dict) else None
+    if not isinstance(submitted, list) or not submitted:
+        raise ContractError(f"{operation_id}: missing submitted batch for reply")
+    if isinstance(reply, dict) and meta["reply_field"] in reply:
+        values = reply[meta["reply_field"]]
+        if len(values) != len(submitted):
+            raise ContractError(f"{operation_id}: reply count does not match submitted {meta['field']}")
+        total = meta.get("sum_field")
+        if total and reply.get(total) != len(submitted):
+            raise ContractError(f"{operation_id}: {total} does not match submitted {meta['field']}")
+    if isinstance(reply, dict) and reply.get("status") == "pending":
+        if len(submitted) != 1 or any(name in submitted[0] for name in ("file", "inline_file")):
+            raise ContractError(f"{operation_id}: pending reply requires one mutation without a file")
 
 def route(operation_id):
     if operation_id not in ROUTES:
         raise ContractError(f"no operation {operation_id!r} in the contract")
     return ROUTES[operation_id]
-
 
 def operation_for(method, path):
     """The operation id of METHOD /path (path parameters filled, query allowed)."""
@@ -174,12 +190,11 @@ def operation_for(method, path):
             return operation_id
     raise ContractError(f"no operation for {method} {path}")
 
-
 def check_request(operation_id, body):
     """Validate a request body for one operation. Return the body."""
     entry = route(operation_id)
     if isinstance(body, (bytes, bytearray, str)):
-        body = json.loads(body)
+        body = _json_loads(body)
     if body is None:
         if entry["request_required"]:
             raise ContractError(f"{operation_id}: a request body is required")
@@ -187,7 +202,6 @@ def check_request(operation_id, body):
     if entry["request"] is None:
         raise ContractError(f"{operation_id}: takes no request body")
     return validate(entry["request"], body, f"{operation_id} request")
-
 
 def reply_schema(operation_id, status, request=None):
     """The component name of the reply to one status, or of one action's reply."""
@@ -197,12 +211,11 @@ def reply_schema(operation_id, status, request=None):
     if name is None:
         raise ContractError(f"{operation_id}: status {status} is not in the contract")
     action = request.get("action") if isinstance(request, dict) else None
-    if status < 400 and action is not None and entry["action_replies"]:
+    if status < 400 and entry["action_replies"]:
         if action not in entry["action_replies"]:
             raise ContractError(f"{operation_id}: no reply type for action {action!r}")
         name = entry["action_replies"][action]
     return name
-
 
 def check_error_status(status, reply, where):
     """Check a whole-request refusal. Read-list item errors keep the list status."""
@@ -211,15 +224,16 @@ def check_error_status(status, reply, where):
         raise ContractError(f"{where}: error code does not match HTTP {status}")
     return reply
 
-
 def check_reply(operation_id, status, reply, request=None):
     """Validate a decoded reply against its status (and action). Return the reply."""
     schema = reply_schema(operation_id, status, request)
     where = f"{operation_id} {status} reply"
     if schema == "ErrorEnvelope":
-        return check_error_status(status, reply, where)
-    return validate(schema, reply, where)
-
+        checked = check_error_status(status, reply, where)
+    else:
+        checked = validate(schema, reply, where)
+    _check_batch(operation_id, status, checked, request)
+    return checked
 
 def check_exchange(method, path, request, status, raw):
     """Check one exchange found by METHOD and path. Return the decoded reply.
@@ -229,7 +243,7 @@ def check_exchange(method, path, request, status, raw):
     contract refuses on purpose uses check_refusal instead.
     """
     try:
-        reply = json.loads(raw)
+        reply = _json_loads(raw)
     except ValueError as error:
         raise ContractError(f"{method} {path}: HTTP {status} reply is not JSON: {raw[:200]!r}") from error
     try:
@@ -238,10 +252,9 @@ def check_exchange(method, path, request, status, raw):
         if status < 400:
             raise
         return check_error_status(status, reply, f"{method} {path} {status} reply")
-    decoded = json.loads(request) if isinstance(request, (bytes, bytearray, str)) else request
+    decoded = _json_loads(request) if isinstance(request, (bytes, bytearray, str)) else request
     check_request(operation_id, decoded)
     return check_reply(operation_id, status, reply, decoded)
-
 
 def check_refusal(method, path, status, raw):
     """Check the reply to a request that breaks the contract on purpose. Return the decoded reply.
@@ -252,7 +265,7 @@ def check_refusal(method, path, status, raw):
     ErrorEnvelope.
     """
     try:
-        reply = json.loads(raw)
+        reply = _json_loads(raw)
     except ValueError as error:
         raise ContractError(f"{method} {path}: HTTP {status} reply is not JSON: {raw[:200]!r}") from error
     if status < 400:
@@ -265,7 +278,6 @@ def check_refusal(method, path, status, raw):
     if operation is not None:
         return check_reply(operation, status, reply)
     return check_error_status(status, reply, f"{method} {path} {status} reply")
-
 
 def url(operation_id, path_params=None, query=None):
     """The request target: the route path with its parameters filled, plus the query."""
@@ -283,7 +295,6 @@ def url(operation_id, path_params=None, query=None):
         validate(entry["query"][name], value, f"{operation_id} query {name}")
         pairs.append((name, str(value).lower() if isinstance(value, bool) else str(value)))
     return target + ("?" + urllib.parse.urlencode(pairs) if pairs else "")
-
 
 def exchange(socket_path, operation_id, request=None, path_params=None, *, query=None, headers=None,
              timeout=30, check=True):
@@ -309,13 +320,12 @@ def exchange(socket_path, operation_id, request=None, path_params=None, *, query
         socket_path, entry["method"], url(operation_id, path_params, query), request, sent, timeout=timeout,
         contract_check=False, unchecked=not check)
     try:
-        reply = json.loads(raw)
+        reply = _json_loads(raw)
     except ValueError as error:
         raise ContractError(f"{operation_id}: HTTP {status} reply is not JSON: {raw[:200]!r}") from error
-    decoded = json.loads(request) if isinstance(request, (bytes, bytearray, str)) else request
+    decoded = _json_loads(request) if isinstance(request, (bytes, bytearray, str)) else request
     check_reply(operation_id, status, reply, decoded)
     return status, reply, reply_headers
-
 
 def call(socket_path, operation_id, request=None, path_params=None, **options):
     """Send one call and return the validated reply. A refusal raises ApiError."""
@@ -324,11 +334,9 @@ def call(socket_path, operation_id, request=None, path_params=None, **options):
         raise ApiError(operation_id, status, reply)
     return reply
 
-
 def build(component, **fields):
     """One request object of a component type. A None field is omitted."""
     return validate(component, {name: value for name, value in fields.items() if value is not None})
-
 
 def key(hash, range=None):
     """A request key. hash is required; range is omitted when empty."""
@@ -336,39 +344,30 @@ def key(hash, range=None):
         raise ContractError(f"key hash must be a string, got {_kind(hash)}")
     return build("KeyInput", hash=hash, range=range or None)
 
-
 def read_by_key(schema, key_input, **options):
     return build("ReadByKey", schema=schema, key=key_input, **options)
-
 
 def read_by_range(schema, range_input, **options):
     return build("ReadByRange", schema=schema, range=range_input, **options)
 
-
 def read_key_list(schema, **options):
     return build("ReadKeyList", schema=schema, keys_only=True, **options)
-
 
 def read_request(reads):
     return validate("ReadRequest", {"reads": list(reads)})
 
-
 def write_create(schema, key_input, record, **options):
     return build("WriteCreate", schema=schema, op="create", key=key_input, record=record, **options)
-
 
 def write_replace(schema, key_input, record, revision, **options):
     return build("WriteReplace", schema=schema, op="replace", key=key_input, record=record,
                  revision=revision, **options)
 
-
 def write_delete(schema, key_input, revision, **options):
     return build("WriteDelete", schema=schema, op="delete", key=key_input, revision=revision, **options)
 
-
 def write_request(mutations):
     return validate("WriteRequest", {"mutations": list(mutations)})
-
 
 def action_request(operation_id, action, **fields):
     """One request of an action-tagged route (databases, mailbox). A None field is omitted."""
@@ -377,7 +376,6 @@ def action_request(operation_id, action, **fields):
         raise ContractError(f"{operation_id}: unknown action {action!r}")
     body = {"action": action, **{name: value for name, value in fields.items() if value is not None}}
     return validate(entry["request"], body, f"{operation_id} {action} request")
-
 
 def declared_schema(name, schema_type, record_keys, field_types, descriptions=None, field_keys=None, **extra):
     """A DatabasesSchema in its list form. The field list is sorted, as the node stores it."""
@@ -388,7 +386,6 @@ def declared_schema(name, schema_type, record_keys, field_types, descriptions=No
     if field_keys:
         body["field_keys"] = dict(field_keys)
     return validate("DatabasesSchema", body)
-
 
 def limit(component, field, keyword):
     """A numeric bound from the contract, for example limit("ReadRequest", "reads", "maxItems")."""

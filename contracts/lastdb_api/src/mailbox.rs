@@ -217,18 +217,18 @@ action_contract! {
         /// POST /app/x/mailbox. Requires the mailbox extension. One closed object per action.
         #[derive(Clone, PartialEq)]
         pub enum MailboxRequest by "action" {
-            Identity(MailboxIdentityRequest) = MailboxActionIdentity("identity") => MailboxIdentityReply,
-            Sign(MailboxSignRequest) = MailboxActionSign("sign") => MailboxSignReply,
-            Verify(MailboxVerifyRequest) = MailboxActionVerify("verify") => MailboxVerifyReply,
-            Seal(MailboxSealRequest) = MailboxActionSeal("seal") => MailboxSealReply,
-            Open(MailboxOpenRequest) = MailboxActionOpen("open") => MailboxOpenReply,
-            RegisterVoucher(MailboxRegisterVoucherRequest) = MailboxActionRegisterVoucher("register_voucher") => MailboxRegisterVoucherReply,
-            Upload(MailboxUploadRequest) = MailboxActionUpload("upload") => MailboxUploadReply,
-            Fetch(MailboxFetchRequest) = MailboxActionFetch("fetch") => MailboxFetchReply,
+            Identity(MailboxIdentityRequest) = MailboxActionIdentity("identity") => MailboxIdentityReply as Identity,
+            Sign(MailboxSignRequest) = MailboxActionSign("sign") => MailboxSignReply as Sign,
+            Verify(MailboxVerifyRequest) = MailboxActionVerify("verify") => MailboxVerifyReply as Verify,
+            Seal(MailboxSealRequest) = MailboxActionSeal("seal") => MailboxSealReply as Seal,
+            Open(MailboxOpenRequest) = MailboxActionOpen("open") => MailboxOpenReply as Open,
+            RegisterVoucher(MailboxRegisterVoucherRequest) = MailboxActionRegisterVoucher("register_voucher") => MailboxRegisterVoucherReply as RegisterVoucher,
+            Upload(MailboxUploadRequest) = MailboxActionUpload("upload") => MailboxUploadReply as Upload,
+            Fetch(MailboxFetchRequest) = MailboxActionFetch("fetch") => MailboxFetchReply as Fetch,
         }
     }
     /// `(action, request schema name, reply schema name)` for every mailbox action.
-    pub const MAILBOX_ACTION_REPLIES;
+    pub const MAILBOX_ACTION_REPLIES -> MailboxReply;
 }
 
 /// identity reply.

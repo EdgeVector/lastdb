@@ -20,13 +20,23 @@ const BATCH: &str = "        if request.@@FIELD@@.len() > @@LIMIT@@ {
                     .and_then(|body| self.exchange(&@@ROUTE@@, @@PATH@@, Some(body.as_slice()), options))
                     .and_then(|reply| {
                         if reply.status == @@STATUS@@ {
-                            parse(&@@ROUTE@@, &reply)
+                            parse::<@@JOINED@@>(&@@ROUTE@@, &reply)
                         } else {
                             Err(Error::Unexpected(format!(
                                 \"@@ID@@ answered {} to one part of a split list; expected @@STATUS@@\",
                                 reply.status
                             )))
                         }
+                    })
+                    .and_then(|answer| {
+                        if answer.@@REPLY_FIELD@@.len() != chunk.len() {
+                            return Err(Error::Unexpected(format!(
+                                \"@@ID@@ answered {} results for {} items in one split part\",
+                                answer.@@REPLY_FIELD@@.len(),
+                                chunk.len()
+                            )));
+                        }@@SUM_CHECK@@
+                        Ok(answer)
                     })
                     .map_err(|error| split_error(completed, error))?;
                 if let Some(joined) = joined.as_mut() {
@@ -196,6 +206,12 @@ fn batch_block(op: &Operation) -> String {
     let sum = batch.sum_field.as_ref().map_or_else(String::new, |sum| {
         format!("\n                    joined.{sum} += answer.{sum};")
     });
+    let sum_check = batch.sum_field.as_ref().map_or_else(String::new, |sum| {
+        format!(
+            "\n                        if answer.{sum} != chunk.len() {{\n                            return Err(Error::Unexpected(format!(\n                                \"{} answered written count {{}} for {{}} items in one split part\",\n                                answer.{sum},\n                                chunk.len()\n                            )));\n                        }}",
+            op.id
+        )
+    });
     let finish = if batch.schema == op.reply {
         "Ok(joined)".to_owned()
     } else {
@@ -207,6 +223,7 @@ fn batch_block(op: &Operation) -> String {
         .replace("@@LIMIT@@", &batch.limit.to_string())
         .replace("@@JOINED@@", &batch.schema)
         .replace("@@ROUTE@@", &route)
+        .replace("@@SUM_CHECK@@", &sum_check)
         .replace("@@PATH@@", path_arg(op))
         .replace("@@STATUS@@", &batch.status)
         .replace("@@ID@@", &op.id)
@@ -214,7 +231,18 @@ fn batch_block(op: &Operation) -> String {
         .replace("@@FINISH@@", &finish)
 }
 
-fn success_parse(op: &Operation, route: &str) -> String {
+fn route_type(op: &Operation) -> String {
+    format!("lastdb_api::route::{}Route", pascal(&op.id))
+}
+
+fn success_parse(op: &Operation, route: &str, call: &Method<'_>) -> String {
+    let generic_action = call.action.is_none() && !op.actions.is_empty();
+    if op.body == Body::Json && (op.batch.is_some() || generic_action) {
+        let route_type = route_type(op);
+        return format!(
+            "        <{route_type} as lastdb_api::route::Route>::decode_for(request, reply.status, &reply.body)\n            .ok_or_else(|| Error::Unexpected(format!(\"{{}} answered undeclared success status {{}}\", {route}.id, reply.status)))?\n            .map_err(|error| Error::Unexpected(format!(\"{{}} (HTTP {{}}): reply does not match the request: {{error}}\", {route}.id, reply.status)))"
+        );
+    }
     if op.responses.len() == 1 {
         return format!("        parse(&{route}, &reply)");
     }
@@ -223,7 +251,7 @@ fn success_parse(op: &Operation, route: &str) -> String {
         .iter()
         .map(|(status, schema)| {
             format!(
-                "            {status} => parse_mapped::<{schema}, {}>(&{route}, &reply),",
+                "            {status} => parse::<{schema}>(&{route}, &reply).map({}::from),",
                 op.reply
             )
         })
@@ -263,6 +291,18 @@ pub struct Method<'a> {
     pub request: Option<&'a str>,
     pub reply: &'a str,
     pub action: Option<&'a str>,
+}
+
+fn method_summary(op: &Operation, call: &Method<'_>) -> String {
+    call.action.map_or_else(
+        || format!("`{} {}`. {}", op.method, op.path, op.summary),
+        |action| {
+            format!(
+                "`{} {}` action `{action}`. {}",
+                op.method, op.path, op.summary
+            )
+        },
+    )
 }
 
 pub fn method(op: &Operation, call: &Method<'_>) -> Fallible<String> {
@@ -312,17 +352,8 @@ pub fn method(op: &Operation, call: &Method<'_>) -> Fallible<String> {
         path_arg(op)
     };
     args.push("options: &CallOptions".to_owned());
-    let summary = call.action.map_or_else(
-        || format!("`{} {}`. {}", op.method, op.path, op.summary),
-        |action| {
-            format!(
-                "`{} {}` action `{action}`. {}",
-                op.method, op.path, op.summary
-            )
-        },
-    );
     let mut lines = vec![
-        doc(&summary, "    "),
+        doc(&method_summary(op, call), "    "),
         "    ///".to_owned(),
         "    /// # Errors".to_owned(),
         "    /// A transport failure, the node's refusal, or a reply that is not the contract type."
@@ -332,7 +363,7 @@ pub fn method(op: &Operation, call: &Method<'_>) -> Fallible<String> {
     body.push(format!(
         "        let reply = self.exchange(&{route}, {path}, {send_body}, options)?;"
     ));
-    body.push(success_parse(op, &route));
+    body.push(success_parse(op, &route, call));
     let item_retry = op
         .batch
         .as_ref()

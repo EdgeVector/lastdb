@@ -148,6 +148,7 @@ def operation_routes(document):
                 "query_params": query_params, "headers": sorted(set(headers)),
                 "header_params": header_params,
                 "replies": replies, "action_replies": action_replies,
+                "batch_limit": operation.get("x-lastdb-batch-limit"),
             }
     return routes
 
