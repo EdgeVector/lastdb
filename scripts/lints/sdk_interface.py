@@ -22,19 +22,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import sdk_model  # noqa: E402
+from contract_versions import CLIENT_TOML, NPM_PACKAGE, package_version  # noqa: E402
 
 SDKS = [
     {
         "name": "TypeScript",
         "dir": "lastdb_app_sdk/src",
         "hand": {"transport.ts", "index.ts"},
-        "version": ("lastdb_app_sdk/package.json", r'^\s*"version":\s*"([^"]+)"'),
+        "version": NPM_PACKAGE,
     },
     {
         "name": "Rust",
         "dir": "lastdb_app_client/src",
         "hand": {"http.rs", "lib.rs"},
-        "version": ("lastdb_app_client/Cargo.toml", r'^version\s*=\s*"([^"]+)"'),
+        "version": CLIENT_TOML,
     },
 ]
 
@@ -48,7 +49,7 @@ def committed(directory):
 def hand_written_errors(sdk):
     errors = []
     for path in committed(sdk["dir"]):
-        if path.name not in sdk["hand"]:
+        if path.relative_to(sdk["dir"]).as_posix() not in sdk["hand"]:
             errors.append(f"{sdk['name']}: {path} is committed; only " + ", ".join(sorted(sdk["hand"]))
                           + " may be (the client is generated at build time)")
     return errors
@@ -90,11 +91,11 @@ def version_errors():
     """Workspace SDKs share one SemVer; app scaffolds share one pin <= the SDK version."""
     sdk_versions = {}
     for sdk in SDKS:
-        path, pattern = sdk["version"]
-        match = re.search(pattern, (ROOT / path).read_text(), re.M)
-        if match is None:
+        path = sdk["version"]
+        version = package_version(path, (ROOT / path).read_text())
+        if version is None:
             raise SystemExit(f"sdk-interface: {path} has no version")
-        sdk_versions[sdk["name"]] = match[1]
+        sdk_versions[sdk["name"]] = version
 
     scaffold_versions = {}
     for label, path, pattern in SCAFFOLD_VERSIONS:

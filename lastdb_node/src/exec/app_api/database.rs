@@ -1,4 +1,4 @@
-//! Which store a `/v1` item names.
+//! Which store an app request item names.
 //!
 //! Every call reaches the open store of the database the item names, or the
 //! default one when it names none: reads, the list of changes and writes

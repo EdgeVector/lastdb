@@ -3,7 +3,7 @@
 The TypeScript SDK `@lastdb/app-sdk` (`lastdb_app_sdk/`) goes to the public npm registry.
 The Rust SDK `lastdb_app_client` (`lastdb_app_client/`) goes to crates.io, after the contract crate
 `lastdb_api` (`contracts/lastdb_api/`) that it depends on. `openapi_emit` and `lastdb_api_openapi`
-are unpublished generators. Both SDKs use the same SDK version (5.0.0 today);
+are unpublished generators. Both SDKs use the same SDK version;
 `lastdb_api` has its own version in `contracts/lastdb_api/Cargo.toml` (same number when
 the wire contract changed).
 Workflow: `.github/workflows/sdk-release.yml`. Package check: `scripts/release/sdk_package_check.py`.
@@ -12,11 +12,11 @@ The SDKs speak exactly one `app_api_version` and carry no supported range, so
 there is no older-node compatibility proof. `Client.checkVersion` /
 `check_version` refuses a node whose `app_api_version` differs; `api_version` is
 not compared. The SDK major version is `APP_API_VERSION`. The contracts gate
-(`scripts/ci/check_contracts.py`) fails a PR that raises `API_VERSION` without
-also raising `@lastdb/app-sdk`, `lastdb_app_client`, and `lastdb_api`, so the
-packages always match the documents they are generated from. An app does not
-have to move with those releases. The app
-contract check of `ci-required` proves the contract on the node of the same commit.
+(`scripts/ci/check_contracts.py`) requires all three packages to advance when the
+owner version changes or the app contract gains or changes a shape. An additive
+app change keeps the same app major. Apps can keep using their existing SDK
+until they need the new operation. CI checks the generated clients against the
+node from the same commit.
 
 ## One time, by the owner
 
@@ -61,7 +61,12 @@ remove it after the first publish. Do not leave a long-lived publish token after
 
 ## Release the SDK
 
-1. Raise `version` in `lastdb_app_sdk/package.json` and `package-lock.json` (`npm version <v> --no-git-tag-version` in `lastdb_app_sdk`). Set the same version in `lastdb_app_client/Cargo.toml` and its entry in `Cargo.lock`. When the contract changed (`API_VERSION`), raise `version` in `contracts/lastdb_api/Cargo.toml` and the client's `lastdb_api` dependency with it in the same change; CI refuses the PR otherwise. Use SemVer honestly: a new `API_VERSION` is a major bump for the SDKs because clients require exact equality.
+1. Raise the TypeScript package version in `lastdb_app_sdk/package.json` and
+   `package-lock.json`. Use the same version in `lastdb_app_client/Cargo.toml`
+   and its `Cargo.lock` entry. For an owner version change or app shape change,
+   also raise the version in `contracts/lastdb_api/Cargo.toml`, update its lock
+   entry and pin the client dependency to that exact version. Only a change
+   to `APP_API_VERSION` changes the SDK major.
    Merge that to `main`. The SDK version is its own number; it does not equal `API_VERSION`.
 2. A push to `main` that touches the SDK paths runs **SDK release**. The publish jobs wait until the aggregator check `ci-required` appears and passes on that commit (it does not exist until the other CI jobs finish). If `ci-required` fails, both publish jobs refuse and publish nothing. A later push to `main` that touches the same paths runs **SDK release** again. Then the workflow publishes any version that is not yet on the registry: `@lastdb/app-sdk` to npm, then `lastdb_api` and `lastdb_app_client` to crates.io (dependency order). It creates the `sdk-v<version>` tag when missing and attaches `lastdb-app-sdk-<version>.tgz` and `SHA256SUMS` to a GitHub release of that name (consumed by `scripts/release/stable_plan.py`). The workflow skips publishing existing versions. It downloads the public npm archive and checks its integrity, allowing 15 minutes for distribution. For a new publication it also compares the downloaded bytes with the archive built in that run.
    The run creates the tag in its first job, before the wait for `ci-required`. The job token has no `workflows` permission, and GitHub refuses (HTTP 403) a ref that it creates at a commit whose workflow files differ from those of `main` at that moment. When `main` moved first and the release job reports that it could not create the tag, the packages are published and only the tag and the GitHub release are missing: an owner pushes the tag (`git push origin <sha>:refs/tags/sdk-v<version>`), and that tag push runs the workflow again, skips the published packages and creates the release.

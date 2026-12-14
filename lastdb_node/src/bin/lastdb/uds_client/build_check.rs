@@ -6,8 +6,8 @@
 //! that looks unreachable. A version reply that this build cannot read is the same refusal;
 //! it cannot name the other build.
 //!
-//! The health and version routes, and every app route, are not checked: an app route follows
-//! `APP_API_VERSION`, which the app contract promises.
+//! The owner build check skips health, version and app routes. Apps check
+//! `APP_API_VERSION` separately through `/app/version`.
 
 use std::collections::HashSet;
 use std::path::PathBuf;

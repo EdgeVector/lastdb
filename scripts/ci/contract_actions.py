@@ -44,7 +44,7 @@ def _extensions(old, new, prior, schemas):
                 return None
             if table == requests:
                 tag = schemas[name].get("properties", {}).get("action", {})
-                if name in prior or tag.get("const") != action:
+                if name in prior or tag.get("const") != action or "action" not in schemas[name].get("required", []):
                     return None
         unions.append(union)
     return unions
