@@ -11,8 +11,7 @@ Escape hatches:
   - a `# contract-raw:` comment on the same line or the previous non-empty line
     (deliberate bad requests, concurrency holds, or other documented exceptions)
 
-`scripts/harness.py` owns the checked transport. `scripts/dev/processes.py` is
-stdlib-only for embedded `lastdb dev` (see that module's doc).
+The harness owns the checked Python transport. Embedded dev sessions call the Rust CLI.
 """
 from __future__ import annotations
 
@@ -27,7 +26,6 @@ SCRIPTS = ROOT / "scripts"
 # Relative path -> reason. Keep this short; prefer `# contract-raw:` at the site.
 ALLOWLIST = {
     "scripts/harness.py": "owns send_unix_request / UnixConnection",
-    "scripts/dev/processes.py": "embedded lastdb dev; stdlib-only (see module doc)",
     "scripts/benchmarks/node.py": "contract_check=False for timing; still validates via lastdb_contract",
 }
 
