@@ -155,12 +155,13 @@ impl RegistryClient {
 
     fn rank_base(&self) -> Result<String, String> {
         let index = self.index_base()?;
-        let Some(root) = index.strip_suffix("/v1/lists") else {
-            return Err(format!(
-                "registry index URL is not a /v1/lists endpoint: {index}"
-            ));
+        let Some(root) = index.strip_suffix(lastdb_cloud_api::registry::list_base_path()) else {
+            return Err(format!("invalid registry list endpoint: {index}"));
         };
-        Ok(format!("{root}/v1/rank"))
+        Ok(format!(
+            "{root}{}",
+            lastdb_cloud_api::registry::rank_base_path()
+        ))
     }
 
     /// Fetch and verify `{channel}/api/{APP_API_VERSION}/releases.signed.json`.
@@ -175,7 +176,10 @@ impl RegistryClient {
     ) -> Result<(InterfaceList, BTreeMap<String, String>), String> {
         let (trust, base) = (self.trust_key()?, self.index_base()?);
         let api = lastdb_api::APP_API_VERSION;
-        let bundle_url = format!("{base}/{}/api/{api}/releases.signed.json", self.channel);
+        let bundle_url = format!(
+            "{base}/{}",
+            lastdb_cloud_api::registry::release_bundle_path(&self.channel, api)
+        );
         let envelope_bytes = self.fetch_bytes(&bundle_url, MAX_SIGNED_INDEX_BYTES as u64)?;
         let (mut list, raw_bytes) = app_identity_crypto::load_interface_list_bundle_with_bytes(
             &envelope_bytes,

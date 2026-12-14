@@ -6,6 +6,19 @@ use serde::{Deserialize, Serialize};
 
 /// Signed node release list path template (`GET`, paired with `.sig`).
 pub const NODE_LIST_PATH_TEMPLATE: &str = "/v1/node/{channel}/{target}.json";
+/// Object keys relative to the configured node index, in list and signature order.
+#[must_use]
+pub fn list_object_paths(channel: &str, target: &str) -> (String, String) {
+    use crate::route::{bundle_parts, NodeListRoute, NodeListSigRoute, Route};
+    let render = |template| {
+        bundle_parts(template)
+            .1
+            .replace("{target}", target)
+            .replace("{channel}", channel)
+    };
+    (render(NodeListRoute::PATH), render(NodeListSigRoute::PATH))
+}
+
 /// Supported node release list grammar version.
 pub const NODE_LIST_VERSION: u32 = 1;
 /// Fixed `kind` discriminator value in [`NodeList`].

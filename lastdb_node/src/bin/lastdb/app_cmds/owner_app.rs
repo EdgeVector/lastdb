@@ -48,7 +48,7 @@ pub(super) fn record_published_location(
             "Saved private list locator {locator} (run 'lastdb app show {app_id}' to view the private list URL)"
         )));
     }
-    let path = format!("/v1/lists/private/{prefix}");
+    let path = lastdb_cloud_api::registry::private_list_base_path(prefix);
     out.private_list_path = Some(path.clone());
     Ok(Some(format!("Listed privately under {path}")))
 }
@@ -123,7 +123,7 @@ fn build_summary(
                 list_url = Some(registry::private_lists::private_index_url(env, prefix));
             }
         } else if !save_only {
-            list_url = Some(format!("/v1/lists/private/{prefix}"));
+            list_url = Some(lastdb_cloud_api::registry::private_list_base_path(prefix));
         }
     } else if let Some(env) = reg_env {
         let public = registry_index_url_for(env).to_owned();

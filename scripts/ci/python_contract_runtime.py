@@ -204,9 +204,21 @@ def reply_schema(operation_id, status, request=None):
     return name
 
 
+def check_error_status(status, reply, where):
+    """Check a whole-request refusal. Read-list item errors keep the list status."""
+    validate("ErrorEnvelope", reply, where)
+    if CHECKS and ERROR_HTTP_STATUS[reply["error"]["code"]] != status:
+        raise ContractError(f"{where}: error code does not match HTTP {status}")
+    return reply
+
+
 def check_reply(operation_id, status, reply, request=None):
     """Validate a decoded reply against its status (and action). Return the reply."""
-    return validate(reply_schema(operation_id, status, request), reply, f"{operation_id} {status} reply")
+    schema = reply_schema(operation_id, status, request)
+    where = f"{operation_id} {status} reply"
+    if schema == "ErrorEnvelope":
+        return check_error_status(status, reply, where)
+    return validate(schema, reply, where)
 
 
 def check_exchange(method, path, request, status, raw):
@@ -225,7 +237,7 @@ def check_exchange(method, path, request, status, raw):
     except ContractError:
         if status < 400:
             raise
-        return validate("ErrorEnvelope", reply, f"{method} {path} {status} reply")
+        return check_error_status(status, reply, f"{method} {path} {status} reply")
     decoded = json.loads(request) if isinstance(request, (bytes, bytearray, str)) else request
     check_request(operation_id, decoded)
     return check_reply(operation_id, status, reply, decoded)
@@ -252,7 +264,7 @@ def check_refusal(method, path, status, raw):
         operation = None
     if operation is not None:
         return check_reply(operation, status, reply)
-    return validate("ErrorEnvelope", reply, f"{method} {path} {status} reply")
+    return check_error_status(status, reply, f"{method} {path} {status} reply")
 
 
 def url(operation_id, path_params=None, query=None):

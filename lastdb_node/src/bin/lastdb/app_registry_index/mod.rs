@@ -106,7 +106,10 @@ pub(crate) fn strip_interface_suffix<'a>(
     channel: &str,
     api: u32,
 ) -> Option<&'a str> {
-    index.strip_suffix(&format!("/{channel}/api/{api}/releases.signed.json"))
+    index.strip_suffix(&format!(
+        "/{}",
+        lastdb_cloud_api::registry::release_bundle_path(channel, api)
+    ))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,7 +148,7 @@ impl IndexLocation {
 
     #[must_use]
     pub fn describe_interface(&self, channel: &str, api: u32) -> String {
-        let path = format!("{channel}/api/{api}/releases.signed.json");
+        let path = lastdb_cloud_api::registry::release_bundle_path(channel, api);
         match self {
             Self::Url {
                 locator: Some(loc), ..

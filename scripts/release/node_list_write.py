@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 
-from node_list_read import node_index, read_pair, read_verified, s3_location, verify_pair
+from node_list_read import node_index, object_url, read_pair, read_verified, s3_location, verify_pair
 from node_list_rules import ListError, canonical, check_list, fmt, now_utc
 
 SPKI_ED25519_PREFIX = bytes.fromhex("302a300506032b6570032100")
@@ -65,9 +65,8 @@ def write_list(args, channel, target, doc, keys):
                 "payload_sha256": digest, "sig": kms_sign(key_id, region, digest)}
     sig_raw = canonical(envelope)
     verify_pair(raw, sig_raw, keys, channel, target)  # refuse to upload what would not verify
-    path = f"{prefix}/{channel}/{target}.json"
-    put_object(bucket, bucket_region, path, raw)
-    put_object(bucket, bucket_region, path + ".sig", sig_raw)
+    put_object(bucket, bucket_region, object_url(prefix, channel, target, "nodeList"), raw)
+    put_object(bucket, bucket_region, object_url(prefix, channel, target, "nodeListSig"), sig_raw)
     last = None
     for _ in range(5):
         got_raw, got_sig = read_pair(index, channel, target)

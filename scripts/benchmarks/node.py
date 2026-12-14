@@ -275,7 +275,7 @@ class Node:
         if operation is not None:
             contract.check_reply(operation, status, result, sent)
         elif status >= 400:
-            contract.validate("ErrorEnvelope", result)
+            contract.check_error_status(status, result, wire_path)
         if status != 200:
             error = RuntimeError(f"{wire_path}: HTTP {status}: {raw[:600]!r}")
             error.status = status

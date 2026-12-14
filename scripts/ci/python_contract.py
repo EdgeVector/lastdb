@@ -173,7 +173,7 @@ def object_key_sets(schemas, name):
     return required, names - required
 
 
-def load_cloud_schemas():
+def load_cloud_contract():
     rel = CLOUD_SOURCE
     try:
         document = json.loads((ROOT / rel).read_text(encoding="utf-8"))
@@ -181,7 +181,20 @@ def load_cloud_schemas():
         fail(rel, f"cannot be read: {error}")
     schemas = {}
     merge_schemas(schemas, document, "cloud")
-    return schemas
+    objects = {}
+    for path, methods in document["paths"].items():
+        operation = methods.get("get", {})
+        name = operation.get("operationId")
+        if name not in {"nodeList", "nodeListSig", "registrySignedReleaseList"}:
+            continue
+        base, marker, rest = path.partition("/{channel}")
+        success = [int(code) for code in operation["responses"] if code.startswith("2")]
+        if not marker or len(success) != 1 or name in objects:
+            fail(path, "expected one channel-relative object and one success status")
+        objects[name] = (base, marker[1:] + rest, success[0])
+    if len(objects) != 3:
+        fail("cloud", "missing signed object route")
+    return schemas, objects
 
 
 def contract(documents):
@@ -213,7 +226,7 @@ def contract(documents):
         for name in names:
             if name is not None and name not in schemas:
                 fail(operation_id, f"names unknown component {name}")
-    cloud_schemas = load_cloud_schemas()
+    cloud_schemas, objects = load_cloud_contract()
     list_required, list_optional = object_key_sets(cloud_schemas, "NodeList")
     entry_required, entry_optional = object_key_sets(cloud_schemas, "Release")
     envelope_required, envelope_optional = object_key_sets(cloud_schemas, "IndexSignatureEnvelope")
@@ -222,6 +235,8 @@ def contract(documents):
     if envelope_optional or binary_optional or rollout_optional:
         fail("cloud", "IndexSignatureEnvelope, Binary, and Rollout must have no optional fields")
     return {
+        "SIGNED_OBJECTS": objects,
+        "ERROR_HTTP_STATUS": documents["app"]["x-lastdb-error-http-status"],
         "API_VERSION": int(versions["owner"]),
         "APP_API_VERSION": documents["app"].get("x-lastdb-app-api-version"),
         "OWNER_SOCKET_FILE": (documents["owner"].get("x-lastdb-socket") or {}).get("owner_socket"),

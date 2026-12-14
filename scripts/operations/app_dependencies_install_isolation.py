@@ -17,7 +17,7 @@ import json
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from dev_session_quickstart import encode, json_bytes, require
+from dev_session_quickstart import encode, json_bytes, release_key, require
 
 
 def _write_v2_catalog(index_dir, op, seq, apps, releases):
@@ -31,7 +31,7 @@ def _write_v2_catalog(index_dir, op, seq, apps, releases):
         "apps": apps,
         "releases": releases,
     })
-    target = index_dir / "next/api" / str(api) / "releases.signed.json"
+    target = index_dir / release_key("next", api)
     target.parent.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256(payload).hexdigest()
     public = op.catalog.public_key().public_bytes_raw()

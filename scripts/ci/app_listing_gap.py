@@ -21,10 +21,14 @@ import base64
 import json
 import os
 import re
+from pathlib import Path
 import subprocess
 import sys
 import urllib.error
 import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from lastdb_contract import SIGNED_OBJECTS  # noqa: E402
 
 VERSION_FILE = "contracts/lastdb_api/src/version.rs"
 ENVIRONMENTS_FILE = "lastdb_node/environments.json"
@@ -53,9 +57,12 @@ def base_text(base: str) -> str | None:
 
 def fetch_apps(index: str, channel: str, api: int) -> tuple[dict[str, dict] | None, str]:
     """Return ({app_id: entry}, note). None means the list could not be read."""
-    url = f"{index}/{channel}/api/{api}/releases.signed.json"
+    _, key, expected = SIGNED_OBJECTS["registrySignedReleaseList"]
+    url = f"{index}/{key.format(channel=channel, api_version=api)}"
     try:
         with urllib.request.urlopen(url, timeout=20) as resp:
+            if resp.status != expected:
+                return None, f"unexpected HTTP {resp.status}"
             doc = json.load(resp)
         payload = json.loads(base64.b64decode(doc["payload"]))
     except urllib.error.HTTPError as e:

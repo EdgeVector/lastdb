@@ -80,9 +80,10 @@ def node_index(env):
     if data.get("node_index"):
         return data["node_index"].rstrip("/")
     base = data["registry_index"].rstrip("/")
-    if not base.endswith("/v1/lists"):
-        raise ListError("registry_index does not end in /v1/lists, so node_index cannot be derived")
-    return base[: -len("/v1/lists")] + "/v1/node"
+    source = _contract.SIGNED_OBJECTS["registrySignedReleaseList"][0]
+    if not base.endswith(source):
+        raise ListError(f"registry_index does not end in {source}, so node_index cannot be derived")
+    return base[: -len(source)] + _contract.SIGNED_OBJECTS["nodeList"][0]
 
 
 def pinned_keys(env, extra=()):
@@ -101,8 +102,9 @@ def pinned_keys(env, extra=()):
     return keys
 
 
-def object_url(index, channel, target, suffix):
-    return f"{index}/{channel}/{target}.json{suffix}"
+def object_url(index, channel, target, operation):
+    key = _contract.SIGNED_OBJECTS[operation][1].format(channel=channel, target=target)
+    return f"{index}/{key}"
 
 
 def s3_location(index):
@@ -120,13 +122,15 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def fetch(url, missing_statuses=(403, 404)):
+def fetch(url, operation, missing_statuses=(403, 404)):
     """HTTPS only, no redirect, at most 256 KiB. Selected HTTP statuses give None."""
     if not url.startswith("https://"):
         raise ListError("A list is read over HTTPS only")
     opener = urllib.request.build_opener(_NoRedirect)
     try:
         with opener.open(urllib.request.Request(url, headers={"User-Agent": "lastdb-node-list"}), timeout=30) as reply:
+            if reply.status != _contract.SIGNED_OBJECTS[operation][2]:
+                raise ListError(f"{operation} answered unexpected HTTP {reply.status}")
             raw = reply.read(MAX_OBJECT + 1)
     except urllib.error.HTTPError as error:
         if error.code in missing_statuses:
@@ -174,9 +178,10 @@ def verify_pair(raw, sig_raw, keys, channel, target):
 
 
 def read_pair(index, channel, target, missing_statuses=(403, 404)):
-    raw = fetch(object_url(index, channel, target, ""), missing_statuses)
-    sig = fetch(object_url(index, channel, target, ".sig"), missing_statuses)
-    return raw, sig
+    def read(operation):
+        return fetch(object_url(index, channel, target, operation), operation, missing_statuses)
+
+    return read("nodeList"), read("nodeListSig")
 
 
 def read_verified(index, channel, target, keys, missing_statuses=(403, 404)):

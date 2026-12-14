@@ -123,9 +123,4 @@ impl RankDocument {
     }
 }
 
-/// Public S3 path, under `v1/rank/`, for the atomic `{ payload, signature }` rank
-/// bundle of one channel and one app API version.
-#[must_use]
-pub fn rank_bundle_path(channel: &str, api_version: u32) -> String {
-    format!("{channel}/api/{api_version}/rank.signed.json")
-}
+pub use lastdb_cloud_api::registry::rank_bundle_path;

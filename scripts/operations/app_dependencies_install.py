@@ -17,7 +17,7 @@ import tempfile
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from app_dependencies_install_isolation import catalog_entry_isolation
-from dev_session_quickstart import encode, json_bytes, require
+from dev_session_quickstart import encode, json_bytes, release_key, require
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from harness import send_unix_request  # noqa: E402
@@ -133,7 +133,7 @@ class Operation:
         payload = json_bytes({"list_version": 2, "channel": "next", "api_version": api,
                               "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                               "seq": self.seq, "apps": list(latest.values()), "releases": entries})
-        target = self.index / "next/api" / str(api) / "releases.signed.json"
+        target = self.index / release_key("next", api)
         target.parent.mkdir(parents=True, exist_ok=True)
         digest = hashlib.sha256(payload).hexdigest()
         public = self.catalog.public_key().public_bytes_raw()
