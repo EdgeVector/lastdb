@@ -341,6 +341,11 @@ jobs:
             echo "::error::contracts/mutation_log/vectors/protocol.json differs from what the frame codec writes"
             exit 1
           fi
+      # The byte vectors of the Unified key rule and the Unified encryption wrapper: every
+      # derivation gives its output, every sealed value and seal to a key opens, and a fresh
+      # seal opens again. The file was written by a second implementation.
+      - name: Unified key and encryption vectors match the product functions
+        run: cargo run --locked --quiet -p fold_db --example unified_crypto_vectors -- contracts/mutation_log/vectors/keys.json
       - name: Keep the generated contract snapshots
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

@@ -21,6 +21,10 @@ signed frame for each log label of the unified protocol, one frame of a label th
 not know, the database id and the fixed stream names, with the signing keys. The
 `protocol-vectors` program of `mutation_log` writes it and checks every frame against the
 frame codec; the `contracts` job requires the committed file to equal its output.
+`contracts/mutation_log/vectors/keys.json` holds the vectors of the Unified key rule
+(`derive`) and the Unified encryption wrapper (sealed, and sealed to a key). The
+`unified_crypto_vectors` example of `fold_db` checks the functions of
+`fold_db::crypto::unified` against it in the same job.
 
 Markdown documents under `docs/` explain behavior, workflows, and examples, and are never the
 normative wire or disk specification. This file states the rules; the crates and the snapshots

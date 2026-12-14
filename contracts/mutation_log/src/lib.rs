@@ -16,7 +16,10 @@
 //! is `SHA-256(frame)`. One function signs ([`sign_labelled`]) and one verifies, over the bytes
 //! as received ([`verify_labelled`]). The six labels and their bodies are in [`FrameBody`]; a
 //! label this build does not know still reads, as [`FrameBody::NotUnderstood`]. A database id
-//! is [`database_id`]. The byte vectors are `contracts/mutation_log/vectors/protocol.json`,
+//! is [`database_id`], and a database is created by one `log.create` frame
+//! ([`author_creation`], [`check_creation`]): no database key and no birth proof. The Unified
+//! key rule and the Unified encryption wrapper are `fold_db::crypto::unified`, with the byte
+//! vectors `contracts/mutation_log/vectors/keys.json`. The byte vectors of the frames are `contracts/mutation_log/vectors/protocol.json`,
 //! written and checked by the `protocol-vectors` program of this crate.
 //!
 //! The sections below describe the JSON form of an entry. The node, the relay protocol and
@@ -67,6 +70,7 @@ mod accept;
 mod admission;
 mod auth;
 mod author;
+mod creation;
 mod encode;
 mod entry;
 mod frame;
@@ -101,6 +105,7 @@ pub use author::{
     data_record_with_file, grant_renewing, grant_until, hash_of, sign_entry, AuthorCtx,
     MAX_AUTHOR_SEEN_HEADS,
 };
+pub use creation::{author_creation, check_creation, CreationError, CREATION_TIME};
 pub use encode::signed_bytes;
 pub use entry::{
     BirthBody, DataBody, DeviceHead, EntryHeader, GrantBody, HeadsBody, IncorporatedFrom,
