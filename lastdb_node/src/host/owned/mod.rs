@@ -13,7 +13,6 @@ use std::sync::{Arc, RwLock};
 use fold_db::crypto::E2eKeys;
 use fold_db::fold_db_core::FoldDB;
 use lastdb_api::ErrorCode;
-use zeroize::Zeroizing;
 
 use super::Host;
 

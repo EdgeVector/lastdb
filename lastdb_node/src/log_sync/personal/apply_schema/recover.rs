@@ -206,27 +206,20 @@ async fn collect_materialized(
     Ok((out, snap_tombstones))
 }
 
-/// An owner write that accepts a proposal names the proposer as the writer of the record.
-/// The write names the proposal by its entry id; the row of the cited proposal names its
-/// signer.
+/// An owner write that accepts a proposal names the proposer as the writer of the record:
+/// the write names the proposal by its entry id, and the cited proposal names its signer.
 async fn name_proposers(
     ctx: &Ctx<'_>,
     candidates: &mut BTreeMap<ReplayStamp, Candidate>,
 ) -> Result<(), String> {
-    let accepted: Vec<EntryHash> = candidates
-        .values()
-        .filter_map(|candidate| candidate.accepted)
-        .collect();
+    let accepted: Vec<EntryHash> = candidates.values().filter_map(|c| c.accepted).collect();
     if accepted.is_empty() {
         return Ok(());
     }
     let proposals = cited::load(ctx, &accepted).await?;
     for candidate in candidates.values_mut() {
-        let proposer = candidate
-            .accepted
-            .and_then(|proposal| proposals.get(&proposal))
-            .filter(|meta| meta.proposal);
-        if let Some(meta) = proposer {
+        let cited = candidate.accepted.and_then(|id| proposals.get(&id));
+        if let Some(meta) = cited.filter(|meta| meta.proposal) {
             candidate.record.mutation.writer = Some(meta.position.node_key.to_hex());
         }
     }

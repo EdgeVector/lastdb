@@ -217,13 +217,9 @@ async fn apply_entry(
     let rows = incoming_kinds::rows(ctx, entry, &hash, &cites)?;
     match entry {
         SignedEntry::Data { body: data, .. } if data.stream == StreamKind::Direct => {
-            // An owner write that accepts a proposal names it by its entry id and cites it:
-            // the cited proposal names its signer.
-            let proposer = data
-                .incorporated_from
-                .and_then(|proposal| cites.get(&proposal))
-                .filter(|meta| meta.proposal)
-                .map(|meta| meta.position.node_key);
+            // An accepted proposal is named by its entry id; the cited proposal names its signer.
+            let accepted = data.incorporated_from.and_then(|id| cites.get(&id));
+            let proposer = accepted.filter(|m| m.proposal).map(|m| m.position.node_key);
             match apply_data(
                 ctx,
                 client,

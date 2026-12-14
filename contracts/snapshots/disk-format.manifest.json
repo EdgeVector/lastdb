@@ -127,13 +127,9 @@
       "hex": "6c61737464622f72756e2d686f6d652f7632",
       "utf8": "lastdb/run-home/v2"
     },
-    "KEYED_SALT_PREFIX": {
-      "hex": "6c61737464623a7368617265642d64617461626173653a76313a6b657965642d73616c743a",
-      "utf8": "lastdb:shared-database:v1:keyed-salt:"
-    },
-    "KEYED_SEED_PREFIX": {
-      "hex": "6c61737464623a7368617265642d64617461626173653a76313a6b657965642d736565643a",
-      "utf8": "lastdb:shared-database:v1:keyed-seed:"
+    "KEYED_SALT_CONTEXT_PREFIX": {
+      "hex": "6b657965643a",
+      "utf8": "keyed:"
     },
     "KEY_COMPARISON_PREFIX": "kc1:",
     "KEY_COMPARISON_TAG": "lastdb-key-comparison-v2",
@@ -145,33 +141,9 @@
       "hex": "6c61737464622d6c6f63616c2d66696c652d726566732d7631",
       "utf8": "lastdb-local-file-refs-v1"
     },
-    "OWNED_BIRTH_DEVICE_PREFIX": {
-      "hex": "6c61737464623a6f776e65642d64617461626173653a76313a62697274682d6465766963653a",
-      "utf8": "lastdb:owned-database:v1:birth-device:"
-    },
-    "OWNED_CONTENT_DOMAIN": {
-      "hex": "6c61737464623a6f776e65642d64617461626173653a636f6e74656e743a7631",
-      "utf8": "lastdb:owned-database:content:v1"
-    },
-    "OWNED_SNAPSHOT_DEVICE_PREFIX": {
-      "hex": "6c61737464623a6f776e65642d64617461626173653a76313a736e617073686f742d6465766963653a",
-      "utf8": "lastdb:owned-database:v1:snapshot-device:"
-    },
-    "PERSONAL_BIRTH_DEVICE_INFO": {
-      "hex": "6c61737464623a706572736f6e616c2d64617461626173653a76313a62697274682d646576696365",
-      "utf8": "lastdb:personal-database:v1:birth-device"
-    },
-    "PERSONAL_BIRTH_SALT_INFO": {
-      "hex": "6c61737464623a706572736f6e616c2d64617461626173653a76313a62697274682d73616c74",
-      "utf8": "lastdb:personal-database:v1:birth-salt"
-    },
-    "PERSONAL_DB_KEY_INFO": {
-      "hex": "6c61737464623a706572736f6e616c2d64617461626173653a76313a64617461626173652d6b6579",
-      "utf8": "lastdb:personal-database:v1:database-key"
-    },
-    "PROPOSAL_OWNER_SEAL_DOMAIN": {
-      "hex": "6c61737464623a70726f706f73616c2d6f776e65722d7365616c3a7631",
-      "utf8": "lastdb:proposal-owner-seal:v1"
+    "PERSONAL_SALT_CONTEXT": {
+      "hex": "706572736f6e616c",
+      "utf8": "personal"
     },
     "QUERY_CURSOR_PREFIX": "qc1:",
     "RECORD_REVISION_DOMAIN": {
@@ -772,22 +744,12 @@
       "additionalProperties": false,
       "description": "Persisted birth proof material in `<home>/log-sync/<id>/birth.json`.",
       "properties": {
-        "authored_at_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "birth_signature": {
-          "type": "string"
-        },
         "db_salt": {
           "type": "string"
         }
       },
       "required": [
-        "db_salt",
-        "birth_signature",
-        "authored_at_ms"
+        "db_salt"
       ],
       "type": "object"
     },
@@ -878,7 +840,8 @@
               "$ref": "#/schemas/SnapshotBaseFile"
             },
             "birth": {
-              "description": "Verified birth entry learned during first-snapshot join, retained until stored in the DB."
+              "description": "Verified birth entry learned during first-snapshot join, retained until stored in the DB:\nthe frame of the entry in base64url without padding.",
+              "type": "string"
             },
             "own": {
               "$ref": "#/schemas/CatchUpOwnStreamFile"
@@ -3196,7 +3159,10 @@
         "node_key": {
           "type": "string"
         },
-        "proposal": true,
+        "proposal": {
+          "description": "True for a member proposal: an owner write may accept it by its entry id.",
+          "type": "boolean"
+        },
         "publisher": {
           "type": "boolean"
         },
@@ -4516,7 +4482,7 @@
     },
     {
       "at": "restore-own/<seq:020>.entry",
-      "encoding": "json",
+      "encoding": "bytes: the frame of a signed entry",
       "foreign": "mutation_log::SignedEntry",
       "root": "log-sync"
     },
@@ -4731,7 +4697,7 @@
     },
     {
       "at": "<sequence:020> (after the header)",
-      "encoding": "json",
+      "encoding": "bytes: the frame of a signed entry",
       "foreign": "mutation_log::SignedEntry",
       "root": "kv:accepted_entries"
     },
@@ -4799,7 +4765,7 @@
     },
     {
       "at": "signed-log:share/cited/birth",
-      "encoding": "json",
+      "encoding": "bytes: the frame of a signed entry",
       "foreign": "mutation_log::SignedEntry",
       "root": "kv:metadata"
     },
@@ -4828,7 +4794,7 @@
     },
     {
       "at": "signed-log:share/inbox/<lamport:020>/<hash>",
-      "encoding": "json",
+      "encoding": "bytes: the frame of a signed entry",
       "foreign": "mutation_log::SignedEntry",
       "root": "kv:metadata"
     },
@@ -4891,7 +4857,7 @@
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 20,
+    "HOME_FORMAT": 21,
     "IDENTITY_HASH_ALGO_VERSION": 5,
     "KEY_FORMAT_VALUE": {
       "hex": "74797065642d72616e676573",
@@ -4910,8 +4876,8 @@
     "NODE_CLEANUP_VERSION": 1,
     "PRIVATE_LISTS_VERSION": 1,
     "RECORD_NODE_BYTES": {
-      "hex": "666f726d61743d32300a686f6d653d6469736b2d72756e0a6361733d6469736b2d6361730a",
-      "utf8": "format=20\nhome=disk-run\ncas=disk-cas\n"
+      "hex": "666f726d61743d32310a686f6d653d6469736b2d72756e0a6361733d6469736b2d6361730a",
+      "utf8": "format=21\nhome=disk-run\ncas=disk-cas\n"
     },
     "RECORD_PROFILE": 14,
     "RECORD_VALUE_VERSION": 3,

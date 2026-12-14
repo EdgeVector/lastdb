@@ -389,17 +389,12 @@ def prove_hidden(relay, state, signed):
         secrets += [key, fields["note"]]
     kinds, sealed = dict.fromkeys(("birth", "data", "grant", "heads", "snapshot"), 0), 0
     for path in files:
-        data = path.read_bytes()
-        for secret in secrets:
-            require(secret.encode() not in data, f"the relay file {path.name} holds {secret!r}")
-        # A stored row holds the frame of its entry as text: the search reads the bytes of the frame too.
-        for entry in entries_in(data):
-            frame = frame_of(entry["frame"])
-            for secret in secrets:
-                require(secret.encode() not in frame, f"an entry in the relay file {path.name} holds {secret!r}")
+        data, held = path.read_bytes(), entries_in(path.read_bytes())  # a stored row holds a frame as text
+        for raw in (data, *(frame_of(entry["frame"]) for entry in held)):
+            require(not any(secret.encode() in raw for secret in secrets), f"the relay file {path.name} holds plain content")
+        for entry in held:
             kinds[entry["kind"]] += 1
             sealed += entry["kind"] == "data" and entry["sealed_bytes"] > 0
-    require(sealed > 0, "the relay holds no sealed entry: the search read nothing")
-    require(kinds["birth"] == 1 and kinds["data"] >= signed and sealed == kinds["data"],
+    require(sealed > 0 and kinds["birth"] == 1 and kinds["data"] >= signed and sealed == kinds["data"],
             f"every write is one sealed data entry and there is one birth: {kinds!r}")
     return {"relay_files": len(files), "entries": kinds, "sealed_entries": sealed}
