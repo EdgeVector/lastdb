@@ -221,8 +221,7 @@ pub(super) fn fresh_db_salt(
     used: &HashSet<String>,
 ) -> Result<(String, [u8; 32]), OwnedError> {
     for _ in 0..8 {
-        let mut salt = [0u8; 32];
-        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut salt);
+        let salt: [u8; 32] = rand::random();
         let id = crate::database_birth::id_of(owner, salt);
         if require_id(&id).is_ok() && !used.contains(&id) {
             return Ok((id, salt));
