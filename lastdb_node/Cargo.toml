@@ -39,6 +39,7 @@ sentry-telemetry = ["observability/sentry"]
 embedded = ["fold_db/embedded"]
 
 [dependencies]
+httparse = "1.10"
 disk_format = { workspace = true }
 lastdb_cloud_api = { workspace = true }
 encrypted_mailbox = { path = "../contracts/encrypted_mailbox" }

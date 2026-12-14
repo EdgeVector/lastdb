@@ -14,8 +14,8 @@ def _required(operation_id, place, supplied):
         raise ContractError(f"{operation_id}: missing {place} parameters {sorted(missing)}")
 
 
-def check_headers(operation_id, headers, *, transport=False):
-    """HTTP header names are case insensitive. Check declared values before sending."""
+def check_headers(operation_id, headers):
+    """Check declared headers; allow Content-Type as the sole transport header."""
     entry = route(operation_id)
     seen = set()
     for name, value in (headers or {}).items():
@@ -25,7 +25,7 @@ def check_headers(operation_id, headers, *, transport=False):
         seen.add(key)
         if key in entry["headers"]:
             _parameter(operation_id, "headers", key, value)
-        elif not transport and key not in {"content-type", "x-lastdb-client"}:
+        elif key != "content-type":
             raise ContractError(f"{operation_id}: header {name} is not in the contract")
     _required(operation_id, "headers", seen)
 

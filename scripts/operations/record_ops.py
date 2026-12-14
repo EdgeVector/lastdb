@@ -67,7 +67,7 @@ def check(node):
     schema(schemas, "write", BY_BUCKET, 1)
     uptime = payload.get("uptime_secs")
     require(isinstance(uptime, int) and not isinstance(uptime, bool), f"uptime: {uptime!r}")
-    status, reply = app_call(apps, "GET", "/api/ops", None)
+    status, reply = app_call(apps, "GET", "/api/ops", None, unchecked=True)
     require(status == 404 and reply.get("error", {}).get("code") == "not_found",
             f"the app socket served request counts: {status} {reply!r}")
     print("Request counts: the registered app's reads and writes, a refused write, "

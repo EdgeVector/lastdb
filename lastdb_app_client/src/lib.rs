@@ -6,7 +6,7 @@
 //! method for each route of the app socket and the owner socket and one for each action of `/app/x/databases` and
 //! `/app/x/mailbox` (`databases_create_action`, `mailbox_sign_action`, ...). The TypeScript SDK
 //! has the same methods. Every request and reply is a type of [`lastdb_api`], re-exported here.
-//! The only hand-written code is the transport (`http.rs`), which moves the bytes.
+//! The only hand-written code is the transport (`http.rs` and `framing.rs`), which moves the bytes.
 //!
 //! Every method takes [`CallOptions`] (`&CallOptions::NONE` for none), sends the headers its
 //! route declares, returns a refusal as [`Error::Api`] with its [`ErrorCode`], sends a retryable
@@ -31,6 +31,7 @@
 mod generated {
     include!(concat!(env!("OUT_DIR"), "/generated.rs"));
 }
+mod framing;
 mod http;
 
 pub use generated::*;

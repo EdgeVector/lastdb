@@ -30,6 +30,7 @@ schema = ["dep:schemars", "dep:openapi_emit", "usage_events/schema"]
 
 [dependencies]
 openapi_emit = { path = "../openapi_emit", version = "0.1.0", optional = true }
+mailbox_limits = { path = "../mailbox_limits" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { version = "1.0", optional = true }

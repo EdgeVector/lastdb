@@ -267,9 +267,9 @@ def app_socket(node):
     refused(plain, "/app/write", {"mutations": [by_id("sock", "b1", "v")]}, 403, "permission_denied")
     require(value_of(node, "sock") is None, "an undeclared write wrote a record")
     refused(plain, "/app/x/changes", {"limit": 0}, 403, "permission_denied")
-    refused(plain, "/api/version", None, 404, "not_found")
+    refused(plain, "/api/version", None, 404, "not_found", unchecked=True)
     refused(plain, "/api/query", {"schema_name": BY_ID, "filter": {"HashKey": "dup"}}, 404, "not_found", unchecked=True)
-    refused(plain, "/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "exercise"}, 404, "not_found")
+    refused(plain, "/api/apps/register", {"app_api_version": contract.APP_API_VERSION, "app": "exercise"}, 404, "not_found", unchecked=True)
     refused(None, "/app/read", reads, 403, "permission_denied")
     refused("0" * 64, "/app/read", reads, 403, "permission_denied", unchecked=True)
 

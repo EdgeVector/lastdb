@@ -23,6 +23,7 @@ pub use deliver::{
     parse_deliver_link, DeliverBody, DeliverLink, DELIVER_DOMAIN, DELIVER_LINK_VERSION,
     REVOKED_CONTENT_TYPE,
 };
+pub use mailbox_limits::{MAX_DELIVER_OBJECT_BYTES, MAX_MAILBOX_OBJECT_BYTES};
 pub use millis::Millis;
 pub use mutation_log::{DatabaseId, DeviceId, EntryHash, Hex32, NodeKey, Role};
 pub use object::{
@@ -45,10 +46,6 @@ pub const ADDRESS_SEPARATOR: u8 = 0;
 pub const MAILBOX_KEY_PREFIX: &str = "m/";
 /// Object key prefix for one deliver object.
 pub const DELIVER_KEY_PREFIX: &str = "d/";
-/// Largest sealed mailbox object, in bytes.
-pub const MAX_MAILBOX_OBJECT_BYTES: usize = 64 * 1024;
-/// Largest sealed deliver object, in bytes.
-pub const MAX_DELIVER_OBJECT_BYTES: usize = 10 * 1024 * 1024;
 /// Object header `version`.
 pub const OBJECT_VERSION: u16 = 1;
 /// Header `kind` for a mailbox object.

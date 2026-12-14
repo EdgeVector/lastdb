@@ -34,7 +34,7 @@ SDKS = [
     {
         "name": "Rust",
         "dir": "lastdb_app_client/src",
-        "hand": {"http.rs", "lib.rs"},
+        "hand": {"framing.rs", "http.rs", "lib.rs"},
         "version": CLIENT_TOML,
     },
 ]
