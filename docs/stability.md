@@ -76,10 +76,11 @@ How they work now:
 - There is one version of each and no supported range. A node registers only an
   app that declares its `app_api_version`, and reads registry listings filed under
   that version only.
-- An app and an SDK check `app_api_version` only. The Rust client's `check_version`
+- App clients check `app_api_version` only. The Rust client's `check_version`
   and the TypeScript SDK's `checkVersion()` refuse a node that serves another one.
   The `lastdb` CLI and the daemon are one build and share one `api_version`; an app
-  does not compare it.
+  does not compare it. Rust and TypeScript administrative methods check the
+  owner version before each call except health and version discovery.
 - Every request, reply and error is a closed contract type. A node refuses a
   request with a member the type does not name.
 - Within one `app_api_version`, every route and type of the app API that exists
