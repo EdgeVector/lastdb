@@ -4,7 +4,9 @@ Use `AppClient::connect("my-app")` for app operations and `OwnerClient::connect(
 for administrative tools. The original `Client` remains an alias for `OwnerClient`.
 Both honor the launcher socket. Without an explicit socket, app clients select
 the app socket and owner clients select the owner socket. The node enforces
-permissions on each socket.
+permissions on each socket. Administrative calls first request the owner API
+version and require an exact match. Health and version discovery remain available
+on a mismatch. App operations do not depend on the owner version.
 
 The blocking Rust SDK for the [LastDB app API](https://github.com/EdgeVector/lastdb/blob/main/docs/app-api.md).
 It reads and writes records, binds app capability sockets, follows changes,

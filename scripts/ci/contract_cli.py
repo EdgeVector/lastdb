@@ -133,6 +133,9 @@ def cli_changes(before: dict, after: dict, base_docs, head_docs) -> list[str]:
     if not json_equal(before.get("usage_error_exit_code"), after.get("usage_error_exit_code")):
         found.append("usage_error_exit_code")
     found += _arg_changes("lastdb", before.get("global_args"), after.get("global_args"))
+    # Before the first generated relationship inventory there is no baseline.
+    if "global_relations" in before and not json_equal(before["global_relations"], after.get("global_relations")):
+        found.append("global argument relationships")
     now = {_key(command): command for command in after.get("commands") or []}
     for old in before.get("commands") or []:
         new = now.get(_key(old))
@@ -147,6 +150,14 @@ def cli_changes(before: dict, after: dict, base_docs, head_docs) -> list[str]:
             found.append(f"{_name(old)}: --json failure output")
         if not json_equal(old.get("passes_through", False), new.get("passes_through", False)):
             found.append(f"{_name(old)}: passes_through")
+        if "relations" in old:
+            # New optional arguments may constrain their own use, but never change
+            # the legality of a command line made entirely of published arguments.
+            existing = {arg["name"] for arg in old["args"]}
+            retained = [r for r in new["relations"] if r["argument"] in existing
+                        and (r["kind"] != "conflicts_with" or r["target"] in existing)]
+            if not json_equal(old["relations"], retained):
+                found.append(f"{_name(old)}: argument relationships")
         found += _arg_changes(_name(old), old.get("args"), new.get("args"))
         found += _type_changes(old, base_docs, head_docs)
     return found

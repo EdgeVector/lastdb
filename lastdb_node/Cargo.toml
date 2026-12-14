@@ -60,7 +60,7 @@ schema_types = { workspace = true }
 schema_service_core = { workspace = true }
 semver = { workspace = true }
 app_identity_crypto = { workspace = true }
-clap = { workspace = true }
+clap = { workspace = true, features = ["unstable-ext"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_urlencoded = "0.7"

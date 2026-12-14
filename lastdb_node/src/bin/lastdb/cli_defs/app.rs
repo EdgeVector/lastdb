@@ -1,5 +1,6 @@
 //! App subcommands for the `lastdb` CLI.
 
+use super::relations::LinkedArg as _;
 use super::{AppNewArgs, AppReviewArgs, AppSearchArgs};
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
@@ -254,7 +255,7 @@ pub(crate) enum AppCommand {
     List {
         #[arg(value_name = "APP")]
         app_id: Option<String>,
-        #[arg(long, requires = "app_id")]
+        #[arg(long, contract_requires = "app_id")]
         catalog_entry: bool,
         #[command(flatten)]
         source: CatalogSource,
@@ -263,7 +264,7 @@ pub(crate) enum AppCommand {
     },
     /// Install apps from the signed registry (or from a local checkout) and their dependencies.
     Install {
-        #[arg(required_unless_present = "from_checkout")]
+        #[arg(contract_required_unless = "from_checkout")]
         app_ids: Vec<String>,
         /// Install an unlisted app directly from a local checkout directory.
         #[arg(
@@ -300,7 +301,7 @@ pub(crate) enum AppCommand {
     },
     /// Upgrade installed apps to their newest registry release.
     Upgrade {
-        #[arg(required_unless_present = "all")]
+        #[arg(contract_required_unless = "all")]
         app_ids: Vec<String>,
         #[arg(long, conflicts_with = "app_ids")]
         all: bool,

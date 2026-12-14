@@ -10,8 +10,9 @@ Workflow: `.github/workflows/sdk-release.yml`. Package check: `scripts/release/s
 
 The SDKs speak exactly one `app_api_version` and carry no supported range, so
 there is no older-node compatibility proof. `Client.checkVersion` /
-`check_version` refuses a node whose `app_api_version` differs; `api_version` is
-not compared. The SDK major version is `APP_API_VERSION`. The contracts gate
+`check_version` refuses a node whose `app_api_version` differs; administrative methods
+separately require the matching owner `api_version` except for health and
+version discovery. The SDK major version is `APP_API_VERSION`. The contracts gate
 (`scripts/ci/check_contracts.py`) requires all three packages to advance for an
 app contract shape change. An owner-only version change advances the shared Rust
 types and updates their exact dependency pin. It does not require publishing

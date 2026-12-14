@@ -11,6 +11,7 @@
 //! `contracts/snapshots/lastdb-api-surface.json`, and the contracts gate compares it with
 //! the base commit.
 
+use super::relations::{name, relations, Relation};
 use clap::{Arg, ArgAction, Command, CommandFactory as _};
 use serde::Serialize;
 
@@ -274,6 +275,7 @@ struct CommandOut {
     program: &'static str,
     path: String,
     args: Vec<ArgOut>,
+    relations: Vec<Relation>,
     exit_codes: Vec<ExitOut>,
     json: Vec<JsonOut>,
     passes_through: bool,
@@ -285,18 +287,19 @@ struct FrozenList {
     usage_error_exit_code: i32,
     /// The arguments of `lastdb` itself, given before the subcommand.
     global_args: Vec<ArgOut>,
+    global_relations: Vec<Relation>,
     commands: Vec<CommandOut>,
 }
 
 fn arg_out(arg: &Arg) -> ArgOut {
     let takes_value = arg.get_action().takes_values();
-    let (name, kind) = match arg.get_long() {
-        Some(long) if takes_value => (format!("--{long}"), "option"),
-        Some(long) => (format!("--{long}"), "flag"),
-        None => (format!("<{}>", arg.get_id()), "positional"),
+    let kind = match arg.get_long() {
+        Some(_) if takes_value => "option",
+        Some(_) => "flag",
+        None => "positional",
     };
     ArgOut {
-        name,
+        name: name(arg),
         kind,
         index: arg.get_index(),
         required: arg.is_required_set(),
@@ -338,6 +341,7 @@ fn command_out(root: &Command, frozen: &Frozen) -> Result<CommandOut, String> {
         program: "lastdb",
         path: frozen.path.to_owned(),
         args: args_of(command),
+        relations: relations(command)?,
         exit_codes: frozen
             .exits
             .iter()
@@ -355,6 +359,7 @@ fn daemon_flag() -> CommandOut {
         program: "lastdbd",
         path: "--accepted-home-format".to_owned(),
         args: Vec::new(),
+        relations: Vec::new(),
         exit_codes: vec![
             ExitOut {
                 code: 0,
@@ -383,6 +388,7 @@ pub(crate) fn frozen_list_json() -> Result<String, String> {
     let list = FrozenList {
         usage_error_exit_code: 2,
         global_args: args_of(&root),
+        global_relations: relations(&root)?,
         commands,
     };
     serde_json::to_string_pretty(&list).map_err(|error| error.to_string())

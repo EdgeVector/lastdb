@@ -10,6 +10,8 @@ use crate::http;
 
 @@REEXPORTS@@
 
+const _: () = assert!(lastdb_api::API_VERSION == @@OWNER_VERSION@@, "owner API crate and snapshot differ");
+
 /// The app API version this client is generated for (`x-lastdb-app-api-version` of the app
 /// document). It is the only version an app checks; `api_version` belongs to one LastDB build.
 pub const GENERATED_APP_API_VERSION: u32 = @@APP_API_VERSION@@;

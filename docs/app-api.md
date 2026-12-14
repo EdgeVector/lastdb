@@ -33,8 +33,8 @@ Versions:
 
 | Constant | Value | Meaning |
 |---|---|---|
-| `API_VERSION` | 72 | The version of the owner socket and the CLI of one LastDB build. The `lastdb` CLI and the daemon are one build and agree on it. An app and an SDK do not check it. |
-| `APP_API_VERSION` | 5 | The version of the app contract (`/app/read`, `/app/write`, the extension mechanism). An app declares it as `app_api_version` in `lastdb-app.json`; a node registers no app that declares another version. It is the only version an app or an SDK checks. |
+| `API_VERSION` | 72 | The version of the owner socket and the CLI of one LastDB build. The `lastdb` CLI and the daemon are one build and agree on it. Rust and TypeScript owner clients check it before administrative calls. |
+| `APP_API_VERSION` | 5 | The version of the app contract (`/app/read`, `/app/write`, the extension mechanism). An app declares it as `app_api_version` in `lastdb-app.json`; a node registers no app that declares another version. It is the only version an app client checks. |
 
 App API 5 moves all app socket paths to `/app/`. The owner socket serves
 the same paths. The path identifies the surface and stays independent of the
@@ -974,10 +974,12 @@ The owner socket alone serves `GET /api/version`. Its `VersionReply` adds
 }
 ```
 
-- There is one version of each and no supported range. An app and an SDK check
+- There is one version of each and no supported range. App clients check
   `app_api_version` only: `checkVersion()` and `check_version` refuse a node that
   serves another one. `api_version` names the owner socket and the CLI of one
-  build; nothing outside that build compares it.
+  build. Rust and TypeScript owner clients check it before each administrative
+  operation except health and version discovery. The extra request uses the
+  same timeout and retry policy as the operation.
 - Each contract has its own number, and the `contracts` job of `ci-required`
   holds each to its rule against the base commit. The owner socket and CLI
   (`API_VERSION`) and the home (`HOME_FORMAT`): the snapshot changed if and only
@@ -1779,7 +1781,7 @@ history in `scripts/app_namespace.json`.
 From a pinned LastDB checkout, run
 `python3 scripts/ci/python_sdk_gen.py --write --output /path/to/lastdb_app_python.py`.
 Ship the generated module with the app. Use Python 3.9 or newer and repeat
-the command with `--check` in CI. Call `connect(app_id=...)`, then
+the command with `--check` in CI. Call `connect_app(app_id=...)` to default to the app socket, then
 `client.check_version()` and `client.call(operation_id, request=...)`.
 The client validates requests, status codes and replies against the snapshot.
 Use `status, reply = client.call_with_status("write", request)` when the outcome
