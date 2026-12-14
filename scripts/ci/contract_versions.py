@@ -113,7 +113,9 @@ def _without_number(filename: str, doc):
         return doc
     if filename == OWNER_DOC:
         info = {k: v for k, v in (doc.get("info") or {}).items() if k != "version"}
-        return {**doc, "info": info}
+        # Publishing checks use the same distinction between prose and wire
+        # shapes for both sockets. Regeneration still compares every byte.
+        return _shape({**doc, "info": info})
     if filename == DISK_MANIFEST:
         versions = dict(doc.get("versions") or {})
         number = versions.pop("HOME_FORMAT", None)
@@ -209,7 +211,7 @@ def check_contract(base: str, label: str, name: str, rule: int, files: tuple[str
     if name == "APP_API_VERSION":
         changed += changed_behaviors(base)
     shown = ", ".join(changed[:12]) + (f" and {len(changed) - 12} more" if len(changed) > 12 else "")
-    what = "snapshot" if rule == 1 else "existing shape"
+    what = "snapshot shape" if rule == 1 else "existing shape"
     if prior is None:
         # The number is new in this change: there is nothing to compare it with yet.
         if rule == 2 and changed:
@@ -222,7 +224,7 @@ def check_contract(base: str, label: str, name: str, rule: int, files: tuple[str
         return False, f"{name} {prior} -> {head}"
     if changed and head == prior:
         print(
-            f"::error::{label}: {'the snapshot changed' if rule == 1 else 'an existing shape changed or went away'} "
+            f"::error::{label}: {'the snapshot shape changed' if rule == 1 else 'an existing shape changed or went away'} "
             f"but {name} did not. Set {name} to {prior + 1} in {NUMBERS[name][0]} in the same change"
             + ("" if rule == 1 else ", or add a new path, schema or action and leave what exists as it is")
             + f". Changed: {shown}"

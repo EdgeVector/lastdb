@@ -56,7 +56,7 @@ fn launcher_environment() -> Map<String, Value> {
 fn socket_rule() -> Value {
     let rule = lastdb_api::limits::sockets::SOCKET_RULE;
     json!({
-        "description": "The socket path is path_env when set and not empty. Else it is <home>/owner_socket, where <home> is home_env when set and not empty, else default_home under the user's home directory. A leading ~/ in either variable is the user's home directory. The app id sent as X-LastDB-App is the caller's choice, else app_env when set and not empty.",
+        "description": "An explicit client path takes precedence, followed by nonempty path_env. AppClient in Rust and TypeScript defaults to <home>/app_socket. Owner and legacy clients default to <home>/owner_socket. The home is nonempty home_env or default_home under the user's home directory. A leading ~/ in either variable is the user's home directory. The app id sent as X-LastDB-App is the caller's choice, else app_env when set and not empty.",
         "path_env": rule.path_env,
         "home_env": rule.home_env,
         "default_home": rule.default_home,

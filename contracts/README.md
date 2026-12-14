@@ -25,7 +25,8 @@ commit. There are no break-glass labels and no compatibility modes.
 | Home | a node and its own disk | `HOME_FORMAT` | `disk-format.manifest.json`, `schema-ids.json` | 1 |
 
 - **Rule 1** (the two sides are one build, or the bytes are stored): the snapshot changed if and
-  only if the number changed.
+  only if the number changed. Both sockets exclude description text from the version
+  decision. Regeneration compares every byte, including prose.
 - **Rule 2** (the two sides are released apart): what exists never changes. A new path, schema or
   action is an addition and needs no new number. A change to anything that exists, or a removal,
   needs a higher number, and a higher number without such a change is refused. `description` text
@@ -142,8 +143,8 @@ registry app.
    and the OpenAPI snapshot read both from there. The closed crates are `lastdb_api`,
    `lastdb_cloud_api`, `relay_protocol`, `encrypted_mailbox`, and the signed proposal documents of
    `mutation_log`.
-3. **One version per contract:** a change to `lastdb-owner-api.openapi.json` or the socket
-   surface bumps `API_VERSION` in the same change; a change to something that exists in
+3. **One version per contract:** a shape change to `lastdb-owner-api.openapi.json`
+   bumps `API_VERSION` in the same change; a change to something that exists in
    `lastdb-app-api.openapi.json` bumps `APP_API_VERSION` (see [The five contracts](#the-five-contracts)).
    `lastdb_api` has no old formats, no fallbacks, no minimum supported versions and no
    compatibility shims.

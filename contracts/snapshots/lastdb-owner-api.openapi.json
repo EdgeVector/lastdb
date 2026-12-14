@@ -11203,7 +11203,7 @@
     "app_env": "LASTDB_APP",
     "app_socket": "apps.sock",
     "default_home": ".lastdb",
-    "description": "The socket path is path_env when set and not empty. Else it is <home>/owner_socket, where <home> is home_env when set and not empty, else default_home under the user's home directory. A leading ~/ in either variable is the user's home directory. The app id sent as X-LastDB-App is the caller's choice, else app_env when set and not empty.",
+    "description": "An explicit client path takes precedence, followed by nonempty path_env. AppClient in Rust and TypeScript defaults to <home>/app_socket. Owner and legacy clients default to <home>/owner_socket. The home is nonempty home_env or default_home under the user's home directory. A leading ~/ in either variable is the user's home directory. The app id sent as X-LastDB-App is the caller's choice, else app_env when set and not empty.",
     "home_env": "LASTDB_HOME",
     "owner_socket": "owner.sock",
     "path_env": "LASTDB_SOCKET_PATH"

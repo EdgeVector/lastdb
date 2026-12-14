@@ -266,7 +266,7 @@ def write_summary(rows: list[tuple[str, str, str, str]],
         lines.append(f"| {label} | `{name}` | {rule} | {'pass' if ok else 'FAIL'} ({note}) |")
     lines += [
         "",
-        "Rule 1: the snapshot changed if and only if the number changed. "
+        "Rule 1: the snapshot shape changed if and only if the number changed. "
         "Rule 2: what exists never changes; additions need no new number.",
         "",
         f"SDK release rule: {'pass' if sdk_ok else 'FAIL'} ({sdk_note})",

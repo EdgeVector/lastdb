@@ -46,14 +46,14 @@ another version. The client's major version is the app API version, and it names
 Add a released version to your Cargo dependencies and commit the app's
 `Cargo.lock`. LastDB's app launcher and `lastdb dev exec --as-app` supply
 `LASTDB_APP` and `LASTDB_SOCKET_PATH` to the process. Without
-`LASTDB_SOCKET_PATH`, the client uses `<LASTDB_HOME or ~/.lastdb>/owner.sock`.
+`LASTDB_SOCKET_PATH`, the app client uses `<LASTDB_HOME or ~/.lastdb>/apps.sock`.
 
 ```rust
 use lastdb_app_client::lastdb_api::write::OpCreate;
 use lastdb_app_client::lastdb_api::{KeyInput, ReadByKey, SchemaName, WriteCreate};
-use lastdb_app_client::{CallOptions, Client, FieldValues, ReadItem, ReadRequest, WriteItem, WriteRequest};
+use lastdb_app_client::{AppClient, CallOptions, FieldValues, ReadItem, ReadRequest, WriteItem, WriteRequest};
 
-let client = Client::connect("my-app")?;
+let client = AppClient::connect("my-app")?;
 let key = KeyInput { hash: "n1".into(), range: None };
 let record = FieldValues(serde_json::from_str(r#"{"text":"hi"}"#)?);
 client.write(
@@ -103,7 +103,7 @@ let bound = client.app_bind(
     },
     &lastdb_app_client::CallOptions::NONE,
 )?;
-let child = lastdb_app_client::Client::at(std::path::Path::new(&bound.socket), "child-worker")
+let child = lastdb_app_client::AppClient::at(std::path::Path::new(&bound.socket), "child-worker")
     .with_app_id("");
 ```
 
