@@ -33,11 +33,32 @@ def source_constant(path, name):
 
 
 HOME_FORMAT = source_constant(FORMAT, "HOME_FORMAT")
+HOME_MIN_READER = source_constant(FORMAT, "HOME_MIN_READER")
 HOME_FORMAT_BYTES = source_constant(FORMAT, "HOME_FORMAT_BYTES")
+ACCEPTED_HOME_FORMAT_BYTES = source_constant(FORMAT, "ACCEPTED_HOME_FORMAT_BYTES")
 HOME_FORMAT_FILE = source_constant(LAYOUT, "HOME_FORMAT_FILE")
 CREDENTIALS_FILE = source_constant(LAYOUT, "CLOUD_CREDENTIALS_FILE")
-if HOME_FORMAT_BYTES != f"format={HOME_FORMAT}\n".encode():
-    raise ValueError("the authoritative home version and home format file disagree")
+
+
+def read_home_marker(data):
+    """`(writer, min_reader)` of a home marker (`disk_format::versions::read_home_marker`), or None.
+
+    The marker is `writer=<n>` and `min_reader=<n>`, one line each, then `name=value` lines that a
+    reader ignores. A build of home format F opens the home when F >= min_reader.
+    """
+    match = re.fullmatch(rb"writer=(0|[1-9][0-9]*)\nmin_reader=(0|[1-9][0-9]*)\n((?:[^\n=]+=[^\n]*\n)*)", data)
+    if match is None:
+        return None
+    writer, min_reader = int(match.group(1)), int(match.group(2))
+    if min_reader > writer or writer > 0xFFFFFFFF:
+        return None
+    return writer, min_reader
+
+
+if read_home_marker(HOME_FORMAT_BYTES) != (HOME_FORMAT, HOME_MIN_READER):
+    raise ValueError("the authoritative home format and the home marker disagree")
+if ACCEPTED_HOME_FORMAT_BYTES != f"format={HOME_FORMAT}\n".encode():
+    raise ValueError("the authoritative home format and --accepted-home-format disagree")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -122,10 +143,11 @@ def _contract():
 
 
 def marker_format(marker):
+    """The writer format of a home marker read as text, or None."""
     if marker is None:
         return None
-    first = marker.split("\n", 1)[0]
-    return int(first[len("format=") :]) if first.startswith("format=") else None
+    read = read_home_marker(marker.encode())
+    return None if read is None else read[0]
 
 
 def read_shutdown_receipt(home):
@@ -269,7 +291,8 @@ def _main():
 
 
 __all__ = [
-    "CREDENTIALS_FILE", "FORMAT", "HOME_FORMAT", "HOME_FORMAT_BYTES", "HOME_FORMAT_FILE", "LAYOUT", "NoRedirect",
+    "ACCEPTED_HOME_FORMAT_BYTES", "CREDENTIALS_FILE", "FORMAT", "HOME_FORMAT", "HOME_FORMAT_BYTES", "HOME_FORMAT_FILE",
+    "HOME_MIN_READER", "read_home_marker", "LAYOUT", "NoRedirect",
     "UnixConnection", "append_step_summary",
     "clean_local_cargo_packages", "file_sha256",
     "marker_format", "poll_until", "read_shutdown_receipt",

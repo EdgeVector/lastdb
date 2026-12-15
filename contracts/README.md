@@ -12,7 +12,8 @@ the closed-record audit of the documents, the pinned documents of relay
 protocols 1 to 3, the signing vectors and the comparison with the deployed LastDB Cloud are
 removed from CI. CI checks that each committed snapshot equals what the crates
 generate, and a changed disk format manifest or schema id comes with a higher `HOME_FORMAT`
-(`lastdb upgrade` refuses a build of another home format and leaves the home unchanged). The
+(the home marker's writer format; `HOME_MIN_READER` rises only for a change an older build would
+misread, and `lastdb upgrade` refuses a build below a home's minimum reader format). The
 text below about rules 1 and 2, frozen forms and relay compatibility describes the contracts
 before the clean slate. SDK publication has its own check below.
 
@@ -39,7 +40,8 @@ are the contract.
 
 CI regenerates each snapshot from the crates and requires byte equality. Each contract has one
 version number. Until 2026-12-14 `scripts/ci/check_contracts.py` held it to one of two rules
-against the base commit; now only `HOME_FORMAT` has a rule (it rises when a Home snapshot changes).
+against the base commit; now only `HOME_FORMAT` has a rule (it rises when a Home snapshot changes; `HOME_MIN_READER`
+rises only with a declared reason).
 
 | Contract | The two sides | Number | Snapshot | Rule |
 |---|---|---|---|---|
@@ -79,8 +81,11 @@ Who checks which number:
   speaks, which rule 2 makes possible: within one `PROTOCOL` and one `CLOUD_API_VERSION` the
   shapes a released node uses do not change. A changed relay shape is a new protocol under a new
   path prefix.
-- **A node and its home**: `lastdb upgrade` refuses a home of another `HOME_FORMAT`. A new format
-  is never opened in place; it is a move to a new home. There is no migration code.
+- **A node and its home**: the home marker states a writer format and a minimum reader format. A
+  build opens a home when its `HOME_FORMAT` is at least the home's minimum reader format, and
+  `lastdb upgrade` refuses any other build. A stored addition raises only `HOME_FORMAT` and needs
+  no move; a change an older build would misread raises `HOME_MIN_READER`, and a home that a build
+  cannot open is a move to a new home. There is no migration code.
 
 The supplementary `lastdb-api-surface.json` contains only app behavior promises and
 frozen command definitions. Read routes, capabilities, extensions and versions from

@@ -7,6 +7,7 @@ use std::io::Read as _;
 use std::path::Path;
 use std::time::Duration;
 
+use disk_format::versions::read_home_marker;
 use fold_db::storage::disk_pack::{HOME_FORMAT_FILE, RETIRED_NODE_MARKER};
 use sha2::{Digest as _, Sha256};
 
@@ -284,11 +285,18 @@ fn read_marker(path: &Path) -> Result<Option<Vec<u8>>, StageError> {
     }
 }
 
+/// The home markers of every store of the home. A store of format 24 or older holds its
+/// number in the retired marker, which is refused.
 fn collect_markers(home: &Path) -> Result<Vec<Vec<u8>>, StageError> {
-    let mut markers = Vec::new();
-    if let Some(have) = read_marker(&home.join("data").join(RETIRED_NODE_MARKER))? {
-        markers.push(have);
+    let retired = || {
+        refused(
+            "this home is of an older home format, which no build of this line opens. Copy it once into a new home with `lastdb home` of the new build: https://github.com/EdgeVector/lastdb/blob/main/docs/home-format-change.md",
+        )
+    };
+    if read_marker(&home.join("data").join(RETIRED_NODE_MARKER))?.is_some() {
+        return Err(retired());
     }
+    let mut markers = Vec::new();
     let dbs = home.join("databases");
     let entries = match fs::read_dir(&dbs) {
         Ok(entries) => entries,
@@ -303,28 +311,46 @@ fn collect_markers(home: &Path) -> Result<Vec<Vec<u8>>, StageError> {
     for entry in entries {
         let entry = entry.map_err(|e| refused(format!("cannot read databases entry: {e}")))?;
         if entry.path().is_dir() {
-            // A store of format 24 or older holds its number in the retired marker; its
-            // bytes never equal a `home-format` file, so the build is refused.
-            for name in [HOME_FORMAT_FILE, RETIRED_NODE_MARKER] {
-                if let Some(have) = read_marker(&entry.path().join("data").join(name))? {
-                    markers.push(have);
-                }
+            let data = entry.path().join("data");
+            if read_marker(&data.join(RETIRED_NODE_MARKER))?.is_some() {
+                return Err(retired());
+            }
+            if let Some(have) = read_marker(&data.join(HOME_FORMAT_FILE))? {
+                markers.push(have);
             }
         }
     }
     Ok(markers)
 }
 
-/// `lastdbd --accepted-home-format` must print every existing store marker byte for byte. A
-/// home with no marker anywhere has never started, so there is nothing to compare. Any other
-/// error reading a marker is refused: the check is never skipped on a home that has one.
+/// The home format a build says it opens: `lastdbd --accepted-home-format` prints
+/// `format=<n>` and a line feed.
+fn accepted_format(stdout: &[u8]) -> Option<u32> {
+    let digits = stdout.strip_prefix(b"format=")?.strip_suffix(b"\n")?;
+    let text = std::str::from_utf8(digits).ok()?;
+    if text.is_empty() || text.starts_with('0') || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+/// The build opens every store of the home: its home format (`lastdbd
+/// --accepted-home-format`) is at least the `min_reader` of every home marker. A home with no
+/// marker anywhere has never started, so there is nothing to compare. A marker that cannot
+/// be read or is not the marker form is refused: the check is never skipped on a home that
+/// has one.
 pub(super) fn check_home_format(dir: &Path, home: &Path) -> Result<(), StageError> {
     let markers = collect_markers(home)?;
     let received = home
         .join("received-databases")
         .try_exists()
         .map_err(|e| refused(format!("cannot inspect the old received databases: {e}")))?;
-    if markers.is_empty() && !received {
+    if received {
+        return Err(refused(
+            "this home holds the retired received-databases folder of an older home format. Copy it once into a new home with `lastdb home` of the new build: https://github.com/EdgeVector/lastdb/blob/main/docs/home-format-change.md",
+        ));
+    }
+    if markers.is_empty() {
         return Ok(());
     }
     let out = procs::run(
@@ -333,27 +359,27 @@ pub(super) fn check_home_format(dir: &Path, home: &Path) -> Result<(), StageErro
         Duration::from_secs(15),
     )
     .map_err(StageError::Refused)?;
-    if !out.ok {
+    let format = if out.ok {
+        accepted_format(&out.stdout)
+    } else {
+        None
+    };
+    let Some(format) = format else {
         return Err(refused(
-            "this build cannot say which home format it opens (no --accepted-home-format); it is refused",
+            "this build cannot say which home format it opens (`--accepted-home-format` printed no `format=<n>`); it is refused",
         ));
-    }
+    };
     for have in markers {
-        if out.stdout != have {
+        let Some(marker) = read_home_marker(&have) else {
             return Err(refused(
-                "this build opens a different home format than this home holds. A release with a new home format is never an upgrade, and this home is unchanged. To move to it, copy this home once into a new home with `lastdb home` of the new build: https://github.com/EdgeVector/lastdb/blob/main/docs/home-format-change.md",
+                "a home marker of this home is not `writer=<n>` and `min_reader=<n>`: the home is of an older home format or damaged, and this home is unchanged. Copy it once into a new home with `lastdb home` of the new build: https://github.com/EdgeVector/lastdb/blob/main/docs/home-format-change.md",
             ));
-        }
-    }
-    // 0.23.62 wrote format 16 before the default store and its key moved.
-    // Equal format markers alone would let the updater stop a working home.
-    if out.stdout.starts_with(b"format=16\n") {
-        let interim_home = read_marker(&home.join("data").join(RETIRED_NODE_MARKER))?.is_some();
-        let target = procs::version_word(&dir.join("lastdbd")).map_err(StageError::Refused)?;
-        if received || interim_home || build_matches(&target, "0.23.62") {
-            return Err(refused(
-                "incompatible 0.23.62 home layout. Keep the working installation. Choose 0.23.63 or later for a unified home. For a 0.23.62 home, copy into a separate fresh home and verify the records and files before switching. See https://lastdb.com/docs/upgrade",
-            ));
+        };
+        if !marker.opened_by(format) {
+            return Err(refused(format!(
+                "this home needs home format {} or newer and this build is home format {format}; it would misread the home, so it is refused and this home is unchanged",
+                marker.min_reader
+            )));
         }
     }
     Ok(())

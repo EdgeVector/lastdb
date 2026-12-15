@@ -14,10 +14,16 @@ removed on 2026-12-14 for the clean-slate protocol.
    (`scripts/lints/api_surface.py`).
 3. The disk format manifest holds every stored type and constant of `contracts/disk_format`
    (`scripts/lints/disk_manifest.py`).
-4. The home rule, which protects an installed home: when the disk format manifest or the
-   schema ids differ from the base commit, `HOME_FORMAT` is higher than at the base.
-   `lastdb upgrade` refuses a build of another home format and leaves the home unchanged,
-   so a changed stored shape never reaches a home through an upgrade.
+4. The home rule, which protects an installed home. The home marker states a writer format
+   (`HOME_FORMAT`) and a minimum reader format (`HOME_MIN_READER`); a build opens a home when
+   its `HOME_FORMAT` is at least the home's minimum reader format.
+   - When the disk format manifest or the schema ids differ from the base commit, `HOME_FORMAT`
+     is higher than at the base. A stored addition that an older build reads correctly raises
+     only `HOME_FORMAT`: the home is not moved, and a rollback to the older build still opens it.
+   - `HOME_MIN_READER` rises only for a change an older build would misread (or could not keep
+     correct when it writes). Each value it takes is declared in `versions.rs` with a line
+     `// min_reader <n>: <reason>`, and it rises only together with `HOME_FORMAT`.
+   - Neither number goes down.
 5. Changes to either SDK contract require fresh packages for both clients and their Rust types.
 """
 
@@ -54,6 +60,7 @@ SNAPSHOT_FILES = tuple(name for name, _ in CRATE_SNAPSHOTS) + (SURFACE_SNAPSHOT,
 HOME_FILES = ("disk-format.manifest.json", "schema-ids.json")
 HOME_VERSIONS = "contracts/disk_format/src/versions.rs"
 HOME_FORMAT_RE = re.compile(r"pub const HOME_FORMAT: u32 = ([0-9]+);")
+HOME_MIN_READER_RE = re.compile(r"pub const HOME_MIN_READER: u32 = ([0-9]+);")
 
 
 def git_show(base: str, rel_path: str) -> str | None:
@@ -61,8 +68,8 @@ def git_show(base: str, rel_path: str) -> str | None:
     return shown.stdout if shown.returncode == 0 else None
 
 
-def home_format(text: str | None) -> int | None:
-    match = HOME_FORMAT_RE.search(text or "")
+def home_format(text: str | None, pattern: re.Pattern[str] = HOME_FORMAT_RE) -> int | None:
+    match = pattern.search(text or "")
     return int(match[1]) if match else None
 
 
@@ -115,7 +122,40 @@ def check_snapshot_equality(generated_dir: Path) -> bool:
 
 
 def check_home_rule(base: str) -> bool:
-    """A changed stored shape needs a higher HOME_FORMAT than the base commit has."""
+    """A changed stored shape needs a higher HOME_FORMAT; a higher HOME_MIN_READER needs a reason."""
+    base_text = git_show(base, HOME_VERSIONS)
+    path = Path(HOME_VERSIONS)
+    text = path.read_text(encoding="utf-8") if path.is_file() else None
+    before, now = home_format(base_text), home_format(text)
+    reader_before = home_format(base_text, HOME_MIN_READER_RE)
+    reader_now = home_format(text, HOME_MIN_READER_RE)
+    if now is None or reader_now is None:
+        print(f"::error::{HOME_VERSIONS} has no HOME_FORMAT or no HOME_MIN_READER")
+        return False
+    ok = True
+    if reader_now > now:
+        print(f"::error::HOME_MIN_READER {reader_now} is above HOME_FORMAT {now}")
+        ok = False
+    if not re.search(rf"^\s*//\s*min_reader {reader_now}: \S", text, re.MULTILINE):
+        print(
+            f"::error::HOME_MIN_READER is {reader_now} but {HOME_VERSIONS} declares no reason for it. "
+            f"Add a line `// min_reader {reader_now}: <the change an older build would misread>`."
+        )
+        ok = False
+    if before is None:
+        print(f"home rule: {base} has no HOME_FORMAT; first baseline")
+        return ok
+    if now < before or (reader_before is not None and reader_now < reader_before):
+        print(f"::error::the home format went down: HOME_FORMAT {before} -> {now}, "
+              f"HOME_MIN_READER {reader_before} -> {reader_now}")
+        return False
+    if reader_before is not None and reader_now > reader_before:
+        if now <= before:
+            print(f"::error::HOME_MIN_READER rose {reader_before} -> {reader_now} but HOME_FORMAT stayed {now}")
+            ok = False
+        else:
+            print(f"home rule: HOME_MIN_READER rose {reader_before} -> {reader_now}: a home moves to this build "
+                  "and an older build no longer opens it")
     changed = [
         name for name in HOME_FILES
         if git_show(base, f"contracts/snapshots/{name}")
@@ -123,22 +163,17 @@ def check_home_rule(base: str) -> bool:
     ]
     if not changed:
         print("home rule: the disk format manifest and the schema ids are unchanged")
-        return True
-    before = home_format(git_show(base, HOME_VERSIONS))
-    path = Path(HOME_VERSIONS)
-    now = home_format(path.read_text(encoding="utf-8") if path.is_file() else None)
-    if before is None:
-        print(f"home rule: {base} has no HOME_FORMAT; first baseline")
-        return True
-    if now is None or now <= before:
+        return ok
+    if now <= before:
         print(
             f"::error::{', '.join(changed)} changed but HOME_FORMAT is {now} (base {before}). "
-            f"Raise HOME_FORMAT in {HOME_VERSIONS}: `lastdb upgrade` then refuses this build on an "
-            "installed home and leaves the home unchanged."
+            f"Raise HOME_FORMAT in {HOME_VERSIONS}. A stored addition that an older build reads "
+            "correctly raises HOME_FORMAT only; raise HOME_MIN_READER too, with a declared reason, "
+            "only when an older build would misread the change."
         )
         return False
     print(f"home rule: {', '.join(changed)} changed and HOME_FORMAT rose {before} -> {now}")
-    return True
+    return ok
 
 
 def run_gate(cmd: list[str], name: str) -> bool:

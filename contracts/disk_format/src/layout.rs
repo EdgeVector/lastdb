@@ -177,8 +177,9 @@ manifest_consts! {
     pub const LAYOUT_FILE: &str = "layout";
     /// Temp file used when staging `LAYOUT_FILE`.
     pub const STAGED_LAYOUT_FILE: &str = ".layout.tmp";
-    /// The home format of this store; its bytes are `versions::HOME_FORMAT_BYTES`. Local to
-    /// the home: never in a snapshot. A restore writes the restoring build's own.
+    /// The home marker of this store: `versions::HomeMarker`, the writer format and the minimum
+    /// reader format. Local to the home: never in a snapshot. A restore writes the restoring
+    /// build's own (`versions::HOME_FORMAT_BYTES`).
     pub const HOME_FORMAT_FILE: &str = "home-format";
     /// Temp file used when staging `HOME_FORMAT_FILE`.
     pub const STAGED_HOME_FORMAT_FILE: &str = ".home-format.tmp";

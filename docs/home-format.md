@@ -160,7 +160,9 @@ not decided (`designs/one-database-type.md`, section 9).
                              database, one this node made and one it received differ only in their ids
       data/                  the store
         layout                   [S] 15 bytes `lastdb-store 1\n`: the snapshot layout, never the home format
-        home-format                  10 bytes `format=26\n`: the home format; local, never in a snapshot.
+        home-format                  the home marker `writer=33\nmin_reader=33\n`: the newest home format
+                                     that wrote the home and the oldest that may open it; later
+                                     `name=value` lines are ignored. Local, never in a snapshot.
                                      A restore writes the restoring build's own
         records/                     the records store (opened logged)
           store                  [S] 64-byte clear descriptor: magic, store id, CRC
@@ -622,7 +624,7 @@ Only the first one is the disk format; the complete canonical table lives in
 
 | Number | Where | What it versions |
 |---|---|---|
-| 26 | `HOME_FORMAT`, the `home-format` file, `lastdb status` | The home as a whole (20 to 22 held signed entries in earlier forms of the frame; 17 still had stored types that took an unknown or a missing member, and rows without a `disk_format` type; 16 read older forms of its own files; 15 was the layout with `data/` and `received-databases/`; no build reads either) |
+| 33 | `HOME_FORMAT` and `HOME_MIN_READER`, the `home-format` file (`writer=`, `min_reader=`), `lastdb status` | The home as a whole. A build of format F opens a home whose `min_reader` is at most F; a stored addition raises only `HOME_FORMAT`, and only a change an older build would misread raises `HOME_MIN_READER` (33: the marker became two numbers; before 33 it was one `format=<n>` line, compared byte for byte) (20 to 22 held signed entries in earlier forms of the frame; 17 still had stored types that took an unknown or a missing member, and rows without a `disk_format` type; 16 read older forms of its own files; 15 was the layout with `data/` and `received-databases/`; no build reads either) |
 | v2 | `store`, `.run` | The run file engine (laststore) |
 | v1 | `layout` | The name of the marker file |
 | 3 | `RECORD_VALUE_VERSION` | The encoding of one record value |
@@ -636,11 +638,14 @@ Only the first one is the disk format; the complete canonical table lives in
 
 ## Compatibility after distribution
 
-Once a build is distributed, a later build that reports the same home format
-must be able to open and decrypt homes written by supported builds of that
-format. If a layout, codec or key derivation change breaks that promise, raise
-`HOME_FORMAT` and the number in `RECORD_NODE_BYTES` together before distributing
-the change. Record the supported copy procedure here.
+Once a build is distributed, every later build must open and decrypt homes
+whose `min_reader` it meets, and every earlier build of format at least that
+`min_reader` must read what the later build stored without misreading it. A
+stored addition that an older build ignores correctly raises `HOME_FORMAT` only.
+If a layout, codec or key derivation change breaks that promise, raise
+`HOME_MIN_READER` with `HOME_FORMAT`, and declare why in `versions.rs`
+(`// min_reader <n>: <reason>`; `scripts/ci/check_contracts.py` asks for it),
+before distributing the change. Record the supported copy procedure here.
 
 The format-16 exception is [Homebrew 0.23.62](https://github.com/EdgeVector/homebrew-lastdb/pull/217).
 It used the earlier default-store path and encryption keys with the same marker.

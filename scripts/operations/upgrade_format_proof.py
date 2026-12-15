@@ -18,20 +18,28 @@ IGNORED_TOP_DIRS = frozenset({"upgrade", "logs"})
 
 
 def bump_source():
-    """Edit source constants so the next build targets the next home and registry formats."""
+    """Edit source constants so the next build has the next home format, with a minimum reader
+    format raised to it (a change an older build would misread), and the next registry format."""
     text = VERSIONS_FILE.read_text()
-    text, fmt_n = re.subn(
-        r"(HOME_FORMAT:\s*u32\s*=\s*)(\d+);",
-        lambda m: f"{m.group(1)}{int(m.group(2)) + 1};",
+    for name in ("HOME_FORMAT", "HOME_MIN_READER"):
+        text, count = re.subn(
+            rf"(\b{name}:\s*u32\s*=\s*)(\d+);",
+            lambda m: f"{m.group(1)}{int(m.group(2)) + 1};",
+            text,
+        )
+        require(count == 1, f"{VERSIONS_FILE}: expected 1 {name}: u32 = <n>;")
+    text, bytes_n = re.subn(
+        r'(HOME_FORMAT_BYTES:\s*&\[u8\]\s*=\s*b"writer=)(\d+)(\\nmin_reader=)(\d+)(\\n")',
+        lambda m: f"{m.group(1)}{int(m.group(2)) + 1}{m.group(3)}{int(m.group(4)) + 1}{m.group(5)}",
         text,
     )
-    require(fmt_n == 1, f"{VERSIONS_FILE}: expected 1 HOME_FORMAT: u32 = <n>;")
-    text, bytes_n = re.subn(
-        r'(HOME_FORMAT_BYTES:\s*&\[u8\]\s*=\s*b"format=)(\d+)(\\n")',
+    require(bytes_n == 1, f"{VERSIONS_FILE}: expected 1 HOME_FORMAT_BYTES writer=<n>\\nmin_reader=<n>\\n")
+    text, accepted_n = re.subn(
+        r'(ACCEPTED_HOME_FORMAT_BYTES:\s*&\[u8\]\s*=\s*b"format=)(\d+)(\\n")',
         lambda m: f"{m.group(1)}{int(m.group(2)) + 1}{m.group(3)}",
         text,
     )
-    require(bytes_n == 1, f"{VERSIONS_FILE}: expected 1 HOME_FORMAT_BYTES format=<n>\\n")
+    require(accepted_n == 1, f"{VERSIONS_FILE}: expected 1 ACCEPTED_HOME_FORMAT_BYTES format=<n>\\n")
     text, reg_n = re.subn(
         r"(REGISTRY_FORMAT:\s*u32\s*=\s*)(\d+);",
         lambda m: f"{m.group(1)}{int(m.group(2)) + 1};",
@@ -84,28 +92,49 @@ def _version_of(folder: Path) -> str:
     return done.stdout.split()[-1]
 
 
-def prove_format_guard(host, base: Path, next_format: Path, note: str, results: list[str]):
-    """Prove `upgrade --pair` refuses a different format and `lastdbd` does not touch a stopped old home."""
-    say("2b. lastdb upgrade --pair to a different home format refuses without mutating the home")
-    before = snapshot_tree(host.home)
-    before_link = host.link("current")
-    base_version = _version_of(base)
-    done = host.lastdb(base, "upgrade", "--pair", str(next_format), "--json")
-    require(done.returncode == 2, f"upgrade --pair exited {done.returncode}, not 2 (refused)")
-    last = host.history()[-1]
-    require(
-        last["result"] == "refused"
-        and last["step"] == "download"
-        and "different home format" in last["detail"]
-        and "lastdb home" in last["detail"],
-        f"history says {last!r}",
-    )
-    require(host.link("current") == before_link, f"current changed to {host.link('current')}")
-    require(running_build(host.sock) == base_version, "the base build is no longer running")
-    require(read_record(host.sock)["note"] == note, "the known record changed after format refusal")
-    after = snapshot_tree(host.home)
-    require(after == before, f"upgrade --pair mutated the home: {_diff_summary(before, after)}")
-    results.append("2b upgrade to a different home format refused at step download (exit 2), home unchanged: ok")
+def _store_markers(home: Path) -> list[Path]:
+    return sorted((home / "databases").glob("*/data/home-format"))
+
+
+def prove_format_guard(host, base: Path, lower: Path, next_format: Path, note: str, results: list[str]):
+    """Prove `upgrade --pair` refuses a build below the home's minimum reader format, and
+    `lastdbd` of the next format does not touch a stopped old home."""
+    say("2b. lastdb upgrade --pair to a build below the home's minimum reader format refuses without mutating the home")
+    markers = _store_markers(host.home)
+    require(markers, "the home has no home marker")
+    saved = {path: path.read_bytes() for path in markers}
+    accepted = subprocess.run([str(lower / "lastdbd"), "--accepted-home-format"], capture_output=True,
+                              timeout=30, check=True).stdout
+    found = re.fullmatch(rb"format=([1-9][0-9]*)\n", accepted)
+    require(found is not None, f"--accepted-home-format printed {accepted!r}")
+    raised = int(found[1]) + 1
+    # What a build of the next format writes after a change an older build would misread.
+    for path in markers:
+        path.write_bytes(f"writer={raised}\nmin_reader={raised}\n".encode())
+    try:
+        before = snapshot_tree(host.home)
+        before_link = host.link("current")
+        base_version = _version_of(base)
+        done = host.lastdb(base, "upgrade", "--pair", str(lower), "--json")
+        require(done.returncode == 2, f"upgrade --pair exited {done.returncode}, not 2 (refused)")
+        last = host.history()[-1]
+        require(
+            last["result"] == "refused"
+            and last["step"] == "download"
+            and f"needs home format {raised} or newer" in last["detail"],
+            f"history says {last!r}",
+        )
+        require(host.link("current") == before_link, f"current changed to {host.link('current')}")
+        require(running_build(host.sock) == base_version, "the base build is no longer running")
+        require(read_record(host.sock)["note"] == note, "the known record changed after format refusal")
+        after = snapshot_tree(host.home)
+        require(after == before, f"upgrade --pair mutated the home: {_diff_summary(before, after)}")
+    finally:
+        for path, data in saved.items():
+            path.write_bytes(data)
+    require(all(path.read_bytes() == data for path, data in saved.items()), "the home markers were not put back")
+    results.append(f"2b upgrade to a format-{raised - 1} build of a home whose minimum reader format is {raised} "
+                   "refused at step download (exit 2), home unchanged: ok")
 
     say("2c. next-format lastdbd refuses a stopped previous-format home with zero disk mutation")
     stopped_home = host.root / "stopped-old-home"

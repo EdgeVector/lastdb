@@ -1,13 +1,38 @@
 # Move your home to a new home format
 
 LastDB never converts a home in place, and no build reads two home formats.
-When a release changes the home format, `lastdb upgrade` refuses it and your
-current build keeps serving your data, unchanged. To move to the new release,
-you copy your data once into a new home: the old build keeps running on the old
-home, the new build runs on a new home, and `lastdb home` reads one and writes
-the other through their normal sockets.
 
-`lastdb upgrade` says this when it refuses a release:
+Most releases never need this page. Each store of a home has a marker,
+`databases/<id>/data/home-format`, with two numbers:
+
+```
+writer=33
+min_reader=33
+```
+
+`writer` is the newest home format that wrote the home, and `min_reader` is the
+oldest home format that may open it. A build opens the home when its own home
+format is at least `min_reader`, and on open it raises the two numbers to its
+own, never lowering either. A release that only adds to what a home stores
+raises `writer` alone: `lastdb upgrade` installs it as usual, and a rollback to
+the older build still opens the home. Only a change that an older build would
+misread raises `min_reader`. That is the SQLite read and write version rule.
+`lastdbd --accepted-home-format` prints a build's home format (`format=33`),
+and `lastdb upgrade` refuses a build whose format is below the `min_reader` of
+any store of the home:
+
+```
+this home needs home format 34 or newer and this build is home format 33; it would misread the home, so it is refused and this home is unchanged
+```
+
+A home whose marker is the single `format=<n>` line of home format 32 or
+older is a home of another format: no build of format 33 or later opens it, and
+`lastdb upgrade` refuses to move it. When a release raises the home format past
+what your home can open this way, you copy your data once into a new home: the old
+build keeps running on the old home, the new build runs on a new home, and
+`lastdb home` reads one and writes the other through their normal sockets.
+
+`lastdb upgrade` of a home format 32 build says this when it refuses such a release:
 
 ```
 this build opens a different home format than this home holds. A release with a new home format is never an upgrade.

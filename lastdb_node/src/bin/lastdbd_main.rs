@@ -345,13 +345,13 @@ fn run() -> Result<(), String> {
     serve_node(rt, &home, cli.socket_path)
 }
 
-/// `lastdbd --accepted-home-format`: print the exact node marker bytes this build
-/// opens. `main` answers it as the first argument before logging, the home, any
+/// `lastdbd --accepted-home-format`: print this build's home format, `format=<n>` and a
+/// line feed. It opens a home whose marker says `min_reader` is at most `n`. `main` answers it as the first argument before logging, the home, any
 /// lock and the environment are touched, so it works while another node serves
 /// the home. `run` answers it in any other position, so the flag never boots a node.
 fn print_accepted_home_format() -> std::io::Result<()> {
     let mut out = std::io::stdout().lock();
-    out.write_all(fold_db::storage::disk_pack::HOME_FORMAT_BYTES)?;
+    out.write_all(fold_db::storage::disk_pack::ACCEPTED_HOME_FORMAT_BYTES)?;
     out.flush()
 }
 

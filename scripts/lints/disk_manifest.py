@@ -2,7 +2,7 @@
 """The disk format manifest names every stored type and every constant of `contracts/disk_format`.
 
 The manifest (`contracts/snapshots/disk-format.manifest.json`) is the Home contract's snapshot,
-and `HOME_FORMAT` moves when it changes. That rule covers a stored shape only when the shape is
+and `HOME_FORMAT` (the home marker's writer format) moves when it changes. That rule covers a stored shape only when the shape is
 in the manifest. The crate builds the manifest from its own items; this check reads the source
 and refuses an item the manifest does not hold:
 

@@ -1,14 +1,16 @@
 //! The marker files of a store: the `layout` marker (the snapshot layout of the store files)
-//! and the local `home-format` file, and the refusal of a retired home.
+//! and the local `home-format` file (the home marker: a writer format and a minimum reader
+//! format, `disk_format::versions::HomeMarker`), and the refusal of a retired home.
 
 use super::run_node::{bad_admission, open_nofollow_read};
 use super::{StorageError, StorageResult};
 use crate::storage::format::{
-    HOME_FORMAT_BYTES, HOME_FORMAT_FILE, LAYOUT_FILE, RECORD_PROFILE, RETIRED_NODE_MARKER,
-    RETIRED_SHARED_DIR,
+    HOME_FORMAT, HOME_FORMAT_FILE, LAYOUT_FILE, RECORD_PROFILE, RETIRED_NODE_MARKER,
+    RETIRED_SHARED_DIR, STAGED_HOME_FORMAT_FILE,
 };
-use std::fs;
-use std::io::Read;
+use disk_format::versions::{read_home_marker, HOME_MARKER_MAX_BYTES};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
 use std::path::Path;
 
 fn refuse_retired_home(root: &Path) -> StorageResult<()> {
@@ -32,22 +34,48 @@ fn read_marker(path: &Path, what: &str) -> StorageResult<Vec<u8>> {
         return Err(bad_admission(&format!("the {what} is not a regular file")));
     }
     let mut bytes = Vec::new();
-    marker.take(129).read_to_end(&mut bytes)?;
+    marker
+        .take(HOME_MARKER_MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
-/// The home format of a store this build opens: `home-format` holds this build's number.
-/// The file is local to the home; a snapshot never holds it.
+/// Admit the home marker of a store this build opens, and raise it to this build.
+///
+/// The marker states a writer format and a minimum reader format. This build opens the home
+/// when its own [`HOME_FORMAT`] is at least the minimum reader format; an older build that is
+/// still a reader of the home (a rollback) opens it too. On open the marker is raised to
+/// `writer = max(writer, HOME_FORMAT)` and `min_reader = max(min_reader, HOME_MIN_READER)`
+/// with a staged write and a rename; nothing lowers either number. The file is local to the
+/// home; a snapshot never holds it.
 pub(super) fn require_home_format(root: &Path) -> StorageResult<()> {
     refuse_retired_home(root)?;
     let bytes = read_marker(&root.join(HOME_FORMAT_FILE), "home format file")?;
-    (bytes.as_slice() == HOME_FORMAT_BYTES)
-        .then_some(())
-        .ok_or_else(|| {
-            bad_admission(
-                "the store is of another home format; a release with a new home format is never an upgrade: copy the home once into a new home with `lastdb home` of this build",
-            )
-        })
+    let Some(marker) = read_home_marker(&bytes) else {
+        return Err(bad_admission(
+            "the home marker is not `writer=<n>` and `min_reader=<n>`: the store is of an older home format or damaged; copy the home once into a new home with `lastdb home` of this build",
+        ));
+    };
+    if !marker.opened_by(HOME_FORMAT) {
+        return Err(bad_admission(&format!(
+            "the home needs home format {} or newer and this LastDB is home format {HOME_FORMAT}; install a newer LastDB",
+            marker.min_reader
+        )));
+    }
+    let raised = marker.after_open();
+    if raised != marker {
+        let staged = root.join(STAGED_HOME_FORMAT_FILE);
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&staged)?;
+        file.write_all(&raised.to_bytes())?;
+        file.sync_all()?;
+        fs::rename(&staged, root.join(HOME_FORMAT_FILE))?;
+        File::open(root)?.sync_all()?;
+    }
+    Ok(())
 }
 
 /// The snapshot layout of the store files: the `layout` marker. Another layout number needs

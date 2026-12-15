@@ -20,6 +20,7 @@ use lastdb_model::record_value::MAX_RECORD_BYTES;
 
 pub const HOME_FORMAT: u32 = disk_format::versions::HOME_FORMAT;
 pub const HOME_FORMAT_BYTES: &[u8] = disk_format::versions::HOME_FORMAT_BYTES;
+pub const ACCEPTED_HOME_FORMAT_BYTES: &[u8] = disk_format::versions::ACCEPTED_HOME_FORMAT_BYTES;
 pub const LAYOUT_BYTES: &[u8] = disk_format::versions::LAYOUT_BYTES;
 pub const RETIRED_SHARED_DIR: &str = disk_format::layout::RETIRED_SHARED_DIR;
 pub(in crate::storage) const RECORD_PROFILE: u16 = disk_format::versions::RECORD_PROFILE;

@@ -92,11 +92,11 @@ def inspect(candidate, pinned):
         return subprocess.check_output([str(pair / "lastdbd"), flag], timeout=30)
 
     versions = json.loads(FORMAT_MANIFEST.read_bytes())["versions"]
-    marker = bytes.fromhex(versions["HOME_FORMAT_BYTES"]["hex"])
+    marker = bytes.fromhex(versions["ACCEPTED_HOME_FORMAT_BYTES"]["hex"])
     require(query(pinned, "--accepted-home-format") == PINNED_MARKER,
             "pinned nightly marker differs from the format it was pinned for")
     require(query(candidate, "--accepted-home-format") == marker,
-            "candidate marker differs from the canonical disk format")
+            "candidate --accepted-home-format differs from the canonical disk format")
     same = marker == PINNED_MARKER
     require(same or home_format(marker) > home_format(PINNED_MARKER),
             "a changed home marker must raise the home format number")

@@ -172,7 +172,10 @@ their clean core memory publication before the ack. No collection timer delays t
   No storage opt-in or `LASTDB_RESIDENT_MODE` choice selects the serving path.
 - Empty homes initialize in the current format: `HOME_FORMAT`, `RECORD_NODE_BYTES` and `RECORD_PROFILE` in
   `fold_db/crates/core/src/storage/format.rs` (scripts read `scripts/harness.py`).
-  This program opens only that format. A format change copies records from the old home into a fresh home.
+  The home marker states a writer format and a minimum reader format (`HOME_MIN_READER`); this program
+  opens a home whose minimum reader format is at most its `HOME_FORMAT`. A stored addition raises only
+  `HOME_FORMAT`. A change an older build would misread raises `HOME_MIN_READER` (with a declared reason)
+  and means a copy of the records from the old home into a fresh home.
   Startup refuses a stored schema that does not own its values. Startup does not convert data.
 - Dead-code passes use a compiler cascade and a zero-reference scan. Nothing
   else counts as proof.
