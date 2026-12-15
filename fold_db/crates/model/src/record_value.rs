@@ -6,7 +6,7 @@ use crate::portable_mutation::record_replacement::{
 };
 use crate::portable_mutation::{Position, Stamp};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use disk_format::dto_store::StoredRecordRow;
+use disk_format::dto_store::{StoredRecordRow, UnknownMembers};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -110,6 +110,8 @@ pub struct StoredRecord {
     pub file_version: Option<Position>,
     pub inline_file: Option<FileMarker>,
     pub deleted: bool,
+    /// Members of the stored row this build does not know. A rewrite keeps them.
+    pub extra: UnknownMembers,
 }
 
 impl StoredRecord {
@@ -138,6 +140,7 @@ impl StoredRecord {
             file_version,
             inline_file: value.inline_file,
             deleted: false,
+            extra: before.map(|r| r.extra.clone()).unwrap_or_default(),
         }
     }
 
@@ -181,6 +184,7 @@ impl StoredRecord {
             file_version: None,
             inline_file: None,
             deleted: true,
+            extra: UnknownMembers::new(),
         }
     }
 
@@ -198,6 +202,7 @@ impl StoredRecord {
             file_version,
             inline_file,
             deleted: _,
+            extra,
         } = self.authors_in_meta();
         let row = StoredRecordRow {
             v,
@@ -208,6 +213,7 @@ impl StoredRecord {
             file,
             file_version,
             inline_file,
+            extra,
         };
         serde_json::to_vec(&row).map_err(|e| RecordValueError::Format(e.to_string()))
     }
@@ -222,6 +228,7 @@ impl StoredRecord {
             file,
             file_version,
             inline_file,
+            extra,
         } = serde_json::from_slice(bytes).map_err(|e| RecordValueError::Format(e.to_string()))?;
         let mut record = Self {
             v,
@@ -235,6 +242,7 @@ impl StoredRecord {
             file_version,
             inline_file,
             deleted: false,
+            extra,
         };
         record.authors_from_meta();
         record.validate_structure()?;

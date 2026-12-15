@@ -11,16 +11,70 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::dto_store::{InlineFileRow, KeyValueRow, RecordMetadataRow};
+use crate::dto_store::{InlineFileRow, KeyValueRow, RecordMetadataRow, UnknownMembers};
 
 /// Last-writer replay order stamp stored under `metadata/signed-replay-{winner,file-winner,inline-winner,delete-winner,drop-winner}:...`.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+///
+/// Equality and order are of the four known members only, in their declared order: the
+/// unknown members a newer build wrote are kept but never decide a winner.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct ReplayStampRow {
     pub ordering_ms: u64,
     pub writer_key: String,
     pub writer_device: String,
     pub writer_seq: u64,
+    /// Members this build does not know, kept through every rewrite of the row.
+    #[serde(flatten)]
+    pub extra: UnknownMembers,
+}
+
+impl ReplayStampRow {
+    /// A stamp with no unknown members.
+    #[must_use]
+    pub fn new(
+        ordering_ms: u64,
+        writer_key: String,
+        writer_device: String,
+        writer_seq: u64,
+    ) -> Self {
+        Self {
+            ordering_ms,
+            writer_key,
+            writer_device,
+            writer_seq,
+            extra: UnknownMembers::new(),
+        }
+    }
+
+    fn known(&self) -> (u64, &str, &str, u64) {
+        (
+            self.ordering_ms,
+            &self.writer_key,
+            &self.writer_device,
+            self.writer_seq,
+        )
+    }
+}
+
+impl PartialEq for ReplayStampRow {
+    fn eq(&self, other: &Self) -> bool {
+        self.known() == other.known()
+    }
+}
+
+impl Eq for ReplayStampRow {}
+
+impl PartialOrd for ReplayStampRow {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ReplayStampRow {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.known().cmp(&other.known())
+    }
 }
 
 /// First write of a record's current live epoch (`metadata/signed-replay-created:record:<hash>`)
@@ -60,6 +114,9 @@ pub struct SavedReplayFieldsRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "InlineFileRow"))]
     pub inline_file: Option<InlineFileRow>,
+    /// Members this build does not know, kept through every rewrite of the row.
+    #[serde(flatten)]
+    pub extra: UnknownMembers,
 }
 
 /// Phase of an alternate-key background index work row (`records/ak:<WORK_ID>:<key_id>\0`).
@@ -94,6 +151,9 @@ pub struct KeyWorkRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
     pub total: Option<u64>,
+    /// Members this build does not know, kept through every rewrite of the row.
+    #[serde(flatten)]
+    pub extra: UnknownMembers,
 }
 
 impl KeyWorkRow {
@@ -130,6 +190,7 @@ impl KeyWorkRow {
             after: None,
             done: 0,
             total: None,
+            extra: UnknownMembers::new(),
         }
     }
 }

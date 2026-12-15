@@ -242,6 +242,10 @@ impl InlineFileRow {
     }
 }
 
+/// Members of a stored row that this build does not know. A row type that carries them keeps
+/// them through every rewrite (`snapshot::LEVELS`); a new row has none.
+pub type UnknownMembers = BTreeMap<String, Value>;
+
 /// Record value row stored under `records/rk:<schema>:<key>` (version `v = 3`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -266,6 +270,9 @@ pub struct StoredRecordRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "FileMarkerRow"))]
     pub inline_file: Option<FileMarkerRow>,
+    /// Members this build does not know, kept through every rewrite of the row.
+    #[serde(flatten)]
+    pub extra: UnknownMembers,
 }
 
 /// Applied delete tombstone stored under `records/ad:<schema>:<key>`.

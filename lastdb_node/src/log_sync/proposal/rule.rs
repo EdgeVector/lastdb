@@ -52,6 +52,7 @@ impl Expect {
                 writer_key: stamp.writer_key,
                 writer_device: stamp.writer_device,
                 writer_seq: stamp.writer_seq,
+                extra: Default::default(),
             })),
         }
     }

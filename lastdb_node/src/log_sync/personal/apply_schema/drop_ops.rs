@@ -294,6 +294,7 @@ pub(super) fn zero_fence_stamp() -> ReplayStamp {
         writer_key: String::new(),
         writer_device: String::new(),
         writer_seq: 0,
+        extra: Default::default(),
     }
 }
 

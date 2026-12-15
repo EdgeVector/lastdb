@@ -50,6 +50,11 @@ pub struct DeclarativeSchemaDefinition {
     pub identity_hash_algo_version: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_app_id: Option<String>,
+    /// Members of the stored schema row this build does not know
+    /// (`disk_format::dto_store::UnknownMembers`). Kept from the row it was read from and
+    /// written back with it; never on the wire, in equality or in the identity hash.
+    #[serde(skip)]
+    pub extra: disk_format::dto_store::UnknownMembers,
 }
 
 impl DeclarativeSchemaDefinition {
