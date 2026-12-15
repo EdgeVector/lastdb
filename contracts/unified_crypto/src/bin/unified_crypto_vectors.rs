@@ -20,10 +20,22 @@ use unified_crypto::{
     SEAL_TO_KEY, WRAPPER,
 };
 
-/// A nonce and a one-time secret for the seals this program makes itself. They are fixed: the
-/// program proves that a seal opens again, and keeps nothing it seals.
-const NONCE: [u8; 12] = [0x4e; 12];
-const ONE_TIME_SECRET: [u8; 32] = [0x53; 32];
+/// Fresh random bytes from the system, for the nonce and the one-time secret of the seals this
+/// program makes itself. The library of the crate draws no randomness; this program gives it.
+#[allow(
+    clippy::disallowed_types,
+    reason = "a program reads the system's random bytes; the library of the crate does not"
+)]
+fn random<const N: usize>() -> [u8; N] {
+    use std::io::Read as _;
+    let mut bytes = Vec::with_capacity(N);
+    std::fs::File::open("/dev/urandom")
+        .and_then(|source| source.take(N as u64).read_to_end(&mut bytes))
+        .expect("the system gives random bytes");
+    bytes
+        .try_into()
+        .unwrap_or_else(|_| panic!("the system gave fewer than {N} random bytes"))
+}
 
 fn text<'a>(vector: &'a Value, member: &str) -> &'a str {
     vector[member]
@@ -109,7 +121,7 @@ fn check_sealed(document: &Value) -> usize {
             open(&key, b"other bound data", &sealed).is_err(),
             "bound: {name}"
         );
-        let fresh = seal(&key, &bound, &plain, NONCE).expect("seal");
+        let fresh = seal(&key, &bound, &plain, random()).expect("seal");
         assert!(fresh.len() == sealed.len(), "fresh length: {name}");
         assert!(
             open(&key, &bound, &fresh).expect("a fresh seal opens") == plain,
@@ -147,7 +159,7 @@ fn check_to_a_key(document: &Value) -> usize {
             "key: {name}"
         );
         let fresh =
-            seal_to_key(&public, &bound, &plain, ONE_TIME_SECRET, NONCE).expect("seal to a key");
+            seal_to_key(&public, &bound, &plain, random(), random()).expect("seal to a key");
         assert!(
             open_to_key(&recipient, &bound, &fresh).expect("a fresh seal to a key opens") == plain,
             "fresh: {name}"
