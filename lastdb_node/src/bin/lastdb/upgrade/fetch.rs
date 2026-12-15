@@ -198,8 +198,9 @@ pub(super) fn load_channel_list(
 ) -> Result<NodeList, ListError> {
     let keys = pinned_keys(env).map_err(ListError::Refused)?;
     let base = node_index_url_for(env).trim_end_matches('/').to_owned();
-    if !base.starts_with("https://") {
-        let message = "the release list URL must use HTTPS";
+    // HTTPS for the published tree; file:// for a CI-pinned local tree (same shape).
+    if !(base.starts_with("https://") || base.starts_with("file://")) {
+        let message = "the release list URL must use HTTPS or file://";
         let message = if base.is_empty() {
             lastdb_node::profile::endpoints::note_rejected_dev_config(env, message)
         } else {
@@ -243,10 +244,13 @@ pub(super) fn load_channel_list(
 }
 
 async fn fetch_pair(base: &str, channel: &str, target: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
-    let client = crate::app_registry_index::registry_http_client()?;
     let (list, signature) = lastdb_cloud_api::node_release::list_object_paths(channel, target);
-    let url = format!("{base}/{list}");
     let shown = format!("node list {channel}/{target}");
+    if let Some(root) = base.strip_prefix("file://") {
+        return read_local_pair(root, &list, &signature, &shown);
+    }
+    let client = crate::app_registry_index::registry_http_client()?;
+    let url = format!("{base}/{list}");
     let bytes = crate::app_registry_index::fetch_url_capped(client, &url, &shown, MAX_OBJECT_BYTES)
         .await
         .map_err(|e| {
@@ -264,4 +268,31 @@ async fn fetch_pair(base: &str, channel: &str, target: &str) -> Result<(Vec<u8>,
     )
     .await?;
     Ok((bytes, sig))
+}
+
+fn read_local_pair(
+    root: &str,
+    list: &str,
+    signature: &str,
+    shown: &str,
+) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let root = std::path::Path::new(root);
+    let read = |name: &str, label: &str| {
+        let path = root.join(name);
+        let bytes = fs::read(&path).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                format!("the release list is absent: {label} is missing")
+            } else {
+                format!("cannot read {label}: {e}")
+            }
+        })?;
+        if bytes.len() as u64 > MAX_OBJECT_BYTES {
+            return Err(format!("{label} is larger than 1 MiB"));
+        }
+        Ok(bytes)
+    };
+    Ok((
+        read(list, shown)?,
+        read(signature, &format!("{shown} signature"))?,
+    ))
 }

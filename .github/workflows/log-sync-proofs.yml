@@ -625,13 +625,16 @@ jobs:
           proof=scripts/operations/dev_session_quickstart.py
           key="$RUNNER_TEMP/quickstart-index-key"
           default_index="$RUNNER_TEMP/dependency-default-index"
+          node_index="$RUNNER_TEMP/quickstart-node-index"
           config=lastdb_node/environments.json
           backup="$RUNNER_TEMP/quickstart-original-environments.json"
           cp "$config" "$backup"
           trap 'cp "$backup" "$config"' EXIT
-          # Rebuild a CI-only CLI and daemon with a signed local default catalog.
+          # Rebuild a CI-only CLI and daemon with a signed local default catalog
+          # and a local node/v2 tree (PROD /node/v2 is empty until a list publish).
           # Managed installs still run the production-style trust and signature checks.
-          "$python" "$proof" --catalog-key "$key" --default-index "$default_index" --configure "$config"
+          "$python" "$proof" --catalog-key "$key" --default-index "$default_index" \
+            --node-index "$node_index" --configure "$config"
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
           cp "$backup" "$config"
       - name: Follow the developer guide and install the signed local listing
@@ -669,8 +672,12 @@ jobs:
           if [[ -d "$RUNNER_TEMP/dependency-default-index" ]]; then
             rm -r "$RUNNER_TEMP/dependency-default-index" || cleanup_rc=1
           fi
+          if [[ -d "$RUNNER_TEMP/quickstart-node-index" ]]; then
+            rm -r "$RUNNER_TEMP/quickstart-node-index" || cleanup_rc=1
+          fi
           test ! -e "$RUNNER_TEMP/quickstart-index-key" || cleanup_rc=1
           test ! -e "$RUNNER_TEMP/dependency-default-index" || cleanup_rc=1
+          test ! -e "$RUNNER_TEMP/quickstart-node-index" || cleanup_rc=1
           exit "$cleanup_rc"
 
   pairing_proof:
