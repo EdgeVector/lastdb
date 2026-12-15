@@ -1,17 +1,17 @@
-//! Authoring of the publisher's streams (creation, grants, data, heads and snapshots) with the
+//! Authoring of the owner's streams (creation, grants, data, heads and snapshots) with the
 //! product's own author functions, and the frames a node never signs, which the contract crate
 //! makes ([`mutation_log::refused_frames`]).
 
 use app_identity_crypto::SigningKey;
 use mutation_log::{
-    author_birth, author_data, author_grant, author_heads, author_snapshot, encode_record_payload,
-    grant_renewing, grant_until, refused_frames, AuthorCtx, DataBody, DatabaseId, DeviceHead,
-    DeviceId, FrameError, Grantee, Hex32, NodeKey, Role, SignedEntry, SnapshotBody, StreamHead,
-    StreamKind, CREATION_STREAM,
+    author_creation_entry, author_data, author_grant, author_heads, author_snapshot,
+    encode_record_payload, grant_renewing, grant_until, refused_frames, AuthorCtx, DataBody,
+    DatabaseId, DeviceHead, FrameError, Grantee, Hex32, NodeKey, Role, SignedEntry, SnapshotBody,
+    StreamHead, StreamId, StreamKind, CREATION_STREAM,
 };
 use serde_json::Value;
 
-use crate::identity::{now_ms, random_32, Actor, DbBirth};
+use crate::identity::{now_ms, random_32, Actor, DbCreation};
 
 /// The body of a data entry on `stream`. The probe seals nothing: the bytes a relay stores are
 /// opaque to it, so the sealed part is the record key and `bytes` as they are. A proposal starts
@@ -81,22 +81,19 @@ pub fn of_unknown_label(
 /// Authoring state of one device stream.
 #[derive(Clone)]
 pub struct Chain {
-    pub device_id: DeviceId,
+    pub stream: StreamId,
     head: Option<StreamHead>,
 }
 
 impl Chain {
-    pub const fn new(device_id: DeviceId) -> Self {
-        Self {
-            device_id,
-            head: None,
-        }
+    pub const fn new(stream: StreamId) -> Self {
+        Self { stream, head: None }
     }
 
-    /// The creation stream of a database, at its one entry `birth`.
-    pub fn creation(birth: &SignedEntry) -> Self {
+    /// The creation stream of a database, at its one entry `creation`.
+    pub fn creation(creation: &SignedEntry) -> Self {
         let mut chain = Self::new(CREATION_STREAM);
-        chain.advance(birth);
+        chain.advance(creation);
         chain
     }
 
@@ -109,29 +106,29 @@ impl Chain {
     pub fn advance(&mut self, entry: &SignedEntry) {
         let header = entry.header();
         self.head = Some(StreamHead {
-            entry_hash: entry.id(),
-            writer_seq: header.writer_seq,
-            lamport: header.time,
+            entry_id: entry.id(),
+            seq: header.seq,
+            time: header.time,
         });
     }
 
     /// Tip of the stream as cited by a `heads` entry; `None` before the first entry.
     pub fn tip(&self) -> Option<DeviceHead> {
         self.head.map(|head| DeviceHead {
-            device_id: self.device_id,
-            writer_seq: head.writer_seq,
-            entry_hash: head.entry_hash,
+            stream: self.stream,
+            seq: head.seq,
+            entry_id: head.entry_id,
         })
     }
 }
 
-/// The database publisher: one node key writing through several device streams.
-pub struct Publisher {
+/// The database owner: one node key writing through several device streams.
+pub struct Owner {
     pub actor: Actor,
     pub database_id: DatabaseId,
 }
 
-impl Publisher {
+impl Owner {
     fn author(
         &self,
         chain: &mut Chain,
@@ -139,12 +136,12 @@ impl Publisher {
     ) -> Result<SignedEntry, String> {
         let ctx = AuthorCtx {
             database_id: self.database_id,
-            node_key: self.actor.node_key,
-            device_id: chain.device_id,
+            signer: self.actor.signer,
+            stream: chain.stream,
             stream_head: chain.head,
-            seen_heads: Vec::new(),
-            seen_lamports: Vec::new(),
-            authored_at_ms: now_ms(),
+            seen: Vec::new(),
+            seen_times: Vec::new(),
+            time: now_ms(),
         };
         let entry = sign(&ctx, &self.actor.signing_key).map_err(|e| e.to_string())?;
         chain.advance(&entry);
@@ -152,8 +149,8 @@ impl Publisher {
     }
 
     /// The creation of the database: the one entry of its creation stream, on no device stream.
-    pub fn birth(&self, birth: &DbBirth) -> Result<SignedEntry, String> {
-        author_birth(&self.actor.signing_key, birth.db_salt).map_err(|e| e.to_string())
+    pub fn creation(&self, creation: &DbCreation) -> Result<SignedEntry, String> {
+        author_creation_entry(&self.actor.signing_key, creation.db_salt).map_err(|e| e.to_string())
     }
 
     /// A read grant that outlasts the probe. Every grant has a grant end.

@@ -1256,9 +1256,149 @@
         ],
         "type": "object"
       },
-      "BackupReclaimReport": {
+      "BackupReport": {
+        "description": "The result file of a snapshot or sweep request.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/BackupSnapshotReport"
+          },
+          {
+            "$ref": "#/components/schemas/BackupSweepReport"
+          }
+        ]
+      },
+      "BackupSnapshotGetReply": {
         "additionalProperties": false,
-        "description": "Result of a sweep request (`reclaim=<nonce>`): `request` and what the sweep found.",
+        "description": "`GET /api/backup/snapshot` reply body.",
+        "properties": {
+          "database_id": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "report": {
+            "$ref": "#/components/schemas/BackupReport"
+          },
+          "user_hash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "user_hash",
+          "ready"
+        ],
+        "type": "object"
+      },
+      "BackupSnapshotPostReply": {
+        "additionalProperties": false,
+        "description": "`POST /api/backup/snapshot` reply body.",
+        "properties": {
+          "database_id": {
+            "type": "string"
+          },
+          "nonce": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "user_hash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "user_hash",
+          "database_id",
+          "nonce"
+        ],
+        "type": "object"
+      },
+      "BackupSnapshotReport": {
+        "additionalProperties": false,
+        "description": "Result of a snapshot request (`nonce=<nonce>`): `request` and the snapshot report.",
+        "properties": {
+          "capture_ms": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "files": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "request": {
+            "type": "string"
+          },
+          "seq": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "snapshot_bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "streams": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "upload_ms": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "uploaded_bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "uploaded_files": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "request",
+          "seq",
+          "files",
+          "snapshot_bytes",
+          "uploaded_files",
+          "uploaded_bytes",
+          "streams",
+          "capture_ms",
+          "upload_ms"
+        ],
+        "type": "object"
+      },
+      "BackupSnapshotRequest": {
+        "additionalProperties": false,
+        "description": "`POST /api/backup/snapshot` request body.",
+        "properties": {
+          "database": {
+            "type": "string"
+          },
+          "erase_old_backup": {
+            "description": "For the first snapshot of a copied home only: erase what the relay holds of the\ndatabase first (`database.reset`), then publish. The old relay copy is gone after it.",
+            "type": "boolean"
+          },
+          "erase_relay_copy": {
+            "description": "Erase what the relay holds of the named owned database, which is not the default one,\nand stop syncing it on this node (`lastdb home copy --erase-old-backup`). No snapshot is\ntaken: the reply has an empty nonce. A database with members is refused.",
+            "type": "boolean"
+          },
+          "sweep": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "BackupSweepReport": {
+        "additionalProperties": false,
+        "description": "Result of a sweep request (`sweep=<nonce>`): `request` and what the sweep found.",
         "properties": {
           "cloud_bytes": {
             "oneOf": [
@@ -1379,6 +1519,17 @@
           "request": {
             "type": "string"
           },
+          "seq": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
           "snapshot_blob_bytes": {
             "oneOf": [
               {
@@ -1423,17 +1574,6 @@
               }
             ]
           },
-          "snapshot_seq": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "minimum": 0,
-                "type": "integer"
-              }
-            ]
-          },
           "swept_at_ms": {
             "oneOf": [
               {
@@ -1449,7 +1589,7 @@
         "required": [
           "request",
           "swept_at_ms",
-          "snapshot_seq",
+          "seq",
           "snapshot_files",
           "snapshot_bytes",
           "snapshot_blobs",
@@ -1466,146 +1606,6 @@
           "released_bytes",
           "message"
         ],
-        "type": "object"
-      },
-      "BackupReport": {
-        "description": "The result file of a snapshot or sweep request.",
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/BackupSnapshotReport"
-          },
-          {
-            "$ref": "#/components/schemas/BackupReclaimReport"
-          }
-        ]
-      },
-      "BackupSnapshotGetReply": {
-        "additionalProperties": false,
-        "description": "`GET /api/backup/snapshot` reply body.",
-        "properties": {
-          "database_id": {
-            "type": "string"
-          },
-          "error": {
-            "type": "string"
-          },
-          "ok": {
-            "type": "boolean"
-          },
-          "ready": {
-            "type": "boolean"
-          },
-          "report": {
-            "$ref": "#/components/schemas/BackupReport"
-          },
-          "user_hash": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "ok",
-          "user_hash",
-          "ready"
-        ],
-        "type": "object"
-      },
-      "BackupSnapshotPostReply": {
-        "additionalProperties": false,
-        "description": "`POST /api/backup/snapshot` reply body.",
-        "properties": {
-          "database_id": {
-            "type": "string"
-          },
-          "nonce": {
-            "type": "string"
-          },
-          "ok": {
-            "type": "boolean"
-          },
-          "user_hash": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "ok",
-          "user_hash",
-          "database_id",
-          "nonce"
-        ],
-        "type": "object"
-      },
-      "BackupSnapshotReport": {
-        "additionalProperties": false,
-        "description": "Result of a snapshot request (`nonce=<nonce>`): `request` and the snapshot report.",
-        "properties": {
-          "capture_ms": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "files": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "request": {
-            "type": "string"
-          },
-          "snapshot_bytes": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "snapshot_seq": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "streams": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "upload_ms": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "uploaded_bytes": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "uploaded_files": {
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "request",
-          "snapshot_seq",
-          "files",
-          "snapshot_bytes",
-          "uploaded_files",
-          "uploaded_bytes",
-          "streams",
-          "capture_ms",
-          "upload_ms"
-        ],
-        "type": "object"
-      },
-      "BackupSnapshotRequest": {
-        "additionalProperties": false,
-        "description": "`POST /api/backup/snapshot` request body.",
-        "properties": {
-          "database": {
-            "type": "string"
-          },
-          "erase_old_backup": {
-            "description": "For the first snapshot of a copied home only: erase what the relay holds of the\ndatabase first (`database.reset`), then publish. The old relay copy is gone after it.",
-            "type": "boolean"
-          },
-          "erase_relay_copy": {
-            "description": "Erase what the relay holds of the named owned database, which is not the default one,\nand stop syncing it on this node (`lastdb home copy --erase-old-backup`). No snapshot is\ntaken: the reply has an empty nonce. A database with members is refused.",
-            "type": "boolean"
-          },
-          "reclaim": {
-            "type": "boolean"
-          }
-        },
         "type": "object"
       },
       "BillCreditJson": {
@@ -2408,7 +2408,7 @@
             "type": "string"
           },
           "devices": {
-            "description": "Device streams read, not counting the stream of the birth.",
+            "description": "Device streams read, not counting the creation stream.",
             "minimum": 0,
             "type": "integer"
           },
@@ -2459,7 +2459,7 @@
             "minimum": 0,
             "type": "integer"
           },
-          "snapshot_seq": {
+          "seq": {
             "minimum": 0,
             "type": "integer"
           },
@@ -2469,7 +2469,7 @@
           }
         },
         "required": [
-          "snapshot_seq",
+          "seq",
           "files",
           "bytes",
           "streams",
@@ -7409,7 +7409,14 @@
         "additionalProperties": false,
         "description": "Oldest queued upload waiting behind a send failure or relay refusal.",
         "properties": {
-          "authored_at_ms": {
+          "reason": {
+            "type": "string"
+          },
+          "seq": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "time": {
             "oneOf": [
               {
                 "type": "null"
@@ -7419,18 +7426,11 @@
                 "type": "integer"
               }
             ]
-          },
-          "reason": {
-            "type": "string"
-          },
-          "writer_seq": {
-            "minimum": 0,
-            "type": "integer"
           }
         },
         "required": [
-          "writer_seq",
-          "authored_at_ms",
+          "seq",
+          "time",
           "reason"
         ],
         "type": "object"
@@ -7506,7 +7506,7 @@
       },
       "StatusCloudSync": {
         "additionalProperties": false,
-        "description": "`status.cloud_sync` of `GET /api/status`. `snapshot` and `reclaim` are the default (personal) database's.",
+        "description": "`status.cloud_sync` of `GET /api/status`. `snapshot` and `sweep` are the default (personal) database's.",
         "properties": {
           "captures_accepted": {
             "type": "boolean"
@@ -7536,11 +7536,11 @@
           "payment_hold": {
             "type": "boolean"
           },
-          "reclaim": {
-            "$ref": "#/components/schemas/StatusReclaim"
-          },
           "snapshot": {
             "$ref": "#/components/schemas/StatusSnapshot"
+          },
+          "sweep": {
+            "$ref": "#/components/schemas/StatusSweep"
           }
         },
         "required": [
@@ -7551,7 +7551,7 @@
           "last_error",
           "databases",
           "snapshot",
-          "reclaim"
+          "sweep"
         ],
         "type": "object"
       },
@@ -7575,7 +7575,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/StatusReclaim"
+                "$ref": "#/components/schemas/StatusSweep"
               }
             ]
           },
@@ -7913,214 +7913,6 @@
         ],
         "type": "object"
       },
-      "StatusReclaim": {
-        "additionalProperties": false,
-        "description": "What the last finished sweep of this node found on the relay. Every count is null until a sweep finished.",
-        "properties": {
-          "cloud_bytes": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "minimum": 0,
-                "type": "integer"
-              }
-            ]
-          },
-          "cloud_files": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "minimum": 0,
-                "type": "integer"
-              }
-            ]
-          },
-          "dropped_files": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "minimum": 0,
-                "type": "integer"
-              }
-            ]
-          },
-          "entries": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "minimum": 0,
-                "type": "integer"
-              }
-            ]
-          },
-          "entry_bytes": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "minimum": 0,
-                "type": "integer"
-              }
-            ]
-          },
-          "manifest_bytes": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "minimum": 0,
-                "type": "integer"
-              }
-            ]
-          },
-          "message": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "missing_files": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "minimum": 0,
-                "type": "integer"
-              }
-            ]
-          },
-          "named_bytes": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "minimum": 0,
-                "type": "integer"
-              }
-            ]
-          },
-          "named_files": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "minimum": 0,
-                "type": "integer"
-              }
-            ]
-          },
-          "released_bytes": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "minimum": 0,
-                "type": "integer"
-              }
-            ]
-          },
-          "snapshot_blob_bytes": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "minimum": 0,
-                "type": "integer"
-              }
-            ]
-          },
-          "snapshot_blobs": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "minimum": 0,
-                "type": "integer"
-              }
-            ]
-          },
-          "snapshot_bytes": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "minimum": 0,
-                "type": "integer"
-              }
-            ]
-          },
-          "snapshot_files": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "minimum": 0,
-                "type": "integer"
-              }
-            ]
-          },
-          "snapshot_seq": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "minimum": 0,
-                "type": "integer"
-              }
-            ]
-          },
-          "swept_at_ms": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "minimum": 0,
-                "type": "integer"
-              }
-            ]
-          }
-        },
-        "required": [
-          "swept_at_ms",
-          "snapshot_seq",
-          "snapshot_files",
-          "snapshot_bytes",
-          "snapshot_blobs",
-          "snapshot_blob_bytes",
-          "manifest_bytes",
-          "named_files",
-          "named_bytes",
-          "missing_files",
-          "entries",
-          "entry_bytes",
-          "cloud_files",
-          "cloud_bytes",
-          "dropped_files",
-          "released_bytes",
-          "message"
-        ],
-        "type": "object"
-      },
       "StatusReply": {
         "additionalProperties": false,
         "description": "`GET /api/status` reply body.",
@@ -8253,7 +8045,18 @@
               }
             ]
           },
-          "manifest_sha256": {
+          "last_seq": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
+          "manifest_blob_id": {
             "type": [
               "string",
               "null"
@@ -8271,7 +8074,7 @@
               "null"
             ]
           },
-          "snapshot_seq": {
+          "seq": {
             "oneOf": [
               {
                 "type": "null"
@@ -8306,17 +8109,6 @@
                 "type": "integer"
               }
             ]
-          },
-          "through_seq": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "minimum": 0,
-                "type": "integer"
-              }
-            ]
           }
         },
         "required": [
@@ -8325,9 +8117,9 @@
           "files",
           "bytes",
           "relay",
-          "manifest_sha256",
-          "through_seq",
-          "snapshot_seq",
+          "manifest_blob_id",
+          "last_seq",
+          "seq",
           "streams",
           "message"
         ],
@@ -8366,7 +8158,7 @@
           "snapshot_required": {
             "type": "boolean"
           },
-          "uploaded_writer_seq": {
+          "uploaded_seq": {
             "oneOf": [
               {
                 "type": "null"
@@ -8384,7 +8176,7 @@
           "snapshot_required",
           "gap",
           "retained_bytes",
-          "uploaded_writer_seq"
+          "uploaded_seq"
         ],
         "type": "object"
       },
@@ -8409,6 +8201,214 @@
           "stream",
           "written_by",
           "needs"
+        ],
+        "type": "object"
+      },
+      "StatusSweep": {
+        "additionalProperties": false,
+        "description": "What the last finished sweep of this node found on the relay. Every count is null until a sweep finished.",
+        "properties": {
+          "cloud_bytes": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
+          "cloud_files": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
+          "dropped_files": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
+          "entries": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
+          "entry_bytes": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
+          "manifest_bytes": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "missing_files": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
+          "named_bytes": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
+          "named_files": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
+          "released_bytes": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
+          "seq": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
+          "snapshot_blob_bytes": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
+          "snapshot_blobs": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
+          "snapshot_bytes": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
+          "snapshot_files": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          },
+          "swept_at_ms": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              }
+            ]
+          }
+        },
+        "required": [
+          "swept_at_ms",
+          "seq",
+          "snapshot_files",
+          "snapshot_bytes",
+          "snapshot_blobs",
+          "snapshot_blob_bytes",
+          "manifest_bytes",
+          "named_files",
+          "named_bytes",
+          "missing_files",
+          "entries",
+          "entry_bytes",
+          "cloud_files",
+          "cloud_bytes",
+          "dropped_files",
+          "released_bytes",
+          "message"
         ],
         "type": "object"
       },
@@ -9288,7 +9288,7 @@
           {
             "description": "Sweep request nonce.",
             "in": "query",
-            "name": "reclaim",
+            "name": "sweep",
             "required": false,
             "schema": {
               "type": "string"
@@ -9310,7 +9310,7 @@
             "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Poll a requested snapshot or reclaim sweep.",
+        "summary": "Poll a requested snapshot or sweep.",
         "x-lastdb-reply": "BackupSnapshotGetReply",
         "x-lastdb-request": "BackupSnapshotQuery"
       },
@@ -9353,7 +9353,7 @@
             "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Request a snapshot or relay blob reclaim sweep.",
+        "summary": "Request a snapshot or sweep.",
         "x-lastdb-reply": "BackupSnapshotPostReply",
         "x-lastdb-request": "BackupSnapshotRequest"
       }

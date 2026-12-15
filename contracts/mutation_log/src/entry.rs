@@ -12,13 +12,13 @@
 //!
 //! | Typed | Frame |
 //! |---|---|
-//! | [`EntryHeader::node_key`] | the signer |
-//! | [`EntryHeader::device_id`] | `stream` |
-//! | [`EntryHeader::writer_seq`], [`EntryHeader::prev_hash`] | `seq`, `prev` |
+//! | [`EntryHeader::signer`] | the signer |
+//! | [`EntryHeader::stream`] | `stream` |
+//! | [`EntryHeader::seq`], [`EntryHeader::prev`] | `seq`, `prev` |
 //! | [`EntryHeader::time`] | `time`, the one clock of an entry |
 //! | [`EntryHeader::needs`], [`EntryHeader::written_by`] | `needs`, `written_by` |
-//! | [`EntryHeader::seen_heads`] | `seen` |
-//! | [`SignedEntry::Birth`] | `log.create`; the owner is the signer |
+//! | [`EntryHeader::seen`] | `seen` |
+//! | [`SignedEntry::Creation`] | `log.create`; the owner is the signer |
 //! | [`SignedEntry::Data`] with [`StreamKind::Direct`] | `log.data`; the payload is the sealed bytes |
 //! | [`SignedEntry::Data`] with [`StreamKind::Proposal`] | `log.proposal`; the payload is `one_time_public(32) ‖ sealed` |
 //! | [`DataBody::incorporated_from`] | the entry id of the accepted proposal |
@@ -38,7 +38,7 @@ use thiserror::Error;
 
 use crate::frame::{read_frame, Frame};
 use crate::frame_body::FrameBody;
-use crate::ids::{DatabaseId, DeviceId, EntryHash, Hex32, NodeKey};
+use crate::ids::{DatabaseId, EntryId, Hex32, NodeKey, StreamId};
 use crate::kinds::{EntryKind, Grantee, Role, StreamKind};
 use crate::unified::FrameError;
 use crate::versions::Version;
@@ -59,15 +59,15 @@ pub struct EntryHeader {
     /// The database the entry belongs to.
     pub database_id: DatabaseId,
     /// The Ed25519 public key that signed the entry.
-    pub node_key: NodeKey,
+    pub signer: NodeKey,
     /// The stream of the signer that the entry is on.
-    pub device_id: DeviceId,
+    pub stream: StreamId,
     /// Gapless sequence within the stream (≥ 1).
-    pub writer_seq: u64,
-    /// The id of the previous entry in this stream (zeros when `writer_seq == 1`).
-    pub prev_hash: EntryHash,
+    pub seq: u64,
+    /// The id of the previous entry in this stream (zeros when `seq == 1`).
+    pub prev: EntryId,
     /// The one clock of an entry: the order value, a time in milliseconds. It is above the
-    /// previous entry of the stream and every cited entry, and below [`crate::LAMPORT_LIMIT`].
+    /// previous entry of the stream and every cited entry, and below [`crate::TIME_LIMIT`].
     pub time: u64,
     /// The oldest LastDB that understands the entry. An entry that needs a newer LastDB than
     /// this build reads as [`SignedEntry::NotUnderstood`], whatever its label.
@@ -76,15 +76,15 @@ pub struct EntryHeader {
     /// never a basis for access.
     pub written_by: Version,
     /// The ids of the entries this entry cites, ascending.
-    pub seen_heads: Vec<EntryHash>,
-    id: EntryHash,
+    pub seen: Vec<EntryId>,
+    id: EntryId,
     frame: Arc<[u8]>,
 }
 
 impl EntryHeader {
     /// The id of the entry: `SHA-256(frame)`.
     #[must_use]
-    pub const fn id(&self) -> EntryHash {
+    pub const fn id(&self) -> EntryId {
         self.id
     }
 
@@ -99,17 +99,17 @@ impl EntryHeader {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DeviceHead {
-    /// Device id of the tip stream (same publisher node).
-    pub device_id: DeviceId,
-    /// Tip writer_seq.
-    pub writer_seq: u64,
+    /// Device id of the tip stream (same owner node).
+    pub stream: StreamId,
+    /// Tip seq.
+    pub seq: u64,
     /// Tip entry id.
-    pub entry_hash: EntryHash,
+    pub entry_id: EntryId,
 }
 
 /// The body of a creation.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BirthBody {
+pub struct CreationBody {
     /// The owner of the database: the signer of the creation.
     pub owner: NodeKey,
     /// The salt in the database id.
@@ -126,7 +126,7 @@ pub struct DataBody {
     /// The id of the file blob the entry names, if any. A proposal names none.
     pub file: Option<Hex32>,
     /// The entry id of the proposal this owner write accepts, if any.
-    pub incorporated_from: Option<EntryHash>,
+    pub incorporated_from: Option<EntryId>,
 }
 
 /// Grant body fields.
@@ -152,19 +152,19 @@ pub struct GrantBody {
 /// Heads attestation body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeadsBody {
-    /// Publisher tip vector.
-    pub publisher_heads: Vec<DeviceHead>,
+    /// Owner tip vector.
+    pub heads: Vec<DeviceHead>,
 }
 
 /// A signed entry: a frame that verified, of a label this build knows or of one it does not.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SignedEntry {
     /// The creation of the database (`log.create`).
-    Birth {
+    Creation {
         /// The header.
         header: EntryHeader,
         /// The body.
-        body: BirthBody,
+        body: CreationBody,
     },
     /// A data change (`log.data`) or a proposed one (`log.proposal`).
     Data {
@@ -224,21 +224,21 @@ impl SignedEntry {
     pub(crate) fn of_frame(frame: Frame, bytes: Arc<[u8]>) -> Self {
         let header = EntryHeader {
             database_id: frame.header.database,
-            node_key: frame.header.signer,
-            device_id: frame.header.stream,
-            writer_seq: frame.header.seq,
-            prev_hash: frame.header.prev,
+            signer: frame.header.signer,
+            stream: frame.header.stream,
+            seq: frame.header.seq,
+            prev: frame.header.prev,
             time: frame.header.time,
             needs: frame.header.needs,
             written_by: frame.header.written_by,
-            seen_heads: frame.header.seen,
+            seen: frame.header.seen,
             id: frame.id,
             frame: bytes,
         };
         match frame.body {
-            FrameBody::Create { salt } => Self::Birth {
-                body: BirthBody {
-                    owner: header.node_key,
+            FrameBody::Create { salt } => Self::Creation {
+                body: CreationBody {
+                    owner: header.signer,
                     db_salt: salt,
                 },
                 header,
@@ -274,9 +274,9 @@ impl SignedEntry {
                     },
                 }
             }
-            FrameBody::Heads(publisher_heads) => Self::Heads {
+            FrameBody::Heads(heads) => Self::Heads {
                 header,
-                body: HeadsBody { publisher_heads },
+                body: HeadsBody { heads },
             },
             FrameBody::Snapshot(body) => Self::Snapshot { header, body },
             FrameBody::NotUnderstood { label, .. } => Self::NotUnderstood { header, label },
@@ -309,7 +309,7 @@ impl SignedEntry {
 
     /// The id of the entry: `SHA-256(frame)`.
     #[must_use]
-    pub const fn id(&self) -> EntryHash {
+    pub const fn id(&self) -> EntryId {
         self.header().id
     }
 
@@ -317,7 +317,7 @@ impl SignedEntry {
     #[must_use]
     pub const fn header(&self) -> &EntryHeader {
         match self {
-            Self::Birth { header, .. }
+            Self::Creation { header, .. }
             | Self::Data { header, .. }
             | Self::Grant { header, .. }
             | Self::Heads { header, .. }
@@ -330,7 +330,7 @@ impl SignedEntry {
     #[must_use]
     pub const fn kind(&self) -> EntryKind {
         match self {
-            Self::Birth { .. } => EntryKind::Birth,
+            Self::Creation { .. } => EntryKind::Creation,
             Self::Data { .. } => EntryKind::Data,
             Self::Grant { .. } => EntryKind::Grant,
             Self::Heads { .. } => EntryKind::Heads,

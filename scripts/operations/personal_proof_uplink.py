@@ -124,7 +124,7 @@ def large_file_is_backed_up(args, out):
         require(hashlib.sha256(read).digest() == hashlib.sha256(content).digest(),
                 f"the restored file differs: {len(read)} bytes read, {len(content)} written")
         return {"file_bytes": LARGEST_FILE_BYTES, "refused_file_bytes": OVER_CEILING_FILE_BYTES,
-                "snapshot_seq": snapshot.get("snapshot_seq")}
+                "seq": snapshot.get("seq")}
     except Exception:
         for device in (source, restored):
             try:
@@ -179,10 +179,10 @@ def prove_uplink(args):
         large = large_file_is_backed_up(args, out)
         print(f"18b. a file of {large['refused_file_bytes']} bytes, above the record file limit, was refused at the "
               f"write with a 400 that states the limit; a home with a file of {large['file_bytes']} bytes attached "
-              f"published snapshot {large['snapshot_seq']}, and a home restored from the phrase holds the record "
+              f"published snapshot {large['seq']}, and a home restored from the phrase holds the record "
               f"written after it and reads the same file bytes", flush=True)
-        return {"longest_upload_ms": max(uploads), "slow_seconds": round(slow_seconds),
-                "stall_seconds": round(stall_seconds), "stall_message": message[0],
+        return {"longest_upload_ms": max(uploads), "slow_secs": round(slow_seconds),
+                "stall_secs": round(stall_seconds), "stall_message": message[0],
                 "stall_file_bytes": STALL_FILE_BYTES, "large_file": large}
     except Exception:
         for device in (slow, stalled):

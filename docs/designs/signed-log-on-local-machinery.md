@@ -438,7 +438,7 @@ A snapshot of a large home uploads tens of megabytes. Inside the turn, no entry 
 
 **In the turn** (`snapshot::run`): after a clean turn, when a snapshot is requested or due and no lane runs, the store freezes the files (`capture_synced_snapshot`). It still needs the spool acknowledged and the replay settled at that one instant, so it stays in the turn, and it takes the head rows in the same hold of the write gate. The turn then marks the status `in_progress` and starts the lane. Nothing else changes in the turn.
 
-**In the lane** (`snapshot::upload`, a task in `snapshot_lane.rs`): hash the pinned files, ask the relay what it holds, upload what it lacks, upload the manifest in memory, read the head of the snapshot stream again, write `snapshot-unverified`, sign and append the `snapshot` entry, ask the relay again (`verify_named`) and upload any file a concurrent sweep dropped while the files stay pinned, write `snapshot-last.json`, `snapshot-known.json` and `reclaim-due.json` (`reclaim::mark_due`), clear `snapshot-unverified`, and answer the request. `log.trim` and `blob.drop` run in later sync turns from `reclaim-due.json`. The lane starts from a turn and ends by itself. It has no timer and no queue.
+**In the lane** (`snapshot::upload`, a task in `snapshot_lane.rs`): hash the pinned files, ask the relay what it holds, upload what it lacks, upload the manifest in memory, read the head of the snapshot stream again, write `snapshot-unverified`, sign and append the `snapshot` entry, ask the relay again (`verify_named`) and upload any file a concurrent sweep dropped while the files stay pinned, write `snapshot-last.json`, `snapshot-known.json` and `sweep-due.json` (`reclaim::mark_due`), clear `snapshot-unverified`, and answer the request. `log.trim` and `blob.drop` run in later sync turns from `sweep-due.json`. The lane starts from a turn and ends by itself. It has no timer and no queue.
 
 **What the entry claims does not change.** `through` is read from the head rows at the freeze, and `own_seq` is taken from it. Neither reads the live store later, so entries that the turns send, and entries that they apply from other devices, after the freeze are not claimed. Those are the tail a restore replays. The pinned files do not change however many writes follow.
 
@@ -455,7 +455,7 @@ A snapshot of a large home uploads tens of megabytes. Inside the turn, no entry 
 | The native cloud work guard | taken in the turn at the freeze, held by the lane | A second freeze fails while it is held. |
 | The refusal memory (`REFUSED`) | the lane | One mutex. |
 
-**Stop.** When the daemon stops, the sync task aborts the lane and waits for it (`stop_snapshot_lane`). From before the append of the `snapshot` entry until `snapshot-last.json` and `reclaim-due.json` are written, `snapshot-unverified` is on disk: if a stop or **kill -9** interrupts `verify_named` or the record writes, the next clean turn runs the snapshot again (re-verifying an unchanged cut and ensuring `reclaim-due.json`, or uploading missing files and naming a complete snapshot). Files already committed on the relay are skipped. The request file stays until answered, so the next start takes a requested snapshot again, while the spool and device stream are untouched.
+**Stop.** When the daemon stops, the sync task aborts the lane and waits for it (`stop_snapshot_lane`). From before the append of the `snapshot` entry until `snapshot-last.json` and `sweep-due.json` are written, `snapshot-unverified` is on disk: if a stop or **kill -9** interrupts `verify_named` or the record writes, the next clean turn runs the snapshot again (re-verifying an unchanged cut and ensuring `sweep-due.json`, or uploading missing files and naming a complete snapshot). Files already committed on the relay are skipped. The request file stays until answered, so the next start takes a requested snapshot again, while the spool and device stream are untouched.
 
 **Status.** While the lane runs, `cloud_sync.snapshot.state` is `in_progress`, and `message` says `uploaded N of M files, X of Y bytes` (before the first file: `hashing the files`). `lastdb status` prints `Snapshot uploading: <message>` below the line of the newest snapshot. A failure puts the earlier state back, and a relay limit sets `blocked` as before. `lastdb cloud snapshot --wait` returns when the request is answered, once the entry is verified and recorded (the trim and sweep follow in later sync turns). The first snapshot of a home that held data before it began to capture still runs inside the turn, because the spool is not sent until it is named.
 
@@ -491,25 +491,25 @@ Everything else is dropped and its bytes are released. While a new snapshot uplo
 2. `blob.list`. Upload each manifest file the relay lacks (by digest and length), then the manifest in memory (`blob_put_bytes`).
 3. Write `snapshot-unverified`, then sign and append the `snapshot` entry.
 4. Verify (`verify_named`): `blob.list` again. Every manifest file and the manifest are present with the right length. One that is missing is uploaded again from the cut, which is still pinned.
-5. Record `snapshot-last.json` and `snapshot-known.json`, mark a trim and sweep as due (`log-sync/<database>/reclaim-due.json`), and only then clear `snapshot-unverified`. If the check or record does not end (a stop, a kill, a failed transfer), `snapshot-unverified` stays and the next clean turn takes a snapshot again (ensuring `reclaim-due.json` even when the cut is unchanged), so an incomplete snapshot never stays the newest and two snapshots never remain without a scheduled sweep.
+5. Record `snapshot-last.json` and `snapshot-known.json`, mark a trim and sweep as due (`log-sync/<database>/sweep-due.json`), and only then clear `snapshot-unverified`. If the check or record does not end (a stop, a kill, a failed transfer), `snapshot-unverified` stays and the next clean turn takes a snapshot again (ensuring `sweep-due.json` even when the cut is unchanged), so an incomplete snapshot never stays the newest and two snapshots never remain without a scheduled sweep.
 
 ### The sweep (`personal/reclaim.rs`)
 
-It runs inside a sync turn, after the send step, when a sweep is due and the head of the relay's snapshot stream is at or past `due.snapshot_seq`, or when `lastdb cloud reclaim` asked for one. It does not run while a snapshot uploads or while a snapshot request waits.
+It runs inside a sync turn, after the send step, when a sweep is due and the head of the relay's snapshot stream is at or past `due.snapshot_seq`, or when `lastdb cloud sweep` asked for one. It does not run while a snapshot uploads or while a snapshot request waits.
 
 1. `log.streams`, then `blob.list` (all pages).
 2. Read and verify the newest `snapshot` entry and its manifest in memory (`blob_get_bytes`), and confirm that the relay lists the manifest and every file it names at its expected length. Run bounded `log.trim` calls (`TRIM_CALLS_PER_PASS = 16`) for that snapshot before dropping any blob, yielding across turns until `done` is true.
 3. Read every entry after the snapshot's positions up to the listed heads (`PAGE = 16` items per `log.read`, up to `SEGMENT_FETCHES = 8` concurrent segment downloads, resuming across passes of a turn and yielding if a snapshot is requested; entries beyond a concurrently advancing head are ignored and fenced by step 5), and collect every digest they name (`mutation_log::named_blobs` plus the digests of the segment blobs). A read that cannot return every entry up to the listed head (a gap, an entry out of place, a 410) fails the sweep and drops nothing.
 4. Needed = manifest files + manifest + those digests. Dead = listed minus needed.
-5. `blob.drop` in calls of 25, capped at `DROP_CALLS_PER_PASS = 16` (`400` blobs) per pass and yielding early to a waiting snapshot request or newly queued local spool writes, with the heads of step 1 as its condition. When nothing is dead the sweep is done: the mark is removed and the totals are recorded (`reclaim-last.json`, `cloud_sync.reclaim` of `/api/status`, the `Cloud storage:` line of `lastdb status`).
+5. `blob.drop` in calls of 25, capped at `DROP_CALLS_PER_PASS = 16` (`400` blobs) per pass and yielding early to a waiting snapshot request or newly queued local spool writes, with the heads of step 1 as its condition. When nothing is dead the sweep is done: the mark is removed and the totals are recorded (`sweep-last.json`, `cloud_sync.sweep` of `/api/status`, the `Cloud storage:` line of `lastdb status`).
 
 A snapshot this node named and has not verified (`snapshot-unverified`) never gets a sweep mark until lane step 4 finishes.
 
-What a drop released is counted from what the node observes. An answer with no absent digest is the count. Any other call stays written down (`reclaim-named.json`) until the next `blob.list`: a digest this node named that the relay no longer lists was released, with the length the earlier listing gave. A client that asks again after a lost answer therefore does not lose the count.
+What a drop released is counted from what the node observes. An answer with no absent digest is the count. Any other call stays written down (`sweep-named.json`) until the next `blob.list`: a digest this node named that the relay no longer lists was released, with the length the earlier listing gave. A client that asks again after a lost answer therefore does not lose the count.
 
 Because the sweep is a difference against a listing, it also removes the backlog: the files of every earlier snapshot, the segment and sealed files of entries trimmed long ago, and the files of a failed upload.
 
-When the relay refuses a drop (409 `heads`) or temporarily lacks a file of a snapshot that another device is still verifying (`Incomplete`), the next turn lists again. After 30 turns in a row (`REFUSED_TURNS`) the sweep stops trying: the mark stays (`held`) and records why, the status shows it (`Cloud storage sweep waits: ...`), a waiting request fails with the reason, and it is logged once. The next snapshot marks again, and `lastdb cloud reclaim` tries again.
+When the relay refuses a drop (409 `heads`) or temporarily lacks a file of a snapshot that another device is still verifying (`Incomplete`), the next turn lists again. After 30 turns in a row (`REFUSED_TURNS`) the sweep stops trying: the mark stays (`held`) and records why, the status shows it (`Cloud storage sweep waits: ...`), a waiting request fails with the reason, and it is logged once. The next snapshot marks again, and `lastdb cloud sweep` tries again.
 
 A database with more than 32 streams (the birth stream and the device streams) cannot name every head in one drop. The sweep then holds the mark with that reason.
 
@@ -524,7 +524,7 @@ A stream that did not exist when the node listed the streams has no head in the 
 
 ### What a person can see
 
-- `lastdb status` prints `Cloud storage: <N> files, <size> on the relay after the last sweep (the snapshot it kept: <N> files, <size>)` after the snapshot line. `lastdb cloud reclaim --wait` runs a sweep now and prints what the relay dropped and what it holds.
+- `lastdb status` prints `Cloud storage: <N> files, <size> on the relay after the last sweep (the snapshot it kept: <N> files, <size>)` after the snapshot line. `lastdb cloud sweep --wait` runs a sweep now and prints what the relay dropped and what it holds.
 - The account of what this device put on the relay (`cloud-usage.json`) also counts what the sweeps it asked for released (`released_blobs`, `released_blob_bytes`).
 - A restore reads the newest snapshot only. A restore that is in progress while a newer snapshot is swept can lose a file under it. It then fails, and a repeat reads the newer snapshot.
 - A device that is behind the newest snapshot's positions restores from the snapshot, in the same home, and keeps its own stream (`catch-up-at-startup.md`).
@@ -532,7 +532,7 @@ A stream that did not exist when the node listed the streams has no head in the 
 
 ### Proof
 
-`personal_database_proof.py` step 23 (`personal_proof_reclaim.py`), against the reference relay and the LastDB Cloud DEV relay: rounds of overwrites, deletes and new files with a snapshot each, with data of the same size. After each round, once the sweep is done, the proof asks the relay through its routes (`log/streams`, `log/read` of every stream from its floor, `blob/list`, `blob.get` of the manifest):
+`personal_database_proof.py` step 23 (`personal_proof_sweep.py`), against the reference relay and the LastDB Cloud DEV relay: rounds of overwrites, deletes and new files with a snapshot each, with data of the same size. After each round, once the sweep is done, the proof asks the relay through its routes (`log/streams`, `log/read` of every stream from its floor, `blob/list`, `blob.get` of the manifest):
 
 - the relay holds one snapshot entry, and its stored files are exactly the files of that manifest, the manifest, and the sealed files that stored entries name, each with its length, so the stored bytes equal the manifest's file bytes plus the manifest length plus those sealed bytes;
 - stored files plus stored entries are not above the native files of the writer's store on disk plus an allowance: the manifest, the stored entries, 29 bytes for each sealed file, and 64 KiB for a file the store rewrites between the measurement and the cut;
@@ -540,7 +540,7 @@ A stream that did not exist when the node listed the streams has no head in the 
 - each sweep released at least the sealed files of its round, and from the second round the manifest before;
 - a `blob/drop` that the proof signs itself and that leaves one stream of the publisher out of `heads` is answered 409 `heads` and drops nothing.
 
-The report of `lastdb cloud reclaim --wait`, the `cloud_sync.reclaim` object and the `Cloud storage:` line must say what the relay says. On the reference relay the proof also reads the relay's disk: every stored object is one the database owns, and no pending record of an upload is left after its commit. Step 21 (`personal_proof_reconcile.py`) fails on any blob that neither the one snapshot nor a stored entry names, and holds the stored blobs against the accounts: blobs put less blobs released.
+The report of `lastdb cloud sweep --wait`, the `cloud_sync.sweep` object and the `Cloud storage:` line must say what the relay says. On the reference relay the proof also reads the relay's disk: every stored object is one the database owns, and no pending record of an upload is left after its commit. Step 21 (`personal_proof_reconcile.py`) fails on any blob that neither the one snapshot nor a stored entry names, and holds the stored blobs against the accounts: blobs put less blobs released.
 
 ### Not in this change
 

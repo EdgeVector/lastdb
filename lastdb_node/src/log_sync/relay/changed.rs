@@ -26,7 +26,7 @@ impl RelayClient {
                 && item
                     .version
                     .as_deref()
-                    .is_none_or(|version| mutation_log::EntryHash::from_hex(version).is_ok())
+                    .is_none_or(|version| mutation_log::EntryId::from_hex(version).is_ok())
             {
                 versions.insert(item.database_id, item.version);
             }

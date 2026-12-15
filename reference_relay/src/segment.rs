@@ -107,25 +107,25 @@ pub(crate) enum Appended {
 }
 
 impl Store {
-    /// Store a segment of `node_key` (the caller, already checked to be the publisher). The
+    /// Store a segment of `signer` (the caller, already checked to be the owner). The
     /// caller holds the locks that a `blob.drop` takes, so the blob cannot go between the check
     /// and the write.
     pub(crate) async fn append_segment(
         &self,
         database_id: &str,
-        node_key: &str,
+        signer: &str,
         segment: &SegmentAppend,
     ) -> ApiResult<Appended> {
         let device = segment.stream.as_str();
         let head = self
             .heads
-            .head_seq(database_id, node_key, device)
+            .head_seq(database_id, signer, device)
             .unwrap_or(0);
-        let floor = self.heads.floor(database_id, node_key, device);
+        let floor = self.heads.floor(database_id, signer, device);
         if head >= segment.last_seq || floor >= segment.last_seq {
             return Ok(Appended::Duplicate);
         }
-        let path = self.item_path(database_id, node_key, device, segment.last_seq);
+        let path = self.item_path(database_id, signer, device, segment.last_seq);
         // An entry stored beyond the gap that the segment would fill: the items would overlap.
         let dir = path.parent().unwrap_or(&path);
         let overlaps = crate::store_read::stored_keys(dir, segment.first_seq)
@@ -136,7 +136,7 @@ impl Store {
             return Err(ApiError::conflict(error_fields::SEGMENT_FIRST_SEQ));
         }
         let (bytes, _) = self
-            .blob_meta(database_id, &segment.sha256)
+            .blob_meta(database_id, &segment.blob_id)
             .await
             .map_err(|_| ApiError::not_found(error_fields::SEGMENT_SHA256))?;
         if bytes != segment.bytes {
@@ -148,7 +148,7 @@ impl Store {
                 .map_err(|_| ApiError::unavailable(error_fields::DATA_DIR))?;
         }
         let item = StoredLogItem::Segment {
-            segment: StoredSegment::new(node_key, segment),
+            segment: StoredSegment::new(signer, segment),
         };
         let item =
             serde_json::to_vec(&item).map_err(|_| ApiError::invalid(error_fields::SEGMENT))?;
@@ -158,8 +158,7 @@ impl Store {
             last_seq: segment.last_seq,
             last_entry_id: segment.last_entry_id.clone(),
         };
-        self.heads
-            .record_segment(database_id, node_key, device, span);
+        self.heads.record_segment(database_id, signer, device, span);
         Ok(Appended::Stored)
     }
 
@@ -167,15 +166,15 @@ impl Store {
     pub(crate) fn item_path(
         &self,
         database_id: &str,
-        node_key: &str,
+        signer: &str,
         device: &str,
         seq: u64,
     ) -> PathBuf {
         self.entry_path(&EntryKey {
             database_id: database_id.to_owned(),
-            node_key: node_key.to_owned(),
-            device_id: device.to_owned(),
-            writer_seq: seq,
+            signer: signer.to_owned(),
+            stream: device.to_owned(),
+            seq,
         })
     }
 }

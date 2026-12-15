@@ -61,14 +61,14 @@ def prove_status(pub, member, wait):
         entry = status(pub)["cloud_sync"]["databases"].get(str(pub.db)) or {}
         return entry if entry.get("snapshot") and entry.get("cleanup") is not None else None
     entry = wait(f"{pub.name} to show the snapshot and the cleanup of the shared database", owner_entry)
-    require(entry["snapshot"].get("snapshot_seq"),
+    require(entry["snapshot"].get("seq"),
             f"the status of the shared database names no snapshot: {entry!r}")
     require(entry["upload"]["spool_head"] is not None and "last_turn_error" not in entry,
             f"the status of the shared database has no upload position, or a turn error: {entry!r}")
     cloud = status(pub)["cloud_sync"]
     own = cloud["databases"].get(default)
     if own is not None and own.get("snapshot") is not None:
-        require(own["snapshot"] == cloud["snapshot"] and own["cleanup"] == cloud["reclaim"],
+        require(own["snapshot"] == cloud["snapshot"] and own["cleanup"] == cloud["sweep"],
                 "the snapshot and the sweep at the top of cloud_sync are not the default database's")
     received = status(member)["cloud_sync"]["databases"].get(str(pub.db))
     require(received is not None and "upload" in received and "download" in received,
@@ -83,6 +83,6 @@ def prove_status(pub, member, wait):
     sent, held = drained(member, str(pub.db), "a member", whole=False)
     wait(f"{member.name} to hold the record written before the stop", lambda: member.row("drain"))
     print(f"12. status and stop for every database: {pub.name} lists {len(rows)} databases; the shared database "
-          f"shows snapshot {entry['snapshot']['snapshot_seq']} and its sweep; prepare-stop sent its spool "
+          f"shows snapshot {entry['snapshot']['seq']} and its sweep; prepare-stop sent its spool "
           f"through {head}; a member's prepare-stop answered for the received database ({sent} of {held} sent)", flush=True)
-    return {"databases": len(rows), "snapshot_seq": entry["snapshot"]["snapshot_seq"], "spool_sent_through": head}
+    return {"databases": len(rows), "seq": entry["snapshot"]["seq"], "spool_sent_through": head}

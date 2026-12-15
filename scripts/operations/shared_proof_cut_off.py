@@ -54,8 +54,8 @@ def behind_the_gates(pub, cut, rest, kit, relay, gates):
     write(pub, kit.schema, "s10", "in-the-snapshot")
     kit.converge(rest, "s10", "in-the-snapshot", pub.key, pub.key)
     cli(pub, "cloud", "snapshot", "--database", pub.db, "--wait")
-    seq = known(pub)["snapshot_seq"]
-    cli(pub, "cloud", "reclaim", "--database", pub.db, "--wait")
+    seq = known(pub)["seq"]
+    cli(pub, "cloud", "sweep", "--database", pub.db, "--wait")
     sent, before = sent_past_the_snapshot(pub, b, pub3, kit, relay, "10s", floor)
     for gate in gates.values():
         gate.open = False
@@ -157,6 +157,6 @@ def prove_cut_off(pub, b, pub3, nodes, kit, relay):
           f"({without!r}) and took one more; B knew its proposals as {known_as!r}. When the relay came back, a turn "
           f"of each read its entry back and applied the unsent one: streams on the relay then {arrived}, after the "
           f"next {after}; every node holds every record", flush=True)
-    return {"snapshot_seq": seq, "snapshot_holds_own_through": floor, "relay_held_own_through": during,
+    return {"seq": seq, "snapshot_holds_own_through": floor, "relay_held_own_through": during,
             "status": status, "served_without": without, "proposals_known_as": known_as,
             "stream_after": after, "catch_up": rows}

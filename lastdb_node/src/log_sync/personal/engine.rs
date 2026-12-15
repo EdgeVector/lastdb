@@ -3,7 +3,7 @@
 //! The engine runs one machinery for the store and database id that a [`SyncDatabase`] names:
 //! the spool reader and sender (`outgoing`), the receiver that reads on from each stream's
 //! head row and applies with per-part stamps (`incoming`), and, on a device of the owner,
-//! snapshot and reclaim. It holds no state of its own beyond one turn lock for each home and
+//! snapshot and sweep. It holds no state of its own beyond one turn lock for each home and
 //! database id, so one instance can run for each database.
 //!
 //! Every database of the node runs [`turn_of`], from the one turn (`turn::turn`). Every
@@ -26,8 +26,8 @@ use mutation_log::Operation;
 
 use super::turn::TurnOutcome;
 use super::{
-    catch_up, hold, incoming, is_unborn_403, member_streams, normalize_error, outgoing, reclaim,
-    shared_send, snapshot, snapshot_lane, snapshot_state, versions, Ctx, SyncDatabase,
+    catch_up, hold, incoming, is_unborn_403, member_streams, normalize_error, outgoing,
+    shared_send, snapshot, snapshot_lane, snapshot_state, sweep, versions, Ctx, SyncDatabase,
 };
 use crate::host::Host;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
@@ -49,7 +49,7 @@ pub(super) fn turn_lock(home: &Path, database_id: &str) -> Arc<tokio::sync::Mute
 }
 
 /// One sync turn of `target`: list the streams, send what is in the spool, apply what the
-/// other streams hold, and, for a database that takes them, sweep the relay and freeze a
+/// other streams hold, and, for a database that takes them, sweep the relay and pause a
 /// snapshot. Return incoming activity and the next grant renewal deadline.
 /// The caller holds the turn lock of the database.
 pub(super) async fn turn_of(
@@ -99,7 +99,7 @@ pub(super) async fn turn_of(
     let held = held_now(&ctx, read.as_ref().ok()).await?;
     // A database that reads behind what the relay kept sends nothing more: the next start
     // replaces its store (`catch_up`), and the restored store holds this device's spool and
-    // sends it. Only the stream read (never a concurrent reclaim 410) triggers catch-up.
+    // sends it. Only the stream read (never a concurrent sweep 410) triggers catch-up.
     if let Err(error) = &read {
         if catch_up::behind(error) {
             catch_up::note_behind(host, &ctx.database_id);
@@ -155,13 +155,13 @@ async fn sweep_step(
         hold::refuse_sweep(ctx, &first.what());
         Ok(())
     } else if ctx.may(Operation::Trim) && clean {
-        reclaim::run(ctx, client, streams).await
+        sweep::run(ctx, client, streams).await
     } else {
         Ok(())
     }
 }
 
-/// The snapshot of a turn. A snapshot is frozen only after a clean turn: the spool is on the
+/// The snapshot of a turn. A snapshot is paused only after a clean turn: the spool is on the
 /// relay and the streams are applied, so the cut holds exactly what the relay holds. Its
 /// upload then goes on in the snapshot lane, and the next turns send and read as usual. A
 /// paused database publishes no snapshot: its store does not hold what the owner wrote after
@@ -252,8 +252,8 @@ async fn first_snapshot(ctx: &Ctx<'_>, client: &RelayClient) -> Result<(), Strin
 
 /// The read step: the owner's streams and the streams of every member a grant let propose,
 /// and the listing the send step uses. A read that fails after the listing keeps the listing,
-/// so the send step still runs. A relay that does not hold the birth yet answers `HTTP 403` to
-/// the owner's first device, whose first send puts the birth up: that is an empty relay, not
+/// so the send step still runs. A relay that does not hold the creation yet answers `HTTP 403` to
+/// the owner's first device, whose first send puts the creation up: that is an empty relay, not
 /// an error ([`unborn`]).
 async fn read_streams(
     ctx: &Ctx<'_>,
@@ -272,7 +272,7 @@ async fn read_streams(
 }
 
 /// Only the send step of a turn of `target`: list the streams and send what the spool holds.
-/// It does not read the other streams, sweep the relay or freeze a snapshot. The caller holds
+/// It does not read the other streams, sweep the relay or pause a snapshot. The caller holds
 /// the turn lock of the database.
 pub(super) async fn send_spool_of(
     host: &Host,
@@ -318,7 +318,7 @@ pub(super) fn pending_of(home: &Path, runtime: &PackRuntime, database_id: &str) 
 /// loop: it would spin until the upload ends. The end of the lane is the next turn.
 pub(super) fn requests_pending(home: &Path, database_id: &str) -> bool {
     !snapshot_lane::busy_for(&snapshot_lane::key_for(home, database_id))
-        && (snapshot_state::requested(home, database_id) || reclaim::pending(home, database_id))
+        && (snapshot_state::requested(home, database_id) || sweep::pending(home, database_id))
 }
 
 /// A database that takes no snapshots cannot name a first one for writes made before it
@@ -350,17 +350,17 @@ pub(super) async fn list_streams(
 
 /// True when `error` is the relay's answer for a database it does not hold yet, given to an
 /// owner who has not written anywhere: an empty relay. A payment refusal is not one. A store
-/// that already holds the head of a stream other than the birth's read or sent it on a relay,
+/// that already holds the head of a stream other than the creation's read or sent it on a relay,
 /// so for it the same answer is an error.
 async fn unborn(ctx: &Ctx<'_>, error: &str) -> Result<bool, String> {
     if !ctx.may(Operation::DepositSegment) || !is_unborn_403(error) {
         return Ok(false);
     }
-    let birth_stream = format!("{}:{}", ctx.publisher_hex, ctx.birth_device_hex);
+    let creation_stream = format!("{}:{}", ctx.owner_hex, ctx.creation_device_hex);
     let synced = ctx
         .store
         .mutation_manager()
-        .has_replay_stream_head_beside(&birth_stream)
+        .has_replay_stream_head_beside(&creation_stream)
         .await
         .map_err(|error| format!("the stream heads could not be checked: {error}"))?;
     Ok(!synced)

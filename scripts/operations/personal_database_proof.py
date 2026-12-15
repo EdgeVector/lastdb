@@ -68,11 +68,11 @@ as its own stream and applies the other streams through the store's last-writer 
 22. A record and its file written on several devices at once (`personal_proof_merge.py`). The newest
     text wins, and the file is the one of the newest write that set a file or deleted the record, on
     every device and whichever device syncs first.
-23. The cloud does not grow beyond the local store (`personal_proof_reclaim.py`). Rounds of overwrites, deletes
+23. The cloud does not grow beyond the local store (`personal_proof_sweep.py`). Rounds of overwrites, deletes
     and new files with a snapshot each, with data of the same size: after every sweep the relay holds exactly
     the files of the newest snapshot, its manifest and the files that entries after it name; files and entries
     together are not above the local store's files plus the manifest and the entries; and the relay does not
-    grow from the first round to the last. `lastdb cloud reclaim`, `/api/status` and `lastdb status` say what
+    grow from the first round to the last. `lastdb cloud sweep`, `/api/status` and `lastdb status` say what
     the relay says.
 24. A lost home is rebuilt by database id (`personal_proof_by_id.py`). One restore call names the default database
     and a shared database this node made, with the recovery phrase and the relay alone. Both come back with their
@@ -110,7 +110,7 @@ from personal_proof_load import idle_turn_reads_nothing, kill_under_load, scale,
 from personal_proof_deployed import prove_deployed, render  # noqa: E402
 from personal_proof_cleanup import cleanup_owned  # noqa: E402
 from personal_proof_nodes import DELTA, DeployedRelay, Relay, converged, prove_hidden, require, wait  # noqa: E402
-from personal_proof_reclaim import prove_cloud  # noqa: E402
+from personal_proof_sweep import prove_cloud  # noqa: E402
 from personal_proof_reconcile import reconcile_reference  # noqa: E402
 from personal_proof_catch_up import running_and_behind  # noqa: E402
 from personal_proof_cut_off import cut_off_while_applying  # noqa: E402

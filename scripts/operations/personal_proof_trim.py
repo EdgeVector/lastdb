@@ -99,9 +99,9 @@ def blob_names(relay):
 
 def manifest_files(relay, entry):
     """(manifest digest, digests of the files it lists) of a snapshot entry, read from the relay's blobs."""
-    digest = entry["manifest_sha256"]
+    digest = entry["manifest_blob_id"]
     listed = json.loads((relay.data / "blobs" / digest).read_text())["files"]
-    return digest, {file["sha256"] for file in listed}
+    return digest, {file["blob_id"] for file in listed}
 
 
 def check_dropped(relay, database, entry):
@@ -110,13 +110,13 @@ def check_dropped(relay, database, entry):
     A stream with nothing after its position holds no entry at all, and its floor is the position.
     Returns the number of entries after the positions, which is what a restore from `entry` replays.
     """
-    through, tail, streams = positions(entry), 0, {"birth": 0, "snapshot": 0}
+    through, tail, streams = positions(entry), 0, {"creation": 0, "snapshot": 0}
     for directory in stream_dirs(relay, database):
         kind = stream_kind(directory)
         seqs = stored_seqs(directory)
         require(not seqs or seqs == list(range(seqs[0], seqs[-1] + 1)), f"the stream {directory.name} has a gap: {seqs[:5]}")
         if kind in streams:
-            require(seqs and (kind != "birth" or seqs == [1]), f"the {kind} stream holds {seqs[:5]}")
+            require(seqs and (kind != "creation" or seqs == [1]), f"the {kind} stream holds {seqs[:5]}")
             streams[kind] += 1
             continue
         position = through.get(directory.name, 0)
@@ -128,7 +128,7 @@ def check_dropped(relay, database, entry):
             require(position and relay.stream_floor(database, directory.name) == position,
                     f"the stream {directory.name} holds no entry and its floor is not {position}")
         tail += (seqs[-1] if seqs else position) - position
-    require(streams == {"birth": 1, "snapshot": 1}, f"the relay holds streams {streams!r}")
+    require(streams == {"creation": 1, "snapshot": 1}, f"the relay holds streams {streams!r}")
     return tail
 
 
@@ -214,7 +214,7 @@ def restore_equals(relay, device, phrase, state, folders, expected, snapshot_seq
     if device.node.home.exists():
         shutil.rmtree(device.node.home)
     restored = device.restore(phrase)
-    require(restored["snapshot"] and restored["snapshot"]["snapshot_seq"] == snapshot_seq,
+    require(restored["snapshot"] and restored["snapshot"]["seq"] == snapshot_seq,
             f"{device.name} restore: {restored!r}")
     require(restored["replayed"] == tail, f"{device.name} replayed {restored['replayed']} entries, the tail is {tail}")
     device.start()
@@ -273,16 +273,16 @@ def trimmed_relay_restores(relay, a, b, c, f, g, phrase, state, folders, expecte
     # Every running device reads up to the cut: the snapshot drops what it covers.
     wait("B, F, G and C to hold what A wrote", lambda: views((b, f, g, c), state, folders, expected))
     third = a.snapshot_now()
-    require(third["snapshot_seq"] == 3, f"third snapshot: {third!r}")
+    require(third["seq"] == 3, f"third snapshot: {third!r}")
     swept(a, 3)
     directory = snapshot_stream(relay, database)
     require(stored_seqs(directory) == [3], f"the snapshot entries after the third trim: {stored_seqs(directory)}")
     require(relay.stream_floor(database, directory.name) == 2, "the floor of the snapshot stream is not entry 2")
     newest = entry_of(directory, 3)
     held = blob_names(relay)
-    third_files = {file["sha256"] for file in last_record(a)["manifest"]["files"]}
-    require((third_files | {newest["manifest_sha256"]}) <= held, "the relay lacks a file of the newest snapshot")
-    only_second = (second_files | {second_manifest}) - (third_files | {newest["manifest_sha256"]})
+    third_files = {file["blob_id"] for file in last_record(a)["manifest"]["files"]}
+    require((third_files | {newest["manifest_blob_id"]}) <= held, "the relay lacks a file of the newest snapshot")
+    only_second = (second_files | {second_manifest}) - (third_files | {newest["manifest_blob_id"]})
     require(len(only_second) > 1, "snapshot 2 names no file that snapshot 3 does not: the proof cannot see a file go")
     require(not only_second & held, f"the relay kept {len(only_second & held)} blobs that only snapshot 2 named")
     check_dropped(relay, database, newest)
@@ -305,7 +305,7 @@ def tail_after(relay, database, entry):
     """Entries the relay holds after the positions of the snapshot entry, on every data stream."""
     through, tail = positions(entry), 0
     for directory in stream_dirs(relay, database):
-        if stream_kind(directory) in ("birth", "snapshot"):
+        if stream_kind(directory) in ("creation", "snapshot"):
             continue
         seqs = stored_seqs(directory)
         position = through.get(directory.name, 0)

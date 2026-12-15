@@ -2,7 +2,7 @@
 
 use mutation_log::{author_heads, DeviceHead, SignedEntry};
 
-use super::chain_author::{author_publisher, OwnedTarget};
+use super::chain_author::{author_owner, OwnedTarget};
 use super::chain_error::ChainError;
 
 /// The most device heads one `heads` entry names.
@@ -19,16 +19,16 @@ pub(super) async fn decline(
     let hash = proposal.id();
     let cites = [(hash, proposal.header().time)];
     let signing_key = &target.identity.signing_key;
-    author_publisher(target, &cites, std::slice::from_ref(proposal), move |ctx| {
+    author_owner(target, &cites, std::slice::from_ref(proposal), move |ctx| {
         if let Some(own) = ctx.stream_head {
-            others.retain(|tip| tip.device_id != ctx.device_id);
+            others.retain(|tip| tip.stream != ctx.stream);
             others.push(DeviceHead {
-                device_id: ctx.device_id,
-                writer_seq: own.writer_seq,
-                entry_hash: own.entry_hash,
+                stream: ctx.stream,
+                seq: own.seq,
+                entry_id: own.entry_id,
             });
         }
-        others.sort_by_key(|tip| tip.device_id);
+        others.sort_by_key(|tip| tip.stream);
         others.truncate(HEADS_MAX);
         if others.is_empty() {
             return Err(ChainError::Unconfirmed);

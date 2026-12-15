@@ -74,7 +74,7 @@ pub(super) async fn drop_schema(
         let reconcile = reconcile_with_recovery(
             ctx,
             client,
-            (stream, header.writer_seq),
+            (stream, header.seq),
             name,
             &stamp,
             plan.pruned_target.as_ref(),
@@ -84,7 +84,7 @@ pub(super) async fn drop_schema(
             let win = collect_window_recovery(
                 ctx,
                 client,
-                (stream, header.writer_seq),
+                (stream, header.seq),
                 target_schema,
                 &stamp,
                 old_drop,
@@ -305,9 +305,9 @@ pub(super) fn schema_receipt(
 ) -> ([u8; 32], [u8; 32]) {
     let mut identity = Sha256::new();
     identity.update(domain);
-    identity.update(header.node_key.as_bytes());
-    identity.update(header.device_id.as_bytes());
-    identity.update(header.writer_seq.to_be_bytes());
+    identity.update(header.signer.as_bytes());
+    identity.update(header.stream.as_bytes());
+    identity.update(header.seq.to_be_bytes());
     let digest = Sha256::digest(next.hash.as_bytes());
     (identity.finalize().into(), digest.into())
 }

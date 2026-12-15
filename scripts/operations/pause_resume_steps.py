@@ -25,7 +25,7 @@ def ask_for_future_entry(home, database):
         done = folder / DONE
         return json.loads(done.read_text()) if done.is_file() and not (folder / ASK).exists() else None
     found = wait("the proof build to sign one entry of its extra label", signed)
-    require(found.get("label") and found.get("writer_seq") and len(found.get("entry_hash", "")) == 64,
+    require(found.get("label") and found.get("seq") and len(found.get("entry_id", "")) == 64,
             f"the proof build signed {found!r}")
     return found
 
@@ -143,14 +143,14 @@ def unknown_on_relay(args, relay, database, device, signed):
     held = [one for one in found["not_understood"] if one["database_id"] == database and one["stream"] == device]
     stream = next((one for one in found["streams"]
                    if one["database_id"] == database and one["stream"] == device), None)
-    if stream is not None and signed["writer_seq"] <= stream["floor"]:
-        require_retained(stream["floor"], signed["writer_seq"], f"entry {signed['writer_seq']} of {device[:8]}")
-    if stream is None or not held or stream["last"] <= signed["writer_seq"]:
+    if stream is not None and signed["seq"] <= stream["floor"]:
+        require_retained(stream["floor"], signed["seq"], f"entry {signed['seq']} of {device[:8]}")
+    if stream is None or not held or stream["last"] <= signed["seq"]:
         return None
     named = [{key: one[key] for key in ("database_id", "signer", "stream", "seq", "label", "hash")}
              for one in held]
     require(named == [{"database_id": database, "signer": stream["signer"], "stream": device,
-                       "seq": signed["writer_seq"], "label": signed["label"], "hash": signed["entry_hash"]}]
+                       "seq": signed["seq"], "label": signed["label"], "hash": signed["entry_id"]}]
             and not held[0]["known_label"],
             f"the relay holds {held!r}, the proof build signed {signed!r}")
     require(not stream["problems"], f"the stream with the unknown entry has problems: {stream['problems']!r}")

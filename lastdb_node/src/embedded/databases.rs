@@ -61,7 +61,12 @@ async fn create(host: &Host, name: &str, pieces: Vec<Piece>) -> Result<ListedDat
                 source: Source::Fresh,
             },
             |id, salt| {
-                crate::log_sync::birth::mint(&host.home, id, host.keypair.public_key_bytes(), salt)
+                crate::log_sync::creation::mint(
+                    &host.home,
+                    id,
+                    host.keypair.public_key_bytes(),
+                    salt,
+                )
             },
         )
         .await

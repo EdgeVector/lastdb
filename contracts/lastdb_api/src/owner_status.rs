@@ -32,7 +32,7 @@ pub struct StatusSpool {
     pub gap: bool,
     pub retained_bytes: u64,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
-    pub uploaded_writer_seq: Option<u64>,
+    pub uploaded_seq: Option<u64>,
 }
 
 /// Ordered flushes of one store's commit log since it opened, and its memory layer.
@@ -131,11 +131,11 @@ pub struct StatusSnapshot {
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub relay: Option<String>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
-    pub manifest_sha256: Option<String>,
+    pub manifest_blob_id: Option<String>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
-    pub through_seq: Option<u64>,
+    pub last_seq: Option<u64>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
-    pub snapshot_seq: Option<u64>,
+    pub seq: Option<u64>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
     pub streams: Option<u64>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
@@ -146,11 +146,11 @@ pub struct StatusSnapshot {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-pub struct StatusReclaim {
+pub struct StatusSweep {
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
     pub swept_at_ms: Option<u64>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
-    pub snapshot_seq: Option<u64>,
+    pub seq: Option<u64>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
     pub snapshot_files: Option<u64>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
@@ -207,9 +207,9 @@ pub struct StatusCloudUsage {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StatusBlockedUpload {
-    pub writer_seq: u64,
+    pub seq: u64,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
-    pub authored_at_ms: Option<u64>,
+    pub time: Option<u64>,
     pub reason: String,
 }
 
@@ -332,8 +332,8 @@ pub struct StatusCloudSyncDatabase {
     pub download: StatusDownloadSync,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<StatusSnapshot>"))]
     pub snapshot: Option<StatusSnapshot>,
-    #[cfg_attr(feature = "schema", schemars(with = "Nullable<StatusReclaim>"))]
-    pub cleanup: Option<StatusReclaim>,
+    #[cfg_attr(feature = "schema", schemars(with = "Nullable<StatusSweep>"))]
+    pub cleanup: Option<StatusSweep>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<StatusCloudUsage>"))]
     pub usage: Option<StatusCloudUsage>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<StatusCatchUp>"))]
@@ -352,7 +352,7 @@ pub struct StatusCloudSyncDatabase {
     pub versions: Option<StatusVersions>,
 }
 
-/// `status.cloud_sync` of `GET /api/status`. `snapshot` and `reclaim` are the default (personal) database's.
+/// `status.cloud_sync` of `GET /api/status`. `snapshot` and `sweep` are the default (personal) database's.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -367,5 +367,5 @@ pub struct StatusCloudSync {
     /// Sync progress by database id.
     pub databases: BTreeMap<String, StatusCloudSyncDatabase>,
     pub snapshot: StatusSnapshot,
-    pub reclaim: StatusReclaim,
+    pub sweep: StatusSweep,
 }

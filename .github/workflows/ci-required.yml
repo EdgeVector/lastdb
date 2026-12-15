@@ -3,7 +3,7 @@ name: CI required
 # Required merge gate on GitHub Actions.
 # GitHub owns the required gate; retired Forgejo workflows are absent from this tree.
 # mutation_log clippy checks --lib only. The gate runs fmt, clippy, lints, lastdb_app_sdk
-# typecheck, contract-use and docs-contract lints, secret scan, cargo-deny, cargo-machete, builds, record home
+# typecheck, contract-use, docs-contract and glossary-name lints, secret scan, cargo-deny, cargo-machete, builds, record home
 # proof, app contract conformance on one node (every request and reply checked against the contract),
 # alternate keys and the Rust and TypeScript app clients on one node, schema advisor CLI proof, upgrade
 # proof, and the contract documents (current, with home and SDK release rules). No job installs or checks out an app.
@@ -201,6 +201,20 @@ jobs:
           base: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
           head: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           extensions: .rs,.py,.ts
+
+  glossary_names:
+    name: glossary names
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # contracts/glossary.toml holds the words of the sync protocol and its retired names. This
+      # refuses a retired name in the protocol code and its Python drivers, and checks that
+      # docs/glossary.md is the document the file writes.
+      - name: No retired name in the sync protocol; the glossary document is current
+        run: python3 scripts/lints/glossary_names.py
 
   secret_scan:
     name: secret scan
@@ -490,6 +504,7 @@ jobs:
       - lastdb_app_sdk_check
       - full_workspace_check
       - diff_file_size
+      - glossary_names
       - secret_scan
       - supply_chain
       - record_home
@@ -510,7 +525,7 @@ jobs:
           echo "Required job results: $RESULTS"
           # Every non-test required job must succeed.
           # A skip is a failure.
-          if [ "$RESULTS" != "success,success,success,success,success,success,success,success,success,success,success,success,success" ]; then
+          if [ "$RESULTS" != "success,success,success,success,success,success,success,success,success,success,success,success,success,success" ]; then
             echo "A required job did not succeed"
             exit 1
           fi

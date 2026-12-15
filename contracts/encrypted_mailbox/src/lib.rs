@@ -25,7 +25,7 @@ pub use deliver::{
 };
 pub use mailbox_limits::{MAX_DELIVER_OBJECT_BYTES, MAX_MAILBOX_OBJECT_BYTES};
 pub use millis::Millis;
-pub use mutation_log::{DatabaseId, DeviceId, EntryHash, Hex32, NodeKey, Role};
+pub use mutation_log::{DatabaseId, EntryId, Hex32, NodeKey, Role, StreamId};
 pub use object::{
     associated_data, join_object, mailbox_seal_hkdf_info, split_object, ObjectHeader, ObjectKind,
     SealedObject, MAILBOX_SEAL_HKDF_INFO, MAILBOX_SEAL_HKDF_SALT, MIN_DELIVER_CIPHERTEXT_BYTES,

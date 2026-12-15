@@ -39,7 +39,7 @@ pub fn sign_request_headers(
     input: &SignInput<'_>,
 ) -> [(&'static str, String); 8] {
     let protocol = PROTOCOL;
-    let issued_at = input.issued_at_secs.to_string();
+    let issued_at_secs = input.issued_at_secs.to_string();
     let body_hash = hex_lower(&Sha256::digest(input.body));
     let message = message_for(
         input.path,
@@ -47,7 +47,7 @@ pub fn sign_request_headers(
             input.signer,
             input.database_id,
             &body_hash,
-            &issued_at,
+            &issued_at_secs,
             input.nonce,
         ],
     );
@@ -58,7 +58,7 @@ pub fn sign_request_headers(
         (headers::SIGNER, input.signer.to_owned()),
         (headers::DATABASE_ID, input.database_id.to_owned()),
         (headers::STREAM, input.stream.to_owned()),
-        (headers::ISSUED_AT, issued_at),
+        (headers::ISSUED_AT_SECS, issued_at_secs),
         (headers::NONCE, input.nonce.to_owned()),
         (headers::SIGNATURE, signature),
         ("content-type", "application/json".to_owned()),
@@ -68,8 +68,8 @@ pub fn sign_request_headers(
 /// The message of a request. `fields` are the signer, the database id, the SHA-256 of the
 /// body in hex, the issue time and the nonce.
 pub(crate) fn message_for(path: &str, fields: [&str; 5]) -> String {
-    let [signer, database_id, body_sha256_hex, issued_at, nonce] = fields;
-    format!("POST\n{path}\n{signer}\n{database_id}\n{body_sha256_hex}\n{issued_at}\n{nonce}")
+    let [signer, database_id, body_sha256_hex, issued_at_secs, nonce] = fields;
+    format!("POST\n{path}\n{signer}\n{database_id}\n{body_sha256_hex}\n{issued_at_secs}\n{nonce}")
 }
 
 /// The bytes a request signature covers: `label ‖ 0x00 ‖ message`, the Unified signing rule.
@@ -93,7 +93,7 @@ pub struct RequestHeaders<'a> {
     /// `X-LastDB-Stream`.
     pub stream: Option<&'a str>,
     /// `X-LastDB-Issued-At`.
-    pub issued_at: Option<&'a str>,
+    pub issued_at_secs: Option<&'a str>,
     /// `X-LastDB-Nonce`.
     pub nonce: Option<&'a str>,
     /// `X-LastDB-Signature`.
@@ -134,7 +134,7 @@ impl VerifiedCaller {
 /// - `X-LastDB-Relay-Protocol` present (401 `relay_protocol`) and equal to [`PROTOCOL`]
 ///   (426 `request.protocol`)
 /// - 64 lowercase hex on `signer`, `database_id`, `stream`, `nonce`
-/// - Decimal `issued_at` within `±SKEW_SECS` of `now_secs`
+/// - Decimal `issued_at_secs` within `±SKEW_SECS` of `now_secs`
 /// - Non-weak Ed25519 `signer` (`!vk.is_weak()`)
 /// - Exact 86-character unpadded base64url signature verifying
 ///   `"cloud.request" ‖ 0x00 ‖` [`signed_message`] strictly.
@@ -164,9 +164,9 @@ pub fn verify_request(
     let stream = hdrs
         .stream
         .ok_or_else(|| Refusal::unauthorized(error_fields::STREAM))?;
-    let issued_at = hdrs
-        .issued_at
-        .ok_or_else(|| Refusal::unauthorized(error_fields::ISSUED_AT))?;
+    let issued_at_secs = hdrs
+        .issued_at_secs
+        .ok_or_else(|| Refusal::unauthorized(error_fields::ISSUED_AT_SECS))?;
     let nonce = hdrs
         .nonce
         .ok_or_else(|| Refusal::unauthorized(error_fields::NONCE))?;
@@ -174,8 +174,8 @@ pub fn verify_request(
         .signature
         .ok_or_else(|| Refusal::unauthorized(error_fields::SIGNATURE))?;
 
-    validate_formats(signer, database_id, stream, issued_at, nonce)?;
-    check_skew(issued_at, now_secs)?;
+    validate_formats(signer, database_id, stream, issued_at_secs, nonce)?;
+    check_skew(issued_at_secs, now_secs)?;
 
     let key_bytes =
         decode_hex32(signer).ok_or_else(|| Refusal::unauthorized(error_fields::SIGNER))?;
@@ -186,7 +186,10 @@ pub fn verify_request(
     }
     let sig = decode_signature(signature)?;
     let body_hash = hex_lower(&Sha256::digest(body));
-    let message = message_for(path, [signer, database_id, &body_hash, issued_at, nonce]);
+    let message = message_for(
+        path,
+        [signer, database_id, &body_hash, issued_at_secs, nonce],
+    );
     verify(&vk, &sig, &labelled(&message))
         .map_err(|_| Refusal::unauthorized(error_fields::SIGNATURE))?;
 
@@ -202,7 +205,7 @@ fn validate_formats(
     signer: &str,
     database_id: &str,
     stream: &str,
-    issued_at: &str,
+    issued_at_secs: &str,
     nonce: &str,
 ) -> Result<(), Refusal> {
     if !is_hex64(signer) {
@@ -214,11 +217,11 @@ fn validate_formats(
     if !is_hex64(stream) {
         return Err(Refusal::unauthorized(error_fields::STREAM));
     }
-    if issued_at.is_empty()
-        || issued_at.len() > 20
-        || !issued_at.bytes().all(|b| b.is_ascii_digit())
+    if issued_at_secs.is_empty()
+        || issued_at_secs.len() > 20
+        || !issued_at_secs.bytes().all(|b| b.is_ascii_digit())
     {
-        return Err(Refusal::unauthorized(error_fields::ISSUED_AT));
+        return Err(Refusal::unauthorized(error_fields::ISSUED_AT_SECS));
     }
     if !is_hex64(nonce) {
         return Err(Refusal::unauthorized(error_fields::NONCE));
@@ -226,14 +229,14 @@ fn validate_formats(
     Ok(())
 }
 
-fn check_skew(issued_at: &str, now_secs: u64) -> Result<(), Refusal> {
-    let issued: u64 = issued_at
+fn check_skew(issued_at_secs: &str, now_secs: u64) -> Result<(), Refusal> {
+    let issued: u64 = issued_at_secs
         .parse()
-        .map_err(|_| Refusal::unauthorized(error_fields::ISSUED_AT))?;
+        .map_err(|_| Refusal::unauthorized(error_fields::ISSUED_AT_SECS))?;
     let earliest = now_secs.saturating_sub(SKEW_SECS);
     let latest = now_secs.saturating_add(SKEW_SECS);
     if issued < earliest || issued > latest {
-        return Err(Refusal::unauthorized(error_fields::ISSUED_AT));
+        return Err(Refusal::unauthorized(error_fields::ISSUED_AT_SECS));
     }
     Ok(())
 }

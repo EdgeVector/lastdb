@@ -161,7 +161,7 @@ pub(crate) enum BackupCommand {
     /// Sweep the relay storage of a database of this node, where its key may,
     /// now: the relay drops every entry the newest snapshot covers and every stored file
     /// that the snapshot and the entries after it do not name.
-    Reclaim {
+    Sweep {
         /// The id or the name of a database of this node. Defaults to the default database.
         #[arg(long)]
         database: Option<String>,

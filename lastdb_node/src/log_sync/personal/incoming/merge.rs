@@ -37,7 +37,7 @@ pub(super) async fn apply(
         if !apply_entry(ctx, client, &mut cursors[index], &entry, applied).await? {
             cursors[index].reader.stop();
             applied.waited = true;
-            if cursors[index].reader.writer == ctx.publisher_hex {
+            if cursors[index].reader.writer == ctx.owner_hex {
                 applied.paused_earlier = true;
             }
         }
@@ -60,11 +60,11 @@ fn batchable(entry: &SignedEntry) -> bool {
         if body.stream == StreamKind::Direct
             && body.file.is_none()
             && body.incorporated_from.is_none()
-            && entry.header().seen_heads.is_empty())
+            && entry.header().seen.is_empty())
 }
 
 /// Verify and stage one contiguous page together. Returning false leaves the
-/// first entry to the normal path, which retains precise freeze/wait handling.
+/// first entry to the normal path, which retains precise pause/wait handling.
 async fn apply_batch(
     ctx: &Ctx<'_>,
     cursor: &mut Cursor,
@@ -72,11 +72,11 @@ async fn apply_batch(
     applied: &mut Applied,
 ) -> Result<bool, String> {
     let mut head = cursor.head.clone();
-    let first_seq = entries[0].header().writer_seq;
+    let first_seq = entries[0].header().seq;
     let mut records = Vec::with_capacity(entries.len());
     let mut last = None;
     for entry in entries {
-        let cites = cited::load(ctx, &entry.header().seen_heads).await?;
+        let cites = cited::load(ctx, &entry.header().seen).await?;
         let checked = verify::check(
             ctx,
             &cursor.reader.writer,
@@ -120,7 +120,7 @@ async fn apply_batch(
             stamp: entry_apply::stamp_of(entry.header()),
             mutation: record.mutation,
         });
-        last = Some((next, entry.header().writer_seq));
+        last = Some((next, entry.header().seq));
     }
     let Some((next, through)) = last else {
         return Ok(false);

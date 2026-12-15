@@ -84,7 +84,7 @@ def main():
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     os.environ["LASTDB_RELAY_HTTP_METRICS_FILE"] = str(args.metrics_prefix)
-    members = [Member(name, args, args.output) for name in ("publisher", "receiver")]
+    members = [Member(name, args, args.output) for name in ("owner", "receiver")]
     pub, receiver = members
     relay = type("DeployedRelay", (), {"url": args.relay_url.rstrip("/"), "deployed": True})()
     proposals, outcomes, failure, cleanup_failure = {}, {}, None, None
@@ -108,10 +108,10 @@ def main():
         published = known_snapshot(pub)
         require(published and published.get("state") == "published",
                 f"owner snapshot was not published: {published!r}")
-        snapshot_seq = published["snapshot_seq"]
+        snapshot_seq = published["seq"]
         require(published.get("streams", 0) >= 1,
                 f"owner snapshot named no streams: {published!r}")
-        reclaim = cli(pub, "cloud", "reclaim", "--database", db, "--wait")
+        reclaim = cli(pub, "cloud", "sweep", "--database", db, "--wait")
         # Issue grant before writing `tail` so `seq(grant) < seq(tail)` on publisher's
         # stream; converging on `tail` then guarantees receiver already holds `submit`.
         pub.act(action="grant", database=db, grantee=receiver.key, role="submit",
@@ -124,7 +124,7 @@ def main():
         receiver_granted = True
         converge((pub, receiver), "tail", "tail-content", pub.key, pub.key)
         installed = wait("receiver to install the owner's snapshot", lambda: known_snapshot(receiver), WAIT_SECONDS)
-        require(installed.get("state") == "installed" and installed.get("snapshot_seq") == snapshot_seq,
+        require(installed.get("state") == "installed" and installed.get("seq") == snapshot_seq,
                 f"receiver installed a different snapshot: {installed!r}, expected {snapshot_seq}")
 
         proposal = receiver.propose("create", "receiver-write", {"id": "receiver-write", "note": "accepted"},
@@ -142,7 +142,7 @@ def main():
         converge((pub, receiver), "receiver-write", "accepted", receiver.key, receiver.key)
         outcomes["initial_snapshot"] = {"sequence": snapshot_seq, "streams": published["streams"],
                                          "reclaim": reclaim}
-        outcomes["receiver"] = {"installed_snapshot_sequence": installed["snapshot_seq"],
+        outcomes["receiver"] = {"installed_snapshot_sequence": installed["seq"],
                                 "published_write": True, "records_verified": ["seed", "tail", "receiver-write"]}
 
         before = {"published_log_position": stream_head(relay, pub, db),

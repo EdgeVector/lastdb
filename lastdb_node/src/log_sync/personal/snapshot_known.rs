@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use mutation_log::{DeviceId, SnapshotThrough};
+use mutation_log::{SnapshotThrough, StreamId};
 
 use super::snapshot_state::file_of;
 use super::Ctx;
@@ -38,10 +38,10 @@ pub(super) struct Taken<'a> {
     pub(super) taken_at_ms: u64,
     pub(super) files: usize,
     pub(super) bytes: u64,
-    pub(super) manifest_sha256: &'a str,
-    pub(super) snapshot_seq: u64,
+    pub(super) manifest_blob_id: &'a str,
+    pub(super) seq: u64,
     pub(super) through: &'a [SnapshotThrough],
-    pub(super) device: DeviceId,
+    pub(super) device: StreamId,
 }
 
 /// Keep the snapshot on disk and in the status of the node. A failure to write is logged and
@@ -53,15 +53,15 @@ pub(super) fn record(ctx: &Ctx<'_>, taken: &Taken<'_>) {
         files: Some(taken.files as u64),
         bytes: Some(taken.bytes),
         relay: Some(origin(taken.relay_base)),
-        manifest_sha256: Some(taken.manifest_sha256.to_owned()),
-        through_seq: Some(
+        manifest_blob_id: Some(taken.manifest_blob_id.to_owned()),
+        last_seq: Some(
             taken
                 .through
                 .iter()
-                .find(|position| position.publisher_stream() == Some(taken.device))
+                .find(|position| position.owner_stream() == Some(taken.device))
                 .map_or(0, |position| position.seq),
         ),
-        snapshot_seq: Some(taken.snapshot_seq),
+        seq: Some(taken.seq),
         streams: Some(taken.through.len() as u64),
         message: None,
     };

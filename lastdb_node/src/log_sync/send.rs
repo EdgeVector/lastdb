@@ -43,7 +43,7 @@ pub(super) async fn send_batch(
                     .count();
                 let (run, rest) = left.split_at(n);
                 if segment {
-                    let at = run.partition_point(|entry| entry.header().writer_seq <= head);
+                    let at = run.partition_point(|entry| entry.header().seq <= head);
                     let (held, unsent) = run.split_at(at);
                     if !held.is_empty() {
                         client
@@ -60,7 +60,7 @@ pub(super) async fn send_batch(
             }
         }
     }
-    // Reclaim may have run between the first upload and the append that names a fresh blob,
+    // Sweep may have run between the first upload and the append that names a fresh blob,
     // or a previous turn may have failed after landing an untrimmed entry before repairing its
     // blob. Re-check fresh blobs and untrimmed held blobs, never already-trimmed blobs.
     put_files(client, database_id, &fresh_files).await?;
@@ -74,8 +74,8 @@ fn segment_entry(entry: &SignedEntry) -> bool {
 
 type FileSlices<'a> = Vec<(&'a str, &'a Path)>;
 
-/// Partition `files` into blobs named by fresh entries (`writer_seq > known_head`) and blobs
-/// named only by held entries (`writer_seq <= known_head`) that have not been dropped by
+/// Partition `files` into blobs named by fresh entries (`seq > known_head`) and blobs
+/// named only by held entries (`seq <= known_head`) that have not been dropped by
 /// `log.trim`. Already-trimmed blobs are omitted so post-trim retries never leak orphans.
 async fn partition_files<'a>(
     client: &RelayClient,
@@ -97,10 +97,10 @@ async fn partition_files<'a>(
             continue;
         };
         let sha = file.to_hex();
-        if header.writer_seq > known_head {
+        if header.seq > known_head {
             fresh_digests.insert(sha);
         } else {
-            held.push((header.writer_seq, sha));
+            held.push((header.seq, sha));
         }
     }
     let fresh = select_files(files, &fresh_digests);
@@ -124,11 +124,11 @@ fn select_files<'a>(files: &[(&'a str, &'a Path)], digests: &HashSet<String>) ->
     files
         .iter()
         .copied()
-        .filter(|(sha256, _)| digests.contains(*sha256))
+        .filter(|(blob_id, _)| digests.contains(*blob_id))
         .collect()
 }
 
-/// Lowest `writer_seq` among `held` not dropped by `log.trim`, or `None` when all are trimmed.
+/// Lowest `seq` among `held` not dropped by `log.trim`, or `None` when all are trimmed.
 async fn first_untrimmed_seq(
     client: &RelayClient,
     database_id: &str,
@@ -197,8 +197,8 @@ async fn put_files(
     database_id: &str,
     files: &[(&str, &Path)],
 ) -> Result<(), String> {
-    for (sha256, path) in files {
-        client.blob_put(database_id, sha256, path).await?;
+    for (blob_id, path) in files {
+        client.blob_put(database_id, blob_id, path).await?;
     }
     Ok(())
 }
@@ -219,7 +219,7 @@ async fn send_segment(
     loop {
         tried += 1;
         client
-            .blob_put_bytes(database_id, &encoded.append.sha256, &encoded.bytes)
+            .blob_put_bytes(database_id, &encoded.append.blob_id, &encoded.bytes)
             .await?;
         match client
             .append_segment(database_id, &encoded.append, entries)

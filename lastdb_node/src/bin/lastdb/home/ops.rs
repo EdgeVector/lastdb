@@ -166,7 +166,7 @@ pub(super) fn erase_old_copies(
 fn erase_relay_copy(src: &Endpoint, database_id: &str) -> Result<(), String> {
     let body = BackupSnapshotRequest {
         database: Some(database_id.to_owned()),
-        reclaim: false,
+        sweep: false,
         erase_old_backup: false,
         erase_relay_copy: true,
     };

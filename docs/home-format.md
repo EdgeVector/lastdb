@@ -52,6 +52,10 @@ row written by a newer LastDB keeps what that LastDB added through a write of an
 Format 29 (2026-12-15) names a snapshot position in `snapshot-last.json` and in the catch-up
 mark with the names of the frame (`signer`, `stream`, `seq`, `entry_id`, `time`), as the relay
 API does (decision `decision-2026-12-15-relay-api-uses-frame-names`).
+Format 30 (2026-12-15) uses the words of `contracts/glossary.toml` in the sync files (Amendment 1
+of the same decision): `creation.json` replaces `birth.json`, the `sweep-*` files replace
+`reclaim-*`, and the stored snapshot, sweep and catch-up rows name `seq`, `last_seq`, `owner`,
+`creation_entry_id`, `blob_id`, `manifest_blob_id` and `time`.
 Older manifests may omit the version entirely. `vendor/laststore/README.md` describes the run-file
 engine internals.
 
@@ -87,9 +91,9 @@ A home that is lost is rebuilt into a new home with `lastdb cloud restore --reco
 database (the id the phrase gives, which a home always has) and restores each database it names
 besides. Every database goes through the same steps, so a restored home has the layout above:
 
-1. The relay is asked for the owner's streams of the database, and its birth is read from them. The
-   birth must be signed by the database key and owned by this node's key; it is used to find and
-   verify the snapshot. After the store opens, its hash must equal the birth the database runs with
+1. The relay is asked for the owner's streams of the database, and its creation entry is read from them. The
+   creation entry must be signed by the database key and owned by this node's key; it is used to find and
+   verify the snapshot. After the store opens, its hash must equal the creation entry the database runs with
    (for the default database that is computed from the seed), or the restore fails and leaves no home.
 2. The newest snapshot, when there is one, is installed in `databases/<id>/data` while no store is
    open.
@@ -187,17 +191,17 @@ not decided (`designs/one-database-type.md`, section 9).
                                exists. Not in a snapshot.
     wake                       wakes the daemon's sync loop from the `lastdb` command
     <database id>/
-      birth.json               birth salt, signature, and author time for an owned shareable database.
+      creation.json            creation salt, signature, and author time for an owned shareable database.
       cloud-usage.json         cumulative relay request and byte counts for the database
       incoming/                sealed blobs downloaded while applying another device's stream
       snapshot-last.json       the last snapshot this device published
       snapshot-known.json      what `lastdb status` prints
       snapshot-request, -result, -error
       snapshot-unverified      a snapshot entry is on the relay and its files are not checked yet
-      reclaim-due.json         a sweep of the relay is due for one snapshot
-      reclaim-last.json        what the relay held after the last sweep
-      reclaim-named.json       `named` digest-to-length map plus multi-turn sweep `files` and `bytes` totals; retained while a multi-turn sweep continues and deleted when the sweep completes or stops with no unsettled digest
-      reclaim-request, -result, -error
+      sweep-due.json           a sweep of the relay is due for one snapshot
+      sweep-last.json          what the relay held after the last sweep
+      sweep-named.json         `named` digest-to-length map plus multi-turn sweep `files` and `bytes` totals; retained while a multi-turn sweep continues and deleted when the sweep completes or stops with no unsettled digest
+      sweep-request, -result, -error
       restore-pending          the catch-up mark: the database is behind what the relay kept, and where the
                                catch-up of the next start stands (`behind` with the cause of a start that
                                could not, `replacing` with this device's own stream, `applying`)
@@ -270,7 +274,7 @@ database's.
 ## Data an old build left
 
 A format 26 home is made new and filled by the one-time copy, so it holds no
-file or row of an older build. Nothing in it is read in an older form: a registry row with `spec`, a bare `reclaim-named.json`
+file or row of an older build. Nothing in it is read in an older form: a registry row with `spec`, a bare `sweep-named.json`
 map, a plaintext `local-file-refs.json` and a receipt that lists its
 dependencies without versions are each refused, not read past. The checks that
 refuse a retired home layout (`received-databases/`, `disk-private/`,
@@ -420,7 +424,7 @@ database, the default one included: the node starts and serves the others, a
 request to that database gets HTTP 503 with the cause, `/api/status`
 (`databases.unavailable`) and `lastdb status` name it, and the next start opens
 it again. The store of a database this node joins opens only once the node
-learned the birth of the database from the relay: until then the database
+learned the creation entry of the database from the relay: until then the database
 waits, with no store folder contents, and `databases.waiting` names it with the
 cause. The start fails only when the home itself cannot be used: no identity
 key (or on an embedded host using `open_with_seed`, an existing `identity.key`

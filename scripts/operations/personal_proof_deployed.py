@@ -12,7 +12,7 @@ of syncing) and converge by edit time; A snapshots and writes more; C restores f
 alone, installs the snapshot and replays only the tail; C and A exchange writes; a snapshot of a
 device that forgot its last one uploads only the files the relay does not list; D restores from the
 newest snapshot; rounds of overwrites and snapshots leave the relay with exactly the newest snapshot,
-the entries after it and the files they name (`personal_proof_reclaim.py`). What does not run is in
+the entries after it and the files they name (`personal_proof_sweep.py`). What does not run is in
 `SKIPPED`, with the reason: each needs the relay process.
 """
 import hashlib
@@ -25,7 +25,7 @@ from personal_proof_nodes import (
     create, delete, expect, replace, wait)
 from personal_proof_deployed_trim import after_trim, before_trim, node_hex
 from personal_proof_blobs import list_blobs
-from personal_proof_reclaim import cloud_rounds
+from personal_proof_sweep import cloud_rounds
 from personal_proof_reconcile import reconcile_deployed
 from personal_proof_snapshot import last_record, views, write_after
 from personal_proof_status import swept
@@ -120,18 +120,18 @@ def a_writes(relay, a, state, out):
         "records": {"g1": gamma_body("g1", "grp-y", "g1-two"), "g2": gamma_body("g2", "grp-x", "g2-one"),
                     "g3": None, "f1": gamma_body("f1", "grp-f", "f1-two")},
         "file": {"name": f"{NAME_MARK}.bin", "media_type": "application/x-proof", "size": len(content),
-                 "sha256": hashlib.sha256(content).hexdigest()},
+                 "content_sha256": hashlib.sha256(content).hexdigest()},
     }
     require(a.snapshot() == state, "A does not hold what it wrote")
     written = seconds_since(started)
     drained = time.monotonic()
     wait("A to upload every entry", a.synced_up, seconds=SYNC_SECONDS)
     signed = a.spool_state()["head"]
-    require(a.checkpoint()["writer_seq"] == signed, f"A confirmed {a.checkpoint()!r}, expected {signed}")
+    require(a.checkpoint()["seq"] == signed, f"A confirmed {a.checkpoint()!r}, expected {signed}")
     require(a.spool_bytes()[1] == 0, "A's spool still holds entries after the relay confirmed them")
     print(f"1. A wrote {signed} signed entries (three schemas, an alternate key, a {len(content)} byte file); the "
           f"relay confirmed every one {seconds_since(drained)}s after the last write", flush=True)
-    return expected, {"entries": signed, "write_seconds": written, "first_sync_seconds": seconds_since(drained),
+    return expected, {"entries": signed, "write_secs": written, "first_sync_secs": seconds_since(drained),
                       "file_blob_bytes": len(content) + ENVELOPE_OVERHEAD}
 
 
@@ -148,7 +148,7 @@ def b_restores(a, b, phrase, state, expected, folders, signed):
     wait("B to hold every record", lambda: views((b,), state, folders, expected), seconds=SYNC_SECONDS)
     print(f"2. B restored from the phrase alone in {seconds}s: 1 device stream, {signed} entries replayed, every "
           "record, alternate key and the file", flush=True)
-    return {"restore_seconds": seconds, "report": {k: restored[k] for k in ("devices", "replayed", "peak_memory_bytes")}}
+    return {"restore_secs": seconds, "report": {k: restored[k] for k in ("devices", "replayed", "peak_memory_bytes")}}
 
 
 # 3. Edit apart ----------------------------------------------------------------------------
@@ -200,7 +200,7 @@ def snapshot_then_tail(relay, a, b, state, expected, folders):
     started = time.monotonic()
     first = a.snapshot_now()
     snapshot_seconds = seconds_since(started)
-    require(first["snapshot_seq"] == 1 and first["uploaded_files"] == first["files"] and first["files"] >= 5,
+    require(first["seq"] == 1 and first["uploaded_files"] == first["files"] and first["files"] >= 5,
             f"first snapshot: {first!r}")
     swept(a, 1, seconds=SYNC_SECONDS)
     trimmed = after_trim(relay, a, early)
@@ -213,7 +213,7 @@ def snapshot_then_tail(relay, a, b, state, expected, folders):
     wait("B to hold them", lambda: views((b,), state, folders, expected), seconds=SYNC_SECONDS)
     print(f"4. A snapshotted ({first['files']} files, {first['snapshot_bytes']} bytes, capture {first['capture_ms']} ms, "
           f"upload {first['upload_ms']} ms, {snapshot_seconds}s with the wait) and wrote {tail} more entries", flush=True)
-    return first, tail, {"snapshot_wall_seconds": snapshot_seconds, "manifest_bytes": manifest, "after_trim": trimmed}
+    return first, tail, {"snapshot_wall_secs": snapshot_seconds, "manifest_bytes": manifest, "after_trim": trimmed}
 
 
 # 5. C restores from the snapshot ----------------------------------------------------------
@@ -223,7 +223,7 @@ def c_restores(a, b, c, phrase, state, expected, folders, tail):
     restored = c.restore(phrase)
     seconds = seconds_since(started)
     snapshot = restored["snapshot"]
-    require(snapshot and snapshot["snapshot_seq"] == 1, f"C restore: {restored!r}")
+    require(snapshot and snapshot["seq"] == 1, f"C restore: {restored!r}")
     require(restored["replayed"] == tail, f"C replayed {restored['replayed']} entries, the tail is {tail}")
     require(restored["devices"] >= 2, f"C found {restored['devices']} device streams, expected the streams of A and B")
     c.start()
@@ -233,7 +233,7 @@ def c_restores(a, b, c, phrase, state, expected, folders, tail):
     print(f"5. C restored from the phrase alone in {seconds}s: installed the snapshot (seq 1, {snapshot['files']} "
           f"files), replayed {tail} entries, {restored['devices']} device streams listed; equals A and B, "
           "alternate keys and file bytes included", flush=True)
-    return {"restore_seconds": seconds, "snapshot": snapshot, "replayed": restored["replayed"],
+    return {"restore_secs": seconds, "snapshot": snapshot, "replayed": restored["replayed"],
             "devices": restored["devices"], "peak_memory_bytes": restored["peak_memory_bytes"]}
 
 
@@ -263,27 +263,27 @@ def snapshot_again(relay, a, others, d, phrase, state, expected, folders):
     # Every running device reads up to the cut: the snapshot drops what it covers.
     wait("B and C to hold what A wrote", lambda: views(others, state, folders, expected), seconds=SYNC_SECONDS)
     second = a.snapshot_now()
-    require(second["snapshot_seq"] == 2, f"second snapshot: {second!r}")
+    require(second["seq"] == 2, f"second snapshot: {second!r}")
     swept(a, 2, seconds=SYNC_SECONDS)
     (a.log_dir() / "snapshot-last.json").unlink()
     listed = list_blobs(relay, a, node_hex(a))
     third = a.snapshot_now()
-    lacked = [file for file in last_record(a)["manifest"]["files"] if listed.get(file["sha256"]) != file["bytes"]]
-    require(third["snapshot_seq"] == 3 and third["files"] == second["files"] and third["uploaded_files"] < third["files"]
+    lacked = [file for file in last_record(a)["manifest"]["files"] if listed.get(file["blob_id"]) != file["bytes"]]
+    require(third["seq"] == 3 and third["files"] == second["files"] and third["uploaded_files"] < third["files"]
             and third["uploaded_files"] == len(lacked) and third["uploaded_bytes"] == sum(file["bytes"] for file in lacked),
             f"the snapshot of a device that forgot its last one: {third!r}; the relay lacked {len(lacked)} of its files")
     swept(a, 3, seconds=SYNC_SECONDS)
     started = time.monotonic()
     restored = d.restore(phrase)
     seconds = seconds_since(started)
-    require(restored["snapshot"]["snapshot_seq"] == 3 and restored["replayed"] == 0, f"D restore: {restored!r}")
+    require(restored["snapshot"]["seq"] == 3 and restored["replayed"] == 0, f"D restore: {restored!r}")
     require(restored["devices"] >= 3, f"D found {restored['devices']} device streams, expected A, B and C")
     d.start()
     wait("D to equal A", lambda: views((d,), state, folders, expected), seconds=SYNC_SECONDS)
     print(f"7. a snapshot by a device that forgot its last one uploaded {third['uploaded_files']} of its {third['files']} "
           f"files, exactly the ones the relay did not list; D restored from snapshot 3 in {seconds}s, replayed nothing, "
           f"{restored['devices']} device streams listed", flush=True)
-    return second, third, {"restore_seconds": seconds, "devices": restored["devices"]}
+    return second, third, {"restore_secs": seconds, "devices": restored["devices"]}
 
 
 # Run --------------------------------------------------------------------------------------
@@ -298,7 +298,7 @@ def prove_deployed(relay, devices, out, entry_audit):
     def step(name, function, *arguments):
         started = time.monotonic()
         result = function(*arguments)
-        report["steps"].append({"step": name, "seconds": seconds_since(started)})
+        report["steps"].append({"step": name, "secs": seconds_since(started)})
         return result
 
     phrase = a.init()
@@ -325,9 +325,9 @@ def prove_deployed(relay, devices, out, entry_audit):
     # What the LastDB Cloud audit reads (lastdb-infra): the database, who publishes it, the account the relay bills,
     # the streams as the nodes hold them, and what the nodes say they put there.
     report["database_id"] = reconciled["database_id"]
-    report["publisher_node_key"] = reconciled["publisher_node_key"]
+    report["publisher_node_key"] = reconciled["owner"]
     report["account_id"] = reconciled["account_id"]
-    report["streams"] = [{"device_id": device_id, "head_seq": item["head"], "head_hash": item["head_hash"]}
+    report["streams"] = [{"device_id": device_id, "head_seq": item["head"], "head_hash": item["head_entry_id"]}
                          for device_id, item in sorted(reconciled["streams"].items())]
     accounts = reconciled["accounts"]
     report["usage"] = {field: accounts[field] for field in
@@ -346,18 +346,18 @@ def render(report):
              "A fresh identity for this run (seed made offline, no account or secret). Relay origin: configured LastDB Cloud DEV relay.",
              "", "### Ran", "", "The relay cannot be stopped, so the edit-apart step cuts a device off by restarting it with an "
              "unreachable relay address.", "", "| Step | Seconds |", "|---|---|"]
-    lines += [f"| {item['step']} | {item['seconds']} |" for item in report["steps"]]
+    lines += [f"| {item['step']} | {item['secs']} |" for item in report["steps"]]
     lines += ["", "### Skipped (each needs the relay process or its disk)", "", "| Step | Reason |", "|---|---|"]
     lines += [f"| {item['step']} | {item['reason']} |" for item in report["skipped"]]
     lines += ["", "### Timings", "",
-              f"- First sync: {a['entries']} entries written in {a['write_seconds']}s, the relay confirmed the last "
-              f"{a['first_sync_seconds']}s after the final write.",
+              f"- First sync: {a['entries']} entries written in {a['write_secs']}s, the relay confirmed the last "
+              f"{a['first_sync_secs']}s after the final write.",
               f"- Snapshot: capture {snap['capture_ms']} ms, upload {snap['upload_ms']} ms, "
-              f"{snap['snapshot_wall_seconds']}s from request to named ({snap['files']} files, {snap['snapshot_bytes']} bytes).",
-              f"- Restore from entries alone (B): {report['b_restore']['restore_seconds']}s.",
-              f"- Restore from the snapshot (C): {c['restore_seconds']}s, {c['replayed']} entries replayed, snapshot download "
+              f"{snap['snapshot_wall_secs']}s from request to named ({snap['files']} files, {snap['snapshot_bytes']} bytes).",
+              f"- Restore from entries alone (B): {report['b_restore']['restore_secs']}s.",
+              f"- Restore from the snapshot (C): {c['restore_secs']}s, {c['replayed']} entries replayed, snapshot download "
               f"{c['snapshot'].get('download_ms')} ms.",
-              f"- Restore from snapshot 3 (D): {report['d_restore']['restore_seconds']}s.", "",
+              f"- Restore from snapshot 3 (D): {report['d_restore']['restore_secs']}s.", "",
               "### Held on the relay (one snapshot, the entries after it and the files they name)", "",
               f"- After the last round of overwrites and snapshots: {cloud['last']['relay_files']} stored files, "
               f"{cloud['last']['relay_file_bytes']} bytes, and {cloud['last']['relay_entries']} entries "

@@ -92,7 +92,7 @@ def prove_pull_preserves_blocked_upload(args, out, refusing, two, phrase):
         oldest = upload.get("oldest_blocked") or {}
         require("blob upload HTTP 400" in (upload.get("last_error") or ""),
                 f"upload.last_error lost after pull: {db!r}")
-        require((oldest.get("writer_seq") or 0) >= 1 and "blob upload HTTP 400" in (oldest.get("reason") or ""),
+        require((oldest.get("seq") or 0) >= 1 and "blob upload HTTP 400" in (oldest.get("reason") or ""),
                 f"upload.oldest_blocked missing or wrong: {oldest!r}")
         require(download.get("last_error") is None and (download.get("applied_through") or 0) >= 1,
                 f"download progress did not record the clean pull: {download!r}")

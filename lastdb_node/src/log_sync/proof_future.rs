@@ -94,9 +94,9 @@ pub(super) async fn author_if_asked(host: &Host, database_id: &str) {
         Ok(authored) => {
             // Hex and a label: no character of them needs a JSON escape.
             let said = format!(
-                "{{\"writer_seq\":{},\"entry_hash\":\"{}\",\"label\":\"{}\"}}",
-                authored.writer_seq,
-                authored.entry_hash.to_hex(),
+                "{{\"seq\":{},\"entry_id\":\"{}\",\"label\":\"{}\"}}",
+                authored.seq,
+                authored.entry_id.to_hex(),
                 mutation_log::label::LOG_PROOF_FUTURE,
             );
             let _ = std::fs::write(folder.join(DONE), said);
@@ -104,7 +104,7 @@ pub(super) async fn author_if_asked(host: &Host, database_id: &str) {
             tracing::info!(
                 target: "lastdbd::log_sync",
                 id = %database_id,
-                seq = authored.writer_seq,
+                seq = authored.seq,
                 "proof build: signed one entry of the extra label"
             );
         }
@@ -125,19 +125,19 @@ async fn author(host: &Host, database_id: &str) -> Result<Authored, ChainError> 
     let store = super::open_store(host, database_id).ok_or(ChainError::NotFound(
         "this database is not open on this node",
     ))?;
-    let birth = crate::database_author::of(&host.home, database_id)
-        .and_then(|author| author.birth())
+    let creation = crate::database_author::of(&host.home, database_id)
+        .and_then(|author| author.creation())
         .ok_or(ChainError::Conflict(
-            "this database has no signed birth on this node",
+            "this database has no signed creation on this node",
         ))?;
     let target = chain_author::OwnedTarget {
         database_id: database_id.to_owned(),
         store,
         identity: chain_author::identity_of(host)?,
-        birth,
+        creation,
     };
     let key = &target.identity.signing_key;
-    chain_author::author_publisher(&target, &[], &[], |ctx| {
+    chain_author::author_owner(&target, &[], &[], |ctx| {
         // The older daemon must keep a whole frame even when its body exceeds one record.
         let body = vec![b'x'; disk_format::versions::MAX_RECORD_BYTES + 1];
         mutation_log::author_proof_future(&ctx, key, body).map_err(|_| ChainError::Unconfirmed)

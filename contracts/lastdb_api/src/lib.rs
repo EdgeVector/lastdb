@@ -115,7 +115,7 @@ pub use owner_admin::{
     DeleteLedgerBody, NodeStatusBody, ShedOutcome, StatusDatabasesSummary, StatusReply,
 };
 pub use owner_db::{
-    BackupReclaimReport, BackupReport, BackupSnapshotReport, DbAlternateIndexSchema,
+    BackupReport, BackupSnapshotReport, BackupSweepReport, DbAlternateIndexSchema,
     DbAlternateIndexWork, DbAlternateIndexWorkPhase, DbCasDeleteRecovery,
     DbCasDeleteRecoveryOutcome, DbCleanupBoundary, DbCleanupHome, DbCleanupPhase, DbCleanupStatus,
     DbCoreWarmBytes, DbDeleteLedgerEntry, DbLogicalInventory, DbNativeDisk, DbNativeFlush,
@@ -126,9 +126,8 @@ pub use owner_status::{
     ClosedDatabaseState, StatusBlockedUpload, StatusCatchUp, StatusCatchUpPhase,
     StatusClosedDatabaseRow, StatusCloudSync, StatusCloudSyncDatabase, StatusCloudUsage,
     StatusCommitLog, StatusDatabaseRow, StatusDownloadSync, StatusNeedsUpgrade,
-    StatusOpenDatabaseRow, StatusReclaim, StatusSnapshot, StatusSnapshotState, StatusSpool,
-    StatusStreamVersions, StatusUdsPool, StatusUnavailableDatabase, StatusUploadSync,
-    StatusVersions,
+    StatusOpenDatabaseRow, StatusSnapshot, StatusSnapshotState, StatusSpool, StatusStreamVersions,
+    StatusSweep, StatusUdsPool, StatusUnavailableDatabase, StatusUploadSync, StatusVersions,
 };
 pub use range::{
     Range, RangeAll, RangeBounds, RangeFieldFrom, RangeFieldPrefix, RangeFieldUntil, RangePrefix,

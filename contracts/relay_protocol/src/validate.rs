@@ -144,8 +144,8 @@ impl BlobPutRequest {
         if !is_hex64(&self.database_id) {
             return Err(Refusal::invalid(error_fields::DATABASE_ID));
         }
-        if !is_hex64(&self.sha256) {
-            return Err(Refusal::invalid(error_fields::SHA256));
+        if !is_hex64(&self.blob_id) {
+            return Err(Refusal::invalid(error_fields::BLOB_ID));
         }
         if self.bytes == 0
             || (self.stage == BlobPutStage::Begin
@@ -167,8 +167,8 @@ impl BlobGetRequest {
         if !is_hex64(&self.database_id) {
             return Err(Refusal::invalid(error_fields::DATABASE_ID));
         }
-        if !is_hex64(&self.sha256) {
-            return Err(Refusal::invalid(error_fields::SHA256));
+        if !is_hex64(&self.blob_id) {
+            return Err(Refusal::invalid(error_fields::BLOB_ID));
         }
         Ok(())
     }

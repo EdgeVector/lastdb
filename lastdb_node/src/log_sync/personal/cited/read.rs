@@ -1,4 +1,4 @@
-//! Reads of a shared database's signed-log rows: the birth, the grant book, the
+//! Reads of a shared database's signed-log rows: the creation, the grant book, the
 //! inbox, decisions, a member's own proposals, relays and device heads.
 
 use std::collections::HashMap;
@@ -6,7 +6,7 @@ use std::sync::{Mutex, OnceLock};
 
 use fold_db::fold_db_core::mutation_manager::SIGNED_FRAME_PAGE;
 use fold_db::fold_db_core::FoldDB;
-use mutation_log::{DeviceHead, EntryHash, GrantBook, SignedEntry};
+use mutation_log::{DeviceHead, EntryId, GrantBook, SignedEntry};
 
 use super::{decode, failed, Mine, Stub, DECIDED, GRANTS, HEADS, INBOX, MINE, PAGE};
 
@@ -17,12 +17,12 @@ fn grant_cache() -> &'static Mutex<HashMap<u64, (u64, GrantBook)>> {
     GRANT_BOOK_CACHE.get_or_init(Mutex::default)
 }
 
-/// The signed birth this store holds, once it learned it.
-pub(in crate::log_sync) async fn birth(store: &FoldDB) -> Result<Option<SignedEntry>, String> {
-    crate::database_birth::persisted(store).await
+/// The signed creation this store holds, once it learned it.
+pub(in crate::log_sync) async fn creation(store: &FoldDB) -> Result<Option<SignedEntry>, String> {
+    crate::database_creation::persisted(store).await
 }
 
-async fn grant_stubs(store: &FoldDB) -> Result<Vec<(EntryHash, Stub)>, String> {
+async fn grant_stubs(store: &FoldDB) -> Result<Vec<(EntryId, Stub)>, String> {
     let manager = store.mutation_manager();
     let mut stubs = Vec::new();
     let mut after: Option<String> = None;
@@ -43,10 +43,10 @@ async fn grant_stubs(store: &FoldDB) -> Result<Vec<(EntryHash, Stub)>, String> {
 }
 
 /// The entry hash a grant row key `share/grant/<grantee>/<hash>` names.
-fn grant_hash(key: &str) -> Result<EntryHash, String> {
+fn grant_hash(key: &str) -> Result<EntryId, String> {
     key.rsplit('/')
         .next()
-        .and_then(|hex| EntryHash::from_hex(hex).ok())
+        .and_then(|hex| EntryId::from_hex(hex).ok())
         .ok_or_else(|| "a grant row key of this database is not valid".to_owned())
 }
 
@@ -101,7 +101,7 @@ async fn row(store: &FoldDB, key: &str) -> Result<Option<Vec<u8>>, String> {
 /// One exact grant, addressed by hash through its cited row and grantee key.
 pub(in crate::log_sync) async fn named_grant(
     store: &FoldDB,
-    hash: &EntryHash,
+    hash: &EntryId,
 ) -> Result<Option<mutation_log::BookGrant>, String> {
     let Some(bytes) = row(store, &format!("{}{}", super::CITED, hash.to_hex())).await? else {
         return Ok(None);
@@ -149,7 +149,7 @@ pub(in crate::log_sync) async fn inbox(
 /// `published` or `not_accepted` for a decided proposal, `None` while it waits.
 pub(in crate::log_sync) async fn decided(
     store: &FoldDB,
-    proposal: &EntryHash,
+    proposal: &EntryId,
 ) -> Result<Option<String>, String> {
     let value = row(store, &format!("{DECIDED}{}", proposal.to_hex())).await?;
     value
@@ -201,7 +201,7 @@ fn undecided_mine_cache() -> &'static Mutex<UndecidedCacheMap> {
     UNDECIDED_MINE_CACHE.get_or_init(Mutex::default)
 }
 
-/// True when this member holds at least one uploaded (`writer_seq <= acked`) proposal in
+/// True when this member holds at least one uploaded (`seq <= acked`) proposal in
 /// `share/mine/` without a `share/decided/<hash>` row yet, cached by `(frontier, acked)`.
 pub(in crate::log_sync) async fn has_undecided_mine(store: &FoldDB) -> Result<bool, String> {
     let runtime = store.db_ops().native_runtime();
@@ -254,8 +254,8 @@ async fn scan_undecided_mine(store: &FoldDB, acked: u64) -> Result<bool, String>
                         })?;
                     let mine = Mine::from_disk(wire)
                         .map_err(fold_db::schema::types::SchemaError::InvalidData)?;
-                    if mine.writer_seq <= acked {
-                        let dec_key = format!("{DECIDED}{}", mine.entry_hash.to_hex());
+                    if mine.seq <= acked {
+                        let dec_key = format!("{DECIDED}{}", mine.entry_id.to_hex());
                         if manager.signed_log_row(&dec_key).await?.is_none() {
                             return Ok(true);
                         }

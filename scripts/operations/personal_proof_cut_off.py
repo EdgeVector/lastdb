@@ -88,11 +88,11 @@ def cut_off_while_applying(relay, a, b, state):
     wait("B to upload", b.synced_up)
     require(stream_head(relay, database, device) == head + 4,
             f"B's stream is at {stream_head(relay, database, device)}, expected {head + 4}")
-    print(f"16d. B lost the relay after it installed snapshot {report['snapshot_seq']} (its stream through {head} in "
+    print(f"16d. B lost the relay after it installed snapshot {report['seq']} (its stream through {head} in "
           f"the snapshot, through {during} on the relay, signed through {head + 2}). It served the snapshot without its two "
           f"writes ({held!r}) and said so: {status!r}. It took a write meanwhile. When the relay came back, a turn "
           f"read back and applied its entries through {head + 2}: it equals A, and its stream went on to {head + 4}",
           flush=True)
-    return {"snapshot_seq": report["snapshot_seq"], "snapshot_holds_own_through": head,
+    return {"seq": report["seq"], "snapshot_holds_own_through": head,
             "relay_held_own_through": during, "served_without": held, "status": status,
             "stream_after": head + 4, "catch_up": caught_up}

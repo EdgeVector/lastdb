@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use mutation_log::DeviceId;
+use mutation_log::StreamId;
 use rand::RngCore;
 
 use crate::profile::private_fs as disk;
@@ -15,13 +15,13 @@ use crate::profile::private_fs as disk;
 const LIMIT: usize = 4096;
 
 /// Fresh random 32-byte device stream id.
-fn random_device_id() -> DeviceId {
+fn random_device_id() -> StreamId {
     let mut bytes = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut bytes);
-    DeviceId::from_bytes(bytes)
+    StreamId::from_bytes(bytes)
 }
 
-pub(crate) fn device_id(home: &Path) -> Result<DeviceId, String> {
+pub(crate) fn device_id(home: &Path) -> Result<StreamId, String> {
     static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
     let _guard = LOCK
         .get_or_init(|| std::sync::Mutex::new(()))
@@ -34,7 +34,7 @@ pub(crate) fn device_id(home: &Path) -> Result<DeviceId, String> {
         let text = std::str::from_utf8(&bytes)
             .map_err(|_| "device id is not text")?
             .trim();
-        return DeviceId::parse(text).map_err(|_| "device id is not 64 lowercase hex".into());
+        return StreamId::parse(text).map_err(|_| "device id is not 64 lowercase hex".into());
     }
     let fresh = random_device_id();
     disk::write_private(&path, format!("{fresh}\n").as_bytes())
@@ -48,7 +48,7 @@ pub(crate) fn device_id(home: &Path) -> Result<DeviceId, String> {
 /// name a stream. Pairing import calls this so the new device never reuses the
 /// source device id: two writers on one `(node_key, device_id)` stream break
 /// append-only history and Lamport ordering. The source id is not an input.
-pub(crate) fn replace_with_fresh(home: &Path) -> Result<DeviceId, String> {
+pub(crate) fn replace_with_fresh(home: &Path) -> Result<StreamId, String> {
     let fresh = random_device_id();
     let path = home
         .join(disk_format::layout::LOG_SYNC_DIR)

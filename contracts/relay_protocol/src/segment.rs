@@ -34,12 +34,12 @@ pub fn encode_segment(entries: &[&SignedEntry]) -> Result<EncodedSegment, String
     for (offset, entry) in entries.iter().enumerate() {
         let header = entry.header();
         let expected_seq = first_header
-            .writer_seq
+            .seq
             .checked_add(offset as u64)
             .ok_or_else(|| "log segment sequence overflow".to_owned())?;
-        if header.node_key != first_header.node_key
-            || header.device_id != first_header.device_id
-            || header.writer_seq != expected_seq
+        if header.signer != first_header.signer
+            || header.stream != first_header.stream
+            || header.seq != expected_seq
         {
             return Err("log segment entries are not contiguous on one stream".into());
         }
@@ -53,14 +53,14 @@ pub fn encode_segment(entries: &[&SignedEntry]) -> Result<EncodedSegment, String
     if byte_len > MAX_SEGMENT_BYTES {
         return Err("log segment exceeds maximum byte length".into());
     }
-    let sha256 = hex_lower(&Sha256::digest(&bytes));
+    let blob_id = hex_lower(&Sha256::digest(&bytes));
     let last_header = last.header();
     let append = SegmentAppend {
-        stream: last_header.device_id.to_hex(),
-        first_seq: first_header.writer_seq,
-        last_seq: last_header.writer_seq,
+        stream: last_header.stream.to_hex(),
+        first_seq: first_header.seq,
+        last_seq: last_header.seq,
         last_entry_id: last.id().to_hex(),
-        sha256,
+        blob_id,
         bytes: byte_len,
     };
     Ok(EncodedSegment { bytes, append })
@@ -94,9 +94,9 @@ pub fn segment_frames(bytes: &[u8]) -> Option<Vec<&[u8]>> {
 ///
 /// # Errors
 ///
-/// Returns a descriptive error naming `segment.sha256` if any framing or metadata check fails.
+/// Returns a descriptive error naming `segment.blob_id` if any framing or metadata check fails.
 pub fn decode_segment(segment: &SegmentRef, bytes: &[u8]) -> Result<Vec<SignedEntry>, String> {
-    let bad = |what: &str| format!("log segment {}: {what}", segment.sha256);
+    let bad = |what: &str| format!("log segment {}: {what}", segment.blob_id);
     if segment.bytes == 0 || segment.bytes > MAX_SEGMENT_BYTES {
         return Err(bad("has an unusable length"));
     }
@@ -111,16 +111,16 @@ pub fn decode_segment(segment: &SegmentRef, bytes: &[u8]) -> Result<Vec<SignedEn
     for (offset, frame) in frames.into_iter().enumerate() {
         let entry = SignedEntry::from_frame(frame).map_err(|_| bad("holds an invalid entry"))?;
         let header = entry.header();
-        if header.node_key.to_hex() != segment.signer
-            || header.device_id.to_hex() != segment.stream
-            || Some(header.writer_seq) != segment.first_seq.checked_add(offset as u64)
+        if header.signer.to_hex() != segment.signer
+            || header.stream.to_hex() != segment.stream
+            || Some(header.seq) != segment.first_seq.checked_add(offset as u64)
         {
             return Err(bad("holds another entry than the relay named"));
         }
         entries.push(entry);
     }
     let last = entries.last().ok_or_else(|| bad("is empty"))?;
-    if last.header().writer_seq != segment.last_seq || last.id().to_hex() != segment.last_entry_id {
+    if last.header().seq != segment.last_seq || last.id().to_hex() != segment.last_entry_id {
         return Err(bad("does not end at the entry the relay named"));
     }
     Ok(entries)
@@ -145,7 +145,7 @@ impl SegmentAppend {
         if !is_hex64(&self.last_entry_id) {
             return Err(Refusal::invalid(error_fields::SEGMENT_LAST_ENTRY_ID));
         }
-        if !is_hex64(&self.sha256) {
+        if !is_hex64(&self.blob_id) {
             return Err(Refusal::invalid(error_fields::SEGMENT_SHA256));
         }
         if self.bytes == 0 || max_blob_bytes.is_some_and(|limit| self.bytes > limit) {

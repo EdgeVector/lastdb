@@ -264,18 +264,12 @@
     "LOCAL_FILE_REFS_FILE": "local-file-refs.enc",
     "LOCK_FILE": "LOCK",
     "LOGS_DIR": "logs",
-    "LOG_SYNC_BIRTH_FILE": "birth.json",
     "LOG_SYNC_CLOUD_USAGE_FILE": "cloud-usage.json",
+    "LOG_SYNC_CREATION_FILE": "creation.json",
     "LOG_SYNC_DIR": "log-sync",
     "LOG_SYNC_INCOMING_DIR": "incoming",
     "LOG_SYNC_PAIRING_NEW_STORES_FILE": "pairing-new-stores",
     "LOG_SYNC_PAIRING_SESSION_FILE": "pairing-session",
-    "LOG_SYNC_RECLAIM_DUE_FILE": "reclaim-due.json",
-    "LOG_SYNC_RECLAIM_ERROR_FILE": "reclaim-error",
-    "LOG_SYNC_RECLAIM_LAST_FILE": "reclaim-last.json",
-    "LOG_SYNC_RECLAIM_NAMED_FILE": "reclaim-named.json",
-    "LOG_SYNC_RECLAIM_REQUEST_FILE": "reclaim-request",
-    "LOG_SYNC_RECLAIM_RESULT_FILE": "reclaim-result",
     "LOG_SYNC_RESTORE_OWN_DIR": "restore-own",
     "LOG_SYNC_RESTORE_OWN_ENTRY_SUFFIX": ".entry",
     "LOG_SYNC_RESTORE_OWN_FILE_SUFFIX": ".bin",
@@ -287,6 +281,12 @@
     "LOG_SYNC_SNAPSHOT_REQUEST_FILE": "snapshot-request",
     "LOG_SYNC_SNAPSHOT_RESULT_FILE": "snapshot-result",
     "LOG_SYNC_SNAPSHOT_UNVERIFIED_FILE": "snapshot-unverified",
+    "LOG_SYNC_SWEEP_DUE_FILE": "sweep-due.json",
+    "LOG_SYNC_SWEEP_ERROR_FILE": "sweep-error",
+    "LOG_SYNC_SWEEP_LAST_FILE": "sweep-last.json",
+    "LOG_SYNC_SWEEP_NAMED_FILE": "sweep-named.json",
+    "LOG_SYNC_SWEEP_REQUEST_FILE": "sweep-request",
+    "LOG_SYNC_SWEEP_RESULT_FILE": "sweep-result",
     "LOG_SYNC_WAKE_FILE": "wake",
     "MAILBOX_DISABLED_FILE": "mailbox-disabled",
     "MANAGED_DATA_DIR": "data",
@@ -637,7 +637,7 @@
     },
     "AsyncOpErrorFile": {
       "additionalProperties": false,
-      "description": "Persisted error file for `<home>/log-sync/<id>/{snapshot-error,reclaim-error}`.",
+      "description": "Persisted error file for `<home>/log-sync/<id>/{snapshot-error,sweep-error}`.",
       "properties": {
         "error": {
           "type": "string"
@@ -653,7 +653,7 @@
       "type": "object"
     },
     "AsyncOpResultFile": {
-      "description": "Persisted result file for `<home>/log-sync/<id>/{snapshot-result,reclaim-result}`: the\nrequest nonce and the report of the snapshot or the sweep it asked for.",
+      "description": "Persisted result file for `<home>/log-sync/<id>/{snapshot-result,sweep-result}`: the\nrequest nonce and the report of the snapshot or the sweep it asked for.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -680,11 +680,11 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
-              "const": "reclaim",
+              "const": "sweep",
               "type": "string"
             },
             "report": {
-              "$ref": "#/schemas/ReclaimLastFile"
+              "$ref": "#/schemas/SweepLastFile"
             },
             "request": {
               "type": "string"
@@ -716,19 +716,6 @@
       "required": [
         "physical_nanos",
         "logical_counter"
-      ],
-      "type": "object"
-    },
-    "BirthMaterialFile": {
-      "additionalProperties": false,
-      "description": "Persisted birth proof material in `<home>/log-sync/<id>/birth.json`.",
-      "properties": {
-        "db_salt": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "db_salt"
       ],
       "type": "object"
     },
@@ -818,8 +805,8 @@
             "base": {
               "$ref": "#/schemas/SnapshotBaseFile"
             },
-            "birth": {
-              "description": "Verified birth entry learned during first-snapshot join, retained until stored in the DB:\nthe frame of the entry in base64url without padding.",
+            "creation": {
+              "description": "Verified creation entry learned during first-snapshot join, retained until stored in the DB:\nthe frame of the entry in base64url without padding.",
               "type": "string"
             },
             "own": {
@@ -924,14 +911,14 @@
           ],
           "type": "array"
         },
-        "sequence": {
+        "seq": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         }
       },
       "required": [
-        "sequence"
+        "seq"
       ],
       "type": "object"
     },
@@ -1089,6 +1076,19 @@
         "streams",
         "complete_decided",
         "pending"
+      ],
+      "type": "object"
+    },
+    "CreationMaterialFile": {
+      "additionalProperties": false,
+      "description": "Persisted creation material in `<home>/log-sync/<id>/creation.json`.",
+      "properties": {
+        "db_salt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "db_salt"
       ],
       "type": "object"
     },
@@ -1508,12 +1508,12 @@
         "hash": {
           "type": "string"
         },
-        "order": {
+        "seq": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "seq": {
+        "time": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -1522,7 +1522,7 @@
       "required": [
         "seq",
         "hash",
-        "order"
+        "time"
       ],
       "type": "object"
     },
@@ -2353,148 +2353,6 @@
       ],
       "type": "object"
     },
-    "ReclaimDueFile": {
-      "additionalProperties": false,
-      "description": "Persisted pending sweep marker in `<home>/log-sync/<id>/reclaim-due.json`.",
-      "properties": {
-        "held": {
-          "type": "string"
-        },
-        "relay": {
-          "type": "string"
-        },
-        "snapshot_seq": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "snapshot_seq",
-        "relay"
-      ],
-      "type": "object"
-    },
-    "ReclaimLastFile": {
-      "additionalProperties": false,
-      "description": "Persisted sweep result in `<home>/log-sync/<id>/reclaim-last.json` and `reclaim-result`.",
-      "properties": {
-        "cloud_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "cloud_files": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "dropped_files": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "entries": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "entry_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "manifest_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "message": {
-          "type": "string"
-        },
-        "missing_files": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "named_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "named_files": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "released_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "snapshot_blob_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "snapshot_blobs": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "snapshot_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "snapshot_files": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "snapshot_seq": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "swept_at_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "type": "object"
-    },
-    "ReclaimNamedFile": {
-      "additionalProperties": false,
-      "description": "Persisted in-flight drop tracker in `<home>/log-sync/<id>/reclaim-named.json`.",
-      "properties": {
-        "bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "files": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "named": {
-          "additionalProperties": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "object"
-        }
-      },
-      "required": [
-        "named",
-        "files",
-        "bytes"
-      ],
-      "type": "object"
-    },
     "RecordDeleteLedgerRow": {
       "description": "Delete audit ledger entry stored under `records/dellog\\0<ts:020>:<uuid>`.",
       "properties": {
@@ -3155,13 +3013,13 @@
       "additionalProperties": false,
       "description": "Snapshot metadata embedded in [`CatchUpMarkFile::Replacing`] while restoring a store.\nMirrors `lastdb_node::log_sync::personal::snapshot_restore::SnapshotBase`.",
       "properties": {
-        "birth_hash": {
-          "type": "string"
-        },
         "bytes": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "creation_entry_id": {
+          "type": "string"
         },
         "download_ms": {
           "format": "uint64",
@@ -3173,16 +3031,16 @@
           "minimum": 0,
           "type": "integer"
         },
-        "manifest_sha256": {
+        "manifest_blob_id": {
           "type": "string"
         },
-        "publisher": {
+        "owner": {
           "type": "string"
         },
         "relay": {
           "type": "string"
         },
-        "snapshot_seq": {
+        "seq": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -3200,15 +3058,15 @@
         }
       },
       "required": [
-        "snapshot_seq",
+        "seq",
         "files",
         "bytes",
         "download_ms",
-        "publisher",
-        "birth_hash",
+        "owner",
+        "creation_entry_id",
         "through",
         "taken_at_ms",
-        "manifest_sha256",
+        "manifest_blob_id",
         "relay"
       ],
       "type": "object"
@@ -3217,6 +3075,9 @@
       "additionalProperties": false,
       "description": "One file digest row inside [`SnapshotManifestFile`].\nMirrors `relay_protocol::SnapshotFileEntry`.",
       "properties": {
+        "blob_id": {
+          "type": "string"
+        },
         "bytes": {
           "format": "uint64",
           "minimum": 0,
@@ -3224,15 +3085,12 @@
         },
         "path": {
           "type": "string"
-        },
-        "sha256": {
-          "type": "string"
         }
       },
       "required": [
         "path",
         "bytes",
-        "sha256"
+        "blob_id"
       ],
       "type": "object"
     },
@@ -3250,7 +3108,12 @@
           "minimum": 0,
           "type": "integer"
         },
-        "manifest_sha256": {
+        "last_seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "manifest_blob_id": {
           "type": "string"
         },
         "message": {
@@ -3259,7 +3122,7 @@
         "relay": {
           "type": "string"
         },
-        "snapshot_seq": {
+        "seq": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -3273,11 +3136,6 @@
           "type": "integer"
         },
         "taken_at_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "through_seq": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -3306,16 +3164,16 @@
         "manifest": {
           "$ref": "#/schemas/SnapshotManifestFile"
         },
-        "own_seq": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
         "relay": {
           "type": "string"
         },
         "report": {
           "$ref": "#/schemas/SnapshotReportFile"
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         },
         "through": {
           "items": {
@@ -3325,7 +3183,7 @@
         }
       },
       "required": [
-        "own_seq",
+        "seq",
         "through",
         "manifest",
         "report"
@@ -3373,12 +3231,12 @@
           "minimum": 0,
           "type": "integer"
         },
-        "snapshot_bytes": {
+        "seq": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "snapshot_seq": {
+        "snapshot_bytes": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -3405,7 +3263,7 @@
         }
       },
       "required": [
-        "snapshot_seq",
+        "seq",
         "files",
         "snapshot_bytes",
         "uploaded_files",
@@ -3418,7 +3276,7 @@
     },
     "SnapshotThroughFile": {
       "additionalProperties": false,
-      "description": "One stream frontier entry inside [`SnapshotLastFile`] and [`SnapshotBaseFile`].\nMirrors `mutation_log::SnapshotThrough`.",
+      "description": "One stream position inside [`SnapshotLastFile`] and [`SnapshotBaseFile`].\nMirrors `mutation_log::SnapshotThrough`.",
       "properties": {
         "entry_id": {
           "type": "string"
@@ -3708,6 +3566,148 @@
       },
       "required": [
         "applied_through"
+      ],
+      "type": "object"
+    },
+    "SweepDueFile": {
+      "additionalProperties": false,
+      "description": "Persisted pending sweep marker in `<home>/log-sync/<id>/sweep-due.json`.",
+      "properties": {
+        "held": {
+          "type": "string"
+        },
+        "relay": {
+          "type": "string"
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seq",
+        "relay"
+      ],
+      "type": "object"
+    },
+    "SweepLastFile": {
+      "additionalProperties": false,
+      "description": "Persisted sweep result in `<home>/log-sync/<id>/sweep-last.json` and `sweep-result`.",
+      "properties": {
+        "cloud_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cloud_files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "dropped_files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "entries": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "entry_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "manifest_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "message": {
+          "type": "string"
+        },
+        "missing_files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "named_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "named_files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "released_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_blob_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_blobs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "swept_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "SweepNamedFile": {
+      "additionalProperties": false,
+      "description": "Persisted in-flight drop tracker in `<home>/log-sync/<id>/sweep-named.json`.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "named": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "named",
+        "files",
+        "bytes"
       ],
       "type": "object"
     },
@@ -4611,10 +4611,10 @@
       "root": "home"
     },
     {
-      "at": "birth.json",
+      "at": "creation.json",
       "encoding": "json",
       "root": "log-sync",
-      "type": "BirthMaterialFile"
+      "type": "CreationMaterialFile"
     },
     {
       "at": "cloud-usage.json",
@@ -4667,22 +4667,22 @@
       "root": "log-sync"
     },
     {
-      "at": "reclaim-due.json",
+      "at": "sweep-due.json",
       "encoding": "json",
       "root": "log-sync",
-      "type": "ReclaimDueFile"
+      "type": "SweepDueFile"
     },
     {
-      "at": "reclaim-last.json",
+      "at": "sweep-last.json",
       "encoding": "json",
       "root": "log-sync",
-      "type": "ReclaimLastFile"
+      "type": "SweepLastFile"
     },
     {
-      "at": "reclaim-named.json",
+      "at": "sweep-named.json",
       "encoding": "json",
       "root": "log-sync",
-      "type": "ReclaimNamedFile"
+      "type": "SweepNamedFile"
     },
     {
       "at": "reclaim-request",
@@ -5095,10 +5095,10 @@
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 29,
+    "HOME_FORMAT": 30,
     "HOME_FORMAT_BYTES": {
-      "hex": "666f726d61743d32390a",
-      "utf8": "format=29\n"
+      "hex": "666f726d61743d33300a",
+      "utf8": "format=30\n"
     },
     "IDENTITY_HASH_ALGO_VERSION": 5,
     "KEY_FORMAT_VALUE": {

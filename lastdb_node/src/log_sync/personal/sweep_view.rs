@@ -4,16 +4,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mutation_log::{
-    named_blobs, EntryHash, Hex32, SignedEntry, SnapshotBody, StreamHead, StreamKind,
+    named_blobs, EntryId, Hex32, SignedEntry, SnapshotBody, StreamHead, StreamKind,
 };
 
-pub(super) use super::reclaim_verify::Seen;
-use super::reclaim_verify::{
-    check_position, check_stream_coverage, verify_entry, EntryCheck, Position,
-};
 use super::snapshot_manifest::Manifest;
 use super::snapshot_restore::fetch_manifest;
 use super::snapshot_state::SNAPSHOT;
+pub(super) use super::sweep_verify::Seen;
+use super::sweep_verify::{
+    check_position, check_stream_coverage, verify_entry, EntryCheck, Position,
+};
 use super::Ctx;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 
@@ -29,7 +29,7 @@ pub(super) struct Tail {
     pub(super) entries: u64,
     pub(super) entry_bytes: u64,
     /// The hash of the snapshot entry that the tail follows.
-    snapshot_hash: EntryHash,
+    snapshot_hash: EntryId,
     /// For each stream, the last entry read and its hash, so that a later pass of the same sweep
     /// reads only the entries appended since.
     read_to: BTreeMap<String, Position>,
@@ -45,7 +45,7 @@ pub(super) async fn manifest_of(
     fetch_manifest(
         client,
         &ctx.database_id,
-        &snapshot.manifest_sha256.to_hex(),
+        &snapshot.manifest_blob_id.to_hex(),
         snapshot.manifest_bytes,
     )
     .await
@@ -68,14 +68,14 @@ pub(super) async fn read_tail(
 ) -> Result<Option<Tail>, String> {
     let (streams, snapshot_head, snapshot, fence_members) = target;
     check_stream_coverage(ctx, fence_members, streams, snapshot)?;
-    let frozen = frozen_member_heads(ctx, fence_members, streams).await?;
+    let paused = paused_member_heads(ctx, fence_members, streams).await?;
     let mut tail = previous
-        .filter(|tail| tail.snapshot_hash == snapshot_head.entry_hash)
+        .filter(|tail| tail.snapshot_hash == snapshot_head.entry_id)
         .unwrap_or_else(|| Tail {
             named: BTreeSet::new(),
             entries: 0,
             entry_bytes: 0,
-            snapshot_hash: snapshot_head.entry_hash,
+            snapshot_hash: snapshot_head.entry_id,
             read_to: BTreeMap::new(),
         });
     let resume = std::mem::take(&mut tail.read_to);
@@ -87,12 +87,12 @@ pub(super) async fn read_tail(
         tail,
     };
     for stream in streams {
-        if !fence_members && stream.writer != ctx.publisher_hex {
+        if !fence_members && stream.writer != ctx.owner_hex {
             continue;
         }
         let row = stream.row();
         let at = resume.get(&row).copied();
-        let cap = frozen.get(&row).map(|(seq, hash)| (*seq, hash.as_str()));
+        let cap = paused.get(&row).map(|(seq, hash)| (*seq, hash.as_str()));
         if !reader.read_stream(stream, at, cap).await? {
             return Ok(None);
         }
@@ -100,14 +100,14 @@ pub(super) async fn read_tail(
     Ok(Some(reader.tail))
 }
 
-async fn frozen_member_heads(
+async fn paused_member_heads(
     ctx: &Ctx<'_>,
     fence_members: bool,
     streams: &[RelayStream],
 ) -> Result<BTreeMap<String, (u64, String)>, String> {
     let names: Vec<String> = streams
         .iter()
-        .filter(|s| fence_members && s.writer != ctx.publisher_hex)
+        .filter(|s| fence_members && s.writer != ctx.owner_hex)
         .map(RelayStream::row)
         .collect();
     if names.is_empty() {
@@ -150,29 +150,29 @@ struct TailReader<'a, 'b> {
 
 impl TailReader<'_, '_> {
     fn start_for(&self, stream: &RelayStream) -> Result<Position, String> {
-        let at = if stream.is(&self.ctx.publisher_hex, &self.ctx.snapshot_device_hex) {
+        let at = if stream.is(&self.ctx.owner_hex, &self.ctx.snapshot_device_hex) {
             let seq = stream.head_seq.saturating_sub(1);
             Position {
                 seq,
-                hash: (seq == 0).then_some(EntryHash::ZERO),
-                lamport: None,
+                hash: (seq == 0).then_some(EntryId::ZERO),
+                time: None,
                 halted: false,
             }
         } else {
             match self.snapshot.through.iter().find(|at| {
-                let id = at.stream_id(self.ctx.birth_entry.header().node_key);
-                stream.is(&id.node_key.to_hex(), &id.device_id.to_hex()) && at.seq > 0
+                let id = at.stream_id(self.ctx.creation_entry.header().signer);
+                stream.is(&id.signer.to_hex(), &id.stream.to_hex()) && at.seq > 0
             }) {
                 Some(at) => Position {
                     seq: at.seq,
                     hash: Some(at.entry_id),
-                    lamport: Some(at.time),
+                    time: Some(at.time),
                     halted: false,
                 },
                 None => Position {
                     seq: 0,
-                    hash: Some(EntryHash::ZERO),
-                    lamport: Some(0),
+                    hash: Some(EntryId::ZERO),
+                    time: Some(0),
                     halted: false,
                 },
             }
@@ -184,7 +184,7 @@ impl TailReader<'_, '_> {
         &mut self,
         stream: &RelayStream,
         at: Option<Position>,
-        frozen: Option<(u64, &str)>,
+        paused: Option<(u64, &str)>,
     ) -> Result<bool, String> {
         let mut pos = match at {
             Some(at) => check_position(stream, at, "the entry this sweep read")?,
@@ -194,7 +194,7 @@ impl TailReader<'_, '_> {
             self.tail.read_to.insert(stream.row(), pos);
             return Ok(true);
         }
-        let stop = frozen.map_or(stream.head_seq, |(seq, _)| stream.head_seq.min(seq));
+        let stop = paused.map_or(stream.head_seq, |(seq, _)| stream.head_seq.min(seq));
         let mut cursor: Option<String> = None;
         let mut empty_pages: u32 = 0;
         while pos.seq < stop {
@@ -206,7 +206,7 @@ impl TailReader<'_, '_> {
                 result = self.client.read_page(
                     &self.ctx.database_id,
                     &stream.writer,
-                    Some(&stream.device_id),
+                    Some(&stream.stream),
                     next,
                     cursor.as_deref(),
                     want,
@@ -231,7 +231,7 @@ impl TailReader<'_, '_> {
             }
             cursor = None;
             empty_pages = 0;
-            if self.record_page(stream, &page.entries, stop, &mut pos, frozen)? {
+            if self.record_page(stream, &page.entries, stop, &mut pos, paused)? {
                 break;
             }
         }
@@ -247,7 +247,7 @@ impl TailReader<'_, '_> {
         entries: &[crate::log_sync::relay::ReadEntry],
         stop: u64,
         pos: &mut Position,
-        frozen: Option<(u64, &str)>,
+        paused: Option<(u64, &str)>,
     ) -> Result<bool, String> {
         for item in entries {
             if pos.seq >= stop {
@@ -259,13 +259,13 @@ impl TailReader<'_, '_> {
                 stream,
                 *pos,
                 &item.entry,
-                frozen,
+                paused,
             )? {
-                EntryCheck::Valid { hash, lamport } => {
+                EntryCheck::Valid { hash, time } => {
                     *pos = Position {
                         seq: pos.seq + 1,
                         hash: Some(hash),
-                        lamport: Some(lamport),
+                        time: Some(time),
                         halted: false,
                     };
                     if !matches!(
@@ -285,7 +285,7 @@ impl TailReader<'_, '_> {
                         stream = %stream.row(),
                         seq = pos.seq + 1,
                         %reason,
-                        "stopping reclaim tail scan of member stream at invalid entry"
+                        "stopping sweep tail scan of member stream at invalid entry"
                     );
                     pos.halted = true;
                     return Ok(true);

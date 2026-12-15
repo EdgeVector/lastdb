@@ -14,25 +14,25 @@ impl Store {
     pub(crate) async fn read_entries(
         &self,
         database_id: &str,
-        node_key: &str,
-        device_id: &str,
+        signer: &str,
+        stream: &str,
         from_seq: u64,
         limit: usize,
     ) -> ApiResult<(Vec<StoredLogItem>, Option<String>)> {
-        require_hex64(device_id, error_fields::ENTRIES_STREAM)?;
+        require_hex64(stream, error_fields::ENTRIES_STREAM)?;
         let limit = limit.clamp(1, MAX_BATCH);
         let mut seq = from_seq.max(1);
-        if seq <= self.heads.floor(database_id, node_key, device_id) {
+        if seq <= self.heads.floor(database_id, signer, stream) {
             return Err(ApiError::trimmed(error_fields::FROM_SEQ));
         }
         let entries = self
-            .read_stream(database_id, node_key, device_id, &mut seq, limit)
+            .read_stream(database_id, signer, stream, &mut seq, limit)
             .await?;
-        if entries.is_empty() && seq <= self.heads.floor(database_id, node_key, device_id) {
+        if entries.is_empty() && seq <= self.heads.floor(database_id, signer, stream) {
             return Err(ApiError::trimmed(error_fields::FROM_SEQ));
         }
         let cursor = if entries.len() == limit {
-            Some(format!("d:{node_key}:{device_id}:{seq}"))
+            Some(format!("d:{signer}:{stream}:{seq}"))
         } else {
             None
         };
@@ -45,20 +45,20 @@ impl Store {
     async fn read_stream(
         &self,
         database_id: &str,
-        node_key: &str,
-        device_id: &str,
+        signer: &str,
+        stream: &str,
         seq: &mut u64,
         limit: usize,
     ) -> ApiResult<Vec<StoredLogItem>> {
         let dir = self
             .root
-            .join(format!("logs/{database_id}/{node_key}/{device_id}"));
-        let path_at = |writer_seq: u64| {
+            .join(format!("logs/{database_id}/{signer}/{stream}"));
+        let path_at = |seq: u64| {
             self.entry_path(&EntryKey {
                 database_id: database_id.to_owned(),
-                node_key: node_key.to_owned(),
-                device_id: device_id.to_owned(),
-                writer_seq,
+                signer: signer.to_owned(),
+                stream: stream.to_owned(),
+                seq,
             })
         };
         let mut items = Vec::new();
@@ -97,24 +97,24 @@ impl Store {
         Ok(items)
     }
 
-    /// Read every device under `writer_key`, ordered by device id then seq.
+    /// Read every device under `signer`, ordered by device id then seq.
     ///
     /// Trimmed streams start after their `floor` (`relay-protocol.md`: an all-devices read
     /// returns the entries that are stored).
     pub(crate) async fn read_writer_entries(
         &self,
         database_id: &str,
-        writer_key: &str,
+        signer: &str,
         from_device: Option<&str>,
         from_seq: u64,
         limit: usize,
     ) -> ApiResult<(Vec<StoredLogItem>, Option<String>)> {
-        require_hex64(writer_key, error_fields::SIGNER)?;
+        require_hex64(signer, error_fields::SIGNER)?;
         if let Some(device) = from_device {
             require_hex64(device, error_fields::CURSOR)?;
         }
         let limit = limit.clamp(1, MAX_BATCH);
-        let devices = self.list_devices(database_id, writer_key).await?;
+        let devices = self.list_devices(database_id, signer).await?;
         let (start, mut resume_seq) = if let Some(device) = from_device {
             match devices.binary_search_by(|d| d.as_str().cmp(device)) {
                 Ok(idx) => (idx, Some(from_seq.max(1))),
@@ -124,23 +124,23 @@ impl Store {
             (0, Some(from_seq.max(1)))
         };
         let mut entries = Vec::new();
-        for device_id in devices.iter().skip(start) {
-            let floor = self.heads.floor(database_id, writer_key, device_id);
+        for stream in devices.iter().skip(start) {
+            let floor = self.heads.floor(database_id, signer, stream);
             let mut seq = resume_seq.take().unwrap_or(1).max(floor + 1).max(1);
             let want = limit - entries.len();
             let items = self
-                .read_stream(database_id, writer_key, device_id, &mut seq, want)
+                .read_stream(database_id, signer, stream, &mut seq, want)
                 .await?;
             entries.extend(items);
             if entries.len() == limit {
-                return Ok((entries, Some(format!("w:{writer_key}:{device_id}:{seq}"))));
+                return Ok((entries, Some(format!("w:{signer}:{stream}:{seq}"))));
             }
         }
         Ok((entries, None))
     }
 
-    async fn list_devices(&self, database_id: &str, writer_key: &str) -> ApiResult<Vec<String>> {
-        let dir = self.root.join(format!("logs/{database_id}/{writer_key}"));
+    async fn list_devices(&self, database_id: &str, signer: &str) -> ApiResult<Vec<String>> {
+        let dir = self.root.join(format!("logs/{database_id}/{signer}"));
         let mut rd = match fs::read_dir(&dir).await {
             Ok(rd) => rd,
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
@@ -201,13 +201,13 @@ pub(crate) async fn stored_keys(dir: &std::path::Path, min: u64) -> ApiResult<Ve
 pub(crate) enum ReadPosition {
     /// One device chain.
     Device {
-        writer_key: String,
-        device_id: String,
+        signer: String,
+        stream: String,
         from_seq: u64,
     },
-    /// Every device under `writer_key`; cursor carries the device.
+    /// Every device under `signer`; cursor carries the device.
     Writer {
-        writer_key: String,
+        signer: String,
         from_device: Option<String>,
         from_seq: u64,
     },
@@ -227,27 +227,27 @@ pub(crate) fn read_position(req: &LogReadRequest) -> ApiResult<ReadPosition> {
         }
         if let Some(req_writer) = req.signer.as_deref() {
             require_hex64(req_writer, error_fields::SIGNER)?;
-            if req_writer != parsed.writer_key {
+            if req_writer != parsed.signer {
                 return Err(ApiError::invalid(error_fields::CURSOR));
             }
         }
         if let Some(req_device) = req.stream.as_deref() {
             require_hex64(req_device, error_fields::STREAM)?;
-            if req_device != parsed.device_id {
+            if req_device != parsed.stream {
                 return Err(ApiError::invalid(error_fields::CURSOR));
             }
         }
         let is_single = parsed.single_device.unwrap_or(req.stream.is_some());
         return if is_single {
             Ok(ReadPosition::Device {
-                writer_key: parsed.writer_key,
-                device_id: parsed.device_id,
+                signer: parsed.signer,
+                stream: parsed.stream,
                 from_seq: parsed.from_seq,
             })
         } else {
             Ok(ReadPosition::Writer {
-                writer_key: parsed.writer_key,
-                from_device: Some(parsed.device_id),
+                signer: parsed.signer,
+                from_device: Some(parsed.stream),
                 from_seq: parsed.from_seq,
             })
         };
@@ -255,22 +255,22 @@ pub(crate) fn read_position(req: &LogReadRequest) -> ApiResult<ReadPosition> {
     if req.from_seq == Some(0) {
         return Err(ApiError::invalid(error_fields::FROM_SEQ));
     }
-    let writer_key = req
+    let signer = req
         .signer
         .clone()
         .ok_or_else(|| ApiError::invalid(error_fields::SIGNER))?;
-    require_hex64(&writer_key, error_fields::SIGNER)?;
+    require_hex64(&signer, error_fields::SIGNER)?;
     let from_seq = req.from_seq.unwrap_or(1);
-    if let Some(device_id) = req.stream.as_deref() {
-        require_hex64(device_id, error_fields::STREAM)?;
+    if let Some(stream) = req.stream.as_deref() {
+        require_hex64(stream, error_fields::STREAM)?;
         Ok(ReadPosition::Device {
-            writer_key,
-            device_id: device_id.to_owned(),
+            signer,
+            stream: stream.to_owned(),
             from_seq,
         })
     } else {
         Ok(ReadPosition::Writer {
-            writer_key,
+            signer,
             from_device: None,
             from_seq,
         })
@@ -279,8 +279,8 @@ pub(crate) fn read_position(req: &LogReadRequest) -> ApiResult<ReadPosition> {
 
 struct ParsedCursor {
     single_device: Option<bool>,
-    writer_key: String,
-    device_id: String,
+    signer: String,
+    stream: String,
     from_seq: u64,
 }
 
@@ -307,8 +307,8 @@ fn parse_cursor(cursor: &str) -> ApiResult<ParsedCursor> {
     require_hex64(parts[1], error_fields::CURSOR)?;
     Ok(ParsedCursor {
         single_device,
-        writer_key: parts[0].to_owned(),
-        device_id: parts[1].to_owned(),
+        signer: parts[0].to_owned(),
+        stream: parts[1].to_owned(),
         from_seq,
     })
 }

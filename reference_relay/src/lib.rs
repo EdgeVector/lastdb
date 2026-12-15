@@ -3,14 +3,14 @@
 //! `reference_relay --listen 127.0.0.1:0 --data-dir DIR` prints the bound
 //! address, then serves every `relay_protocol::Route` and writes one line per request to stderr. HTTP `nodeSignature` is
 //! verified, then access is gated by a per-database grant index built from
-//! publisher-signed `birth` / `grant` entries (rebuilt from the stored logs on
+//! owner-signed `creation` / `grant` entries (rebuilt from the stored logs on
 //! open). No `AcceptEntry`: record payloads are never decrypted or applied.
 
 mod auth;
 mod blob_api;
 mod blob_http;
-mod blob_reclaim;
 mod blob_store;
+mod blob_sweep;
 mod error;
 mod gate;
 mod grant_index;
@@ -45,7 +45,7 @@ use tokio::sync::Mutex;
 
 use blob_api::{blob_get, blob_put};
 use blob_http::{blob_bytes, blob_upload};
-use blob_reclaim::{blob_drop, blob_list};
+use blob_sweep::{blob_drop, blob_list};
 use handlers::{log_append, log_changed, log_read, log_streams, AppState};
 use mailbox::{mailbox_get, mailbox_put, MAILBOX_PATH};
 use presign::{BLOB_BYTES_PATH, BLOB_UPLOAD_PATH};
@@ -194,7 +194,7 @@ async fn serve(
             put(blob_upload),
         )
         .route(
-            &format!("{BLOB_BYTES_PATH}/{{database_id}}/{{sha256}}"),
+            &format!("{BLOB_BYTES_PATH}/{{database_id}}/{{blob_id}}"),
             get(blob_bytes),
         )
         // The mailbox host stand-in: write-once sealed objects; not protocol routes.

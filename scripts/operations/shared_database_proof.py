@@ -92,7 +92,7 @@ class Member:
         out.mkdir(parents=True)
         self.out = out
         environment = {"LASTDB_RELAY_URL": args.relay_url,
-                       "LASTDB_DEV_LOCAL_RELAY": "1" if name.startswith("publisher") else "0",
+                       "LASTDB_DEV_LOCAL_RELAY": "1" if name.startswith("owner") else "0",
                        "LASTDB_TTL_SWEEP_INTERVAL_SECS": "2"}
         metrics_file = os.environ.get("LASTDB_RELAY_HTTP_METRICS_FILE")
         if metrics_file:
@@ -229,7 +229,7 @@ def prove_keyed_create(pub, schema):
     key = f"proof-retry-{secrets.token_hex(8)}"
     keyed, again = (pub.act(headers={"Idempotency-Key": key}, action="create", name="keyed")["database"]["id"] for _ in range(2))
     require(again == keyed, f"a retried keyed create made another database: {keyed} {again}")
-    require((pub.node.home / "log-sync" / keyed / "birth.json").is_file(), "a keyed create must mint a birth")
+    require((pub.node.home / "log-sync" / keyed / "creation.json").is_file(), "a keyed create must mint a creation")
     pub.act(action="declare_schema", database=keyed, schema=schema)
     item = v1.create_item(SCHEMA, {"hash": "keyed"}, {"id": "keyed", "note": "keyed"}, database=keyed)
     status, reply = pub.post("/app/write", {"mutations": [item]})
@@ -303,8 +303,8 @@ def prove(pub, pub2, a, b, c, pub3, d, proposals, relay, relay_data=None):
     enroll_publisher(pub2)
     pub2.db = pub.db
     pub2.act(action="create", name="circles", database_id=pub.db)
-    require(not (pub2.node.home / "log-sync" / pub.db / "birth.json").exists(),
-            "second publisher device must not mint a local birth.json")
+    require(not (pub2.node.home / "log-sync" / pub.db / "creation.json").exists(),
+            "second publisher device must not mint a local creation.json")
     converge((pub2,), "seed", "seed", pub.key, pub.key)
     converge((pub2,), "k1", "a2", a.key, a.key)
     converge((pub2,), "k2", note, winner.key, winner.key)
@@ -357,7 +357,7 @@ def main():
                              "omit for a deployed relay")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    names = ("publisher", "publisher-2", "member-a", "member-b", "member-c", "publisher-3", "member-d")
+    names = ("owner", "owner-2", "member-a", "member-b", "member-c", "owner-3", "member-d")
     members = [Member(name, args, args.output) for name in names]
     proposals, failure = {}, None
     try:

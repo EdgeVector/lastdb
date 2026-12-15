@@ -101,8 +101,8 @@ impl<'a> TrimItem<'a> {
 
     /// Whether the item is the creation of a database.
     #[must_use]
-    pub const fn is_birth(self) -> bool {
-        matches!(self, Self::Entry(SignedEntry::Birth { .. }))
+    pub const fn is_creation(self) -> bool {
+        matches!(self, Self::Entry(SignedEntry::Creation { .. }))
     }
 }
 
@@ -161,7 +161,7 @@ pub struct Holder<'a> {
     pub first_seq: u64,
     /// The last sequence number the item covers: its own for an entry.
     pub last_seq: u64,
-    /// The entry id of the last entry the item covers: computed for an entry, the publisher's
+    /// The entry id of the last entry the item covers: computed for an entry, the owner's
     /// statement for a segment. `None` when the relay cannot say it.
     pub last_entry_id: Option<&'a str>,
 }
@@ -213,13 +213,13 @@ pub fn trim_stop(
 /// has dropped anything from (`None` when there is none, or the stream has a floor), and `stop`
 /// the sequence number the trim of the stream would end at.
 ///
-/// `Ok(true)`: the stream starts with the birth and the trim would drop nothing else, so the
-/// stream is left exactly as it is: no floor, and a read from 1 still returns the birth.
-/// `Ok(false)`: the stream does not start with the birth. A trim that would drop the birth
+/// `Ok(true)`: the stream starts with the creation and the trim would drop nothing else, so the
+/// stream is left exactly as it is: no floor, and a read from 1 still returns the creation.
+/// `Ok(false)`: the stream does not start with the creation. A trim that would drop the creation
 /// together with later entries is refused (403 `forbidden`, field `namespace`), because a floor
-/// would hide the birth.
-pub fn trim_keeps_birth(first: Option<TrimItem<'_>>, stop: u64) -> Result<bool, Refusal> {
-    if !first.is_some_and(TrimItem::is_birth) {
+/// would hide the creation.
+pub fn trim_keeps_creation(first: Option<TrimItem<'_>>, stop: u64) -> Result<bool, Refusal> {
+    if !first.is_some_and(TrimItem::is_creation) {
         return Ok(false);
     }
     if stop > 1 {
@@ -229,17 +229,17 @@ pub fn trim_keeps_birth(first: Option<TrimItem<'_>>, stop: u64) -> Result<bool, 
 }
 
 impl BlobDropRequest {
-    /// The form of a `blob.drop` of the publisher `publisher` (its signer key, 64 hex), before a
+    /// The form of a `blob.drop` of the owner `owner` (its signer key, 64 hex), before a
     /// relay reads anything. A refusal is 400 `invalid_request` with the field named here:
     ///
     /// - `database_id`: not 64 hex;
-    /// - `snapshot`: a stream of another signer or with the publisher named (the snapshot stream
-    ///   is the publisher's, and the publisher is implicit), a `stream` that is not 64 hex, or
+    /// - `snapshot`: a stream of another signer or with the owner named (the snapshot stream
+    ///   is the owner's, and the owner is implicit), a `stream` that is not 64 hex, or
     ///   no entry (`seq` 0);
     /// - `heads`: more than [`MAX_DROP_HEADS`], a head with no entry, an id that is not 64 hex,
-    ///   the publisher named as `signer`, the snapshot stream, or a stream named twice;
+    ///   the owner named as `signer`, the snapshot stream, or a stream named twice;
     /// - `sha256`: none, more than [`MAX_DROP_DIGESTS`], not 64 hex, or a digest named twice.
-    pub fn check(&self, publisher: &str) -> Result<(), Refusal> {
+    pub fn check(&self, owner: &str) -> Result<(), Refusal> {
         if !is_hex64(&self.database_id) {
             return Err(Refusal::invalid("database_id"));
         }
@@ -257,36 +257,36 @@ impl BlobDropRequest {
                     && head
                         .signer
                         .as_deref()
-                        .is_none_or(|key| is_hex64(key) && key != publisher)
+                        .is_none_or(|key| is_hex64(key) && key != owner)
                     && (head.signer.is_some() || head.stream != self.snapshot.stream)
-                    && streams.insert((head.signer_or(publisher), head.stream.as_str()))
+                    && streams.insert((head.signer_or(owner), head.stream.as_str()))
             });
         if !heads_fit {
             return Err(Refusal::invalid("heads"));
         }
         let mut digests = BTreeSet::new();
-        let digests_fit = !self.sha256.is_empty()
-            && self.sha256.len() <= MAX_DROP_DIGESTS
+        let digests_fit = !self.blob_id.is_empty()
+            && self.blob_id.len() <= MAX_DROP_DIGESTS
             && self
-                .sha256
+                .blob_id
                 .iter()
                 .all(|digest| is_hex64(digest) && digests.insert(digest.as_str()));
         if !digests_fit {
-            return Err(Refusal::invalid("sha256"));
+            return Err(Refusal::invalid("blob_id"));
         }
         Ok(())
     }
 
     /// The streams a `blob.drop` is conditional on, each with the field of its 409 `heads`: the
-    /// snapshot stream first (`snapshot`), then each listed stream of the publisher (`heads`).
+    /// snapshot stream first (`snapshot`), then each listed stream of the owner (`heads`).
     ///
-    /// Only the publisher's own streams are a condition. A head on another signer's stream (a
+    /// Only the owner's own streams are a condition. A head on another signer's stream (a
     /// member of a shared database) is checked for form by [`Self::check`] and is no condition:
     /// the relay does not ask whether a member still needs a file, and a file goes with the
     /// snapshot or log entry that owns it.
     #[must_use]
-    pub fn fenced(&self, publisher: &str) -> Vec<(&StreamPosition, &'static str)> {
-        self.fenced_for(publisher, false)
+    pub fn fenced(&self, owner: &str) -> Vec<(&StreamPosition, &'static str)> {
+        self.fenced_for(owner, false)
     }
 
     /// Include member streams in the fence when write-grant members can publish
@@ -294,13 +294,13 @@ impl BlobDropRequest {
     #[must_use]
     pub fn fenced_for(
         &self,
-        publisher: &str,
+        owner: &str,
         fence_members: bool,
     ) -> Vec<(&StreamPosition, &'static str)> {
         let mut streams = Vec::with_capacity(self.heads.len() + 1);
         streams.push((&self.snapshot, "snapshot"));
         for head in &self.heads {
-            if fence_members || head.signer_or(publisher) == publisher {
+            if fence_members || head.signer_or(owner) == owner {
                 streams.push((head, "heads"));
             }
         }

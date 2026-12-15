@@ -1,4 +1,4 @@
-//! Owner-only backup snapshot, reclaim sweep, and cloud sync wake routes.
+//! Owner-only backup snapshot, sweep, and cloud sync wake routes.
 
 use fold_db::access::AccessContext;
 use lastdb_api::{
@@ -13,10 +13,10 @@ use crate::host::Host;
 /// `POST /api/backup/snapshot {"database": "personal"}` asks for a snapshot of the
 /// personal database now, or of a shared database this node owns when `database` is
 /// its id, and returns the nonce of the request. `GET` with that nonce (and the same
-/// `database`, the personal database by default) reports whether it is done. With `"reclaim": true` the request is for a
-/// sweep instead (`lastdb cloud reclaim`): the relay drops every stored file that
+/// `database`, the personal database by default) reports whether it is done. With `"sweep": true` the request is for a
+/// sweep instead (`lastdb cloud sweep`): the relay drops every stored file that
 /// the newest snapshot and the entries after it do not name. `GET` with
-/// `reclaim=<nonce>` reports on that request.
+/// `sweep=<nonce>` reports on that request.
 pub(super) fn snapshot_status(
     query: BackupSnapshotQuery,
     ctx: &AccessContext,
@@ -24,15 +24,15 @@ pub(super) fn snapshot_status(
 ) -> Result<BackupSnapshotGetReply, Error> {
     require_owner(ctx, "backup snapshot is owner-only")?;
     let database = query.database.filter(|d| !d.is_empty());
-    if let Some(nonce) = query.reclaim {
+    if let Some(nonce) = query.sweep {
         if nonce.is_empty() {
             return Err(HostError::new(
                 lastdb_api::ErrorCode::InvalidRequest,
-                "the reclaim query parameter is required",
+                "the sweep query parameter is required",
             )
             .into());
         }
-        return crate::log_sync::reclaim_status(
+        return crate::log_sync::sweep_status(
             host,
             database.as_deref(),
             &nonce,
@@ -67,17 +67,17 @@ async fn backup_snapshot_post(
     ctx: &AccessContext,
     host: &Host,
 ) -> Result<BackupSnapshotPostReply, HostError> {
-    if body.reclaim && body.erase_old_backup {
+    if body.sweep && body.erase_old_backup {
         return Err(HostError::new(
             lastdb_api::ErrorCode::InvalidRequest,
             "erase_old_backup applies to a snapshot request, not to a sweep",
         ));
     }
     if body.erase_relay_copy {
-        if body.reclaim || body.erase_old_backup {
+        if body.sweep || body.erase_old_backup {
             return Err(HostError::new(
                 lastdb_api::ErrorCode::InvalidRequest,
-                "erase_relay_copy is a request of its own: do not combine it with reclaim or erase_old_backup",
+                "erase_relay_copy is a request of its own: do not combine it with sweep or erase_old_backup",
             ));
         }
         let database_id = crate::log_sync::erase_database_copy(host, body.database.as_deref())
@@ -90,8 +90,8 @@ async fn backup_snapshot_post(
             nonce: String::new(),
         });
     }
-    let asked = if body.reclaim {
-        crate::log_sync::request_reclaim(host, body.database.as_deref())
+    let asked = if body.sweep {
+        crate::log_sync::request_sweep(host, body.database.as_deref())
     } else if body.erase_old_backup {
         crate::log_sync::request_snapshot_erasing(host, body.database.as_deref())
     } else {

@@ -1,30 +1,30 @@
 //! Relay-side access gating from the grant index (see `docs/designs/relay-protocol.md`).
 
 use mutation_log::{
-    verify_birth, verify_publisher_grant, DatabaseId, GrantState, Hex32, NodeKey, Operation,
+    verify_creation, verify_owner_grant, DatabaseId, GrantState, Hex32, NodeKey, Operation,
     Refused, SignedEntry,
 };
 
 use relay_protocol::error_fields;
 
 use crate::error::{ApiError, ApiResult};
-use crate::grant_index::{Birth, GrantIndex};
+use crate::grant_index::{Creation, GrantIndex};
 use crate::store::now_ms;
 
 /// Verified side effects to fold into the index once the batch is stored.
 pub(crate) struct AppendPlan {
-    birth: Option<Birth>,
+    creation: Option<Creation>,
     grants: Vec<SignedEntry>,
 }
 
 impl AppendPlan {
-    pub(crate) fn birth(&self) -> Option<Birth> {
-        self.birth
+    pub(crate) fn creation(&self) -> Option<Creation> {
+        self.creation
     }
 
     pub(crate) fn commit(self, index: &mut GrantIndex, db: DatabaseId) {
-        if let Some(birth) = self.birth {
-            index.install_birth(db, birth);
+        if let Some(creation) = self.creation {
+            index.install_creation(db, creation);
         }
         for grant in &self.grants {
             index.apply_grant(&db, grant);
@@ -37,7 +37,7 @@ pub(crate) fn parse_id(s: &str, field: &str) -> ApiResult<Hex32> {
     Hex32::from_hex(&s.to_ascii_lowercase()).map_err(|_| ApiError::invalid(field))
 }
 
-/// Ask the one admission rule (`mutation_log::admit`) with this relay's birth and grants, at
+/// Ask the one admission rule (`mutation_log::admit`) with this relay's creation and grants, at
 /// this relay's clock. This relay keeps no admission rule of its own.
 pub(crate) fn admit(
     index: &GrantIndex,
@@ -45,31 +45,31 @@ pub(crate) fn admit(
     caller: &NodeKey,
     operation: Operation<'_>,
 ) -> ApiResult<()> {
-    let birth = index.birth(db);
-    admit_with(index, db, caller, birth, operation)
+    let creation = index.creation(db);
+    admit_with(index, db, caller, creation, operation)
 }
 
 fn admit_with(
     index: &GrantIndex,
     db: &DatabaseId,
     caller: &NodeKey,
-    birth: Option<Birth>,
+    creation: Option<Creation>,
     operation: Operation<'_>,
 ) -> ApiResult<()> {
     let none = GrantState::empty();
     let grants = index.grants(db).unwrap_or(&none);
-    let owner = birth.map(|birth| birth.owner);
+    let owner = creation.map(|creation| creation.owner);
     mutation_log::admit(caller, owner.as_ref(), grants, now_ms(), operation).map_err(|refused| {
         ApiError::forbidden(match refused {
-            Refused::NoOwner | Refused::OwnerOnly => error_fields::PUBLISHER,
+            Refused::NoOwner | Refused::OwnerOnly => error_fields::OWNER,
             Refused::Signer => error_fields::ENTRIES_SIGNER,
             Refused::Role => error_fields::ROLE,
         })
     })
 }
 
-/// Gate `log.append` of entries: each entry is admitted by the one rule. The birth a batch
-/// brings for a database with none yet is the birth its other entries are admitted under. The
+/// Gate `log.append` of entries: each entry is admitted by the one rule. The creation a batch
+/// brings for a database with none yet is the creation its other entries are admitted under. The
 /// owner's grants are verified here and folded into the index once the batch is stored.
 pub(crate) fn authorize_append(
     index: &GrantIndex,
@@ -80,42 +80,42 @@ pub(crate) fn authorize_append(
     if entries.is_empty() {
         return Err(ApiError::invalid(error_fields::ENTRIES));
     }
-    let birth_in_batch = batch_birth(db, entries)?;
-    let known = index.birth(db);
-    if let (Some(known), Some(batch)) = (known, birth_in_batch) {
+    let creation_in_batch = batch_creation(db, entries)?;
+    let known = index.creation(db);
+    if let (Some(known), Some(batch)) = (known, creation_in_batch) {
         if known != batch {
-            return Err(ApiError::forbidden(error_fields::ENTRIES_BIRTH));
+            return Err(ApiError::forbidden(error_fields::ENTRIES_CREATION));
         }
     }
-    let batch_birth = known.or(birth_in_batch);
+    let batch_creation = known.or(creation_in_batch);
     let mut grants = Vec::new();
     for entry in entries {
-        let owner = if matches!(entry, SignedEntry::Birth { .. }) {
+        let owner = if matches!(entry, SignedEntry::Creation { .. }) {
             known
         } else {
-            batch_birth
+            batch_creation
         };
         admit_with(index, db, caller, owner, Operation::Deposit(entry))?;
         if let (SignedEntry::Grant { .. }, Some(owner)) = (entry, owner) {
-            verify_publisher_grant(db, &owner.owner, entry).map_err(field_error)?;
+            verify_owner_grant(db, &owner.owner, entry).map_err(field_error)?;
             grants.push(entry.clone());
         }
     }
-    let birth = known.is_none().then_some(birth_in_batch).flatten();
-    Ok(AppendPlan { birth, grants })
+    let creation = known.is_none().then_some(creation_in_batch).flatten();
+    Ok(AppendPlan { creation, grants })
 }
 
-fn batch_birth(db: &DatabaseId, entries: &[SignedEntry]) -> ApiResult<Option<Birth>> {
-    let mut found: Option<Birth> = None;
+fn batch_creation(db: &DatabaseId, entries: &[SignedEntry]) -> ApiResult<Option<Creation>> {
+    let mut found: Option<Creation> = None;
     for entry in entries {
-        if !matches!(entry, SignedEntry::Birth { .. }) {
+        if !matches!(entry, SignedEntry::Creation { .. }) {
             continue;
         }
-        let birth = verify_birth(db, entry).map_err(field_error)?;
-        if found.is_some_and(|f| f != birth) {
-            return Err(ApiError::invalid(error_fields::ENTRIES_BIRTH));
+        let creation = verify_creation(db, entry).map_err(field_error)?;
+        if found.is_some_and(|f| f != creation) {
+            return Err(ApiError::invalid(error_fields::ENTRIES_CREATION));
         }
-        found = Some(birth);
+        found = Some(creation);
     }
     Ok(found)
 }

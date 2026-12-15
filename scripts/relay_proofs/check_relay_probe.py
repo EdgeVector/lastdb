@@ -23,10 +23,10 @@ forged_entry_refused=true, the admission table (every caller of ADMISSION_CALLER
 operation of ADMISSION_OPERATIONS, and the relay answered HTTP 403 exactly where
 `mutation_log::admit` refuses), the union of grants (every case of UNION_CASES admitted or refused
 as the grants in force give, a renewal that continues the member's stream, a member's schema and
-bundle entries and the retired kinds refused), upload_seconds / restore_seconds both under the limit, one download
+bundle entries and the retired kinds refused), upload_secs / restore_secs both under the limit, one download
 report per blob (`blob_gets`), and a `Range` request on a presigned GET answered with HTTP 206 and
 exactly the bytes asked for (`range_get`).
-The limit is the `limit_seconds` the bin reports (its LASTDB_RELAY_PROBE_LIMIT_SECONDS),
+The limit is the `limit_secs` the bin reports (its LASTDB_RELAY_PROBE_LIMIT_SECS),
 else 60. Prints a one-line verdict.
 """
 from __future__ import annotations
@@ -114,18 +114,18 @@ def cleanup_line(report: dict) -> str:
 def blob_lines(report: dict) -> list[str]:
     """One `blob:` line per blob put: begin, the presigned PUT with each try, commit."""
     lines = []
-    if report.get("blobs_seconds") is not None:
-        lines.append(f"blob: all blobs in {report['blobs_seconds']:.3f}s")
+    if report.get("blobs_secs") is not None:
+        lines.append(f"blob: all blobs in {report['blobs_secs']:.3f}s")
     for put in report.get("blob_puts") or []:
         tries = "; ".join(
-            f"{a.get('outcome')} after {a.get('seconds', 0):.3f}s with {a.get('sent_bytes')} bytes sent"
+            f"{a.get('outcome')} after {a.get('secs', 0):.3f}s with {a.get('sent_bytes')} bytes sent"
             + (f", replaced: {a.get('replaced')}" if a.get("replaced") else "")
             for a in put.get("attempts") or []
         )
         lines.append(
-            f"blob: blob {put.get('index')}: {put.get('bytes')} bytes, begin {put.get('begin_seconds', 0):.3f}s, "
-            f"put {put.get('put_seconds', 0):.3f}s [{tries or 'relay already held it'}], "
-            f"commit {put.get('commit_seconds', 0):.3f}s"
+            f"blob: blob {put.get('index')}: {put.get('bytes')} bytes, begin {put.get('begin_secs', 0):.3f}s, "
+            f"put {put.get('put_secs', 0):.3f}s [{tries or 'relay already held it'}], "
+            f"commit {put.get('commit_secs', 0):.3f}s"
         )
     return lines
 
@@ -133,12 +133,12 @@ def blob_lines(report: dict) -> list[str]:
 def download_lines(report: dict) -> list[str]:
     """One `blob:` line per blob download: blob.get, the presigned GET with each connection."""
     lines = []
-    if report.get("blob_gets_seconds") is not None:
-        lines.append(f"blob: all downloads in {report['blob_gets_seconds']:.3f}s")
+    if report.get("blob_gets_secs") is not None:
+        lines.append(f"blob: all downloads in {report['blob_gets_secs']:.3f}s")
     for get in report.get("blob_gets") or []:
         lines.append(
-            f"blob: download {get.get('index')}: {get.get('bytes')} bytes, blob.get {get.get('get_seconds', 0):.3f}s, "
-            f"download {get.get('download_seconds', 0):.3f}s [{connections(get.get('attempts'))}]"
+            f"blob: download {get.get('index')}: {get.get('bytes')} bytes, blob.get {get.get('get_secs', 0):.3f}s, "
+            f"download {get.get('download_secs', 0):.3f}s [{connections(get.get('attempts'))}]"
         )
     slow = report.get("slow_download")
     if isinstance(slow, dict):
@@ -146,13 +146,13 @@ def download_lines(report: dict) -> list[str]:
             ran = slow.get(case) or {}
             lines.append(
                 f"blob: slow download, case {case}: {ran.get('bytes')} bytes in "
-                f"{ran.get('download_seconds', 0):.3f}s [{connections(ran.get('attempts'))}]"
+                f"{ran.get('download_secs', 0):.3f}s [{connections(ran.get('attempts'))}]"
             )
     slow_up = report.get("slow_upload")
     if isinstance(slow_up, dict):
         for case in SLOW_UPLOAD_CASES:
             tries = "; ".join(
-                f"{a.get('outcome')} after {a.get('seconds', 0):.3f}s with {a.get('sent_bytes')} bytes sent"
+                f"{a.get('outcome')} after {a.get('secs', 0):.3f}s with {a.get('sent_bytes')} bytes sent"
                 for a in (slow_up.get(case) or {}).get("attempts") or []
             )
             lines.append(f"blob: slow upload, case {case}: {(slow_up.get(case) or {}).get('bytes')} bytes [{tries}]")
@@ -161,7 +161,7 @@ def download_lines(report: dict) -> list[str]:
 
 def connections(attempts) -> str:
     return "; ".join(
-        f"{a.get('outcome')} after {a.get('seconds', 0):.3f}s with {a.get('received_bytes')} bytes from byte "
+        f"{a.get('outcome')} after {a.get('secs', 0):.3f}s with {a.get('received_bytes')} bytes from byte "
         f"{a.get('offset')}" + (f", replaced: {a.get('replaced')}" if a.get("replaced") else "")
         for a in attempts or []
     )
@@ -315,8 +315,8 @@ def problems(report: dict, expect_streams: bool, blob_file_bytes: int | None, ex
         blob = report.get("blob_file_stream")
         if not isinstance(blob, dict) or blob.get("bytes") != blob_file_bytes:
             found.append(f"blob_file_stream is {blob!r}, expected {blob_file_bytes} bytes")
-        elif not isinstance(blob.get("sha256"), str) or len(blob["sha256"]) != 64:
-            found.append("blob_file_stream has no sha256")
+        elif not isinstance(blob.get("blob_id"), str) or len(blob["blob_id"]) != 64:
+            found.append("blob_file_stream has no blob_id")
         elif blob.get("refused_uploads") != 3:
             found.append(
                 f"blob_file_stream refused_uploads is {blob.get('refused_uploads')!r}, expected 3"
@@ -329,11 +329,11 @@ def problems(report: dict, expect_streams: bool, blob_file_bytes: int | None, ex
     for key in ("ended_http_status", "nongrantee_http_status"):
         if report.get(key) != 403:
             found.append(f"{key} is {report.get(key)!r}, expected 403")
-    limit = report.get("limit_seconds", DEFAULT_LIMIT_SECONDS)
+    limit = report.get("limit_secs", DEFAULT_LIMIT_SECONDS)
     if not isinstance(limit, (int, float)) or isinstance(limit, bool) or limit <= 0:
-        found.append(f"limit_seconds is {limit!r}, expected a positive number")
+        found.append(f"limit_secs is {limit!r}, expected a positive number")
         limit = DEFAULT_LIMIT_SECONDS
-    for key in ("upload_seconds", "restore_seconds"):
+    for key in ("upload_secs", "restore_secs"):
         value = report.get(key)
         if not isinstance(value, (int, float)) or isinstance(value, bool):
             found.append(f"{key} is missing or not a number")
@@ -369,8 +369,8 @@ def main() -> int:
         found += cleanup_problems(report)
     verdict = "FAIL" if found else "PASS"
     line = (
-        f"{verdict} {label} upload={report.get('upload_seconds')} "
-        f"restore={report.get('restore_seconds')} limit={report.get('limit_seconds')} bytes={report.get('bytes_uploaded')} "
+        f"{verdict} {label} upload={report.get('upload_secs')} "
+        f"restore={report.get('restore_secs')} limit={report.get('limit_secs')} bytes={report.get('bytes_uploaded')} "
         f"streams={report.get('streams_read')} grant_end_ok={report.get('grant_end_ok')} "
         f"nongrantee_http_status={report.get('nongrantee_http_status')} "
         f"grant_without_end_refused={report.get('grant_without_end_refused')} "

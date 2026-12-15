@@ -46,7 +46,7 @@ pub(super) async fn keep(
         ));
     }
     if let (Some(row), Some(relay)) = (ctx.own_head().await?, relay) {
-        if row.seq == relay.head_seq && row.hash != relay.head_hash {
+        if row.seq == relay.head_seq && row.hash != relay.head_entry_id {
             return Err(format!(
                 "{CANNOT}: the relay's head of this device's stream, entry {}, is not the entry \
                  in the device's own head row",
@@ -81,7 +81,7 @@ pub(super) async fn keep(
                 disk::write_private(&file_path(&dir, item.sequence), &sealed).map_err(failed)?;
             }
             unsent.push(Unsent {
-                sequence: item.sequence,
+                seq: item.sequence,
                 file: item.file.map(|file| (file.sha256, file.bytes)),
             });
             after = item.sequence;

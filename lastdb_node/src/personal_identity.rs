@@ -18,7 +18,7 @@ use mutation_log::{Hex32, NodeKey};
 const PERSONAL: &[u8] = disk_format::crypto::PERSONAL_SALT_CONTEXT;
 
 /// The salt of the creation of the personal database.
-pub(crate) fn birth_salt(node_seed: &[u8; 32]) -> [u8; 32] {
+pub(crate) fn creation_salt(node_seed: &[u8; 32]) -> [u8; 32] {
     fold_db::crypto::unified::database_salt(node_seed, PERSONAL)
 }
 
@@ -27,7 +27,7 @@ pub(crate) fn database_id(node_seed: &[u8; 32]) -> String {
     let owner = app_identity_crypto::SigningKey::from_bytes(node_seed);
     mutation_log::database_id(
         &NodeKey::from_bytes(owner.verifying_key().to_bytes()),
-        &Hex32::from_bytes(birth_salt(node_seed)),
+        &Hex32::from_bytes(creation_salt(node_seed)),
     )
     .to_hex()
 }

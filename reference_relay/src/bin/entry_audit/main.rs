@@ -9,7 +9,7 @@
 //!   and reports, for each, the floor (`floor.json`), the first and last stored seq, the count, the
 //!   hash of the last entry, the kinds found and every problem found: a row that is no stored row
 //!   (a frame that does not verify is none), a seq that is not the one in the file name, a gap, a
-//!   first entry that does not follow the floor, or a `prev_hash` that is not the hash of the
+//!   first entry that does not follow the floor, or a `prev` that is not the hash of the
 //!   entry before it. It also lists the file digests that stored data entries name and the
 //!   manifests that stored `snapshot` entries name, and every stored entry this build does not
 //!   understand (`not_understood`): one of a label it does not know, or one of a known label
@@ -45,7 +45,7 @@ struct Stream {
 
 const fn kind_name(entry: &SignedEntry) -> &'static str {
     match entry.kind() {
-        EntryKind::Birth => "birth",
+        EntryKind::Creation => "creation",
         EntryKind::Data => "data",
         EntryKind::Grant => "grant",
         EntryKind::Heads => "heads",
@@ -59,9 +59,9 @@ const fn kind_name(entry: &SignedEntry) -> &'static str {
 fn describe(entry: &SignedEntry) -> Value {
     let header = entry.header();
     let mut said = json!({
-        "signer": header.node_key.to_hex(),
-        "stream": header.device_id.to_hex(),
-        "seq": header.writer_seq,
+        "signer": header.signer.to_hex(),
+        "stream": header.stream.to_hex(),
+        "seq": header.seq,
         "hash": entry.id().to_hex(),
         "kind": kind_name(entry),
         "frame_bytes": entry.frame().len(),
@@ -71,11 +71,11 @@ fn describe(entry: &SignedEntry) -> Value {
     match entry {
         SignedEntry::Data { body, .. } => {
             if let Some(file) = &body.file {
-                said["file_sha256"] = json!(file.to_hex());
+                said["file_blob_id"] = json!(file.to_hex());
             }
         }
         SignedEntry::Snapshot { body, .. } => {
-            said["manifest_sha256"] = json!(body.manifest_sha256.to_hex());
+            said["manifest_blob_id"] = json!(body.manifest_blob_id.to_hex());
             said["manifest_bytes"] = json!(body.manifest_bytes);
         }
         _ => {}
@@ -102,11 +102,11 @@ fn check(stream: Stream) -> Value {
     for (seq, entry) in &stream.entries {
         let header = entry.header();
         kinds.insert(kind_name(entry));
-        if header.writer_seq != *seq {
-            problems.push(format!("entry {seq} says it is {}", header.writer_seq));
+        if header.seq != *seq {
+            problems.push(format!("entry {seq} says it is {}", header.seq));
         }
         let hash = entry.id().to_hex();
-        let names = header.prev_hash.to_hex();
+        let names = header.prev.to_hex();
         if let Some((before, before_hash)) = &previous {
             if before + 1 == *seq && names != *before_hash {
                 problems.push(format!(
@@ -194,7 +194,7 @@ fn read_rows(data_dir: &Path, device_dir: &Path) -> Result<Rows, String> {
                 rows.segments += 1;
                 match expand_segment(data_dir, seq, &segment) {
                     Ok(held) => {
-                        rows.segment_blobs.push(segment.sha256);
+                        rows.segment_blobs.push(segment.blob_id);
                         rows.entries.extend(held);
                     }
                     Err(problem) => rows.problems.push(problem),
@@ -236,7 +236,7 @@ fn disk(data_dir: &Path) -> Result<Value, String> {
                         SignedEntry::Snapshot { body, .. } => snapshots.push(json!({
                             "stream": device,
                             "seq": seq,
-                            "manifest_sha256": body.manifest_sha256.to_hex(),
+                            "manifest_blob_id": body.manifest_blob_id.to_hex(),
                             "manifest_bytes": body.manifest_bytes,
                         })),
                         SignedEntry::NotUnderstood { label, .. } => not_understood.push(json!({
@@ -294,16 +294,16 @@ fn expand_segment(
     if last != key || first == 0 || first > last {
         return Err(format!("the segment item at {key} covers {first}..={last}"));
     }
-    let sha256 = &segment.sha256;
-    let bytes = std::fs::read(data_dir.join("blobs").join(sha256))
-        .map_err(|error| format!("the segment blob {sha256} of item {key}: {error}"))?;
+    let blob_id = &segment.blob_id;
+    let bytes = std::fs::read(data_dir.join("blobs").join(blob_id))
+        .map_err(|error| format!("the segment blob {blob_id} of item {key}: {error}"))?;
     let seg_ref = relay_protocol::SegmentRef {
         signer: segment.signer.clone(),
         stream: segment.stream.clone(),
         first_seq: first,
         last_seq: last,
         last_entry_id: segment.last_entry_id.clone(),
-        sha256: sha256.clone(),
+        blob_id: blob_id.clone(),
         bytes: segment.bytes,
         url: String::new(),
         headers: std::collections::BTreeMap::new(),
@@ -312,7 +312,7 @@ fn expand_segment(
     let entries = relay_protocol::decode_segment(&seg_ref, &bytes)?;
     Ok(entries
         .into_iter()
-        .map(|entry| (entry.header().writer_seq, entry))
+        .map(|entry| (entry.header().seq, entry))
         .collect())
 }
 
@@ -347,7 +347,7 @@ fn chain() -> Result<Value, String> {
             .ok_or_else(|| format!("item {index} is not the text of a signed entry"))?;
         let entry = SignedEntry::from_text(text)
             .map_err(|error| format!("item {index} is no signed entry: {error}"))?;
-        entries.push((entry.header().writer_seq, entry));
+        entries.push((entry.header().seq, entry));
     }
     Ok(check(Stream {
         entries,

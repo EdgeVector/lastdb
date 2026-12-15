@@ -39,11 +39,11 @@ pub(crate) async fn blob_put(
             let _blob_guard = state.blob_lock.lock().await;
             state
                 .store
-                .stage_commit(&req.database_id, &req.sha256, req.bytes)
+                .stage_commit(&req.database_id, &req.blob_id, req.bytes)
                 .await?;
             Ok(Json(BlobPutAnswer {
                 stage: BlobPutStage::Commit,
-                sha256: req.sha256,
+                blob_id: req.blob_id,
                 upload: None,
             }))
         }
@@ -61,18 +61,18 @@ async fn blob_begin(
         let _blob_guard = state.blob_lock.lock().await;
         if state
             .store
-            .has_blob(&req.database_id, &req.sha256, req.bytes)
+            .has_blob(&req.database_id, &req.blob_id, req.bytes)
             .await?
         {
             return Ok(Json(BlobPutAnswer {
                 stage: BlobPutStage::Begin,
-                sha256: req.sha256.clone(),
+                blob_id: req.blob_id.clone(),
                 upload: None,
             }));
         }
         state
             .store
-            .stage_begin(&req.database_id, &req.sha256, req.bytes)
+            .stage_begin(&req.database_id, &req.blob_id, req.bytes)
             .await?
     };
     let (url, expires_at_ms) = presign::make_put_url(
@@ -82,8 +82,8 @@ async fn blob_begin(
         &token,
         now_ms(),
     );
-    let checksum = checksum_sha256_header(&req.sha256)
-        .ok_or_else(|| ApiError::invalid(error_fields::SHA256))?;
+    let checksum = checksum_sha256_header(&req.blob_id)
+        .ok_or_else(|| ApiError::invalid(error_fields::BLOB_ID))?;
     let headers = BTreeMap::from([
         (
             "content-type".to_owned(),
@@ -93,7 +93,7 @@ async fn blob_begin(
     ]);
     Ok(Json(BlobPutAnswer {
         stage: BlobPutStage::Begin,
-        sha256: req.sha256.clone(),
+        blob_id: req.blob_id.clone(),
         upload: Some(Upload {
             url,
             headers,
@@ -116,7 +116,10 @@ pub(crate) async fn blob_get(
     req.check()?;
     let (bytes, _) = {
         let _blob_guard = state.blob_lock.lock().await;
-        state.store.blob_meta(&req.database_id, &req.sha256).await?
+        state
+            .store
+            .blob_meta(&req.database_id, &req.blob_id)
+            .await?
     };
     if bytes == 0 {
         return Err(ApiError::not_found(error_fields::BLOB_SHA256));
@@ -125,7 +128,7 @@ pub(crate) async fn blob_get(
         &presign::blob_origin(state.listen_addr, &headers),
         &state.secret,
         &req.database_id,
-        &req.sha256,
+        &req.blob_id,
         now_ms(),
     );
     Ok(Json(BlobGetAnswer {
@@ -133,7 +136,7 @@ pub(crate) async fn blob_get(
         headers: BTreeMap::new(),
         expires_at_ms,
         bytes,
-        sha256: req.sha256,
+        blob_id: req.blob_id,
     }))
 }
 

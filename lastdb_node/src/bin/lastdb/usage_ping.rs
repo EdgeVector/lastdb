@@ -192,7 +192,7 @@ fn backup_event(backup: &BackupCommand) -> Option<Event> {
             vec![("kind", PropValue::from("erase_old"))],
         ),
         BackupCommand::Snapshot { .. } => ("backup_snapshot_done", vec![]),
-        BackupCommand::Reclaim { .. } => return None,
+        BackupCommand::Sweep { .. } => return None,
     })
 }
 

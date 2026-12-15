@@ -1,8 +1,8 @@
 //! `blob/list` and `blob/drop`: what the relay holds of a database, and the drop of what the
-//! publisher says nothing names.
+//! owner says nothing names.
 //!
 //! The relay reads no manifest and no file. It lists the committed blobs of a database, and it
-//! drops only the digests the publisher names, and only while the streams the publisher saw are
+//! drops only the digests the owner names, and only while the streams the owner saw are
 //! as it saw them. A drop is one step for the appends: `log/append` holds the grant index for its
 //! whole call, and so does the drop while it compares the heads and removes the blobs, so an
 //! entry is appended before the drop (a head moved, nothing is dropped) or after it.
@@ -46,33 +46,33 @@ pub(crate) async fn blob_list(
         state.store.blobs_of(&req.database_id).await?
     };
     if let Some(after) = req.after.as_deref() {
-        listed.retain(|(sha256, _)| sha256.as_str() > after);
+        listed.retain(|(blob_id, _)| blob_id.as_str() > after);
     }
     let more = listed.len() > LIST_PAGE;
     listed.truncate(LIST_PAGE);
     let next = listed.last().filter(|_| more).map(|(last, _)| last.clone());
     let blobs = listed
         .into_iter()
-        .map(|(sha256, bytes)| BlobListed { sha256, bytes })
+        .map(|(blob_id, bytes)| BlobListed { blob_id, bytes })
         .collect();
     Ok(Json(BlobListAnswer { blobs, next }))
 }
 
-/// `blob/drop`: the publisher of a database, personal or shared, drops the blobs it names, on the condition
+/// `blob/drop`: the owner of a database, personal or shared, drops the blobs it names, on the condition
 /// that the head of its snapshot stream and every head it lists are still what it saw.
 ///
 /// The form of the request and the streams it is conditional on are the rules of
 /// `relay_protocol` (`BlobDropRequest::check` and `fenced_for`), which the LastDB Cloud relay calls too:
-/// the snapshot stream, each listed stream of the publisher, and — when any `write` grant exists —
+/// the snapshot stream, each listed stream of the owner, and — when any `write` grant exists —
 /// each listed member stream by contiguous head.
 ///
 /// The order is the order of the LastDB Cloud relay. (1) Read the head of the snapshot stream and of
-/// each fenced stream once: no head, or another head than named, is 409 `heads`. (2) A publisher
+/// each fenced stream once: no head, or another head than named, is 409 `heads`. (2) A owner
 /// stream that holds an entry above its head is 409 `heads` too, because such an entry may name a
-/// file and the reader of the stream cannot see it. So is an unnamed publisher stream (including
+/// file and the reader of the stream cannot see it. So is an unnamed owner stream (including
 /// seq 0 with pending gapped entries) or an unnamed member stream with `head_seq > 0` when write
 /// grants exist (field `heads`). (3) In one step, every head is still as read (sequence, plus the
-/// beyond-gap count for publisher streams), each blob the database holds goes with its pending
+/// beyond-gap count for owner streams), each blob the database holds goes with its pending
 /// record, and a digest it does not hold is counted as absent and its pending record is left alone.
 /// Here the step is one because `log/append` holds the grant index for its whole call, and so does
 /// this call from (1) on.
@@ -106,8 +106,8 @@ pub(crate) async fn blob_drop(
     )
     .await
     .map_err(|_| ApiError::invalid(error_fields::SNAPSHOT))?;
-    if req.sha256.contains(&snapshot.manifest_sha256.to_hex()) {
-        return Err(ApiError::invalid(error_fields::SHA256));
+    if req.blob_id.contains(&snapshot.manifest_blob_id.to_hex()) {
+        return Err(ApiError::invalid(error_fields::BLOB_ID));
     }
     for (at, field, token) in tokens {
         let current = state
@@ -119,7 +119,7 @@ pub(crate) async fn blob_drop(
         }
     }
     let (mut dropped, mut released, mut absent) = (0u64, 0u64, 0u64);
-    for digest in &req.sha256 {
+    for digest in &req.blob_id {
         match state.store.drop_blob(&req.database_id, digest).await? {
             Some(bytes) => {
                 dropped += 1;
@@ -143,17 +143,17 @@ fn collect_fence_tokens<'a>(
 ) -> ApiResult<Vec<(&'a StreamPosition, &'static str, HeadToken)>> {
     let mut tokens = Vec::with_capacity(req.heads.len() + 1);
     for (at, field) in req.fenced_for(writer, fence_members) {
-        let is_publisher_stream = at.signer_or(writer) == writer;
+        let is_owner_stream = at.signer_or(writer) == writer;
         let token = store
             .heads
             .token(&req.database_id, at.signer_or(writer), &at.stream)
-            .filter(|token| token.seq == at.seq && (!is_publisher_stream || !token.beyond))
+            .filter(|token| token.seq == at.seq && (!is_owner_stream || !token.beyond))
             .ok_or_else(|| ApiError::heads_moved(field))?;
         tokens.push((at, field, token));
     }
-    // Publisher streams include gapped/seq-0 streams so a concurrent publisher device cannot race
+    // Owner streams include gapped/seq-0 streams so a concurrent owner device cannot race
     // blob cleanup. When write grants exist, member streams fence only contiguous heads
-    // (`head_seq > 0`), so a single out-of-order or gapped member stream cannot DoS reclaim.
+    // (`head_seq > 0`), so a single out-of-order or gapped member stream cannot DoS sweep.
     let unnamed = store
         .heads
         .stored_streams(&req.database_id)
@@ -191,9 +191,9 @@ pub(crate) async fn check_record_files(
     for entry in entries {
         let header = entry.header();
         touched
-            .entry((header.node_key.to_hex(), header.device_id.to_hex()))
+            .entry((header.signer.to_hex(), header.stream.to_hex()))
             .or_default()
-            .insert(header.writer_seq);
+            .insert(header.seq);
         let SignedEntry::Data { body, .. } = entry else {
             continue;
         };
@@ -210,32 +210,32 @@ pub(crate) async fn check_record_files(
             return Err(ApiError::not_found(error_fields::ENTRIES_FILE));
         }
     }
-    for ((node_key, device_id), batch_seqs) in touched {
-        check_joined_pending_files(store, database_id, &node_key, &device_id, &batch_seqs).await?;
+    for ((signer, stream), batch_seqs) in touched {
+        check_joined_pending_files(store, database_id, &signer, &stream, &batch_seqs).await?;
     }
     Ok(())
 }
 
 async fn entry_already_held(store: &Store, database_id: &str, entry: &SignedEntry) -> bool {
     let header = entry.header();
-    let node_key = header.node_key.to_hex();
-    let device_id = header.device_id.to_hex();
-    let seq = header.writer_seq;
-    if seq <= store.heads.floor(database_id, &node_key, &device_id) {
+    let signer = header.signer.to_hex();
+    let stream = header.stream.to_hex();
+    let seq = header.seq;
+    if seq <= store.heads.floor(database_id, &signer, &stream) {
         return true;
     }
     if store
         .heads
-        .head_seq(database_id, &node_key, &device_id)
+        .head_seq(database_id, &signer, &stream)
         .is_some_and(|head| seq <= head)
     {
         return true;
     }
     let path = store.entry_path(&EntryKey {
         database_id: database_id.to_owned(),
-        node_key,
-        device_id,
-        writer_seq: seq,
+        signer,
+        stream,
+        seq,
     });
     fs::metadata(&path).await.is_ok()
 }
@@ -247,11 +247,11 @@ async fn entry_already_held(store: &Store, database_id: &str, entry: &SignedEntr
 async fn check_joined_pending_files(
     store: &Store,
     database_id: &str,
-    node_key: &str,
-    device_id: &str,
+    signer: &str,
+    stream: &str,
     batch_seqs: &BTreeSet<u64>,
 ) -> ApiResult<()> {
-    let token = store.heads.token(database_id, node_key, device_id);
+    let token = store.heads.token(database_id, signer, stream);
     if token.is_some_and(|token| !token.beyond) {
         return Ok(());
     }
@@ -259,9 +259,9 @@ async fn check_joined_pending_files(
     loop {
         let path = store.entry_path(&EntryKey {
             database_id: database_id.to_owned(),
-            node_key: node_key.to_owned(),
-            device_id: device_id.to_owned(),
-            writer_seq: seq,
+            signer: signer.to_owned(),
+            stream: stream.to_owned(),
+            seq,
         });
         match fs::read(&path).await {
             Ok(bytes) => {
@@ -315,40 +315,40 @@ impl Store {
         Ok(found)
     }
 
-    /// Drop the blob `sha256` of `database_id`: its ownership, its pending records, and the
+    /// Drop the blob `blob_id` of `database_id`: its ownership, its pending records, and the
     /// stored bytes unless another database owns the same digest. Returns its length, or `None`
     /// when the database does not hold it.
     pub(crate) async fn drop_blob(
         &self,
         database_id: &str,
-        sha256: &str,
+        blob_id: &str,
     ) -> ApiResult<Option<u64>> {
-        let marker = self.db_blob_marker(database_id, sha256);
+        let marker = self.db_blob_marker(database_id, blob_id);
         if fs::metadata(&marker).await.is_err() {
             return Ok(None);
         }
-        let object = self.blob_path(sha256);
+        let object = self.blob_path(blob_id);
         let bytes = fs::metadata(&object).await.map_or(0, |meta| meta.len());
         fs::remove_file(&marker)
             .await
             .map_err(|_| ApiError::unavailable(error_fields::DATA_DIR))?;
-        self.clear_pending(database_id, sha256).await;
-        if !self.owned_elsewhere(sha256).await {
+        self.clear_pending(database_id, blob_id).await;
+        if !self.owned_elsewhere(blob_id).await {
             // The blob is no longer owned, so it is no longer counted, whatever the delete says.
             if let Err(error) = fs::remove_file(&object).await {
-                eprintln!("reference_relay: the blob {sha256} could not be deleted: {error}");
+                eprintln!("reference_relay: the blob {blob_id} could not be deleted: {error}");
             }
         }
         Ok(Some(bytes))
     }
 
-    /// Remove every pending record of `sha256`: the claims that `blob.put` begin recorded and
+    /// Remove every pending record of `blob_id`: the claims that `blob.put` begin recorded and
     /// the uploads that were not committed. An upload that is still arriving keeps its part file.
-    pub(crate) async fn clear_pending(&self, database_id: &str, sha256: &str) {
+    pub(crate) async fn clear_pending(&self, database_id: &str, blob_id: &str) {
         let Ok(mut rd) = fs::read_dir(self.staging_dir(database_id)).await else {
             return;
         };
-        let prefix = format!("{sha256}-");
+        let prefix = format!("{blob_id}-");
         while let Ok(Some(ent)) = rd.next_entry().await {
             let name = ent.file_name().to_string_lossy().into_owned();
             if name.starts_with(&prefix) && !name.contains(".part.") {
@@ -357,14 +357,14 @@ impl Store {
         }
     }
 
-    /// True when a database still owns the digest `sha256`.
-    async fn owned_elsewhere(&self, sha256: &str) -> bool {
+    /// True when a database still owns the digest `blob_id`.
+    async fn owned_elsewhere(&self, blob_id: &str) -> bool {
         let Ok(mut rd) = fs::read_dir(self.root.join("blobs")).await else {
             return false;
         };
         while let Ok(Some(ent)) = rd.next_entry().await {
             let is_dir = ent.file_type().await.is_ok_and(|kind| kind.is_dir());
-            if is_dir && fs::metadata(ent.path().join(sha256)).await.is_ok() {
+            if is_dir && fs::metadata(ent.path().join(blob_id)).await.is_ok() {
                 return true;
             }
         }

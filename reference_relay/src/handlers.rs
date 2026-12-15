@@ -20,7 +20,7 @@ use tokio::sync::Mutex;
 use crate::auth::Caller;
 use crate::error::{ApiError, ApiResult};
 use crate::gate;
-use crate::grant_index::{Birth, GrantIndex};
+use crate::grant_index::{Creation, GrantIndex};
 use crate::request_log::EntriesReturned;
 use crate::segment_api::{append_segment, entries_held, read_items};
 use crate::store::{now_ms, require_hex64, Store};
@@ -92,9 +92,9 @@ pub(crate) async fn log_append(
     };
     let mut grants = state.grants.lock().await;
     let plan = gate::authorize_append(&grants, &db, &caller, entries)?;
-    let birth = grants.birth(&db).or(plan.birth());
-    check_member_time(birth, &caller, entries)?;
-    crate::blob_reclaim::check_record_files(&state.store, &db, req.database_id(), entries).await?;
+    let creation = grants.creation(&db).or(plan.creation());
+    check_member_time(creation, &caller, entries)?;
+    crate::blob_sweep::check_record_files(&state.store, &db, req.database_id(), entries).await?;
     let (stored, duplicate) = state
         .store
         .append_entries(req.database_id(), entries)
@@ -108,11 +108,11 @@ pub(crate) async fn log_append(
 
 /// Reject member (non-owner) `data` entries whose `time` order value is too far in the future.
 fn check_member_time(
-    birth: Option<Birth>,
+    creation: Option<Creation>,
     caller: &NodeKey,
     entries: &[SignedEntry],
 ) -> ApiResult<()> {
-    if birth.is_none_or(|birth| birth.owner == *caller) {
+    if creation.is_none_or(|creation| creation.owner == *caller) {
         return Ok(());
     }
     let max_time = now_ms().saturating_add(MAX_MEMBER_FUTURE_SKEW_MS);
@@ -149,17 +149,17 @@ pub(crate) async fn log_read(
     let limit = req.check_limit()?;
     let (stored, cursor) = match position {
         ReadPosition::Device {
-            writer_key,
-            device_id,
+            signer,
+            stream,
             from_seq,
         } => {
             state
                 .store
-                .read_entries(&req.database_id, &writer_key, &device_id, from_seq, limit)
+                .read_entries(&req.database_id, &signer, &stream, from_seq, limit)
                 .await?
         }
         ReadPosition::Writer {
-            writer_key,
+            signer,
             from_device,
             from_seq,
         } => {
@@ -167,7 +167,7 @@ pub(crate) async fn log_read(
                 .store
                 .read_writer_entries(
                     &req.database_id,
-                    &writer_key,
+                    &signer,
                     from_device.as_deref(),
                     from_seq,
                     limit,
@@ -196,7 +196,7 @@ pub(crate) async fn log_read(
 
 /// `log/streams`: the device streams of one writer and how far each reaches.
 ///
-/// This is a read of every device of `writer_key`, so it is gated by exactly the
+/// This is a read of every device of `signer`, so it is gated by exactly the
 /// check that gates an all-devices `log/read`. The answer comes from the heads
 /// the store keeps in memory; no entry file is read.
 pub(crate) async fn log_streams(
@@ -273,8 +273,8 @@ fn fit_response(
     let Some(cut) = cut else {
         return Ok((entries, cursor));
     };
-    // A segment carries its stream and ends at `last_seq`; an entry at `writer_seq`.
-    let (node_key, device_id, seq) = match &entries[cut - 1] {
+    // A segment carries its stream and ends at `last_seq`; an entry at `seq`.
+    let (signer, stream, seq) = match &entries[cut - 1] {
         ReadItem::Segment { segment } => (
             Some(segment.signer.clone()),
             Some(segment.stream.clone()),
@@ -283,13 +283,13 @@ fn fit_response(
         ReadItem::Entry(entry) => {
             let header = entry.header();
             (
-                Some(header.node_key.to_hex()),
-                Some(header.device_id.to_hex()),
-                Some(header.writer_seq),
+                Some(header.signer.to_hex()),
+                Some(header.stream.to_hex()),
+                Some(header.seq),
             )
         }
     };
-    let (Some(node_key), Some(device_id), Some(seq)) = (node_key, device_id, seq) else {
+    let (Some(signer), Some(stream), Some(seq)) = (signer, stream, seq) else {
         return Err(ApiError::invalid(error_fields::ENTRIES));
     };
     let next_seq = seq
@@ -298,7 +298,7 @@ fn fit_response(
     entries.truncate(cut);
     Ok((
         entries,
-        Some(format!("{prefix}{node_key}:{device_id}:{next_seq}")),
+        Some(format!("{prefix}{signer}:{stream}:{next_seq}")),
     ))
 }
 

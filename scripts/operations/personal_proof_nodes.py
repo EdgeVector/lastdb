@@ -243,9 +243,9 @@ class Device:
     def checkpoint(self):
         """The confirmed upload position: the last sequence number of this device's stream."""
         report = self.spool_state()
-        if report is None or report.get("uploaded_writer_seq") is None:
+        if report is None or report.get("uploaded_seq") is None:
             return None
-        return {"writer_seq": report["uploaded_writer_seq"]}
+        return {"seq": report["uploaded_seq"]}
 
     def spool_bytes(self):
         """Bytes still to send, returned twice as (total, pending). The spool has no other files."""
@@ -386,7 +386,7 @@ def prove_hidden(relay, state, signed):
     secrets = [ALPHA, BETA, f"{MARK}-key-", f"{MARK}-value-"]
     for (_schema, key), fields in state.items():
         secrets += [key, fields["note"]]
-    kinds, sealed = dict.fromkeys(("birth", "data", "grant", "heads", "snapshot"), 0), 0
+    kinds, sealed = dict.fromkeys(("creation", "data", "grant", "heads", "snapshot"), 0), 0
     for path in files:
         data, held = path.read_bytes(), entries_in(path.read_bytes())  # a stored row holds a frame as text
         for raw in (data, *(as_bytes(entry["frame"]) for entry in held)):
@@ -394,6 +394,6 @@ def prove_hidden(relay, state, signed):
         for entry in held:
             kinds[entry["kind"]] += 1
             sealed += entry["kind"] == "data" and entry["sealed_bytes"] > 0
-    require(sealed > 0 and kinds["birth"] == 1 and kinds["data"] >= signed and sealed == kinds["data"],
+    require(sealed > 0 and kinds["creation"] == 1 and kinds["data"] >= signed and sealed == kinds["data"],
             f"every write is one sealed data entry and there is one birth: {kinds!r}")
     return {"relay_files": len(files), "entries": kinds, "sealed_entries": sealed}

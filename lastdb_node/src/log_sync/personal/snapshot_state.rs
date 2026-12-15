@@ -3,8 +3,8 @@
 //! `snapshot-request` holds the nonce of a request that waits, `snapshot-result`
 //! the answer to the last request, `snapshot-error` why it failed, and
 //! `snapshot-last.json` the manifest and positions of the last snapshot this
-//! device published. A request for a sweep (`lastdb cloud reclaim`) has the
-//! same three files under the name `reclaim`. `snapshot-unverified` exists from
+//! device published. A request for a sweep (`lastdb cloud sweep`) has the
+//! same three files under the name `sweep`. `snapshot-unverified` exists from
 //! the append of a `snapshot` entry until the snapshot is recorded as published.
 //! None of them is part of the store, so a restored device starts with none.
 
@@ -29,7 +29,7 @@ pub(super) use disk_format::dto_sync::SnapshotReportFile as Report;
 /// not part of the store, so a restored device starts with none.
 pub(super) struct Last {
     /// The sequence number of this device's own stream at the cut.
-    pub(super) own_seq: u64,
+    pub(super) seq: u64,
     /// Relay origin (`scheme://host[:port]`) where `manifest` was uploaded.
     pub(super) relay: Option<String>,
     pub(super) through: Vec<SnapshotThrough>,
@@ -68,12 +68,12 @@ pub(super) const SNAPSHOT: RequestFiles = RequestFiles {
     operation: Operation::DepositSegment,
 };
 
-/// A request for a sweep now (`lastdb cloud reclaim`).
-pub(super) const RECLAIM: RequestFiles = RequestFiles {
-    request: disk_format::layout::LOG_SYNC_RECLAIM_REQUEST_FILE,
-    result: disk_format::layout::LOG_SYNC_RECLAIM_RESULT_FILE,
-    error: disk_format::layout::LOG_SYNC_RECLAIM_ERROR_FILE,
-    what: "reclaim",
+/// A request for a sweep now (`lastdb cloud sweep`).
+pub(super) const SWEEP: RequestFiles = RequestFiles {
+    request: disk_format::layout::LOG_SYNC_SWEEP_REQUEST_FILE,
+    result: disk_format::layout::LOG_SYNC_SWEEP_RESULT_FILE,
+    error: disk_format::layout::LOG_SYNC_SWEEP_ERROR_FILE,
+    what: "sweep",
     operation: Operation::Trim,
 };
 
@@ -239,11 +239,11 @@ pub(crate) fn request(host: &Host, selector: Option<&str>) -> Result<(String, St
 }
 
 /// Ask for a sweep now. Returns the database id and the nonce that names the request.
-pub(crate) fn request_reclaim(
+pub(crate) fn request_sweep(
     host: &Host,
     selector: Option<&str>,
 ) -> Result<(String, String), String> {
-    RECLAIM.ask(host, selector)
+    SWEEP.ask(host, selector)
 }
 
 /// True while a request waits for its snapshot.
@@ -264,13 +264,13 @@ pub(crate) fn status(
 
 /// The state of the sweep request `nonce` of the database `selector` names (the personal
 /// database by default): ready with its report, failed, or neither yet.
-pub(crate) fn reclaim_status(
+pub(crate) fn sweep_status(
     host: &Host,
     selector: Option<&str>,
     nonce: &str,
     user_hash: String,
 ) -> Result<lastdb_api::BackupSnapshotGetReply, String> {
-    RECLAIM.state(host, selector, nonce, user_hash)
+    SWEEP.state(host, selector, nonce, user_hash)
 }
 
 /// The mark that a `snapshot` entry of this device is on the relay and the check of its files
@@ -322,7 +322,7 @@ pub(super) fn load_last(home: &Path, database_id: &str) -> Result<Option<Last>, 
 
 pub(super) struct PublishedCut {
     pub(super) entry: SignedEntry,
-    pub(super) sha256: String,
+    pub(super) blob_id: String,
     pub(super) list: Manifest,
     pub(super) through: Vec<SnapshotThrough>,
     pub(super) uploaded_files: usize,
@@ -337,13 +337,13 @@ pub(super) fn record_published(
     relay_base: &str,
     published: PublishedCut,
 ) -> Result<Report, String> {
-    let own_seq = published
+    let seq = published
         .through
         .iter()
-        .find(|position| position.publisher_stream() == Some(ctx.identity.device_id))
+        .find(|position| position.owner_stream() == Some(ctx.identity.stream))
         .map_or(0, |position| position.seq);
     let report = Report {
-        snapshot_seq: published.entry.header().writer_seq,
+        seq: published.entry.header().seq,
         files: published.list.files.len(),
         snapshot_bytes: published.list.bytes(),
         uploaded_files: published.uploaded_files,
@@ -353,7 +353,7 @@ pub(super) fn record_published(
         upload_ms: published.upload_ms,
     };
     let last = Last {
-        own_seq,
+        seq,
         relay: Some(known::origin(relay_base)),
         through: published.through,
         manifest: published.list,
@@ -378,10 +378,10 @@ pub(super) fn record_published(
             taken_at_ms: published.entry.header().time,
             files: last.manifest.files.len(),
             bytes: last.manifest.bytes(),
-            manifest_sha256: &published.sha256,
-            snapshot_seq: report.snapshot_seq,
+            manifest_blob_id: &published.blob_id,
+            seq: report.seq,
             through: &last.through,
-            device: ctx.identity.device_id,
+            device: ctx.identity.stream,
         },
     );
     Ok(report)

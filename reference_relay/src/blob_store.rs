@@ -3,10 +3,10 @@
 //! Upload: `stage_begin` records the claimed size and digest under `staging/<database_id>/`,
 //! `stage_put` streams the request body to a unique `.part.<id>` file while hashing it, and
 //! refuses the file unless `x-amz-checksum-sha256`, byte count, and SHA-256 match the claim.
-//! `stage_commit` records per-database ownership at `blobs/<database_id>/<sha256>` first, then
-//! moves the verified file into `blobs/<sha256>`, and removes the pending records of the digest.
+//! `stage_commit` records per-database ownership at `blobs/<database_id>/<blob_id>` first, then
+//! moves the verified file into `blobs/<blob_id>`, and removes the pending records of the digest.
 //! Download opens the file only when that database owns the digest, and the HTTP layer streams
-//! it in chunks. `blob_reclaim` lists the blobs a database owns and drops them.
+//! it in chunks. `blob_sweep` lists the blobs a database owns and drops them.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -44,44 +44,44 @@ impl Drop for PartGuard {
 }
 
 impl Store {
-    /// True when `database_id` currently owns a committed blob `sha256` of `bytes` bytes.
-    pub(crate) fn blob_exists(&self, database_id: &str, sha256: &str, bytes: u64) -> bool {
+    /// True when `database_id` currently owns a committed blob `blob_id` of `bytes` bytes.
+    pub(crate) fn blob_exists(&self, database_id: &str, blob_id: &str, bytes: u64) -> bool {
         bytes > 0
             && is_hex64(database_id)
-            && is_hex64(sha256)
-            && std::fs::metadata(self.db_blob_marker(database_id, sha256)).is_ok()
-            && std::fs::metadata(self.blob_path(sha256)).is_ok_and(|meta| meta.len() == bytes)
+            && is_hex64(blob_id)
+            && std::fs::metadata(self.db_blob_marker(database_id, blob_id)).is_ok()
+            && std::fs::metadata(self.blob_path(blob_id)).is_ok_and(|meta| meta.len() == bytes)
     }
 
-    pub(crate) async fn record_file_exists(&self, database_id: &str, sha256: &str) -> bool {
-        fs::metadata(self.db_blob_marker(database_id, sha256))
+    pub(crate) async fn record_file_exists(&self, database_id: &str, blob_id: &str) -> bool {
+        fs::metadata(self.db_blob_marker(database_id, blob_id))
             .await
             .is_ok()
-            && self.committed_len(sha256).await.is_some()
+            && self.committed_len(blob_id).await.is_some()
     }
 
-    async fn committed_len(&self, sha256: &str) -> Option<u64> {
-        match fs::metadata(self.blob_path(sha256)).await {
+    async fn committed_len(&self, blob_id: &str) -> Option<u64> {
+        match fs::metadata(self.blob_path(blob_id)).await {
             Ok(meta) if meta.len() > 0 => Some(meta.len()),
             _ => None,
         }
     }
 
-    /// True when `database_id` already committed `sha256` with length `bytes`.
-    /// Fails with 400 `bytes` if `database_id` owns `sha256` at a different length.
+    /// True when `database_id` already committed `blob_id` with length `bytes`.
+    /// Fails with 400 `bytes` if `database_id` owns `blob_id` at a different length.
     pub(crate) async fn has_blob(
         &self,
         database_id: &str,
-        sha256: &str,
+        blob_id: &str,
         bytes: u64,
     ) -> ApiResult<bool> {
         require_hex64(database_id, error_fields::DATABASE_ID)?;
-        require_hex64(sha256, error_fields::SHA256)?;
-        let marker = self.db_blob_marker(database_id, sha256);
+        require_hex64(blob_id, error_fields::BLOB_ID)?;
+        let marker = self.db_blob_marker(database_id, blob_id);
         if fs::metadata(&marker).await.is_err() {
             return Ok(false);
         }
-        let Some(len) = self.committed_len(sha256).await else {
+        let Some(len) = self.committed_len(blob_id).await else {
             // A commit that wrote the marker and stopped before the content: drop the claim so a
             // later begin can stage the bytes again. `blob.list` already skips such markers.
             let _ = fs::remove_file(&marker).await;
@@ -96,21 +96,21 @@ impl Store {
     pub(crate) async fn stage_begin(
         &self,
         database_id: &str,
-        sha256: &str,
+        blob_id: &str,
         bytes: u64,
     ) -> ApiResult<String> {
         require_hex64(database_id, error_fields::DATABASE_ID)?;
-        require_hex64(sha256, error_fields::SHA256)?;
+        require_hex64(blob_id, error_fields::BLOB_ID)?;
         if bytes == 0 {
             return Err(ApiError::invalid(error_fields::BYTES));
         }
         let seq = TOKEN_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let token = format!("{sha256}-{}-{seq}", now_ms());
+        let token = format!("{blob_id}-{}-{seq}", now_ms());
         let dir = self.staging_dir(database_id);
         fs::create_dir_all(&dir)
             .await
             .map_err(|_| ApiError::unavailable(error_fields::DATA_DIR))?;
-        let meta = serde_json::json!({ "sha256": sha256, "bytes": bytes });
+        let meta = serde_json::json!({ "blob_id": blob_id, "bytes": bytes });
         let path = dir.join(format!("{token}.meta.json"));
         atomic_write(
             &path,
@@ -134,11 +134,11 @@ impl Store {
     where
         S: Stream<Item = Result<Bytes, axum::Error>> + Unpin,
     {
-        let (sha256, expected) = {
+        let (blob_id, expected) = {
             let _blob_guard = blob_lock.lock().await;
             self.staged_claim(database_id, token).await?
         };
-        let expected_checksum = checksum_sha256_header(&sha256);
+        let expected_checksum = checksum_sha256_header(&blob_id);
         if checksum.is_none() || checksum != expected_checksum.as_deref() {
             return Err(ApiError::invalid(CHECKSUM_SHA256_HEADER));
         }
@@ -150,8 +150,8 @@ impl Store {
         if count != expected {
             return Err(ApiError::invalid(error_fields::BYTES));
         }
-        if digest != sha256 {
-            return Err(ApiError::invalid(error_fields::SHA256));
+        if digest != blob_id {
+            return Err(ApiError::invalid(error_fields::BLOB_ID));
         }
         let _blob_guard = blob_lock.lock().await;
         if self.staged_claim(database_id, token).await.is_ok() {
@@ -161,7 +161,7 @@ impl Store {
             guard.disarm();
             return Ok(());
         }
-        let committed = self.has_blob(database_id, &sha256, expected).await?;
+        let committed = self.has_blob(database_id, &blob_id, expected).await?;
         let _ = fs::remove_file(&part).await;
         guard.disarm();
         if committed {
@@ -171,7 +171,7 @@ impl Store {
         }
     }
 
-    /// The `(sha256, bytes)` that `stage_begin` recorded for `(database_id, token)`.
+    /// The `(blob_id, bytes)` that `stage_begin` recorded for `(database_id, token)`.
     async fn staged_claim(&self, database_id: &str, token: &str) -> ApiResult<(String, u64)> {
         require_hex64(database_id, error_fields::DATABASE_ID)?;
         if !valid_token(token) {
@@ -183,50 +183,50 @@ impl Store {
         let meta = read_json(&meta_path)
             .await
             .map_err(|_| ApiError::not_found(error_fields::UPLOAD_TOKEN))?;
-        let sha256 = meta
-            .get("sha256")
+        let blob_id = meta
+            .get("blob_id")
             .and_then(serde_json::Value::as_str)
             .filter(|s| is_hex64(s) && token.starts_with(s))
-            .ok_or_else(|| ApiError::invalid(error_fields::SHA256))?
+            .ok_or_else(|| ApiError::invalid(error_fields::BLOB_ID))?
             .to_owned();
         let bytes = meta
             .get("bytes")
             .and_then(serde_json::Value::as_u64)
             .ok_or_else(|| ApiError::invalid(error_fields::BYTES))?;
-        Ok((sha256, bytes))
+        Ok((blob_id, bytes))
     }
 
     /// Publish a staged upload for `database_id`. Repeat commits of an already-committed
-    /// `(database_id, sha256, bytes)` succeed idempotently; a differing `bytes` answers 409.
+    /// `(database_id, blob_id, bytes)` succeed idempotently; a differing `bytes` answers 409.
     pub(crate) async fn stage_commit(
         &self,
         database_id: &str,
-        sha256: &str,
+        blob_id: &str,
         bytes: u64,
     ) -> ApiResult<()> {
         require_hex64(database_id, error_fields::DATABASE_ID)?;
-        require_hex64(sha256, error_fields::SHA256)?;
+        require_hex64(blob_id, error_fields::BLOB_ID)?;
         if bytes == 0 {
             return Err(ApiError::invalid(error_fields::BYTES));
         }
-        let marker = self.db_blob_marker(database_id, sha256);
-        let blob_path = self.blob_path(sha256);
+        let marker = self.db_blob_marker(database_id, blob_id);
+        let blob_path = self.blob_path(blob_id);
         if fs::metadata(&marker).await.is_ok() {
-            if let Some(existing) = self.committed_len(sha256).await {
+            if let Some(existing) = self.committed_len(blob_id).await {
                 if existing != bytes {
                     return Err(ApiError::conflict(error_fields::BYTES));
                 }
-                self.clear_pending(database_id, sha256).await;
+                self.clear_pending(database_id, blob_id).await;
                 return Ok(());
             }
             let _ = fs::remove_file(&marker).await;
         }
-        let Some(staging) = self.find_staging(database_id, sha256).await? else {
-            return Err(ApiError::not_found(error_fields::SHA256));
+        let Some(staging) = self.find_staging(database_id, blob_id).await? else {
+            return Err(ApiError::not_found(error_fields::BLOB_ID));
         };
         let len = fs::metadata(&staging)
             .await
-            .map_err(|_| ApiError::not_found(error_fields::SHA256))?
+            .map_err(|_| ApiError::not_found(error_fields::BLOB_ID))?
             .len();
         if len != bytes {
             return Err(ApiError::conflict(error_fields::BYTES));
@@ -247,19 +247,19 @@ impl Store {
             return Err(ApiError::unavailable(error_fields::DATA_DIR));
         }
         // No pending record of the digest outlives its commit.
-        self.clear_pending(database_id, sha256).await;
+        self.clear_pending(database_id, blob_id).await;
         Ok(())
     }
 
-    /// Find a completed staging file for `(database_id, sha256)` if one exists.
-    async fn find_staging(&self, database_id: &str, sha256: &str) -> ApiResult<Option<PathBuf>> {
+    /// Find a completed staging file for `(database_id, blob_id)` if one exists.
+    async fn find_staging(&self, database_id: &str, blob_id: &str) -> ApiResult<Option<PathBuf>> {
         let dir = self.staging_dir(database_id);
         let mut rd = match fs::read_dir(&dir).await {
             Ok(rd) => rd,
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(ApiError::unavailable(error_fields::DATA_DIR)),
         };
-        let prefix = format!("{sha256}-");
+        let prefix = format!("{blob_id}-");
         while let Some(ent) = rd
             .next_entry()
             .await
@@ -277,14 +277,14 @@ impl Store {
     pub(crate) async fn blob_meta(
         &self,
         database_id: &str,
-        sha256: &str,
+        blob_id: &str,
     ) -> ApiResult<(u64, PathBuf)> {
         require_hex64(database_id, error_fields::DATABASE_ID)?;
-        require_hex64(sha256, error_fields::SHA256)?;
-        fs::metadata(self.db_blob_marker(database_id, sha256))
+        require_hex64(blob_id, error_fields::BLOB_ID)?;
+        fs::metadata(self.db_blob_marker(database_id, blob_id))
             .await
             .map_err(|_| ApiError::not_found(error_fields::BLOB_SHA256))?;
-        let path = self.blob_path(sha256);
+        let path = self.blob_path(blob_id);
         let meta = fs::metadata(&path)
             .await
             .map_err(|_| ApiError::not_found(error_fields::BLOB_SHA256))?;
@@ -295,21 +295,21 @@ impl Store {
     pub(crate) async fn open_blob(
         &self,
         database_id: &str,
-        sha256: &str,
+        blob_id: &str,
     ) -> ApiResult<(fs::File, u64)> {
-        let (len, path) = self.blob_meta(database_id, sha256).await?;
+        let (len, path) = self.blob_meta(database_id, blob_id).await?;
         let file = fs::File::open(&path)
             .await
             .map_err(|_| ApiError::not_found(error_fields::BLOB_SHA256))?;
         Ok((file, len))
     }
 
-    pub(crate) fn blob_path(&self, sha256: &str) -> PathBuf {
-        self.root.join("blobs").join(sha256)
+    pub(crate) fn blob_path(&self, blob_id: &str) -> PathBuf {
+        self.root.join("blobs").join(blob_id)
     }
 
-    pub(crate) fn db_blob_marker(&self, database_id: &str, sha256: &str) -> PathBuf {
-        self.root.join("blobs").join(database_id).join(sha256)
+    pub(crate) fn db_blob_marker(&self, database_id: &str, blob_id: &str) -> PathBuf {
+        self.root.join("blobs").join(database_id).join(blob_id)
     }
 
     pub(crate) fn staging_dir(&self, database_id: &str) -> PathBuf {

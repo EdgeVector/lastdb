@@ -116,7 +116,7 @@ impl MutationManager {
         } else {
             let floor = previous
                 .filter(|_| captured)
-                .map(|prev| prev.order)
+                .map(|prev| prev.time)
                 .into_iter()
                 .chain(existing_floor)
                 .chain(self.author_order_floor(mutations, captured))

@@ -16,7 +16,7 @@ pub mod error_fields {
     /// Request header `X-LastDB-Stream`, or a body `stream` field, is missing or malformed.
     pub const STREAM: &str = "stream";
     /// Request header `X-LastDB-Issued-At` is missing, malformed, or outside skew window.
-    pub const ISSUED_AT: &str = "issued_at";
+    pub const ISSUED_AT_SECS: &str = "issued_at_secs";
     /// Request header `X-LastDB-Nonce` is missing, malformed, or already seen.
     pub const NONCE: &str = "nonce";
     /// Request header `X-LastDB-Signature` is missing, malformed, or does not verify.
@@ -40,8 +40,8 @@ pub mod error_fields {
     pub const ENTRIES_SEQ: &str = "entries.seq";
     /// An entry names a file blob that is not committed on the relay.
     pub const ENTRIES_FILE: &str = "entries.file";
-    /// A `birth` entry conflicts with the database's installed birth or another birth in the batch.
-    pub const ENTRIES_BIRTH: &str = "entries.birth";
+    /// A `creation` entry conflicts with the database's installed creation or another creation in the batch.
+    pub const ENTRIES_CREATION: &str = "entries.creation";
     /// An entry's `signer` does not match the caller or stream owner.
     pub const ENTRIES_SIGNER: &str = "entries.signer";
     /// An entry's `stream` is not 64 lowercase hex.
@@ -59,13 +59,13 @@ pub mod error_fields {
     pub const SEGMENT_LAST_SEQ: &str = "segment.last_seq";
     /// `segment.last_entry_id` is not 64 lowercase hex.
     pub const SEGMENT_LAST_ENTRY_ID: &str = "segment.last_entry_id";
-    /// `segment.sha256` is not 64 lowercase hex or names no committed blob.
-    pub const SEGMENT_SHA256: &str = "segment.sha256";
+    /// `segment.blob_id` is not 64 lowercase hex or names no committed blob.
+    pub const SEGMENT_SHA256: &str = "segment.blob_id";
     /// `segment.bytes` is zero or above the relay's blob limit.
     pub const SEGMENT_BYTES: &str = "segment.bytes";
 
     /// Blob `sha256` field is malformed, missing, or names a protected manifest.
-    pub const SHA256: &str = "sha256";
+    pub const BLOB_ID: &str = "blob_id";
     /// Blob `bytes` field is zero, mismatched, or above the relay's blob limit.
     pub const BYTES: &str = "bytes";
     /// `blob.put` `stage` field is not `begin` or `commit`.
@@ -73,7 +73,7 @@ pub mod error_fields {
     /// `blob.list` `after` field is not 64 lowercase hex.
     pub const AFTER: &str = "after";
     /// Committed blob digest not found on `blob.get`.
-    pub const BLOB_SHA256: &str = "blob.sha256";
+    pub const BLOB_SHA256: &str = "blob.blob_id";
     /// Presigned upload token is invalid or expired.
     pub const UPLOAD_TOKEN: &str = "upload.token";
     /// Presigned URL expiry timestamp (`expires_at_ms`) has passed.
@@ -81,8 +81,8 @@ pub mod error_fields {
     /// Presigned URL signing secret (`presign.secret`) is malformed.
     pub const PRESIGN_SECRET: &str = "presign.secret";
 
-    /// Caller is not the database's publisher or the database has no installed birth yet.
-    pub const PUBLISHER: &str = "publisher";
+    /// Caller is not the database's owner or the database has no installed creation yet.
+    pub const OWNER: &str = "owner";
     /// Caller's grant role does not permit the requested operation.
     pub const ROLE: &str = "role";
 
@@ -99,7 +99,7 @@ pub mod error_fields {
     /// Trim refused because an entry's kind or namespace is not trimmable.
     pub const NAMESPACE: &str = "namespace";
     /// Snapshot manifest blob digest is missing.
-    pub const MANIFEST_SHA256: &str = "manifest_sha256";
+    pub const MANIFEST_SHA256: &str = "manifest_blob_id";
     /// Snapshot manifest blob length disagrees with the snapshot entry.
     pub const MANIFEST_BYTES: &str = "manifest_bytes";
 

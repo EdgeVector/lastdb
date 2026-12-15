@@ -126,11 +126,11 @@ def prove_lane(args):
         require(relay.stream_entries(w.database, w.device_id()) == list(range(cut + 1, head + 1))
                 and relay.stream_floor(w.database, w.device_id()) == cut,
                 "W's stream on the relay is not every sequence number after the cut, once")
-        require(w.checkpoint()["writer_seq"] == head, f"W confirmed {w.checkpoint()!r}")
+        require(w.checkpoint()["seq"] == head, f"W confirmed {w.checkpoint()!r}")
 
         # A restore from it plus the tail equals W and X.
         restored = y.restore(phrase)
-        require(restored["snapshot"]["snapshot_seq"] == 1 and restored["replayed"] == head - cut,
+        require(restored["snapshot"]["seq"] == 1 and restored["replayed"] == head - cut,
                 f"Y restore: {restored!r}, expected a replay of {head - cut} entries")
         y.start()
         wait("Y to equal W", lambda: records_of(y) == records_of(w) and records_of(y) is not None)
@@ -147,7 +147,7 @@ def prove_lane(args):
               f"and repeated nothing; the snapshot names W through entry {cut} and W signed up to {head}; Y restored "
               f"it and replayed {restored['replayed']} entries and equals W and X ({seconds:.0f} s)", flush=True)
         return {"cut": cut, "head": head, "replayed": restored["replayed"], "slow_uploads_ms": slow,
-                "files_done_first": first, "files_done_second": second, "seconds": round(seconds)}
+                "files_done_first": first, "files_done_second": second, "secs": round(seconds)}
     except Exception:
         for device in (w, x, y):
             print(f"{device.name} sync status: {device.sync_status()}", flush=True)

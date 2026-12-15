@@ -24,15 +24,15 @@
 
 use bytes::Bytes;
 use mutation_log::{
-    admit, author_data, AuthorCtx, DatabaseId, DeviceId, GrantState, Hex32, NodeKey, Operation,
-    Role, SignedEntry, StreamKind,
+    admit, author_data, AuthorCtx, DatabaseId, GrantState, Hex32, NodeKey, Operation, Role,
+    SignedEntry, StreamId, StreamKind,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::chain::{data_body, Chain, Publisher};
+use crate::chain::{data_body, Chain, Owner};
 use crate::grants::{http_status, CLOCK_MARGIN_MS};
-use crate::identity::{new_device_id, now_ms, random_32, Actor};
+use crate::identity::{new_stream, now_ms, random_32, Actor};
 use crate::ledger::Ledger;
 use crate::relay::RelayClient;
 
@@ -72,7 +72,7 @@ struct Stage<'a> {
     ledger: &'a Ledger,
     database_id: DatabaseId,
     owner: NodeKey,
-    root_device: DeviceId,
+    root_device: StreamId,
     grants: GrantState,
     cases: Vec<Value>,
 }
@@ -90,7 +90,7 @@ impl Member {
         Self {
             name,
             actor,
-            chain: Chain::new(new_device_id()),
+            chain: Chain::new(new_stream()),
             grant,
         }
     }
@@ -99,12 +99,12 @@ impl Member {
     fn ctx(&self, database_id: DatabaseId, chain: &Chain) -> AuthorCtx {
         AuthorCtx {
             database_id,
-            node_key: self.actor.node_key,
-            device_id: chain.device_id,
+            signer: self.actor.signer,
+            stream: chain.stream,
             stream_head: chain.head(),
-            seen_heads: vec![self.grant.id()],
-            seen_lamports: vec![self.grant.header().time],
-            authored_at_ms: now_ms(),
+            seen: vec![self.grant.id()],
+            seen_times: vec![self.grant.header().time],
+            time: now_ms(),
         }
     }
 
@@ -148,37 +148,37 @@ pub async fn prove(
     ledger: &Ledger,
 ) -> Result<Value, String> {
     let owner = Actor::generate();
-    let birth = ledger.mint(&owner);
-    let publisher = Publisher {
+    let creation = ledger.mint(&owner);
+    let owner_role = Owner {
         actor: owner.clone(),
-        database_id: birth.database_id,
+        database_id: creation.database_id,
     };
-    let mut chain = Chain::new(new_device_id());
-    let born = publisher.birth(&birth)?;
+    let mut chain = Chain::new(new_stream());
+    let born = owner_role.creation(&creation)?;
     let mut stage = Stage {
         http,
         relay_url,
         ledger,
-        database_id: birth.database_id,
-        owner: owner.node_key,
-        root_device: chain.device_id,
+        database_id: creation.database_id,
+        owner: owner.signer,
+        root_device: chain.stream,
         grants: GrantState::empty(),
         cases: Vec::new(),
     };
-    let root = stage.client(&owner, chain.device_id);
+    let root = stage.client(&owner, chain.stream);
     root.append(std::slice::from_ref(&born)).await?;
-    refused::unknown_and_retired_from_owner(&stage, &root, &publisher, &chain).await?;
+    refused::unknown_and_retired_from_owner(&stage, &root, &owner_role, &chain).await?;
 
     let short_end = now_ms() + SHORT_GRANT_MS;
     let long_end = now_ms() + LONG_GRANT_MS;
     let (short, unioned) = (Actor::generate(), Actor::generate());
-    let submit = publisher.grant_until(&mut chain, short.node_key, Role::Submit, short_end)?;
-    let write = publisher.grant_until(&mut chain, unioned.node_key, Role::Write, short_end)?;
+    let submit = owner_role.grant_until(&mut chain, short.signer, Role::Submit, short_end)?;
+    let write = owner_role.grant_until(&mut chain, unioned.signer, Role::Write, short_end)?;
     let batch = vec![
         submit.clone(),
-        publisher.grant_until(&mut chain, unioned.node_key, Role::Read, long_end)?,
+        owner_role.grant_until(&mut chain, unioned.signer, Role::Read, long_end)?,
         write.clone(),
-        publisher.grant_until(&mut chain, unioned.node_key, Role::Read, now_ms() + 5_000)?,
+        owner_role.grant_until(&mut chain, unioned.signer, Role::Read, now_ms() + 5_000)?,
     ];
     root.append(&batch).await?;
     root.append(&batch)
@@ -196,9 +196,9 @@ pub async fn prove(
     tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
     stage.after_end(&mut short, &mut unioned).await?;
 
-    let renewed = publisher.grant_renewing(
+    let renewed = owner_role.grant_renewing(
         &mut chain,
-        short.actor.node_key,
+        short.actor.signer,
         Role::Submit,
         now_ms() + LONG_GRANT_MS,
         now_ms() + LONG_GRANT_MS + 60_000,
@@ -209,7 +209,7 @@ pub async fn prove(
     for tried in [Tried::Read, Tried::Proposal] {
         stage.check("renewed", &mut short, tried, true).await?;
     }
-    let stream_seq = short.chain.head().map_or(0, |head| head.writer_seq);
+    let stream_seq = short.chain.head().map_or(0, |head| head.seq);
     if stream_seq != 2 {
         return Err(format!(
             "grant union: the renewed member's stream is at {stream_seq}, not 2"
@@ -238,7 +238,7 @@ pub async fn prove(
 }
 
 impl Stage<'_> {
-    fn client(&self, actor: &Actor, device: DeviceId) -> RelayClient {
+    fn client(&self, actor: &Actor, device: StreamId) -> RelayClient {
         RelayClient::new(self.relay_url, self.http, actor, self.database_id, device)
     }
 
@@ -289,7 +289,7 @@ impl Stage<'_> {
         tried: Tried,
         expect: bool,
     ) -> Result<(), String> {
-        let client = self.client(&member.actor, member.chain.device_id);
+        let client = self.client(&member.actor, member.chain.stream);
         let entry = match tried {
             Tried::Proposal => Some(member.proposal(self.database_id, &member.chain, when)?),
             Tried::Direct => Some(member.direct(self.database_id, &member.chain, when)?),
@@ -301,7 +301,7 @@ impl Stage<'_> {
             _ => Operation::Read,
         };
         let admitted = admit(
-            &member.actor.node_key,
+            &member.actor.signer,
             Some(&self.owner),
             &self.grants,
             now_ms(),
@@ -352,9 +352,9 @@ impl Stage<'_> {
     async fn blob_put(&self, client: &RelayClient) -> Result<(), String> {
         let bytes = Bytes::copy_from_slice(&random_32());
         let digest: [u8; 32] = Sha256::digest(&bytes).into();
-        let sha256 = Hex32::from_bytes(digest).to_hex();
-        client.blob_put(&sha256, bytes).await?;
-        self.ledger.blob(&client.database_hex, &sha256, 32);
+        let blob_id = Hex32::from_bytes(digest).to_hex();
+        client.blob_put(&blob_id, bytes).await?;
+        self.ledger.blob(&client.database_hex, &blob_id, 32);
         Ok(())
     }
 }

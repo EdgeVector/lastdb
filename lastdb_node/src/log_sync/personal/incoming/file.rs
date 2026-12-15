@@ -72,7 +72,7 @@ pub(super) async fn pre_fetch(
     if schema_present(ctx, schema).await? {
         return Ok(PreFetch::Proceed);
     }
-    if header.node_key == ctx.owner_key() && !earlier_paused {
+    if header.signer == ctx.owner_key() && !earlier_paused {
         Err(apply::failed(
             "a record of another device could not be applied",
             &SchemaError::InvalidData(format!("Schema '{schema}' not found")),
@@ -186,7 +186,7 @@ async fn classify_fetch_error(
     header: &EntryHeader,
     error: String,
 ) -> Result<FetchedFile, String> {
-    if header.node_key == ctx.owner_key() {
+    if header.signer == ctx.owner_key() {
         return Err(error);
     }
     if error.starts_with("blob.get size differs from its entry") {
@@ -206,7 +206,7 @@ async fn classify_fetch_error(
             &ctx.database_id,
             &cursor.reader.writer,
             Some(&cursor.reader.device),
-            header.writer_seq,
+            header.seq,
             None,
             1,
         )

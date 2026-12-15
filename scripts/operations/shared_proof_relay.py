@@ -16,7 +16,7 @@ import types
 from frame_tool import as_bytes
 from personal_proof_blobs import list_blobs
 from personal_proof_deployed_trim import node_hex
-from personal_proof_reclaim import check_exact
+from personal_proof_sweep import check_exact
 from personal_proof_reconcile import get_blob, read_stream
 from personal_proof_trim import relay_post
 from record_runs import require
@@ -83,10 +83,10 @@ def view_of(relay, pub, writers, database):
     snapshots = [entry for entry in entries if entry.get("kind") == "snapshot"]
     require(len(snapshots) == 1, f"{database[:12]}: the relay holds {len(snapshots)} snapshot entries, expected one")
     snapshot, owner, node = snapshots[0], signer(pub, database), node_hex(pub)
-    manifest = json.loads(get_blob(relay, owner, database, node, snapshot["manifest_sha256"],
+    manifest = json.loads(get_blob(relay, owner, database, node, snapshot["manifest_blob_id"],
                                    snapshot["manifest_bytes"], "the manifest"))["files"]
-    return {"snapshot": snapshot, "manifest": manifest, "files": {file["sha256"]: file["bytes"] for file in manifest},
-            "named": {entry["file"]["sha256"] for entry in entries if entry.get("file")} | segments,
+    return {"snapshot": snapshot, "manifest": manifest, "files": {file["blob_id"]: file["bytes"] for file in manifest},
+            "named": {entry["file"]["blob_id"] for entry in entries if entry.get("file")} | segments,
             "entries": len(entries), "segments": segments, "blobs": list_blobs(relay, owner, node)}
 
 
@@ -95,16 +95,16 @@ def prove_cleaned(relay, pub, writers, databases, cli):
     cleaned = {}
     for name, database in databases.items():
         snapshot = cli(pub, "cloud", "snapshot", "--database", database, "--wait")
-        reclaim = cli(pub, "cloud", "reclaim", "--database", database, "--wait")
+        reclaim = cli(pub, "cloud", "sweep", "--database", database, "--wait")
         view = view_of(relay, pub, writers if database == pub.db else (pub,), database)
         stored, sealed, _ = check_exact(f"{name} after the last sweep", view)
-        taken = snapshot.get("snapshot_seq")
+        taken = snapshot.get("seq")
         require(taken == view["snapshot"]["seq"],
                 f"{name}: snapshot {taken} was trimmed; the relay holds {view['snapshot']['seq']}")
-        cleaned[name] = {"snapshot_seq": view["snapshot"]["seq"], "relay_files": len(view["blobs"]),
+        cleaned[name] = {"seq": view["snapshot"]["seq"], "relay_files": len(view["blobs"]),
                          "relay_file_bytes": stored, "relay_entries": view["entries"], "files_named_by_entries": len(sealed),
-                         "snapshot": snapshot, "reclaim": reclaim}
-        print(f"9. {name}: the last snapshot and sweep left the relay with snapshot {cleaned[name]['snapshot_seq']}, "
+                         "snapshot": snapshot, "sweep": reclaim}
+        print(f"9. {name}: the last snapshot and sweep left the relay with snapshot {cleaned[name]['seq']}, "
               f"{len(view['blobs'])} files ({stored} bytes) and {view['entries']} entries after it, nothing else",
               flush=True)
     return cleaned

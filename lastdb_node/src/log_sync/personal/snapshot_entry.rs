@@ -1,23 +1,23 @@
 //! The relay side of a snapshot: the positions of a cut and the signed `snapshot` entry.
 
 use mutation_log::{
-    author_snapshot, AuthorCtx, DatabaseId, DeviceId, EntryHash, Hex32, NodeKey, SignedEntry,
-    SnapshotBody, SnapshotThrough, StreamHead, LAMPORT_LIMIT,
+    author_snapshot, AuthorCtx, DatabaseId, EntryId, Hex32, NodeKey, SignedEntry, SnapshotBody,
+    SnapshotThrough, StreamHead, StreamId, TIME_LIMIT,
 };
 
 use super::snapshot_manifest::MANIFEST_LIMIT;
 use super::Ctx;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 
-/// Expected owner, stream, and birth citation of a personal snapshot stream.
+/// Expected owner, stream, and creation citation of a personal snapshot stream.
 pub(super) struct SnapshotStream<'a> {
     pub(super) database_id: &'a str,
     pub(super) database: DatabaseId,
     pub(super) node_hex: &'a str,
-    pub(super) node_key: NodeKey,
-    pub(super) device: DeviceId,
+    pub(super) signer: NodeKey,
+    pub(super) device: StreamId,
     pub(super) device_hex: &'a str,
-    pub(super) birth_hash: EntryHash,
+    pub(super) creation_entry_id: EntryId,
 }
 
 impl<'a> SnapshotStream<'a> {
@@ -25,11 +25,11 @@ impl<'a> SnapshotStream<'a> {
         Self {
             database_id: &ctx.database_id,
             database: ctx.database,
-            node_hex: &ctx.publisher_hex,
-            node_key: ctx.birth_entry.header().node_key,
+            node_hex: &ctx.owner_hex,
+            signer: ctx.creation_entry.header().signer,
             device: ctx.snapshot_device,
             device_hex: &ctx.snapshot_device_hex,
-            birth_hash: ctx.birth_hash,
+            creation_entry_id: ctx.creation_entry_id,
         }
     }
 }
@@ -38,11 +38,11 @@ impl<'a> SnapshotStream<'a> {
 pub(super) struct VerifiedSnapshot {
     pub(super) head: StreamHead,
     pub(super) body: SnapshotBody,
-    pub(super) authored_at_ms: u64,
+    pub(super) time: u64,
 }
 
-/// The signed stream positions represented in the frozen store. The birth stream is not among
-/// them: every store keeps its head row (`cited::keep_birth`), a sweep never drops the birth,
+/// The signed stream positions represented in the paused store. The creation stream is not among
+/// them: every store keeps its head row (`cited::keep_creation`), a sweep never drops the creation,
 /// and a snapshot covers what a sweep may drop.
 pub(super) fn through_of(
     ctx: &Ctx<'_>,
@@ -51,30 +51,28 @@ pub(super) fn through_of(
         fold_db::fold_db_core::mutation_manager::ReplayStreamHead,
     )],
 ) -> Result<Vec<SnapshotThrough>, String> {
-    let publisher = ctx.birth_entry.header().node_key;
+    let owner = ctx.creation_entry.header().signer;
     let mut through = Vec::new();
     for (stream, head) in heads {
         let (writer, device) = stream.split_once(':').ok_or("invalid stream head key")?;
-        if head.seq == 0 || (writer == ctx.publisher_hex && device == ctx.birth_device_hex) {
+        if head.seq == 0 || (writer == ctx.owner_hex && device == ctx.creation_device_hex) {
             continue;
         }
         let writer = NodeKey::from_hex(writer).map_err(|_| "a stream head row has a bad signer")?;
-        let stream = mutation_log::StreamId {
-            node_key: writer,
-            device_id: DeviceId::from_hex(device)
-                .map_err(|_| "a stream head row has a bad device")?,
+        let stream = mutation_log::SignerStream {
+            signer: writer,
+            stream: StreamId::from_hex(device).map_err(|_| "a stream head row has a bad device")?,
         };
-        let hash =
-            EntryHash::from_hex(&head.hash).map_err(|_| "a stream head row has a bad hash")?;
+        let hash = EntryId::from_hex(&head.hash).map_err(|_| "a stream head row has a bad hash")?;
         through.push(SnapshotThrough::new(
-            publisher, stream, head.seq, hash, head.order,
+            owner, stream, head.seq, hash, head.order,
         ));
     }
-    through.sort_by_key(|position| position.stream_id(publisher));
+    through.sort_by_key(|position| position.stream_id(owner));
     Ok(through)
 }
 
-/// Total entries applied across all streams (owner and member, excluding the birth
+/// Total entries applied across all streams (owner and member, excluding the creation
 /// stream) since the last snapshot's `through` positions (falling back to `last_own_seq`
 /// for this device's own stream if absent from `through`).
 pub(super) async fn entries_since(
@@ -87,21 +85,21 @@ pub(super) async fn entries_since(
         .stream_head_rows()
         .await
         .map_err(|error| format!("the stream heads could not be read: {error}"))?;
-    let publisher = ctx.owner_key();
-    let birth_stream = format!("{}:{}", ctx.publisher_hex, ctx.birth_device_hex);
+    let owner = ctx.owner_key();
+    let creation_stream = format!("{}:{}", ctx.owner_hex, ctx.creation_device_hex);
     let covered: std::collections::HashMap<String, u64> = through
         .iter()
         .map(|position| {
-            let stream = position.stream_id(publisher);
+            let stream = position.stream_id(owner);
             (
-                format!("{}:{}", stream.node_key.to_hex(), stream.device_id.to_hex()),
+                format!("{}:{}", stream.signer.to_hex(), stream.stream.to_hex()),
                 position.seq,
             )
         })
         .collect();
     Ok(heads
         .into_iter()
-        .filter(|(stream, _)| *stream != birth_stream)
+        .filter(|(stream, _)| *stream != creation_stream)
         .fold(0u64, |total, (stream, head)| {
             let prev = covered.get(&stream).copied().unwrap_or_else(|| {
                 if stream == ctx.own_stream {
@@ -115,7 +113,7 @@ pub(super) async fn entries_since(
 }
 
 /// Refuse an initial (`through = []`) snapshot when the relay already holds device entries or a
-/// snapshot that covers any stream. A retry of this device's own initial snapshot (only `birth`
+/// snapshot that covers any stream. A retry of this device's own initial snapshot (only `creation`
 /// and at most a `through = []` snapshot entry) is allowed.
 pub(super) async fn require_empty_for_first(
     ctx: &Ctx<'_>,
@@ -124,8 +122,8 @@ pub(super) async fn require_empty_for_first(
 ) -> Result<(), String> {
     let has_data_stream = streams.iter().any(|stream| {
         stream.head_seq > 0
-            && !stream.is(&ctx.publisher_hex, &ctx.birth_device_hex)
-            && !stream.is(&ctx.publisher_hex, &ctx.snapshot_device_hex)
+            && !stream.is(&ctx.owner_hex, &ctx.creation_device_hex)
+            && !stream.is(&ctx.owner_hex, &ctx.snapshot_device_hex)
     });
     if has_data_stream {
         return Err(
@@ -185,15 +183,15 @@ pub(super) async fn read_verified_head(
     let SignedEntry::Snapshot { header, body, .. } = entry else {
         return Err("the head of the snapshot stream is not a snapshot entry".into());
     };
-    if header.writer_seq != listed.head_seq || hash.to_hex() != listed.head_hash {
+    if header.seq != listed.head_seq || hash.to_hex() != listed.head_entry_id {
         return Err("the head of the snapshot stream differs from the listing".into());
     }
-    let valid = header.node_key == stream.node_key
+    let valid = header.signer == stream.signer
         && header.database_id == stream.database
-        && header.device_id == stream.device
-        && (listed.head_seq == 1) == (header.prev_hash == EntryHash::ZERO)
-        && header.seen_heads == [stream.birth_hash]
-        && header.time < LAMPORT_LIMIT
+        && header.stream == stream.device
+        && (listed.head_seq == 1) == (header.prev == EntryId::ZERO)
+        && header.seen == [stream.creation_entry_id]
+        && header.time < TIME_LIMIT
         && body.manifest_bytes > 0
         && body.manifest_bytes <= MANIFEST_LIMIT;
     if !valid {
@@ -203,12 +201,12 @@ pub(super) async fn read_verified_head(
     }
     Ok(Some(VerifiedSnapshot {
         head: StreamHead {
-            entry_hash: hash,
-            writer_seq: listed.head_seq,
-            lamport: header.time,
+            entry_id: hash,
+            seq: listed.head_seq,
+            time: header.time,
         },
         body: body.clone(),
-        authored_at_ms: header.time,
+        time: header.time,
     }))
 }
 
@@ -239,7 +237,7 @@ pub(super) async fn require_covers_latest(
     for prev in &previous.through {
         let covered = through
             .iter()
-            .any(|pos| pos.covers(prev, ctx.birth_entry.header().node_key));
+            .any(|pos| pos.covers(prev, ctx.creation_entry.header().signer));
         if !covered {
             return Err(
                 "another device published a newer snapshot; catch up before taking a snapshot"
@@ -255,7 +253,7 @@ async fn sign(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     streams: &[RelayStream],
-    manifest_sha256: &str,
+    manifest_blob_id: &str,
     manifest_bytes: u64,
     through: &[SnapshotThrough],
 ) -> Result<SignedEntry, String> {
@@ -268,18 +266,18 @@ async fn sign(
         .max()
         .unwrap_or(0)
         .saturating_add(1)
-        .max(head.as_ref().map_or(0, |h| h.lamport.saturating_add(1)));
+        .max(head.as_ref().map_or(0, |h| h.time.saturating_add(1)));
     let author = AuthorCtx {
         database_id: ctx.database,
-        node_key: ctx.identity.node_key,
-        device_id: ctx.snapshot_device,
+        signer: ctx.identity.signer,
+        stream: ctx.snapshot_device,
         stream_head: head,
-        seen_heads: vec![ctx.birth_hash],
-        seen_lamports: vec![ctx.birth.position.lamport],
-        authored_at_ms: fold_db::clock::unix_millis().max(floor),
+        seen: vec![ctx.creation_entry_id],
+        seen_times: vec![ctx.creation.position.time],
+        time: fold_db::clock::unix_millis().max(floor),
     };
     let body = SnapshotBody {
-        manifest_sha256: Hex32::from_hex(manifest_sha256).map_err(|_| "manifest digest")?,
+        manifest_blob_id: Hex32::from_hex(manifest_blob_id).map_err(|_| "manifest digest")?,
         manifest_bytes,
         through: through.to_vec(),
     };

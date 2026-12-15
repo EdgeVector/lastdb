@@ -1,4 +1,4 @@
-//! The manifest of a snapshot: the native files of the frozen database, by digest.
+//! The manifest of a snapshot: the native files of the paused database, by digest.
 //!
 //! The files are the files of the store as they are on disk. They are already
 //! encrypted at rest (AES-256-GCM, with keys derived from the node seed), so
@@ -18,7 +18,7 @@ pub(super) use relay_protocol::{
 };
 use sha2::{Digest, Sha256};
 
-/// Hash every file of the frozen database, one at a time and in chunks.
+/// Hash every file of the paused database, one at a time and in chunks.
 pub(super) fn inventory(cut: &DatabaseSnapshot) -> Result<Vec<FileEntry>, String> {
     let listed = cut.files().map_err(|error| error.to_string())?;
     let mut entries = Vec::with_capacity(listed.len());
@@ -35,7 +35,7 @@ pub(super) fn inventory(cut: &DatabaseSnapshot) -> Result<Vec<FileEntry>, String
         entries.push(FileEntry {
             path: name.to_owned(),
             bytes,
-            sha256: app_identity_crypto::hex_lower(&hash.finalize()),
+            blob_id: app_identity_crypto::hex_lower(&hash.finalize()),
         });
     }
     entries.sort_by(|a, b| a.path.cmp(&b.path));

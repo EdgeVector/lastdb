@@ -21,8 +21,8 @@ use fold_db::crypto::unified;
 use fold_db::fold_db_core::mutation_manager::{LogRow, SIGNED_FRAME_PAGE};
 use mutation_log::{SealOpener, SignedEntry, StreamKind};
 
-use super::database::held_birth;
-use super::snapshot_state::{RECLAIM, SNAPSHOT};
+use super::database::held_creation;
+use super::snapshot_state::{SNAPSHOT, SWEEP};
 use super::{body, outgoing, snapshot_erase, Ctx, SyncDatabase};
 use crate::host::Host;
 
@@ -197,19 +197,19 @@ async fn scan_page(
             || (0, mutation_log::Hex32::ZERO.to_hex()),
             |head| (head.seq, head.hash.clone()),
         );
-        if header.writer_seq <= at {
+        if header.seq <= at {
             passed.push(row_key);
             continue;
         }
-        let next = header.writer_seq == at + 1 && header.prev_hash.to_hex() == hash;
+        let next = header.seq == at + 1 && header.prev.to_hex() == hash;
         let Some(unknown) = unknown(ctx, &entry).filter(|_| next) else {
             continue;
         };
         found.push(Held {
             unknown,
             stream,
-            seq: header.writer_seq,
-            database: header.node_key == ctx.owner_key(),
+            seq: header.seq,
+            database: header.signer == ctx.owner_key(),
             needs: entry.needs_newer(),
         });
     }
@@ -239,15 +239,15 @@ pub(super) fn note(ctx: &Ctx<'_>, held: &[Held], complete: bool) {
 }
 
 /// Derive the wait of the database `database_id` from its kept frames, with no relay, and
-/// tell its author. A database whose birth this node does not hold keeps no frame.
+/// tell its author. A database whose creation this node does not hold keeps no frame.
 async fn derive(host: &Host, database_id: &str) -> Result<(), String> {
     let Some(database) = host.databases.get(database_id) else {
         return Ok(());
     };
-    let Some(birth) = held_birth(host, &database).await? else {
+    let Some(creation) = held_creation(host, &database).await? else {
         return Ok(());
     };
-    let target = std::sync::Arc::new(SyncDatabase::of(host, &database, birth)?);
+    let target = std::sync::Arc::new(SyncDatabase::of(host, &database, creation)?);
     let ctx = Ctx { host, target };
     let (held, _) = scan(&ctx).await?;
     note(&ctx, &held, true);
@@ -323,7 +323,7 @@ pub(super) fn refuse_snapshot(ctx: &Ctx<'_>, what: &str) {
 /// that waits for one gets the reason; a sweep that is due stays due.
 pub(super) fn refuse_sweep(ctx: &Ctx<'_>, what: &str) {
     let (home, database_id) = (&ctx.host.home, &ctx.database_id);
-    if let Some(nonce) = RECLAIM.waiting(home, database_id) {
-        RECLAIM.fail(home, database_id, &nonce, &refusal(what));
+    if let Some(nonce) = SWEEP.waiting(home, database_id) {
+        SWEEP.fail(home, database_id, &nonce, &refusal(what));
     }
 }

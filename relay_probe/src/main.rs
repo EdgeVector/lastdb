@@ -54,7 +54,7 @@ use std::time::Instant;
 use clap::Parser;
 use serde_json::{json, Value};
 
-use identity::{new_device_id, Actor};
+use identity::{new_stream, Actor};
 use ledger::Ledger;
 use relay::RelayClient;
 use upload::UploadPlan;
@@ -72,8 +72,8 @@ struct Cli {
     #[arg(long, env = "LASTDB_RELAY_PROBE_CONCURRENCY", default_value_t = 4)]
     concurrency: usize,
     /// Each phase must finish under this many seconds.
-    #[arg(long, env = "LASTDB_RELAY_PROBE_LIMIT_SECONDS", default_value_t = 60.0)]
-    limit_seconds: f64,
+    #[arg(long, env = "LASTDB_RELAY_PROBE_LIMIT_SECS", default_value_t = 60.0)]
+    limit_secs: f64,
     /// Also prove `log.streams` (steps `streams_*`). Off by default: one step appends beyond a
     /// gap, which a relay that enforces gapless appends refuses.
     #[arg(long, env = "LASTDB_RELAY_PROBE_STREAMS", action = clap::ArgAction::SetTrue)]
@@ -185,7 +185,7 @@ async fn prove(
             relay_url: relay_url.to_owned(),
             total_bytes: cli.total_bytes,
             concurrency,
-            reader: reader.node_key,
+            reader: reader.signer,
             ledger: ledger.clone(),
         },
     )
@@ -194,30 +194,30 @@ async fn prove(
     eprintln!(
         "uploaded {} blobs, {bytes_uploaded} bytes in {:.3}s",
         up.blobs.len(),
-        up.seconds
+        up.secs
     );
 
     let started = Instant::now();
-    let client = RelayClient::new(relay_url, http, &reader, up.database_id, new_device_id());
+    let client = RelayClient::new(relay_url, http, &reader, up.database_id, new_stream());
     let back = readback::read_back(&client, &up, concurrency, work).await?;
-    let restore_seconds = started.elapsed().as_secs_f64();
+    let restore_secs = started.elapsed().as_secs_f64();
     eprintln!(
-        "read back {} streams and {} blobs in {restore_seconds:.3}s",
+        "read back {} streams and {} blobs in {restore_secs:.3}s",
         back.streams.len(),
         up.blobs.len()
     );
 
-    // The second publisher device stream starts with a direct entry: the control of the forged
+    // The second owner device stream starts with a direct entry: the control of the forged
     // ones. The creation is the one entry of the creation stream.
-    let creation = mutation_log::CREATION_STREAM.to_hex();
-    let birth = back.first(&creation)?;
+    let creation_stream = mutation_log::CREATION_STREAM.to_hex();
+    let creation = back.first(&creation_stream)?;
     let first = back
         .streams
         .iter()
-        .find(|(device, _)| **device != up.root_device.to_hex() && **device != creation)
+        .find(|(device, _)| **device != up.root_device.to_hex() && **device != creation_stream)
         .and_then(|(_, entries)| entries.first())
-        .ok_or("the reader got no second publisher stream")?;
-    forge::prove(birth, first)?;
+        .ok_or("the reader got no second owner stream")?;
+    forge::prove(creation, first)?;
     let admission = admission::prove(http, relay_url, ledger).await?;
     let grant_union = grant_union::prove(http, relay_url, ledger).await?;
 
@@ -225,21 +225,16 @@ async fn prove(
     let range_get = readback::range_get(&client, &up).await?;
     let (shared_trim, slow_download, slow_upload) = own_relay_steps(cli, http, work).await?;
 
-    let limit = cli.limit_seconds;
-    let (ok, error) = verdict(
-        limit,
-        up.seconds,
-        restore_seconds,
-        up.nongrantee_http_status,
-    );
+    let limit = cli.limit_secs;
+    let (ok, error) = verdict(limit, up.secs, restore_secs, up.nongrantee_http_status);
     Ok(Outcome {
         ok,
         report: json!({
             "ok": ok,
             "error": error,
-            "upload_seconds": up.seconds,
-            "restore_seconds": restore_seconds,
-            "limit_seconds": limit,
+            "upload_secs": up.secs,
+            "restore_secs": restore_secs,
+            "limit_secs": limit,
             "bytes_uploaded": bytes_uploaded,
             "blobs": up.blobs.len(),
             "roles": ["read", "write", "submit"],
@@ -255,9 +250,9 @@ async fn prove(
             "streams_read": back.streams.len(),
             "database_id": up.database_id.to_hex(),
             "streams_steps": streams_steps,
-            "blobs_seconds": up.blobs_seconds,
+            "blobs_secs": up.blobs_secs,
             "blob_puts": up.blob_puts,
-            "blob_gets_seconds": back.blobs_seconds,
+            "blob_gets_secs": back.blobs_secs,
             "blob_gets": back.blob_gets,
             "range_get": range_get,
             "slow_download": slow_download,
@@ -319,9 +314,9 @@ async fn opt_in_steps(
         let r = blob_stream::prove(http, relay_url, work, cli.blob_file_bytes, ledger).await?;
         Some(json!({
             "bytes": r.bytes,
-            "sha256": r.sha256,
-            "put_seconds": r.put_seconds,
-            "get_seconds": r.get_seconds,
+            "blob_id": r.blob_id,
+            "put_secs": r.put_secs,
+            "get_secs": r.get_secs,
             "refused_uploads": r.refused_uploads,
         }))
     } else {

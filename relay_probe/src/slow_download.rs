@@ -26,8 +26,8 @@ use relay_transfer::{DownloadAttempt, SLOW_FLOOR_BYTES_PER_SECOND, SLOW_WINDOW};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::chain::Publisher;
-use crate::identity::{new_device_id, Actor, DbBirth};
+use crate::chain::Owner;
+use crate::identity::{new_stream, Actor, DbCreation};
 use crate::relay::RelayClient;
 use crate::spawn::SpawnedRelay;
 use crate::transfer::attempts_json;
@@ -90,7 +90,7 @@ pub async fn prove(http: &reqwest::Client, relay_bin: &Path, work: &Path) -> Res
     expect_slow_link(&slow_link)?;
     Ok(json!({
         "floor_bytes_per_second": SLOW_FLOOR_BYTES_PER_SECOND,
-        "window_seconds": SLOW_WINDOW.as_secs(),
+        "window_secs": SLOW_WINDOW.as_secs(),
         "replaced": replaced.report(),
         "range_ignored": range_ignored.report(),
         "slow_link": slow_link.report(),
@@ -101,7 +101,7 @@ pub async fn prove(http: &reqwest::Client, relay_bin: &Path, work: &Path) -> Res
 struct Ran {
     name: &'static str,
     size: u64,
-    seconds: f64,
+    secs: f64,
     attempts: Vec<DownloadAttempt>,
 }
 
@@ -109,7 +109,7 @@ impl Ran {
     fn report(&self) -> Value {
         json!({
             "bytes": self.size,
-            "download_seconds": self.seconds,
+            "download_secs": self.secs,
             "attempts": attempts_json(&self.attempts),
         })
     }
@@ -177,33 +177,33 @@ async fn run(
     let dir = work.join(format!("slow-download-relay-{}", case.name));
     let (_relay, client) = open(http, relay_bin, dir, &options).await?;
     let size = case.blob_bytes;
-    let (blob, sha256) = random_blob(size).await?;
-    client.blob_put_timed(&sha256, blob).await?;
+    let (blob, blob_id) = random_blob(size).await?;
+    client.blob_put_timed(&blob_id, blob).await?;
 
     let dest = work.join(format!("slow-download-{}", case.name));
-    let fetched = client.blob_get(&sha256, size, &dest).await;
+    let fetched = client.blob_get(&blob_id, size, &dest).await;
     let on_disk = std::fs::read(&dest).map(|bytes| hex_lower(&Sha256::digest(&bytes)));
     let _ = std::fs::remove_file(&dest);
     let fetched = fetched.map_err(|e| format!("slow download, case {}: {e}", case.name))?;
     let ran = Ran {
         name: case.name,
         size,
-        seconds: fetched.download_seconds,
+        secs: fetched.download_secs,
         attempts: fetched.attempts,
     };
-    if on_disk.ok().as_deref() != Some(sha256.as_str()) {
+    if on_disk.ok().as_deref() != Some(blob_id.as_str()) {
         return Err(ran.wrong("the file on disk does not have the digest of the blob"));
     }
     eprintln!(
         "slow download, case {}: {size} bytes in {:.3}s over {} connections",
         ran.name,
-        ran.seconds,
+        ran.secs,
         ran.attempts.len()
     );
     Ok(ran)
 }
 
-/// A `reference_relay` of the probe's own with `options`, and a publisher's client of a new
+/// A `reference_relay` of the probe's own with `options`, and a owner_role's client of a new
 /// database on it. The relay stops when the first value is dropped.
 pub(crate) async fn open(
     http: &reqwest::Client,
@@ -213,20 +213,20 @@ pub(crate) async fn open(
 ) -> Result<(SpawnedRelay, RelayClient), String> {
     let relay = SpawnedRelay::spawn_with(relay_bin, data_dir, options)?;
     let owner = Actor::generate();
-    let birth = DbBirth::generate(owner.node_key);
-    let publisher = Publisher {
+    let creation = DbCreation::generate(owner.signer);
+    let owner_role = Owner {
         actor: owner,
-        database_id: birth.database_id,
+        database_id: creation.database_id,
     };
-    let device = new_device_id();
+    let device = new_stream();
     let client = RelayClient::new(
         &relay.base_url,
         http,
-        &publisher.actor,
-        birth.database_id,
+        &owner_role.actor,
+        creation.database_id,
         device,
     );
-    let opening = publisher.birth(&birth)?;
+    let opening = owner_role.creation(&creation)?;
     client.append(std::slice::from_ref(&opening)).await?;
     Ok((relay, client))
 }
@@ -237,8 +237,8 @@ pub(crate) async fn random_blob(size: u64) -> Result<(Arc<[u8]>, String), String
     tokio::task::spawn_blocking(move || {
         let mut bytes = vec![0u8; len];
         rand::thread_rng().fill_bytes(&mut bytes);
-        let sha256 = hex_lower(&Sha256::digest(&bytes));
-        (Arc::<[u8]>::from(bytes), sha256)
+        let blob_id = hex_lower(&Sha256::digest(&bytes));
+        (Arc::<[u8]>::from(bytes), blob_id)
     })
     .await
     .map_err(|e| format!("blob worker: {e}"))

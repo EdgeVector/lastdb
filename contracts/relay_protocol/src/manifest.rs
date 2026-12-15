@@ -19,7 +19,7 @@ pub struct SnapshotFileEntry {
     /// Length of the file in bytes (strictly positive; relays do not store empty blobs).
     pub bytes: u64,
     /// SHA-256 digest of the file bytes, 64 lowercase hex characters.
-    pub sha256: String,
+    pub blob_id: String,
 }
 
 /// The manifest blob of a snapshot. A reader skips a member it does not know.
@@ -103,7 +103,7 @@ pub fn validate_entries_structure(files: &[SnapshotFileEntry]) -> Result<(), Str
         if entry.path.is_empty() || !paths.insert(entry.path.as_str()) {
             return Err("a snapshot lists an unexpected or repeated file".into());
         }
-        if !is_hex64(&entry.sha256) {
+        if !is_hex64(&entry.blob_id) {
             return Err("a snapshot lists a file with a bad digest".into());
         }
         if entry.bytes == 0 {

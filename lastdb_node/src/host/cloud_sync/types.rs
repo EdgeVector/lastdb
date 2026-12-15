@@ -5,14 +5,14 @@ use std::collections::BTreeMap;
 
 use lastdb_api::{
     StatusBlockedUpload, StatusCatchUp, StatusCloudSync, StatusCloudSyncDatabase, StatusCloudUsage,
-    StatusDownloadSync, StatusReclaim, StatusSnapshot, StatusSnapshotState, StatusUploadSync,
+    StatusDownloadSync, StatusSnapshot, StatusSnapshotState, StatusSweep, StatusUploadSync,
 };
 
 pub(crate) type BlockedUploadStatus = StatusBlockedUpload;
 pub(crate) type CatchUpStatus = StatusCatchUp;
 pub(crate) type CloudSyncStatus = StatusCloudSync;
 pub(crate) type CloudUsage = StatusCloudUsage;
-pub(crate) type ReclaimStatus = StatusReclaim;
+pub(crate) type SweepStatus = StatusSweep;
 pub(crate) type SnapshotState = StatusSnapshotState;
 pub(crate) type SnapshotStatus = StatusSnapshot;
 
@@ -22,7 +22,7 @@ pub(crate) struct DatabaseSyncStatus {
     pub(crate) upload: StatusUploadSync,
     pub(crate) download: StatusDownloadSync,
     pub(crate) snapshot: Option<StatusSnapshot>,
-    pub(crate) cleanup: Option<StatusReclaim>,
+    pub(crate) cleanup: Option<StatusSweep>,
     pub(crate) usage: Option<StatusCloudUsage>,
     pub(crate) catch_up: Option<StatusCatchUp>,
     pub(crate) last_turn_error: Option<String>,
@@ -56,9 +56,9 @@ pub(crate) fn empty_snapshot() -> SnapshotStatus {
         files: None,
         bytes: None,
         relay: None,
-        manifest_sha256: None,
-        through_seq: None,
-        snapshot_seq: None,
+        manifest_blob_id: None,
+        last_seq: None,
+        seq: None,
         streams: None,
         message: None,
     }
@@ -73,7 +73,7 @@ pub(super) struct CloudSyncFacts {
     pub(super) last_error: Option<String>,
     pub(super) databases: BTreeMap<String, DatabaseSyncStatus>,
     pub(super) snapshot: SnapshotStatus,
-    pub(super) reclaim: ReclaimStatus,
+    pub(super) sweep: SweepStatus,
 }
 
 /// Build the contract `cloud_sync` object from tracked rows.
@@ -90,6 +90,6 @@ pub(super) fn cloud_sync_status(facts: CloudSyncFacts) -> CloudSyncStatus {
             .map(|(id, database)| (id, database.into_row()))
             .collect(),
         snapshot: facts.snapshot,
-        reclaim: facts.reclaim,
+        sweep: facts.sweep,
     }
 }

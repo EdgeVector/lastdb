@@ -67,8 +67,8 @@ manifest_consts! {
     pub const LOG_SYNC_PAIRING_SESSION_FILE: &str = "pairing-session";
     /// Pairing pending derived-database store list inside `log-sync/`.
     pub const LOG_SYNC_PAIRING_NEW_STORES_FILE: &str = "pairing-new-stores";
-    /// Per-database birth proof file (`<home>/log-sync/<id>/birth.json`).
-    pub const LOG_SYNC_BIRTH_FILE: &str = "birth.json";
+    /// Per-database creation material file (`<home>/log-sync/<id>/creation.json`).
+    pub const LOG_SYNC_CREATION_FILE: &str = "creation.json";
     /// Per-database cached cloud usage file (`<home>/log-sync/<id>/cloud-usage.json`).
     pub const LOG_SYNC_CLOUD_USAGE_FILE: &str = "cloud-usage.json";
     /// Per-database incoming staging folder (`<home>/log-sync/<id>/incoming`).
@@ -84,13 +84,13 @@ manifest_consts! {
     pub const LOG_SYNC_SNAPSHOT_UNVERIFIED_FILE: &str = "snapshot-unverified";
     /// The nonce of a snapshot request that may first erase the relay copy (`database.reset`).
     pub const LOG_SYNC_SNAPSHOT_ERASE_FILE: &str = "snapshot-erase";
-    /// Per-database reclaim due/last/named/request/result/error sidecars.
-    pub const LOG_SYNC_RECLAIM_DUE_FILE: &str = "reclaim-due.json";
-    pub const LOG_SYNC_RECLAIM_LAST_FILE: &str = "reclaim-last.json";
-    pub const LOG_SYNC_RECLAIM_NAMED_FILE: &str = "reclaim-named.json";
-    pub const LOG_SYNC_RECLAIM_REQUEST_FILE: &str = "reclaim-request";
-    pub const LOG_SYNC_RECLAIM_RESULT_FILE: &str = "reclaim-result";
-    pub const LOG_SYNC_RECLAIM_ERROR_FILE: &str = "reclaim-error";
+    /// Per-database sweep due/last/named/request/result/error sidecars.
+    pub const LOG_SYNC_SWEEP_DUE_FILE: &str = "sweep-due.json";
+    pub const LOG_SYNC_SWEEP_LAST_FILE: &str = "sweep-last.json";
+    pub const LOG_SYNC_SWEEP_NAMED_FILE: &str = "sweep-named.json";
+    pub const LOG_SYNC_SWEEP_REQUEST_FILE: &str = "sweep-request";
+    pub const LOG_SYNC_SWEEP_RESULT_FILE: &str = "sweep-result";
+    pub const LOG_SYNC_SWEEP_ERROR_FILE: &str = "sweep-error";
     /// Per-database catch-up recovery mark and retained own-stream folder.
     pub const LOG_SYNC_RESTORE_PENDING_FILE: &str = "restore-pending";
     pub const LOG_SYNC_RESTORE_OWN_DIR: &str = "restore-own";

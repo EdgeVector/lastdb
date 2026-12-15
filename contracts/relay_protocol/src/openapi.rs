@@ -113,7 +113,7 @@ fn operation(info: &RouteInfo) -> (String, Value) {
         header_param(headers::DATABASE_ID, &hex64),
         header_param(headers::STREAM, &hex64),
         header_param(
-            headers::ISSUED_AT,
+            headers::ISSUED_AT_SECS,
             &json!({ "type": "string", "pattern": "^[0-9]+$" }),
         ),
         header_param(headers::NONCE, &hex64),

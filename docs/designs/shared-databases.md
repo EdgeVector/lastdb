@@ -45,9 +45,9 @@ The owner's store captures its writes, as the personal database does.
 
 A grant, a proposal decision and a `heads` entry are signed through the store as well, as an entry with no records (`append_log_entry`), so they share the one stream and its order.
 
-Every shared database has a birth. A create without a key picks a random database key and salt and writes `log-sync/<id>/birth.json` (`database_birth::mint`). A create with an `Idempotency-Key` is a retry key: the database key seed is HKDF-SHA256 of the node seed with `info` `lastdb:shared-database:v1:keyed-seed:` and the key, the birth salt uses `...:keyed-salt:` and the key, and the birth is authored at time 0 (`database_birth::keyed`). A retry therefore returns the same database, and every device of the owner that uses the same key signs byte-identical births, so nothing equivocates.
+Every shared database has a birth. A create without a key picks a random database key and salt and writes `log-sync/<id>/creation.json` (`database_birth::mint`). A create with an `Idempotency-Key` is a retry key: the database key seed is HKDF-SHA256 of the node seed with `info` `lastdb:shared-database:v1:keyed-seed:` and the key, the birth salt uses `...:keyed-salt:` and the key, and the birth is authored at time 0 (`database_birth::keyed`). A retry therefore returns the same database, and every device of the owner that uses the same key signs byte-identical births, so nothing equivocates.
 
-A second publisher device under the same node key joins an existing database with `database_id` on create and has no `birth.json`. Its store opens with capture, but it refuses writes and schema declarations with 503 `birth_pending` and `Retry-After` until the birth pulled from the relay is in its store (`share/cited/birth`); then it signs on its own device stream. No other owned shared database is ever without a birth, so no write is stored unsigned. A database made by an older build with an app-chosen id has no birth and is moved by a one-time copy into a new database.
+A second publisher device under the same node key joins an existing database with `database_id` on create and has no `creation.json`. Its store opens with capture, but it refuses writes and schema declarations with 503 `birth_pending` and `Retry-After` until the birth pulled from the relay is in its store (`share/cited/birth`); then it signs on its own device stream. No other owned shared database is ever without a birth, so no write is stored unsigned. A database made by an older build with an app-chosen id has no birth and is moved by a one-time copy into a new database.
 
 ## Proposal path
 
@@ -87,7 +87,7 @@ A shared database keeps no files of entries. Its store keeps, under `share/`, as
 | `share/mine/<idempotency key>` | A member's own proposal. |
 | `share/heads` | The owner's latest device heads. |
 
-A restart replays nothing: the rows, the head rows and the spool agree. `birth.json` under `log-sync/<id>/` holds the birth salt of a database this device minted (`../home-format.md`).
+A restart replays nothing: the rows, the head rows and the spool agree. `creation.json` under `log-sync/<id>/` holds the birth salt of a database this device minted (`../home-format.md`).
 
 A device that is behind what the relay kept after the owner's snapshot (`log.read` answers 410) takes that snapshot in the same home. A device that already wrote or proposed keeps its own stream: its numbering goes on, its unsent entries are sent, and a member keeps the status of its proposals (the `share/mine` rows are kept with the stream). The catch-up runs when the node starts, before it serves, with the code the personal database uses; a running node that reads behind restarts in place (`catch-up-at-startup.md`). While a database is not caught up, `/api/status` says so in `cloud_sync.databases.<id>.catch_up`.
 

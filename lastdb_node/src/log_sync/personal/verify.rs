@@ -7,7 +7,7 @@
 //! owner's entries: data, grants, decisions (`heads`), snapshots, relay lists and
 //! blob deletes. A member's entry is a proposal, which counts for nothing until an
 //! owner device accepts it. The cited entries come from the store's rows (`cited`)
-//! and the birth. An entry that cites one this node does not hold yet waits.
+//! and the creation. An entry that cites one this node does not hold yet waits.
 //!
 //! A database with no grants runs the same check: only its owner's key signs
 //! entries that count, and an entry of any other key is refused.
@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 
 use mutation_log::{
-    evaluate, AcceptContext, AcceptOutcome, AcceptedMeta, EntryHash, GrantState, NodeKey,
+    evaluate, AcceptContext, AcceptOutcome, AcceptedMeta, EntryId, GrantState, NodeKey,
     PendingReason, RejectReason, SignedEntry, StreamHead, StreamKind,
 };
 
@@ -24,9 +24,9 @@ use super::Ctx;
 /// What the check says about an entry.
 pub(super) enum Verdict {
     /// The entry follows the head and is valid. `hash` is its entry hash.
-    Next { hash: EntryHash },
+    Next { hash: EntryId },
     /// The entry carries a valid signature on this stream and is not valid, so no entry of
-    /// the stream after it can be trusted. The stream is frozen.
+    /// the stream after it can be trusted. The stream is paused.
     Refused(String),
     /// The entry cites an entry this node does not hold yet. Nothing is written,
     /// and the stream is read again once more streams are listed.
@@ -37,32 +37,32 @@ pub(super) enum Verdict {
 }
 
 /// Check `entry`, which must be the entry after `head` on the stream of `device` (hex) of
-/// `writer`, against the entries it cites (`cited`, by hash, the birth among them).
+/// `writer`, against the entries it cites (`cited`, by hash, the creation among them).
 ///
-/// Only an entry with a valid signature on an owner stream at the expected sequence may freeze
-/// an owner stream (`Verdict::Refused`). On a non-publisher member stream, relays do not verify
+/// Only an entry with a valid signature on an owner stream at the expected sequence may pause
+/// an owner stream (`Verdict::Refused`). On a non-owner member stream, relays do not verify
 /// `Data` signatures while authenticating appends to the member's own stream, so bad signatures,
-/// encode errors, or database mismatches freeze only that member stream instead of halting sync.
+/// encode errors, or database mismatches pause only that member stream instead of halting sync.
 pub(super) fn check(
     ctx: &Ctx<'_>,
     writer: &str,
     device: &str,
     head: Option<StreamHead>,
     entry: &SignedEntry,
-    cited: &HashMap<EntryHash, AcceptedMeta>,
+    cited: &HashMap<EntryId, AcceptedMeta>,
 ) -> Result<Verdict, String> {
     same_stream(ctx, writer, device, entry)?;
-    let member_stream = writer != ctx.publisher_hex;
-    let lookup = |hash: &EntryHash| cited.get(hash);
+    let member_stream = writer != ctx.owner_hex;
+    let lookup = |hash: &EntryId| cited.get(hash);
     match evaluate(entry, &context(ctx, head, &lookup)) {
         AcceptOutcome::Accept {
-            entry_hash,
+            entry_id,
             duplicate: false,
         } => Ok(match entry.not_understood_label() {
             Some(label) => Verdict::NotUnderstood(label.to_owned()),
             None => match refusal(entry, ctx.owner_key()) {
                 Some(reason) => refused(reason),
-                None => Verdict::Next { hash: entry_hash },
+                None => Verdict::Next { hash: entry_id },
             },
         }),
         AcceptOutcome::Pending {
@@ -76,7 +76,7 @@ pub(super) fn check(
 /// database, if it has none. The owner signs every kind but a proposal; a member
 /// signs only proposals.
 fn refusal(entry: &SignedEntry, owner: NodeKey) -> Option<&'static str> {
-    let by_owner = entry.header().node_key == owner;
+    let by_owner = entry.header().signer == owner;
     match entry {
         SignedEntry::Data { body, .. } if by_owner => (body.stream != StreamKind::Direct)
             .then_some("an owner data entry is not a sealed direct entry"),
@@ -101,8 +101,8 @@ fn same_stream(
 ) -> Result<(), String> {
     let header = entry.header();
     if header.database_id != ctx.database
-        || header.node_key.to_hex() != writer
-        || header.device_id.to_hex() != device
+        || header.signer.to_hex() != writer
+        || header.stream.to_hex() != device
     {
         return Err("the relay returned an entry for another database or stream".into());
     }
@@ -112,14 +112,14 @@ fn same_stream(
 fn context<'a>(
     ctx: &Ctx<'_>,
     head: Option<StreamHead>,
-    lookup: &'a dyn Fn(&EntryHash) -> Option<&'a AcceptedMeta>,
+    lookup: &'a dyn Fn(&EntryId) -> Option<&'a AcceptedMeta>,
 ) -> AcceptContext<'a> {
     static NO_GRANTS: std::sync::LazyLock<GrantState> = std::sync::LazyLock::new(GrantState::empty);
     AcceptContext {
         database_id: ctx.database,
-        owner: Some(ctx.birth_entry.header().node_key),
+        owner: Some(ctx.creation_entry.header().signer),
         stream_head: head,
-        stream_frozen: false,
+        stream_paused: false,
         hash_at_seq: None,
         lookup,
         grants: &NO_GRANTS,

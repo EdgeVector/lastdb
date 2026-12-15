@@ -14,7 +14,7 @@ use crate::presign;
 use crate::segment::{Appended, StoredLogItem};
 use crate::store::now_ms;
 
-/// `log.append` of a segment: only the publisher, in order, naming a committed blob.
+/// `log.append` of a segment: only the owner, in order, naming a committed blob.
 pub(crate) async fn append_segment(
     state: &AppState,
     db: &DatabaseId,
@@ -63,12 +63,17 @@ fn read_item(
         StoredLogItem::Segment { segment: stored } => {
             if !state
                 .store
-                .blob_exists(database_id, &stored.sha256, stored.bytes)
+                .blob_exists(database_id, &stored.blob_id, stored.bytes)
             {
                 return Err(ApiError::not_found(error_fields::SEGMENT_SHA256));
             }
-            let (url, expires_at_ms) =
-                presign::make_get_url(origin, &state.secret, database_id, &stored.sha256, now_ms());
+            let (url, expires_at_ms) = presign::make_get_url(
+                origin,
+                &state.secret,
+                database_id,
+                &stored.blob_id,
+                now_ms(),
+            );
             Ok(ReadItem::Segment {
                 segment: SegmentRef {
                     signer: stored.signer,
@@ -76,7 +81,7 @@ fn read_item(
                     first_seq: stored.first_seq,
                     last_seq: stored.last_seq,
                     last_entry_id: stored.last_entry_id,
-                    sha256: stored.sha256,
+                    blob_id: stored.blob_id,
                     bytes: stored.bytes,
                     url,
                     headers: BTreeMap::new(),

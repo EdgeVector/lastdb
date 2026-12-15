@@ -90,7 +90,7 @@ pub struct SegmentAppend {
     /// The entry id of entry `last_seq`, 64 lowercase hex.
     pub last_entry_id: String,
     /// The SHA-256 of the blob, 64 lowercase hex.
-    pub sha256: String,
+    pub blob_id: String,
     /// The length of the blob, at least 1.
     pub bytes: u64,
 }
@@ -190,7 +190,7 @@ pub struct SegmentRef {
     /// The entry id of entry `last_seq`, 64 lowercase hex.
     pub last_entry_id: String,
     /// The SHA-256 of the blob, 64 lowercase hex.
-    pub sha256: String,
+    pub blob_id: String,
     /// The length of the blob.
     pub bytes: u64,
     /// Presigned GET of the blob.
@@ -202,14 +202,14 @@ pub struct SegmentRef {
     pub expires_at_ms: u64,
 }
 
-/// `log.streams`: contiguous stream heads for a signer, or for the whole database when the publisher requests it.
+/// `log.streams`: contiguous stream heads for a signer, or for the whole database when the owner requests it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct LogStreamsRequest {
     /// The database, 64 lowercase hex.
     pub database_id: String,
-    /// Select one signer. Only the publisher can omit this to list all signers.
+    /// Select one signer. Only the owner can omit this to list all signers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signer: Option<String>,
 }
@@ -305,7 +305,7 @@ pub fn database_version(heads: &[StreamHead]) -> String {
 }
 
 /// `log.trim`: drop what the `snapshot` entry at `seq` of `stream` covers.
-/// Only the database publisher can trim.
+/// Only the database owner can trim.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]

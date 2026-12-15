@@ -7,11 +7,11 @@
 //! A database is created by one `log.create` frame: signed by the owner, on the creation
 //! stream (`00…00`), at seq 1, with no previous entry and no cited entry, and with the salt as
 //! its body. The frame proves the owner: the database id is a hash of the signer and the salt,
-//! so no other signer and no other salt give that id. There is no database key and no birth
+//! so no other signer and no other salt give that id. There is no database key and no creation
 //! proof.
 //!
-//! The typed entry of a creation is [`crate::SignedEntry::Birth`], authored with
-//! [`crate::author_birth`].
+//! The typed entry of a creation is [`crate::SignedEntry::Creation`], authored with
+//! [`crate::author_creation`].
 
 use app_identity_crypto::SigningKey;
 
@@ -23,7 +23,7 @@ use crate::unified::{database_id, FrameError};
 use crate::versions::{needs, Version, FIRST_UNIFIED_VERSION};
 
 /// The `time` of a creation frame that must be the same bytes on every device of the owner:
-/// today's order value of such a birth.
+/// today's order value of such a creation.
 pub const CREATION_TIME: u64 = 1;
 
 /// The `written_by` of a creation frame. A creation must be the same bytes whichever LastDB

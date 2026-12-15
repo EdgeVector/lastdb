@@ -30,14 +30,14 @@ the same checks run against the reference relay and against a deployed one:
 4. The sweep dropped. Each round the relay released at least the sealed files that the round's entries
    named, and from the second round on the manifest of the snapshot before.
 
-After the last round the writer attaches one more file. A sweep asked with `lastdb cloud reclaim --wait`
+After the last round the writer attaches one more file. A sweep asked with `lastdb cloud sweep --wait`
 keeps it: it is the one sealed file on the relay. A `blob/drop` that the proof signs itself and that leaves
 one stream of the publisher out of `heads` is answered 409 `heads` and drops nothing
 (`personal_proof_blobs.py`). A home restored from the recovery phrase then installs
 the last snapshot, replays that one entry and equals the writer, file included.
 
-The node's own account must say what the relay says: the report of `lastdb cloud reclaim --wait`, the
-`cloud_sync.reclaim` object of `/api/status`, and the `Cloud storage:` line of `lastdb status`. On the
+The node's own account must say what the relay says: the report of `lastdb cloud sweep --wait`, the
+`cloud_sync.sweep` object of `/api/status`, and the `Cloud storage:` line of `lastdb status`. On the
 reference relay the proof also reads the relay's disk: every stored object is one the database owns, and
 no pending record of an upload is left after its commit.
 """
@@ -52,7 +52,7 @@ from personal_proof_deployed_trim import node_hex
 from personal_proof_cleanup import cleanup_owned
 from personal_proof_nodes import ALPHA, ENVELOPE_OVERHEAD, FIELDS, Device, Relay, create, wait
 from personal_proof_reconcile import get_blob, read_stream, uploaded
-from personal_proof_status import reclaim_now, status_lines, storage_line, swept
+from personal_proof_status import sweep_now, status_lines, storage_line, swept
 from personal_proof_trim import relay_post
 from record_runs import definition, require, system_seed
 import v1_records as v1
@@ -192,12 +192,12 @@ def relay_view(relay, device):
     snapshots = [entry for entry in entries if entry["kind"] == "snapshot"]
     require(len(snapshots) == 1, f"the relay holds {len(snapshots)} snapshot entries, expected the newest alone")
     snapshot = snapshots[0]
-    manifest = json.loads(get_blob(relay, device, database, node, snapshot["manifest_sha256"],
+    manifest = json.loads(get_blob(relay, device, database, node, snapshot["manifest_blob_id"],
                                    snapshot["manifest_bytes"], "the manifest"))["files"]
-    return {"snapshot": snapshot, "manifest": manifest, "files": {file["sha256"]: file["bytes"] for file in manifest},
+    return {"snapshot": snapshot, "manifest": manifest, "files": {file["blob_id"]: file["bytes"] for file in manifest},
             # A segment's blob is named while its item is stored, like the file an entry names. The bytes of
             # the entries a segment holds are in that blob, so only the entries stored inline weigh as entries.
-            "named": {entry["file"]["sha256"] for entry in entries if entry.get("file")} | segments,
+            "named": {entry["file"]["blob_id"] for entry in entries if entry.get("file")} | segments,
             "entries": len(entries), "entry_bytes": inline, "segments": segments,
             "blobs": list_blobs(relay, device, node)}
 
@@ -205,8 +205,8 @@ def relay_view(relay, device):
 def check_exact(label, view):
     """1. The stored files are exactly what the snapshot and the stored entries name. Returns the stored and the sealed bytes."""
     snapshot, files, blobs = view["snapshot"], view["files"], view["blobs"]
-    sealed = view["named"] - set(files) - {snapshot["manifest_sha256"]}
-    needed = {**dict.fromkeys(sealed), **files, snapshot["manifest_sha256"]: snapshot["manifest_bytes"]}
+    sealed = view["named"] - set(files) - {snapshot["manifest_blob_id"]}
+    needed = {**dict.fromkeys(sealed), **files, snapshot["manifest_blob_id"]: snapshot["manifest_bytes"]}
     extra, missing = sorted(set(blobs) - set(needed)), sorted(set(needed) - set(blobs))
     require(not extra, f"{label}: the relay holds {len(extra)} files ({sum(blobs[digest] for digest in extra)} bytes) that "
             f"neither the newest snapshot nor a stored entry names: {extra[:3]}")
@@ -221,14 +221,14 @@ def check_exact(label, view):
 
 def check_node(label, device, view, stored, sealed, sealed_bytes, report):
     """The node's account of the sweep says what the relay says, in the report, the status object and the status line."""
-    expected = {"snapshot_seq": view["snapshot"]["seq"], "snapshot_files": len(view["manifest"]),
+    expected = {"seq": view["snapshot"]["seq"], "snapshot_files": len(view["manifest"]),
                 "snapshot_bytes": sum(file["bytes"] for file in view["manifest"]), "snapshot_blobs": len(view["files"]),
                 "snapshot_blob_bytes": sum(view["files"].values()), "manifest_bytes": view["snapshot"]["manifest_bytes"],
                 "named_files": len(sealed), "named_bytes": sealed_bytes, "missing_files": 0, "entries": view["entries"],
                 "cloud_files": len(view["blobs"]), "cloud_bytes": stored, "message": None}
     require({name: report.get(name) for name in expected} == expected,
-            f"{label}: `cloud reclaim` reports {report!r}, the relay holds {expected!r}")
-    shown = device.sync_status()["reclaim"]
+            f"{label}: `cloud sweep` reports {report!r}, the relay holds {expected!r}")
+    shown = device.sync_status()["sweep"]
     require({name: shown.get(name) for name in expected} == expected,
             f"{label}: /api/status shows {shown!r}, the relay holds {expected!r}")
     lines = [line for line in status_lines(device) if line.startswith("Cloud storage")]
@@ -253,7 +253,7 @@ def measure(relay, writer, label, before):
     `before` is the listing of the native files from before the snapshot. The files that the writer's
     records hold by path are added to both measurements.
     """
-    report = reclaim_now(writer)
+    report = sweep_now(writer)
     after = local_files(writer)
     view = relay_view(relay, writer)
     stored, sealed, sealed_bytes = check_exact(label, view)
@@ -271,7 +271,7 @@ def measure(relay, writer, label, before):
     require(total <= sizes[1] + allowance + SLACK_BYTES,
             f"{label}: the relay holds {total} bytes ({stored} of files, {view['entry_bytes']} of entries); the local store "
             f"holds {sizes[1]} bytes of files, and the allowance is {allowance} + {SLACK_BYTES}")
-    return {"snapshot_seq": view["snapshot"]["seq"], "relay_bytes": total, "relay_files": len(view["blobs"]),
+    return {"seq": view["snapshot"]["seq"], "relay_bytes": total, "relay_files": len(view["blobs"]),
             "relay_file_bytes": stored, "relay_entries": view["entries"], "relay_entry_bytes": view["entry_bytes"],
             # Sealed files are the files entries name; the segment blobs that hold the entries count apart.
             "manifest_bytes": manifest, "sealed_files": len(sealed - view["segments"]),
@@ -297,8 +297,8 @@ def restore_from_swept(relay, writer, device, phrase, expected, path):
     if device.node.home.exists():
         shutil.rmtree(device.node.home)
     restored = device.restore(phrase)
-    seq = writer.sync_status()["snapshot"]["snapshot_seq"]
-    require(restored["snapshot"] and restored["snapshot"]["snapshot_seq"] == seq and restored["replayed"] == 1,
+    seq = writer.sync_status()["snapshot"]["seq"]
+    require(restored["snapshot"] and restored["snapshot"]["seq"] == seq and restored["replayed"] == 1,
             f"{device.name} restore from the swept relay: {restored!r}, expected snapshot {seq} and one entry")
     device.start()
     wait(f"{device.name}, restored from the swept relay, to equal {writer.name}", lambda: holds(device, expected),
@@ -311,7 +311,7 @@ def restore_from_swept(relay, writer, device, phrase, expected, path):
     require(rows and rows[0].get("file") and rows[0]["file"].get("path"), f"{device.name} reads no file for the last write: {rows!r}")
     require(hashlib.sha256(Path(rows[0]["file"]["path"]).read_bytes()).digest() == hashlib.sha256(path.read_bytes()).digest(),
             f"{device.name} reads another file than {writer.name} wrote after the last snapshot")
-    return {"snapshot_seq": seq, "replayed": restored["replayed"]}
+    return {"seq": seq, "replayed": restored["replayed"]}
 
 
 def cloud_rounds(relay, writer, others, phrase, out, rounds=ROUNDS):
@@ -327,10 +327,10 @@ def cloud_rounds(relay, writer, others, phrase, out, rounds=ROUNDS):
         released = released_blobs(writer)
         before = settled_local(writer)
         snapshot = writer.snapshot_now()
-        swept(writer, snapshot["snapshot_seq"], seconds=SYNC_SECONDS)
+        swept(writer, snapshot["seq"], seconds=SYNC_SECONDS)
         numbers = measure(relay, writer, f"round {number}", before)
-        require(numbers["snapshot_seq"] == snapshot["snapshot_seq"] and numbers["sealed_files"] == 0,
-                f"round {number}: the relay holds {numbers!r} after snapshot {snapshot['snapshot_seq']}")
+        require(numbers["seq"] == snapshot["seq"] and numbers["sealed_files"] == 0,
+                f"round {number}: the relay holds {numbers!r} after snapshot {snapshot['seq']}")
         # 4. The sealed files of the round's entries went, and from round 2 the manifest before.
         dropped = released_blobs(writer) - released
         least = FILES + 1 + (0 if number == 1 else 1)
@@ -338,7 +338,7 @@ def cloud_rounds(relay, writer, others, phrase, out, rounds=ROUNDS):
         measured.append({**numbers, "released_files": dropped})
         print(f"   round {number}: the relay holds {numbers['relay_files']} files ({numbers['relay_file_bytes']} bytes) and "
               f"{numbers['relay_entries']} entries ({numbers['relay_entry_bytes']} bytes), exactly what snapshot "
-              f"{numbers['snapshot_seq']} names; the local store holds {numbers['local_bytes']} bytes; the sweep released "
+              f"{numbers['seq']} names; the local store holds {numbers['local_bytes']} bytes; the sweep released "
               f"{dropped} files", flush=True)
     growth = check_growth(measured)
     # A file that an entry after the cut names stays: it is the one sealed file on the relay.

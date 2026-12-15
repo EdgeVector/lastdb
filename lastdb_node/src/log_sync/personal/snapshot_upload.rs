@@ -1,4 +1,4 @@
-//! The uploads of a snapshot: the birth, the files the relay lacks, the manifest, and the check
+//! The uploads of a snapshot: the creation, the files the relay lacks, the manifest, and the check
 //! after the snapshot is named.
 
 use std::collections::BTreeMap;
@@ -40,22 +40,22 @@ pub(super) async fn check_unchanged(
         return Ok(UnchangedCheck::NeedsPublish(None));
     };
     let raw = serde_json::to_vec(&last.manifest).map_err(|_| "cannot encode the manifest")?;
-    let sha256 = app_identity_crypto::hex_lower(&Sha256::digest(&raw));
+    let blob_id = app_identity_crypto::hex_lower(&Sha256::digest(&raw));
     let len = raw.len() as u64;
-    let head_matches = head.writer_seq == last.report.snapshot_seq
-        && body.manifest_sha256.to_hex() == sha256
+    let head_matches = head.seq == last.report.seq
+        && body.manifest_blob_id.to_hex() == blob_id
         && body.manifest_bytes == len
         && body.through == last.through;
     if !head_matches {
         return Ok(UnchangedCheck::NeedsPublish(None));
     }
     let held = client.blob_list(&ctx.database_id).await?;
-    let complete = held.get(&sha256) == Some(&len)
+    let complete = held.get(&blob_id) == Some(&len)
         && last
             .manifest
             .files
             .iter()
-            .all(|file| held.get(&file.sha256) == Some(&file.bytes));
+            .all(|file| held.get(&file.blob_id) == Some(&file.bytes));
     if complete {
         Ok(UnchangedCheck::Verified)
     } else {
@@ -68,25 +68,25 @@ pub(super) fn definitive_append_rejection(error: &str) -> bool {
     error.contains("HTTP 400") || error.contains("HTTP 403") || error.contains("HTTP 409")
 }
 
-/// The relay takes a blob only for a database whose birth it holds.
-pub(super) async fn ensure_birth(
+/// The relay takes a blob only for a database whose creation it holds.
+pub(super) async fn ensure_creation(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     streams: &[RelayStream],
 ) -> Result<(), String> {
     if streams
         .iter()
-        .any(|stream| stream.is(&ctx.publisher_hex, &ctx.birth_device_hex))
+        .any(|stream| stream.is(&ctx.owner_hex, &ctx.creation_device_hex))
     {
         return Ok(());
     }
     let (stored, duplicate) = client
-        .append(&ctx.database_id, std::slice::from_ref(&ctx.birth_entry))
+        .append(&ctx.database_id, std::slice::from_ref(&ctx.creation_entry))
         .await?;
     if stored + duplicate == 1 {
         Ok(())
     } else {
-        Err("the relay did not take the birth entry".into())
+        Err("the relay did not take the creation entry".into())
     }
 }
 
@@ -113,32 +113,32 @@ pub(super) async fn upload_and_name(
         .map(|bytes| with_layout(list, &bytes));
     #[cfg(feature = "proof-future-label")]
     let list = later.as_ref().unwrap_or(list);
-    let ((uploaded_files, uploaded_bytes), (sha256, length)) =
+    let ((uploaded_files, uploaded_bytes), (blob_id, length)) =
         stage_cut_blobs(ctx, client, cut, list, &opts).await?;
     let entry = super::snapshot_entry::append_snapshot(
         ctx,
         client,
         opts.first,
-        (sha256.as_str(), length),
+        (blob_id.as_str(), length),
         through,
     )
     .await?;
     let named = Named {
         list,
-        sha256: &sha256,
+        blob_id: &blob_id,
         bytes: length,
         first: opts.first,
     };
     let (again_files, again_bytes) = verify_named(ctx, client, cut, &named).await?;
     Ok((
         entry,
-        sha256,
+        blob_id,
         uploaded_files + again_files,
         uploaded_bytes + again_bytes,
     ))
 }
 
-/// Upload missing files of `cut` and `list` to the relay. Persists a reclaim mark before the
+/// Upload missing files of `cut` and `list` to the relay. Persists a sweep mark before the
 /// first blob upload whenever a prior snapshot exists so a crash or failure mid-upload cannot
 /// leave orphaned blobs unswept.
 async fn stage_cut_blobs(
@@ -156,7 +156,7 @@ async fn stage_cut_blobs(
         &fetched
     };
     if opts.existing_snap_seq > 0 {
-        super::reclaim::mark_due(ctx, &client.base, opts.existing_snap_seq);
+        super::sweep::mark_due(ctx, &client.base, opts.existing_snap_seq);
     }
     let uploaded = upload_files(ctx, client, cut, &list.files, held, opts.first).await?;
     let manifest = put_manifest(ctx, client, list).await?;
@@ -170,11 +170,11 @@ async fn put_manifest(
     list: &Manifest,
 ) -> Result<(String, u64), String> {
     let bytes = list.upload_bytes()?;
-    let sha256 = app_identity_crypto::hex_lower(&Sha256::digest(&bytes));
+    let blob_id = app_identity_crypto::hex_lower(&Sha256::digest(&bytes));
     client
-        .blob_put_bytes(&ctx.database_id, &sha256, &bytes)
+        .blob_put_bytes(&ctx.database_id, &blob_id, &bytes)
         .await?;
-    Ok((sha256, bytes.len() as u64))
+    Ok((blob_id, bytes.len() as u64))
 }
 
 /// Upload each file of the cut that the relay does not hold with that digest and length, as a
@@ -190,7 +190,7 @@ async fn upload_files(
 ) -> Result<(usize, u64), String> {
     let mut todo: Vec<&FileEntry> = files
         .iter()
-        .filter(|entry| held.get(&entry.sha256) != Some(&entry.bytes))
+        .filter(|entry| held.get(&entry.blob_id) != Some(&entry.bytes))
         .collect();
     // Upload largest files first so a relay SIZE_REFUSED fails before smaller blobs are committed.
     todo.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
@@ -222,7 +222,7 @@ fn with_layout(list: &Manifest, bytes: &[u8]) -> Manifest {
     let mut list = list.clone();
     for file in &mut list.files {
         if file.path == disk_format::layout::LAYOUT_FILE {
-            file.sha256 = app_identity_crypto::hex_lower(&Sha256::digest(bytes));
+            file.blob_id = app_identity_crypto::hex_lower(&Sha256::digest(bytes));
             file.bytes = bytes.len() as u64;
         }
     }
@@ -242,7 +242,7 @@ async fn put_file(
         if let Some(bytes) = crate::log_sync::proof_future::later_layout(ctx.host, &ctx.database_id)
         {
             return client
-                .blob_put_bytes(&ctx.database_id, &entry.sha256, &bytes)
+                .blob_put_bytes(&ctx.database_id, &entry.blob_id, &bytes)
                 .await;
         }
     }
@@ -253,7 +253,7 @@ async fn put_file(
     client
         .blob_put_file(
             &ctx.database_id,
-            &entry.sha256,
+            &entry.blob_id,
             tokio::fs::File::from_std(file),
         )
         .await
@@ -269,7 +269,7 @@ async fn put_file(
 /// The manifest of a snapshot whose entry is on the relay, with its digest and length.
 struct Named<'a> {
     list: &'a Manifest,
-    sha256: &'a str,
+    blob_id: &'a str,
     bytes: u64,
     first: bool,
 }
@@ -289,16 +289,16 @@ async fn verify_named(
     let held = client.blob_list(&ctx.database_id).await?;
     let (mut files, mut bytes) = (0, 0);
     for entry in &named.list.files {
-        if held.get(&entry.sha256) == Some(&entry.bytes) {
+        if held.get(&entry.blob_id) == Some(&entry.bytes) {
             continue;
         }
         put_file(ctx, client, cut, entry, named.first).await?;
         files += 1;
         bytes += entry.bytes;
     }
-    if held.get(named.sha256) != Some(&named.bytes) {
-        let (sha256, length) = put_manifest(ctx, client, named.list).await?;
-        if sha256 != named.sha256 || length != named.bytes {
+    if held.get(named.blob_id) != Some(&named.bytes) {
+        let (blob_id, length) = put_manifest(ctx, client, named.list).await?;
+        if blob_id != named.blob_id || length != named.bytes {
             return Err("the manifest changed after its snapshot entry was signed".into());
         }
     }

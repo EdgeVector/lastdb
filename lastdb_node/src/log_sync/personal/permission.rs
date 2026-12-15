@@ -1,9 +1,9 @@
-//! What this node may do in a database, derived from the database's birth and its grants.
+//! What this node may do in a database, derived from the database's creation and its grants.
 //!
 //! The node does not keep a kind for a database. Each time it needs to know, it derives:
 //!
 //! - what it may do: each question "may this node do this operation" is asked of
-//!   `mutation_log::admit`, the one admission function the relays also call. The birth is
+//!   `mutation_log::admit`, the one admission function the relays also call. The creation is
 //!   read there as the grant of the key that signed it. No line of the node compares its
 //!   key with the owner's key to choose a path: the owner's node and a member's node run the
 //!   same lines and get different answers.
@@ -21,39 +21,39 @@ use super::{cited, SyncDatabase};
 use crate::log_sync::chain_grant::now_ms;
 
 impl SyncDatabase {
-    /// The node key that signed the birth of this database.
+    /// The node key that signed the creation of this database.
     pub(in crate::log_sync) fn owner_key(&self) -> NodeKey {
-        self.birth_entry.header().node_key
+        self.creation_entry.header().signer
     }
 
     /// Whether this node may do `operation` in this database, asked with no grant read. It
-    /// is for the operations no grant gives (`admit` answers them from the birth alone): a
+    /// is for the operations no grant gives (`admit` answers them from the creation alone): a
     /// log segment, a trim, a drop of stored files. A question a grant can answer goes to
     /// [`Self::admits`] with the grant book. ListStreams for readers needs the grant book.
     pub(in crate::log_sync) fn may(&self, operation: Operation<'_>) -> bool {
         let owner = self.owner_key();
-        let node = self.identity.node_key;
+        let node = self.identity.signer;
         admit(&node, Some(&owner), &GrantState::empty(), 0, operation).is_ok()
     }
 
-    /// Whether this node may do `operation` in this database now, by the birth and the grants
+    /// Whether this node may do `operation` in this database now, by the creation and the grants
     /// of `book`, the grant book of its store.
     pub(in crate::log_sync) fn admits(&self, book: &GrantBook, operation: Operation<'_>) -> bool {
         let owner = self.owner_key();
-        let node = self.identity.node_key;
+        let node = self.identity.signer;
         admit(&node, Some(&owner), book.state(), now_ms(), operation).is_ok()
     }
 }
 
-/// `role`: what the birth and the grants in `store` give `node` now. The owner holds `write`.
-/// `None` when the store holds no birth yet, or the grants give `node` nothing.
+/// `role`: what the creation and the grants in `store` give `node` now. The owner holds `write`.
+/// `None` when the store holds no creation yet, or the grants give `node` nothing.
 pub(in crate::log_sync) async fn role_in(
     store: &FoldDB,
     node: &NodeKey,
 ) -> Result<Option<Role>, String> {
-    let owner = cited::birth(store)
+    let owner = cited::creation(store)
         .await?
-        .map(|birth| birth.header().node_key);
+        .map(|creation| creation.header().signer);
     let book = cited::grant_book(store).await?;
     Ok(book.role_of(owner, node, now_ms()))
 }
@@ -94,15 +94,15 @@ pub(crate) async fn write_path(
             .local_signing_order_floor()
             .await
             .unwrap_or(0);
-        let birth_floor = author
-            .birth()
+        let creation_floor = author
+            .creation()
             .map_or(0, |(_, order)| order.saturating_add(1));
-        let min_order = now.max(local_floor).max(birth_floor);
+        let min_order = now.max(local_floor).max(creation_floor);
         let max_order =
             now.saturating_add(crate::database_author::MAX_MEMBER_CLIENT_FUTURE_SKEW_MS);
         if let Some(grant) = book
-            .write_grant_for_bounded(author.identity().node_key, now, min_order, max_order)
-            .filter(|grant| min_order.max(grant.position.lamport.saturating_add(1)) <= max_order)
+            .write_grant_for_bounded(author.identity().signer, now, min_order, max_order)
+            .filter(|grant| min_order.max(grant.position.time.saturating_add(1)) <= max_order)
             .and_then(MemberWrite::from_grant)
         {
             return Ok(WritePath::MemberDirect(grant));
@@ -152,6 +152,6 @@ pub(crate) async fn held(
         snapshot: own_stream,
         cleanup: may(Operation::Trim),
     };
-    let node = author.identity().node_key;
+    let node = author.identity().signer;
     Ok((held, role_in(store, &node).await?))
 }

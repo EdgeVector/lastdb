@@ -255,7 +255,7 @@ impl Log {
         if after != view.acked || position.spool_through < after {
             return Err(Error::Behind);
         }
-        if position.spool_through > view.head || position.writer_seq == u64::MAX {
+        if position.spool_through > view.head || position.seq == u64::MAX {
             return Err(Error::Ahead);
         }
         if view.snapshot_required && position.spool_through > after {
@@ -264,7 +264,7 @@ impl Log {
         let mut state = inner.state.clone().ok_or(Error::Gap)?;
         if let Some(previous) = &state.upload {
             let previous = checkpoint_position(previous, identity)?;
-            if previous.spool_through > after || previous.writer_seq > position.writer_seq {
+            if previous.spool_through > after || previous.seq > position.seq {
                 return Err(Error::Conflict);
             }
         }

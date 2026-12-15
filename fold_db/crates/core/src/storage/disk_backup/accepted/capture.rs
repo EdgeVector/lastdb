@@ -191,7 +191,7 @@ fn signed_note(
     let next = LocalEntry {
         seq,
         hash: signed.hash,
-        order,
+        time: order,
     };
     Ok((note, next))
 }

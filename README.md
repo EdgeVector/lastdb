@@ -280,7 +280,7 @@ Use `lastdb --help` to see the commands in the installed release.
 | `read` | Send a contract `ReadRequest` (an absolute file path, or stdin) and print the `ReadReply`. |
 | `write` | Send a contract `WriteRequest` (an absolute file path, or stdin) and print the reply. |
 | `app` | Browse the signed registry and install, upgrade, inspect, or remove apps. |
-| `cloud` | Connect to LastDB Cloud, manage snapshots/reclaim/restore, billing, and developer keys (`backup` alias kept). |
+| `cloud` | Connect to LastDB Cloud, manage snapshots/sweep/restore, billing, and developer keys (`backup` alias kept). |
 | `db` | Create and list databases on this node. |
 | `upgrade` | Safely upgrade the installed LastDB release with verification and automatic rollback. |
 | `service` | Install, restart, or take over the macOS LaunchAgent service for `lastdbd`. |
@@ -457,7 +457,7 @@ the records.
 Personal and shared databases sync through signed log (AcceptEntry) and a
 grant-gating relay. Connect a home with `lastdb cloud connect` (defaults to
 `prod`; pass `--dev` for DEV). `lastdb cloud restore`, `lastdb cloud snapshot`, and
-`lastdb cloud reclaim` manage restore and relay checkpoints.
+`lastdb cloud sweep` manage restore and relay checkpoints.
 The personal database is sealed: the relay stores the
 streams of every device of the owner and cannot read them, and a new device
 or a restore needs only the recovery phrase
@@ -471,7 +471,7 @@ later edit wins. A snapshot of the store's own files, named by a signed
 `snapshot` entry, is the checkpoint: a restore installs the newest one and
 reads only the entries after it (`lastdb cloud snapshot` takes one now). The
 relay keeps one snapshot, the entries after it and the files they name: after
-each snapshot the node sweeps every other stored file (`lastdb cloud reclaim`
+each snapshot the node sweeps every other stored file (`lastdb cloud sweep`
 sweeps now). See the
 [home on disk](docs/home-format.md),
 [personal database design](docs/designs/personal-database-signed-log.md),

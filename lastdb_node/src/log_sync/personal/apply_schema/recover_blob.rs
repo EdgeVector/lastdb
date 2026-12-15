@@ -14,20 +14,20 @@ use crate::profile::private_fs as disk;
 
 pub(super) enum CandidateBlob {
     Ready(Option<PathBuf>, bool),
-    ReclaimedBySnapshot,
+    SweepedBySnapshot,
     InvalidMember,
 }
 
 pub(super) struct MaterializedStream {
     pub(super) entries: Vec<(ReplayStamp, Mutation)>,
-    pub(super) reclaimed_file_stamp: Option<ReplayStamp>,
+    pub(super) swept_file_stamp: Option<ReplayStamp>,
 }
 
 impl MaterializedStream {
     pub(super) const fn empty() -> Self {
         Self {
             entries: Vec::new(),
-            reclaimed_file_stamp: None,
+            swept_file_stamp: None,
         }
     }
 }
@@ -40,8 +40,8 @@ pub(super) fn is_delete(mutation: &Mutation) -> bool {
 }
 
 /// True when `snap` provides a verified post-delete attachment carrier for a stream
-/// candidate whose blob was reclaimed after snapshot compaction (`req_stamp`).
-pub(super) fn snap_carries_reclaimed_file(
+/// candidate whose blob was swept after snapshot compaction (`req_stamp`).
+pub(super) fn snap_carries_swept_file(
     snap: &[(ReplayStamp, Mutation)],
     stream: &[(ReplayStamp, Mutation)],
     req_stamp: &ReplayStamp,
@@ -77,7 +77,7 @@ pub(super) async fn fetch_candidate_blob(
         return Ok(CandidateBlob::Ready(Some(spooled.clone()), false));
     }
     let Some(sha256) = cand.file_sha256.as_deref() else {
-        if cand.header.node_key != ctx.owner_key() {
+        if cand.header.signer != ctx.owner_key() {
             return Ok(CandidateBlob::InvalidMember);
         }
         return Err("a record sets a file that its entry does not name".into());
@@ -100,7 +100,7 @@ pub(super) async fn fetch_candidate_blob(
     {
         let _ = disk::remove_private(&dest);
         if cand.snapshot_covered && is_not_found_blob_error(&error) {
-            if cand.header.node_key != ctx.owner_key() && !snap_mentions_stamp(snap, stamp) {
+            if cand.header.signer != ctx.owner_key() && !snap_mentions_stamp(snap, stamp) {
                 tracing::warn!(
                     target: "lastdbd::log_sync",
                     %error,
@@ -108,9 +108,9 @@ pub(super) async fn fetch_candidate_blob(
                 );
                 return Ok(CandidateBlob::InvalidMember);
             }
-            return Ok(CandidateBlob::ReclaimedBySnapshot);
+            return Ok(CandidateBlob::SweepedBySnapshot);
         }
-        if cand.header.node_key != ctx.owner_key() && is_permanent_member_blob_error(&error) {
+        if cand.header.signer != ctx.owner_key() && is_permanent_member_blob_error(&error) {
             tracing::warn!(
                 target: "lastdbd::log_sync",
                 %error,

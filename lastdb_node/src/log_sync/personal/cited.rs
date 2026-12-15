@@ -11,15 +11,15 @@
 //! differences: only an owner device keeps the inbox, and a member keeps decided
 //! rows only for its own proposals.
 //!
-//! - `share/cited/birth`: the signed birth, which names the owner. It commits with
-//!   the head row of the birth stream ([`keep_birth`], `member_birth`). Every store
+//! - `share/cited/creation`: the signed creation, which names the owner. It commits with
+//!   the head row of the creation stream ([`keep_creation`], `member_creation`). Every store
 //!   keeps it, the personal database's too.
 //! - `share/cited/<hash>`: the header stub of an owner grant or of a member
 //!   proposal: its position, the grant body, the proposal identity. Owner entries
-//!   cite the birth, grants and proposals, and no other entry.
-//! - `share/grant/<grantee>/<hash>`: each owner grant, with its `writer_seq` and
-//!   `authored_at_ms`. The rows rebuild the grant book (`mutation_log::GrantBook`).
-//! - `share/inbox/<lamport>/<hash>`: an owner device only. A member proposal that
+//!   cite the creation, grants and proposals, and no other entry.
+//! - `share/grant/<grantee>/<hash>`: each owner grant, with its `seq` and
+//!   `time`. The rows rebuild the grant book (`mutation_log::GrantBook`).
+//! - `share/inbox/<time>/<hash>`: an owner device only. A member proposal that
 //!   no owner device decided yet, whole, by order value. The decision deletes it
 //!   in its own commit, so a proposal is decided once.
 //! - `share/decided/<hash>`: `published` or `not_accepted`.
@@ -36,8 +36,8 @@ use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStreamHead};
 use fold_db::fold_db_core::FoldDB;
 use fold_db::schema::types::SchemaError;
 use mutation_log::{
-    AcceptedMeta, BookGrant, DeviceHead, DeviceId, EntryHash, GrantBody, Grantee, NodeKey,
-    RecordPosition, SignedEntry,
+    AcceptedMeta, BookGrant, DeviceHead, EntryId, GrantBody, Grantee, NodeKey, RecordPosition,
+    SignedEntry, StreamId,
 };
 
 use super::Ctx;
@@ -46,11 +46,11 @@ mod codec;
 mod read;
 pub(super) use read::mine_rows;
 pub(in crate::log_sync) use read::{
-    birth, decided, grant_book, has_undecided_mine, heads, inbox, mine, named_grant,
+    creation, decided, grant_book, has_undecided_mine, heads, inbox, mine, named_grant,
 };
 
-/// The row of the signed birth.
-pub(super) const BIRTH: &str = crate::database_birth::BIRTH_ROW;
+/// The row of the signed creation.
+pub(super) const CREATION: &str = crate::database_creation::CREATION_ROW;
 /// The row of the owner's latest device heads.
 const HEADS: &str = disk_format::kv::SIGNED_LOG_SHARE_HEADS;
 const CITED: &str = disk_format::kv::SIGNED_LOG_SHARE_CITED_PREFIX;
@@ -62,36 +62,36 @@ const PAGE: usize = 1000;
 
 /// A proposal this member signed, by its idempotency key.
 pub(in crate::log_sync) struct Mine {
-    pub(in crate::log_sync) writer_seq: u64,
-    pub(in crate::log_sync) entry_hash: EntryHash,
+    pub(in crate::log_sync) seq: u64,
+    pub(in crate::log_sync) entry_id: EntryId,
     pub(in crate::log_sync) body_sha256: String,
 }
 
 /// What a later entry needs of an entry it cites.
 struct Stub {
-    lamport: u64,
-    node_key: NodeKey,
-    device_id: DeviceId,
-    publisher: bool,
+    time: u64,
+    signer: NodeKey,
+    stream: StreamId,
+    owner: bool,
     grant: Option<GrantBody>,
     proposal: bool,
-    /// `writer_seq` of a grant entry, for the grant book.
-    writer_seq: Option<u64>,
-    /// `authored_at_ms` of a grant entry, for the grant book.
-    authored_at_ms: Option<u64>,
+    /// `seq` of a grant entry, for the grant book.
+    seq: Option<u64>,
+    /// The signed `time` of a grant entry, for the grant book.
+    grant_time: Option<u64>,
 }
 
 impl Stub {
     fn of(meta: &AcceptedMeta) -> Self {
         Self {
-            lamport: meta.position.lamport,
-            node_key: meta.position.node_key,
-            device_id: meta.position.device_id,
-            publisher: meta.is_publisher,
+            time: meta.position.time,
+            signer: meta.position.signer,
+            stream: meta.position.stream,
+            owner: meta.is_owner,
             grant: meta.grant_body.clone(),
             proposal: meta.proposal,
-            writer_seq: None,
-            authored_at_ms: None,
+            seq: None,
+            grant_time: None,
         }
     }
 
@@ -99,36 +99,36 @@ impl Stub {
     fn of_grant(meta: &AcceptedMeta) -> Self {
         let header = meta.entry.as_ref().map(SignedEntry::header);
         Self {
-            writer_seq: header.map(|header| header.writer_seq),
-            authored_at_ms: header.map(|header| header.time),
+            seq: header.map(|header| header.seq),
+            grant_time: header.map(|header| header.time),
             ..Self::of(meta)
         }
     }
 
     /// The book grant of a grant row whose key names `hash`.
-    fn book_grant(self, hash: EntryHash) -> Option<BookGrant> {
+    fn book_grant(self, hash: EntryId) -> Option<BookGrant> {
         let position = self.position();
         Some(BookGrant {
-            entry_hash: hash,
+            entry_id: hash,
             position,
-            writer_seq: self.writer_seq,
-            authored_at_ms: self.authored_at_ms,
+            seq: self.seq,
+            time: self.grant_time,
             body: self.grant?,
         })
     }
 
     fn position(&self) -> RecordPosition {
         RecordPosition {
-            lamport: self.lamport,
-            node_key: self.node_key,
-            device_id: self.device_id,
+            time: self.time,
+            signer: self.signer,
+            stream: self.stream,
         }
     }
 
     fn meta(self) -> AcceptedMeta {
         AcceptedMeta {
             position: self.position(),
-            is_publisher: self.publisher,
+            is_owner: self.owner,
             grant_body: self.grant,
             proposal: self.proposal,
             entry: None,
@@ -157,12 +157,12 @@ fn failed(error: &SchemaError) -> String {
 }
 
 /// The stub row of an entry that later entries may cite.
-pub(super) fn cited_row(hash: &EntryHash, meta: &AcceptedMeta) -> Result<LogRow, String> {
+pub(super) fn cited_row(hash: &EntryId, meta: &AcceptedMeta) -> Result<LogRow, String> {
     Stub::of(meta).row(format!("{CITED}{}", hash.to_hex()))
 }
 
 /// The grant row of an owner grant.
-pub(super) fn grant_row(hash: &EntryHash, meta: &AcceptedMeta) -> Result<LogRow, String> {
+pub(super) fn grant_row(hash: &EntryId, meta: &AcceptedMeta) -> Result<LogRow, String> {
     let grantee = match meta.grant_body.as_ref().map(|body| body.grantee) {
         Some(Grantee::Any) => "any".to_owned(),
         Some(Grantee::Member(key)) => key.to_hex(),
@@ -176,18 +176,18 @@ pub(in crate::log_sync) const PUBLISHED: &str = disk_format::kv::SHARE_DECIDED_P
 pub(in crate::log_sync) const NOT_ACCEPTED: &str = disk_format::kv::SHARE_DECIDED_NOT_ACCEPTED;
 
 /// The row that names the owner's decision on a proposal of this node.
-pub(super) fn decided_row(proposal: &EntryHash, outcome: &str) -> LogRow {
+pub(super) fn decided_row(proposal: &EntryId, outcome: &str) -> LogRow {
     LogRow {
         key: format!("{DECIDED}{}", proposal.to_hex()),
         value: Some(outcome.as_bytes().to_vec()),
     }
 }
 
-/// The row of the signed birth.
-pub(super) fn birth_row(birth: &SignedEntry) -> LogRow {
+/// The row of the signed creation.
+pub(super) fn creation_row(creation: &SignedEntry) -> LogRow {
     LogRow {
-        key: BIRTH.to_owned(),
-        value: Some(birth.frame().to_vec()),
+        key: CREATION.to_owned(),
+        value: Some(creation.frame().to_vec()),
     }
 }
 
@@ -202,12 +202,12 @@ pub(super) fn heads_row(heads: &[DeviceHead]) -> Result<LogRow, String> {
     })
 }
 
-fn inbox_key(lamport: u64, hash: &EntryHash) -> String {
-    format!("{INBOX}{lamport:020}/{}", hash.to_hex())
+fn inbox_key(time: u64, hash: &EntryId) -> String {
+    format!("{INBOX}{time:020}/{}", hash.to_hex())
 }
 
 /// The inbox row of a member proposal an owner device read and has not decided.
-pub(super) fn inbox_row(proposal: &SignedEntry, hash: &EntryHash) -> LogRow {
+pub(super) fn inbox_row(proposal: &SignedEntry, hash: &EntryId) -> LogRow {
     LogRow {
         key: inbox_key(proposal.header().time, hash),
         value: Some(proposal.frame().to_vec()),
@@ -215,9 +215,9 @@ pub(super) fn inbox_row(proposal: &SignedEntry, hash: &EntryHash) -> LogRow {
 }
 
 /// The row that takes a decided proposal out of the inbox.
-pub(super) fn inbox_delete(lamport: u64, hash: &EntryHash) -> LogRow {
+pub(super) fn inbox_delete(time: u64, hash: &EntryId) -> LogRow {
     LogRow {
-        key: inbox_key(lamport, hash),
+        key: inbox_key(time, hash),
         value: None,
     }
 }
@@ -237,7 +237,7 @@ fn mine_row(mutation_id: &str, mine: &Mine) -> Result<LogRow, String> {
 /// stream need, and its row under the idempotency key `mutation_id`.
 pub(in crate::log_sync) fn own_proposal_rows(
     proposal: &SignedEntry,
-    hash: &EntryHash,
+    hash: &EntryId,
     mutation_id: &str,
     mine: &Mine,
 ) -> Result<Vec<LogRow>, String> {
@@ -252,7 +252,7 @@ pub(in crate::log_sync) fn own_proposal_rows(
 /// keeps the device heads.
 pub(in crate::log_sync) fn authored_rows(
     entry: &SignedEntry,
-    hash: &EntryHash,
+    hash: &EntryId,
     declined: &[SignedEntry],
 ) -> Result<Vec<LogRow>, String> {
     match entry {
@@ -265,7 +265,7 @@ pub(in crate::log_sync) fn authored_rows(
             for proposal in declined {
                 rows.extend(decision_rows(proposal, NOT_ACCEPTED)?);
             }
-            rows.push(heads_row(&body.publisher_heads)?);
+            rows.push(heads_row(&body.heads)?);
             Ok(rows)
         }
         _ => Ok(Vec::new()),
@@ -288,49 +288,49 @@ fn decision_rows(proposal: &SignedEntry, outcome: &str) -> Result<Vec<LogRow>, S
     ])
 }
 
-/// Keep the birth of a database this node owns in its store, as a member replica
-/// keeps it: the birth row and the head row of the birth stream commit in one
+/// Keep the creation of a database this node owns in its store, as a member replica
+/// keeps it: the creation row and the head row of the creation stream commit in one
 /// transaction. Writing it again changes nothing.
-pub(in crate::log_sync) async fn keep_birth(
+pub(in crate::log_sync) async fn keep_creation(
     store: &FoldDB,
-    birth: &SignedEntry,
+    creation: &SignedEntry,
 ) -> Result<(), String> {
     let manager = store.mutation_manager();
     if manager
-        .signed_log_row(BIRTH)
+        .signed_log_row(CREATION)
         .await
         .map_err(|error| failed(&error))?
         .is_some()
     {
         return Ok(());
     }
-    let header = birth.header();
-    let stream = format!("{}:{}", header.node_key.to_hex(), header.device_id.to_hex());
-    let hash = birth.id();
+    let header = creation.header();
+    let stream = format!("{}:{}", header.signer.to_hex(), header.stream.to_hex());
+    let hash = creation.id();
     let next = ReplayStreamHead {
-        seq: header.writer_seq,
+        seq: header.seq,
         hash: hash.to_hex(),
         order: header.time,
         frozen: false,
     };
-    let rows = [birth_row(birth)];
+    let rows = [creation_row(creation)];
     manager
         .write_replay_at_head(&stream, &next, manager.stage_signed_log_rows(&rows))
         .await
-        .map_err(|error| format!("the birth of a database could not be kept: {error}"))?;
+        .map_err(|error| format!("the creation of a database could not be kept: {error}"))?;
     Ok(())
 }
 
-/// The cited entries among `hashes` that this node holds, by hash. The birth
+/// The cited entries among `hashes` that this node holds, by hash. The creation
 /// comes from the context; every other one from its row.
 pub(super) async fn load(
     ctx: &Ctx<'_>,
-    hashes: &[EntryHash],
-) -> Result<HashMap<EntryHash, AcceptedMeta>, String> {
+    hashes: &[EntryId],
+) -> Result<HashMap<EntryId, AcceptedMeta>, String> {
     let manager = ctx.store.mutation_manager();
-    let wanted: Vec<EntryHash> = hashes
+    let wanted: Vec<EntryId> = hashes
         .iter()
-        .filter(|hash| **hash != ctx.birth_hash)
+        .filter(|hash| **hash != ctx.creation_entry_id)
         .copied()
         .collect();
     let found = manager
@@ -345,7 +345,7 @@ pub(super) async fn load(
         .await
         .map_err(|error| failed(&error))?;
     let mut metas = HashMap::with_capacity(found.len() + 1);
-    metas.insert(ctx.birth_hash, ctx.birth.clone());
+    metas.insert(ctx.creation_entry_id, ctx.creation.clone());
     for (hash, value) in found {
         if let Some(bytes) = value {
             metas.insert(hash, decode(&bytes)?.meta());

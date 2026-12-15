@@ -66,7 +66,7 @@ pub(crate) async fn blob_upload(
         Some("400") if large => {
             let mut body = body.into_data_stream();
             while body.next().await.is_some() {}
-            return Err(crate::error::ApiError::invalid(error_fields::SHA256));
+            return Err(crate::error::ApiError::invalid(error_fields::BLOB_ID));
         }
         Some("close-once") if large && !state.upload_fault_done.swap(true, Ordering::SeqCst) => {
             close_after = Some(PROOF_MIN_BYTES / 2);
@@ -111,19 +111,19 @@ async fn pace_chunk(
     chunk
 }
 
-/// `GET {BLOB_BYTES_PATH}/{database_id}/{sha256}`: the file is streamed from disk. A
+/// `GET {BLOB_BYTES_PATH}/{database_id}/{blob_id}`: the file is streamed from disk. A
 /// `Range: bytes=<start>-` header is honoured the way an object store does: HTTP 206 with the
 /// bytes from `start` on and a `Content-Range`, or 416 when `start` is at or past the end.
 pub(crate) async fn blob_bytes(
     State(state): State<Arc<AppState>>,
-    Path((database_id, sha256)): Path<(String, String)>,
+    Path((database_id, blob_id)): Path<(String, String)>,
     Query(q): Query<SignedQuery>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    presign::check_get(&state.secret, &database_id, &sha256, q.e, &q.s, now_ms())?;
+    presign::check_get(&state.secret, &database_id, &blob_id, q.e, &q.s, now_ms())?;
     let (mut file, len) = {
         let _blob_guard = state.blob_lock.lock().await;
-        state.store.open_blob(&database_id, &sha256).await?
+        state.store.open_blob(&database_id, &blob_id).await?
     };
     let asked = range_start(&headers).filter(|_| !state.download_ignore_range);
     let large = len >= PROOF_MIN_BYTES;

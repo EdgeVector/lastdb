@@ -112,7 +112,7 @@ const HOME: &[Stored] = &[
 
 #[rustfmt::skip]
 const LOG_SYNC: &[Stored] = &[
-    own!("log-sync", "birth.json", "json", sync::BirthMaterialFile),
+    own!("log-sync", "creation.json", "json", sync::CreationMaterialFile),
     own!("log-sync", "cloud-usage.json", "json", sync::CloudUsageFile),
     plain!("log-sync", "incoming/*", "bytes of a snapshot file or sealed file that is not checked yet"),
     own!("log-sync", "snapshot-last.json", "json", sync::SnapshotLastFile),
@@ -122,9 +122,9 @@ const LOG_SYNC: &[Stored] = &[
     own!("log-sync", "snapshot-error", "json", sync::AsyncOpErrorFile),
     plain!("log-sync", "snapshot-unverified", "marker: the byte `1`"),
     plain!("log-sync", "snapshot-erase", "text: the request nonce"),
-    own!("log-sync", "reclaim-due.json", "json", sync::ReclaimDueFile),
-    own!("log-sync", "reclaim-last.json", "json", sync::ReclaimLastFile),
-    own!("log-sync", "reclaim-named.json", "json", sync::ReclaimNamedFile),
+    own!("log-sync", "sweep-due.json", "json", sync::SweepDueFile),
+    own!("log-sync", "sweep-last.json", "json", sync::SweepLastFile),
+    own!("log-sync", "sweep-named.json", "json", sync::SweepNamedFile),
     plain!("log-sync", "reclaim-request", "text: the request nonce"),
     own!("log-sync", "reclaim-result", "json", sync::AsyncOpResultFile),
     own!("log-sync", "reclaim-error", "json", sync::AsyncOpErrorFile),

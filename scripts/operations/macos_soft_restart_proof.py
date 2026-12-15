@@ -210,12 +210,12 @@ def prove(relay, a, b, cli):
     expect(state, ALPHA, "while-the-service-is-away", "one")
     wait("A to upload", a.synced_up)
     report = a.snapshot_now()
-    swept(a, report["snapshot_seq"], seconds=300)
+    swept(a, report["seq"], seconds=300)
     gate.open = True
     wait("the service to restart in place and serve again",
          lambda: out_log(b).count(RESTARTING) == restarts + 1 and out_log(b).count(SERVING) > served, seconds=300)
     wait("the service to hold what A wrote", lambda: quiet(lambda: converged((a, b), state)))
-    print(f"2. A published snapshot {report['snapshot_seq']} and swept; B read behind and restarted in place", flush=True)
+    print(f"2. A published snapshot {report['seq']} and swept; B read behind and restarted in place", flush=True)
 
     after, identity_after = job(), identity(b)
     require(after == before, f"launchd reports another job after the restart in place: {before!r} then {after!r}")
@@ -259,7 +259,7 @@ def prove(relay, a, b, cli):
     print(f"3. after the restart in place launchd reports {after!r} and the daemon {identity_after!r}: the same job. "
           "Both sockets answer, B holds what A wrote, and A holds what B wrote after it", flush=True)
     return {"launchd_before": before, "launchd_after": after, "identity_before": identity_before,
-            "identity_after": identity_after, "snapshot_seq": report["snapshot_seq"], "stop_window": window,
+            "identity_after": identity_after, "snapshot_seq": report["seq"], "stop_window": window,
             "stop_nothing_to_send": quiet_stop, "stop_with_unsent_write": spooled_stop}
 
 

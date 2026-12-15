@@ -5,7 +5,7 @@
 //! answer cannot say who dropped the absent ones. The client asks again by itself after an
 //! answer that was lost or said to try again, and when the first try had already dropped the
 //! files, the second finds them absent and reports nothing. So a call is written down before it
-//! is sent (`reclaim-named.json`: each digest with the length the listing gave it, beside the
+//! is sent (`sweep-named.json`: each digest with the length the listing gave it, beside the
 //! running totals of an unfinished multi-turn sweep). A digest is taken off again when the relay
 //! answered that it dropped all of them, or that it dropped nothing because a stream was not as
 //! named. What is left is settled by the next `blob.list`: a digest this node named that the
@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use disk_format::dto_sync::ReclaimNamedFile as SavedCount;
+use disk_format::dto_sync::SweepNamedFile as SavedCount;
 
 use super::snapshot_state::file_of;
 use super::Ctx;
@@ -22,7 +22,7 @@ use crate::log_sync::blob_transfer::Dropped;
 use crate::log_sync::relay::RelayClient;
 use crate::profile::private_fs as disk;
 
-const NAMED: &str = disk_format::layout::LOG_SYNC_RECLAIM_NAMED_FILE;
+const NAMED: &str = disk_format::layout::LOG_SYNC_SWEEP_NAMED_FILE;
 const LIMIT: usize = 1024 * 1024;
 
 fn decode_stored(bytes: &[u8]) -> Result<(BTreeMap<String, u64>, u64, u64), String> {

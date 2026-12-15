@@ -4,7 +4,7 @@
 //! writes a record. The replica's store signs it as the next entry of this
 //! device's stream and puts it in the replica's spool, in one commit with its
 //! rows (`personal::cited`): its cited row and its row under the idempotency key.
-//! The member's turn sends it (`personal::shared_send`). It cites the birth and
+//! The member's turn sends it (`personal::shared_send`). It cites the creation and
 //! the newest grant to this member, so AcceptEntry can fold the grant window and
 //! check that this key may propose. The owner decides each proposal once: it
 //! incorporates it, or signs that it is not accepted. The replica keeps the
@@ -144,7 +144,7 @@ fn predict(
 }
 
 /// Sign the proposal for `mutation_id` into the replica's spool, or find the one
-/// already signed. Returns its `writer_seq`, the submission sequence.
+/// already signed. Returns its `seq`, the submission sequence.
 pub(crate) async fn submit(
     host: &Host,
     database_id: &str,
@@ -162,12 +162,12 @@ pub(crate) async fn submit(
         .map_err(|_| ContributionError::Unavailable)?
     {
         return if done.body_sha256 == digest {
-            Ok(done.writer_seq)
+            Ok(done.seq)
         } else {
             Err(ContributionError::Conflict)
         };
     }
-    let birth = cited::birth(&store)
+    let creation = cited::creation(&store)
         .await
         .map_err(|_| ContributionError::Unavailable)?
         .ok_or(ContributionError::Unavailable)?;
@@ -182,10 +182,10 @@ pub(crate) async fn submit(
     let book = cited::grant_book(&store)
         .await
         .map_err(|_| ContributionError::Unavailable)?;
-    let owner = birth.header().node_key;
+    let owner = creation.header().signer;
     let now = super::chain_grant::now_ms();
     if admit(
-        &identity.node_key,
+        &identity.signer,
         Some(&owner),
         book.state(),
         now,
@@ -202,26 +202,21 @@ pub(crate) async fn submit(
         .ok()
         .flatten();
     let min_order = now
-        .max(prev.map_or(0, |h| h.order.saturating_add(1)))
-        .max(birth.header().time.saturating_add(1));
+        .max(prev.map_or(0, |h| h.time.saturating_add(1)))
+        .max(creation.header().time.saturating_add(1));
     let max_order = now.saturating_add(crate::database_author::MAX_MEMBER_CLIENT_FUTURE_SKEW_MS);
-    let (grant_hash, grant_lamport, grant_until_ms) = book
-        .propose_grant_for_bounded(
-            Grantee::Member(identity.node_key),
-            now,
-            min_order,
-            max_order,
-        )
+    let (grant_hash, grant_time, grant_until_ms) = book
+        .propose_grant_for_bounded(Grantee::Member(identity.signer), now, min_order, max_order)
         .ok_or(ContributionError::Forbidden)?;
     canonicalize_proposed(&store, &mut proposed)?;
     let (expected, live) = expected_state(&store, &proposed, &owner).await?;
-    predict(&book, &identity.node_key, now, &expected, live.as_ref())?;
+    predict(&book, &identity.signer, now, &expected, live.as_ref())?;
     let value = envelope(&proposed, expected.to_intent())?;
     let draft = Draft {
         database: DatabaseId::from_hex(database_id).map_err(|_| ContributionError::Unavailable)?,
         owner,
-        birth: (birth.id(), birth.header().time),
-        grant: (grant_hash, grant_lamport),
+        creation: (creation.id(), creation.header().time),
+        grant: (grant_hash, grant_time),
         grant_until_ms,
         namespace: &proposed.namespace,
         record_key: &proposed.record_key,
@@ -241,7 +236,7 @@ async fn append_proposal(
     identity: &AuthorIdentity,
     draft: &Draft<'_>,
 ) -> Result<u64, ContributionError> {
-    let at_least = draft.birth.1.max(draft.grant.1).saturating_add(1);
+    let at_least = draft.creation.1.max(draft.grant.1).saturating_add(1);
     if at_least >= draft.grant_until_ms {
         return Err(ContributionError::Forbidden);
     }
@@ -310,7 +305,7 @@ pub(crate) async fn status(
     else {
         return Ok("unknown");
     };
-    let decided = cited::decided(&store, &done.entry_hash)
+    let decided = cited::decided(&store, &done.entry_id)
         .await
         .map_err(|_| ContributionError::Unavailable)?;
     Ok(match decided.as_deref() {

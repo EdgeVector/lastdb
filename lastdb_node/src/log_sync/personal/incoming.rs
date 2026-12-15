@@ -25,7 +25,7 @@
 //! An entry that verifies and that this build does not understand (a label, a seal wrapper or
 //! a content kind a newer LastDB wrote) is not damage. It is kept and its stream waits at it
 //! (`hold`); on a stream of the owner the read of the whole database stops there. A stream is
-//! frozen only for damage: an entry of a known label that is not valid.
+//! paused only for damage: an entry of a known label that is not valid.
 
 use std::path::PathBuf;
 
@@ -52,7 +52,7 @@ pub(super) struct Applied {
     pub(super) entries: u64,
     /// The highest sequence number among them.
     pub(super) through: u64,
-    /// Highest applied sequence number across non-frozen remote streams.
+    /// Highest applied sequence number across non-paused remote streams.
     pub(super) tip: u64,
     /// Device streams of other devices that the relay lists.
     pub(super) streams: usize,
@@ -104,8 +104,8 @@ async fn run(
         .iter()
         .filter(|stream| {
             let skipped = (!own && stream.is(&ctx.node_hex, &ctx.device_hex))
-                || stream.is(&ctx.publisher_hex, &ctx.birth_device_hex)
-                || stream.is(&ctx.publisher_hex, &ctx.snapshot_device_hex);
+                || stream.is(&ctx.owner_hex, &ctx.creation_device_hex)
+                || stream.is(&ctx.owner_hex, &ctx.snapshot_device_hex);
             !skipped
         })
         .collect();
@@ -126,7 +126,7 @@ async fn run(
             if held.frozen {
                 continue;
             }
-            if held.seq == stream.head_seq && held.hash != stream.head_hash {
+            if held.seq == stream.head_seq && held.hash != stream.head_entry_id {
                 return Err(format!(
                     "the relay's entry {} of a stream differs from the applied one",
                     held.seq
@@ -139,7 +139,7 @@ async fn run(
             cursors.push(Cursor {
                 reader: StreamReader::new(
                     &stream.writer,
-                    &stream.device_id,
+                    &stream.stream,
                     held + 1,
                     Some(stream.head_seq),
                 ),
@@ -219,10 +219,10 @@ async fn apply_entry(
 ) -> Result<bool, String> {
     let head = cursor.head.as_ref().map(super::chain_head).transpose()?;
     let (writer, device) = (&cursor.reader.writer, &cursor.reader.device);
-    let cites = cited::load(ctx, &entry.header().seen_heads).await?;
+    let cites = cited::load(ctx, &entry.header().seen).await?;
     let hash = match verify::check(ctx, writer, device, head, entry, &cites)? {
         Verdict::Next { hash } => hash,
-        Verdict::Refused(reason) => return freeze(ctx, cursor, &reason).await.map(|()| true),
+        Verdict::Refused(reason) => return pause(ctx, cursor, &reason).await.map(|()| true),
         Verdict::Wait => return Ok(false),
         Verdict::NotUnderstood(label) => {
             return wait_at(ctx, cursor, entry, label, applied)
@@ -242,7 +242,7 @@ async fn apply_entry(
         SignedEntry::Data { body: data, .. } if data.stream == StreamKind::Direct => {
             // An accepted proposal is named by its entry id; the cited proposal names its signer.
             let accepted = data.incorporated_from.and_then(|id| cites.get(&id));
-            let proposer = accepted.filter(|m| m.proposal).map(|m| m.position.node_key);
+            let proposer = accepted.filter(|m| m.proposal).map(|m| m.position.signer);
             match apply_data(
                 ctx,
                 client,
@@ -256,7 +256,7 @@ async fn apply_entry(
                 DataStep::Applied => {}
                 DataStep::Stopped => return Ok(true),
                 DataStep::Deferred => {
-                    if cursor.reader.writer == ctx.publisher_hex {
+                    if cursor.reader.writer == ctx.owner_hex {
                         applied.paused_earlier = true;
                     }
                     return Ok(true);
@@ -273,8 +273,8 @@ async fn apply_entry(
     }
     versions::see(&mut applied.seen, &cursor.name, entry);
     applied.entries += 1;
-    applied.through = applied.through.max(header.writer_seq);
-    applied.tip = applied.tip.max(header.writer_seq);
+    applied.through = applied.through.max(header.seq);
+    applied.tip = applied.tip.max(header.seq);
     cursor.head = Some(next);
     Ok(true)
 }
@@ -289,11 +289,11 @@ async fn wait_at(
     unknown: String,
     applied: &mut Applied,
 ) -> Result<(), String> {
-    let database = cursor.reader.writer == ctx.publisher_hex;
+    let database = cursor.reader.writer == ctx.owner_hex;
     tracing::info!(
         target: "lastdbd::log_sync",
         stream = %cursor.name,
-        seq = entry.header().writer_seq,
+        seq = entry.header().seq,
         %unknown,
         database,
         "a stream waits at an entry this LastDB does not understand; upgrade LastDB"
@@ -303,7 +303,7 @@ async fn wait_at(
     applied.held.push(hold::Held {
         unknown,
         stream: cursor.name.clone(),
-        seq: entry.header().writer_seq,
+        seq: entry.header().seq,
         database,
         needs: entry.needs_newer(),
     });
@@ -316,14 +316,14 @@ async fn wait_at(
 
 /// Mark a stream that carried an entry that is damage: one of a known label that is not valid.
 /// It is never read again. An entry this build does not understand is not damage (`wait_at`).
-async fn freeze(ctx: &Ctx<'_>, cursor: &mut Cursor, reason: &str) -> Result<(), String> {
+async fn pause(ctx: &Ctx<'_>, cursor: &mut Cursor, reason: &str) -> Result<(), String> {
     tracing::warn!(
         target: "lastdbd::log_sync",
         stream = %cursor.name,
         reason,
-        "a device stream carried an invalid entry and is frozen"
+        "a device stream carried an invalid entry and is paused"
     );
-    let frozen = ReplayStreamHead {
+    let paused = ReplayStreamHead {
         frozen: true,
         ..cursor.head.clone().unwrap_or(ReplayStreamHead {
             seq: 0,
@@ -334,10 +334,10 @@ async fn freeze(ctx: &Ctx<'_>, cursor: &mut Cursor, reason: &str) -> Result<(), 
     };
     ctx.store
         .mutation_manager()
-        .set_replay_stream_head(&cursor.name, &frozen)
+        .set_replay_stream_head(&cursor.name, &paused)
         .await
-        .map_err(|error| format!("a frozen stream could not be recorded: {error}"))?;
-    cursor.head = Some(frozen);
+        .map_err(|error| format!("a paused stream could not be recorded: {error}"))?;
+    cursor.head = Some(paused);
     cursor.reader.stop();
     Ok(())
 }

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use mutation_log::Operation;
 
 use super::engine::{list_streams, turn_lock};
-use super::{cited, database::held_birth, Ctx, SyncDatabase};
+use super::{cited, database::held_creation, Ctx, SyncDatabase};
 use crate::host::Host;
 use crate::log_sync::relay::RelayClient;
 
@@ -36,12 +36,12 @@ pub(crate) async fn erase_copy(host: &Host, selector: Option<&str>) -> Result<St
         .ok_or("the database is not open on this node")?;
     let base = crate::log_sync::database_relay_url_by_id(host, &id)
         .ok_or("no relay is configured for this database")?;
-    let birth = held_birth(host, &database)
+    let creation = held_creation(host, &database)
         .await?
-        .ok_or("this node holds no birth of the database")?;
+        .ok_or("this node holds no creation of the database")?;
     let ctx = Ctx {
         host,
-        target: Arc::new(SyncDatabase::of(host, &database, birth)?),
+        target: Arc::new(SyncDatabase::of(host, &database, creation)?),
     };
     if !ctx.may(Operation::DepositSegment) {
         return Err("this node does not own the database; it cannot erase its relay copy".into());
@@ -59,7 +59,7 @@ pub(crate) async fn erase_copy(host: &Host, selector: Option<&str>) -> Result<St
         if streams.is_empty() {
             return Ok(());
         }
-        client.reset(&id, &ctx.publisher_hex, &streams).await
+        client.reset(&id, &ctx.owner_hex, &streams).await
     }
     .await;
     if let Err(error) = erased {

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use app_identity_crypto::SigningKey;
 use bytes::Bytes;
-use mutation_log::{DatabaseId, DeviceId, SignedEntry};
+use mutation_log::{DatabaseId, SignedEntry, StreamId};
 use relay_protocol::{
     BlobGet, BlobGetAnswer, BlobGetRequest, BlobPut, BlobPutRequest, BlobPutStage, Endpoint,
     LogAppend, LogAppendRequest, LogRead, LogReadRequest, LogStreams, LogStreamsRequest, LogTrim,
@@ -42,13 +42,13 @@ struct Failure {
     retryable: bool,
 }
 
-/// Signed relay client for one `(node_key, device_id)` caller and one database.
+/// Signed relay client for one `(signer, stream)` caller and one database.
 #[derive(Clone)]
 pub struct RelayClient {
     pub(crate) base: String,
     pub(crate) http: reqwest::Client,
     signing_key: SigningKey,
-    node_key_hex: String,
+    signer_hex: String,
     pub(crate) database_hex: String,
     device_hex: String,
 }
@@ -59,15 +59,15 @@ impl RelayClient {
         http: &reqwest::Client,
         actor: &Actor,
         database_id: DatabaseId,
-        device_id: DeviceId,
+        stream: StreamId,
     ) -> Self {
         Self {
             base: base.trim_end_matches('/').to_owned(),
             http: http.clone(),
             signing_key: actor.signing_key.clone(),
-            node_key_hex: actor.node_key_hex(),
+            signer_hex: actor.signer_hex(),
             database_hex: database_id.to_hex(),
-            device_hex: device_id.to_hex(),
+            device_hex: stream.to_hex(),
         }
     }
 
@@ -116,12 +116,12 @@ impl RelayClient {
         Ok(())
     }
 
-    /// One `log.trim` call for the snapshot entry at `writer_seq` of stream `device_hex`.
-    pub async fn trim(&self, device_hex: &str, writer_seq: u64) -> Result<LogTrimAnswer, String> {
+    /// One `log.trim` call for the snapshot entry at `seq` of stream `device_hex`.
+    pub async fn trim(&self, device_hex: &str, seq: u64) -> Result<LogTrimAnswer, String> {
         let request = LogTrimRequest {
             database_id: self.database_hex.clone(),
             stream: device_hex.to_owned(),
-            seq: writer_seq,
+            seq,
         };
         self.call::<LogTrim>(&request).await
     }
@@ -129,13 +129,13 @@ impl RelayClient {
     /// `log.read` of one device stream from `from_seq`.
     pub async fn read(
         &self,
-        writer_key: &str,
+        signer: &str,
         device_hex: &str,
         from_seq: u64,
     ) -> Result<Vec<SignedEntry>, String> {
         self.read_page(LogReadRequest {
             database_id: self.database_hex.clone(),
-            signer: Some(writer_key.to_owned()),
+            signer: Some(signer.to_owned()),
             stream: Some(device_hex.to_owned()),
             from_seq: Some(from_seq),
             cursor: None,
@@ -144,11 +144,11 @@ impl RelayClient {
         .await
     }
 
-    /// `log.read` of every device of `writer_key` from seq 1 (no `device_id`).
-    pub async fn read_writer(&self, writer_key: &str) -> Result<Vec<SignedEntry>, String> {
+    /// `log.read` of every device of `signer` from seq 1 (no `stream`).
+    pub async fn read_writer(&self, signer: &str) -> Result<Vec<SignedEntry>, String> {
         self.read_page(LogReadRequest {
             database_id: self.database_hex.clone(),
-            signer: Some(writer_key.to_owned()),
+            signer: Some(signer.to_owned()),
             limit: Some(READ_LIMIT),
             ..LogReadRequest::default()
         })
@@ -171,9 +171,9 @@ impl RelayClient {
             .collect()
     }
 
-    /// `log.streams`: the device streams of `writer_key`, sorted by device id.
-    pub async fn streams(&self, writer_key: &str) -> Result<Vec<StreamHead>, String> {
-        self.list_streams(Some(writer_key)).await
+    /// `log.streams`: the device streams of `signer`, sorted by device id.
+    pub async fn streams(&self, signer: &str) -> Result<Vec<StreamHead>, String> {
+        self.list_streams(Some(signer)).await
     }
 
     pub(crate) async fn fence_streams(&self) -> Result<Vec<StreamHead>, String> {
@@ -184,10 +184,10 @@ impl RelayClient {
         Ok(streams)
     }
 
-    async fn list_streams(&self, writer_key: Option<&str>) -> Result<Vec<StreamHead>, String> {
+    async fn list_streams(&self, signer: Option<&str>) -> Result<Vec<StreamHead>, String> {
         let request = LogStreamsRequest {
             database_id: self.database_hex.clone(),
-            signer: writer_key.map(str::to_owned),
+            signer: signer.map(str::to_owned),
         };
         Ok(self.call::<LogStreams>(&request).await?.streams)
     }
@@ -195,21 +195,21 @@ impl RelayClient {
     /// A `blob.put` request of one stage for this client's database.
     pub(crate) fn blob_put_request(
         &self,
-        sha256: &str,
+        blob_id: &str,
         bytes: u64,
         stage: BlobPutStage,
     ) -> BlobPutRequest {
         BlobPutRequest {
             database_id: self.database_hex.clone(),
-            sha256: sha256.to_owned(),
+            blob_id: blob_id.to_owned(),
             bytes,
             stage,
         }
     }
 
     /// `blob.put` begin, presigned upload, commit.
-    pub async fn blob_put(&self, sha256: &str, body: Bytes) -> Result<(), String> {
-        self.blob_put_timed(sha256, Arc::from(body.as_ref()))
+    pub async fn blob_put(&self, blob_id: &str, body: Bytes) -> Result<(), String> {
+        self.blob_put_timed(blob_id, Arc::from(body.as_ref()))
             .await
             .map(|_| ())
     }
@@ -217,18 +217,18 @@ impl RelayClient {
     /// [`Self::blob_put`] with the time of each stage and every try of the upload.
     pub async fn blob_put_timed(
         &self,
-        sha256: &str,
+        blob_id: &str,
         body: Arc<[u8]>,
     ) -> Result<BlobPutTiming, String> {
         let size = body.len() as u64;
         let started = Instant::now();
         let begin = self
-            .call::<BlobPut>(&self.blob_put_request(sha256, size, BlobPutStage::Begin))
+            .call::<BlobPut>(&self.blob_put_request(blob_id, size, BlobPutStage::Begin))
             .await?;
-        let begin_seconds = started.elapsed().as_secs_f64();
-        if begin.upload.is_none() && begin.sha256 == sha256 {
+        let begin_secs = started.elapsed().as_secs_f64();
+        if begin.upload.is_none() && begin.blob_id == blob_id {
             return Ok(BlobPutTiming {
-                begin_seconds,
+                begin_secs,
                 ..BlobPutTiming::default()
             });
         }
@@ -242,33 +242,33 @@ impl RelayClient {
                 size,
             )
             .await?;
-        let put_seconds = put_started.elapsed().as_secs_f64();
+        let put_secs = put_started.elapsed().as_secs_f64();
         let commit_started = Instant::now();
-        self.call::<BlobPut>(&self.blob_put_request(sha256, size, BlobPutStage::Commit))
+        self.call::<BlobPut>(&self.blob_put_request(blob_id, size, BlobPutStage::Commit))
             .await?;
         Ok(BlobPutTiming {
-            begin_seconds,
-            put_seconds,
-            commit_seconds: commit_started.elapsed().as_secs_f64(),
+            begin_secs,
+            put_secs,
+            commit_secs: commit_started.elapsed().as_secs_f64(),
             attempts,
         })
     }
 
     /// `blob.get`, then the presigned download into the file `dest` through the node's downloader
     /// ([`transfer::download_file`]). `dest` holds the blob, checked against `expect_size` and
-    /// `sha256`, when this returns `Ok`.
+    /// `blob_id`, when this returns `Ok`.
     pub async fn blob_get(
         &self,
-        sha256: &str,
+        blob_id: &str,
         expect_size: u64,
         dest: &Path,
     ) -> Result<BlobGetTiming, String> {
         let started = Instant::now();
-        let meta = self.blob_get_meta(sha256).await?;
-        let get_seconds = started.elapsed().as_secs_f64();
+        let meta = self.blob_get_meta(blob_id).await?;
+        let get_secs = started.elapsed().as_secs_f64();
         if meta.bytes != expect_size {
             return Err(format!(
-                "blob.get size differs from the uploaded blob for {sha256}"
+                "blob.get size differs from the uploaded blob for {blob_id}"
             ));
         }
         let download_started = Instant::now();
@@ -276,23 +276,23 @@ impl RelayClient {
             &self.base,
             &meta.url,
             &meta.headers,
-            sha256,
+            blob_id,
             expect_size,
             dest,
         )
         .await?;
         Ok(BlobGetTiming {
-            get_seconds,
-            download_seconds: download_started.elapsed().as_secs_f64(),
+            get_secs,
+            download_secs: download_started.elapsed().as_secs_f64(),
             attempts,
         })
     }
 
     /// The answer of `blob.get`: the presigned URL of the blob, its headers and its length.
-    pub(crate) async fn blob_get_meta(&self, sha256: &str) -> Result<BlobGetAnswer, String> {
+    pub(crate) async fn blob_get_meta(&self, blob_id: &str) -> Result<BlobGetAnswer, String> {
         let request = BlobGetRequest {
             database_id: self.database_hex.clone(),
-            sha256: sha256.to_owned(),
+            blob_id: blob_id.to_owned(),
         };
         self.call::<BlobGet>(&request).await
     }
@@ -358,7 +358,7 @@ impl RelayClient {
         relay_protocol::sign_request_headers(
             &self.signing_key,
             &SignInput {
-                signer: &self.node_key_hex,
+                signer: &self.signer_hex,
                 stream: &self.device_hex,
                 database_id: &self.database_hex,
                 path,

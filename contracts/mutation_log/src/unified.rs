@@ -20,7 +20,7 @@ use app_identity_crypto::{SigningKey, VerifyingKey};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use crate::ids::{DatabaseId, EntryHash, Hex32, NodeKey};
+use crate::ids::{DatabaseId, EntryId, Hex32, NodeKey};
 use crate::labels::{is_label, label, LABEL_MAX};
 
 /// Why bytes are not a frame, or a frame was not made.
@@ -127,7 +127,7 @@ pub fn verify_labelled(frame: &[u8]) -> Result<Labelled<'_>, FrameError> {
 
 /// The id of an entry: `SHA-256(frame)`, over the exact bytes of the frame.
 #[must_use]
-pub fn entry_id(frame: &[u8]) -> EntryHash {
+pub fn entry_id(frame: &[u8]) -> EntryId {
     Hex32::from_bytes(Sha256::digest(frame).into())
 }
 

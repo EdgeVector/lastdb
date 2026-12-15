@@ -88,7 +88,7 @@ def write_before(device, folder, source, state):
         "records": {"g1": gamma_body("g1", "grp-y", "g1-two"), "g2": gamma_body("g2", "grp-x", "g2-one"),
                     "g3": None, "f1": gamma_body("f1", "grp-f", "f1-one")},
         "file": {"name": f"{NAME_MARK}.bin", "media_type": "application/x-proof", "size": len(content),
-                 "sha256": hashlib.sha256(content).hexdigest()},
+                 "content_sha256": hashlib.sha256(content).hexdigest()},
     }
     require(device.snapshot() == state, "the home does not hold what it was given")
     require(gamma_view(device, folder) == gamma, "the home does not read its alternate keys and file")

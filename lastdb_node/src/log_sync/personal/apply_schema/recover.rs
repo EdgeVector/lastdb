@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use fold_db::fold_db_core::mutation_manager::ReplayStamp;
 use fold_db::schema::types::{KeyValue, Mutation, Schema};
-use mutation_log::{EntryHash, EntryHeader, SealOpener, SignedEntry, StreamKind};
+use mutation_log::{EntryHeader, EntryId, SealOpener, SignedEntry, StreamKind};
 
 use super::super::apply::{failed, stamp_of};
 use super::super::body::{self, Change, RecordChange, RecordFile};
@@ -48,7 +48,7 @@ pub(super) struct Candidate {
     pub(super) file_sha256: Option<String>,
     pub(super) record: RecordChange,
     /// The member proposal this owner write accepts. Its signer is the writer of the record.
-    pub(super) accepted: Option<EntryHash>,
+    pub(super) accepted: Option<EntryId>,
     pub(super) spooled_file: Option<PathBuf>,
     pub(super) snapshot_covered: bool,
 }
@@ -212,7 +212,7 @@ async fn name_proposers(
     ctx: &Ctx<'_>,
     candidates: &mut BTreeMap<ReplayStamp, Candidate>,
 ) -> Result<(), String> {
-    let accepted: Vec<EntryHash> = candidates.values().filter_map(|c| c.accepted).collect();
+    let accepted: Vec<EntryId> = candidates.values().filter_map(|c| c.accepted).collect();
     if accepted.is_empty() {
         return Ok(());
     }
@@ -220,7 +220,7 @@ async fn name_proposers(
     for candidate in candidates.values_mut() {
         let cited = candidate.accepted.and_then(|id| proposals.get(&id));
         if let Some(meta) = cited.filter(|meta| meta.proposal) {
-            candidate.record.mutation.writer = Some(meta.position.node_key.to_hex());
+            candidate.record.mutation.writer = Some(meta.position.signer.to_hex());
         }
     }
     Ok(())
@@ -237,8 +237,8 @@ async fn collect_from_relay(
     let streams: Vec<&RelayStream> = listed_streams
         .iter()
         .filter(|s| {
-            !(s.is(&ctx.publisher_hex, &ctx.birth_device_hex)
-                || s.is(&ctx.publisher_hex, &ctx.snapshot_device_hex))
+            !(s.is(&ctx.owner_hex, &ctx.creation_device_hex)
+                || s.is(&ctx.owner_hex, &ctx.snapshot_device_hex))
         })
         .collect();
     let names: Vec<String> = streams.iter().map(|s| s.row()).collect();
@@ -341,9 +341,9 @@ pub(super) fn consider_entry(
     if record.mutation.schema_name != scope.target.name {
         return;
     }
-    let by_owner = header.node_key == ctx.owner_key();
+    let by_owner = header.signer == ctx.owner_key();
     if !by_owner {
-        record.mutation.writer = Some(header.node_key.to_hex());
+        record.mutation.writer = Some(header.signer.to_hex());
     }
     let accepted = body.incorporated_from.filter(|_| by_owner);
     let file_marker = match &record.file {

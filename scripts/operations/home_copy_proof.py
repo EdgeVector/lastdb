@@ -361,7 +361,7 @@ def cloud_first_start(args, previous, work):
             catch_up = (sync.get("databases") or {}).get(new.database, {}).get("catch_up")
             require(catch_up is None and not (new.log_dir() / "restore-pending").exists(),
                     f"the erase left a catch-up mark on the copied home: {catch_up!r}")
-            erased = f"erased; relay now holds {replaced}; snapshot seq {report.get('snapshot_seq')}"
+            erased = f"erased; relay now holds {replaced}; snapshot seq {report.get('seq')}"
         require(published, "the new home did not publish its first snapshot")
         try:
             third.restore(phrase)

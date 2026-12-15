@@ -93,7 +93,7 @@ def base(a, b, phrase, rows):
     b.start()
     same((a, b), rows, BASE, "K0", check=False)
     print(f"K0. base: A wrote {len(rows)} records with no key value; B restored "
-          f"from the phrase (snapshot {restored['snapshot']['snapshot_seq']}, {restored['replayed']} entries "
+          f"from the phrase (snapshot {restored['snapshot']['seq']}, {restored['replayed']} entries "
           f"replayed) and reads the same through `bucket`", flush=True)
 
 
@@ -162,7 +162,7 @@ def snapshot_in_fill(a, attempt):
     report = a.snapshot_now()
     states = key_states(a)
     filling = {name: state for name, state in states.items() if state["state"] == "filling"}
-    return reads, report, filling, round((time.monotonic() - asked) * 1000), a.checkpoint()["writer_seq"]
+    return reads, report, filling, round((time.monotonic() - asked) * 1000), a.checkpoint()["seq"]
 
 
 def restored_in_fill(a, c, phrase, rows):
@@ -176,7 +176,7 @@ def restored_in_fill(a, c, phrase, rows):
         clean(a, rows, len(reads), "K4 repeat")
     require(filling, f"no snapshot of {ATTEMPTS} was taken during a fill: raise COUNT")
     restored = c.restore(phrase)
-    require(restored["snapshot"] and restored["snapshot"]["snapshot_seq"] == report["snapshot_seq"]
+    require(restored["snapshot"] and restored["snapshot"]["seq"] == report["seq"]
             and restored["replayed"] == 0, f"C did not restore from the snapshot alone: {restored!r}")
     c.start()
     first = key_states(c)
@@ -184,22 +184,22 @@ def restored_in_fill(a, c, phrase, rows):
     require(seen, f"C shows no fill of its own after the restore: its first report was {first!r}")
     counts = same((c, a), rows, reads, "K4", cli=True)
     print(f"K4. snapshot during a fill: A marked {len(reads)} fields in one update; {snapshot_ms} ms later "
-          f"snapshot {report['snapshot_seq']} was on the relay and A still reported {filling!r}. C restored from "
+          f"snapshot {report['seq']} was on the relay and A still reported {filling!r}. C restored from "
           f"it and replayed {restored['replayed']} entries; its first report showed {seen!r}; it finished the "
           f"fill and reads the same as A through {len(reads)} keys; `lastdb admin alternate-keys check` exits 0 "
           f"on both: {counts['device-c']}", flush=True)
     return reads, {"attempts": attempt + 1, "snapshot_ms": snapshot_ms, "a_filling_after_snapshot": filling,
-                   "snapshot_seq": report["snapshot_seq"], "update_seq": update_seq,
+                   "seq": report["seq"], "update_seq": update_seq,
                    "c_first_report": first, "index": counts["device-c"]}
 
 
 def restored_after_fill(a, d, phrase, rows, reads, before):
     """K5. D restores from a snapshot A took after the fill: the entries are there, and no key work."""
     report = a.snapshot_now()
-    require(report["snapshot_seq"] > before and report["uploaded_files"] > 0,
+    require(report["seq"] > before and report["uploaded_files"] > 0,
             f"A published no new snapshot after the fill: {report!r}")
     restored = d.restore(phrase)
-    require(restored["snapshot"]["snapshot_seq"] == report["snapshot_seq"] and restored["replayed"] == 0,
+    require(restored["snapshot"]["seq"] == report["seq"] and restored["replayed"] == 0,
             f"D did not restore from the snapshot alone: {restored!r}")
     d.start()
     first = key_states(d)
@@ -208,11 +208,11 @@ def restored_after_fill(a, d, phrase, rows, reads, before):
             and not reply["work"], f"D had key work after the restore: {first!r}, {reply['work']!r}")
     count = whole(d, reply, code, rows, len(reads), "K5")
     same((d,), rows, reads, "K5", check=False)
-    print(f"K5. snapshot after the fill: A had no key work left; snapshot {report['snapshot_seq']} uploaded "
+    print(f"K5. snapshot after the fill: A had no key work left; snapshot {report['seq']} uploaded "
           f"{report['uploaded_files']} files though A signed no entry since the one before. D restored from it and "
           f"replayed 0 entries. At its first report every key was ready, the store held no key work, and `lastdb "
           f"admin alternate-keys check` exited 0 with every row there: {count}. D reads the same as A", flush=True)
-    return {"snapshot_seq": report["snapshot_seq"], "uploaded_files": report["uploaded_files"], "index": count}
+    return {"seq": report["seq"], "uploaded_files": report["uploaded_files"], "index": count}
 
 
 def late_device(relay, a, b, rows, reads, update_seq):
@@ -249,10 +249,10 @@ def prove_keys(relay, a, b, c, d):
     reads, fill = timed("snapshot_in_fill", restored_in_fill, a, c, phrase, rows)
     report["snapshot_in_fill"] = fill
     report["snapshot_after_fill"] = timed(
-        "snapshot_after_fill", restored_after_fill, a, d, phrase, rows, reads, fill["snapshot_seq"])
+        "snapshot_after_fill", restored_after_fill, a, d, phrase, rows, reads, fill["seq"])
     report["late_device"] = timed("late_device", late_device, relay, a, b, rows, reads, fill["update_seq"])
-    report["seconds"] = seconds | {"all": round(time.monotonic() - began)}
-    print(f"   seconds of each step: {report['seconds']}", flush=True)
+    report["secs"] = seconds | {"all": round(time.monotonic() - began)}
+    print(f"   seconds of each step: {report['secs']}", flush=True)
     summarize(report, len(rows), len(reads))
     return report
 
@@ -269,7 +269,7 @@ def summarize(report, records, keys):
         f"fill:** after {fill['attempts']} attempt(s) A still reported {sorted(fill['a_filling_after_snapshot'])} "
         f"filling once the snapshot was on the relay; C restored from it with no entry to replay, finished the "
         f"fill and equals A. **Snapshot after the fill:** D restored "
-        f"snapshot {after['snapshot_seq']}, replayed no entry, had every key ready and no key work at its first report, "
+        f"snapshot {after['seq']}, replayed no entry, had every key ready and no key work at its first report, "
         f"and equals A. B, stopped before the "
         f"last update, started afterwards and equals A (the relay had dropped the update: "
-        f"{report['late_device']['update_dropped_from_relay']}). Seconds of each step: {report['seconds']}.\n")
+        f"{report['late_device']['update_dropped_from_relay']}). Seconds of each step: {report['secs']}.\n")

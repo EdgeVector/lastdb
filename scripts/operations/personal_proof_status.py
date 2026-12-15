@@ -6,7 +6,7 @@ node recorded when it published or installed that snapshot, with no call to the 
     Snapshot: <local time>, <N> files, <size>, on <relay origin>, covers this device through entry <seq>
 
 After a sweep (the relay dropped every stored file that the newest snapshot and the entries after it do
-not name), one more line says what the relay holds, from the `cloud_sync.reclaim` object:
+not name), one more line says what the relay holds, from the `cloud_sync.sweep` object:
 
     Cloud storage: <N> files, <size> on the relay after the last sweep (the snapshot it kept: <N> files, <size>)
 
@@ -75,7 +75,7 @@ def size_text(length):
 def line_for(snapshot):
     when = datetime.fromtimestamp(snapshot["taken_at_ms"] // 1000).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
     return (f"Snapshot: {when}, {snapshot['files']} files, {size_text(snapshot['bytes'])}, on {snapshot['relay']}, "
-            f"covers this device through entry {snapshot['through_seq']}")
+            f"covers this device through entry {snapshot['last_seq']}")
 
 
 def snapshot_lines(device):
@@ -91,26 +91,26 @@ def snapshot_lines(device):
 
 
 def swept(device, snapshot_seq, seconds=150):
-    """The `cloud_sync.reclaim` object of /api/status once the sweep that follows snapshot `snapshot_seq` is done.
+    """The `cloud_sync.sweep` object of /api/status once the sweep that follows snapshot `snapshot_seq` is done.
 
     After a snapshot is named and trimmed, the next sync turns drop every stored file that the snapshot and the
     entries after it do not name. The object names the snapshot the last finished sweep kept.
     """
     def probe():
         sync = device.sync_status()
-        reclaim = sync.get("reclaim") if isinstance(sync, dict) else None
-        return reclaim if reclaim and reclaim.get("snapshot_seq") == snapshot_seq else None
+        reclaim = sync.get("sweep") if isinstance(sync, dict) else None
+        return reclaim if reclaim and reclaim.get("seq") == snapshot_seq else None
     return wait(f"{device.name} to sweep the relay after snapshot {snapshot_seq}", probe, seconds=seconds)
 
 
-def reclaim_now(device):
-    """`lastdb cloud reclaim --wait`: ask the running daemon for a sweep now. Returns its report."""
-    return device.run(["cloud", "reclaim", "--wait"],
+def sweep_now(device):
+    """`lastdb cloud sweep --wait`: ask the running daemon for a sweep now. Returns its report."""
+    return device.run(["cloud", "sweep", "--wait"],
                       env={"LASTDB_SOCKET_PATH": str(device.node.socket), "LASTDB_HOME": str(device.node.home)})
 
 
 def storage_line(reclaim):
-    """The cloud storage line of `lastdb status` for a `cloud_sync.reclaim` object."""
+    """The cloud storage line of `lastdb status` for a `cloud_sync.sweep` object."""
     return (f"Cloud storage: {reclaim['cloud_files']} files, {size_text(reclaim['cloud_bytes'])} on the relay after the "
             f"last sweep (the snapshot it kept: {reclaim['snapshot_files']} files, {size_text(reclaim['snapshot_bytes'])})")
 
@@ -124,7 +124,7 @@ def prove_none_yet(device):
         f"fresh: {snapshot!r}",
     )
     require(snapshot_lines(device) == [NONE_YET], f"fresh status lines: {snapshot_lines(device)!r}")
-    reclaim = device.sync_status()["reclaim"]
+    reclaim = device.sync_status()["sweep"]
     require(all(value is None for value in reclaim.values()), f"fresh: a sweep is reported: {reclaim!r}")
     require(not any(line.startswith("Cloud storage:") for line in status_lines(device)), "fresh: a cloud storage line")
     print("15. a fresh home says 'Snapshot: none yet' in `lastdb status` and state none in /api/status", flush=True)
@@ -136,8 +136,8 @@ def prove_taken(device, report, entry, relay, state):
     snapshot = snapshot_object(device)
     own = {position["stream"]: position["seq"] for position in signed["through"]}
     expected = {"state": state, "taken_at_ms": signed["time"], "files": report["files"],
-                "bytes": report["snapshot_bytes"], "relay": relay.url, "manifest_sha256": signed["manifest_sha256"],
-                "through_seq": own.get(device.device_id(), 0), "snapshot_seq": seq, "streams": len(signed["through"]),
+                "bytes": report["snapshot_bytes"], "relay": relay.url, "manifest_blob_id": signed["manifest_blob_id"],
+                "last_seq": own.get(device.device_id(), 0), "seq": seq, "streams": len(signed["through"]),
                 "message": None}
     require(snapshot == expected, f"{device.name}: status object {snapshot!r}, expected {expected!r}")
     require(snapshot_lines(device) == [line_for(expected)], f"{device.name}: status lines {snapshot_lines(device)!r}")
@@ -147,7 +147,7 @@ def prove_taken(device, report, entry, relay, state):
 def prove_installed(device, published):
     """A device restored from the snapshot reports the same snapshot, as installed."""
     snapshot = snapshot_object(device)
-    expected = {**published, "state": "installed", "through_seq": 0}
+    expected = {**published, "state": "installed", "last_seq": 0}
     require(snapshot == expected, f"{device.name}: installed status {snapshot!r}, expected {expected!r}")
     require(snapshot_lines(device) == [line_for(expected)], f"{device.name}: status lines {snapshot_lines(device)!r}")
 

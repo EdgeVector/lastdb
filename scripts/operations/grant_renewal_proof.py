@@ -181,7 +181,7 @@ def main():
     parser.add_argument("--period-ms", type=int, default=60_000)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    nodes = [Member(name, args, args.output) for name in ("publisher", "member")]
+    nodes = [Member(name, args, args.output) for name in ("owner", "member")]
     proposals, failure = {}, None
     try:
         for node in nodes:
