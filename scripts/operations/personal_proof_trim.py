@@ -41,11 +41,6 @@ from personal_proof_snapshot import (
 from personal_proof_status import swept
 from record_runs import require
 
-try:
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-except ImportError:  # pragma: no cover - the runner image has it
-    Ed25519PrivateKey = None
-
 BEHIND = "behind history that the relay dropped after a snapshot"
 _RELAY_METRICS_LOCK = threading.Lock()
 _RELAY_METRICS_LIMIT = 2048

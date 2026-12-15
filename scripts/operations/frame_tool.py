@@ -96,6 +96,11 @@ def sign_request(key, device_id, database, path, body, issued_at, nonce):
                                   "path": path, "body": body, "issued_at_secs": issued_at, "nonce": nonce}})["headers"]
 
 
+def node_key(key):
+    """The node key (64 hex) of the Ed25519 seed `key`, as the node and the relay name it."""
+    return _ask({"node_key": bytes(key).hex()})["node_key"]
+
+
 def entries_in(data):
     """The views of the signed entries that some bytes hold: a stored row of a relay, a `log/read`
     answer, or the bytes of a log segment. Other bytes (a sealed file, a manifest, a segment item)

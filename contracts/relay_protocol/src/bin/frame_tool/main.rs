@@ -15,6 +15,8 @@
 //!   signature that does not verify (`mutation_log::refused_frames`).
 //! - `{"sign_request": {...}}`: `{"headers": {...}}`, the headers of a signed relay request
 //!   (`relay_protocol::sign_request_headers`).
+//! - `{"node_key": "<64 hex of an Ed25519 seed>"}`: `{"node_key": "<64 hex>"}`, the node key
+//!   of that seed, as the node and the relay name it.
 //!
 //! Ids and keys are 64 hex characters; bytes are base64url without padding. A script gives the
 //! random bytes and the time, which this crate may not draw.
@@ -55,6 +57,8 @@ enum Asked {
     ChangeSignature(String),
     /// One relay request to sign.
     SignRequest(Box<SignRequest>),
+    /// The Ed25519 seed whose node key is asked.
+    NodeKey(Hex32),
 }
 
 /// A direct data entry to sign, and its place on a stream.
@@ -99,6 +103,11 @@ struct SignRequest {
 #[derive(Serialize)]
 struct SignedHeaders {
     headers: BTreeMap<&'static str, String>,
+}
+
+#[derive(Serialize)]
+struct NodeKeyOf {
+    node_key: String,
 }
 
 #[derive(Serialize)]
@@ -226,6 +235,12 @@ fn answer(input: &str) -> Result<String, String> {
             })
         }
         Asked::SignRequest(request) => serde_json::to_string(&sign_request(&request)),
+        Asked::NodeKey(seed) => {
+            let key = SigningKey::from_bytes(seed.as_bytes());
+            serde_json::to_string(&NodeKeyOf {
+                node_key: NodeKey::from_bytes(key.verifying_key().to_bytes()).to_hex(),
+            })
+        }
     }
     .map_err(|error| error.to_string())
 }

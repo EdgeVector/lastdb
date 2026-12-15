@@ -33,7 +33,7 @@ fn text<'a>(vector: &'a Value, member: &str) -> &'a str {
 
 fn bytes(vector: &Value, member: &str) -> Vec<u8> {
     let hex = text(vector, member).as_bytes();
-    assert!(hex.len() % 2 == 0, "`{member}` is not hex");
+    assert!(hex.len().is_multiple_of(2), "`{member}` is not hex");
     hex.chunks(2)
         .map(|pair| {
             let digits = std::str::from_utf8(pair).expect("hex is ASCII");
