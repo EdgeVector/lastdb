@@ -54,7 +54,12 @@ def main() -> int:
         ["app", "review", str(issue), "--json", "--env", "prod", "--channel", "stable"],
     )
     if CATALOG_UNAVAILABLE in review.stderr:
-        raise SystemExit(f"app review did not read the signed rank of prod/stable: {review.stderr!r}")
+        # Until apps publish for the current app API version, PROD serves no signed rank under it.
+        if "HTTP absent" not in review.stderr:
+            raise SystemExit(f"app review did not read the signed rank of prod/stable: {review.stderr!r}")
+        note = review.stderr.strip().splitlines()[-1]
+        print(f"app review: catalog not checked. The PROD stable rank is absent: {note}", flush=True)
+        summary["review_catalog"] = f"not checked: {note}"
     findings = json.loads(review.stdout)
     if not isinstance(findings, list) or not findings or not findings[0].get("findings"):
         raise SystemExit(f"review returned no findings: {review.stdout!r}")

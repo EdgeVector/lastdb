@@ -213,6 +213,9 @@ pub(super) fn exit_status_for(error: &str) -> i32 {
 /// ends with a contract code in parentheses (`uds_client::describe`) keeps that code; a missing
 /// app is `not_found`; any other failure is `invalid_request`.
 pub(super) fn print_json_failure(error: &str) {
+    if crate::uds_client::JSON_PRINTED.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     let code = error
         .strip_suffix(')')
         .and_then(|head| head.rsplit_once(" ("))

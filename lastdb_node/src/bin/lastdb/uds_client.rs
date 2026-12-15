@@ -312,7 +312,13 @@ pub(crate) fn describe(error: &Error) -> String {
     text
 }
 
+/// Set once a command printed its JSON document. A failure after that (a plan that waits for
+/// consent) keeps that one document on stdout and does not add the error envelope.
+pub(crate) static JSON_PRINTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 pub(crate) fn print_pretty_json<T: Serialize + ?Sized>(value: &T) {
+    JSON_PRINTED.store(true, std::sync::atomic::Ordering::Relaxed);
     println!(
         "{}",
         serde_json::to_string_pretty(value).unwrap_or_default()

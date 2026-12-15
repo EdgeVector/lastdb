@@ -375,7 +375,8 @@ def errors(app, tag, kept=False):
                      {"schema": ITEM, "key": {"hash": name}})
     codes = [(page.get("error") or {}).get("code") for page in pages]
     require(codes == ["schema_absent", "invalid_request", None]
-            and all(set(page["error"]) == {"code", "message"} and page["error"]["message"] for page in pages[:2]),
+            and all(set(page["error"]) == {"code", "message", "retryable"} and page["error"]["message"]
+                    and page["error"]["retryable"] is False for page in pages[:2]),
             f"a refused read did not carry its own error in the one shape: {pages!r}")
 
 
