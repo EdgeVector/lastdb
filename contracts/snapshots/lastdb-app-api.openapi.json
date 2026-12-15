@@ -1062,6 +1062,13 @@
             },
             "type": "array"
           },
+          "next_cursor": {
+            "description": "Null when the list is whole, the only answer today. A later node may page this list:\na reader that finds a cursor sends it back as `cursor` until this is null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "ok": {
             "type": "boolean"
           },
@@ -1077,7 +1084,8 @@
           "ok",
           "user_hash",
           "database_id",
-          "members"
+          "members",
+          "next_cursor"
         ],
         "type": "object"
       },
@@ -1222,6 +1230,13 @@
             },
             "type": "array"
           },
+          "next_cursor": {
+            "description": "Null when the list is whole, the only answer today. A later node may page this list:\na reader that finds a cursor sends it back as `cursor` until this is null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "ok": {
             "type": "boolean"
           },
@@ -1232,7 +1247,8 @@
         "required": [
           "ok",
           "user_hash",
-          "databases"
+          "databases",
+          "next_cursor"
         ],
         "type": "object"
       },
@@ -1367,14 +1383,42 @@
                 "type": "null"
               },
               {
-                "type": "integer"
+                "additionalProperties": true,
+                "properties": {
+                  "kind": {
+                    "const": "http"
+                  },
+                  "status": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "status"
+                ],
+                "type": "object"
               },
               {
-                "enum": [
-                  "no_credentials"
+                "additionalProperties": true,
+                "properties": {
+                  "kind": {
+                    "const": "failure"
+                  },
+                  "reason": {
+                    "enum": [
+                      "no_credentials"
+                    ],
+                    "type": "string",
+                    "x-lastdb-open": true
+                  }
+                },
+                "required": [
+                  "kind",
+                  "reason"
                 ],
-                "type": "string",
-                "x-lastdb-open": true
+                "type": "object"
               }
             ]
           }
@@ -1393,6 +1437,13 @@
           "database_id": {
             "type": "string"
           },
+          "next_cursor": {
+            "description": "Null when the list is whole, the only answer today. A later node may page this list:\na reader that finds a cursor sends it back as `cursor` until this is null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "ok": {
             "type": "boolean"
           },
@@ -1410,7 +1461,8 @@
           "ok",
           "user_hash",
           "database_id",
-          "urls"
+          "urls",
+          "next_cursor"
         ],
         "type": "object"
       },
@@ -1935,9 +1987,14 @@
         "properties": {
           "error": {
             "$ref": "#/components/schemas/Error"
+          },
+          "kind": {
+            "const": "error",
+            "description": "Always `error`. It tells a refusal apart from the other kinds of a read result."
           }
         },
         "required": [
+          "kind",
           "error"
         ],
         "type": "object"
@@ -2879,7 +2936,7 @@
         "x-lastdb-open": true
       },
       "Range": {
-        "description": "One of the range forms. The first three take text and serve the primary key; the first also reads every record under one value of a field marked as an alternate key. The others serve a field marked as an alternate key or as sorted, and take lists of typed values. Any other combination is refused: the request is HTTP 400 invalid_request. JSON null for prefix, start, or end is not one of these forms and is refused.",
+        "description": "One of the range forms, named by its required `kind`. all, prefix and bounds take text and serve the primary key; all also reads every record under one value of a field marked as an alternate key. sorted, field_prefix, field_from and field_until serve a field marked as an alternate key or as sorted, and take lists of typed values. Any other kind or member is refused: the request is HTTP 400 invalid_request. JSON null for prefix, start, or end is refused.",
         "oneOf": [
           {
             "$ref": "#/components/schemas/RangeAll"
@@ -2910,9 +2967,14 @@
         "properties": {
           "hash": {
             "type": "string"
+          },
+          "kind": {
+            "const": "all",
+            "description": "Always `all`."
           }
         },
         "required": [
+          "kind",
           "hash"
         ],
         "type": "object"
@@ -2927,11 +2989,16 @@
           "hash": {
             "type": "string"
           },
+          "kind": {
+            "const": "bounds",
+            "description": "Always `bounds`."
+          },
           "start": {
             "type": "string"
           }
         },
         "required": [
+          "kind",
           "hash",
           "start",
           "end"
@@ -2951,6 +3018,10 @@
           "hash": {
             "type": "string"
           },
+          "kind": {
+            "const": "field_from",
+            "description": "Always `field_from`."
+          },
           "start": {
             "items": {
               "$ref": "#/components/schemas/OrderValue"
@@ -2959,6 +3030,7 @@
           }
         },
         "required": [
+          "kind",
           "start"
         ],
         "type": "object"
@@ -2970,6 +3042,10 @@
           "hash": {
             "type": "string"
           },
+          "kind": {
+            "const": "field_prefix",
+            "description": "Always `field_prefix`."
+          },
           "prefix": {
             "items": {
               "$ref": "#/components/schemas/OrderValue"
@@ -2978,6 +3054,7 @@
           }
         },
         "required": [
+          "kind",
           "prefix"
         ],
         "type": "object"
@@ -2994,9 +3071,14 @@
           },
           "hash": {
             "type": "string"
+          },
+          "kind": {
+            "const": "field_until",
+            "description": "Always `field_until`."
           }
         },
         "required": [
+          "kind",
           "end"
         ],
         "type": "object"
@@ -3008,11 +3090,16 @@
           "hash": {
             "type": "string"
           },
+          "kind": {
+            "const": "prefix",
+            "description": "Always `prefix`."
+          },
           "prefix": {
             "type": "string"
           }
         },
         "required": [
+          "kind",
           "hash",
           "prefix"
         ],
@@ -3020,8 +3107,16 @@
       },
       "RangeSorted": {
         "additionalProperties": false,
-        "description": "Every record, in the order of a field marked as sorted. An empty object: a sorted field takes no hash.",
-        "properties": {},
+        "description": "Every record, in the order of a field marked as sorted. A sorted field takes no hash.",
+        "properties": {
+          "kind": {
+            "const": "sorted",
+            "description": "Always `sorted`."
+          }
+        },
+        "required": [
+          "kind"
+        ],
         "type": "object"
       },
       "ReadByKey": {
@@ -3050,6 +3145,10 @@
             "description": "Return keys instead of records. Omit it for false.",
             "type": "boolean"
           },
+          "kind": {
+            "const": "key",
+            "description": "Always `key`: a read by one key."
+          },
           "limit": {
             "description": "Page size. Omit it for 100. Values above 1000 are capped at 1000.",
             "minimum": 0,
@@ -3066,6 +3165,7 @@
           }
         },
         "required": [
+          "kind",
           "schema",
           "key"
         ],
@@ -3094,6 +3194,10 @@
             "description": "Return keys instead of records. Omit it for false.",
             "type": "boolean"
           },
+          "kind": {
+            "const": "range",
+            "description": "Always `range`: a read by a range."
+          },
           "limit": {
             "description": "Page size. Omit it for 100. Values above 1000 are capped at 1000.",
             "minimum": 0,
@@ -3113,13 +3217,14 @@
           }
         },
         "required": [
+          "kind",
           "schema",
           "range"
         ],
         "type": "object"
       },
       "ReadItem": {
-        "description": "One read: by one key, by a range, or a list of the schema's primary keys. A body that matches none of these forms (no key and no range without keys_only, a key and a range together, or a key list that sets via, file, or file_dir) is refused: the whole request is HTTP 400 invalid_request. A keyed cursor is URL-safe base64 with no padding. A key-list cursor is a storage key. Both are opaque strings.",
+        "description": "One read, named by its required `kind`: key (by one key), range (by a range) or key_list (a list of the schema's primary keys). A read with another kind, or with a member its form does not have, is refused: the whole request is HTTP 400 invalid_request. A keyed cursor is URL-safe base64 with no padding. A key-list cursor is a storage key. Both are opaque strings.",
         "oneOf": [
           {
             "$ref": "#/components/schemas/ReadByKey"
@@ -3143,12 +3248,9 @@
           "database": {
             "$ref": "#/components/schemas/DatabaseName"
           },
-          "keys_only": {
-            "description": "Must be true. This form lists primary keys.",
-            "enum": [
-              true
-            ],
-            "type": "boolean"
+          "kind": {
+            "const": "key_list",
+            "description": "Always `key_list`: a list of the schema's primary keys."
           },
           "limit": {
             "description": "Page size. Omit it for 100. Values above 1000 are capped at 1000. Zero is invalid_request on this item.",
@@ -3162,8 +3264,8 @@
           }
         },
         "required": [
-          "schema",
-          "keys_only"
+          "kind",
+          "schema"
         ],
         "type": "object"
       },
@@ -3177,6 +3279,10 @@
             },
             "type": "array"
           },
+          "kind": {
+            "const": "keys",
+            "description": "Always `keys`."
+          },
           "next_cursor": {
             "description": "Null when this is the last page. A schema key list uses a storage key. A keyed read uses URL-safe base64.",
             "type": [
@@ -3186,6 +3292,7 @@
           }
         },
         "required": [
+          "kind",
           "keys",
           "next_cursor"
         ],
@@ -3195,6 +3302,10 @@
         "additionalProperties": true,
         "description": "One page of records returned for a `/app/v6/read` item.",
         "properties": {
+          "kind": {
+            "const": "records",
+            "description": "Always `records`."
+          },
           "next_cursor": {
             "description": "Null when this is the last page. Otherwise an opaque cursor.",
             "type": [
@@ -3210,6 +3321,7 @@
           }
         },
         "required": [
+          "kind",
           "records",
           "next_cursor"
         ],
@@ -3253,7 +3365,7 @@
         "type": "object"
       },
       "ReadResult": {
-        "description": "A records page, a keys page, or one item error.",
+        "description": "A records page, a keys page, or one item error, named by its required `kind`.",
         "oneOf": [
           {
             "$ref": "#/components/schemas/ReadRecordsPage"
@@ -3886,6 +3998,13 @@
             },
             "type": "array"
           },
+          "next_cursor": {
+            "description": "Null when the list is whole, the only answer today. A later node may page this list:\na reader that finds a cursor sends it back as `cursor` until this is null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "ok": {
             "type": "boolean"
           },
@@ -3906,6 +4025,7 @@
           "ok",
           "user_hash",
           "schemas",
+          "next_cursor",
           "count",
           "ready",
           "counts_included",
