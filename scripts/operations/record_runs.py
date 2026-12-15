@@ -99,20 +99,15 @@ RACED = definition("RecordRace", "Hash", FIELDS, field_keys=BY_BUCKET)
 
 
 def system_seed(node, schema, database_id=None):
-    """Seed a declared schema. A previous build (an unchecked `PreviousBuildNode`) from before the
-    `fields` map refuses the map; it then gets the same declaration in its old list form."""
+    """Seed a declared schema. A previous build (an unchecked `PreviousBuildNode`) that reports an
+    owner API version from before the `fields` map gets the same declaration in its old list form."""
     path = "/api/schemas/seed-system" if database_id is None else f"/api/databases/{database_id}/schemas/seed-system"
     request = v1.contract.build("SeedSystemSchemaRequest", isolated_copy=True, schema=schema)
-    if getattr(node, "contract_bound", True):
-        node.call(path, request)
-        return
-    try:
-        node.call(path, request)
-    except RuntimeError as error:
-        if not 400 <= getattr(error, "status", 0) < 500:
-            raise
-        from previous_build import old_list_form
-        node.call(path, {**request, "schema": old_list_form(schema)})
+    if not getattr(node, "contract_bound", True):
+        from previous_build import old_list_form, takes_list_form
+        if takes_list_form(node.socket):
+            request = {**request, "schema": old_list_form(schema)}
+    node.call(path, request)
 
 
 def install(node):

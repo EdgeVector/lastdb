@@ -110,8 +110,10 @@ SEED_PATH = "/api/schemas/seed-system"
 
 def seed_schema(node):
     """Seed the benchmark schema on either build of a comparison. The candidate takes the `fields`
-    map. A baseline from before it refuses the map; it then gets the old list form, which this
-    contract no longer has, so that request and its reply are not checked. Not measured."""
+    map. While the comparison baseline is a main build from before the map (the same owner API
+    version, so the version cannot tell them apart), that baseline refuses the map as an invalid
+    `fields` value; only that refusal gets the old list form, unchecked. Not measured. Once main
+    holds the map, no baseline refuses it and the old form goes."""
     request = seed_request()
     headers = {"Content-Type": "application/json", "X-LastDB-Client": "github-benchmark"}
     status, raw, _, _, _ = send_unix_request(node.socket, "POST", node.wire_path(SEED_PATH), request, headers,
@@ -119,7 +121,7 @@ def seed_schema(node):
     if status == 200:
         v1.contract.check_reply(v1.contract.operation_for("POST", SEED_PATH), status, json.loads(raw), request)
         return
-    if not 400 <= status < 500:
+    if status != 400 or b"fields" not in raw:
         raise RuntimeError(f"{SEED_PATH}: HTTP {status}: {raw[:600]!r}")
     refusal = raw[:600]
     old = {"isolated_copy": True, "schema": old_benchmark_schema()}

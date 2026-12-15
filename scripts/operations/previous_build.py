@@ -50,6 +50,30 @@ class PreviousBuildNode(Node):
         return result, elapsed, None
 
 
+# The owner API version of the pre-freeze batch, whose builds take a declaration as a `fields` map.
+# A build that reports a lower owner API version (`GET /api/version` `api_version`) takes the old
+# list form. Only proof tooling that speaks to such a released build sends that form.
+MAP_DECLARATION_API = 2
+
+
+def reported_api_version(socket):
+    """The owner API version a build reports, read without the contract under test."""
+    status, raw, _, _, _ = send_unix_request(socket, "GET", "/api/version", None,
+                                             {"X-LastDB-Client": "previous-build"}, timeout=60,
+                                             contract_check=False)
+    if status != 200:
+        raise RuntimeError(f"/api/version: HTTP {status}: {raw[:300]!r}")
+    version = json.loads(raw).get("api_version")
+    if type(version) is not int:
+        raise RuntimeError(f"/api/version names no api_version: {raw[:300]!r}")
+    return version
+
+
+def takes_list_form(socket):
+    """Whether the build behind `socket` predates the `fields` map declaration."""
+    return reported_api_version(socket) < MAP_DECLARATION_API
+
+
 # Each member of a declared field and the per-field map of the old list form that carries it.
 OLD_FIELD_MAPS = {"type": "field_types", "key": "field_keys", "description": "field_descriptions",
                   "classifications": "field_classifications", "interest_category": "field_interest_categories",
