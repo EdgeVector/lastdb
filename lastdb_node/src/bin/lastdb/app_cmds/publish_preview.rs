@@ -1,8 +1,8 @@
 //! Local preflight for a registry submission.
 
 use super::{
-    interface_publish::build_publish_payload, publish_tarball::create_source_tarball, registry,
-    PublishArgs,
+    interface_publish::build_publish_payload, print_pretty_json,
+    publish_tarball::create_source_tarball, registry, PublishArgs,
 };
 use lastdb_api::cli::app_outputs::{PreviewFailed, PreviewStage, PreviewTarball};
 use lastdb_api::tags::ConstFalse;
@@ -54,10 +54,7 @@ pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
     match validate(home, args) {
         Ok(report) => {
             if args.json {
-                println!(
-                    "{}",
-                    serde_json::to_string(&report).map_err(|e| e.to_string())?
-                );
+                print_pretty_json(&report);
             } else {
                 println!(
                     "Validated registry declaration, source tarball ({} bytes), and install plan for {}.",
@@ -69,15 +66,12 @@ pub(super) fn run(home: &Path, args: &PublishArgs) -> Result<(), String> {
         Err((stage, error)) => {
             let diagnostic = format!("{}: {error}", stage.as_str());
             if args.json {
-                let failed = PreviewFailed {
+                // One document: print_pretty_json sets JSON_PRINTED so Err skips the envelope.
+                print_pretty_json(&PreviewFailed {
                     error,
                     ok: ConstFalse,
                     stage,
-                };
-                println!(
-                    "{}",
-                    serde_json::to_string(&failed).map_err(|e| e.to_string())?
-                );
+                });
             }
             Err(diagnostic)
         }

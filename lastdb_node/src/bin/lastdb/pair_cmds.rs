@@ -205,11 +205,14 @@ fn print_json<T: Serialize>(value: T, json: bool) -> Result<(), String> {
     } else {
         serde_json::to_string_pretty(&value)
     };
+    // Keep compact JSON; still set JSON_PRINTED so Err skips the envelope.
+    crate::uds_client::JSON_PRINTED.store(true, std::sync::atomic::Ordering::Relaxed);
     println!("{}", text.map_err(|error| error.to_string())?);
     Ok(())
 }
 
 fn print_value<T: Serialize>(value: &T) -> Result<(), String> {
+    crate::uds_client::JSON_PRINTED.store(true, std::sync::atomic::Ordering::Relaxed);
     println!(
         "{}",
         serde_json::to_string(value).map_err(|error| error.to_string())?
