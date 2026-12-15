@@ -1889,6 +1889,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "portable_formats"
+version = "0.24.0"
+dependencies = [
+ "app_identity_crypto",
+ "base64",
+ "bip39",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 1.0.69",
+ "unified_crypto",
+ "zeroize",
+]
+
+[[package]]
 name = "potential_utf"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
