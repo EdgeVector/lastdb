@@ -345,7 +345,7 @@ without knowing it.
 
 <!-- contract: ErrorEnvelope -->
 ```json
-{ "error": { "code": "conflict", "message": "mutation 1: the record is at another revision", "index": 1, "reason": "revision" } }
+{ "error": { "code": "conflict", "message": "mutation 1: the record is at another revision", "retryable": false, "index": 1, "reason": "revision" } }
 ```
 
 - `key` is the address of the record. It is separate from the record body:
