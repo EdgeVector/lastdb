@@ -31,6 +31,7 @@ pub mod kv;
 pub mod layout;
 #[cfg(feature = "schema")]
 pub mod manifest;
+pub mod snapshot;
 #[cfg(feature = "schema")]
 mod stored;
 pub mod versions;

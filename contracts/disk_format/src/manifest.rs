@@ -95,6 +95,7 @@ pub fn disk_format_manifest() -> Value {
     document.insert("crypto_domains".into(), crypto::manifest_entries().into());
     document.insert("layout".into(), layout::manifest_entries().into());
     document.insert("kv".into(), kv::manifest_entries().into());
+    document.insert("snapshot".into(), crate::snapshot::manifest_section());
     document.insert("stored".into(), stored);
     document.insert("schemas".into(), schemas);
     Value::Object(document)

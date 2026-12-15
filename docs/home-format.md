@@ -1,4 +1,4 @@
-# The format 23 home
+# The format 24 home
 
 > **Non-normative guide.** The canonical machine-checked disk format contract lives
 > in [`contracts/disk_format/`](../contracts/disk_format/) (versions, binary headers,
@@ -21,6 +21,9 @@ built from those types and constants), and to format 19 on 2026-12-13 (the unuse
 Formats 21 to 23 (2026-12-14) are the unified protocol: 21 stores and sends signed entries as frames, 22 keeps
 the frame a build does not understand (`signed-log:share/held/*`), and 23 adds two LastDB versions to the signed
 header of a frame and the row of the versions read on each stream (`signed-log:share/versions/*`).
+Format 24 (2026-12-15) writes the same bytes as 23; the contract gained the snapshot tables
+(`contracts/disk_format/src/snapshot.rs`: the group of every kind of row and what a reader does with
+something unknown at each level) and the field offsets of the store descriptor.
 Older manifests may omit the version entirely. `vendor/laststore/README.md` describes the run-file
 engine internals.
 
@@ -116,11 +119,11 @@ not decided (`designs/one-database-type.md`, section 9).
                              relay, and how this node holds the read key (derived from its seed,
                              or given with the link it came by). `default_id` names the default one.
                              A row holds exactly these members; any other member is refused.
-                             `FORMAT` (2), `HOME_FORMAT` (23)
+                             `FORMAT` (2), `HOME_FORMAT` (24)
     <id>/                    one folder for every database, the default one included. The default
                              database, one this node made and one it received differ only in their ids
       data/                  the store
-        laststore-pack-node-v1   [S] 37 bytes: format=23, home=disk-run, cas=disk-cas
+        laststore-pack-node-v1   [S] 37 bytes: format=24, home=disk-run, cas=disk-cas
         disk-run/                    the record store, one laststore run home (opened logged)
           laststore-run-home-v2  [S] 64-byte clear descriptor: magic, home id, CRC
           CURRENT                [S] sealed list of the live runs, and the frontier
@@ -236,7 +239,7 @@ database's.
 
 ## Data an old build left
 
-A format 23 home is made new and filled by the one-time copy, so it holds no
+A format 24 home is made new and filled by the one-time copy, so it holds no
 file or row of an older build. Nothing in it is read in an older form: a schema
 with an `alternates` member in `record_keys` (even an empty one), a record, replay or spool row with an
 `alternates` member, a registry row with `spec`, a bare `reclaim-named.json`
@@ -583,7 +586,7 @@ Only the first one is the disk format; the complete canonical table lives in
 
 | Number | Where | What it versions |
 |---|---|---|
-| 23 | `HOME_FORMAT`, the marker file, `lastdb status` | The home as a whole (20 to 22 held signed entries in earlier forms of the frame; 17 still had stored types that took an unknown or a missing member, and rows without a `disk_format` type; 16 read older forms of its own files; 15 was the layout with `data/` and `received-databases/`; no build reads either) |
+| 24 | `HOME_FORMAT`, the marker file, `lastdb status` | The home as a whole (20 to 22 held signed entries in earlier forms of the frame; 17 still had stored types that took an unknown or a missing member, and rows without a `disk_format` type; 16 read older forms of its own files; 15 was the layout with `data/` and `received-databases/`; no build reads either) |
 | v2 | `laststore-run-home-v2`, `.ldrun` | The run file engine (laststore) |
 | v1 | `laststore-pack-node-v1` | The name of the marker file |
 | 3 | `RECORD_VALUE_VERSION` | The encoding of one record value |

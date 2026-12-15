@@ -7,6 +7,13 @@ manifest_consts! {
     pub const RUN_HOME_MAGIC: &[u8; 8] = b"LDRHOME4";
     pub const RUN_HOME_VERSION: u32 = 1;
     pub const RUN_HOME_BYTES: usize = 64;
+    /// Descriptor layout: magic at 0..8, version (u32 LE) at 8..12, zero at 12..16, the store
+    /// id (16 bytes) at 16..32, zero at 32..60, CRC-32 (IEEE, LE) of bytes 0..60 at 60..64.
+    pub const DESCRIPTOR_VERSION_AT: usize = 8;
+    pub const DESCRIPTOR_ZERO_AT: usize = 12;
+    pub const DESCRIPTOR_ID_AT: usize = 16;
+    pub const DESCRIPTOR_SECOND_ZERO_AT: usize = 32;
+    pub const DESCRIPTOR_CRC_AT: usize = 60;
 
     // 2. Encrypted Frame (`LSF1`, v2)
     pub const FRAME_MAGIC: [u8; 4] = *b"LSF1";

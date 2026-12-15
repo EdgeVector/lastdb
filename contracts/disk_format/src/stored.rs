@@ -248,11 +248,46 @@ pub(crate) fn sections() -> (Value, Value) {
         };
         stored.push(Value::Object(row));
     }
+    check_row_kinds();
     let mut schemas = generator.definitions().clone();
     for schema in schemas.values_mut() {
         normalize(schema);
     }
     (json!(stored), Value::Object(schemas))
+}
+
+/// Every kv row of this list has exactly one kind in `snapshot::ROW_KINDS`, and every kind
+/// there is a kv row of this list. A row without a group, or a group without a row, stops the
+/// manifest.
+fn check_row_kinds() {
+    let rows: Vec<(&str, &str)> = [KV_RECORDS, KV_METADATA]
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            entry
+                .root
+                .strip_prefix("kv:")
+                .map(|collection| (collection, entry.at))
+        })
+        .collect();
+    for (collection, at) in &rows {
+        let kinds = crate::snapshot::ROW_KINDS
+            .iter()
+            .filter(|kind| kind.collection == *collection && kind.at == *at)
+            .count();
+        assert!(
+            kinds == 1,
+            "the kv row {collection} {at} has {kinds} kinds in snapshot::ROW_KINDS"
+        );
+    }
+    for kind in crate::snapshot::ROW_KINDS {
+        assert!(
+            rows.contains(&(kind.collection, kind.at)),
+            "snapshot::ROW_KINDS names {} {}, which is no kv row of stored.rs",
+            kind.collection,
+            kind.at
+        );
+    }
 }
 
 /// Point every `$ref` at the manifest's `schemas` section.
