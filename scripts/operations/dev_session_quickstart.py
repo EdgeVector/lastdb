@@ -303,25 +303,12 @@ def write_local_node_index(directory):
 
 
 def seed_node_releases(target):
-    """Two active stable releases: prefer the public legacy list; else a fixed pair."""
-    import urllib.request
-
-    legacy = (
-        "https://lastdb-app-registry-prod-152335099025.s3.us-east-1.amazonaws.com"
-        f"/v1/node/stable/{target}.json"
-    )
-    try:
-        with urllib.request.urlopen(legacy, timeout=30) as reply:
-            doc = json.loads(reply.read().decode())
-        active = [row for row in doc.get("releases", []) if row.get("status") == "active"]
-        if len(active) >= 2:
-            return active[:2]
-    except Exception:
-        pass
+    """Two active stable releases for the upgrade-rejected proof (local tree only)."""
     oid = "4a5c90e9506c9896a47c2ed4756a4a5ec158ecd9"
     digest = "2a627f4a569b64f123de45681277455a9fdf989e0618ab5787ef5457d7de744b"
     binary = "e66085c809537494d9c8bf2ee60578d1b3a9062024ea12de2e42a3e38863faa5"
     daemon = "8a66166801cac91f2aba44ed9944046da087cd7a936cfd927db917528e70e97a"
+    # Archive hosts are the allowlisted GitHub release prefixes in upgrade/list.rs.
     base = "https://github.com/EdgeVector/homebrew-lastdb/releases/download"
     rows = []
     for version, published in (("0.23.104", "2026-12-11T20:15:50Z"), ("0.23.103", "2026-12-11T17:08:45Z")):
