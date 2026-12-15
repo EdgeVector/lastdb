@@ -481,31 +481,6 @@
         ],
         "type": "object"
       },
-      "AppKeyRotationStatement": {
-        "additionalProperties": false,
-        "description": "Canonical RFC 8785 statement signed by `old_publisher_key`.",
-        "properties": {
-          "app_id": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "new_publisher_key": {
-            "type": "string"
-          },
-          "old_publisher_key": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "kind",
-          "app_id",
-          "old_publisher_key",
-          "new_publisher_key"
-        ],
-        "type": "object"
-      },
       "AppPublishJson": {
         "additionalProperties": true,
         "description": "`lastdb app publish`: the registry reply and where the listing lives.",
@@ -604,6 +579,108 @@
         "required": [
           "app",
           "app_api_version"
+        ],
+        "type": "object"
+      },
+      "AppReleaseStatement": {
+        "additionalProperties": true,
+        "description": "What a publisher signs for one app release. Every member is signed, `description`\nincluded. `kind` is [`APP_RELEASE_KIND`].",
+        "properties": {
+          "access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InterfaceAccess"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "api_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "app_id": {
+            "type": "string"
+          },
+          "app_version": {
+            "type": "string"
+          },
+          "audience": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channel": {
+            "type": "string"
+          },
+          "dependencies": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Dependencies"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "indexer": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "indexers": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "kind": {
+            "const": "app.release",
+            "type": "string"
+          },
+          "lastdb_build": {
+            "type": "string"
+          },
+          "publisher_delegation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PublisherDelegation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sha": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "app_id",
+          "channel",
+          "app_version",
+          "source",
+          "sha",
+          "api_version",
+          "lastdb_build"
         ],
         "type": "object"
       },
@@ -1007,7 +1084,7 @@
           },
           "key_rotations": {
             "items": {
-              "$ref": "#/components/schemas/SignedAppKeyRotation"
+              "$ref": "#/components/schemas/KeyRotationRecord"
             },
             "type": "array"
           },
@@ -4490,97 +4567,6 @@
         ],
         "type": "object"
       },
-      "EntrySignedFields": {
-        "additionalProperties": false,
-        "description": "Fields of a catalogue entry that the publisher signs (excludes key, sig, status, timestamps).",
-        "properties": {
-          "access": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/InterfaceAccess"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "api_version": {
-            "format": "int64",
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "app_id": {
-            "type": "string"
-          },
-          "app_version": {
-            "type": "string"
-          },
-          "audience": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "channel": {
-            "type": "string"
-          },
-          "dependencies": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Dependencies"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "indexer": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "indexers": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "lastdb_build": {
-            "type": "string"
-          },
-          "publisher_delegation": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/PublisherDelegation"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "sha": {
-            "type": "string"
-          },
-          "source": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "app_id",
-          "channel",
-          "app_version",
-          "source",
-          "sha",
-          "api_version",
-          "lastdb_build"
-        ],
-        "type": "object"
-      },
       "Error": {
         "additionalProperties": true,
         "description": "A refusal. code, message and retryable are always present; retry_after_ms is present when\nthe node names a wait. index is present when a write refusal\nconcerns one mutation. reason is present when a write condition failed. detail is the\nstructured body of a refusal that has one. index, reason and detail are omitted on status\n500. A share call with no cloud account is 409 no_cloud_account and the message is \"this\nnode has no cloud account\"; do not retry. The message \"share configuration is not\nconfirmed\" is 503 share_configuration_unconfirmed, and so is\n\"signed grant was not confirmed\". A 409 conflict on a share call is only\nthe share revision conflict. A grant, remove_member, or publication_status call before\nthis database has published its first snapshot is 503 busy with Retry-After.",
@@ -5478,8 +5464,8 @@
         ]
       },
       "InterfaceAccess": {
-        "additionalProperties": false,
-        "description": "Signed access declaration carried in publish requests and interface listings.",
+        "additionalProperties": true,
+        "description": "Signed access declaration of an app release.",
         "properties": {
           "extensions": {
             "items": {
@@ -5535,6 +5521,31 @@
         "required": [
           "hash",
           "range"
+        ],
+        "type": "object"
+      },
+      "KeyRotationRecord": {
+        "additionalProperties": true,
+        "description": "A key rotation as sent and listed.\n\n`statement` is standard base64 of the exact RFC 8785 bytes of an\n[`AppKeyRotationStatement`]. `old_sig` and `new_sig` are Ed25519 over\n`\"app.key-rotation\" ‖ 0x00 ‖ SHA-256(statement bytes)` by the old and the new key.",
+        "properties": {
+          "new_sig": {
+            "type": "string"
+          },
+          "old_sig": {
+            "type": "string"
+          },
+          "rotated_at": {
+            "type": "string"
+          },
+          "statement": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "statement",
+          "old_sig",
+          "new_sig",
+          "rotated_at"
         ],
         "type": "object"
       },
@@ -5781,7 +5792,7 @@
         "type": "object"
       },
       "OwnerAppInterface": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "One listed interface row returned by `GET /v1/apps/{app_id}`.",
         "properties": {
           "api_version": {
@@ -5817,7 +5828,7 @@
         "type": "object"
       },
       "OwnerAppTarball": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "One mirrored source tarball row returned by `GET /v1/apps/{app_id}`.",
         "properties": {
           "sha": {
@@ -6059,7 +6070,7 @@
             "$ref": "#/components/schemas/InstallPlan"
           },
           "listing": {
-            "$ref": "#/components/schemas/PublishAppRequest"
+            "$ref": "#/components/schemas/AppReleaseStatement"
           },
           "node_checked": {
             "type": "boolean"
@@ -6105,104 +6116,6 @@
         "required": [
           "size",
           "tarball_sha256"
-        ],
-        "type": "object"
-      },
-      "PublishAppRequest": {
-        "additionalProperties": false,
-        "description": "Request body for `POST /v1/apps`.",
-        "properties": {
-          "access": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/InterfaceAccess"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "api_version": {
-            "format": "int64",
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "app_id": {
-            "type": "string"
-          },
-          "app_version": {
-            "type": "string"
-          },
-          "audience": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "channel": {
-            "type": "string"
-          },
-          "dependencies": {
-            "$ref": "#/components/schemas/Dependencies"
-          },
-          "description": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "indexer": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "indexers": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "lastdb_build": {
-            "type": "string"
-          },
-          "publisher_delegation": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/PublisherDelegation"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "publisher_key": {
-            "type": "string"
-          },
-          "publisher_sig": {
-            "type": "string"
-          },
-          "sha": {
-            "type": "string"
-          },
-          "source": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "app_id",
-          "app_version",
-          "source",
-          "sha",
-          "channel",
-          "api_version",
-          "lastdb_build",
-          "publisher_key",
-          "publisher_sig"
         ],
         "type": "object"
       },
@@ -6258,7 +6171,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/EntrySignedFields"
+                "$ref": "#/components/schemas/AppReleaseStatement"
               }
             ]
           },
@@ -6381,8 +6294,8 @@
         "type": "object"
       },
       "PublisherDelegation": {
-        "additionalProperties": false,
-        "description": "Root-signed authorization allowing an independent Ed25519 CI key to sign app listings\nunder the account's pinned root `publisher_key`.",
+        "additionalProperties": true,
+        "description": "Root-signed authorization allowing an independent Ed25519 CI key to sign app releases\nunder the account's pinned root `publisher_key`.",
         "properties": {
           "app_id": {
             "description": "Optional app id scope restricting which app this delegate key may sign.",
@@ -6392,7 +6305,7 @@
             ]
           },
           "delegate_key": {
-            "description": "Canonical standard base64 32-byte Ed25519 verifying key that signs the listing.",
+            "description": "Canonical standard base64 32-byte Ed25519 verifying key that signs the release.",
             "type": "string"
           },
           "root_sig": {
@@ -6407,7 +6320,7 @@
         "type": "object"
       },
       "RankLinksDto": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "Link counts in a signed rank document. Every counter is required.",
         "properties": {
           "adoption": {
@@ -7444,42 +7357,9 @@
         ],
         "type": "object"
       },
-      "SignedAppKeyRotation": {
-        "additionalProperties": false,
-        "description": "Root-signed key-rotation link projected in top-level `key_rotations` on `list_version: 2` catalogues.",
-        "properties": {
-          "app_id": {
-            "type": "string"
-          },
-          "new_publisher_key": {
-            "type": "string"
-          },
-          "old_publisher_key": {
-            "type": "string"
-          },
-          "old_sig": {
-            "type": "string"
-          },
-          "rotated_at": {
-            "type": "string"
-          },
-          "statement": {
-            "$ref": "#/components/schemas/AppKeyRotationStatement"
-          }
-        },
-        "required": [
-          "app_id",
-          "old_publisher_key",
-          "new_publisher_key",
-          "statement",
-          "old_sig",
-          "rotated_at"
-        ],
-        "type": "object"
-      },
       "SignedAppRevocation": {
         "additionalProperties": false,
-        "description": "Root-signed revocation statement carried in `POST /v1/apps/{app_id}/revoke`\nand in top-level `revocations` on `list_version: 2` catalogues.",
+        "description": "Revocations stay closed: a reader rebuilds the statement bytes to verify it, and a list that\ncarries a revocation this build cannot read is refused as a whole rather than read without\nit. A new revocation form goes in a new list tree.\n\nRoot-signed revocation statement carried in `POST /v1/apps/{app_id}/revoke`\nand in top-level `revocations` of signed app lists.",
         "properties": {
           "sig": {
             "type": "string"
