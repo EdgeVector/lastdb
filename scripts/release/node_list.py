@@ -183,7 +183,7 @@ def main():
                        help="limit to this target (repeatable); default all")
         if writer:
             p.add_argument("--dry-run", action="store_true", help="read and plan; sign and upload nothing")
-            p.add_argument("--region", help="AWS region for KMS (default AWS_REGION, then the bucket region)")
+            p.add_argument("--region", help="AWS region for KMS and the bucket (default AWS_REGION)")
             p.add_argument("--kms-key", help="KMS key id (default alias/lastdb-node-release-<env>)")
 
     publish = sub.add_parser("publish", help="list a release")
