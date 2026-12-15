@@ -16,7 +16,6 @@ use crate::dto_store::{InlineFileRow, KeyValueRow, RecordMetadataRow};
 /// Last-writer replay order stamp stored under `metadata/signed-replay-{winner,file-winner,inline-winner,delete-winner,drop-winner}:...`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct ReplayStampRow {
     pub ordering_ms: u64,
     pub writer_key: String,
@@ -30,7 +29,6 @@ pub struct ReplayStampRow {
 /// with `created_by` omitted).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct ReplayCreationRow {
     pub stamp: ReplayStampRow,
     #[serde(default, deserialize_with = "crate::some")]
@@ -43,7 +41,6 @@ pub struct ReplayCreationRow {
 /// while a `file_required` record awaits its file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SavedReplayFieldsRow {
     pub fields: BTreeMap<String, Value>,
     pub writer: String,
@@ -83,7 +80,6 @@ pub enum KeyWorkPhaseRow {
 /// Background alternate-key fill/remove work row stored under `records/ak:<WORK_ID>:<key_id>\0`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct KeyWorkRow {
     pub id: String,
     pub schema: String,
@@ -151,7 +147,6 @@ pub enum SchemaStateRow {
 /// and `schema_states/\0retention_age_latest\0...`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SchemaRetentionAgeRow {
     pub key: KeyValueRow,
     pub written_at: u64,
@@ -160,7 +155,6 @@ pub struct SchemaRetentionAgeRow {
 /// Retention hash-partition marker stored under `schema_states/\0retention_hash_partition\0...`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SchemaRetentionHashPartitionRow {
     pub hash: String,
 }
@@ -168,7 +162,6 @@ pub struct SchemaRetentionHashPartitionRow {
 /// Member proposal idempotency row stored under `metadata/signed-log:share/mine/<key>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct ShareMineRow {
     pub writer_seq: u64,
     pub entry_hash: String,
@@ -179,7 +172,6 @@ pub struct ShareMineRow {
 /// and `metadata/signed-log:share/grant/<grantee>/<hash>`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct ShareStubRow {
     pub lamport: u64,
     pub node_key: String,
@@ -224,7 +216,6 @@ pub enum OrderPartRow {
 /// Explicit field and sort direction inside [`OrderPartRow::Ordered`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct OrderedFieldRow {
     pub field: String,
     pub order: FieldOrderRow,
@@ -242,7 +233,6 @@ pub enum AlternateKeyMarkRow {
 /// Ordered alternate-key specification inside [`AlternateKeyMarkRow::Ordered`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct OrderByRow {
     pub order_by: Vec<OrderPartRow>,
 }
@@ -250,7 +240,6 @@ pub struct OrderByRow {
 /// Persisted field-key mark mirroring `schema_types::field_keys::FieldKey`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct FieldKeyRow {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -268,7 +257,6 @@ pub struct FieldKeyRow {
 /// `field_descriptions` inside [`SchemaReplayFieldWinnersRow`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct FieldMetaStampsRow {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -313,7 +301,6 @@ impl FieldMetaStampsRow {
 /// `metadata/signed-replay-winner:schema-fields:<sha256(schema)>`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SchemaReplayFieldWinnersRow {
     pub fields: BTreeMap<String, ReplayStampRow>,
     #[serde(default, deserialize_with = "crate::some")]

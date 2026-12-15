@@ -53,7 +53,6 @@ pub enum RecordKeyKindRow {
 /// The primary key of a schema.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct RecordKeyRow {
     pub kind: RecordKeyKindRow,
     pub allow_absent: bool,
@@ -67,7 +66,6 @@ pub struct RecordKeyRow {
 /// computed from `field_keys` when the schema is read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct RecordKeysRow {
     pub primary: RecordKeyRow,
 }
@@ -75,7 +73,6 @@ pub struct RecordKeysRow {
 /// One schema definition, stored under `schemas/<schema name>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SchemaRow {
     pub name: String,
     #[serde(default, deserialize_with = "crate::some")]

@@ -19,7 +19,6 @@ const NANOS_PER_MILLI: u64 = 1_000_000;
 /// Monotonic author clock row stored under `metadata/mutation_author_clock:<stream>`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct AuthorClockRow {
     pub physical_nanos: u64,
     pub logical_counter: u64,
@@ -84,7 +83,6 @@ impl AuthorClockRow {
 /// Change feed entry stored under `metadata/changes:<stream>:<seq>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct ChangeFeedRow {
     pub s: String,
     #[serde(default, deserialize_with = "crate::some")]
@@ -101,7 +99,6 @@ pub struct ChangeFeedRow {
 /// Cloud upload scope embedded in [`SpoolUploadCheckpointRow`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct CloudScopeRow {
     pub account_id: String,
     pub account_generation: String,
@@ -110,7 +107,6 @@ pub struct CloudScopeRow {
 /// Confirmed upload checkpoint inside [`SpoolStateRow`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SpoolUploadCheckpointRow {
     pub scope: CloudScopeRow,
     pub environment: String,
@@ -124,7 +120,6 @@ pub struct SpoolUploadCheckpointRow {
 /// Spool durable state row stored under `accepted_state/state` (`version = 2`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SpoolStateRow {
     pub version: u16,
     pub opened_frontier: u64,
@@ -139,7 +134,6 @@ pub struct SpoolStateRow {
 /// JSON header prefixed to each `accepted_entries/<sequence:020>` value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SpoolEntryMetaRow {
     pub sequence: u64,
     #[serde(default, deserialize_with = "crate::some")]
@@ -242,7 +236,6 @@ pub struct AcceptedBodyRow<'a> {
 /// Stream progress embedded in [`LocalAuthorRow`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct StreamProgressRow {
     pub applied_through: u64,
     #[serde(default, deserialize_with = "crate::some")]
@@ -270,7 +263,6 @@ impl StreamProgressRow {
 /// Local portable author row stored under `metadata/portable-local-author`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct LocalAuthorRow {
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub stream: StreamId,
@@ -284,7 +276,6 @@ pub struct LocalAuthorRow {
 /// Replay stream head row stored under `metadata/signed-replay-head:<stream>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct ReplayStreamHeadRow {
     pub seq: u64,
     pub hash: String,
@@ -315,7 +306,6 @@ impl RetentionSourceRow {
 /// Schema retention policy row stored under `schema_states/\0retention_policy\0<schema>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SchemaRetentionPolicyRow {
     pub ttl_seconds: u64,
     pub source: RetentionSourceRow,

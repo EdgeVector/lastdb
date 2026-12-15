@@ -49,17 +49,31 @@ pub(super) fn validate_native(manifest: &Manifest) -> Result<(), String> {
     validate_native_paths(&manifest.files)
 }
 
-/// Refuse a file list that is not structurally valid or not exactly the native files of a store.
+/// Refuse a file list this build would write that is not structurally valid, not exactly the
+/// native files of a store, or over the writer's file cap.
 fn validate_files(files: &[FileEntry]) -> Result<(), String> {
+    if files.len() > relay_protocol::MAX_MANIFEST_FILES {
+        return Err("a snapshot lists too many files".into());
+    }
     relay_protocol::validate_entries_structure(files)?;
+    if !files.iter().all(|entry| is_native(&entry.path)) {
+        return Err("a snapshot of this build lists a file that is not native".into());
+    }
     validate_native_paths(files)
 }
 
-/// Refuse a file list that is not exactly the native files of a store.
+/// Whether this build installs the file: one of the native files of a store.
+pub(super) fn is_native(path: &str) -> bool {
+    disk_format::layout::is_snapshot_native_path(path)
+}
+
+/// Refuse a file list that lacks a native file of a store, repeats a path, or names a path that
+/// does not fit (S4). A path this build does not know that fits is skipped: not installed.
 fn validate_native_paths(files: &[FileEntry]) -> Result<(), String> {
     let mut paths = BTreeSet::new();
     for entry in files {
-        if !disk_format::layout::is_snapshot_native_path(&entry.path)
+        let known = is_native(&entry.path);
+        if !(known || disk_format::layout::snapshot_path_fits(&entry.path))
             || !paths.insert(entry.path.as_str())
         {
             return Err("a snapshot lists an unexpected or repeated file".into());

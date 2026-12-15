@@ -288,10 +288,8 @@ pub struct SnapshotFileEntryFile {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SnapshotManifestFile {
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "u32"))]
-    pub version: Option<u32>,
+    /// The manifest version. Required.
+    pub version: u32,
     pub upload_id: String,
     pub files: Vec<SnapshotFileEntryFile>,
 }

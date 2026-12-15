@@ -8,12 +8,11 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{is_hex64, MANIFEST_VERSION, MAX_MANIFEST_FILES};
+use crate::{is_hex64, MANIFEST_VERSION};
 
-/// One native file listed by a [`SnapshotManifest`].
+/// One native file listed by a [`SnapshotManifest`]. A reader skips a member it does not know.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SnapshotFileEntry {
     /// Relative path under the database data directory, e.g. `records/runs/<uuid>.run`.
     pub path: String,
@@ -23,34 +22,16 @@ pub struct SnapshotFileEntry {
     pub sha256: String,
 }
 
-/// The manifest blob of a snapshot.
+/// The manifest blob of a snapshot. A reader skips a member it does not know.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SnapshotManifest {
-    /// Format version, [`MANIFEST_VERSION`]. Every manifest written under this protocol names
-    /// it. A manifest stored before that has none: [`Self::read_stored`] reads it.
+    /// Format version, [`MANIFEST_VERSION`]. Required: a manifest without it is refused.
     pub version: u32,
     /// Unique identifier for this upload. Two manifests of equal files still differ by it.
     pub upload_id: String,
     /// Listed files, ascending by path.
     pub files: Vec<SnapshotFileEntry>,
-}
-
-/// A manifest as stored. The one declared exception of this type: a manifest stored before
-/// manifests named their version has no `version`, and reads as [`MANIFEST_VERSION`]. Its
-/// stored bytes are kept, since a snapshot entry names the manifest by digest.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StoredManifest {
-    #[serde(default = "legacy_version")]
-    version: u32,
-    upload_id: String,
-    files: Vec<SnapshotFileEntry>,
-}
-
-const fn legacy_version() -> u32 {
-    MANIFEST_VERSION
 }
 
 impl SnapshotManifest {
@@ -64,20 +45,13 @@ impl SnapshotManifest {
         }
     }
 
-    /// Read the bytes of a stored manifest. A manifest without `version` is one stored before
-    /// manifests named it, and is read as [`MANIFEST_VERSION`].
+    /// Read the bytes of a stored manifest. `version` is required; unknown members are skipped.
     ///
     /// # Errors
     ///
     /// A message when the bytes are not a manifest.
     pub fn read_stored(bytes: &[u8]) -> Result<Self, String> {
-        let stored: StoredManifest =
-            serde_json::from_slice(bytes).map_err(|_| "not a snapshot manifest".to_owned())?;
-        Ok(Self {
-            version: stored.version,
-            upload_id: stored.upload_id,
-            files: stored.files,
-        })
+        serde_json::from_slice(bytes).map_err(|_| "not a snapshot manifest".to_owned())
     }
 
     /// The bytes of a manifest a node uploads.
@@ -96,7 +70,8 @@ impl SnapshotManifest {
         self.files.iter().map(|file| file.bytes).sum()
     }
 
-    /// Validate version, file count, non-empty unique paths, digests, and non-zero lengths.
+    /// Validate version, non-empty unique paths, digests, and non-zero lengths. Another version
+    /// is a later manifest: the message says the snapshot needs a newer LastDB.
     ///
     /// Does not enforce store-specific directory rules (callers validate native path whitelists
     /// alongside this check).
@@ -107,7 +82,7 @@ impl SnapshotManifest {
     pub fn validate_structure(&self) -> Result<(), String> {
         if self.version != MANIFEST_VERSION {
             return Err(format!(
-                "unsupported snapshot manifest version {}",
+                "the snapshot manifest has version {}; this snapshot needs a newer LastDB",
                 self.version
             ));
         }
@@ -119,12 +94,10 @@ impl SnapshotManifest {
 ///
 /// # Errors
 ///
-/// Returns a descriptive message when any entry is invalid, empty, duplicated, or exceeds
-/// [`MAX_MANIFEST_FILES`].
+/// Returns a descriptive message when any entry is invalid, empty, or duplicated. The file count
+/// is not part of the format: a writer keeps to [`crate::MAX_MANIFEST_FILES`], and a reader bounds
+/// the manifest by its byte length.
 pub fn validate_entries_structure(files: &[SnapshotFileEntry]) -> Result<(), String> {
-    if files.len() > MAX_MANIFEST_FILES {
-        return Err("a snapshot lists too many files".into());
-    }
     let mut paths = BTreeSet::new();
     for entry in files {
         if entry.path.is_empty() || !paths.insert(entry.path.as_str()) {
