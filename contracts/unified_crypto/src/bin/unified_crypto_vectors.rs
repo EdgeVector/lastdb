@@ -28,11 +28,13 @@ use unified_crypto::{
 )]
 fn random<const N: usize>() -> [u8; N] {
     use std::io::Read as _;
-    let mut bytes = [0u8; N];
+    let mut bytes = Vec::with_capacity(N);
     std::fs::File::open("/dev/urandom")
-        .and_then(|mut source| source.read_exact(&mut bytes))
+        .and_then(|source| source.take(N as u64).read_to_end(&mut bytes))
         .expect("the system gives random bytes");
     bytes
+        .try_into()
+        .unwrap_or_else(|_| panic!("the system gave fewer than {N} random bytes"))
 }
 
 fn text<'a>(vector: &'a Value, member: &str) -> &'a str {
