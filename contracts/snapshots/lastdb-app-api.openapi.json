@@ -131,12 +131,14 @@
             },
             "type": "array"
           },
-          "previous_ttl_seconds": {
+          "previous_ttl_ms": {
             "oneOf": [
               {
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -151,7 +153,9 @@
           "status": {
             "$ref": "#/components/schemas/RetentionStatus"
           },
-          "ttl_seconds": {
+          "ttl_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -163,11 +167,11 @@
           }
         },
         "required": [
-          "ttl_seconds",
+          "ttl_ms",
           "source",
           "anchor",
           "change",
-          "previous_ttl_seconds",
+          "previous_ttl_ms",
           "age_rule",
           "warnings",
           "existing_records_may_expire",
@@ -193,7 +197,9 @@
           "status": {
             "const": "manifest_policy_still_running"
           },
-          "ttl_seconds": {
+          "ttl_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -207,7 +213,7 @@
         "required": [
           "declared",
           "status",
-          "ttl_seconds",
+          "ttl_ms",
           "anchor",
           "warnings"
         ],
@@ -362,6 +368,8 @@
           },
           "app_api_version": {
             "description": "The app API version the app is built against. It must be [`crate::APP_API_VERSION`].",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -511,6 +519,8 @@
         "properties": {
           "app_api_version": {
             "description": "The one app API version this node binds.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -524,7 +534,7 @@
             },
             "type": "array"
           },
-          "node_key": {
+          "signer": {
             "description": "This node's signing key (Ed25519), 64 lowercase hex characters.",
             "pattern": "^[0-9a-f]{64}$",
             "type": "string"
@@ -532,7 +542,7 @@
         },
         "required": [
           "app_api_version",
-          "node_key",
+          "signer",
           "build",
           "extensions"
         ],
@@ -600,6 +610,8 @@
           },
           "seq": {
             "description": "Rises by one per changed record, in commit order.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -627,6 +639,8 @@
           },
           "head": {
             "description": "Newest number in the list. Zero means no entry.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -636,6 +650,8 @@
           },
           "through": {
             "description": "Last number this read examined. The reader saves it as after on the next read.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -655,6 +671,8 @@
         "properties": {
           "after": {
             "description": "Return entries numbered above this value. Omit it for 0.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -663,6 +681,8 @@
           },
           "limit": {
             "description": "Most entries to examine. Omit it for 500. Values above 500 are capped at 500.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer",
             "x-lastdb-cap": 500,
@@ -737,7 +757,7 @@
         "additionalProperties": true,
         "description": "bootstrap_relay.",
         "properties": {
-          "database_id": {
+          "database": {
             "type": "string"
           },
           "url": {
@@ -745,7 +765,7 @@
           }
         },
         "required": [
-          "database_id",
+          "database",
           "url"
         ],
         "type": "object"
@@ -773,8 +793,8 @@
           "action": {
             "const": "create"
           },
-          "database_id": {
-            "description": "A 64-character lowercase hex database id. Join a database another device of this owner created. Takes no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After.",
+          "database": {
+            "description": "A 64-character lowercase hex database id. Join a database another device of this owner created. Takes no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 creation_pending with Retry-After.",
             "type": "string"
           },
           "name": {
@@ -834,18 +854,17 @@
         "additionalProperties": true,
         "description": "One member of the folded grants.",
         "properties": {
-          "node_key": {
-            "description": "64 lowercase hex characters.",
-            "pattern": "^[0-9a-f]{64}$",
-            "type": "string"
-          },
           "period_ms": {
             "description": "The grant period of this member's newest grant.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "renew_until_ms": {
             "description": "Renew-until of this member's newest grant. At or before now: the member is being removed.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           },
@@ -858,14 +877,21 @@
             "type": "string",
             "x-lastdb-open": true
           },
+          "signer": {
+            "description": "64 lowercase hex characters.",
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
           "until_ms": {
             "description": "The latest end among this member's grants of this role or stronger.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           }
         },
         "required": [
-          "node_key",
+          "signer",
           "role",
           "until_ms"
         ],
@@ -875,19 +901,23 @@
         "additionalProperties": true,
         "description": "grant and remove_member. entry_hash and writer_seq name the signed entry on this node's publisher stream. The grant fields carry the names of the request and of the signed entry: until_ms is the grant end, period_ms the time from signing to that end, and renew_until_ms the renew-until when the grant has one.",
         "properties": {
-          "database_id": {
+          "database": {
             "type": "string"
           },
-          "entry_hash": {
+          "entry_id": {
             "description": "64 lowercase hex characters.",
             "pattern": "^[0-9a-f]{64}$",
             "type": "string"
           },
           "period_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "renew_until_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           },
@@ -900,23 +930,27 @@
             "type": "string",
             "x-lastdb-open": true
           },
+          "seq": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
           "status": {
             "$ref": "#/components/schemas/GrantPublicationState",
             "description": "Present only on publication_status: pending or published, from the durable relay acknowledgement of this exact grant."
           },
           "until_ms": {
-            "minimum": 1,
-            "type": "integer"
-          },
-          "writer_seq": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           }
         },
         "required": [
-          "database_id",
-          "entry_hash",
-          "writer_seq",
+          "database",
+          "entry_id",
+          "seq",
           "role",
           "until_ms",
           "period_ms"
@@ -939,12 +973,15 @@
           },
           "period_ms": {
             "description": "The grant period: a default of this call, not a field of the signed grant, which carries its end (until_ms) only. It sets the end when until_ms is omitted, and it is the most that until_ms may be ahead. Default 86400000 (24 hours).",
+            "format": "int64",
             "maximum": 31622400000,
             "minimum": 1000,
             "type": "integer"
           },
           "renew_until_ms": {
             "description": "Renew-until, in the future: owner devices renew the grant while it is ahead. Not enforced; only until_ms counts.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           },
@@ -959,6 +996,8 @@
           },
           "until_ms": {
             "description": "The grant end, in milliseconds since the epoch (exclusive). In the future and at most one period ahead. Default: one period after the entry is signed.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           }
@@ -982,22 +1021,28 @@
             "x-lastdb-open": true
           },
           "any_period_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "any_renew_until_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           },
           "any_until_ms": {
             "description": "The latest end of the public read grants; present with any.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           },
-          "database_id": {
+          "database": {
             "type": "string"
           },
-          "entry_hash": {
+          "entry_id": {
             "type": "string"
           },
           "members": {
@@ -1013,13 +1058,15 @@
               "null"
             ]
           },
-          "writer_seq": {
+          "seq": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           }
         },
         "required": [
-          "database_id",
+          "database",
           "members",
           "next_cursor"
         ],
@@ -1045,21 +1092,23 @@
         "additionalProperties": true,
         "description": "One publisher-signed stream tip.",
         "properties": {
-          "device_id": {
+          "entry_id": {
             "type": "string"
           },
-          "entry_hash": {
-            "type": "string"
-          },
-          "writer_seq": {
+          "seq": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
+          },
+          "stream": {
+            "type": "string"
           }
         },
         "required": [
-          "device_id",
-          "writer_seq",
-          "entry_hash"
+          "stream",
+          "seq",
+          "entry_id"
         ],
         "type": "object"
       },
@@ -1067,7 +1116,7 @@
         "additionalProperties": true,
         "description": "heads.",
         "properties": {
-          "database_id": {
+          "database": {
             "type": "string"
           },
           "heads": {
@@ -1078,7 +1127,7 @@
           }
         },
         "required": [
-          "database_id",
+          "database",
           "heads"
         ],
         "type": "object"
@@ -1121,12 +1170,12 @@
               "null"
             ]
           },
-          "publish": {
-            "$ref": "#/components/schemas/DatabasesPublish"
-          },
-          "publisher": {
+          "owner": {
             "description": "64 lowercase hex publisher node key on received databases; omitted on owned databases.",
             "type": "string"
+          },
+          "publish": {
+            "$ref": "#/components/schemas/DatabasesPublish"
           },
           "role": {
             "enum": [
@@ -1232,18 +1281,20 @@
           "database": {
             "$ref": "#/components/schemas/DatabaseSelector"
           },
-          "entry_hash": {
+          "entry_id": {
             "type": "string"
           },
-          "writer_seq": {
+          "seq": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
         },
         "required": [
           "action",
-          "entry_hash",
-          "writer_seq"
+          "entry_id",
+          "seq"
         ],
         "type": "object"
       },
@@ -1269,6 +1320,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1309,6 +1362,7 @@
                     "const": "http"
                   },
                   "status": {
+                    "format": "int64",
                     "maximum": 65535,
                     "minimum": 0,
                     "type": "integer"
@@ -1354,7 +1408,7 @@
         "additionalProperties": true,
         "description": "relays.",
         "properties": {
-          "database_id": {
+          "database": {
             "type": "string"
           },
           "next_cursor": {
@@ -1372,7 +1426,7 @@
           }
         },
         "required": [
-          "database_id",
+          "database",
           "urls",
           "next_cursor"
         ],
@@ -1502,16 +1556,20 @@
       },
       "DatabasesRetention": {
         "additionalProperties": false,
-        "description": "ttl_days or ttl_seconds, not both. It sits beside schema, not inside it.",
+        "description": "ttl_days or ttl_ms (whole seconds, in milliseconds), not both. It sits beside schema, not inside it.",
         "properties": {
           "confirm_expire_existing": {
             "type": "boolean"
           },
           "ttl_days": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
-          "ttl_seconds": {
+          "ttl_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -1572,6 +1630,8 @@
           },
           "field_versions": {
             "additionalProperties": {
+              "format": "int64",
+              "maximum": 9007199254740991,
               "minimum": 0,
               "type": "integer"
             },
@@ -1636,7 +1696,7 @@
         "additionalProperties": true,
         "description": "The owner open-material envelope. link is one opaque token, not a URL. An app may carry it inside its own message.",
         "properties": {
-          "database_id": {
+          "database": {
             "type": "string"
           },
           "link": {
@@ -1644,7 +1704,7 @@
           }
         },
         "required": [
-          "database_id",
+          "database",
           "link"
         ],
         "type": "object"
@@ -1713,20 +1773,24 @@
             },
             "type": "array"
           },
-          "overridden_manifest_ttl_seconds": {
+          "overridden_manifest_ttl_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "source": {
             "$ref": "#/components/schemas/DbRetentionSource"
           },
-          "ttl_seconds": {
+          "ttl_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
         },
         "required": [
-          "ttl_seconds",
+          "ttl_ms",
           "source"
         ],
         "type": "object"
@@ -1772,6 +1836,8 @@
           },
           "index": {
             "description": "Zero-based position of the mutation this write refusal concerns. Omitted when the refusal is not about one mutation.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -1788,6 +1854,8 @@
           },
           "retry_after_ms": {
             "description": "The wait before a retry, in milliseconds. Present when `retryable` is true and the node\nnames a wait; the `Retry-After` header carries the same wait in seconds, rounded up.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -1810,7 +1878,7 @@
           "409": "conflict, no_cloud_account, expected_state_mismatch, version_mismatch, cas_conflict, needs_upgrade. no_cloud_account: a share call with no cloud account. expected_state_mismatch: a proposal whose expected record state this node's replica does not have. cas_conflict: a write condition did not hold. version_mismatch: the app declares another app API version than this node serves. needs_upgrade: a write to a database that holds a change this LastDB does not understand; the device refuses writes to it until LastDB is upgraded.",
           "413": "too_large, field_value_too_large. too_large: a request body or request headers over the limit. field_value_too_large: a record over the record cap.",
           "500": "internal. message is replaced with \"internal error\".",
-          "503": "busy, upgrading, birth_pending, share_configuration_unconfirmed, schema_blocked, write_resource_limit, compaction_behind. upgrading: a write refused while a prepare-stop hold is set. birth_pending: a write or schema declaration on a joined database before its birth arrived. share_configuration_unconfirmed: the share configuration or a signed grant is not confirmed yet. busy: also a full worker queue, on both sockets. Each carries Retry-After.",
+          "503": "busy, upgrading, creation_pending, share_configuration_unconfirmed, schema_blocked, write_resource_limit, compaction_behind. upgrading: a write refused while a prepare-stop hold is set. creation_pending: a write or schema declaration on a joined database before its birth arrived. share_configuration_unconfirmed: the share configuration or a signed grant is not confirmed yet. busy: also a full worker queue, on both sockets. Each carries Retry-After.",
           "507": "storage_full."
         }
       },
@@ -1825,7 +1893,7 @@
           "too_large",
           "busy",
           "upgrading",
-          "birth_pending",
+          "creation_pending",
           "key_filling",
           "schema_absent",
           "not_record_creator",
@@ -1856,7 +1924,7 @@
         "x-lastdb-retryable": [
           "busy",
           "upgrading",
-          "birth_pending",
+          "creation_pending",
           "key_filling",
           "schema_blocked",
           "write_resource_limit",
@@ -1929,11 +1997,15 @@
         "properties": {
           "limit": {
             "description": "The record cap in bytes.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "size": {
             "description": "The size of the record value in bytes.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -1978,6 +2050,8 @@
             ]
           },
           "size": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -2038,6 +2112,10 @@
         "additionalProperties": true,
         "description": "Present when the record has an inline file. name and media_type are null when the marker has none. size is the byte length. sha256 is the lowercase hex content hash of the inline bytes. data is standard base64 of the inline bytes, fetched along with the record. Inline bytes are not placed as a path.",
         "properties": {
+          "blob_id": {
+            "description": "Lowercase hex SHA-256 of the inline bytes.",
+            "type": "string"
+          },
           "data": {
             "description": "Standard base64 of the inline bytes.",
             "type": "string"
@@ -2054,11 +2132,8 @@
               "null"
             ]
           },
-          "sha256": {
-            "description": "Lowercase hex SHA-256 of the inline bytes.",
-            "type": "string"
-          },
           "size": {
+            "format": "int64",
             "maximum": 65536,
             "minimum": 0,
             "type": "integer"
@@ -2068,7 +2143,7 @@
           "name",
           "media_type",
           "size",
-          "sha256",
+          "blob_id",
           "data"
         ],
         "type": "object"
@@ -2099,6 +2174,8 @@
           "accept_exit": {
             "description": "Exit codes that count as success. Default `[0]`.",
             "items": {
+              "format": "int64",
+              "maximum": 9007199254740991,
               "type": "integer"
             },
             "type": "array"
@@ -2112,6 +2189,8 @@
           },
           "timeout_s": {
             "description": "Seconds before the step is stopped. Default 30.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -2327,6 +2406,8 @@
           "version": {
             "const": 1,
             "description": "Object header version. Always 1.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "type": "integer"
           }
         },
@@ -2342,11 +2423,6 @@
         "additionalProperties": true,
         "description": "identity reply.",
         "properties": {
-          "device_id": {
-            "description": "This device's id, 64 lowercase hex characters.",
-            "pattern": "^[0-9a-f]{64}$",
-            "type": "string"
-          },
           "encryption_key": {
             "description": "This node's encryption key (X25519 form of node_key), 64 lowercase hex characters.",
             "pattern": "^[0-9a-f]{64}$",
@@ -2355,16 +2431,21 @@
           "environment": {
             "$ref": "#/components/schemas/MailboxEnvironment"
           },
-          "node_key": {
+          "signer": {
             "description": "This node's signing key (Ed25519), 64 lowercase hex characters.",
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "stream": {
+            "description": "This device's id, 64 lowercase hex characters.",
             "pattern": "^[0-9a-f]{64}$",
             "type": "string"
           }
         },
         "required": [
-          "node_key",
+          "signer",
           "encryption_key",
-          "device_id",
+          "stream",
           "environment"
         ],
         "type": "object"
@@ -2456,6 +2537,8 @@
           },
           "ends_at_ms": {
             "description": "Voucher end, milliseconds since the Unix epoch.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -2627,25 +2710,27 @@
         "additionalProperties": true,
         "description": "upload reply.",
         "properties": {
+          "blob_id": {
+            "description": "Lowercase hex SHA-256 of the stored bytes.",
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
           "key": {
             "description": "Stored object key: m/<address> or d/<address>.",
             "pattern": "^[md]/",
             "type": "string"
           },
-          "sha256": {
-            "description": "Lowercase hex SHA-256 of the stored bytes.",
-            "pattern": "^[0-9a-f]{64}$",
-            "type": "string"
-          },
           "size": {
             "description": "Stored byte count.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
         },
         "required": [
           "key",
-          "sha256",
+          "blob_id",
           "size"
         ],
         "type": "object"
@@ -2773,6 +2858,8 @@
       },
       "OrderValue": {
         "description": "One typed value of an order_by part of a marked field: text, an integer, or a boolean. A Date or a DateTime is text in its usual form.",
+        "format": "int64",
+        "maximum": 9007199254740991,
         "type": [
           "string",
           "integer",
@@ -3014,6 +3101,8 @@
           },
           "limit": {
             "description": "Page size. Omit it for 100. Values above 1000 are capped at 1000.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer",
             "x-lastdb-cap": 1000,
@@ -3063,6 +3152,8 @@
           },
           "limit": {
             "description": "Page size. Omit it for 100. Values above 1000 are capped at 1000.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer",
             "x-lastdb-cap": 1000,
@@ -3117,6 +3208,8 @@
           },
           "limit": {
             "description": "Page size. Omit it for 100. Values above 1000 are capped at 1000. Zero is invalid_request on this item.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer",
             "x-lastdb-cap": 1000,
@@ -3339,11 +3432,15 @@
         "properties": {
           "records_done": {
             "description": "Records the fill walked. Only while filling.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "records_total": {
             "description": "Live records when the fill began. Only while filling, once counted.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -3410,6 +3507,8 @@
           },
           "field_versions": {
             "additionalProperties": {
+              "format": "int64",
+              "maximum": 9007199254740991,
               "minimum": 0,
               "type": "integer"
             },
@@ -3433,6 +3532,8 @@
             "type": "string"
           },
           "identity_hash_algo_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -3646,6 +3747,8 @@
           },
           "field_versions": {
             "additionalProperties": {
+              "format": "int64",
+              "maximum": 9007199254740991,
               "minimum": 0,
               "type": "integer"
             },
@@ -3669,6 +3772,8 @@
             "type": "string"
           },
           "identity_hash_algo_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -3805,8 +3910,8 @@
         "oneOf": [
           {
             "enum": [
-              "Available",
-              "Blocked"
+              "available",
+              "blocked"
             ],
             "type": "string"
           }
@@ -3831,6 +3936,8 @@
         "description": "`GET /api/v2/schemas` reply body.",
         "properties": {
           "count": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -3841,10 +3948,14 @@
             "type": "boolean"
           },
           "identity_algo_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "newer_identity_algo_count": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -4024,7 +4135,9 @@
             ],
             "type": "string"
           },
-          "submission_sequence": {
+          "submission_seq": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           }
@@ -4032,7 +4145,7 @@
         "required": [
           "status",
           "mutation_id",
-          "submission_sequence"
+          "submission_seq"
         ],
         "type": "object"
       },
@@ -4142,6 +4255,8 @@
           },
           "written": {
             "description": "The number of mutations committed. Equal to the length of revisions.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           }
@@ -5025,11 +5140,11 @@
   },
   "x-lastdb-app-socket-max-body-bytes": 8388608,
   "x-lastdb-error-http-status": {
-    "birth_pending": 503,
     "busy": 503,
     "cas_conflict": 409,
     "compaction_behind": 503,
     "conflict": 409,
+    "creation_pending": 503,
     "expected_state_mismatch": 409,
     "field_value_too_large": 413,
     "internal": 500,

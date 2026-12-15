@@ -62,6 +62,7 @@
           },
           "sensitivity_level": {
             "description": "Sensitivity level: `0` (Public) through `4` (Highly Restricted).",
+            "format": "int64",
             "maximum": 255,
             "minimum": 0,
             "type": "integer"
@@ -90,6 +91,8 @@
             "$ref": "#/components/schemas/RankLinksDto"
           },
           "rank_score": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -169,20 +172,20 @@
       },
       "AlternateIndexBody": {
         "additionalProperties": true,
-        "description": "`alternate_index` object inside [`DbAlternateIndexReply`].",
+        "description": "`alternate_index` object inside [`DbAlternateKeysReply`].",
         "properties": {
           "action": {
-            "$ref": "#/components/schemas/DbAlternateIndexAction"
+            "$ref": "#/components/schemas/DbAlternateKeysAction"
           },
           "schemas": {
             "items": {
-              "$ref": "#/components/schemas/DbAlternateIndexSchema"
+              "$ref": "#/components/schemas/DbAlternateKeysSchema"
             },
             "type": "array"
           },
           "work": {
             "items": {
-              "$ref": "#/components/schemas/DbAlternateIndexWork"
+              "$ref": "#/components/schemas/DbAlternateKeysWork"
             },
             "type": "array"
           }
@@ -279,12 +282,14 @@
             },
             "type": "array"
           },
-          "previous_ttl_seconds": {
+          "previous_ttl_ms": {
             "oneOf": [
               {
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -299,7 +304,9 @@
           "status": {
             "$ref": "#/components/schemas/RetentionStatus"
           },
-          "ttl_seconds": {
+          "ttl_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -311,11 +318,11 @@
           }
         },
         "required": [
-          "ttl_seconds",
+          "ttl_ms",
           "source",
           "anchor",
           "change",
-          "previous_ttl_seconds",
+          "previous_ttl_ms",
           "age_rule",
           "warnings",
           "existing_records_may_expire",
@@ -341,7 +348,9 @@
           "status": {
             "const": "manifest_policy_still_running"
           },
-          "ttl_seconds": {
+          "ttl_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -355,7 +364,7 @@
         "required": [
           "declared",
           "status",
-          "ttl_seconds",
+          "ttl_ms",
           "anchor",
           "warnings"
         ],
@@ -472,6 +481,31 @@
         ],
         "type": "object"
       },
+      "AppKeyRotationStatement": {
+        "additionalProperties": false,
+        "description": "Canonical RFC 8785 statement signed by `old_publisher_key`.",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "new_publisher_key": {
+            "type": "string"
+          },
+          "old_publisher_key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "app_id",
+          "old_publisher_key",
+          "new_publisher_key"
+        ],
+        "type": "object"
+      },
       "AppPublishJson": {
         "additionalProperties": true,
         "description": "`lastdb app publish`: the registry reply and where the listing lives.",
@@ -557,6 +591,8 @@
           },
           "app_api_version": {
             "description": "The app API version the app's manifest declares. The node keeps it with the\nregistration and binds only an app whose version is [`crate::APP_API_VERSION`];\nany other version is refused with version_mismatch.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -568,106 +604,6 @@
         "required": [
           "app",
           "app_api_version"
-        ],
-        "type": "object"
-      },
-      "AppReleaseStatement": {
-        "additionalProperties": true,
-        "description": "What a publisher signs for one app release. Every member is signed, `description`\nincluded. `kind` is [`APP_RELEASE_KIND`].",
-        "properties": {
-          "access": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/InterfaceAccess"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "api_version": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "app_id": {
-            "type": "string"
-          },
-          "app_version": {
-            "type": "string"
-          },
-          "audience": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "channel": {
-            "type": "string"
-          },
-          "dependencies": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Dependencies"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "description": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "indexer": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "indexers": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "kind": {
-            "const": "app.release",
-            "type": "string"
-          },
-          "lastdb_build": {
-            "type": "string"
-          },
-          "publisher_delegation": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/PublisherDelegation"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "sha": {
-            "type": "string"
-          },
-          "source": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "kind",
-          "app_id",
-          "channel",
-          "app_version",
-          "source",
-          "sha",
-          "api_version",
-          "lastdb_build"
         ],
         "type": "object"
       },
@@ -757,6 +693,8 @@
         "description": "Canonical RFC 8785 statement signed by an owner's root publisher key to\nrevoke a broken app release or a compromised signing key.",
         "properties": {
           "api_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -839,6 +777,8 @@
         "description": "`lastdb app revoke --json`: the first signed statement and every channel it was sent to.",
         "properties": {
           "api_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -1014,6 +954,8 @@
           },
           "score": {
             "description": "The signed rank score; 0 when the app is unranked.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -1065,7 +1007,7 @@
           },
           "key_rotations": {
             "items": {
-              "$ref": "#/components/schemas/KeyRotationRecord"
+              "$ref": "#/components/schemas/SignedAppKeyRotation"
             },
             "type": "array"
           },
@@ -1237,6 +1179,8 @@
         "description": "`lastdb app withdraw --json`.",
         "properties": {
           "api_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -1263,28 +1207,6 @@
           "channel",
           "environment",
           "status"
-        ],
-        "type": "object"
-      },
-      "AutoIdentityReply": {
-        "additionalProperties": true,
-        "description": "`GET /api/v2/system/auto-identity` reply body (raw JSON, no `ok` envelope).",
-        "properties": {
-          "public_key": {
-            "type": "string"
-          },
-          "user_hash": {
-            "description": "The owner hash of this node: an upgrade checks that the new daemon serves the same owner.",
-            "type": "string"
-          },
-          "user_id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "user_id",
-          "user_hash",
-          "public_key"
         ],
         "type": "object"
       },
@@ -1322,7 +1244,7 @@
         "additionalProperties": true,
         "description": "`GET /api/v2/backup/snapshot` reply body.",
         "properties": {
-          "database_id": {
+          "database": {
             "type": "string"
           },
           "error": {
@@ -1344,7 +1266,7 @@
         "additionalProperties": true,
         "description": "`POST /api/v2/backup/snapshot` reply body.",
         "properties": {
-          "database_id": {
+          "database": {
             "type": "string"
           },
           "nonce": {
@@ -1352,7 +1274,7 @@
           }
         },
         "required": [
-          "database_id",
+          "database",
           "nonce"
         ],
         "type": "object"
@@ -1362,10 +1284,14 @@
         "description": "Result of a snapshot request (`nonce=<nonce>`): `request` and the snapshot report.",
         "properties": {
           "capture_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "files": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -1373,26 +1299,38 @@
             "type": "string"
           },
           "seq": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "snapshot_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "streams": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "upload_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "uploaded_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "uploaded_files": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -1441,6 +1379,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1452,6 +1392,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1463,6 +1405,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1474,6 +1418,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1485,6 +1431,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1496,6 +1444,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1513,6 +1463,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1524,6 +1476,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1535,6 +1489,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1546,6 +1502,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1560,6 +1518,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1571,6 +1531,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1582,6 +1544,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1593,6 +1557,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1604,6 +1570,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1615,6 +1583,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -1655,6 +1625,8 @@
             ]
           },
           "amount_cents": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -1665,6 +1637,8 @@
             "type": "string"
           },
           "remaining_cleared_cents": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -1678,18 +1652,22 @@
         ],
         "type": "object"
       },
-      "BootIdentityReply": {
+      "BootReply": {
         "additionalProperties": true,
-        "description": "`GET /api/v2/system/boot-identity` reply body (raw JSON, no `ok` envelope).",
+        "description": "`GET /api/v2/system/boot` reply body (raw JSON, no `ok` envelope).",
         "properties": {
           "build": {
             "type": "string"
           },
           "pid": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "process_start_ts": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -1751,22 +1729,32 @@
         "description": "Commit log flushes summed over a `lastdb ops --since` window.",
         "properties": {
           "flush_micros": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "flushes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "max_memory_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "max_memory_commits": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "mean_flush_micros": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -1797,6 +1785,8 @@
             "type": "array"
           },
           "uptime_secs": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -1866,6 +1856,8 @@
           },
           "daemons": {
             "description": "The count of daemon runs the lines come from.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -1876,24 +1868,34 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
             ]
           },
           "lines": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "since_secs": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "skipped_files": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "skipped_lines": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -1904,6 +1906,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -2039,29 +2043,41 @@
       },
       "CliWarmSet": {
         "additionalProperties": true,
-        "description": "The warm set counters of `lastdb status --json`, from `native_disk` of `/api/v2/db/native-status`.",
+        "description": "The warm set counters of `lastdb status --json`, from `native_disk` of `/api/v2/db/storage`.",
         "properties": {
           "hits": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "limit_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "misses": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "purged": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "records": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "used_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -2280,9 +2296,6 @@
           "data_directory_created": {
             "type": "boolean"
           },
-          "device_id": {
-            "type": "string"
-          },
           "environment": {
             "type": "string"
           },
@@ -2295,13 +2308,16 @@
           "schema": {
             "description": "Always [`CREDENTIALS_RECOVERY_SCHEMA`].",
             "type": "string"
+          },
+          "stream": {
+            "type": "string"
           }
         },
         "required": [
           "schema",
           "environment",
           "account_id",
-          "device_id",
+          "stream",
           "credentials_only",
           "cloud_sync_off",
           "data_directory_created",
@@ -2398,6 +2414,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -2415,16 +2433,20 @@
         "additionalProperties": true,
         "description": "One database of [`CloudRestoreJson`].",
         "properties": {
-          "database_id": {
+          "database": {
             "type": "string"
           },
           "devices": {
             "description": "Device streams read, not counting the creation stream.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "replayed": {
             "description": "Entries applied.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -2441,12 +2463,14 @@
           },
           "through": {
             "description": "The highest sequence number applied.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
         },
         "required": [
-          "database_id",
+          "database",
           "devices",
           "through",
           "replayed",
@@ -2459,22 +2483,32 @@
         "description": "The snapshot of a [`CloudRestoredDatabase`].",
         "properties": {
           "bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "download_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "files": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "seq": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "streams": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -2505,7 +2539,7 @@
         "additionalProperties": false,
         "description": "`POST /api/v2/databases` request body.",
         "properties": {
-          "database_id": {
+          "database": {
             "type": "string"
           },
           "name": {
@@ -2581,12 +2615,12 @@
               "null"
             ]
           },
-          "publish": {
-            "$ref": "#/components/schemas/DatabasesPublish"
-          },
-          "publisher": {
+          "owner": {
             "description": "64 lowercase hex publisher node key on received databases; omitted on owned databases.",
             "type": "string"
+          },
+          "publish": {
+            "$ref": "#/components/schemas/DatabasesPublish"
           },
           "role": {
             "enum": [
@@ -2691,6 +2725,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -2731,6 +2767,7 @@
                     "const": "http"
                   },
                   "status": {
+                    "format": "int64",
                     "maximum": 65535,
                     "minimum": 0,
                     "type": "integer"
@@ -2774,16 +2811,20 @@
       },
       "DatabasesRetention": {
         "additionalProperties": false,
-        "description": "ttl_days or ttl_seconds, not both. It sits beside schema, not inside it.",
+        "description": "ttl_days or ttl_ms (whole seconds, in milliseconds), not both. It sits beside schema, not inside it.",
         "properties": {
           "confirm_expire_existing": {
             "type": "boolean"
           },
           "ttl_days": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
-          "ttl_seconds": {
+          "ttl_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -2844,6 +2885,8 @@
           },
           "field_versions": {
             "additionalProperties": {
+              "format": "int64",
+              "maximum": 9007199254740991,
               "minimum": 0,
               "type": "integer"
             },
@@ -2886,7 +2929,7 @@
         "additionalProperties": true,
         "description": "The owner open-material envelope. link is one opaque token, not a URL. An app may carry it inside its own message.",
         "properties": {
-          "database_id": {
+          "database": {
             "type": "string"
           },
           "link": {
@@ -2894,7 +2937,7 @@
           }
         },
         "required": [
-          "database_id",
+          "database",
           "link"
         ],
         "type": "object"
@@ -2916,8 +2959,8 @@
         ],
         "type": "object"
       },
-      "DbAlternateIndexAction": {
-        "description": "The `action` of `POST /api/v2/db/alternate-index`.",
+      "DbAlternateKeysAction": {
+        "description": "The `action` of `POST /api/v2/db/alternate-keys`.",
         "oneOf": [
           {
             "enum": [
@@ -2929,9 +2972,9 @@
         ],
         "x-lastdb-open": true
       },
-      "DbAlternateIndexReply": {
+      "DbAlternateKeysReply": {
         "additionalProperties": true,
-        "description": "`POST /api/v2/db/alternate-index` reply body.",
+        "description": "`POST /api/v2/db/alternate-keys` reply body.",
         "properties": {
           "alternate_index": {
             "$ref": "#/components/schemas/AlternateIndexBody"
@@ -2942,12 +2985,12 @@
         ],
         "type": "object"
       },
-      "DbAlternateIndexRequest": {
+      "DbAlternateKeysRequest": {
         "additionalProperties": false,
-        "description": "`POST /api/v2/db/alternate-index` request body.",
+        "description": "`POST /api/v2/db/alternate-keys` request body.",
         "properties": {
           "action": {
-            "$ref": "#/components/schemas/DbAlternateIndexAction"
+            "$ref": "#/components/schemas/DbAlternateKeysAction"
           },
           "schema": {
             "type": "string"
@@ -2958,43 +3001,61 @@
         ],
         "type": "object"
       },
-      "DbAlternateIndexSchema": {
+      "DbAlternateKeysSchema": {
         "additionalProperties": true,
         "description": "Check or rebuild result of one schema.",
         "properties": {
           "alternate_keys": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "millis": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "missing_rows": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "records": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "rows": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "rows_deleted": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "rows_not_matching": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "rows_without_record": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "rows_written": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -3016,7 +3077,7 @@
         ],
         "type": "object"
       },
-      "DbAlternateIndexWork": {
+      "DbAlternateKeysWork": {
         "additionalProperties": true,
         "description": "One alternate-key fill or removal work row.",
         "properties": {
@@ -3024,6 +3085,8 @@
             "type": "string"
           },
           "done": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -3034,12 +3097,14 @@
             "type": "string"
           },
           "phase": {
-            "$ref": "#/components/schemas/DbAlternateIndexWorkPhase"
+            "$ref": "#/components/schemas/DbAlternateKeysWorkPhase"
           },
           "schema": {
             "type": "string"
           },
           "total": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -3053,7 +3118,7 @@
         ],
         "type": "object"
       },
-      "DbAlternateIndexWorkPhase": {
+      "DbAlternateKeysWorkPhase": {
         "description": "Phase of an alternate-key work row.",
         "oneOf": [
           {
@@ -3072,22 +3137,30 @@
         "additionalProperties": true,
         "description": "CAS delete recovery done at open.",
         "properties": {
-          "cas_frontier_after": {
+          "cas_head_after": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
-          "cas_frontier_before": {
+          "cas_head_before": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "intent_keys": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "intent_released": {
             "type": "boolean"
           },
-          "main_frontier": {
+          "main_head": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -3098,9 +3171,9 @@
         "required": [
           "outcome",
           "intent_keys",
-          "main_frontier",
-          "cas_frontier_before",
-          "cas_frontier_after",
+          "main_head",
+          "cas_head_before",
+          "cas_head_after",
           "intent_released"
         ],
         "type": "object"
@@ -3123,26 +3196,34 @@
         "additionalProperties": true,
         "description": "Store frontiers and generations a cleanup targets or completed.",
         "properties": {
-          "cas_frontier": {
-            "minimum": 0,
-            "type": "integer"
-          },
           "cas_generation": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
-          "main_frontier": {
+          "cas_head": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "main_generation": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "main_head": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
         },
         "required": [
-          "main_frontier",
-          "cas_frontier",
+          "main_head",
+          "cas_head",
           "main_generation",
           "cas_generation"
         ],
@@ -3153,18 +3234,26 @@
         "description": "Cleanup counters of one run home.",
         "properties": {
           "held_retired_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "merging_runs": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "removed_files": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "tiered_runs": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -3240,6 +3329,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -3271,6 +3362,8 @@
             "type": "string"
           },
           "merge_steps_since_resume": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -3289,6 +3382,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -3308,6 +3403,8 @@
             ]
           },
           "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -3338,26 +3435,38 @@
         "description": "Warm set byte counters.",
         "properties": {
           "limit_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "over_limit_admissions": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "peak_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "purged_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "record_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "used_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -3383,6 +3492,8 @@
             "type": "string"
           },
           "file_records_erased": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -3390,6 +3501,8 @@
             "type": "string"
           },
           "records_erased": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -3449,6 +3562,8 @@
             "type": "boolean"
           },
           "merged_keys": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -3461,16 +3576,20 @@
       },
       "DbNativeDisk": {
         "additionalProperties": true,
-        "description": "`native_disk` of `/api/v2/db/native-status`.",
+        "description": "`native_disk` of `/api/v2/db/storage`.",
         "properties": {
           "accepted_batch": {
             "type": "boolean"
           },
           "accepted_batches": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
-          "accepted_sequence": {
+          "accepted_seq": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -3487,7 +3606,9 @@
           "cleanup": {
             "$ref": "#/components/schemas/DbCleanupStatus"
           },
-          "completed_sequence": {
+          "completed_seq": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -3495,34 +3616,50 @@
             "$ref": "#/components/schemas/DbCoreWarmBytes"
           },
           "core_warm_held": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "core_warm_hits": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "core_warm_misses": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "core_warm_purged": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "frontier": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "generation": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "head": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "local_file_ref_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "warm_records": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -3533,11 +3670,11 @@
         "required": [
           "cleanup",
           "generation",
-          "frontier",
+          "head",
           "accepted_batch",
           "accepted_batches",
-          "accepted_sequence",
-          "completed_sequence",
+          "accepted_seq",
+          "completed_seq",
           "writer_failed",
           "cas_delete_recovery",
           "warm_records",
@@ -3554,55 +3691,37 @@
         "additionalProperties": true,
         "description": "`native_flush` of `POST /api/v2/db/flush`.",
         "properties": {
-          "completed_sequence": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "frontier": {
+          "completed_seq": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "generation": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
-          "target_sequence": {
+          "head": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "target_seq": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
         },
         "required": [
           "generation",
-          "frontier",
-          "target_sequence",
-          "completed_sequence"
+          "head",
+          "target_seq",
+          "completed_seq"
         ],
-        "type": "object"
-      },
-      "DbNativeStatusReply": {
-        "additionalProperties": true,
-        "description": "`GET | POST /api/v2/db/native-status` reply body.",
-        "properties": {
-          "native_disk": {
-            "$ref": "#/components/schemas/DbNativeDisk"
-          },
-          "storage_diagnostics": {
-            "$ref": "#/components/schemas/DbStorageDiagnostics"
-          }
-        },
-        "required": [
-          "native_disk"
-        ],
-        "type": "object"
-      },
-      "DbNativeStatusRequest": {
-        "additionalProperties": false,
-        "description": "Optional `POST /api/v2/db/native-status` request body when `LASTDB_SNAPSHOT_TIMING` is enabled.",
-        "properties": {
-          "inventory": {
-            "type": "boolean"
-          }
-        },
         "type": "object"
       },
       "DbRetentionPolicy": {
@@ -3615,20 +3734,24 @@
             },
             "type": "array"
           },
-          "overridden_manifest_ttl_seconds": {
+          "overridden_manifest_ttl_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "source": {
             "$ref": "#/components/schemas/DbRetentionSource"
           },
-          "ttl_seconds": {
+          "ttl_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
         },
         "required": [
-          "ttl_seconds",
+          "ttl_ms",
           "source"
         ],
         "type": "object"
@@ -3650,11 +3773,15 @@
         "additionalProperties": true,
         "description": "Published root of one run home.",
         "properties": {
-          "frontier": {
+          "generation": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
-          "generation": {
+          "head": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -3671,7 +3798,7 @@
         },
         "required": [
           "generation",
-          "frontier",
+          "head",
           "inventory"
         ],
         "type": "object"
@@ -3776,13 +3903,17 @@
             "type": "array"
           },
           "limit": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "schema": {
             "type": "string"
           },
-          "ttl_seconds": {
+          "ttl_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -3798,6 +3929,8 @@
         "description": "Storage of one schema.",
         "properties": {
           "bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -3805,10 +3938,14 @@
             "type": "string"
           },
           "record_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "record_count": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -3842,18 +3979,26 @@
             "type": "array"
           },
           "schema_count": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "total_logical_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "total_record_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "total_records": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -3884,7 +4029,7 @@
       },
       "DbStorageDiagnostics": {
         "additionalProperties": true,
-        "description": "`storage_diagnostics` of `/api/v2/db/native-status`.",
+        "description": "`storage_diagnostics` of `/api/v2/db/storage`.",
         "properties": {
           "cas": {
             "$ref": "#/components/schemas/DbRunHomeDiagnostics"
@@ -3897,6 +4042,32 @@
           "main",
           "cas"
         ],
+        "type": "object"
+      },
+      "DbStorageReply": {
+        "additionalProperties": true,
+        "description": "`GET | POST /api/v2/db/storage` reply body.",
+        "properties": {
+          "native_disk": {
+            "$ref": "#/components/schemas/DbNativeDisk"
+          },
+          "storage_diagnostics": {
+            "$ref": "#/components/schemas/DbStorageDiagnostics"
+          }
+        },
+        "required": [
+          "native_disk"
+        ],
+        "type": "object"
+      },
+      "DbStorageRequest": {
+        "additionalProperties": false,
+        "description": "Optional `POST /api/v2/db/storage` request body when `LASTDB_SNAPSHOT_TIMING` is enabled.",
+        "properties": {
+          "inventory": {
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "DeclaredSchemaType": {
@@ -3912,6 +4083,8 @@
         "description": "`delete_ledger` object inside [`DbDeleteLedgerReply`].",
         "properties": {
           "count": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -3994,6 +4167,8 @@
             "type": "string"
           },
           "created_at": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "type": "integer"
           },
           "delegate_key": {
@@ -4010,6 +4185,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "type": "integer"
               }
             ]
@@ -4031,6 +4208,8 @@
         "description": "`lastdb cloud developer-key create --save --json`: the key is saved, not printed.",
         "properties": {
           "created_at": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "type": "integer"
           },
           "environment": {
@@ -4060,6 +4239,8 @@
         "description": "`lastdb cloud developer-key create --json` without `--save`: the key itself is printed.",
         "properties": {
           "created_at": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "type": "integer"
           },
           "environment": {
@@ -4244,18 +4425,26 @@
             ]
           },
           "clawed_back_cents": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "cleared_cents": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "clearing_hold_days": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "credited_cents": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -4263,18 +4452,26 @@
             "type": "string"
           },
           "origin_invoices_credited": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "origin_referrals": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "pending_cents": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "total_earned_cents": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -4293,6 +4490,97 @@
         ],
         "type": "object"
       },
+      "EntrySignedFields": {
+        "additionalProperties": false,
+        "description": "Fields of a catalogue entry that the publisher signs (excludes key, sig, status, timestamps).",
+        "properties": {
+          "access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InterfaceAccess"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "api_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "app_id": {
+            "type": "string"
+          },
+          "app_version": {
+            "type": "string"
+          },
+          "audience": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channel": {
+            "type": "string"
+          },
+          "dependencies": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Dependencies"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "indexer": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "indexers": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "lastdb_build": {
+            "type": "string"
+          },
+          "publisher_delegation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PublisherDelegation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sha": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "channel",
+          "app_version",
+          "source",
+          "sha",
+          "api_version",
+          "lastdb_build"
+        ],
+        "type": "object"
+      },
       "Error": {
         "additionalProperties": true,
         "description": "A refusal. code, message and retryable are always present; retry_after_ms is present when\nthe node names a wait. index is present when a write refusal\nconcerns one mutation. reason is present when a write condition failed. detail is the\nstructured body of a refusal that has one. index, reason and detail are omitted on status\n500. A share call with no cloud account is 409 no_cloud_account and the message is \"this\nnode has no cloud account\"; do not retry. The message \"share configuration is not\nconfirmed\" is 503 share_configuration_unconfirmed, and so is\n\"signed grant was not confirmed\". A 409 conflict on a share call is only\nthe share revision conflict. A grant, remove_member, or publication_status call before\nthis database has published its first snapshot is 503 busy with Retry-After.",
@@ -4306,6 +4594,8 @@
           },
           "index": {
             "description": "Zero-based position of the mutation this write refusal concerns. Omitted when the refusal is not about one mutation.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -4322,6 +4612,8 @@
           },
           "retry_after_ms": {
             "description": "The wait before a retry, in milliseconds. Present when `retryable` is true and the node\nnames a wait; the `Retry-After` header carries the same wait in seconds, rounded up.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -4344,7 +4636,7 @@
           "409": "conflict, no_cloud_account, expected_state_mismatch, version_mismatch, cas_conflict, needs_upgrade. no_cloud_account: a share call with no cloud account. expected_state_mismatch: a proposal whose expected record state this node's replica does not have. cas_conflict: a write condition did not hold. version_mismatch: the app declares another app API version than this node serves. needs_upgrade: a write to a database that holds a change this LastDB does not understand; the device refuses writes to it until LastDB is upgraded.",
           "413": "too_large, field_value_too_large. too_large: a request body or request headers over the limit. field_value_too_large: a record over the record cap.",
           "500": "internal. message is replaced with \"internal error\".",
-          "503": "busy, upgrading, birth_pending, share_configuration_unconfirmed, schema_blocked, write_resource_limit, compaction_behind. upgrading: a write refused while a prepare-stop hold is set. birth_pending: a write or schema declaration on a joined database before its birth arrived. share_configuration_unconfirmed: the share configuration or a signed grant is not confirmed yet. busy: also a full worker queue, on both sockets. Each carries Retry-After.",
+          "503": "busy, upgrading, creation_pending, share_configuration_unconfirmed, schema_blocked, write_resource_limit, compaction_behind. upgrading: a write refused while a prepare-stop hold is set. creation_pending: a write or schema declaration on a joined database before its birth arrived. share_configuration_unconfirmed: the share configuration or a signed grant is not confirmed yet. busy: also a full worker queue, on both sockets. Each carries Retry-After.",
           "507": "storage_full."
         }
       },
@@ -4359,7 +4651,7 @@
           "too_large",
           "busy",
           "upgrading",
-          "birth_pending",
+          "creation_pending",
           "key_filling",
           "schema_absent",
           "not_record_creator",
@@ -4390,7 +4682,7 @@
         "x-lastdb-retryable": [
           "busy",
           "upgrading",
-          "birth_pending",
+          "creation_pending",
           "key_filling",
           "schema_blocked",
           "write_resource_limit",
@@ -4463,11 +4755,15 @@
         "properties": {
           "limit": {
             "description": "The record cap in bytes.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "size": {
             "description": "The size of the record value in bytes.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -4483,6 +4779,8 @@
         "description": "`GET /api/v2/health` 200 OK reply body (raw JSON, no `ok` envelope). A node whose storage\nrequires recovery answers 503 with the error envelope (code busy, message\nstorage_requires_recovery).",
         "properties": {
           "api_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -4564,7 +4862,7 @@
               "null"
             ]
           },
-          "publisher": {
+          "owner": {
             "type": "string"
           },
           "rejoin": {
@@ -4574,7 +4872,7 @@
         "required": [
           "id",
           "name",
-          "publisher",
+          "owner",
           "rejoin"
         ],
         "type": "object"
@@ -4616,6 +4914,13 @@
             },
             "type": "array"
           },
+          "elapsed_ms": {
+            "description": "The time the copy took, in milliseconds.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "erased_old_databases": {
             "items": {
               "$ref": "#/components/schemas/HomeCopyErasedDatabaseJson"
@@ -4647,6 +4952,8 @@
             "type": "array"
           },
           "records_copied": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -4657,6 +4964,8 @@
             ]
           },
           "records_total": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -4666,14 +4975,15 @@
             },
             "type": "object"
           },
-          "seconds": {
-            "type": "number"
-          },
           "source_api": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "target_api": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -4687,7 +4997,7 @@
           "schemas",
           "records_total",
           "records_copied",
-          "seconds",
+          "elapsed_ms",
           "problems"
         ],
         "type": "object"
@@ -4702,16 +5012,22 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
             ]
           },
           "source": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "target": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -4719,6 +5035,28 @@
         "required": [
           "source",
           "target"
+        ],
+        "type": "object"
+      },
+      "IdentityReply": {
+        "additionalProperties": true,
+        "description": "`GET /api/v2/system/identity` reply body (raw JSON, no `ok` envelope).",
+        "properties": {
+          "public_key": {
+            "type": "string"
+          },
+          "user_hash": {
+            "description": "The owner hash of this node: an upgrade checks that the new daemon serves the same owner.",
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "user_hash",
+          "public_key"
         ],
         "type": "object"
       },
@@ -4797,6 +5135,8 @@
             ]
           },
           "api_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -5009,6 +5349,8 @@
           },
           "installed_at_ms": {
             "description": "When this version was installed, in milliseconds since the epoch.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -5036,6 +5378,8 @@
           },
           "version": {
             "description": "The receipt version ([`RECEIPT_VERSION`]).",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -5077,6 +5421,8 @@
           "accept_exit": {
             "description": "Exit codes that count as success. Default `[0]`.",
             "items": {
+              "format": "int64",
+              "maximum": 9007199254740991,
               "type": "integer"
             },
             "type": "array"
@@ -5090,6 +5436,8 @@
           },
           "timeout_s": {
             "description": "Seconds before the step is stopped. Default 30.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -5130,8 +5478,8 @@
         ]
       },
       "InterfaceAccess": {
-        "additionalProperties": true,
-        "description": "Signed access declaration of an app release.",
+        "additionalProperties": false,
+        "description": "Signed access declaration carried in publish requests and interface listings.",
         "properties": {
           "extensions": {
             "items": {
@@ -5190,31 +5538,6 @@
         ],
         "type": "object"
       },
-      "KeyRotationRecord": {
-        "additionalProperties": true,
-        "description": "A key rotation as sent and listed.\n\n`statement` is standard base64 of the exact RFC 8785 bytes of an\n[`AppKeyRotationStatement`]. `old_sig` and `new_sig` are Ed25519 over\n`\"app.key-rotation\" ‖ 0x00 ‖ SHA-256(statement bytes)` by the old and the new key.",
-        "properties": {
-          "new_sig": {
-            "type": "string"
-          },
-          "old_sig": {
-            "type": "string"
-          },
-          "rotated_at": {
-            "type": "string"
-          },
-          "statement": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "statement",
-          "old_sig",
-          "new_sig",
-          "rotated_at"
-        ],
-        "type": "object"
-      },
       "NodeStatusBody": {
         "additionalProperties": true,
         "description": "`status` object inside [`StatusReply`].",
@@ -5249,6 +5572,8 @@
             "$ref": "#/components/schemas/StatusDatabasesSummary"
           },
           "process_start_ts": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -5273,6 +5598,8 @@
             ]
           },
           "uptime_secs": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -5308,19 +5635,27 @@
             ]
           },
           "count": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "items": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "mean_ns": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "refused": {
             "additionalProperties": {
+              "format": "int64",
+              "maximum": 9007199254740991,
               "minimum": 0,
               "type": "integer"
             },
@@ -5328,10 +5663,14 @@
             "type": "object"
           },
           "slowest_ns": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "total_ns": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -5363,6 +5702,8 @@
             ]
           },
           "items": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -5373,6 +5714,8 @@
             "type": "string"
           },
           "total_ns": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -5395,10 +5738,14 @@
             "type": "string"
           },
           "slowest_ns": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "total_ns": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -5421,6 +5768,8 @@
             "type": "array"
           },
           "writes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -5432,10 +5781,12 @@
         "type": "object"
       },
       "OwnerAppInterface": {
-        "additionalProperties": true,
-        "description": "One listed interface row returned by `GET /v5/apps/{app_id}`.",
+        "additionalProperties": false,
+        "description": "One listed interface row returned by `GET /v1/apps/{app_id}`.",
         "properties": {
           "api_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -5466,13 +5817,15 @@
         "type": "object"
       },
       "OwnerAppTarball": {
-        "additionalProperties": true,
-        "description": "One mirrored source tarball row returned by `GET /v5/apps/{app_id}`.",
+        "additionalProperties": false,
+        "description": "One mirrored source tarball row returned by `GET /v1/apps/{app_id}`.",
         "properties": {
           "sha": {
             "type": "string"
           },
           "size": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -5538,6 +5891,8 @@
             "type": "string"
           },
           "exp_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -5597,6 +5952,8 @@
         "description": "`POST /api/v2/system/prepare-stop` reply body (raw JSON, no `ok` envelope).",
         "properties": {
           "acked": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -5614,6 +5971,8 @@
             "type": "string"
           },
           "head": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -5639,10 +5998,14 @@
         "description": "`POST /api/v2/system/prepare-stop` request body.",
         "properties": {
           "deadline_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "hold_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -5696,7 +6059,7 @@
             "$ref": "#/components/schemas/InstallPlan"
           },
           "listing": {
-            "$ref": "#/components/schemas/AppReleaseStatement"
+            "$ref": "#/components/schemas/PublishAppRequest"
           },
           "node_checked": {
             "type": "boolean"
@@ -5730,6 +6093,8 @@
         "properties": {
           "size": {
             "description": "Size in bytes.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -5740,6 +6105,104 @@
         "required": [
           "size",
           "tarball_sha256"
+        ],
+        "type": "object"
+      },
+      "PublishAppRequest": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /v1/apps`.",
+        "properties": {
+          "access": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InterfaceAccess"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "api_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "app_id": {
+            "type": "string"
+          },
+          "app_version": {
+            "type": "string"
+          },
+          "audience": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channel": {
+            "type": "string"
+          },
+          "dependencies": {
+            "$ref": "#/components/schemas/Dependencies"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "indexer": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "indexers": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "lastdb_build": {
+            "type": "string"
+          },
+          "publisher_delegation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PublisherDelegation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "publisher_key": {
+            "type": "string"
+          },
+          "publisher_sig": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id",
+          "app_version",
+          "source",
+          "sha",
+          "channel",
+          "api_version",
+          "lastdb_build",
+          "publisher_key",
+          "publisher_sig"
         ],
         "type": "object"
       },
@@ -5795,7 +6258,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/AppReleaseStatement"
+                "$ref": "#/components/schemas/EntrySignedFields"
               }
             ]
           },
@@ -5841,6 +6304,8 @@
             ]
           },
           "created_at": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "type": "integer"
           },
           "delegate_key": {
@@ -5916,8 +6381,8 @@
         "type": "object"
       },
       "PublisherDelegation": {
-        "additionalProperties": true,
-        "description": "Root-signed authorization allowing an independent Ed25519 CI key to sign app releases\nunder the account's pinned root `publisher_key`.",
+        "additionalProperties": false,
+        "description": "Root-signed authorization allowing an independent Ed25519 CI key to sign app listings\nunder the account's pinned root `publisher_key`.",
         "properties": {
           "app_id": {
             "description": "Optional app id scope restricting which app this delegate key may sign.",
@@ -5927,7 +6392,7 @@
             ]
           },
           "delegate_key": {
-            "description": "Canonical standard base64 32-byte Ed25519 verifying key that signs the release.",
+            "description": "Canonical standard base64 32-byte Ed25519 verifying key that signs the listing.",
             "type": "string"
           },
           "root_sig": {
@@ -5942,24 +6407,32 @@
         "type": "object"
       },
       "RankLinksDto": {
-        "additionalProperties": true,
+        "additionalProperties": false,
         "description": "Link counts in a signed rank document. Every counter is required.",
         "properties": {
           "adoption": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "dependency": {
             "description": "Always zero. Dependencies give no rank.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "indexer": {
             "description": "Schema-owner opted-in indexer links.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "reader_writer": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -6019,11 +6492,15 @@
         "properties": {
           "records_done": {
             "description": "Records the fill walked. Only while filling.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "records_total": {
             "description": "Live records when the fill began. Only while filling, once counted.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -6090,6 +6567,8 @@
           },
           "field_versions": {
             "additionalProperties": {
+              "format": "int64",
+              "maximum": 9007199254740991,
               "minimum": 0,
               "type": "integer"
             },
@@ -6113,6 +6592,8 @@
             "type": "string"
           },
           "identity_hash_algo_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -6367,6 +6848,8 @@
           },
           "field_versions": {
             "additionalProperties": {
+              "format": "int64",
+              "maximum": 9007199254740991,
               "minimum": 0,
               "type": "integer"
             },
@@ -6390,6 +6873,8 @@
             "type": "string"
           },
           "identity_hash_algo_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -6479,6 +6964,8 @@
         "description": "The signed registry listing behind a catalog suggestion.",
         "properties": {
           "api_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -6560,8 +7047,8 @@
         "oneOf": [
           {
             "enum": [
-              "Available",
-              "Blocked"
+              "available",
+              "blocked"
             ],
             "type": "string"
           }
@@ -6635,6 +7122,8 @@
           },
           "field_versions": {
             "additionalProperties": {
+              "format": "int64",
+              "maximum": 9007199254740991,
               "minimum": 0,
               "type": "integer"
             },
@@ -6658,6 +7147,8 @@
             "type": "string"
           },
           "identity_hash_algo_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -6695,6 +7186,8 @@
         "description": "`GET /api/v2/schemas` reply body.",
         "properties": {
           "count": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -6705,10 +7198,14 @@
             "type": "boolean"
           },
           "identity_algo_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "newer_identity_algo_count": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -6906,6 +7403,8 @@
             "type": "boolean"
           },
           "schema_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -6929,6 +7428,8 @@
             ]
           },
           "records_purged": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -6943,9 +7444,42 @@
         ],
         "type": "object"
       },
+      "SignedAppKeyRotation": {
+        "additionalProperties": false,
+        "description": "Root-signed key-rotation link projected in top-level `key_rotations` on `list_version: 2` catalogues.",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "new_publisher_key": {
+            "type": "string"
+          },
+          "old_publisher_key": {
+            "type": "string"
+          },
+          "old_sig": {
+            "type": "string"
+          },
+          "rotated_at": {
+            "type": "string"
+          },
+          "statement": {
+            "$ref": "#/components/schemas/AppKeyRotationStatement"
+          }
+        },
+        "required": [
+          "app_id",
+          "old_publisher_key",
+          "new_publisher_key",
+          "statement",
+          "old_sig",
+          "rotated_at"
+        ],
+        "type": "object"
+      },
       "SignedAppRevocation": {
         "additionalProperties": false,
-        "description": "Revocations stay closed: a reader rebuilds the statement bytes to verify it, and a list that\ncarries a revocation this build cannot read is refused as a whole rather than read without\nit. A new revocation form goes in a new list tree.\n\nRoot-signed revocation statement carried in `POST /v5/apps/{app_id}/revoke`\nand in top-level `revocations` of signed app lists.",
+        "description": "Root-signed revocation statement carried in `POST /v1/apps/{app_id}/revoke`\nand in top-level `revocations` on `list_version: 2` catalogues.",
         "properties": {
           "sig": {
             "type": "string"
@@ -6972,6 +7506,8 @@
             "type": "string"
           },
           "seq": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -6981,6 +7517,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7010,6 +7548,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7194,10 +7734,14 @@
         "description": "What this device put on the relay and the relay accepted, for one database.",
         "properties": {
           "blob_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "blobs": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -7205,38 +7749,56 @@
             "type": "boolean"
           },
           "entries": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "entry_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "released_blob_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "released_blobs": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "released_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "released_entries": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "since_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "unconfirmed_blob_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "unconfirmed_blobs": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -7262,26 +7824,38 @@
         "description": "Ordered flushes of one store's commit log since it opened, and its memory layer.",
         "properties": {
           "flushes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "mean_flush_micros": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "memory_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "memory_commits": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "slowest_flush_micros": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "total_flush_micros": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -7318,6 +7892,8 @@
             "type": "array"
           },
           "open": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -7359,6 +7935,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7391,6 +7969,8 @@
           },
           "seq": {
             "description": "The sequence number of the entry on that stream.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -7400,6 +7980,8 @@
           },
           "streams": {
             "description": "How many streams of the database wait at an entry this LastDB does not understand.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -7451,10 +8033,14 @@
             ]
           },
           "spool_acked": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "spool_head": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -7585,6 +8171,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7596,6 +8184,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7607,6 +8197,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7636,6 +8228,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7650,6 +8244,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7661,6 +8257,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7702,6 +8300,8 @@
         "description": "What the spool of a database holds (`status.spool` for the default database; `spool` of an open row of `databases.all`).",
         "properties": {
           "acked": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -7709,10 +8309,14 @@
             "type": "boolean"
           },
           "head": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "retained_bytes": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -7725,6 +8329,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7775,6 +8381,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7786,6 +8394,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7797,6 +8407,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7808,6 +8420,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7819,6 +8433,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7830,6 +8446,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7847,6 +8465,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7858,6 +8478,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7869,6 +8491,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7880,6 +8504,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7891,6 +8517,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7902,6 +8530,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7913,6 +8543,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7924,6 +8556,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7935,6 +8569,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7946,6 +8582,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -7978,22 +8616,32 @@
         "description": "Worker pool snapshot of one Unix socket listener (`status.uds` for the owner socket, `status.app_socket` for the app socket).",
         "properties": {
           "in_flight": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "queue_capacity": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "queue_full_rejects": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "submitted": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "workers": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
@@ -8050,6 +8698,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -8061,6 +8711,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -8231,6 +8883,8 @@
             "type": "string"
           },
           "rollout_percent": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -8252,6 +8906,8 @@
         "properties": {
           "exit_code": {
             "description": "The exit code of the command.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "type": "integer"
           },
           "message": {
@@ -8404,6 +9060,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -8489,6 +9147,8 @@
                 "type": "null"
               },
               {
+                "format": "int64",
+                "maximum": 9007199254740991,
                 "minimum": 0,
                 "type": "integer"
               }
@@ -8496,6 +9156,8 @@
           },
           "needed_secs": {
             "description": "Seconds a clean stop of the node needs.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -8541,11 +9203,15 @@
         "description": "`GET /api/v2/version` reply body.",
         "properties": {
           "api_version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
           "app_api_version": {
             "description": "The one app API version this node binds.",
+            "format": "int64",
+            "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           },
@@ -9227,9 +9893,9 @@
         "x-lastdb-request": "AppDeclareSchemaRequest"
       }
     },
-    "/api/v2/databases/{database}/db/alternate-index": {
+    "/api/v2/databases/{database}/db/alternate-keys": {
       "post": {
-        "operationId": "databaseDbAlternateIndex",
+        "operationId": "databaseDbAlternateKeys",
         "parameters": [
           {
             "description": "Optional client label reported by GET /api/v2/ops.",
@@ -9258,7 +9924,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DbAlternateIndexRequest"
+                "$ref": "#/components/schemas/DbAlternateKeysRequest"
               }
             }
           },
@@ -9269,7 +9935,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DbAlternateIndexReply"
+                  "$ref": "#/components/schemas/DbAlternateKeysReply"
                 }
               }
             },
@@ -9280,8 +9946,8 @@
           }
         },
         "summary": "Check or rebuild alternate-key rows.",
-        "x-lastdb-reply": "DbAlternateIndexReply",
-        "x-lastdb-request": "DbAlternateIndexRequest"
+        "x-lastdb-reply": "DbAlternateKeysReply",
+        "x-lastdb-request": "DbAlternateKeysRequest"
       }
     },
     "/api/v2/databases/{database}/db/cleanup": {
@@ -9417,6 +10083,8 @@
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "maximum": 9007199254740991,
               "minimum": 0,
               "type": "integer"
             }
@@ -9486,107 +10154,6 @@
         },
         "summary": "Flush pending native storage writes to disk.",
         "x-lastdb-reply": "DbFlushReply"
-      }
-    },
-    "/api/v2/databases/{database}/db/native-status": {
-      "get": {
-        "operationId": "databaseDbNativeStatusGet",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/v2/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          },
-          {
-            "description": "Database selector: a 64-hex database ID or an alias.",
-            "in": "path",
-            "name": "database",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "minLength": 1,
-              "pattern": "^[A-Za-z0-9_-]+$",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DbNativeStatusReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Read native disk pack status.",
-        "x-lastdb-reply": "DbNativeStatusReply"
-      },
-      "post": {
-        "operationId": "databaseDbNativeStatusPost",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/v2/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          },
-          {
-            "description": "Database selector: a 64-hex database ID or an alias.",
-            "in": "path",
-            "name": "database",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "minLength": 1,
-              "pattern": "^[A-Za-z0-9_-]+$",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DbNativeStatusRequest"
-              }
-            }
-          },
-          "required": false
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DbNativeStatusReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Read native disk pack status with optional timing diagnostics.",
-        "x-lastdb-reply": "DbNativeStatusReply",
-        "x-lastdb-request": "DbNativeStatusRequest"
       }
     },
     "/api/v2/databases/{database}/db/schema-retention": {
@@ -9690,6 +10257,107 @@
         },
         "summary": "Report physical schema storage statistics.",
         "x-lastdb-reply": "DbSchemasReply"
+      }
+    },
+    "/api/v2/databases/{database}/db/storage": {
+      "get": {
+        "operationId": "databaseDbStorageGet",
+        "parameters": [
+          {
+            "description": "Optional client label reported by GET /api/v2/ops.",
+            "in": "header",
+            "name": "X-LastDB-Client",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-lastdb-header-source": "client_name"
+          },
+          {
+            "description": "Database selector: a 64-hex database ID or an alias.",
+            "in": "path",
+            "name": "database",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DbStorageReply"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Read native disk pack status.",
+        "x-lastdb-reply": "DbStorageReply"
+      },
+      "post": {
+        "operationId": "databaseDbStoragePost",
+        "parameters": [
+          {
+            "description": "Optional client label reported by GET /api/v2/ops.",
+            "in": "header",
+            "name": "X-LastDB-Client",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-lastdb-header-source": "client_name"
+          },
+          {
+            "description": "Database selector: a 64-hex database ID or an alias.",
+            "in": "path",
+            "name": "database",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DbStorageRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DbStorageReply"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Read native disk pack status with optional timing diagnostics.",
+        "x-lastdb-reply": "DbStorageReply",
+        "x-lastdb-request": "DbStorageRequest"
       }
     },
     "/api/v2/databases/{database}/schema/{name}": {
@@ -10040,9 +10708,9 @@
         "x-lastdb-request": "DatabaseWriteStatusRequest"
       }
     },
-    "/api/v2/db/alternate-index": {
+    "/api/v2/db/alternate-keys": {
       "post": {
-        "operationId": "dbAlternateIndex",
+        "operationId": "dbAlternateKeys",
         "parameters": [
           {
             "description": "Optional client label reported by GET /api/v2/ops.",
@@ -10059,7 +10727,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DbAlternateIndexRequest"
+                "$ref": "#/components/schemas/DbAlternateKeysRequest"
               }
             }
           },
@@ -10070,7 +10738,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DbAlternateIndexReply"
+                  "$ref": "#/components/schemas/DbAlternateKeysReply"
                 }
               }
             },
@@ -10081,8 +10749,8 @@
           }
         },
         "summary": "Check or rebuild alternate-key rows.",
-        "x-lastdb-reply": "DbAlternateIndexReply",
-        "x-lastdb-request": "DbAlternateIndexRequest"
+        "x-lastdb-reply": "DbAlternateKeysReply",
+        "x-lastdb-request": "DbAlternateKeysRequest"
       }
     },
     "/api/v2/db/cleanup": {
@@ -10182,6 +10850,8 @@
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "maximum": 9007199254740991,
               "minimum": 0,
               "type": "integer"
             }
@@ -10239,83 +10909,6 @@
         },
         "summary": "Flush pending native storage writes to disk.",
         "x-lastdb-reply": "DbFlushReply"
-      }
-    },
-    "/api/v2/db/native-status": {
-      "get": {
-        "operationId": "dbNativeStatusGet",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/v2/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DbNativeStatusReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Read native disk pack status.",
-        "x-lastdb-reply": "DbNativeStatusReply"
-      },
-      "post": {
-        "operationId": "dbNativeStatusPost",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/v2/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DbNativeStatusRequest"
-              }
-            }
-          },
-          "required": false
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DbNativeStatusReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Read native disk pack status with optional timing diagnostics.",
-        "x-lastdb-reply": "DbNativeStatusReply",
-        "x-lastdb-request": "DbNativeStatusRequest"
       }
     },
     "/api/v2/db/schema-retention": {
@@ -10395,6 +10988,83 @@
         },
         "summary": "Report physical schema storage statistics.",
         "x-lastdb-reply": "DbSchemasReply"
+      }
+    },
+    "/api/v2/db/storage": {
+      "get": {
+        "operationId": "dbStorageGet",
+        "parameters": [
+          {
+            "description": "Optional client label reported by GET /api/v2/ops.",
+            "in": "header",
+            "name": "X-LastDB-Client",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-lastdb-header-source": "client_name"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DbStorageReply"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Read native disk pack status.",
+        "x-lastdb-reply": "DbStorageReply"
+      },
+      "post": {
+        "operationId": "dbStoragePost",
+        "parameters": [
+          {
+            "description": "Optional client label reported by GET /api/v2/ops.",
+            "in": "header",
+            "name": "X-LastDB-Client",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-lastdb-header-source": "client_name"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DbStorageRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DbStorageReply"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Read native disk pack status with optional timing diagnostics.",
+        "x-lastdb-reply": "DbStorageReply",
+        "x-lastdb-request": "DbStorageRequest"
       }
     },
     "/api/v2/health": {
@@ -10696,9 +11366,9 @@
         "x-lastdb-reply": "StatusReply"
       }
     },
-    "/api/v2/system/auto-identity": {
+    "/api/v2/system/boot": {
       "get": {
-        "operationId": "systemAutoIdentity",
+        "operationId": "systemBoot",
         "parameters": [
           {
             "description": "Optional client label reported by GET /api/v2/ops.",
@@ -10716,41 +11386,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AutoIdentityReply"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Node public key and user hash.",
-        "x-lastdb-reply": "AutoIdentityReply"
-      }
-    },
-    "/api/v2/system/boot-identity": {
-      "get": {
-        "operationId": "systemBootIdentity",
-        "parameters": [
-          {
-            "description": "Optional client label reported by GET /api/v2/ops.",
-            "in": "header",
-            "name": "X-LastDB-Client",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "x-lastdb-header-source": "client_name"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BootIdentityReply"
+                  "$ref": "#/components/schemas/BootReply"
                 }
               }
             },
@@ -10761,7 +11397,41 @@
           }
         },
         "summary": "Daemon process id, boot timestamp, and build.",
-        "x-lastdb-reply": "BootIdentityReply"
+        "x-lastdb-reply": "BootReply"
+      }
+    },
+    "/api/v2/system/identity": {
+      "get": {
+        "operationId": "systemIdentity",
+        "parameters": [
+          {
+            "description": "Optional client label reported by GET /api/v2/ops.",
+            "in": "header",
+            "name": "X-LastDB-Client",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-lastdb-header-source": "client_name"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityReply"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Node public key and user hash.",
+        "x-lastdb-reply": "IdentityReply"
       }
     },
     "/api/v2/system/prepare-stop": {
