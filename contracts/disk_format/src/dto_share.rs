@@ -1,5 +1,5 @@
 //! Rows of a shared database under `metadata/signed-log:` that the node writes from its own
-//! types: the owner's relay list and device heads, and the kept reply of a grant request.
+//! types: the owner's device heads and the kept reply of a grant request.
 //!
 //! The signed entries a node keeps verbatim (`share/cited/birth`, `share/inbox/*`) are values
 //! of the mutation log contract, not of this one; [`crate::stored`] names them.
@@ -7,13 +7,6 @@
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-
-/// One relay of the owner's list: an element of the `share/relays` row.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct ShareRelayRow {
-    pub url: String,
-}
 
 /// The newest entry of one owner device: an element of the `share/heads` row.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

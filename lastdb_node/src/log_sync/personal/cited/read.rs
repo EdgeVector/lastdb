@@ -7,7 +7,7 @@ use std::sync::{Mutex, OnceLock};
 use fold_db::fold_db_core::FoldDB;
 use mutation_log::{DeviceHead, EntryHash, GrantBook, SignedEntry};
 
-use super::{decode, failed, Mine, Stub, DECIDED, GRANTS, HEADS, INBOX, MINE, PAGE, RELAYS};
+use super::{decode, failed, Mine, Stub, DECIDED, GRANTS, HEADS, INBOX, MINE, PAGE};
 
 const MAX_CACHED_GRANT_BOOKS: usize = 64;
 static GRANT_BOOK_CACHE: OnceLock<Mutex<HashMap<u64, (u64, GrantBook)>>> = OnceLock::new();
@@ -267,15 +267,6 @@ async fn scan_undecided_mine(store: &FoldDB, acked: u64) -> Result<bool, String>
         })
         .await
         .map_err(|error| failed(&error))
-}
-
-/// The owner's latest relay list.
-pub(in crate::log_sync) async fn relays(store: &FoldDB) -> Result<Vec<String>, String> {
-    row(store, RELAYS).await?.map_or(Ok(Vec::new()), |bytes| {
-        serde_json::from_slice(&bytes)
-            .map(super::codec::relays_from_disk)
-            .map_err(|_| "the relay row is not valid".to_owned())
-    })
 }
 
 /// The owner's latest device heads.

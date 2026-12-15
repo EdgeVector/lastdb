@@ -232,7 +232,6 @@
     "SIGNED_LOG_SHARE_HELD_PREFIX": "share/held/",
     "SIGNED_LOG_SHARE_INBOX_PREFIX": "share/inbox/",
     "SIGNED_LOG_SHARE_MINE_PREFIX": "share/mine/",
-    "SIGNED_LOG_SHARE_RELAYS": "share/relays",
     "SIGNED_LOG_SHARE_VERSIONS_PREFIX": "share/versions/",
     "TYPED_KEY_TEXT_END": "\u0001",
     "TYPED_KEY_TEXT_ESCAPE": "\u0002"
@@ -3076,18 +3075,6 @@
       ],
       "type": "object"
     },
-    "ShareRelayRow": {
-      "description": "One relay of the owner's list: an element of the `share/relays` row.",
-      "properties": {
-        "url": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "url"
-      ],
-      "type": "object"
-    },
     "ShareStubRow": {
       "description": "Cited entry stub stored under `metadata/signed-log:share/cited/<hash>`\nand `metadata/signed-log:share/grant/<grantee>/<hash>`.",
       "properties": {
@@ -4191,6 +4178,30 @@
         "prefix": "__content_key_proof_v1"
       },
       {
+        "at": "ak:<ALTERNATE_KEY_WORK_ID>:<field_key_id>\\0",
+        "collection": "records",
+        "group": "data",
+        "prefix": "ak:48wzG0d8ZbXFyeaajru1tsIeSjp9km2J7hbtlfEwi5g:"
+      },
+      {
+        "at": "\\0retention_policy\\0<schema>",
+        "collection": "schema_states",
+        "group": "data",
+        "prefix": "\u0000retention_policy\u0000"
+      },
+      {
+        "at": "\\0retention_hash_partition\\0...",
+        "collection": "schema_states",
+        "group": "data",
+        "prefix": "\u0000retention_hash_partition\u0000"
+      },
+      {
+        "at": "\\0retention_age\\0..., \\0retention_age_latest\\0...",
+        "collection": "schema_states",
+        "group": "data",
+        "prefix": ""
+      },
+      {
         "at": "signed-replay-{winner,file-winner,inline-winner,delete-winner,drop-winner}:...",
         "collection": "metadata",
         "group": "record_state",
@@ -4259,44 +4270,14 @@
       {
         "at": "signed-log:share/heads",
         "collection": "metadata",
-        "group": "must_understand_unplaced",
+        "group": "sync_state",
         "prefix": "signed-log:share/heads"
       },
       {
-        "at": "signed-log:share/versions/<signer>:<stream>",
+        "at": "signed-replay-receipt:<mutation id hex>",
         "collection": "metadata",
-        "group": "must_understand_unplaced",
-        "prefix": "signed-log:share/versions/"
-      },
-      {
-        "at": "signed-log:operation/grant/<sha256(scope)>",
-        "collection": "metadata",
-        "group": "must_understand_unplaced",
-        "prefix": "signed-log:operation/grant/"
-      },
-      {
-        "at": "ak:<ALTERNATE_KEY_WORK_ID>:<field_key_id>\\0",
-        "collection": "records",
-        "group": "must_understand_unplaced",
-        "prefix": "ak:48wzG0d8ZbXFyeaajru1tsIeSjp9km2J7hbtlfEwi5g:"
-      },
-      {
-        "at": "\\0retention_policy\\0<schema>",
-        "collection": "schema_states",
-        "group": "must_understand_unplaced",
-        "prefix": "\u0000retention_policy\u0000"
-      },
-      {
-        "at": "\\0retention_hash_partition\\0...",
-        "collection": "schema_states",
-        "group": "must_understand_unplaced",
-        "prefix": "\u0000retention_hash_partition\u0000"
-      },
-      {
-        "at": "\\0retention_age\\0..., \\0retention_age_latest\\0...",
-        "collection": "schema_states",
-        "group": "must_understand_unplaced",
-        "prefix": ""
+        "group": "sync_state",
+        "prefix": "signed-replay-receipt:"
       },
       {
         "at": "state",
@@ -4335,12 +4316,6 @@
         "prefix": "mutation_author_clock:"
       },
       {
-        "at": "signed-replay-receipt:<mutation id hex>",
-        "collection": "metadata",
-        "group": "device_local_reset",
-        "prefix": "signed-replay-receipt:"
-      },
-      {
         "at": "changes:<stream>:<seq>",
         "collection": "metadata",
         "group": "device_local_reset",
@@ -4359,10 +4334,16 @@
         "prefix": "signed-log:share/mine/"
       },
       {
-        "at": "signed-log:share/relays",
+        "at": "signed-log:share/versions/<signer>:<stream>",
         "collection": "metadata",
         "group": "device_local_reset",
-        "prefix": "signed-log:share/relays"
+        "prefix": "signed-log:share/versions/"
+      },
+      {
+        "at": "signed-log:operation/grant/<sha256(scope)>",
+        "collection": "metadata",
+        "group": "device_local_reset",
+        "prefix": "signed-log:operation/grant/"
       },
       {
         "at": "dellog\\0<ts_nanos:020>:<uuid>",
@@ -5012,12 +4993,6 @@
       "root": "kv:metadata"
     },
     {
-      "at": "signed-log:share/relays",
-      "encoding": "json array",
-      "root": "kv:metadata",
-      "type": "ShareRelayRow"
-    },
-    {
       "at": "signed-log:share/heads",
       "encoding": "json array",
       "root": "kv:metadata",
@@ -5111,10 +5086,10 @@
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 26,
+    "HOME_FORMAT": 27,
     "HOME_FORMAT_BYTES": {
-      "hex": "666f726d61743d32360a",
-      "utf8": "format=26\n"
+      "hex": "666f726d61743d32370a",
+      "utf8": "format=27\n"
     },
     "IDENTITY_HASH_ALGO_VERSION": 5,
     "KEY_FORMAT_VALUE": {

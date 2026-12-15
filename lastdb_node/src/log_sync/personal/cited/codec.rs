@@ -1,8 +1,8 @@
 //! Exhaustive disk codecs mapping `cited::{Mine, Stub}` to and from
-//! `disk_format::dto_store_replay::{ShareMineRow, ShareStubRow}`, and the owner's relay list
-//! and device heads to and from `disk_format::dto_share::{ShareRelayRow, ShareHeadRow}`.
+//! `disk_format::dto_store_replay::{ShareMineRow, ShareStubRow}`, and the owner's device heads
+//! to and from `disk_format::dto_share::ShareHeadRow`.
 
-use disk_format::dto_share::{ShareHeadRow, ShareRelayRow};
+use disk_format::dto_share::ShareHeadRow;
 use disk_format::dto_store_replay::{ShareMineRow, ShareStubRow};
 use mutation_log::{DeviceHead, DeviceId, EntryHash, NodeKey};
 
@@ -91,12 +91,6 @@ impl Stub {
             authored_at_ms,
         })
     }
-}
-
-/// The URLs of a stored relay list. No entry kind writes this row since the `relays` kind
-/// was dropped; a row an earlier build wrote still reads.
-pub(super) fn relays_from_disk(rows: Vec<ShareRelayRow>) -> Vec<String> {
-    rows.into_iter().map(|row| row.url).collect()
 }
 
 pub(super) fn heads_to_disk(heads: &[DeviceHead]) -> Vec<ShareHeadRow> {

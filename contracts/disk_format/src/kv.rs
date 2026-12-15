@@ -79,8 +79,6 @@ manifest_consts! {
     pub const SIGNED_LOG_MAX_KEY_BYTES: usize = 512;
     /// `signed-log:` sub-key storing the database's verified signed birth entry.
     pub const SIGNED_LOG_SHARE_BIRTH: &str = "share/cited/birth";
-    /// `signed-log:` sub-key storing the owner's latest relay list.
-    pub const SIGNED_LOG_SHARE_RELAYS: &str = "share/relays";
     /// `signed-log:` sub-key storing the owner's latest device heads.
     pub const SIGNED_LOG_SHARE_HEADS: &str = "share/heads";
     /// `signed-log:` sub-prefix storing cited grant/proposal header stubs.

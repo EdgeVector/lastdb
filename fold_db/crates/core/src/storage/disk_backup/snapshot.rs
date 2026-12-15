@@ -45,7 +45,8 @@ pub struct DatabaseSnapshot {
 
 impl PackRuntime {
     /// Start a separate author stream on a newly restored device. The installed
-    /// files carry the author stream of the device that took the snapshot.
+    /// files carry the author stream of the device that took the snapshot. Its device-local
+    /// rows are removed first (`disk_format::snapshot::RowGroup::DeviceLocal`).
     ///
     /// `own` is the stream this device signed in the store that the installed files replace.
     /// The spool then holds its confirmed position and its unsent entries again, and the chain
@@ -56,6 +57,7 @@ impl PackRuntime {
         self: &Arc<Self>,
         own: Option<accepted::OwnStream>,
     ) -> StorageResult<()> {
+        Metadata::reset_device_local(self).await?;
         let runtime = Arc::clone(self);
         self.replay_accepted(async {
             crate::storage::disk_pack::transaction::scope(

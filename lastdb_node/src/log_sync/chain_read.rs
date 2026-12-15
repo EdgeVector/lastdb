@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use fold_db::fold_db_core::FoldDB;
 use lastdb_api::{
-    AnyRole, DatabasesBootstrapRelayReply, DatabasesGrantMember, DatabasesGrantsReply,
-    DatabasesHead, DatabasesHeadsReply, DatabasesRelaysReply, DatabasesReply,
+    AnyRole, DatabasesGrantMember, DatabasesGrantsReply, DatabasesHead, DatabasesHeadsReply,
+    DatabasesRelaysReply, DatabasesReply,
 };
 use mutation_log::{GrantBook, Grantee, NewestGrant};
 
@@ -23,9 +23,10 @@ pub(crate) enum View {
     Grants,
     /// The publisher-signed device heads.
     Heads,
-    /// The signed relay URLs.
+    /// The signed relay URLs. No entry kind carries a relay list since the `relays` kind was
+    /// dropped and no row keeps one, so the list is empty.
     Relays,
-    /// The first signed relay URL.
+    /// The first signed relay URL: never held, so not found.
     BootstrapRelay,
 }
 
@@ -92,30 +93,15 @@ pub(crate) async fn read(
                 heads,
             }))
         }
-        View::Relays | View::BootstrapRelay => {
-            let urls: Vec<String> = cited::relays(&store)
-                .await
-                .map_err(|_| ChainError::Unconfirmed)?;
-            if matches!(view, View::Relays) {
-                return Ok(DatabasesReply::Relays(DatabasesRelaysReply {
-                    ok: true,
-                    user_hash,
-                    database_id: id,
-                    urls,
-                }));
-            }
-            let url = urls.into_iter().next().ok_or(ChainError::NotFound(
-                "no signed relays entry is held for this database",
-            ))?;
-            Ok(DatabasesReply::BootstrapRelay(
-                DatabasesBootstrapRelayReply {
-                    ok: true,
-                    user_hash,
-                    database_id: id,
-                    url,
-                },
-            ))
-        }
+        View::Relays => Ok(DatabasesReply::Relays(DatabasesRelaysReply {
+            ok: true,
+            user_hash,
+            database_id: id,
+            urls: Vec::new(),
+        })),
+        View::BootstrapRelay => Err(ChainError::NotFound(
+            "no signed relays entry is held for this database",
+        )),
     }
 }
 
