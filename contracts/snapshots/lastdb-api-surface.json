@@ -1162,12 +1162,6 @@
         "path": "pair qr",
         "args": [
           {
-            "name": "--for",
-            "kind": "option",
-            "required": false,
-            "multiple": false
-          },
-          {
             "name": "--json",
             "kind": "flag",
             "required": false,

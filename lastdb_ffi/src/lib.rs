@@ -159,30 +159,6 @@ impl Node {
             .map_err(FfiError::node)?;
         Ok(Arc::new(Self { inner }))
     }
-
-    /// Open a paired home, unless its pairing has ended.
-    ///
-    /// `expires_ms` is the value [`pairing_commit`] returned, stored with the
-    /// seed. At or after that time this deletes the paired home and returns
-    /// the "pairing has ended" error; the host then deletes the seed and asks
-    /// the person to scan a new code. There is no revoke: this time is the end.
-    ///
-    /// # Errors
-    ///
-    /// The pairing has ended, or as [`Node::open_with_seed`].
-    #[uniffi::constructor]
-    pub fn open_paired(
-        data_dir: String,
-        relay_url: Option<String>,
-        seed: Vec<u8>,
-        expires_ms: u64,
-    ) -> Result<Arc<Self>, FfiError> {
-        if pairing::now_ms()? >= expires_ms {
-            pairing::wipe_paired_home(&data_dir)?;
-            return Err(FfiError::node(lastdb_node::pairing::EXPIRED));
-        }
-        Self::open_with_seed(data_dir, relay_url, seed)
-    }
 }
 
 impl Node {

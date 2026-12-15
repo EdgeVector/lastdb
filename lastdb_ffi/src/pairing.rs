@@ -22,6 +22,9 @@ pub struct PairingPreview {
 
 /// The committed identity. `seed` is 32 bytes for the host to store.
 ///
+/// Pairing is a plain copy of the node's identity with no time limit. Open the
+/// paired home with [`super::Node::open_with_seed`]. LastDB never deletes it.
+///
 /// `mailbox_cleanup` is set when that seed is installed but the one-time key
 /// or the mailbox object could not be deleted. Store the seed anyway. The
 /// object cannot be opened once the one-time key is gone.
@@ -31,10 +34,6 @@ pub struct PairingImported {
     pub device_id: String,
     pub database_names: Vec<String>,
     pub seed: Vec<u8>,
-    /// When this phone must stop using the identity, in Unix ms. Set for a
-    /// code the node showed (`lastdb pair qr`). Store it with the seed and
-    /// open with [`super::Node::open_paired`].
-    pub expires_ms: Option<u64>,
     pub mailbox_cleanup: Option<String>,
 }
 
@@ -122,7 +121,6 @@ pub fn pairing_commit(
         device_id: committed.device_id,
         database_names: committed.database_names,
         seed: committed.seed.to_vec(),
-        expires_ms: committed.device_expires_ms,
         mailbox_cleanup: committed.mailbox_cleanup,
     })
 }
@@ -144,18 +142,6 @@ fn preview_from(preview: lastdb_node::pairing::Preview) -> PairingPreview {
         name: preview.name,
         database_names: preview.database_names,
     }
-}
-
-pub(crate) fn now_ms() -> Result<u64, FfiError> {
-    let elapsed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| FfiError::node("system clock is before the unix epoch"))?;
-    u64::try_from(elapsed.as_millis()).map_err(|_| FfiError::node("system clock is out of range"))
-}
-
-/// Delete a paired home whose time is over. See [`lastdb_node::pairing::qr::wipe_ended`].
-pub(crate) fn wipe_paired_home(data_dir: &str) -> Result<(), FfiError> {
-    lastdb_node::pairing::qr::wipe_ended(home(data_dir)?).map_err(FfiError::node)
 }
 
 fn home(data_dir: &str) -> Result<&Path, FfiError> {
