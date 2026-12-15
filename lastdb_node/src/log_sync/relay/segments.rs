@@ -127,7 +127,7 @@ impl RelayClient {
         };
         for (index, (item, opened)) in items.into_iter().zip(opened).enumerate() {
             match item {
-                ReadItem::Entry(entry) => {
+                ReadItem::Entry { entry } => {
                     let inline_bytes = entry.frame().len() as u64;
                     page.entries.push(ReadEntry {
                         entry: *entry,
@@ -151,6 +151,13 @@ impl RelayClient {
                     }
                     page.segments.push(segment.blob_id);
                 }
+                // An item of a kind this build does not know: the page ends before it and has
+                // no next page, so the stream reads as ending there. The next turn asks again
+                // from the same place, and a build that knows the kind reads on.
+                ReadItem::Unknown => {
+                    page.cursor = None;
+                    break;
+                }
             }
         }
         Ok(page)
@@ -160,7 +167,7 @@ impl RelayClient {
     async fn open_item(&self, item: &ReadItem) -> Result<Option<Vec<SignedEntry>>, String> {
         match item {
             ReadItem::Segment { segment } => self.open_segment(segment).await.map(Some),
-            ReadItem::Entry(_) => Ok(None),
+            ReadItem::Entry { .. } | ReadItem::Unknown => Ok(None),
         }
     }
 

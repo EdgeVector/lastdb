@@ -154,7 +154,7 @@ def relay_post(relay, device, database, node_hex, path, body):
     raw = text.encode()
     for tried in range(TRANSIENT_RETRIES + 1):
         # The product signs: the message, the label and the header names are the contract crate's.
-        headers = sign_request(key, device.device_id(), database, path, text, int(time.time()), secrets.token_hex(32))
+        headers = sign_request(key, relay.url, database, path, text, int(time.time()), secrets.token_hex(32))
         require(headers.get("X-LastDB-Signer") == node_hex, "the request is signed by another signer")
         request = urllib.request.Request(relay.url + path, data=raw, headers=headers, method="POST")
         try:

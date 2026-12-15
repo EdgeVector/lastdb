@@ -267,8 +267,8 @@ def read_stream(relay, a, database, node, device_id, head):
     def collect(answer, seq):
         raw = answer["entries"]
         # A segment item is read as the entries its blob holds. An entry stored inline weighs its frame.
-        digests = {item["segment"]["blob_id"] for item in raw if not isinstance(item, str)}
-        inline = sum(one["frame_bytes"] for one in views(item for item in raw if isinstance(item, str)))
+        digests = {item["segment"]["blob_id"] for item in raw if item.get("kind") == "segment"}
+        inline = sum(one["frame_bytes"] for one in views(item["entry"] for item in raw if item.get("kind") == "entry"))
         # The first segment can begin below `seq`.
         found = [entry for entry in expand_read(raw) if entry["seq"] >= seq]
         return found, inline, digests

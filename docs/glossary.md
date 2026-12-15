@@ -60,7 +60,8 @@ The words of the LastDB sync protocol: the relay, the signed log, the stored syn
 | `lamport` | time |
 | `order` | time |
 | `X-LastDB-Node-Key` | X-LastDB-Signer |
-| `X-LastDB-Device-Id` | X-LastDB-Stream |
+| `X-LastDB-Device-Id` | nothing: a relay request names no stream |
+| `X-LastDB-Stream` | nothing: a relay request names no stream |
 | `publisher` | owner |
 | `birth` | creation |
 | `frozen` | paused |

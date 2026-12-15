@@ -53,7 +53,7 @@ impl Stage<'_> {
                     ..LogReadRequest::default()
                 })
                 .await?;
-            let [ReadItem::Entry(entry)] = answer.entries.as_slice() else {
+            let [ReadItem::Entry { entry }] = answer.entries.as_slice() else {
                 return Err(format!(
                     "grant union: page {page} of a read by writer with limit 1 has {} items",
                     answer.entries.len()

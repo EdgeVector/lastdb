@@ -89,10 +89,11 @@ def change_signature(text):
     return _ask({"change_signature": text})["frame"]
 
 
-def sign_request(key, stream, database, path, body, issued_at, nonce):
-    """The headers of one relay request signed with `key`, as the node signs it. `body` is the exact text
-    of the request body, `issued_at` the time in seconds and `nonce` 32 random bytes in hex."""
-    return _ask({"sign_request": {"signing_key": bytes(key).hex(), "stream": stream, "database_id": database,
+def sign_request(key, relay_url, database, path, body, issued_at, nonce):
+    """The headers of one relay request signed with `key`, as the node signs it. `relay_url` is the base
+    URL of the relay (the signature covers its host), `body` the exact text of the request body,
+    `issued_at` the time in seconds and `nonce` 32 random bytes in hex."""
+    return _ask({"sign_request": {"signing_key": bytes(key).hex(), "relay_url": relay_url, "database_id": database,
                                   "path": path, "body": body, "issued_at_secs": issued_at, "nonce": nonce}})["headers"]
 
 
@@ -111,7 +112,10 @@ def entries_in(data):
         held = segment_views(data) or []
     else:
         if isinstance(loaded, dict):
-            loaded = [loaded["entry"]] if "entry" in loaded else loaded.get("entries", [])
+            # A stored row names its entry; a `log/read` answer tags each item with its `kind`.
+            loaded = [loaded["entry"]] if "entry" in loaded else [
+                item.get("entry") for item in loaded.get("entries", [])
+                if isinstance(item, dict) and item.get("kind") == "entry"]
         if not isinstance(loaded, list):
             return []
         held = [one for one in views(text for text in loaded if isinstance(text, str)) if one is not None]

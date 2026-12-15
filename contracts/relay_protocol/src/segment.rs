@@ -1,19 +1,25 @@
 //! Pure framing and validation for log segments.
 //!
-//! A log segment is a blob of frames in stream order, each after its length:
-//! `count × (length(4, big-endian) ‖ frame)`. The frames are the exact bytes their writer
-//! signed.
+//! A log segment is a blob of frames in stream order, each after its length, behind an 8-byte
+//! magic: `"LDBSEG01" ‖ count × (length(4, big-endian) ‖ frame)`. The frames are the exact bytes
+//! their writer signed. Each frame is at most [`MAX_SEGMENT_FRAME_BYTES`].
 
 use app_identity_crypto::hex_lower;
 use mutation_log::SignedEntry;
 use sha2::{Digest, Sha256};
 
-use crate::{error_fields, is_hex64, Refusal, SegmentAppend, SegmentRef, MAX_SEGMENT_BYTES};
+use crate::{
+    error_fields, is_hex64, Refusal, SegmentAppend, SegmentRef, MAX_SEGMENT_BYTES,
+    MAX_SEGMENT_FRAME_BYTES,
+};
+
+/// The first 8 bytes of every log segment blob.
+pub const SEGMENT_MAGIC: [u8; 8] = *b"LDBSEG01";
 
 /// A serialized segment blob together with its [`SegmentAppend`] descriptor.
 #[derive(Clone, Debug)]
 pub struct EncodedSegment {
-    /// The blob: each frame after its 4-byte big-endian length.
+    /// The blob: [`SEGMENT_MAGIC`], then each frame after its 4-byte big-endian length.
     pub bytes: Vec<u8>,
     /// Wire descriptor for `log.append` (`segment`).
     pub append: SegmentAppend,
@@ -30,7 +36,7 @@ pub fn encode_segment(entries: &[&SignedEntry]) -> Result<EncodedSegment, String
         return Err("cannot encode an empty log segment".into());
     };
     let first_header = first.header();
-    let mut bytes = Vec::new();
+    let mut bytes = SEGMENT_MAGIC.to_vec();
     for (offset, entry) in entries.iter().enumerate() {
         let header = entry.header();
         let expected_seq = first_header
@@ -44,6 +50,9 @@ pub fn encode_segment(entries: &[&SignedEntry]) -> Result<EncodedSegment, String
             return Err("log segment entries are not contiguous on one stream".into());
         }
         let frame = entry.frame();
+        if frame.len() > MAX_SEGMENT_FRAME_BYTES {
+            return Err("a signed entry is too long for a log segment".into());
+        }
         let length =
             u32::try_from(frame.len()).map_err(|_| "a signed entry is too long".to_owned())?;
         bytes.extend_from_slice(&length.to_be_bytes());
@@ -66,16 +75,17 @@ pub fn encode_segment(entries: &[&SignedEntry]) -> Result<EncodedSegment, String
     Ok(EncodedSegment { bytes, append })
 }
 
-/// The frames of a segment blob, in order. `None` when the blob is not a list of frames each
-/// after its length.
+/// The frames of a segment blob, in order. `None` when the blob does not start with
+/// [`SEGMENT_MAGIC`] or is not a list of frames each after its length, or a frame is longer than
+/// [`MAX_SEGMENT_FRAME_BYTES`].
 #[must_use]
 pub fn segment_frames(bytes: &[u8]) -> Option<Vec<&[u8]>> {
     let mut frames = Vec::new();
-    let mut rest = bytes;
+    let mut rest = bytes.strip_prefix(&SEGMENT_MAGIC[..])?;
     while !rest.is_empty() {
         let (length, after) = rest.split_first_chunk::<4>()?;
         let length = usize::try_from(u32::from_be_bytes(*length)).ok()?;
-        if length == 0 || after.len() < length {
+        if length == 0 || length > MAX_SEGMENT_FRAME_BYTES || after.len() < length {
             return None;
         }
         let (frame, after) = after.split_at(length);

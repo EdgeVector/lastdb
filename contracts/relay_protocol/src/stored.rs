@@ -16,7 +16,6 @@ pub const STORED_ROW: u32 = 3;
 /// A stored log segment: the appended segment and its signer. The entries are in its blob.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct StoredSegment {
     /// The signer of every entry in the segment.
     pub signer: String,
@@ -53,7 +52,6 @@ impl StoredSegment {
 /// One stored row: exactly one of `entry` and `segment`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct StoredRow {
     /// [`STORED_ROW`].
     pub row: u32,

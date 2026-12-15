@@ -97,12 +97,15 @@ def stored_entries(directory):
 
 def expand_read(entries):
     """The entries of a `log/read` answer as views, with each segment item replaced by the entries
-    its blob holds, fetched from the item's `url` with its `headers`."""
+    its blob holds, fetched from the item's `url` with its `headers`. An item is tagged by `kind`
+    (`entry` or `segment`); an item of another kind is skipped, as the node skips it."""
     found = []
-    views([item for item in entries if isinstance(item, str)])  # one read for all of them
+    views([item["entry"] for item in entries if item.get("kind") == "entry"])  # one read for all of them
     for item in entries:
-        if isinstance(item, str):
-            found.append(view(item))
+        if item.get("kind") == "entry":
+            found.append(view(item["entry"]))
+            continue
+        if item.get("kind") != "segment":
             continue
         segment = item["segment"]
         blob = segment_blob(segment)

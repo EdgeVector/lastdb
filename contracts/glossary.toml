@@ -233,7 +233,12 @@ match = "exact"
 
 [[retired]]
 name = "X-LastDB-Device-Id"
-use = "X-LastDB-Stream"
+use = "nothing: a relay request names no stream"
+match = "exact"
+
+[[retired]]
+name = "X-LastDB-Stream"
+use = "nothing: a relay request names no stream"
 match = "exact"
 
 [[retired]]

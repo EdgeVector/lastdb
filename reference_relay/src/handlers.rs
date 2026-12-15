@@ -280,7 +280,7 @@ fn fit_response(
             Some(segment.stream.clone()),
             Some(segment.last_seq),
         ),
-        ReadItem::Entry(entry) => {
+        ReadItem::Entry { entry } => {
             let header = entry.header();
             (
                 Some(header.signer.to_hex()),
@@ -288,6 +288,7 @@ fn fit_response(
                 Some(header.seq),
             )
         }
+        ReadItem::Unknown => (None, None, None),
     };
     let (Some(signer), Some(stream), Some(seq)) = (signer, stream, seq) else {
         return Err(ApiError::invalid(error_fields::ENTRIES));

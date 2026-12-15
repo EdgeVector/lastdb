@@ -36,7 +36,7 @@ use mutation_log::{
     author_data, refused_frames, AuthorCtx, DataBody, Hex32, NodeKey, SignedEntry, StreamHead,
     StreamKind,
 };
-use relay_protocol::{segment_frames, sign_request_headers, SignInput};
+use relay_protocol::{request_host, segment_frames, sign_request_headers, SignInput};
 use serde::{Deserialize, Serialize};
 
 mod view;
@@ -90,7 +90,8 @@ struct SignData {
 #[serde(deny_unknown_fields)]
 struct SignRequest {
     signing_key: Hex32,
-    stream: String,
+    /// The base URL of the relay; the signature covers its host.
+    relay_url: String,
     database_id: String,
     path: String,
     /// The exact request body.
@@ -183,11 +184,12 @@ fn sign_data(request: SignData) -> Result<Signed, String> {
 fn sign_request(request: &SignRequest) -> SignedHeaders {
     let key = SigningKey::from_bytes(request.signing_key.as_bytes());
     let signer = NodeKey::from_bytes(key.verifying_key().to_bytes()).to_hex();
+    let host = request_host(&request.relay_url).unwrap_or_default();
     let headers = sign_request_headers(
         &key,
         &SignInput {
             signer: &signer,
-            stream: &request.stream,
+            host: &host,
             database_id: &request.database_id,
             path: &request.path,
             body: request.body.as_bytes(),

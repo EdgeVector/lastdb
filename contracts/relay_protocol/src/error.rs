@@ -80,7 +80,6 @@ impl ErrorCode {
 /// The body of every answer other than 200.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct ErrorAnswer {
     /// The class of the refusal.
     pub code: ErrorCode,
@@ -147,7 +146,6 @@ impl ErrorAnswer {
 /// The grant index a relay consulted for a 403 with field `grant`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct GrantDenial {
     /// The database whose index was read.
     pub database_id: String,
@@ -176,7 +174,6 @@ pub struct GrantDenial {
 /// One grant record a relay consulted.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct GrantSubject {
     /// The record's id.
     pub record_id: String,
