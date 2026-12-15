@@ -6,7 +6,7 @@ manifest_consts! {
     /// build opens a home when `HOME_FORMAT >= min_reader` of that home. A stored addition
     /// that an older build reads correctly (it ignores what it does not know) raises only
     /// this number.
-    pub const HOME_FORMAT: u32 = 34;
+    pub const HOME_FORMAT: u32 = 35;
 
     /// The minimum reader format of a home this build writes: the oldest home format that
     /// reads what this build stores without misreading it, and keeps it correct when it
@@ -22,12 +22,12 @@ manifest_consts! {
     /// `min_reader=<HOME_MIN_READER>`, one line each, in that order. A reader reads those two
     /// lines and ignores later `name=value` lines ([`read_home_marker`]). The file is local
     /// to the home and never in a snapshot.
-    pub const HOME_FORMAT_BYTES: &[u8] = b"writer=34\nmin_reader=33\n";
+    pub const HOME_FORMAT_BYTES: &[u8] = b"writer=35\nmin_reader=33\n";
 
     /// What `lastdbd --accepted-home-format` prints: `format=<HOME_FORMAT>` and a line feed.
     /// `lastdb upgrade` of any build reads it and refuses a build whose format is below the
     /// `min_reader` of a home marker.
-    pub const ACCEPTED_HOME_FORMAT_BYTES: &[u8] = b"format=34\n";
+    pub const ACCEPTED_HOME_FORMAT_BYTES: &[u8] = b"format=35\n";
 
     /// The most bytes a home marker may have.
     pub const HOME_MARKER_MAX_BYTES: usize = 4096;
