@@ -324,7 +324,7 @@ fn print_cleanup_status(s: &DbCleanupStatus, json: bool) {
     if let Some(b) = &s.completed_through {
         println!(
             "  completed through: main {}, file blobs {}",
-            b.main_frontier, b.cas_frontier
+            b.main_head, b.cas_head
         );
     }
     if let Some(err) = &s.last_error {
