@@ -1,7 +1,7 @@
 //! Writer identities, database birth material, clocks and random ids.
 
 use app_identity_crypto::{hex_lower, SigningKey};
-use mutation_log::{database_id, DatabaseId, DeviceId, Hex32, NodeKey};
+use mutation_log::{database_id, DatabaseId, Hex32, NodeKey, StreamId};
 use rand::RngCore;
 
 /// One Ed25519 node identity.
@@ -27,8 +27,8 @@ impl Actor {
 }
 
 /// A device id is 32 random bytes shown as 64 lowercase hex characters.
-pub fn new_device_id() -> DeviceId {
-    DeviceId::from_bytes(random_32())
+pub fn new_device_id() -> StreamId {
+    StreamId::from_bytes(random_32())
 }
 
 /// A database to create: its creation salt and the id the owner key and the salt give.

@@ -14,7 +14,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use app_identity_crypto::SigningKey;
-use mutation_log::{DatabaseId, DeviceId, SignedEntry};
+use mutation_log::{DatabaseId, SignedEntry, StreamId};
 use relay_protocol::{
     LogAppend, LogAppendAnswer, LogAppendRequest, LogStreams, LogStreamsRequest, LogTrim,
     LogTrimRequest,
@@ -86,7 +86,7 @@ impl RelayClient {
         base: &str,
         signing_key: SigningKey,
         node_key_hex: String,
-        device_id: &mutation_log::DeviceId,
+        device_id: &mutation_log::StreamId,
     ) -> Result<Self, String> {
         // trace-egress: public — relay gates by grants; node key only in signed headers.
         let http = reqwest::Client::builder()
@@ -301,9 +301,9 @@ impl RelayClient {
                     (None, None) => return Err("stream listing omitted the writer".to_owned()),
                 };
                 mutation_log::NodeKey::from_hex(writer).map_err(|_| "invalid stream writer")?;
-                mutation_log::DeviceId::from_hex(&head.stream)
+                mutation_log::StreamId::from_hex(&head.stream)
                     .map_err(|_| "invalid stream device")?;
-                mutation_log::EntryHash::from_hex(&head.head_entry_id)
+                mutation_log::EntryId::from_hex(&head.head_entry_id)
                     .map_err(|_| "invalid stream head hash")?;
                 Ok(StreamHead {
                     writer: writer.to_owned(),
@@ -340,7 +340,7 @@ pub async fn hung_relay_must_timeout(base: &str) -> Result<Duration, String> {
     let signing_key = SigningKey::from_bytes(&[7u8; 32]);
     let node_key_hex =
         mutation_log::Hex32::from_bytes(signing_key.verifying_key().to_bytes()).to_hex();
-    let device_id = DeviceId::from_bytes([3u8; 32]);
+    let device_id = StreamId::from_bytes([3u8; 32]);
     let client = RelayClient::new(base, signing_key, node_key_hex, &device_id)?;
     let database_id = DatabaseId::from_bytes([9u8; 32]).to_hex();
     let started = Instant::now();

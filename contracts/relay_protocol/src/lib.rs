@@ -8,7 +8,7 @@
 //! committed file that differs. The behavior behind the
 //! shapes (what a relay stores, trims, drops and charges) is in `docs/designs/relay-protocol.md`.
 //! The cleanup rules of that behavior, what a `log.trim` and a `blob.drop` may delete, are the
-//! functions of [`trim_permits`], [`trim_stop`], [`trim_keeps_birth`] and
+//! functions of [`trim_permits`], [`trim_stop`], [`trim_keeps_creation`] and
 //! [`BlobDropRequest::check`]: every relay calls them, so no relay keeps a copy of the rules.
 //!
 //! # The rule
@@ -82,7 +82,7 @@ pub mod headers {
     /// The caller's stream, 64 lowercase hex. Not part of the signature or the grant gate.
     pub const STREAM: &str = "X-LastDB-Stream";
     /// Unix seconds when the request was signed (the relay allows 60 seconds either way).
-    pub const ISSUED_AT: &str = "X-LastDB-Issued-At";
+    pub const ISSUED_AT_SECS: &str = "X-LastDB-Issued-At";
     /// 32 random bytes, 64 lowercase hex. The relay refuses a nonce it has seen, and consumes the
     /// nonce of a request it refuses, so a retry is signed again.
     pub const NONCE: &str = "X-LastDB-Nonce";
@@ -102,19 +102,19 @@ pub fn user_agent(build_version: &str) -> String {
 /// The label a request signature is made under, by the Unified signing rule.
 pub const REQUEST_LABEL: &str = "cloud.request";
 /// The message of a request. Its signature covers `"cloud.request" ‖ 0x00 ‖ message`:
-/// `POST\n<path>\n<signer>\n<database_id>\n<body_sha256 hex>\n<issued_at>\n<nonce>`.
+/// `POST\n<path>\n<signer>\n<database_id>\n<body_sha256 hex>\n<issued_at_secs>\n<nonce>`.
 #[must_use]
 pub fn signed_message(
     path: &str,
     signer: &str,
     database_id: &str,
     body_sha256_hex: &str,
-    issued_at: &str,
+    issued_at_secs: &str,
     nonce: &str,
 ) -> String {
     auth::message_for(
         path,
-        [signer, database_id, body_sha256_hex, issued_at, nonce],
+        [signer, database_id, body_sha256_hex, issued_at_secs, nonce],
     )
 }
 
@@ -127,7 +127,7 @@ pub enum Route {
     LogRead,
     /// List one signer's streams and how far each reaches.
     LogStreams,
-    /// Drop what a snapshot entry covers (publisher only).
+    /// Drop what a snapshot entry covers (owner only).
     LogTrim,
     /// Begin or commit the upload of one blob.
     BlobPut,
@@ -135,9 +135,9 @@ pub enum Route {
     BlobGet,
     /// List the committed blobs of a database.
     BlobList,
-    /// Drop named blobs (publisher only).
+    /// Drop named blobs (owner only).
     BlobDrop,
-    /// Erase a personal database with no tombstone (publisher only).
+    /// Erase a personal database with no tombstone (owner only).
     DatabaseReset,
     /// One version for each of up to 64 databases the caller reads.
     LogChanged,
@@ -274,7 +274,7 @@ endpoint!(
 endpoint!(
     /// `log.trim`.
     LogTrim, LogTrim, "logTrim",
-    "Drop what a snapshot entry covers (publisher only).",
+    "Drop what a snapshot entry covers (owner only).",
     LogTrimRequest, LogTrimAnswer
 );
 endpoint!(
@@ -294,13 +294,13 @@ endpoint!(
 );
 endpoint!(
     /// `blob.drop`.
-    BlobDrop, BlobDrop, "blobDrop", "Drop named blobs (publisher only).",
+    BlobDrop, BlobDrop, "blobDrop", "Drop named blobs (owner only).",
     BlobDropRequest, BlobDropAnswer
 );
 endpoint!(
     /// `database.reset`.
     DatabaseReset, DatabaseReset, "databaseReset",
-    "Erase a personal database with no tombstone (publisher only).",
+    "Erase a personal database with no tombstone (owner only).",
     DatabaseResetRequest, DatabaseResetAnswer
 );
 

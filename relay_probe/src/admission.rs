@@ -17,8 +17,8 @@
 
 use bytes::Bytes;
 use mutation_log::{
-    admit, author_data, AuthorCtx, DatabaseId, DeviceId, GrantState, Hex32, NodeKey, Operation,
-    Role, SignedEntry, StreamKind,
+    admit, author_data, AuthorCtx, DatabaseId, GrantState, Hex32, NodeKey, Operation, Role,
+    SignedEntry, StreamId, StreamKind,
 };
 use relay_protocol::{BlobDrop, BlobDropRequest, StreamPosition};
 use serde_json::{json, Value};
@@ -78,7 +78,7 @@ impl Tried {
 struct Database {
     database_id: DatabaseId,
     owner: NodeKey,
-    root_device: DeviceId,
+    root_device: StreamId,
     grants: GrantState,
 }
 
@@ -184,7 +184,7 @@ fn note(grants: &mut GrantState, entry: &SignedEntry) {
 }
 
 impl Probe<'_> {
-    fn client(&self, actor: &Actor, database: &Database, device: DeviceId) -> RelayClient {
+    fn client(&self, actor: &Actor, database: &Database, device: StreamId) -> RelayClient {
         RelayClient::new(
             self.relay_url,
             self.http,
@@ -354,7 +354,7 @@ impl Probe<'_> {
 fn data(
     database: &Database,
     caller: &Caller,
-    device: DeviceId,
+    device: StreamId,
     stream: StreamKind,
 ) -> Result<SignedEntry, String> {
     let (seen_heads, seen_lamports) = match &caller.grant {

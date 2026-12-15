@@ -150,22 +150,22 @@ fn sign_data(request: SignData) -> Result<Signed, String> {
         return Err("`seq` is not a sequence number".to_owned());
     }
     let key = SigningKey::from_bytes(request.signing_key.as_bytes());
-    let node_key = NodeKey::from_bytes(key.verifying_key().to_bytes());
-    let payload = sealed_of(&request, &node_key)?;
+    let signer = NodeKey::from_bytes(key.verifying_key().to_bytes());
+    let payload = sealed_of(&request, &signer)?;
     let ctx = AuthorCtx {
         database_id: request.database,
-        node_key,
-        device_id: request.stream,
+        signer,
+        stream: request.stream,
         // The order value of the entry is `time`: the entry before it and the cited entries
         // are given no order value of their own here.
         stream_head: (request.seq > 1).then_some(StreamHead {
-            entry_hash: request.prev,
-            writer_seq: request.seq - 1,
-            lamport: 0,
+            entry_id: request.prev,
+            seq: request.seq - 1,
+            time: 0,
         }),
-        seen_lamports: vec![0; request.seen.len()],
-        seen_heads: request.seen,
-        authored_at_ms: request.time,
+        seen_times: vec![0; request.seen.len()],
+        seen: request.seen,
+        time: request.time,
     };
     let body = DataBody {
         stream: StreamKind::Direct,

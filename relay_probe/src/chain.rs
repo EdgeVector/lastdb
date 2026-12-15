@@ -6,7 +6,7 @@ use app_identity_crypto::SigningKey;
 use mutation_log::{
     author_birth, author_data, author_grant, author_heads, author_snapshot, encode_record_payload,
     grant_renewing, grant_until, refused_frames, AuthorCtx, DataBody, DatabaseId, DeviceHead,
-    DeviceId, FrameError, Grantee, Hex32, NodeKey, Role, SignedEntry, SnapshotBody, StreamHead,
+    FrameError, Grantee, Hex32, NodeKey, Role, SignedEntry, SnapshotBody, StreamHead, StreamId,
     StreamKind, CREATION_STREAM,
 };
 use serde_json::Value;
@@ -81,12 +81,12 @@ pub fn of_unknown_label(
 /// Authoring state of one device stream.
 #[derive(Clone)]
 pub struct Chain {
-    pub device_id: DeviceId,
+    pub device_id: StreamId,
     head: Option<StreamHead>,
 }
 
 impl Chain {
-    pub const fn new(device_id: DeviceId) -> Self {
+    pub const fn new(device_id: StreamId) -> Self {
         Self {
             device_id,
             head: None,

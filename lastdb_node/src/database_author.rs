@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use fold_db::storage::disk_backup::accepted::{CaptureAuthor, LocalEntry, SignedLocal};
 use mutation_log::{
-    admit, author_data, AuthorCtx, DataBody, DatabaseId, EntryHash, GrantState, Hex32, NodeKey,
+    admit, author_data, AuthorCtx, DataBody, DatabaseId, EntryId, GrantState, Hex32, NodeKey,
     Operation, SignedEntry, StreamHead, StreamKind, LAMPORT_LIMIT,
 };
 use zeroize::Zeroizing;
@@ -43,7 +43,7 @@ pub(crate) use member::{MemberWrite, MAX_MEMBER_CLIENT_FUTURE_SKEW_MS};
 #[cfg(feature = "proof-future-label")]
 pub(crate) use pause::proof_raise_needs;
 pub(crate) use pause::refusal as paused_refusal;
-type Birth = (EntryHash, u64);
+type Birth = (EntryId, u64);
 
 /// Seals and signs captured writes for a specific database and device.
 pub(crate) struct DatabaseAuthor {
@@ -205,12 +205,12 @@ impl DatabaseAuthor {
     }
 
     /// The birth that every entry cites, once it is known.
-    pub(crate) fn birth(&self) -> Option<(EntryHash, u64)> {
+    pub(crate) fn birth(&self) -> Option<(EntryId, u64)> {
         self.birth.get().copied()
     }
 
     /// Set the birth a second device of the owner pulled. A birth already set stays.
-    pub(crate) fn bind_birth(&self, hash: EntryHash, order: u64) {
+    pub(crate) fn bind_birth(&self, hash: EntryId, order: u64) {
         let _ = self.birth.set((hash, order));
     }
 
@@ -260,7 +260,7 @@ impl CaptureAuthor for DatabaseAuthor {
         }
         let head = match previous {
             Some(held) => Some(StreamHead {
-                entry_hash: EntryHash::from_hex(&held.hash)
+                entry_hash: EntryId::from_hex(&held.hash)
                     .map_err(|_| "the entry before this one has a bad hash".to_owned())?,
                 writer_seq: held.seq,
                 lamport: held.order,
@@ -302,7 +302,7 @@ impl CaptureAuthor for DatabaseAuthor {
 /// signed in the commit that writes the change.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct Acceptance {
-    pub(crate) proposal: EntryHash,
+    pub(crate) proposal: EntryId,
     pub(crate) lamport: u64,
 }
 
@@ -324,7 +324,7 @@ pub(crate) fn sign_direct(
     sealer: &Sealer,
     plain: &[u8],
     file: Option<Hex32>,
-    incorporated_from: Option<EntryHash>,
+    incorporated_from: Option<EntryId>,
 ) -> Result<mutation_log::SignedEntry, String> {
     let seq = ctx
         .stream_head

@@ -1,6 +1,6 @@
 //! Authority carried into the store transaction by a member's record write.
 
-use mutation_log::{AuthorCtx, BookGrant, EntryHash, LAMPORT_LIMIT};
+use mutation_log::{AuthorCtx, BookGrant, EntryId, LAMPORT_LIMIT};
 use serde::{Deserialize, Serialize};
 
 use super::{Acceptance, DatabaseAuthor, NOT_OWNER};
@@ -8,7 +8,7 @@ use super::{Acceptance, DatabaseAuthor, NOT_OWNER};
 /// A write grant verified in this database's store before a member write starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct MemberWrite {
-    hash: EntryHash,
+    hash: EntryId,
     lamport: u64,
     until_ms: u64,
 }
@@ -51,7 +51,7 @@ impl DatabaseAuthor {
         author: &mut AuthorCtx,
         order: u64,
         note: Option<&[u8]>,
-    ) -> Result<Option<EntryHash>, String> {
+    ) -> Result<Option<EntryId>, String> {
         if self.writes_directly() {
             return note.map(Acceptance::decode).transpose().map(|acceptance| {
                 acceptance.map(|accepted| {

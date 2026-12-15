@@ -6,7 +6,7 @@ use std::sync::{Mutex, OnceLock};
 
 use fold_db::fold_db_core::mutation_manager::SIGNED_FRAME_PAGE;
 use fold_db::fold_db_core::FoldDB;
-use mutation_log::{DeviceHead, EntryHash, GrantBook, SignedEntry};
+use mutation_log::{DeviceHead, EntryId, GrantBook, SignedEntry};
 
 use super::{decode, failed, Mine, Stub, DECIDED, GRANTS, HEADS, INBOX, MINE, PAGE};
 
@@ -22,7 +22,7 @@ pub(in crate::log_sync) async fn birth(store: &FoldDB) -> Result<Option<SignedEn
     crate::database_birth::persisted(store).await
 }
 
-async fn grant_stubs(store: &FoldDB) -> Result<Vec<(EntryHash, Stub)>, String> {
+async fn grant_stubs(store: &FoldDB) -> Result<Vec<(EntryId, Stub)>, String> {
     let manager = store.mutation_manager();
     let mut stubs = Vec::new();
     let mut after: Option<String> = None;
@@ -43,10 +43,10 @@ async fn grant_stubs(store: &FoldDB) -> Result<Vec<(EntryHash, Stub)>, String> {
 }
 
 /// The entry hash a grant row key `share/grant/<grantee>/<hash>` names.
-fn grant_hash(key: &str) -> Result<EntryHash, String> {
+fn grant_hash(key: &str) -> Result<EntryId, String> {
     key.rsplit('/')
         .next()
-        .and_then(|hex| EntryHash::from_hex(hex).ok())
+        .and_then(|hex| EntryId::from_hex(hex).ok())
         .ok_or_else(|| "a grant row key of this database is not valid".to_owned())
 }
 
@@ -101,7 +101,7 @@ async fn row(store: &FoldDB, key: &str) -> Result<Option<Vec<u8>>, String> {
 /// One exact grant, addressed by hash through its cited row and grantee key.
 pub(in crate::log_sync) async fn named_grant(
     store: &FoldDB,
-    hash: &EntryHash,
+    hash: &EntryId,
 ) -> Result<Option<mutation_log::BookGrant>, String> {
     let Some(bytes) = row(store, &format!("{}{}", super::CITED, hash.to_hex())).await? else {
         return Ok(None);
@@ -149,7 +149,7 @@ pub(in crate::log_sync) async fn inbox(
 /// `published` or `not_accepted` for a decided proposal, `None` while it waits.
 pub(in crate::log_sync) async fn decided(
     store: &FoldDB,
-    proposal: &EntryHash,
+    proposal: &EntryId,
 ) -> Result<Option<String>, String> {
     let value = row(store, &format!("{DECIDED}{}", proposal.to_hex())).await?;
     value

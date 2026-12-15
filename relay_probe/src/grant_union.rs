@@ -24,8 +24,8 @@
 
 use bytes::Bytes;
 use mutation_log::{
-    admit, author_data, AuthorCtx, DatabaseId, DeviceId, GrantState, Hex32, NodeKey, Operation,
-    Role, SignedEntry, StreamKind,
+    admit, author_data, AuthorCtx, DatabaseId, GrantState, Hex32, NodeKey, Operation, Role,
+    SignedEntry, StreamId, StreamKind,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -72,7 +72,7 @@ struct Stage<'a> {
     ledger: &'a Ledger,
     database_id: DatabaseId,
     owner: NodeKey,
-    root_device: DeviceId,
+    root_device: StreamId,
     grants: GrantState,
     cases: Vec<Value>,
 }
@@ -238,7 +238,7 @@ pub async fn prove(
 }
 
 impl Stage<'_> {
-    fn client(&self, actor: &Actor, device: DeviceId) -> RelayClient {
+    fn client(&self, actor: &Actor, device: StreamId) -> RelayClient {
         RelayClient::new(self.relay_url, self.http, actor, self.database_id, device)
     }
 

@@ -13,7 +13,7 @@ use app_identity_crypto::SigningKey;
 use fold_db::fold_db_core::mutation_manager::LogRow;
 use fold_db::fold_db_core::FoldDB;
 use fold_db::storage::disk_backup::accepted::{LocalEntry, SignedLocal};
-use mutation_log::{AuthorCtx, DatabaseId, EntryHash, NodeKey, SignedEntry, StreamHead};
+use mutation_log::{AuthorCtx, DatabaseId, EntryId, NodeKey, SignedEntry, StreamHead};
 
 use super::chain_error::ChainError;
 use crate::host::Host;
@@ -30,12 +30,12 @@ pub(super) struct OwnedTarget {
     pub(super) store: Arc<FoldDB>,
     pub(super) identity: AuthorIdentity,
     /// Hash and order value of the birth, which every publisher entry cites.
-    pub(super) birth: (EntryHash, u64),
+    pub(super) birth: (EntryId, u64),
 }
 
 /// The entry that was accepted.
 pub(super) struct Authored {
-    pub(super) entry_hash: EntryHash,
+    pub(super) entry_hash: EntryId,
     pub(super) writer_seq: u64,
 }
 
@@ -106,7 +106,7 @@ pub(super) fn owned_target(host: &Host, database_id: &str) -> Result<OwnedTarget
 /// holds the member proposals a `heads` entry declines.
 pub(super) async fn author_publisher(
     target: &OwnedTarget,
-    cites: &[(EntryHash, u64)],
+    cites: &[(EntryId, u64)],
     declined: &[SignedEntry],
     build: impl FnOnce(AuthorCtx) -> Result<SignedEntry, ChainError> + Send,
 ) -> Result<Authored, ChainError> {
@@ -115,7 +115,7 @@ pub(super) async fn author_publisher(
 
 pub(super) async fn author_publisher_rows(
     target: &OwnedTarget,
-    cites: &[(EntryHash, u64)],
+    cites: &[(EntryId, u64)],
     declined: &[SignedEntry],
     build: impl FnOnce(AuthorCtx) -> Result<SignedEntry, ChainError> + Send,
     describe: impl FnOnce(&SignedEntry) -> Result<Vec<LogRow>, ChainError> + Send,
@@ -201,7 +201,7 @@ pub(super) fn head_of(previous: Option<&LocalEntry>) -> Result<Option<StreamHead
     previous
         .map(|held| {
             Ok(StreamHead {
-                entry_hash: EntryHash::from_hex(&held.hash).map_err(|_| ())?,
+                entry_hash: EntryId::from_hex(&held.hash).map_err(|_| ())?,
                 writer_seq: held.seq,
                 lamport: held.order,
             })

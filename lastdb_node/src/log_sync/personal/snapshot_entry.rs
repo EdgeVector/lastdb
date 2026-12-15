@@ -1,8 +1,8 @@
 //! The relay side of a snapshot: the positions of a cut and the signed `snapshot` entry.
 
 use mutation_log::{
-    author_snapshot, AuthorCtx, DatabaseId, DeviceId, EntryHash, Hex32, NodeKey, SignedEntry,
-    SnapshotBody, SnapshotThrough, StreamHead, LAMPORT_LIMIT,
+    author_snapshot, AuthorCtx, DatabaseId, EntryId, Hex32, NodeKey, SignedEntry, SnapshotBody,
+    SnapshotThrough, StreamHead, StreamId, LAMPORT_LIMIT,
 };
 
 use super::snapshot_manifest::MANIFEST_LIMIT;
@@ -15,9 +15,9 @@ pub(super) struct SnapshotStream<'a> {
     pub(super) database: DatabaseId,
     pub(super) node_hex: &'a str,
     pub(super) node_key: NodeKey,
-    pub(super) device: DeviceId,
+    pub(super) device: StreamId,
     pub(super) device_hex: &'a str,
-    pub(super) birth_hash: EntryHash,
+    pub(super) birth_hash: EntryId,
 }
 
 impl<'a> SnapshotStream<'a> {
@@ -59,13 +59,12 @@ pub(super) fn through_of(
             continue;
         }
         let writer = NodeKey::from_hex(writer).map_err(|_| "a stream head row has a bad signer")?;
-        let stream = mutation_log::StreamId {
+        let stream = mutation_log::SignerStream {
             node_key: writer,
-            device_id: DeviceId::from_hex(device)
+            device_id: StreamId::from_hex(device)
                 .map_err(|_| "a stream head row has a bad device")?,
         };
-        let hash =
-            EntryHash::from_hex(&head.hash).map_err(|_| "a stream head row has a bad hash")?;
+        let hash = EntryId::from_hex(&head.hash).map_err(|_| "a stream head row has a bad hash")?;
         through.push(SnapshotThrough::new(
             publisher, stream, head.seq, hash, head.order,
         ));
@@ -191,7 +190,7 @@ pub(super) async fn read_verified_head(
     let valid = header.node_key == stream.node_key
         && header.database_id == stream.database
         && header.device_id == stream.device
-        && (listed.head_seq == 1) == (header.prev_hash == EntryHash::ZERO)
+        && (listed.head_seq == 1) == (header.prev_hash == EntryId::ZERO)
         && header.seen_heads == [stream.birth_hash]
         && header.time < LAMPORT_LIMIT
         && body.manifest_bytes > 0

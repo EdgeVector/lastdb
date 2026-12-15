@@ -107,7 +107,7 @@ use super::record_files as files;
 use crate::host::cloud_sync::is_payment_refusal;
 use crate::host::Host;
 use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
-use mutation_log::{EntryHash, StreamHead};
+use mutation_log::{EntryId, StreamHead};
 
 /// Node services used for one sync turn, paired with the database selected by its caller.
 pub(super) struct Ctx<'a> {
@@ -139,7 +139,7 @@ impl Ctx<'_> {
 /// The head row as the chain check reads it.
 pub(super) fn chain_head(head: &ReplayStreamHead) -> Result<StreamHead, String> {
     Ok(StreamHead {
-        entry_hash: EntryHash::from_hex(&head.hash)
+        entry_hash: EntryId::from_hex(&head.hash)
             .map_err(|_| "a stream head row holds a bad hash".to_owned())?,
         writer_seq: head.seq,
         lamport: head.order,

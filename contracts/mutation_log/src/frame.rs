@@ -27,15 +27,15 @@
 use app_identity_crypto::SigningKey;
 
 use crate::frame_body::FrameBody;
-use crate::ids::{DatabaseId, DeviceId, EntryHash, Hex32, NodeKey};
+use crate::ids::{DatabaseId, EntryId, Hex32, NodeKey, StreamId};
 use crate::unified::{entry_id, sign_labelled, verify_labelled, FrameError};
 use crate::versions::{reads, Version};
 
 /// The stream that holds only the creation of a database: 32 zero bytes.
-pub const CREATION_STREAM: DeviceId = Hex32::ZERO;
+pub const CREATION_STREAM: StreamId = Hex32::ZERO;
 
 /// The stream that holds the snapshot entries of a database: 31 zero bytes and `0x01`.
-pub const SNAPSHOT_STREAM: DeviceId = Hex32::from_bytes([
+pub const SNAPSHOT_STREAM: StreamId = Hex32::from_bytes([
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
 ]);
 
@@ -47,11 +47,11 @@ pub struct FrameHeader {
     /// The database the change belongs to.
     pub database: DatabaseId,
     /// The stream of the signer that the change is on.
-    pub stream: DeviceId,
+    pub stream: StreamId,
     /// The gapless sequence number within the stream, from 1.
     pub seq: u64,
     /// The entry id of `seq − 1` in the stream, zero at `seq` 1.
-    pub prev: EntryHash,
+    pub prev: EntryId,
     /// The order value: a time in milliseconds.
     pub time: u64,
     /// The oldest LastDB that understands the change.
@@ -59,14 +59,14 @@ pub struct FrameHeader {
     /// The LastDB version of the build that signed the change. Never a basis for access.
     pub written_by: Version,
     /// The cited entry ids. Ascending and distinct in a frame.
-    pub seen: Vec<EntryHash>,
+    pub seen: Vec<EntryId>,
 }
 
 /// A frame that verified, read into its parts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Frame {
     /// The entry id: `SHA-256(frame)`.
-    pub id: EntryHash,
+    pub id: EntryId,
     /// The header.
     pub header: FrameHeader,
     /// The raw signature, as received.
@@ -142,7 +142,7 @@ fn read_header(signer: NodeKey, reader: &mut Reader<'_>) -> Option<FrameHeader> 
     })
 }
 
-fn ascending(ids: &[EntryHash]) -> bool {
+fn ascending(ids: &[EntryId]) -> bool {
     ids.windows(2).all(|pair| pair[0] < pair[1])
 }
 

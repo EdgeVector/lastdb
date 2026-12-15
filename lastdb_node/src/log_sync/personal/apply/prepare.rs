@@ -5,7 +5,7 @@ use std::path::Path;
 use fold_db::fold_db_core::mutation_manager::{ReplayStamp, ReplayStreamHead};
 use fold_db::record_value::InlineWrite;
 use fold_db::schema::types::{FileWrite, SchemaError};
-use mutation_log::{EntryHash, EntryHeader, SealOpener};
+use mutation_log::{EntryHeader, EntryId, SealOpener};
 
 use super::super::body::{RecordChange, RecordFile};
 use super::super::{files, Ctx};
@@ -158,7 +158,7 @@ pub(in crate::log_sync::personal) fn prepare(
 /// The hash of an entry as the head row names it.
 pub(in crate::log_sync::personal) fn head_of(
     header: &EntryHeader,
-    hash: &EntryHash,
+    hash: &EntryId,
 ) -> ReplayStreamHead {
     ReplayStreamHead {
         seq: header.writer_seq,

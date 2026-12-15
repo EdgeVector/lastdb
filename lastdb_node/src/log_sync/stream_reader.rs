@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 
 use super::relay::RelayClient;
-use mutation_log::{DeviceId, NodeKey, SignedEntry};
+use mutation_log::{NodeKey, SignedEntry, StreamId};
 
 const PAGE: u32 = relay_protocol::MAX_BATCH_U32;
 const EMPTY_PAGE_LIMIT: usize = 256;
@@ -57,7 +57,7 @@ impl StreamReader {
         self.buffered.clear();
     }
 
-    pub(super) fn front(&self) -> Option<(u64, NodeKey, DeviceId, u64)> {
+    pub(super) fn front(&self) -> Option<(u64, NodeKey, StreamId, u64)> {
         let h = self.buffered.front()?.header();
         Some((h.time, h.node_key, h.device_id, h.writer_seq))
     }

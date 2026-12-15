@@ -4,7 +4,7 @@
 
 use disk_format::dto_share::ShareHeadRow;
 use disk_format::dto_store_replay::{ShareMineRow, ShareStubRow};
-use mutation_log::{DeviceHead, DeviceId, EntryHash, NodeKey};
+use mutation_log::{DeviceHead, EntryId, NodeKey, StreamId};
 
 use super::{Mine, Stub};
 
@@ -30,7 +30,7 @@ impl Mine {
         } = row;
         Ok(Self {
             writer_seq,
-            entry_hash: EntryHash::from_hex(&entry_hash)
+            entry_hash: EntryId::from_hex(&entry_hash)
                 .map_err(|_| "a proposal row is not valid".to_owned())?,
             body_sha256,
         })
@@ -80,7 +80,7 @@ impl Stub {
         Ok(Self {
             lamport,
             node_key: NodeKey::from_hex(&node_key).map_err(|_| bad())?,
-            device_id: DeviceId::from_hex(&device_id).map_err(|_| bad())?,
+            device_id: StreamId::from_hex(&device_id).map_err(|_| bad())?,
             publisher,
             grant: grant
                 .map(serde_json::from_value)
@@ -106,9 +106,9 @@ pub(super) fn heads_from_disk(rows: Vec<ShareHeadRow>) -> Result<Vec<DeviceHead>
     let bad = |_| "the heads row is not valid".to_owned();
     let head = |row: ShareHeadRow| -> Result<DeviceHead, String> {
         Ok(DeviceHead {
-            device_id: DeviceId::from_hex(&row.device_id).map_err(bad)?,
+            device_id: StreamId::from_hex(&row.device_id).map_err(bad)?,
             writer_seq: row.writer_seq,
-            entry_hash: EntryHash::from_hex(&row.entry_hash).map_err(bad)?,
+            entry_hash: EntryId::from_hex(&row.entry_hash).map_err(bad)?,
         })
     };
     rows.into_iter().map(head).collect()

@@ -5,27 +5,27 @@ use serde::{Deserialize, Serialize};
 /// The kind of a typed entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EntryKind {
-    /// First publisher-device chain entry.
-    Birth,
+    /// First owner-device chain entry.
+    Creation,
     /// Record mutation (direct or proposal).
     Data,
     /// Grant of a role, optionally until a time. Grants only add.
     Grant,
-    /// Publisher tip vector for hidden-entry detection.
+    /// Owner tip vector for hidden-entry detection.
     Heads,
-    /// Publisher-signed name of a database snapshot and the stream positions it covers.
+    /// Owner-signed name of a database snapshot and the stream positions it covers.
     Snapshot,
     /// A frame of a label this build does not know.
     NotUnderstood,
 }
 
 impl EntryKind {
-    /// Publisher-only kinds (owner from birth may author).
+    /// Owner-only kinds (owner from creation may author).
     #[must_use]
-    pub const fn is_publisher_kind(self) -> bool {
+    pub const fn is_owner_kind(self) -> bool {
         matches!(
             self,
-            Self::Birth | Self::Grant | Self::Heads | Self::Snapshot
+            Self::Creation | Self::Grant | Self::Heads | Self::Snapshot
         )
     }
 }
@@ -33,9 +33,9 @@ impl EntryKind {
 /// Direct data (`log.data`) or a proposal (`log.proposal`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StreamKind {
-    /// Applied content (publisher or granted write).
+    /// Applied content (owner or granted write).
     Direct,
-    /// Proposal; content only after publisher incorporation.
+    /// Proposal; content only after owner incorporation.
     Proposal,
 }
 
@@ -46,10 +46,10 @@ pub enum StreamKind {
 pub enum Role {
     /// Read-only.
     Read,
-    /// May submit proposals; the publisher accepts creates and changes to
+    /// May submit proposals; the owner accepts creates and changes to
     /// records the member created.
     Submit,
-    /// May write direct entries and attach files under the publisher's grant.
+    /// May write direct entries and attach files under the owner's grant.
     /// May finish uploading proposals already signed while holding submit.
     Write,
 }

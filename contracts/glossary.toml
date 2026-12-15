@@ -1,0 +1,321 @@
+# The words of the LastDB sync protocol (Tom, 2026-12-15: decision-2026-12-15-relay-api-uses-frame-names,
+# Amendment 1). This file is the one source of these words.
+#
+# - [[word]]: a word in use and its meaning, one line each.
+# - [[retired]]: a name that is no longer used, and the name to use instead. `match = "part"` refuses
+#   the name as a whole underscore-separated part of a longer name too (`birth` refuses `is_birth`);
+#   `match = "exact"` refuses only the name itself (`sha256` as a field, not `sha256_hex()`).
+# - [[exception]]: a retired name that stays in one file, with the reason.
+#
+# scripts/lints/glossary_names.py (the `glossary names` job of ci-required) refuses a retired name
+# in the files of [check] and writes docs/glossary.md from this file. Do not edit docs/glossary.md.
+#
+# Scope: the sync protocol (the relay, the signed log, the stored sync rows and their drivers).
+# Data words (schema, record, key, field) join this file later.
+
+[check]
+# Path prefixes (a trailing `/` is a folder) and glob patterns of the files the check reads.
+paths = [
+  "contracts/relay_protocol/",
+  "contracts/mutation_log/",
+  "contracts/disk_format/src/dto_sync.rs",
+  "lastdb_node/src/log_sync/",
+  "reference_relay/",
+  "relay_probe/",
+  "scripts/operations/frame_tool.py",
+  "scripts/operations/personal_proof*.py",
+  "scripts/operations/shared_proof*.py",
+  "scripts/operations/shared_database_proof.py",
+  "scripts/operations/pause_resume*.py",
+  "scripts/operations/snapshot_restore_proof.py",
+]
+
+[[word]]
+name = "signer"
+meaning = "The node key that signs a frame. The first 32 bytes of every frame."
+
+[[word]]
+name = "owner"
+meaning = "The node key that created a database. It signs the creation, grants, heads and snapshots."
+
+[[word]]
+name = "member"
+meaning = "A node key that holds a grant in a database, or the owner."
+
+[[word]]
+name = "grantee"
+meaning = "The node key a grant names; 32 zero bytes is the public grantee (anyone)."
+
+[[word]]
+name = "device"
+meaning = "One installed LastDB node. Never a protocol field: a device writes on its own stream."
+
+[[word]]
+name = "database"
+meaning = "A named set of schemas; on the wire, its 32-byte database id."
+
+[[word]]
+name = "change"
+meaning = "One signed write to a database's log: the content of one frame."
+
+[[word]]
+name = "frame"
+meaning = "The exact signed bytes of one change: signer, signature, label and header, then body."
+
+[[word]]
+name = "entry"
+meaning = "A frame as a node or relay stores and sends it, with its position in a stream."
+
+[[word]]
+name = "entry_id"
+meaning = "SHA-256 of the frame bytes. It names one entry."
+
+[[word]]
+name = "label"
+meaning = "The kind of a frame (`log.create`, `log.grant`, `log.data`, `log.proposal`, `log.heads`, `log.snapshot`); the signature covers it."
+
+[[word]]
+name = "body"
+meaning = "The bytes of a frame after its header; the label says how to read them."
+
+[[word]]
+name = "stream"
+meaning = "The 32-byte id of one chain of entries of one signer; each device writes on its own stream."
+
+[[word]]
+name = "seq"
+meaning = "The position of an entry in its stream, from 1. Prefixed (first_, last_, head_, from_) only where two positions meet in one object."
+
+[[word]]
+name = "prev"
+meaning = "The entry id of seq - 1 in the same stream; zero at seq 1."
+
+[[word]]
+name = "time"
+meaning = "The order value of a frame in milliseconds."
+
+[[word]]
+name = "seen"
+meaning = "The entry ids a frame cites, ascending and distinct."
+
+[[word]]
+name = "needs"
+meaning = "The oldest LastDB version that understands a frame."
+
+[[word]]
+name = "written_by"
+meaning = "The LastDB version that signed a frame."
+
+[[word]]
+name = "head"
+meaning = "The last entry of a stream without a gap: its seq and entry id."
+
+[[word]]
+name = "creation"
+meaning = "The first entry of a database (`log.create`), signed by the owner on the creation stream; its entry id names the database's history."
+
+[[word]]
+name = "grant"
+meaning = "An entry (`log.grant`) that gives a grantee a role until a time."
+
+[[word]]
+name = "role"
+meaning = "What a grant allows: read, submit (propose) or write."
+
+[[word]]
+name = "proposal"
+meaning = "A change a member with the submit role seals to the owner (`log.proposal`); the owner accepts it with a data entry."
+
+[[word]]
+name = "pause"
+meaning = "A node stops applying a stream at an entry it cannot understand, keeps the bytes and resumes after an upgrade."
+
+[[word]]
+name = "snapshot"
+meaning = "A full copy of a database's store, named by a `log.snapshot` entry that lists the positions it covers."
+
+[[word]]
+name = "position"
+meaning = "A place in a stream: signer, stream, seq, entry id and time."
+
+[[word]]
+name = "manifest"
+meaning = "The list of the blobs of one snapshot; itself a blob."
+
+[[word]]
+name = "blob"
+meaning = "Encrypted bytes stored by the relay apart from the log: a file, a segment or a snapshot part."
+
+[[word]]
+name = "blob_id"
+meaning = "SHA-256 of the stored bytes of a blob. It names one blob."
+
+[[word]]
+name = "segment"
+meaning = "A blob that holds a run of entries of one stream, from first_seq to last_seq."
+
+[[word]]
+name = "trim"
+meaning = "The relay removes the entries a snapshot covers, below a seq of a stream."
+
+[[word]]
+name = "drop"
+meaning = "The relay deletes blobs that no entry or snapshot names any more."
+
+[[word]]
+name = "sweep"
+meaning = "The node job that, after a snapshot, trims the log and drops the blobs it no longer needs."
+
+[[word]]
+name = "reset"
+meaning = "The owner starts a database's history again from a snapshot; the relay keeps the heads it held."
+
+[[word]]
+name = "relay"
+meaning = "The service that stores and serves entries and blobs over /relay/v5 (LastDB Cloud, or the reference relay)."
+
+[[word]]
+name = "LastDB Cloud"
+meaning = "The hosted relay and backup service."
+
+# Retired names. `use` is the name to write instead.
+
+[[retired]]
+name = "writer_key"
+use = "signer"
+match = "part"
+
+[[retired]]
+name = "node_key"
+use = "signer (the key of a frame) or owner (the key that created the database)"
+match = "part"
+
+[[retired]]
+name = "device_id"
+use = "stream"
+match = "part"
+
+[[retired]]
+name = "writer_seq"
+use = "seq"
+match = "part"
+
+[[retired]]
+name = "entry_hash"
+use = "entry_id"
+match = "part"
+
+[[retired]]
+name = "last_hash"
+use = "last_entry_id"
+match = "part"
+
+[[retired]]
+name = "head_hash"
+use = "head_entry_id"
+match = "part"
+
+[[retired]]
+name = "lamport"
+use = "time"
+match = "part"
+
+[[retired]]
+name = "order"
+use = "time"
+match = "exact"
+
+[[retired]]
+name = "X-LastDB-Node-Key"
+use = "X-LastDB-Signer"
+match = "exact"
+
+[[retired]]
+name = "X-LastDB-Device-Id"
+use = "X-LastDB-Stream"
+match = "exact"
+
+[[retired]]
+name = "publisher"
+use = "owner"
+match = "part"
+
+[[retired]]
+name = "birth"
+use = "creation"
+match = "part"
+
+[[retired]]
+name = "frozen"
+use = "paused"
+match = "part"
+
+[[retired]]
+name = "freeze"
+use = "pause"
+match = "part"
+
+[[retired]]
+name = "frontier"
+use = "head"
+match = "part"
+
+[[retired]]
+name = "sha256"
+use = "blob_id"
+match = "exact"
+
+[[retired]]
+name = "prev_hash"
+use = "prev"
+match = "part"
+
+[[retired]]
+name = "seen_heads"
+use = "seen"
+match = "part"
+
+[[retired]]
+name = "seen_lamports"
+use = "seen"
+match = "part"
+
+[[retired]]
+name = "authored_at_ms"
+use = "time"
+match = "part"
+
+[[retired]]
+name = "reclaim"
+use = "sweep"
+match = "part"
+
+[[retired]]
+name = "snapshot_seq"
+use = "seq"
+match = "part"
+
+[[retired]]
+name = "through_seq"
+use = "seq"
+match = "part"
+
+[[retired]]
+name = "own_seq"
+use = "seq"
+match = "part"
+
+[[retired]]
+name = "sequence"
+use = "seq"
+match = "part"
+
+[[retired]]
+name = "seconds"
+use = "secs (every time or duration ends in _ms or _secs)"
+match = "part"
+
+[[retired]]
+name = "issued_at"
+use = "issued_at_secs"
+match = "exact"

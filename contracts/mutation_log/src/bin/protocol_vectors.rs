@@ -15,10 +15,9 @@
 use app_identity_crypto::{hex_lower, SigningKey};
 use mutation_log::{
     author_creation, author_frame, check_creation, database_id, entry_id, grant_renewing,
-    grant_until, label, needs, read_frame, reads, verify_labelled, DatabaseId, DeviceHead,
-    DeviceId, EntryHash, FrameBody, FrameHeader, Grantee, Hex32, LogLabel, NodeKey, Role,
-    SnapshotBody, SnapshotThrough, StreamId, Version, CREATION_STREAM, FIRST_UNIFIED_VERSION,
-    SNAPSHOT_STREAM,
+    grant_until, label, needs, read_frame, reads, verify_labelled, DatabaseId, DeviceHead, EntryId,
+    FrameBody, FrameHeader, Grantee, Hex32, LogLabel, NodeKey, Role, SignerStream, SnapshotBody,
+    SnapshotThrough, StreamId, Version, CREATION_STREAM, FIRST_UNIFIED_VERSION, SNAPSHOT_STREAM,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -27,8 +26,8 @@ const OWNER_SEED: [u8; 32] = [0x11; 32];
 const MEMBER_SEED: [u8; 32] = [0x22; 32];
 /// The text whose SHA-256 is the creation salt of the vector database.
 const SALT_TEXT: &[u8] = b"unified protocol vectors: creation salt";
-const OWNER_STREAM: DeviceId = Hex32::from_bytes([0x44; 32]);
-const MEMBER_STREAM: DeviceId = Hex32::from_bytes([0x55; 32]);
+const OWNER_STREAM: StreamId = Hex32::from_bytes([0x44; 32]);
+const MEMBER_STREAM: StreamId = Hex32::from_bytes([0x55; 32]);
 const ONE_TIME_PUBLIC: Hex32 = Hex32::from_bytes([0x66; 32]);
 const MANIFEST: Hex32 = Hex32::from_bytes([0x77; 32]);
 const FILE_BLOB: Hex32 = Hex32::from_bytes([0x88; 32]);
@@ -70,13 +69,13 @@ impl Signer {
 struct Change<'a> {
     name: &'a str,
     signer: &'a Signer,
-    stream: DeviceId,
+    stream: StreamId,
     seq: u64,
-    prev: EntryHash,
+    prev: EntryId,
     time: u64,
     /// `None`: the table value of the label.
     needs: Option<Version>,
-    seen: Vec<EntryHash>,
+    seen: Vec<EntryId>,
     body: FrameBody,
 }
 
@@ -88,7 +87,7 @@ struct Vectors {
 
 impl Vectors {
     /// Sign `change`, read the frame back, check it, record it, and return its entry id.
-    fn sign(&mut self, change: Change<'_>) -> EntryHash {
+    fn sign(&mut self, change: Change<'_>) -> EntryId {
         let mut header = FrameHeader {
             signer: change.signer.public,
             database: self.database,
@@ -171,7 +170,7 @@ fn grants_and_proposal(
     vectors: &mut Vectors,
     owner: &Signer,
     member: &Signer,
-) -> (EntryHash, EntryHash) {
+) -> (EntryId, EntryId) {
     let create = vectors.sign(Change {
         name: "the creation of the database, on the creation stream at time 1",
         signer: owner,
@@ -235,8 +234,8 @@ fn owner_changes(
     vectors: &mut Vectors,
     owner: &Signer,
     member: &Signer,
-    public: EntryHash,
-    proposal: EntryHash,
+    public: EntryId,
+    proposal: EntryId,
 ) {
     let data = vectors.sign(Change {
         name: "an owner write that names a file blob and accepts the proposal",
@@ -263,9 +262,9 @@ fn owner_changes(
         needs: None,
         seen: vec![proposal],
         body: FrameBody::Heads(vec![DeviceHead {
-            device_id: OWNER_STREAM,
-            writer_seq: 3,
-            entry_hash: data,
+            stream: OWNER_STREAM,
+            seq: 3,
+            entry_id: data,
         }]),
     });
     let mut through = vec![
@@ -295,7 +294,7 @@ fn owner_changes(
         needs: None,
         seen: Vec::new(),
         body: FrameBody::Snapshot(SnapshotBody {
-            manifest_sha256: MANIFEST,
+            manifest_blob_id: MANIFEST,
             manifest_bytes: 4096,
             through,
         }),
@@ -388,9 +387,9 @@ fn main() {
     println!("{text}");
 }
 
-fn stream(signer: &Signer, device_id: DeviceId) -> StreamId {
-    StreamId {
-        node_key: signer.public,
-        device_id,
+fn stream(signer: &Signer, stream: StreamId) -> SignerStream {
+    SignerStream {
+        signer: signer.public,
+        stream,
     }
 }

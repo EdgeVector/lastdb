@@ -18,7 +18,7 @@ use app_identity_crypto::SigningKey;
 use fold_db::crypto::unified::{log_seal_bound, open_to_key, seal_to_key};
 use mutation_log::{
     decode_record_payload, encode_record_payload, pack_hiding_namespace, unpack_hiding_namespace,
-    DataBody, DatabaseId, DeviceId, NodeKey, RecordPayload, SignedEntry, StreamKind,
+    DataBody, DatabaseId, NodeKey, RecordPayload, SignedEntry, StreamId, StreamKind,
 };
 use zeroize::Zeroizing;
 
@@ -28,7 +28,7 @@ pub(crate) struct ProposalSlot {
     pub(crate) database: DatabaseId,
     pub(crate) owner: NodeKey,
     pub(crate) node_key: NodeKey,
-    pub(crate) device_id: DeviceId,
+    pub(crate) device_id: StreamId,
     pub(crate) writer_seq: u64,
 }
 

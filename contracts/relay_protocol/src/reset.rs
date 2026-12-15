@@ -1,16 +1,16 @@
-//! `database.reset`: the publisher erases everything a relay holds of one personal database, with
-//! no tombstone, so the same database id starts again from its first `birth`. No I/O.
+//! `database.reset`: the owner erases everything a relay holds of one personal database, with
+//! no tombstone, so the same database id starts again from its first `creation`. No I/O.
 //!
 //! It exists for a home copied across a home format change (`lastdb home`): the copy keeps the
 //! node identity, the account and the database id, and the relay still holds the old home's
-//! streams, so the new home cannot publish its first snapshot. The publisher erases them and
+//! streams, so the new home cannot publish its first snapshot. The owner erases them and
 //! publishes again (`docs/designs/relay-protocol.md`, "`database.reset`").
 //!
 //! The rules are here so the reference relay and the LastDB Cloud relay cannot differ:
 //! [`DatabaseResetRequest::check`] is the form, [`reset_permits`] the permission and the fence.
 //! What a relay stores and how it deletes it is its own. The order is fixed by this contract:
 //! stored files and blob records first, then entries, segments, floors and grants, then the stream
-//! heads, and the publisher record last. A half-done reset therefore still has a publisher and
+//! heads, and the owner record last. A half-done reset therefore still has a owner and
 //! still has every head it had not reached, and a repeat of the same request continues it.
 
 use std::collections::BTreeMap;
@@ -24,15 +24,15 @@ use crate::{ErrorCode, StreamPosition, MAX_DROP_HEADS};
 pub const MAX_RESET_HEADS: usize = MAX_DROP_HEADS;
 
 /// `database.reset`: erase the database while every stream the relay holds of it is exactly as
-/// named. Only the publisher of a personal database may.
+/// named. Only the owner of a personal database may.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DatabaseResetRequest {
     /// The database, 64 lowercase hex.
     pub database_id: String,
-    /// The head of every stream of the database, as `log.streams` listed them (the birth and the
-    /// snapshot stream included). All are the publisher's: no `signer`. At most 1024.
+    /// The head of every stream of the database, as `log.streams` listed them (the creation and the
+    /// snapshot stream included). All are the owner's: no `signer`. At most 1024.
     pub heads: Vec<StreamPosition>,
 }
 
@@ -48,7 +48,7 @@ pub struct DatabaseResetAnswer {
     pub entries_deleted: u64,
     /// Blobs this call erased.
     pub blobs_deleted: u64,
-    /// The stored bytes this call released from the publisher's account.
+    /// The stored bytes this call released from the owner's account.
     pub released_bytes: u64,
 }
 
@@ -97,13 +97,13 @@ impl DatabaseResetRequest {
 }
 
 /// Whether the caller `caller` (its verified signer key) may erase the database, given what the
-/// relay holds of it: the publisher it recorded (`None` when it holds no publisher record), every
-/// stream head it holds, and whether any grant row names a key other than the publisher.
+/// relay holds of it: the owner it recorded (`None` when it holds no owner record), every
+/// stream head it holds, and whether any grant row names a key other than the owner.
 ///
-/// - No publisher and no head: [`ResetPermit::Nothing`] (never held, or already erased).
-/// - A head but no publisher: 403 `forbidden` / `database_id` (the publisher record goes last,
+/// - No owner and no head: [`ResetPermit::Nothing`] (never held, or already erased).
+/// - A head but no owner: 403 `forbidden` / `database_id` (the owner record goes last,
 ///   so this is not a state a reset leaves).
-/// - The caller is not the publisher: 403 `forbidden` / `signer`.
+/// - The caller is not the owner: 403 `forbidden` / `signer`.
 /// - A stream of another signer, or a grant to another key: 403 `forbidden` / `database_id`
 ///   (a shared database; this route erases only a personal one).
 /// - A held head the request does not name, or names at another `seq`: 409 `heads`.
@@ -113,21 +113,21 @@ impl DatabaseResetRequest {
 pub fn reset_permits(
     request: &DatabaseResetRequest,
     caller: &str,
-    publisher: Option<&str>,
+    owner: Option<&str>,
     held: &[HeldHead<'_>],
     grants_to_others: bool,
 ) -> Result<ResetPermit, Refusal> {
-    let Some(publisher) = publisher else {
+    let Some(owner) = owner else {
         return if held.is_empty() {
             Ok(ResetPermit::Nothing)
         } else {
             Err(Refusal::forbidden("database_id"))
         };
     };
-    if caller != publisher {
+    if caller != owner {
         return Err(Refusal::forbidden("signer"));
     }
-    if grants_to_others || held.iter().any(|head| head.signer != publisher) {
+    if grants_to_others || held.iter().any(|head| head.signer != owner) {
         return Err(Refusal::forbidden("database_id"));
     }
     let named: BTreeMap<&str, u64> = request

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use mutation_log::{EntryHash, SignedEntry, SnapshotBody, StreamHead, LAMPORT_LIMIT};
+use mutation_log::{EntryId, SignedEntry, SnapshotBody, StreamHead, LAMPORT_LIMIT};
 
 use super::reclaim_view::Tail;
 use super::snapshot_manifest::Manifest;
@@ -15,7 +15,7 @@ use crate::log_sync::relay::StreamHead as RelayStream;
 #[derive(Clone, Copy)]
 pub(super) struct Position {
     pub(super) seq: u64,
-    pub(super) hash: Option<EntryHash>,
+    pub(super) hash: Option<EntryId>,
     pub(super) lamport: Option<u64>,
     pub(super) halted: bool,
 }
@@ -23,7 +23,7 @@ pub(super) struct Position {
 /// Result of checking one entry read from the relay during a sweep tail scan.
 pub(super) enum EntryCheck {
     /// Entry passed all integrity and signature checks.
-    Valid { hash: EntryHash, lamport: u64 },
+    Valid { hash: EntryId, lamport: u64 },
     /// A non-publisher member stream carried an invalid entry; stop reading that stream cleanly
     /// at its last valid predecessor without aborting the sweep.
     InvalidMember(String),
@@ -122,7 +122,7 @@ pub(super) fn verify_entry(
             ),
         );
     }
-    if (next == 1) != (header.prev_hash == EntryHash::ZERO)
+    if (next == 1) != (header.prev_hash == EntryId::ZERO)
         || prev.hash.is_some_and(|hash| header.prev_hash != hash)
     {
         return reject_entry(

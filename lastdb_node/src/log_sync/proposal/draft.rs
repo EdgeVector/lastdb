@@ -2,7 +2,7 @@
 
 use fold_db::fold_db_core::mutation_manager::LogRow;
 use fold_db::storage::disk_backup::accepted::{LocalEntry, SignedLocal};
-use mutation_log::{author_data, AuthorCtx, DatabaseId, EntryHash, NodeKey};
+use mutation_log::{author_data, AuthorCtx, DatabaseId, EntryId, NodeKey};
 
 use super::super::chain_author::{head_of, AuthorIdentity};
 use super::super::personal::cited::{self, Mine};
@@ -13,8 +13,8 @@ pub(super) struct Draft<'a> {
     pub(super) database: DatabaseId,
     pub(super) owner: NodeKey,
     /// Hash and order value of the birth, and of the qualifying propose grant to this member.
-    pub(super) birth: (EntryHash, u64),
-    pub(super) grant: (EntryHash, u64),
+    pub(super) birth: (EntryId, u64),
+    pub(super) grant: (EntryId, u64),
     /// Expiry (`until_ms`) of `grant`; the signed order value must stay strictly below it.
     pub(super) grant_until_ms: u64,
     pub(super) namespace: &'a str,

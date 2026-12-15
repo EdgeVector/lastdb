@@ -1,7 +1,7 @@
 //! Exact publication state of a grant this device authored, from durable local acknowledgements.
 
 use lastdb_api::{DatabasesGrantReply, GrantPublicationState};
-use mutation_log::EntryHash;
+use mutation_log::EntryId;
 
 use super::{chain_author, chain_error::ChainError, chain_read, personal};
 use crate::host::Host;
@@ -13,7 +13,7 @@ pub(crate) async fn status(
     writer_seq: u64,
     user_hash: String,
 ) -> Result<DatabasesGrantReply, ChainError> {
-    let hash = EntryHash::from_hex(entry_hash)
+    let hash = EntryId::from_hex(entry_hash)
         .map_err(|_| ChainError::Invalid("entry_hash must be a 64-hex entry hash"))?;
     if writer_seq == 0 {
         return Err(ChainError::Invalid("writer_seq must be positive"));

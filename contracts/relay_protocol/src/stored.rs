@@ -29,7 +29,7 @@ pub struct StoredSegment {
     /// The entry id of the last entry.
     pub last_entry_id: String,
     /// SHA-256 of the blob.
-    pub sha256: String,
+    pub blob_id: String,
     /// Length of the blob.
     pub bytes: u64,
 }
@@ -44,7 +44,7 @@ impl StoredSegment {
             first_seq: segment.first_seq,
             last_seq: segment.last_seq,
             last_entry_id: segment.last_entry_id.clone(),
-            sha256: segment.sha256.clone(),
+            blob_id: segment.blob_id.clone(),
             bytes: segment.bytes,
         }
     }

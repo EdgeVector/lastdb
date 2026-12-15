@@ -9,7 +9,7 @@ use fold_db::fold_db_core::FoldDB;
 use fold_db::storage::disk_backup::accepted::UploadIdentity;
 use fold_db::storage::disk_pack::PackRuntime;
 use lastdb_cloud_api::scalar::{AccountId, CloudScope, DecimalU64};
-use mutation_log::{AcceptedMeta, DatabaseId, DeviceId, EntryHash, NodeKey, SignedEntry};
+use mutation_log::{AcceptedMeta, DatabaseId, EntryId, NodeKey, SignedEntry, StreamId};
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
@@ -24,7 +24,7 @@ pub(in crate::log_sync) struct SyncDatabase {
     pub(in crate::log_sync) device_hex: String,
     pub(in crate::log_sync) birth_device_hex: String,
     /// The device id of the stream that holds the `snapshot` entries, and its hex.
-    pub(in crate::log_sync) snapshot_device: DeviceId,
+    pub(in crate::log_sync) snapshot_device: StreamId,
     pub(in crate::log_sync) snapshot_device_hex: String,
     /// The name of this device's stream in the head rows.
     pub(in crate::log_sync) own_stream: String,
@@ -33,7 +33,7 @@ pub(in crate::log_sync) struct SyncDatabase {
     /// when the relay lacks it, and every entry cites it.
     pub(in crate::log_sync) birth_entry: SignedEntry,
     pub(in crate::log_sync) birth: AcceptedMeta,
-    pub(in crate::log_sync) birth_hash: EntryHash,
+    pub(in crate::log_sync) birth_hash: EntryId,
     pub(in crate::log_sync) runtime: Arc<PackRuntime>,
     pub(in crate::log_sync) upload: Arc<UploadIdentity>,
 }
@@ -66,7 +66,7 @@ pub(in crate::log_sync) fn upload_identity(
 struct Keys {
     owner: NodeKey,
     sealer: Sealer,
-    snapshot_device: DeviceId,
+    snapshot_device: StreamId,
 }
 
 fn keys_of(

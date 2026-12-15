@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mutation_log::{
-    named_blobs, EntryHash, Hex32, SignedEntry, SnapshotBody, StreamHead, StreamKind,
+    named_blobs, EntryId, Hex32, SignedEntry, SnapshotBody, StreamHead, StreamKind,
 };
 
 pub(super) use super::reclaim_verify::Seen;
@@ -29,7 +29,7 @@ pub(super) struct Tail {
     pub(super) entries: u64,
     pub(super) entry_bytes: u64,
     /// The hash of the snapshot entry that the tail follows.
-    snapshot_hash: EntryHash,
+    snapshot_hash: EntryId,
     /// For each stream, the last entry read and its hash, so that a later pass of the same sweep
     /// reads only the entries appended since.
     read_to: BTreeMap<String, Position>,
@@ -154,7 +154,7 @@ impl TailReader<'_, '_> {
             let seq = stream.head_seq.saturating_sub(1);
             Position {
                 seq,
-                hash: (seq == 0).then_some(EntryHash::ZERO),
+                hash: (seq == 0).then_some(EntryId::ZERO),
                 lamport: None,
                 halted: false,
             }
@@ -171,7 +171,7 @@ impl TailReader<'_, '_> {
                 },
                 None => Position {
                     seq: 0,
-                    hash: Some(EntryHash::ZERO),
+                    hash: Some(EntryId::ZERO),
                     lamport: Some(0),
                     halted: false,
                 },

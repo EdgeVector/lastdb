@@ -35,8 +35,8 @@ use fold_db::record_replacement::RecordTarget;
 use fold_db::schema::types::{CasExpectation, Mutation, MutationType};
 use fold_db::schema::SchemaError;
 use mutation_log::{
-    stream_id_of, DeviceHead, DeviceId, EntryHash, GrantBook, IntentMutation, NodeKey,
-    ProposalIntent, SignedEntry,
+    stream_id_of, DeviceHead, EntryId, GrantBook, IntentMutation, NodeKey, ProposalIntent,
+    SignedEntry, StreamId,
 };
 use serde_json::Value;
 
@@ -159,10 +159,10 @@ async fn owner_tips(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<Vec<Device
     for (device, head) in devices.iter().zip(heads) {
         let Some(head) = head else { continue };
         tips.push(DeviceHead {
-            device_id: DeviceId::from_hex(device)
+            device_id: StreamId::from_hex(device)
                 .map_err(|_| "a stream of this database names a bad device id".to_owned())?,
             writer_seq: head.seq,
-            entry_hash: EntryHash::from_hex(&head.hash)
+            entry_hash: EntryId::from_hex(&head.hash)
                 .map_err(|_| "a stream head row holds a bad hash".to_owned())?,
         });
     }

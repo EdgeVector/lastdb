@@ -217,11 +217,11 @@ database_routes! {
     BackupSnapshotStatusRoute: Owner Get "/api/backup/snapshot", "backupSnapshotStatus",
         Query(BackupSnapshotQuery) => BackupSnapshotGetReply,
         headers [],
-        "Poll a requested snapshot or reclaim sweep.";
+        "Poll a requested snapshot or sweep.";
     BackupSnapshotRequestRoute: Owner Post "/api/backup/snapshot", "backupSnapshotRequest",
         Json(BackupSnapshotRequest) => BackupSnapshotPostReply,
         headers [],
-        "Request a snapshot or relay blob reclaim sweep.";
+        "Request a snapshot or sweep.";
     SystemAutoIdentityRoute: Owner Get "/api/system/auto-identity", "systemAutoIdentity",
         None(NoRequest) => AutoIdentityReply,
         headers [],

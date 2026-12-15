@@ -9,12 +9,12 @@
 //! ```
 //!
 //! Canonical record state is whole-record last-writer-wins by position
-//! `(lamport, node_key, device_id)`. Deletes are tombstones that carry a
+//! `(time, signer, stream)`. Deletes are tombstones that carry a
 //! position. No field merging.
 
 use thiserror::Error;
 
-use crate::ids::{DeviceId, NodeKey};
+use crate::ids::{NodeKey, StreamId};
 
 /// Failure decoding a record payload envelope.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -79,18 +79,17 @@ pub fn decode_record_payload(bytes: &[u8]) -> Result<RecordPayload, PayloadError
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecordPosition {
     /// Lamport of the winning entry.
-    pub lamport: u64,
+    pub time: u64,
     /// Writer node key.
-    pub node_key: NodeKey,
+    pub signer: NodeKey,
     /// Writer device id.
-    pub device_id: DeviceId,
+    pub stream: StreamId,
 }
 
 impl RecordPosition {
-    /// Compare for whole-record LWW: higher `(lamport, node_key, device_id)` wins.
+    /// Compare for whole-record LWW: higher `(time, signer, stream)` wins.
     #[must_use]
     pub fn beats(self, other: Self) -> bool {
-        (self.lamport, self.node_key, self.device_id)
-            > (other.lamport, other.node_key, other.device_id)
+        (self.time, self.signer, self.stream) > (other.time, other.signer, other.stream)
     }
 }

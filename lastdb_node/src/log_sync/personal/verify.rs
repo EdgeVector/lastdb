@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 
 use mutation_log::{
-    evaluate, AcceptContext, AcceptOutcome, AcceptedMeta, EntryHash, GrantState, NodeKey,
+    evaluate, AcceptContext, AcceptOutcome, AcceptedMeta, EntryId, GrantState, NodeKey,
     PendingReason, RejectReason, SignedEntry, StreamHead, StreamKind,
 };
 
@@ -24,7 +24,7 @@ use super::Ctx;
 /// What the check says about an entry.
 pub(super) enum Verdict {
     /// The entry follows the head and is valid. `hash` is its entry hash.
-    Next { hash: EntryHash },
+    Next { hash: EntryId },
     /// The entry carries a valid signature on this stream and is not valid, so no entry of
     /// the stream after it can be trusted. The stream is frozen.
     Refused(String),
@@ -49,11 +49,11 @@ pub(super) fn check(
     device: &str,
     head: Option<StreamHead>,
     entry: &SignedEntry,
-    cited: &HashMap<EntryHash, AcceptedMeta>,
+    cited: &HashMap<EntryId, AcceptedMeta>,
 ) -> Result<Verdict, String> {
     same_stream(ctx, writer, device, entry)?;
     let member_stream = writer != ctx.publisher_hex;
-    let lookup = |hash: &EntryHash| cited.get(hash);
+    let lookup = |hash: &EntryId| cited.get(hash);
     match evaluate(entry, &context(ctx, head, &lookup)) {
         AcceptOutcome::Accept {
             entry_hash,
@@ -112,7 +112,7 @@ fn same_stream(
 fn context<'a>(
     ctx: &Ctx<'_>,
     head: Option<StreamHead>,
-    lookup: &'a dyn Fn(&EntryHash) -> Option<&'a AcceptedMeta>,
+    lookup: &'a dyn Fn(&EntryId) -> Option<&'a AcceptedMeta>,
 ) -> AcceptContext<'a> {
     static NO_GRANTS: std::sync::LazyLock<GrantState> = std::sync::LazyLock::new(GrantState::empty);
     AcceptContext {

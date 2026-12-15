@@ -12,7 +12,7 @@
 //! position, stream, or database does not open.
 
 use fold_db::crypto::unified::{log_seal_bound, open, seal};
-use mutation_log::{DatabaseId, DeviceId, EntryHeader, NodeKey, SealOpener};
+use mutation_log::{DatabaseId, EntryHeader, NodeKey, SealOpener, StreamId};
 use zeroize::Zeroizing;
 
 /// The key and database that seal and open payloads.
@@ -32,7 +32,7 @@ impl Sealer {
     pub(crate) fn seal(
         &self,
         node_key: NodeKey,
-        device_id: DeviceId,
+        device_id: StreamId,
         writer_seq: u64,
         plain: &[u8],
     ) -> Result<Vec<u8>, String> {
@@ -40,7 +40,7 @@ impl Sealer {
         seal(&self.key, &aad, plain).map_err(|e| e.to_string())
     }
 
-    fn bound_data(&self, node_key: &NodeKey, device_id: &DeviceId, writer_seq: u64) -> Vec<u8> {
+    fn bound_data(&self, node_key: &NodeKey, device_id: &StreamId, writer_seq: u64) -> Vec<u8> {
         log_seal_bound(
             self.database.as_bytes(),
             node_key.as_bytes(),

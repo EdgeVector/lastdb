@@ -16,8 +16,8 @@
 
 use bytes::Bytes;
 use mutation_log::{
-    author_data, refused_frames, AuthorCtx, DatabaseId, DeviceId, Grantee, Hex32, NodeKey, Role,
-    SignedEntry, StreamKind,
+    author_data, refused_frames, AuthorCtx, DatabaseId, Grantee, Hex32, NodeKey, Role, SignedEntry,
+    StreamId, StreamKind,
 };
 use sha2::{Digest, Sha256};
 
@@ -38,11 +38,11 @@ pub struct Scene<'a> {
     pub relay_url: &'a str,
     pub database_id: DatabaseId,
     pub owner: NodeKey,
-    pub root_device: DeviceId,
+    pub root_device: StreamId,
 }
 
 impl Scene<'_> {
-    fn client(&self, actor: &Actor, device: DeviceId) -> RelayClient {
+    fn client(&self, actor: &Actor, device: StreamId) -> RelayClient {
         RelayClient::new(self.relay_url, self.http, actor, self.database_id, device)
     }
 }

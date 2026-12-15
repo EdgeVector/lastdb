@@ -9,13 +9,13 @@ use crate::creation::author_creation;
 use crate::entry::{DataBody, DeviceHead, GrantBody, SignedEntry, SnapshotBody};
 use crate::frame::{author_frame, Frame, FrameHeader};
 use crate::frame_body::FrameBody;
-use crate::ids::{DatabaseId, DeviceId, EntryHash, Hex32, NodeKey};
+use crate::ids::{DatabaseId, EntryId, Hex32, NodeKey, StreamId};
 use crate::kinds::{Grantee, Role, StreamKind};
 use crate::unified::{entry_id, FrameError};
 use crate::versions::{needs_of, Version, THIS_BUILD};
 
 /// Maximum causal heads [`AuthorCtx::cite`] attaches to an authored entry.
-pub const MAX_AUTHOR_SEEN_HEADS: usize = 64;
+pub const MAX_AUTHOR_SEEN: usize = 64;
 
 /// Inputs shared by every author helper.
 #[derive(Clone, Debug)]
@@ -23,63 +23,62 @@ pub struct AuthorCtx {
     /// Database id.
     pub database_id: DatabaseId,
     /// Writer public key (must match `signing_key`).
-    pub node_key: NodeKey,
+    pub signer: NodeKey,
     /// Device stream id.
-    pub device_id: DeviceId,
+    pub stream: StreamId,
     /// Current stream head (`None` for seq 1).
     pub stream_head: Option<StreamHead>,
     /// Seen head hashes (will be sorted in signed bytes).
-    pub seen_heads: Vec<EntryHash>,
-    /// Lamports of those seen heads (same order as `seen_heads`).
-    pub seen_lamports: Vec<u64>,
+    pub seen: Vec<EntryId>,
+    /// Lamports of those seen heads (same order as `seen`).
+    pub seen_times: Vec<u64>,
     /// The time the write was made, in milliseconds (caller-supplied; no clock
     /// in this crate). It is the entry's order value unless the stream or a
     /// cited entry is already above it.
-    pub authored_at_ms: u64,
+    pub time: u64,
 }
 
 impl AuthorCtx {
     /// Sequence number the next author helper assigns.
     #[must_use]
-    pub fn next_writer_seq(&self) -> u64 {
-        self.stream_head.map_or(1, |head| head.writer_seq + 1)
+    pub fn next_seq(&self) -> u64 {
+        self.stream_head.map_or(1, |head| head.seq + 1)
     }
 
-    /// Record a causal dependency `(hash, lamport)`, deduplicating `hash` and
-    /// keeping `seen_heads.len() <= MAX_AUTHOR_SEEN_HEADS`.
-    pub fn cite(&mut self, hash: EntryHash, lamport: u64) {
-        if let Some(idx) = self.seen_heads.iter().position(|h| *h == hash) {
-            if let Some(slot) = self.seen_lamports.get_mut(idx) {
-                *slot = (*slot).max(lamport);
+    /// Record a causal dependency `(hash, time)`, deduplicating `hash` and
+    /// keeping `seen.len() <= MAX_AUTHOR_SEEN`.
+    pub fn cite(&mut self, hash: EntryId, time: u64) {
+        if let Some(idx) = self.seen.iter().position(|h| *h == hash) {
+            if let Some(slot) = self.seen_times.get_mut(idx) {
+                *slot = (*slot).max(time);
             }
             return;
         }
-        if self.seen_heads.len() < MAX_AUTHOR_SEEN_HEADS {
-            self.seen_heads.push(hash);
-            self.seen_lamports.push(lamport);
-        } else if let Some(slot) = self.seen_lamports.first_mut() {
-            *slot = (*slot).max(lamport);
+        if self.seen.len() < MAX_AUTHOR_SEEN {
+            self.seen.push(hash);
+            self.seen_times.push(time);
+        } else if let Some(slot) = self.seen_times.first_mut() {
+            *slot = (*slot).max(time);
         }
     }
 
     /// The header of the next change of the stream, for a change that needs `needs`.
     /// `written_by` is this build.
     fn header(&self, needs: Version) -> FrameHeader {
-        let (seq, prev, prev_lamport) = match self.stream_head {
-            None => (1, EntryHash::ZERO, 0),
-            Some(h) => (h.writer_seq + 1, h.entry_hash, h.lamport),
+        let (seq, prev, prev_time) = match self.stream_head {
+            None => (1, EntryId::ZERO, 0),
+            Some(h) => (h.seq + 1, h.entry_id, h.time),
         };
         // The larger of the clock and one more than the highest value seen, so
         // an entry made after another is always above it, and a value stays a
         // time in milliseconds.
-        let time =
-            next_lamport(prev_lamport, self.seen_lamports.iter().copied()).max(self.authored_at_ms);
-        let mut seen = self.seen_heads.clone();
+        let time = next_time(prev_time, self.seen_times.iter().copied()).max(self.time);
+        let mut seen = self.seen.clone();
         seen.sort();
         FrameHeader {
-            signer: self.node_key,
+            signer: self.signer,
             database: self.database_id,
-            stream: self.device_id,
+            stream: self.stream,
             seq,
             prev,
             time,
@@ -125,14 +124,14 @@ fn typed(header: FrameHeader, body: FrameBody, bytes: Vec<u8>) -> Result<SignedE
 
 /// One more than the highest order value among the previous entry of the stream and the cited
 /// entries.
-fn next_lamport(prev_lamport: u64, seen_lamports: impl Iterator<Item = u64>) -> u64 {
-    1 + seen_lamports.fold(prev_lamport, u64::max)
+fn next_time(prev_time: u64, seen_times: impl Iterator<Item = u64>) -> u64 {
+    1 + seen_times.fold(prev_time, u64::max)
 }
 
 /// Author the creation of the database of `owner` with `salt`: one `log.create` frame on the
 /// creation stream. The database id is in the header of the entry. The frame is the same bytes
 /// on every run.
-pub fn author_birth(owner: &SigningKey, salt: Hex32) -> Result<SignedEntry, FrameError> {
+pub fn author_creation_entry(owner: &SigningKey, salt: Hex32) -> Result<SignedEntry, FrameError> {
     let (_, bytes) = author_creation(owner, salt)?;
     SignedEntry::from_frame(&bytes).map_err(|_| FrameError::BadLabel)
 }
@@ -202,9 +201,9 @@ pub fn author_grant(
 pub fn author_heads(
     ctx: &AuthorCtx,
     signing_key: &SigningKey,
-    publisher_heads: Vec<DeviceHead>,
+    heads: Vec<DeviceHead>,
 ) -> Result<SignedEntry, FrameError> {
-    ctx.sign(signing_key, FrameBody::Heads(publisher_heads))
+    ctx.sign(signing_key, FrameBody::Heads(heads))
 }
 
 /// Author a snapshot entry. The positions are sorted by signer and device.
@@ -214,7 +213,7 @@ pub fn author_snapshot(
     mut body: SnapshotBody,
 ) -> Result<SignedEntry, FrameError> {
     body.through
-        .sort_by_key(|position| position.stream_id(ctx.node_key));
+        .sort_by_key(|position| position.stream_id(ctx.signer));
     ctx.sign(signing_key, FrameBody::Snapshot(body))
 }
 

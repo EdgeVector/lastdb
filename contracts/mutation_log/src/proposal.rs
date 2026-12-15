@@ -2,7 +2,7 @@
 //!
 //! A node that may only propose submits a [`ProposalDocument`]: one mutation of one record,
 //! without a file. The node checks it against its replica and seals a [`ProposalIntent`] into
-//! the signed proposal entry; the publisher reads that intent when it decides the proposal.
+//! the signed proposal entry; the owner reads that intent when it decides the proposal.
 //!
 //! Both are stored bytes: the document's SHA-256 identifies a retried submission, and the
 //! intent is sealed and signed. serde_json writes struct fields in declaration order, so the
@@ -147,9 +147,9 @@ pub struct IntentStamp {
     /// The device of the writer.
     pub writer_device: String,
     /// The node key of the writer.
-    pub writer_key: String,
+    pub signer: String,
     /// The writer's sequence number.
-    pub writer_seq: u64,
+    pub seq: u64,
 }
 
 /// The `type` tag of [`IntentExpected::Absent`].
@@ -190,7 +190,7 @@ pub enum IntentExpected {
     },
 }
 
-/// The publisher decision envelope sealed into a signed proposal: `expected`,
+/// The owner decision envelope sealed into a signed proposal: `expected`,
 /// `mutation_type`, and `record` for a create or a replace. The form is open: a member this
 /// build does not know is read past, and it stays in the signed frame.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

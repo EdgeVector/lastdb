@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use mutation_log::{DeviceId, SnapshotThrough};
+use mutation_log::{SnapshotThrough, StreamId};
 
 use super::snapshot_state::file_of;
 use super::Ctx;
@@ -41,7 +41,7 @@ pub(super) struct Taken<'a> {
     pub(super) manifest_sha256: &'a str,
     pub(super) snapshot_seq: u64,
     pub(super) through: &'a [SnapshotThrough],
-    pub(super) device: DeviceId,
+    pub(super) device: StreamId,
 }
 
 /// Keep the snapshot on disk and in the status of the node. A failure to write is logged and

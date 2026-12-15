@@ -1,7 +1,7 @@
 //! The grant book and the counting rules of a shared database.
 //!
 //! The book holds the owner's grant entries of one database in owner order
-//! (`lamport`, node key, device) and their folded [`GrantState`]. It is filled
+//! (`time`, node key, device) and their folded [`GrantState`]. It is filled
 //! one grant at a time with [`GrantBook::note`], from the signed-log rows a store
 //! keeps. Grants only add; the order in which they are noted does not change any
 //! answer.
@@ -24,12 +24,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::entry::{EntryHeader, GrantBody};
 use crate::grants::GrantState;
-use crate::ids::{DeviceId, EntryHash, NodeKey};
+use crate::ids::{EntryId, NodeKey, StreamId};
 use crate::kinds::{Grantee, Role};
 use crate::payload::RecordPosition;
 
-/// Owner order of a grant entry: `(lamport, node_key, device_id)`.
-type OrderKey = (u64, NodeKey, DeviceId);
+/// Owner order of a grant entry: `(time, signer, stream)`.
+type OrderKey = (u64, NodeKey, StreamId);
 
 /// A grant period shorter than this is not renewed.
 pub const MIN_RENEWAL_PERIOD_MS: u64 = 1_000;
@@ -38,13 +38,13 @@ pub const MIN_RENEWAL_PERIOD_MS: u64 = 1_000;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BookGrant {
     /// Hash of the grant entry.
-    pub entry_hash: EntryHash,
+    pub entry_id: EntryId,
     /// Position of the grant entry.
     pub position: RecordPosition,
-    /// `writer_seq` of the entry on its owner device stream, when the holder kept it.
-    pub writer_seq: Option<u64>,
+    /// `seq` of the entry on its owner device stream, when the holder kept it.
+    pub seq: Option<u64>,
     /// The entry's signed time, when the holder kept it.
-    pub authored_at_ms: Option<u64>,
+    pub time: Option<u64>,
     /// The grant itself.
     pub body: GrantBody,
 }
@@ -53,49 +53,49 @@ impl BookGrant {
     /// The book grant of a verified owner grant entry.
     #[must_use]
     pub fn of(
-        entry_hash: EntryHash,
+        entry_id: EntryId,
         position: RecordPosition,
         header: &EntryHeader,
         body: GrantBody,
     ) -> Self {
         Self {
-            entry_hash,
+            entry_id,
             position,
-            writer_seq: Some(header.writer_seq),
-            authored_at_ms: Some(header.time),
+            seq: Some(header.seq),
+            time: Some(header.time),
             body,
         }
     }
 
     fn order(&self) -> OrderKey {
         (
-            self.position.lamport,
-            self.position.node_key,
-            self.position.device_id,
+            self.position.time,
+            self.position.signer,
+            self.position.stream,
         )
     }
 }
 
-/// The latest accepted publisher grant entry (the grant chain tip).
+/// The latest accepted owner grant entry (the grant chain tip).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GrantTip {
     /// Hash of the grant entry.
-    pub entry_hash: EntryHash,
-    /// `writer_seq` of the grant entry on its publisher device stream.
-    pub writer_seq: u64,
-    /// Order value (`lamport`) of the grant entry.
-    pub lamport: u64,
+    pub entry_id: EntryId,
+    /// `seq` of the grant entry on its owner device stream.
+    pub seq: u64,
+    /// Order value (`time`) of the grant entry.
+    pub time: u64,
 }
 
-/// The newest accepted publisher grant of one grantee, in owner order.
+/// The newest accepted owner grant of one grantee, in owner order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewestGrant {
     /// Hash of the grant entry.
-    pub entry_hash: EntryHash,
-    /// Order value (`lamport`) of the grant entry.
-    pub lamport: u64,
+    pub entry_id: EntryId,
+    /// Order value (`time`) of the grant entry.
+    pub time: u64,
     /// The grant entry's signed time.
-    pub authored_at_ms: u64,
+    pub granted_at_ms: u64,
     /// The grant itself.
     pub body: GrantBody,
 }
@@ -104,7 +104,7 @@ impl NewestGrant {
     /// The grant period: from when the grant was signed to its grant end.
     #[must_use]
     pub fn period_ms(&self) -> u64 {
-        self.body.until_ms.saturating_sub(self.authored_at_ms)
+        self.body.until_ms.saturating_sub(self.granted_at_ms)
     }
 
     /// Whether an owner device renews this grant at `now`: renew-until is ahead,
@@ -122,26 +122,24 @@ impl NewestGrant {
             && self.body.until_ms.saturating_sub(now) <= period / 2
     }
 
-    /// The renewal of this grant, signed at `authored_at_ms`: the same grantee,
+    /// The renewal of this grant, signed at `time`: the same grantee,
     /// role and renew-until, and a grant end one period later, never past
     /// renew-until.
     #[must_use]
-    pub fn renewal(&self, authored_at_ms: u64) -> GrantBody {
+    pub fn renewal(&self, time: u64) -> GrantBody {
         let renew_until = self.body.renew_until_ms.unwrap_or(self.body.until_ms);
         GrantBody {
-            until_ms: authored_at_ms
-                .saturating_add(self.period_ms())
-                .min(renew_until),
+            until_ms: time.saturating_add(self.period_ms()).min(renew_until),
             ..self.body.clone()
         }
     }
 
-    /// Removing the grantee, signed at `authored_at_ms`: this grant with
+    /// Removing the grantee, signed at `time`: this grant with
     /// renew-until now. Renewal stops; the grant counts until its end.
     #[must_use]
-    pub fn removal(&self, authored_at_ms: u64) -> GrantBody {
+    pub fn removal(&self, time: u64) -> GrantBody {
         GrantBody {
-            renew_until_ms: Some(authored_at_ms),
+            renew_until_ms: Some(time),
             ..self.body.clone()
         }
     }
@@ -151,7 +149,7 @@ impl NewestGrant {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GrantBook {
     /// Every noted grant, by owner order then hash.
-    grants: BTreeMap<(OrderKey, EntryHash), BookGrant>,
+    grants: BTreeMap<(OrderKey, EntryId), BookGrant>,
     /// The union of every noted grant.
     state: GrantState,
 }
@@ -176,7 +174,7 @@ impl GrantBook {
     /// Note one verified owner grant. Noting the same entry again changes
     /// nothing; returns whether the grant was new.
     pub fn note(&mut self, grant: BookGrant) -> bool {
-        let key = (grant.order(), grant.entry_hash);
+        let key = (grant.order(), grant.entry_id);
         if self.grants.contains_key(&key) {
             return false;
         }
@@ -196,35 +194,35 @@ impl GrantBook {
         self.grants.values()
     }
 
-    /// The latest grant in owner order, among those whose `writer_seq` is held.
+    /// The latest grant in owner order, among those whose `seq` is held.
     #[must_use]
     pub fn latest(&self) -> Option<GrantTip> {
         self.grants.values().rev().find_map(|grant| {
             Some(GrantTip {
-                entry_hash: grant.entry_hash,
-                writer_seq: grant.writer_seq?,
-                lamport: grant.position.lamport,
+                entry_id: grant.entry_id,
+                seq: grant.seq?,
+                time: grant.position.time,
             })
         })
     }
 
-    /// Hash and lamport of the latest grant to `grantee` in owner order.
+    /// Hash and time of the latest grant to `grantee` in owner order.
     #[must_use]
-    pub fn latest_for(&self, grantee: Grantee) -> Option<(EntryHash, u64)> {
+    pub fn latest_for(&self, grantee: Grantee) -> Option<(EntryId, u64)> {
         self.grants
             .values()
             .rev()
             .find(|grant| grant.body.grantee == grantee)
-            .map(|grant| (grant.entry_hash, grant.position.lamport))
+            .map(|grant| (grant.entry_id, grant.position.time))
     }
 
     /// The newest grant of each grantee in owner order, among those whose
-    /// `authored_at_ms` is held. Ascending by owner order.
+    /// `time` is held. Ascending by owner order.
     #[must_use]
     pub fn newest(&self) -> Vec<NewestGrant> {
         let mut newest: HashMap<Grantee, (OrderKey, NewestGrant)> = HashMap::new();
         for grant in self.grants.values() {
-            let Some(authored_at_ms) = grant.authored_at_ms else {
+            let Some(granted_at_ms) = grant.time else {
                 continue;
             };
             let order = grant.order();
@@ -235,9 +233,9 @@ impl GrantBook {
                 continue;
             }
             let entry = NewestGrant {
-                entry_hash: grant.entry_hash,
-                lamport: grant.position.lamport,
-                authored_at_ms,
+                entry_id: grant.entry_id,
+                time: grant.position.time,
+                granted_at_ms,
                 body: grant.body.clone(),
             };
             newest.insert(grant.body.grantee, (order, entry));
@@ -256,13 +254,13 @@ impl GrantBook {
             .collect()
     }
 
-    /// Hash and lamport of every grant, ascending by hash, for `seen_heads`.
+    /// Hash and time of every grant, ascending by hash, for `seen`.
     #[must_use]
-    pub fn hashes(&self) -> Vec<(EntryHash, u64)> {
-        let mut hashes: Vec<(EntryHash, u64)> = self
+    pub fn hashes(&self) -> Vec<(EntryId, u64)> {
+        let mut hashes: Vec<(EntryId, u64)> = self
             .grants
             .values()
-            .map(|grant| (grant.entry_hash, grant.position.lamport))
+            .map(|grant| (grant.entry_id, grant.position.time))
             .collect();
         hashes.sort_by_key(|(hash, _)| *hash);
         hashes

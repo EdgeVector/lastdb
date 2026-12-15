@@ -36,8 +36,8 @@ use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStreamHead};
 use fold_db::fold_db_core::FoldDB;
 use fold_db::schema::types::SchemaError;
 use mutation_log::{
-    AcceptedMeta, BookGrant, DeviceHead, DeviceId, EntryHash, GrantBody, Grantee, NodeKey,
-    RecordPosition, SignedEntry,
+    AcceptedMeta, BookGrant, DeviceHead, EntryId, GrantBody, Grantee, NodeKey, RecordPosition,
+    SignedEntry, StreamId,
 };
 
 use super::Ctx;
@@ -63,7 +63,7 @@ const PAGE: usize = 1000;
 /// A proposal this member signed, by its idempotency key.
 pub(in crate::log_sync) struct Mine {
     pub(in crate::log_sync) writer_seq: u64,
-    pub(in crate::log_sync) entry_hash: EntryHash,
+    pub(in crate::log_sync) entry_hash: EntryId,
     pub(in crate::log_sync) body_sha256: String,
 }
 
@@ -71,7 +71,7 @@ pub(in crate::log_sync) struct Mine {
 struct Stub {
     lamport: u64,
     node_key: NodeKey,
-    device_id: DeviceId,
+    device_id: StreamId,
     publisher: bool,
     grant: Option<GrantBody>,
     proposal: bool,
@@ -106,7 +106,7 @@ impl Stub {
     }
 
     /// The book grant of a grant row whose key names `hash`.
-    fn book_grant(self, hash: EntryHash) -> Option<BookGrant> {
+    fn book_grant(self, hash: EntryId) -> Option<BookGrant> {
         let position = self.position();
         Some(BookGrant {
             entry_hash: hash,
@@ -157,12 +157,12 @@ fn failed(error: &SchemaError) -> String {
 }
 
 /// The stub row of an entry that later entries may cite.
-pub(super) fn cited_row(hash: &EntryHash, meta: &AcceptedMeta) -> Result<LogRow, String> {
+pub(super) fn cited_row(hash: &EntryId, meta: &AcceptedMeta) -> Result<LogRow, String> {
     Stub::of(meta).row(format!("{CITED}{}", hash.to_hex()))
 }
 
 /// The grant row of an owner grant.
-pub(super) fn grant_row(hash: &EntryHash, meta: &AcceptedMeta) -> Result<LogRow, String> {
+pub(super) fn grant_row(hash: &EntryId, meta: &AcceptedMeta) -> Result<LogRow, String> {
     let grantee = match meta.grant_body.as_ref().map(|body| body.grantee) {
         Some(Grantee::Any) => "any".to_owned(),
         Some(Grantee::Member(key)) => key.to_hex(),
@@ -176,7 +176,7 @@ pub(in crate::log_sync) const PUBLISHED: &str = disk_format::kv::SHARE_DECIDED_P
 pub(in crate::log_sync) const NOT_ACCEPTED: &str = disk_format::kv::SHARE_DECIDED_NOT_ACCEPTED;
 
 /// The row that names the owner's decision on a proposal of this node.
-pub(super) fn decided_row(proposal: &EntryHash, outcome: &str) -> LogRow {
+pub(super) fn decided_row(proposal: &EntryId, outcome: &str) -> LogRow {
     LogRow {
         key: format!("{DECIDED}{}", proposal.to_hex()),
         value: Some(outcome.as_bytes().to_vec()),
@@ -202,12 +202,12 @@ pub(super) fn heads_row(heads: &[DeviceHead]) -> Result<LogRow, String> {
     })
 }
 
-fn inbox_key(lamport: u64, hash: &EntryHash) -> String {
+fn inbox_key(lamport: u64, hash: &EntryId) -> String {
     format!("{INBOX}{lamport:020}/{}", hash.to_hex())
 }
 
 /// The inbox row of a member proposal an owner device read and has not decided.
-pub(super) fn inbox_row(proposal: &SignedEntry, hash: &EntryHash) -> LogRow {
+pub(super) fn inbox_row(proposal: &SignedEntry, hash: &EntryId) -> LogRow {
     LogRow {
         key: inbox_key(proposal.header().time, hash),
         value: Some(proposal.frame().to_vec()),
@@ -215,7 +215,7 @@ pub(super) fn inbox_row(proposal: &SignedEntry, hash: &EntryHash) -> LogRow {
 }
 
 /// The row that takes a decided proposal out of the inbox.
-pub(super) fn inbox_delete(lamport: u64, hash: &EntryHash) -> LogRow {
+pub(super) fn inbox_delete(lamport: u64, hash: &EntryId) -> LogRow {
     LogRow {
         key: inbox_key(lamport, hash),
         value: None,
@@ -237,7 +237,7 @@ fn mine_row(mutation_id: &str, mine: &Mine) -> Result<LogRow, String> {
 /// stream need, and its row under the idempotency key `mutation_id`.
 pub(in crate::log_sync) fn own_proposal_rows(
     proposal: &SignedEntry,
-    hash: &EntryHash,
+    hash: &EntryId,
     mutation_id: &str,
     mine: &Mine,
 ) -> Result<Vec<LogRow>, String> {
@@ -252,7 +252,7 @@ pub(in crate::log_sync) fn own_proposal_rows(
 /// keeps the device heads.
 pub(in crate::log_sync) fn authored_rows(
     entry: &SignedEntry,
-    hash: &EntryHash,
+    hash: &EntryId,
     declined: &[SignedEntry],
 ) -> Result<Vec<LogRow>, String> {
     match entry {
@@ -325,10 +325,10 @@ pub(in crate::log_sync) async fn keep_birth(
 /// comes from the context; every other one from its row.
 pub(super) async fn load(
     ctx: &Ctx<'_>,
-    hashes: &[EntryHash],
-) -> Result<HashMap<EntryHash, AcceptedMeta>, String> {
+    hashes: &[EntryId],
+) -> Result<HashMap<EntryId, AcceptedMeta>, String> {
     let manager = ctx.store.mutation_manager();
-    let wanted: Vec<EntryHash> = hashes
+    let wanted: Vec<EntryId> = hashes
         .iter()
         .filter(|hash| **hash != ctx.birth_hash)
         .copied()

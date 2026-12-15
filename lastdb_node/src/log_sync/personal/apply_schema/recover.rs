@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use fold_db::fold_db_core::mutation_manager::ReplayStamp;
 use fold_db::schema::types::{KeyValue, Mutation, Schema};
-use mutation_log::{EntryHash, EntryHeader, SealOpener, SignedEntry, StreamKind};
+use mutation_log::{EntryHeader, EntryId, SealOpener, SignedEntry, StreamKind};
 
 use super::super::apply::{failed, stamp_of};
 use super::super::body::{self, Change, RecordChange, RecordFile};
@@ -48,7 +48,7 @@ pub(super) struct Candidate {
     pub(super) file_sha256: Option<String>,
     pub(super) record: RecordChange,
     /// The member proposal this owner write accepts. Its signer is the writer of the record.
-    pub(super) accepted: Option<EntryHash>,
+    pub(super) accepted: Option<EntryId>,
     pub(super) spooled_file: Option<PathBuf>,
     pub(super) snapshot_covered: bool,
 }
@@ -212,7 +212,7 @@ async fn name_proposers(
     ctx: &Ctx<'_>,
     candidates: &mut BTreeMap<ReplayStamp, Candidate>,
 ) -> Result<(), String> {
-    let accepted: Vec<EntryHash> = candidates.values().filter_map(|c| c.accepted).collect();
+    let accepted: Vec<EntryId> = candidates.values().filter_map(|c| c.accepted).collect();
     if accepted.is_empty() {
         return Ok(());
     }

@@ -3,13 +3,13 @@
 use std::path::Path;
 
 use app_identity_crypto::SigningKey;
-use mutation_log::{DeviceId, NodeKey};
+use mutation_log::{NodeKey, StreamId};
 
 /// The key and device that sign every entry this node authors.
 pub(crate) struct AuthorIdentity {
     pub(crate) signing_key: SigningKey,
     pub(crate) node_key: NodeKey,
-    pub(crate) device_id: DeviceId,
+    pub(crate) device_id: StreamId,
 }
 
 impl AuthorIdentity {

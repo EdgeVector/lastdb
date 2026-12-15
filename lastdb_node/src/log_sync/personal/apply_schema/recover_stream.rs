@@ -3,14 +3,14 @@
 use std::collections::BTreeMap;
 
 use fold_db::fold_db_core::mutation_manager::{ReplayStamp, ReplayStreamHead};
-use mutation_log::{EntryHash, LAMPORT_LIMIT};
+use mutation_log::{EntryId, LAMPORT_LIMIT};
 
 use super::super::{snapshot_entry, Ctx};
 use super::recover::{consider_entry, Candidate, RecoveryScope};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream, BEHIND_THE_TRIM};
 use crate::log_sync::stream_reader::StreamReader;
 
-pub(super) type SnapshotAnchors = BTreeMap<String, (u64, EntryHash, u64)>;
+pub(super) type SnapshotAnchors = BTreeMap<String, (u64, EntryId, u64)>;
 
 pub(super) struct SnapshotCache<'a> {
     pub(super) all_streams: &'a [RelayStream],
@@ -38,10 +38,10 @@ impl SnapshotCache<'_> {
 
 struct StreamAnchor {
     first: u64,
-    prev_hash: EntryHash,
+    prev_hash: EntryId,
     prev_lamport: Option<u64>,
     head_seq: u64,
-    head_hash: EntryHash,
+    head_hash: EntryId,
     head_order: u64,
     snap_seq: u64,
 }
@@ -65,12 +65,12 @@ pub(super) async fn scan_stream_range(
             stream.device_id
         ));
     }
-    let head_hash = EntryHash::from_hex(&head.hash)
-        .map_err(|_| "a stream head row has a bad hash".to_owned())?;
+    let head_hash =
+        EntryId::from_hex(&head.hash).map_err(|_| "a stream head row has a bad hash".to_owned())?;
     let snap_seq = snapshots.snap_seq(stream);
     let from_start = StreamAnchor {
         first: 1,
-        prev_hash: EntryHash::ZERO,
+        prev_hash: EntryId::ZERO,
         prev_lamport: None,
         head_seq: head.seq,
         head_hash,
@@ -94,7 +94,7 @@ async fn scan_after_snapshot(
     scope: &RecoveryScope<'_>,
     stream: &RelayStream,
     head: &ReplayStreamHead,
-    head_hash: EntryHash,
+    head_hash: EntryId,
     snapshots: &mut SnapshotCache<'_>,
 ) -> Result<BTreeMap<ReplayStamp, Candidate>, String> {
     snapshots.ensure_loaded(ctx, client).await?;
@@ -164,7 +164,7 @@ async fn scan_authenticated_stream(
         {
             return Err("the relay returned an unexpected entry during recovery".into());
         }
-        if (expected_seq == 1) != (header.prev_hash == EntryHash::ZERO)
+        if (expected_seq == 1) != (header.prev_hash == EntryId::ZERO)
             || header.prev_hash != expected_prev
         {
             return Err(format!(

@@ -16,7 +16,7 @@ use std::path::Path;
 
 use bytes::Bytes;
 use mutation_log::{
-    Hex32, NodeKey, Role, SignedEntry, SnapshotBody, SnapshotThrough, StreamId, StreamKind,
+    Hex32, NodeKey, Role, SignedEntry, SignerStream, SnapshotBody, SnapshotThrough, StreamKind,
 };
 use relay_protocol::{BlobDrop, BlobDropRequest, StreamPosition};
 use sha2::{Digest, Sha256};
@@ -62,7 +62,7 @@ impl Stream {
     /// The head of the stream as a snapshot names it.
     fn through(&self, publisher: NodeKey) -> Result<SnapshotThrough, String> {
         let head = self.chain.head().ok_or("a stream with no entry")?;
-        let stream = StreamId {
+        let stream = SignerStream {
             node_key: self.signer.actor.node_key,
             device_id: self.chain.device_id,
         };

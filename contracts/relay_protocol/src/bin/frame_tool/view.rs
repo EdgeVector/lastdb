@@ -5,7 +5,7 @@ use serde::Serialize;
 
 #[derive(Serialize)]
 struct FileName {
-    sha256: String,
+    blob_id: String,
 }
 
 #[derive(Serialize)]
@@ -30,7 +30,7 @@ struct Position {
 #[derive(Serialize)]
 #[serde(untagged)]
 enum KindFields {
-    Birth {
+    Creation {
         db_salt: String,
     },
     Grant {
@@ -50,7 +50,7 @@ enum KindFields {
         heads: Vec<Head>,
     },
     Snapshot {
-        manifest_sha256: String,
+        manifest_blob_id: String,
         manifest_bytes: u64,
         through: Vec<Position>,
     },
@@ -73,11 +73,11 @@ pub struct View {
     database_id: String,
     stream: String,
     seq: u64,
-    prev_hash: String,
+    prev: String,
     time: u64,
     needs: String,
     written_by: String,
-    seen_heads: Vec<String>,
+    seen: Vec<String>,
     frame: String,
     frame_bytes: usize,
     id: String,
@@ -88,7 +88,7 @@ pub struct View {
 /// What the scripts call the kind of an entry.
 const fn kind_name(entry: &SignedEntry) -> &'static str {
     match entry {
-        SignedEntry::Birth { .. } => "birth",
+        SignedEntry::Creation { .. } => "creation",
         SignedEntry::Data { .. } => "data",
         SignedEntry::Grant { .. } => "grant",
         SignedEntry::Heads { .. } => "heads",
@@ -100,7 +100,7 @@ const fn kind_name(entry: &SignedEntry) -> &'static str {
 /// The fields of the body of `entry`.
 fn body_of(entry: &SignedEntry) -> KindFields {
     match entry {
-        SignedEntry::Birth { body, .. } => KindFields::Birth {
+        SignedEntry::Creation { body, .. } => KindFields::Creation {
             db_salt: body.db_salt.to_hex(),
         },
         SignedEntry::Grant { body, .. } => KindFields::Grant {
@@ -119,7 +119,7 @@ fn body_of(entry: &SignedEntry) -> KindFields {
             KindFields::Data {
                 data_stream: if proposal { "proposal" } else { "direct" },
                 file: body.file.as_ref().map(|file| FileName {
-                    sha256: file.to_hex(),
+                    blob_id: file.to_hex(),
                 }),
                 incorporated_from: body.incorporated_from.as_ref().map(Hex32::to_hex),
                 sealed_bytes: body.payload.len().saturating_sub(key_bytes),
@@ -127,30 +127,30 @@ fn body_of(entry: &SignedEntry) -> KindFields {
         }
         SignedEntry::Heads { body, .. } => KindFields::Heads {
             heads: body
-                .publisher_heads
+                .heads
                 .iter()
                 .map(|head| Head {
-                    stream: head.device_id.to_hex(),
-                    seq: head.writer_seq,
-                    entry_id: head.entry_hash.to_hex(),
+                    stream: head.stream.to_hex(),
+                    seq: head.seq,
+                    entry_id: head.entry_id.to_hex(),
                 })
                 .collect(),
         },
         SignedEntry::Snapshot { header, body } => KindFields::Snapshot {
-            manifest_sha256: body.manifest_sha256.to_hex(),
+            manifest_blob_id: body.manifest_blob_id.to_hex(),
             manifest_bytes: body.manifest_bytes,
             through: body
                 .through
                 .iter()
                 .map(|position| {
-                    let stream = position.stream_id(header.node_key);
+                    let stream = position.stream_id(header.signer);
                     Position {
-                        signer: stream.node_key.to_hex(),
-                        stream: stream.device_id.to_hex(),
+                        signer: stream.signer.to_hex(),
+                        stream: stream.stream.to_hex(),
                         seq: position.seq,
                         entry_id: position.entry_id.to_hex(),
                         time: position.time,
-                        own: stream.node_key == header.node_key,
+                        own: stream.signer == header.signer,
                     }
                 })
                 .collect(),
@@ -168,15 +168,15 @@ pub fn view_of(entry: &SignedEntry) -> View {
     View {
         kind: kind_name(entry),
         understood: entry.understood(),
-        signer: header.node_key.to_hex(),
+        signer: header.signer.to_hex(),
         database_id: header.database_id.to_hex(),
-        stream: header.device_id.to_hex(),
-        seq: header.writer_seq,
-        prev_hash: header.prev_hash.to_hex(),
+        stream: header.stream.to_hex(),
+        seq: header.seq,
+        prev: header.prev.to_hex(),
         time: header.time,
         needs: header.needs.to_string(),
         written_by: header.written_by.to_string(),
-        seen_heads: header.seen_heads.iter().map(Hex32::to_hex).collect(),
+        seen: header.seen.iter().map(Hex32::to_hex).collect(),
         frame: entry.to_text(),
         frame_bytes: entry.frame().len(),
         id: entry.id().to_hex(),

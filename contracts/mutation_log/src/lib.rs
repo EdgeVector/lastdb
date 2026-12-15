@@ -19,7 +19,7 @@
 //! `SHA-256(frame)`. One function signs ([`sign_labelled`]) and one verifies, over the bytes as
 //! received ([`verify_labelled`]). The six labels and their bodies are in [`FrameBody`]. A
 //! database id is [`database_id`], and a database is created by one `log.create` frame
-//! ([`author_creation`], [`check_creation`]): no database key and no birth proof. The Unified
+//! ([`author_creation`], [`check_creation`]): no database key and no creation proof. The Unified
 //! key rule and the Unified encryption wrapper are the contract crate `unified_crypto`, with the byte
 //! vectors `contracts/mutation_log/vectors/keys.json`. The byte vectors of the frames are
 //! `contracts/mutation_log/vectors/protocol.json`, written and checked by the
@@ -35,9 +35,9 @@
 //!
 //! # Who signs what
 //!
-//! Only the publisher signs entries that count: direct data and the
-//! publisher kinds. A member with a `submit` or `write` grant signs proposals
-//! (`log.proposal`), which change nothing until the publisher signs a
+//! Only the owner signs entries that count: direct data and the
+//! owner kinds. A member with a `submit` or `write` grant signs proposals
+//! (`log.proposal`), which change nothing until the owner signs a
 //! direct entry that names one by its entry id, or a `heads` entry that
 //! records it as not accepted. A member's direct entry is refused.
 //! Grants only add: a grantee holds the strongest role among its grants still
@@ -47,7 +47,7 @@
 //! # Record LWW payload
 //!
 //! See [`payload`]: `u16 record_key_len` + key + `value_bytes` (empty = tombstone).
-//! Whole-record LWW by `(time, node_key, device_id)`. The order value
+//! Whole-record LWW by `(time, signer, stream)`. The order value
 //! `time` is a time in milliseconds set when the write was made.
 
 #![deny(clippy::disallowed_methods, clippy::disallowed_types)]
@@ -81,12 +81,12 @@ mod versions;
 
 pub use accept::{
     evaluate, position_of, stream_id_of, AcceptContext, AcceptOutcome, PendingReason, RejectReason,
-    StreamHead, LAMPORT_LIMIT,
+    StreamHead, TIME_LIMIT,
 };
 pub use admission::{admit, Operation, Refused};
 pub use author::{
-    author_birth, author_data, author_grant, author_heads, author_snapshot, grant_renewing,
-    grant_until, AuthorCtx, MAX_AUTHOR_SEEN_HEADS,
+    author_creation_entry, author_data, author_grant, author_heads, author_snapshot,
+    grant_renewing, grant_until, AuthorCtx, MAX_AUTHOR_SEEN,
 };
 #[cfg(feature = "proof-future-label")]
 pub use author::{author_data_as_newer, author_proof_future};
@@ -94,7 +94,7 @@ pub use creation::{
     author_creation, check_creation, CreationError, CREATION_TIME, CREATION_WRITTEN_BY,
 };
 pub use entry::{
-    BirthBody, DataBody, DeviceHead, EntryHeader, EntryReadError, GrantBody, HeadsBody,
+    CreationBody, DataBody, DeviceHead, EntryHeader, EntryReadError, GrantBody, HeadsBody,
     SignedEntry, SnapshotBody, SnapshotThrough,
 };
 pub use frame::{author_frame, read_frame, Frame, FrameHeader, CREATION_STREAM, SNAPSHOT_STREAM};
@@ -104,10 +104,10 @@ pub use grant_book::{
     MIN_RENEWAL_PERIOD_MS,
 };
 pub use grant_verify::{
-    verify_birth, verify_named_snapshot, verify_publisher_grant, VerifiedBirth,
+    verify_creation, verify_named_snapshot, verify_owner_grant, VerifiedCreation,
 };
 pub use grants::{AcceptedMeta, GrantState};
-pub use ids::{DatabaseId, DeviceId, EntryHash, Hex32, IdError, NodeKey, StreamId};
+pub use ids::{DatabaseId, EntryId, Hex32, IdError, NodeKey, SignerStream, StreamId};
 pub use kinds::{EntryKind, Grantee, Role, StreamKind};
 pub use labels::{is_label, label, LogLabel, LABEL_MAX, LABEL_MIN};
 pub use named_blobs::named_blobs;

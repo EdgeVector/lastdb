@@ -14,7 +14,7 @@
 //! 5. A proposal that cites no grant is refused: it needs a submit grant.
 
 use mutation_log::{
-    author_data, evaluate, AcceptContext, AcceptOutcome, AcceptedMeta, AuthorCtx, EntryHash,
+    author_data, evaluate, AcceptContext, AcceptOutcome, AcceptedMeta, AuthorCtx, EntryId,
     EntryReadError, FrameError, GrantState, RejectReason, SignedEntry, StreamKind,
 };
 
@@ -26,7 +26,7 @@ use crate::identity::{new_device_id, now_ms, Actor};
 pub fn prove(birth: &SignedEntry, first: &SignedEntry) -> Result<(), String> {
     let birth_hash = birth.id();
     let birth_meta = AcceptedMeta::of(birth.clone(), true);
-    let lookup = |hash: &EntryHash| (*hash == birth_hash).then_some(&birth_meta);
+    let lookup = |hash: &EntryId| (*hash == birth_hash).then_some(&birth_meta);
     let grants = GrantState::empty();
     let judge = |entry: &SignedEntry| {
         evaluate(

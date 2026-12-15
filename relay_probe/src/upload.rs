@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use futures::stream::{self, StreamExt, TryStreamExt};
-use mutation_log::{DatabaseId, DeviceHead, DeviceId, Hex32, NodeKey, Role, StreamKind};
+use mutation_log::{DatabaseId, DeviceHead, Hex32, NodeKey, Role, StreamId, StreamKind};
 use rand::RngCore;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -41,7 +41,7 @@ pub struct UploadReport {
     pub database_id: DatabaseId,
     pub owner: NodeKey,
     /// The publisher's first device stream; it holds the grants.
-    pub root_device: DeviceId,
+    pub root_device: StreamId,
     pub seconds: f64,
     /// Digest and length of each blob, in upload order.
     pub blobs: Vec<(Hex32, u64)>,

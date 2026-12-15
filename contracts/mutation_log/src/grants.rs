@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use crate::accept::position_of;
 use crate::entry::{GrantBody, SignedEntry};
-use crate::ids::{EntryHash, NodeKey};
+use crate::ids::{EntryId, NodeKey};
 use crate::kinds::StreamKind;
 use crate::kinds::{Grantee, Role};
 use crate::payload::RecordPosition;
@@ -17,7 +17,7 @@ use crate::payload::RecordPosition;
 /// Latest end (`until_ms`, exclusive) of one grantee's grants of each role.
 type Ends = BTreeMap<Role, u64>;
 
-/// Union of the publisher's grant entries.
+/// Union of the owner's grant entries.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GrantState {
     /// Per-member grants, by role.
@@ -38,29 +38,29 @@ impl GrantState {
         Self::default()
     }
 
-    /// Strongest role ever granted to `node_key`, whether or not it has ended.
+    /// Strongest role ever granted to `signer`, whether or not it has ended.
     /// Use [`Self::role_at`] for access.
     #[must_use]
-    pub fn role_of(&self, node_key: &NodeKey) -> Option<Role> {
-        self.members.get(node_key)?.keys().next_back().copied()
+    pub fn role_of(&self, signer: &NodeKey) -> Option<Role> {
+        self.members.get(signer)?.keys().next_back().copied()
     }
 
-    /// Strongest role of `node_key` in force at `at_ms`.
+    /// Strongest role of `signer` in force at `at_ms`.
     #[must_use]
-    pub fn role_at(&self, node_key: &NodeKey, at_ms: u64) -> Option<Role> {
+    pub fn role_at(&self, signer: &NodeKey, at_ms: u64) -> Option<Role> {
         self.members
-            .get(node_key)?
+            .get(signer)?
             .iter()
             .rev()
             .find(|(_, end)| in_force(**end, at_ms))
             .map(|(role, _)| *role)
     }
 
-    /// Latest end among `node_key`'s grants of `role` or stronger. `None`: no such grant.
+    /// Latest end among `signer`'s grants of `role` or stronger. `None`: no such grant.
     #[must_use]
-    pub fn end_of(&self, node_key: &NodeKey, role: Role) -> Option<u64> {
+    pub fn end_of(&self, signer: &NodeKey, role: Role) -> Option<u64> {
         self.members
-            .get(node_key)?
+            .get(signer)?
             .range(role..)
             .map(|(_, end)| *end)
             .max()
@@ -74,28 +74,27 @@ impl GrantState {
 
     /// Named member role, or public read, ignoring ends.
     #[must_use]
-    pub fn reader_role(&self, node_key: &NodeKey) -> Option<Role> {
-        self.role_of(node_key).or(self.any.map(|_| Role::Read))
+    pub fn reader_role(&self, signer: &NodeKey) -> Option<Role> {
+        self.role_of(signer).or(self.any.map(|_| Role::Read))
     }
 
     /// Named member role or public read in force at `at_ms`.
     #[must_use]
-    pub fn reader_role_at(&self, node_key: &NodeKey, at_ms: u64) -> Option<Role> {
+    pub fn reader_role_at(&self, signer: &NodeKey, at_ms: u64) -> Option<Role> {
         let public = self.any.is_some_and(|end| in_force(end, at_ms));
-        self.role_at(node_key, at_ms)
-            .or(public.then_some(Role::Read))
+        self.role_at(signer, at_ms).or(public.then_some(Role::Read))
     }
 
-    /// Whether a non-publisher was ever granted read, ignoring ends.
+    /// Whether a non-owner was ever granted read, ignoring ends.
     #[must_use]
-    pub fn may_read(&self, node_key: &NodeKey) -> bool {
-        self.reader_role(node_key).is_some()
+    pub fn may_read(&self, signer: &NodeKey) -> bool {
+        self.reader_role(signer).is_some()
     }
 
-    /// Whether a non-publisher can read the database at `at_ms`.
+    /// Whether a non-owner can read the database at `at_ms`.
     #[must_use]
-    pub fn may_read_at(&self, node_key: &NodeKey, at_ms: u64) -> bool {
-        self.reader_role_at(node_key, at_ms).is_some()
+    pub fn may_read_at(&self, signer: &NodeKey, at_ms: u64) -> bool {
+        self.reader_role_at(signer, at_ms).is_some()
     }
 
     /// Members and their strongest role ever granted, ascending by node key.
@@ -169,7 +168,7 @@ impl GrantState {
         any.into_iter().chain(members)
     }
 
-    /// Union of every accepted publisher grant body.
+    /// Union of every accepted owner grant body.
     #[must_use]
     pub fn rebuild_from<'a>(grants: impl IntoIterator<Item = &'a GrantBody>) -> Self {
         let mut folded = Self::empty();
@@ -179,16 +178,16 @@ impl GrantState {
         folded
     }
 
-    /// Fold a grant window from publisher entries named by `seen_heads` only.
+    /// Fold a grant window from owner entries named by `seen` only.
     ///
     /// Starts empty (does not inherit `self`).
     pub fn fold_window_from_seen<'s>(
-        seen: &[EntryHash],
-        lookup: impl Fn(&EntryHash) -> Option<&'s AcceptedMeta>,
+        seen: &[EntryId],
+        lookup: impl Fn(&EntryId) -> Option<&'s AcceptedMeta>,
     ) -> Self {
         let grants = seen.iter().filter_map(|h| {
             let meta = lookup(h)?;
-            if !meta.is_publisher {
+            if !meta.is_owner {
                 return None;
             }
             meta.grant_body.as_ref()
@@ -202,8 +201,8 @@ impl GrantState {
 pub struct AcceptedMeta {
     /// LWW / grant position.
     pub position: RecordPosition,
-    /// True when the writer is the birth owner (publisher stream).
-    pub is_publisher: bool,
+    /// True when the writer is the creation owner (owner stream).
+    pub is_owner: bool,
     /// Kind was grant; body retained for folding.
     pub grant_body: Option<GrantBody>,
     /// True for a data proposal: an owner write may accept it by its entry id.
@@ -216,14 +215,14 @@ pub struct AcceptedMeta {
 impl AcceptedMeta {
     /// The metadata of an accepted entry, keeping the entry itself.
     #[must_use]
-    pub fn of(entry: SignedEntry, is_publisher: bool) -> Self {
+    pub fn of(entry: SignedEntry, is_owner: bool) -> Self {
         let grant_body = match &entry {
             SignedEntry::Grant { body, .. } => Some(body.clone()),
             _ => None,
         };
         Self {
             position: position_of(&entry),
-            is_publisher,
+            is_owner,
             grant_body,
             proposal: matches!(&entry, SignedEntry::Data { body, .. } if body.stream == StreamKind::Proposal),
             entry: Some(entry),

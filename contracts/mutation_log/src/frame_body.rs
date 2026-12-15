@@ -28,7 +28,7 @@
 
 use crate::entry::{DeviceHead, GrantBody};
 use crate::frame::Reader;
-use crate::ids::{EntryHash, Hex32, NodeKey, StreamId};
+use crate::ids::{EntryId, Hex32, NodeKey, SignerStream};
 use crate::kinds::{Grantee, Role};
 use crate::labels::LogLabel;
 use crate::snapshot_body::{SnapshotBody, SnapshotThrough};
@@ -53,7 +53,7 @@ pub enum FrameBody {
         /// The id of the file blob the change names, if any.
         file: Option<Hex32>,
         /// The entry id of the proposal this owner write accepts, if any.
-        proposal: Option<EntryHash>,
+        proposal: Option<EntryId>,
         /// The sealed content, as the bytes that were sealed.
         sealed: Vec<u8>,
     },
@@ -232,9 +232,9 @@ fn encode_heads(heads: &[DeviceHead], out: &mut Vec<u8>) -> Result<(), &'static 
     }
     out.extend_from_slice(&(heads.len() as u16).to_be_bytes());
     for head in heads {
-        out.extend_from_slice(head.device_id.as_bytes());
-        out.extend_from_slice(&head.writer_seq.to_be_bytes());
-        out.extend_from_slice(head.entry_hash.as_bytes());
+        out.extend_from_slice(head.stream.as_bytes());
+        out.extend_from_slice(&head.seq.to_be_bytes());
+        out.extend_from_slice(head.entry_id.as_bytes());
     }
     Ok(())
 }
@@ -248,15 +248,15 @@ fn decode_heads(reader: &mut Reader<'_>) -> Result<Option<Vec<DeviceHead>>, &'st
     }
     let mut heads = Vec::with_capacity(count);
     for _ in 0..count {
-        let (Some(device_id), Some(writer_seq), Some(entry_hash)) =
+        let (Some(stream), Some(seq), Some(entry_id)) =
             (reader.hex32(), reader.u64(), reader.hex32())
         else {
             return Ok(None);
         };
         heads.push(DeviceHead {
-            device_id,
-            writer_seq,
-            entry_hash,
+            stream,
+            seq,
+            entry_id,
         });
     }
     Ok(Some(heads))
@@ -283,13 +283,13 @@ fn encode_snapshot(
     if !positions_in_order(owner, &body.through) {
         return Err(SNAPSHOT_ORDER);
     }
-    out.extend_from_slice(body.manifest_sha256.as_bytes());
+    out.extend_from_slice(body.manifest_blob_id.as_bytes());
     out.extend_from_slice(&body.manifest_bytes.to_be_bytes());
     out.extend_from_slice(&(body.through.len() as u16).to_be_bytes());
     for position in &body.through {
         let stream = position.stream_id(owner);
-        out.extend_from_slice(stream.node_key.as_bytes());
-        out.extend_from_slice(stream.device_id.as_bytes());
+        out.extend_from_slice(stream.signer.as_bytes());
+        out.extend_from_slice(stream.stream.as_bytes());
         out.extend_from_slice(&position.seq.to_be_bytes());
         out.extend_from_slice(position.entry_id.as_bytes());
         out.extend_from_slice(&position.time.to_be_bytes());
@@ -301,14 +301,14 @@ fn decode_snapshot(
     owner: NodeKey,
     reader: &mut Reader<'_>,
 ) -> Result<Option<SnapshotBody>, &'static str> {
-    let (Some(manifest_sha256), Some(manifest_bytes), Some(count)) =
+    let (Some(manifest_blob_id), Some(manifest_bytes), Some(count)) =
         (reader.hex32(), reader.u64(), reader.u16())
     else {
         return Ok(None);
     };
     let mut through = Vec::with_capacity(usize::from(count).min(SNAPSHOT_POSITIONS_MAX));
     for _ in 0..count {
-        let (Some(node_key), Some(device_id), Some(seq), Some(id), Some(time)) = (
+        let (Some(signer), Some(stream), Some(seq), Some(id), Some(time)) = (
             reader.hex32(),
             reader.hex32(),
             reader.u64(),
@@ -317,17 +317,14 @@ fn decode_snapshot(
         ) else {
             return Ok(None);
         };
-        let stream = StreamId {
-            node_key,
-            device_id,
-        };
+        let stream = SignerStream { signer, stream };
         through.push(SnapshotThrough::new(owner, stream, seq, id, time));
     }
     if !positions_in_order(owner, &through) {
         return Err(SNAPSHOT_ORDER);
     }
     Ok(Some(SnapshotBody {
-        manifest_sha256,
+        manifest_blob_id,
         manifest_bytes,
         through,
     }))

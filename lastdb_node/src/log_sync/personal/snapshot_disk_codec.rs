@@ -5,7 +5,7 @@ use disk_format::dto_sync::{
     SnapshotBaseFile, SnapshotFileEntryFile, SnapshotLastFile, SnapshotManifestFile,
     SnapshotThroughFile,
 };
-use mutation_log::{DeviceId, EntryHash, NodeKey, SnapshotThrough};
+use mutation_log::{EntryId, NodeKey, SnapshotThrough, StreamId};
 
 use super::snapshot_manifest::{FileEntry, Manifest};
 use super::snapshot_restore::SnapshotBase;
@@ -32,8 +32,8 @@ pub(super) fn through_from_disk(file: SnapshotThroughFile) -> Result<SnapshotThr
     let signer = signer
         .map(|hex| NodeKey::from_hex(&hex).map_err(|_| "invalid signer".to_owned()))
         .transpose()?;
-    let stream = DeviceId::from_hex(&stream).map_err(|_| "invalid stream".to_owned())?;
-    let entry_id = EntryHash::from_hex(&entry_id).map_err(|_| "invalid entry id".to_owned())?;
+    let stream = StreamId::from_hex(&stream).map_err(|_| "invalid stream".to_owned())?;
+    let entry_id = EntryId::from_hex(&entry_id).map_err(|_| "invalid entry id".to_owned())?;
     Ok(SnapshotThrough::from_parts(
         signer, stream, seq, entry_id, time,
     ))

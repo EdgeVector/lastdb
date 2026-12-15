@@ -12,7 +12,7 @@
 //! birth bytes. Only a device that joins a database by id has no birth
 //! material; it takes the birth from the relay.
 
-use mutation_log::{author_birth, AcceptedMeta, EntryHash, Hex32, NodeKey, SignedEntry};
+use mutation_log::{author_birth, AcceptedMeta, EntryId, Hex32, NodeKey, SignedEntry};
 
 use crate::author_identity::AuthorIdentity;
 use crate::profile::private_fs as disk;
@@ -119,7 +119,7 @@ pub(crate) fn entry(
 pub(crate) fn personal(
     seed: &[u8; 32],
     identity: &AuthorIdentity,
-) -> Result<(SignedEntry, AcceptedMeta, EntryHash), String> {
+) -> Result<(SignedEntry, AcceptedMeta, EntryId), String> {
     let entry = entry(&derived(seed), identity)?;
     if entry.header().database_id.to_hex() != crate::personal_identity::database_id(seed) {
         return Err("the node key is not the key of the node seed".into());
@@ -134,7 +134,7 @@ pub(crate) fn owned(
     material: &BirthMaterial,
     database_id: &str,
     identity: &AuthorIdentity,
-) -> Result<(SignedEntry, EntryHash), String> {
+) -> Result<(SignedEntry, EntryId), String> {
     let entry = entry(material, identity)?;
     if entry.header().database_id.to_hex() != database_id {
         return Err("the birth material is not the material of this database".into());

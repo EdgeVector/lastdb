@@ -24,7 +24,7 @@ pub struct ListSchemasQuery {
     pub include_definitions: Option<bool>,
 }
 
-/// Query parameters of `GET /api/backup/snapshot`. Name nonce or reclaim.
+/// Query parameters of `GET /api/backup/snapshot`. Name nonce or sweep.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -43,7 +43,7 @@ pub struct BackupSnapshotQuery {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    pub reclaim: Option<String>,
+    pub sweep: Option<String>,
 }
 
 /// Query parameters of `GET /api/db/delete-ledger`.

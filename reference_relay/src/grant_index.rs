@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use mutation_log::{DatabaseId, GrantState, SignedEntry};
 
-pub(crate) use mutation_log::VerifiedBirth as Birth;
+pub(crate) use mutation_log::VerifiedCreation as Birth;
 
 struct DbGrants {
     birth: Birth,

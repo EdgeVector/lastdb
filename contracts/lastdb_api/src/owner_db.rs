@@ -294,7 +294,7 @@ pub struct DbAlternateIndexWork {
 #[serde(deny_unknown_fields)]
 pub struct BackupSnapshotReport {
     pub request: String,
-    pub snapshot_seq: u64,
+    pub seq: u64,
     pub files: u64,
     pub snapshot_bytes: u64,
     pub uploaded_files: u64,
@@ -304,16 +304,16 @@ pub struct BackupSnapshotReport {
     pub upload_ms: u64,
 }
 
-/// Result of a sweep request (`reclaim=<nonce>`): `request` and what the sweep found.
+/// Result of a sweep request (`sweep=<nonce>`): `request` and what the sweep found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-pub struct BackupReclaimReport {
+pub struct BackupSweepReport {
     pub request: String,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
     pub swept_at_ms: Option<u64>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
-    pub snapshot_seq: Option<u64>,
+    pub seq: Option<u64>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
     pub snapshot_files: Option<u64>,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
@@ -353,5 +353,5 @@ pub struct BackupReclaimReport {
 #[allow(clippy::large_enum_variant)] // one reply per call; boxing only adds an allocation
 pub enum BackupReport {
     Snapshot(BackupSnapshotReport),
-    Reclaim(BackupReclaimReport),
+    Sweep(BackupSweepReport),
 }

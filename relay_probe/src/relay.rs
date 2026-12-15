@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use app_identity_crypto::SigningKey;
 use bytes::Bytes;
-use mutation_log::{DatabaseId, DeviceId, SignedEntry};
+use mutation_log::{DatabaseId, SignedEntry, StreamId};
 use relay_protocol::{
     BlobGet, BlobGetAnswer, BlobGetRequest, BlobPut, BlobPutRequest, BlobPutStage, Endpoint,
     LogAppend, LogAppendRequest, LogRead, LogReadRequest, LogStreams, LogStreamsRequest, LogTrim,
@@ -59,7 +59,7 @@ impl RelayClient {
         http: &reqwest::Client,
         actor: &Actor,
         database_id: DatabaseId,
-        device_id: DeviceId,
+        device_id: StreamId,
     ) -> Self {
         Self {
             base: base.trim_end_matches('/').to_owned(),

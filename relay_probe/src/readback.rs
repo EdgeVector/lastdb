@@ -15,7 +15,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use futures::stream::{self, StreamExt, TryStreamExt};
-use mutation_log::{EntryHash, Hex32, SignedEntry};
+use mutation_log::{EntryId, Hex32, SignedEntry};
 use serde_json::{json, Value};
 
 use crate::relay::{RelayClient, READ_LIMIT};
@@ -191,8 +191,8 @@ pub async fn range_get(client: &RelayClient, up: &UploadReport) -> Result<Value,
 /// The entries are sequence 1, 2, ... of `device_hex`, each naming the id of the one before.
 /// Returns the id of the last entry. Every signature verified when the answer was read: a
 /// `SignedEntry` holds only a frame that verifies.
-fn check_chain(device_hex: &str, entries: &[SignedEntry]) -> Result<EntryHash, String> {
-    let mut prev = EntryHash::ZERO;
+fn check_chain(device_hex: &str, entries: &[SignedEntry]) -> Result<EntryId, String> {
+    let mut prev = EntryId::ZERO;
     for (index, entry) in entries.iter().enumerate() {
         let header = entry.header();
         if header.device_id.to_hex() != device_hex
