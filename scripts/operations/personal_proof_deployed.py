@@ -346,18 +346,18 @@ def render(report):
              "A fresh identity for this run (seed made offline, no account or secret). Relay origin: configured LastDB Cloud DEV relay.",
              "", "### Ran", "", "The relay cannot be stopped, so the edit-apart step cuts a device off by restarting it with an "
              "unreachable relay address.", "", "| Step | Seconds |", "|---|---|"]
-    lines += [f"| {item['step']} | {item['seconds']} |" for item in report["steps"]]
+    lines += [f"| {item['step']} | {item['secs']} |" for item in report["steps"]]
     lines += ["", "### Skipped (each needs the relay process or its disk)", "", "| Step | Reason |", "|---|---|"]
     lines += [f"| {item['step']} | {item['reason']} |" for item in report["skipped"]]
     lines += ["", "### Timings", "",
-              f"- First sync: {a['entries']} entries written in {a['write_seconds']}s, the relay confirmed the last "
-              f"{a['first_sync_seconds']}s after the final write.",
+              f"- First sync: {a['entries']} entries written in {a['write_secs']}s, the relay confirmed the last "
+              f"{a['first_sync_secs']}s after the final write.",
               f"- Snapshot: capture {snap['capture_ms']} ms, upload {snap['upload_ms']} ms, "
-              f"{snap['snapshot_wall_seconds']}s from request to named ({snap['files']} files, {snap['snapshot_bytes']} bytes).",
-              f"- Restore from entries alone (B): {report['b_restore']['restore_seconds']}s.",
-              f"- Restore from the snapshot (C): {c['restore_seconds']}s, {c['replayed']} entries replayed, snapshot download "
+              f"{snap['snapshot_wall_secs']}s from request to named ({snap['files']} files, {snap['snapshot_bytes']} bytes).",
+              f"- Restore from entries alone (B): {report['b_restore']['restore_secs']}s.",
+              f"- Restore from the snapshot (C): {c['restore_secs']}s, {c['replayed']} entries replayed, snapshot download "
               f"{c['snapshot'].get('download_ms')} ms.",
-              f"- Restore from snapshot 3 (D): {report['d_restore']['restore_seconds']}s.", "",
+              f"- Restore from snapshot 3 (D): {report['d_restore']['restore_secs']}s.", "",
               "### Held on the relay (one snapshot, the entries after it and the files they name)", "",
               f"- After the last round of overwrites and snapshots: {cloud['last']['relay_files']} stored files, "
               f"{cloud['last']['relay_file_bytes']} bytes, and {cloud['last']['relay_entries']} entries "

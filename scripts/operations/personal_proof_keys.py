@@ -252,7 +252,7 @@ def prove_keys(relay, a, b, c, d):
         "snapshot_after_fill", restored_after_fill, a, d, phrase, rows, reads, fill["seq"])
     report["late_device"] = timed("late_device", late_device, relay, a, b, rows, reads, fill["update_seq"])
     report["secs"] = seconds | {"all": round(time.monotonic() - began)}
-    print(f"   seconds of each step: {report['seconds']}", flush=True)
+    print(f"   seconds of each step: {report['secs']}", flush=True)
     summarize(report, len(rows), len(reads))
     return report
 
@@ -272,4 +272,4 @@ def summarize(report, records, keys):
         f"snapshot {after['seq']}, replayed no entry, had every key ready and no key work at its first report, "
         f"and equals A. B, stopped before the "
         f"last update, started afterwards and equals A (the relay had dropped the update: "
-        f"{report['late_device']['update_dropped_from_relay']}). Seconds of each step: {report['seconds']}.\n")
+        f"{report['late_device']['update_dropped_from_relay']}). Seconds of each step: {report['secs']}.\n")

@@ -66,7 +66,7 @@ def prove_many_received(pub, member, wait, relay):
     print(f"10. {member.name} accepted {len(made)} links before their grants: {len(found)} databases waited with "
           f"their stores closed, and all opened after the grants", flush=True)
     print(f"10. {member.name} holds {RECEIVED + 1} received databases and opened {many['databases']} databases "
-          f"at its start in {many['open_ms']} ms (serving after {many['serving_after_seconds']} s); with one "
+          f"at its start in {many['open_ms']} ms (serving after {many['serving_after_secs']} s); with one "
           f"received database it opened {one['databases']} in {one['open_ms']} ms (serving after "
-          f"{one['serving_after_seconds']} s)", flush=True)
+          f"{one['serving_after_secs']} s)", flush=True)
     return {"one_received": one, "many_received": many}
