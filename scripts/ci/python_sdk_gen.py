@@ -59,7 +59,7 @@ def stripped(schema):
         {name: stripped(child) for name, child in value.items()} if key == "properties" else
         [stripped(child) for child in value] if key in ("oneOf", "anyOf") else value
         for key, value in schema.items()
-        if key not in PROSE and not key.startswith("x-")
+        if key not in PROSE and (not key.startswith("x-") or key == "x-lastdb-open")
     }
 
 
@@ -225,6 +225,7 @@ def render():
         fail("error status", "expected a status for every declared error code")
     data = {
         "ERROR_HTTP_STATUS": statuses,
+        "RETRYABLE_CODES": schemas["ErrorCode"].get("x-lastdb-retryable", []),
         "APP_API_VERSION": version,
         "SOCKET_RULE": document.get("x-lastdb-socket") or {},
         "ROUTES": operation_routes(document),

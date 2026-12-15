@@ -8,6 +8,7 @@ use crate::types::OrderValue;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct RangeAll {
     pub hash: String,
 }
@@ -16,6 +17,7 @@ pub struct RangeAll {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct RangePrefix {
     pub hash: String,
     pub prefix: String,
@@ -26,6 +28,7 @@ pub struct RangePrefix {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct RangeBounds {
     pub hash: String,
     pub start: String,
@@ -35,6 +38,7 @@ pub struct RangeBounds {
 /// Every record, in the order of a field marked as sorted. An empty object: a sorted field takes no hash.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct RangeSorted {}
 
 #[cfg(feature = "schema")]
@@ -61,6 +65,7 @@ impl schemars::JsonSchema for RangeSorted {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct RangeFieldPrefix {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -73,6 +78,7 @@ pub struct RangeFieldPrefix {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct RangeFieldFrom {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -89,6 +95,7 @@ pub struct RangeFieldFrom {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct RangeFieldUntil {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -101,6 +108,7 @@ pub struct RangeFieldUntil {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum Range {
     All(RangeAll),
     Prefix(RangePrefix),

@@ -20,7 +20,8 @@ pub(crate) fn snapshot_state_from_disk(state: SnapshotKnownState) -> SnapshotSta
 
 pub(crate) fn snapshot_state_to_disk(state: SnapshotState) -> SnapshotKnownState {
     match state {
-        SnapshotState::None => SnapshotKnownState::None,
+        // This node writes only the states it knows; it never holds Unknown.
+        SnapshotState::None | SnapshotState::Unknown => SnapshotKnownState::None,
         SnapshotState::InProgress => SnapshotKnownState::InProgress,
         SnapshotState::Published => SnapshotKnownState::Published,
         SnapshotState::Installed => SnapshotKnownState::Installed,

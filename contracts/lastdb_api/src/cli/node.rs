@@ -9,7 +9,7 @@ use crate::types::Nullable;
 /// `lastdb setup --json`: one result object, also printed when a stage fails.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct SetupJson {
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<SetupAppJson>"))]
     pub app: Option<SetupAppJson>,
@@ -32,7 +32,7 @@ pub struct SetupJson {
 /// The `database` object of [`SetupJson`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct SetupDatabaseJson {
     /// What setup did to the service, for example `installed`.
     pub action: String,
@@ -44,16 +44,22 @@ pub struct SetupDatabaseJson {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub enum SetupAppState {
     /// The app stage is running or failed.
     Unverified,
     Ready,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
 }
 
 /// The `app` object of [`SetupJson`]: `channel` and `revision` are present once it is ready.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct SetupAppJson {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -70,7 +76,7 @@ pub struct SetupAppJson {
 /// The `error` object of [`SetupJson`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct SetupErrorJson {
     pub code: String,
     pub detail: String,
@@ -82,7 +88,7 @@ pub struct SetupErrorJson {
 /// `lastdb telemetry status --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct TelemetryStatusJson {
     pub enabled: bool,
     pub source: String,
@@ -96,7 +102,7 @@ pub struct TelemetryStatusJson {
 /// The `usage` object of [`TelemetryStatusJson`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct UsageStatusJson {
     pub enabled: bool,
     pub source: String,
@@ -108,7 +114,7 @@ pub struct UsageStatusJson {
 /// The first line of `lastdb pair qr --json`: the code to show the phone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct PairQrLineJson {
     pub qr: String,
     pub address: String,
@@ -119,7 +125,7 @@ pub struct PairQrLineJson {
 /// The second line of `lastdb pair qr --json`: whether a phone took the code.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct PairQrDoneJson {
     pub paired: bool,
 }
@@ -127,7 +133,7 @@ pub struct PairQrDoneJson {
 /// `lastdb pair show-code --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct PairCodeJson {
     pub payload: String,
 }
@@ -135,7 +141,7 @@ pub struct PairCodeJson {
 /// `lastdb pair seal-canary --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct PairCanaryJson {
     pub object: String,
 }
@@ -143,7 +149,7 @@ pub struct PairCanaryJson {
 /// One node of `lastdb dev status --json` (`nodes`), composed by `scripts/dev/session.py`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DevSessionNodeJson {
     pub name: String,
     pub role: String,

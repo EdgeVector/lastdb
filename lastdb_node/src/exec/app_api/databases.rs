@@ -93,6 +93,10 @@ async fn run(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> Result<UdsRe
             ok::<DatabasesRoute>(super::schema_metadata::restrict(reply))
         }
         DatabasesRequest::DeclareSchema(request) => {
+            crate::exec::declared_members::known_schema_members(&req.body, &request.schema)
+                .map_err(|message| {
+                    super::refused_body(format!("invalid databases body: {message}"))
+                })?;
             let (id, body, caller) = declare_body(request, req, host)?;
             let declared = database_routes::within(
                 &id,

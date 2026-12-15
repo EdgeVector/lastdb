@@ -24,6 +24,7 @@ use crate::types::Nullable;
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "StatusRow"))]
 #[serde(untagged)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum StatusRow<Receipt> {
     Installed(StatusRowInstalled<Receipt>),
     NotInstalled(StatusRowNotInstalled),
@@ -34,7 +35,7 @@ pub enum StatusRow<Receipt> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "StatusRowInstalled"))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusRowInstalled<Receipt> {
     /// Where the app's `current` link points; null when it cannot be read.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
@@ -57,7 +58,7 @@ pub struct StatusRowInstalled<Receipt> {
 /// An app with no readable receipt in `lastdb app status --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusRowNotInstalled {
     pub app: String,
     pub error: String,
@@ -70,6 +71,7 @@ pub struct StatusRowNotInstalled {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "UpgradeRow"))]
 #[serde(untagged)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum UpgradeRow<Receipt, Revocation> {
     Receipt(UpgradeRowReceipt<Receipt, Revocation>),
     Error(UpgradeRowError),
@@ -79,10 +81,7 @@ pub enum UpgradeRow<Receipt, Revocation> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "UpgradeRowReceipt"))]
-#[serde(
-    deny_unknown_fields,
-    bound(deserialize = "Receipt: Deserialize<'de>, Revocation: Deserialize<'de>")
-)]
+#[serde(bound(deserialize = "Receipt: Deserialize<'de>, Revocation: Deserialize<'de>"))]
 pub struct UpgradeRowReceipt<Receipt, Revocation> {
     pub app: String,
     /// Null for a current app that has no receipt.
@@ -103,7 +102,7 @@ pub struct UpgradeRowReceipt<Receipt, Revocation> {
 /// An app whose upgrade failed in `lastdb app upgrade --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct UpgradeRowError {
     pub app: String,
     pub error: String,
@@ -115,10 +114,16 @@ pub struct UpgradeRowError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub enum PublishCheckStatus {
     Pass,
     Fail,
     Skip,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
 }
 
 impl PublishCheckStatus {
@@ -129,6 +134,7 @@ impl PublishCheckStatus {
             Self::Pass => "pass",
             Self::Fail => "fail",
             Self::Skip => "skip",
+            Self::Unknown => "unknown",
         }
     }
 }
@@ -136,7 +142,7 @@ impl PublishCheckStatus {
 /// One stage of a publish. Fields are in sorted order, the key order of the output.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct PublishCheckStep {
     pub detail: String,
     pub name: String,
@@ -148,7 +154,7 @@ pub struct PublishCheckStep {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "PublishCheckSummary"))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct PublishCheckSummary<Listing> {
     pub checks: Vec<PublishCheckStep>,
     /// The exact canonical listing that was signed; null when planning failed.
@@ -167,10 +173,16 @@ pub struct PublishCheckSummary<Listing> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub enum PreviewStage {
     Declaration,
     InstallPlan,
     Tarball,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
 }
 
 impl PreviewStage {
@@ -181,6 +193,7 @@ impl PreviewStage {
             Self::Declaration => "declaration",
             Self::InstallPlan => "install_plan",
             Self::Tarball => "tarball",
+            Self::Unknown => "unknown",
         }
     }
 }
@@ -188,7 +201,7 @@ impl PreviewStage {
 /// Failure printed by `lastdb app publish --dry-run --json` before a nonzero exit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct PreviewFailed {
     pub error: String,
     pub ok: crate::tags::ConstFalse,
@@ -198,7 +211,7 @@ pub struct PreviewFailed {
 /// The source tarball of a publish preview.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct PreviewTarball {
     /// Size in bytes.
     pub size: u64,
@@ -210,7 +223,7 @@ pub struct PreviewTarball {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "PreviewSummary"))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct PreviewSummary<Listing> {
     pub ok: crate::tags::ConstTrue,
     pub node_checked: bool,
@@ -224,6 +237,8 @@ pub struct PreviewSummary<Listing> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub enum AdviceKind {
     CanonicalMatch,
     SameNameDifferentMeaning,
@@ -234,12 +249,16 @@ pub enum AdviceKind {
     SimilarSchema,
     /// A widely used non-canonical name; never auto-promoted.
     PromotionCandidate,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
 }
 
 /// A data classification label of a canonical vocabulary field.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AdviceClassification {
     /// Sensitivity level: `0` (Public) through `4` (Highly Restricted).
     pub sensitivity_level: u8,
@@ -250,7 +269,7 @@ pub struct AdviceClassification {
 /// The signed registry listing behind a catalog suggestion.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct SchemaProvenance {
     pub app_id: String,
     pub schema_name: String,
@@ -266,10 +285,7 @@ pub struct SchemaProvenance {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "AdviceEvidence"))]
-#[serde(
-    deny_unknown_fields,
-    bound(deserialize = "RankLinks: Deserialize<'de>")
-)]
+#[serde(bound(deserialize = "RankLinks: Deserialize<'de>"))]
 pub struct AdviceEvidence<RankLinks> {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -323,7 +339,7 @@ impl<RankLinks> Default for AdviceEvidence<RankLinks> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "AdviceFinding"))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AdviceFinding<RankLinks> {
     pub kind: AdviceKind,
     /// The field the finding is about; null for a schema-level finding.
@@ -337,7 +353,7 @@ pub struct AdviceFinding<RankLinks> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "SchemaFindings"))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct SchemaFindings<RankLinks> {
     pub schema: String,
     pub findings: Vec<AdviceFinding<RankLinks>>,
@@ -348,7 +364,7 @@ pub struct SchemaFindings<RankLinks> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "AppShowSummary"))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppShowSummary<Interface, Rotation, Revocation, Tarball> {
     pub account: String,
     pub app_id: String,

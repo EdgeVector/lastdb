@@ -75,8 +75,8 @@ fn draft(schema: &DatabasesSchema) -> Result<Draft, String> {
         types: schema
             .field_types
             .iter()
-            .map(|(name, kind)| (name.clone(), kind.clone().into()))
-            .collect(),
+            .map(|(name, kind)| Ok((name.clone(), kind.clone().try_into()?)))
+            .collect::<Result<_, String>>()?,
         descriptions: schema
             .field_descriptions
             .iter()

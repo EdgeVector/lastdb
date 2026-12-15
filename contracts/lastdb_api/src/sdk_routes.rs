@@ -14,7 +14,7 @@ use crate::types::Nullable;
 /// `GET /api/v1/version` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct VersionReply {
     pub ok: bool,
     pub api_version: u32,
@@ -29,7 +29,7 @@ pub struct VersionReply {
 /// `GET /api/v1/system/auto-identity` reply body (raw JSON, no `ok` envelope).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AutoIdentityReply {
     pub user_id: String,
     pub user_hash: String,
@@ -39,7 +39,7 @@ pub struct AutoIdentityReply {
 /// `GET /api/v1/schemas` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct SchemasListReply {
     pub ok: bool,
     pub user_hash: String,
@@ -56,7 +56,7 @@ pub struct SchemasListReply {
 /// `GET /api/v1/schema/{name}` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct SchemaDetailReply {
     pub ok: bool,
     pub user_hash: String,
@@ -69,6 +69,7 @@ pub struct SchemaDetailReply {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CreateDatabaseRequest {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -81,6 +82,7 @@ pub struct CreateDatabaseRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AcceptDatabaseLinkRequest {
     pub link: String,
     #[serde(default, deserialize_with = "crate::some")]
@@ -92,7 +94,7 @@ pub struct AcceptDatabaseLinkRequest {
 /// `lastdb status --json` output shape.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CliStatusJson {
     pub home: String,
     pub socket: String,
@@ -128,7 +130,7 @@ pub struct CliStatusJson {
 /// The warm set counters of `lastdb status --json`, from `native_disk` of `/api/v1/db/native-status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CliWarmSet {
     pub records: u64,
     pub used_bytes: u64,
@@ -141,7 +143,7 @@ pub struct CliWarmSet {
 /// One row of `calls` in `GET /api/v1/ops` and `lastdb ops --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct OpsCallRow {
     pub caller: String,
     /// The X-LastDB-Client name; null when the caller sent none.
@@ -163,7 +165,7 @@ pub struct OpsCallRow {
 /// One row of `schemas` in `GET /api/v1/ops` and `lastdb ops --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct OpsSchemaRow {
     pub caller: String,
     /// The X-LastDB-Client name; null when the caller sent none.
@@ -178,7 +180,7 @@ pub struct OpsSchemaRow {
 /// One phase row inside [`OpsWritePhases`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct OpsWritePhaseRow {
     pub phase: String,
     pub total_ns: u64,
@@ -188,7 +190,7 @@ pub struct OpsWritePhaseRow {
 /// Write phase timing summary in `GET /api/v1/ops` and `lastdb ops --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct OpsWritePhases {
     pub writes: u64,
     pub phases: Vec<OpsWritePhaseRow>,
@@ -197,7 +199,7 @@ pub struct OpsWritePhases {
 /// Live `GET /api/v1/ops` and `lastdb ops --json` output shape.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CliOpsJson {
     pub ok: bool,
     pub user_hash: String,
@@ -213,7 +215,7 @@ pub struct CliOpsJson {
 /// What the history lines of a `lastdb ops --since` window cover.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CliOpsWindow {
     pub since_secs: u64,
     /// Unix seconds of the oldest line; null when the window holds no line.
@@ -233,7 +235,7 @@ pub struct CliOpsWindow {
 /// Commit log flushes summed over a `lastdb ops --since` window.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CliOpsCommitLog {
     pub flushes: u64,
     pub flush_micros: u64,
@@ -245,7 +247,7 @@ pub struct CliOpsCommitLog {
 /// Historical `lastdb ops --since <window> --json` output shape.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CliOpsSinceJson {
     pub window: CliOpsWindow,
     pub calls: Vec<OpsCallRow>,

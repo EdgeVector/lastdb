@@ -60,6 +60,10 @@ Format 31 (2026-12-15) changes no stored file. It marks the relay protocol chang
 build cannot speak: a request signature covers the host of the relay, `X-LastDB-Stream` is gone,
 a `log.read` item is tagged by `kind` and a segment blob starts with `LDBSEG01`. A home of
 format 30 moves with the one-time move, like any other format change.
+Format 34 (2026-12-15) opens the home files: a file of the home (the database registry, the app grants,
+the saved cloud connection, the upgrade and sync state files) skips a member it does not know, as a store
+row does, so a newer LastDB may add a member without a new format. It raises only the writer format:
+`min_reader` stays 33, because a build of format 33 reads every file this build writes.
 Older manifests may omit the version entirely. `vendor/laststore/README.md` describes the run-file
 engine internals.
 
@@ -160,7 +164,7 @@ not decided (`designs/one-database-type.md`, section 9).
                              database, one this node made and one it received differ only in their ids
       data/                  the store
         layout                   [S] 15 bytes `lastdb-store 1\n`: the snapshot layout, never the home format
-        home-format                  the home marker `writer=33\nmin_reader=33\n`: the newest home format
+        home-format                  the home marker `writer=34\nmin_reader=33\n`: the newest home format
                                      that wrote the home and the oldest that may open it; later
                                      `name=value` lines are ignored. Local, never in a snapshot.
                                      A restore writes the restoring build's own
@@ -624,7 +628,7 @@ Only the first one is the disk format; the complete canonical table lives in
 
 | Number | Where | What it versions |
 |---|---|---|
-| 33 | `HOME_FORMAT` and `HOME_MIN_READER`, the `home-format` file (`writer=`, `min_reader=`), `lastdb status` | The home as a whole. A build of format F opens a home whose `min_reader` is at most F; a stored addition raises only `HOME_FORMAT`, and only a change an older build would misread raises `HOME_MIN_READER` (33: the marker became two numbers; before 33 it was one `format=<n>` line, compared byte for byte) (20 to 22 held signed entries in earlier forms of the frame; 17 still had stored types that took an unknown or a missing member, and rows without a `disk_format` type; 16 read older forms of its own files; 15 was the layout with `data/` and `received-databases/`; no build reads either) |
+| 34 (`min_reader` 33) | `HOME_FORMAT` and `HOME_MIN_READER`, the `home-format` file (`writer=`, `min_reader=`), `lastdb status` | The home as a whole. A build of format F opens a home whose `min_reader` is at most F; a stored addition raises only `HOME_FORMAT`, and only a change an older build would misread raises `HOME_MIN_READER` (33: the marker became two numbers; before 33 it was one `format=<n>` line, compared byte for byte) (20 to 22 held signed entries in earlier forms of the frame; 17 still had stored types that took an unknown or a missing member, and rows without a `disk_format` type; 16 read older forms of its own files; 15 was the layout with `data/` and `received-databases/`; no build reads either) |
 | v2 | `store`, `.run` | The run file engine (laststore) |
 | v1 | `layout` | The name of the marker file |
 | 3 | `RECORD_VALUE_VERSION` | The encoding of one record value |

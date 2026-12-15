@@ -106,8 +106,11 @@ disposable node is removed afterward.
 ### Add the SDK to an existing app
 
 Keep the dependency pin and lockfile in the app checkout. SDK 5.5.0 speaks
-App API 5. A newer SDK can recognize additional errors within the same app
-API version. For example, a write refused with `needs_upgrade` means the
+App API 5. The SDKs have their own semver: a new app or owner API version is a
+new SDK major, and SDK 6 makes the Rust contract types `#[non_exhaustive]` (build
+them with `new`). An SDK reads a reply tolerantly: it ignores a member it does not
+know and reads an unknown enum value, error code included, as `unknown`. A newer
+SDK can recognize additional errors within the same app API version. For example, a write refused with `needs_upgrade` means the
 database needs a newer LastDB before the app can write to it again.
 
 **TypeScript** uses the published npm package.

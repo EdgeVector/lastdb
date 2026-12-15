@@ -9,7 +9,7 @@ use crate::types::Nullable;
 /// `lastdb app earnings --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct EarningsJson {
     pub ok: bool,
     /// Null when the home has no saved account id.
@@ -29,7 +29,7 @@ pub struct EarningsJson {
 /// `lastdb app earnings credit --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct BillCreditJson {
     pub ok: bool,
     /// Null when the home has no saved account id.
@@ -44,7 +44,7 @@ pub struct BillCreditJson {
 /// `lastdb cloud developer-key create --save --json`: the key is saved, not printed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DevKeySavedJson {
     pub ok: bool,
     pub saved: bool,
@@ -57,7 +57,7 @@ pub struct DevKeySavedJson {
 /// `lastdb cloud developer-key create --json` without `--save`: the key itself is printed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DevKeyShownJson {
     pub ok: bool,
     pub saved: bool,
@@ -70,7 +70,7 @@ pub struct DevKeyShownJson {
 /// `lastdb cloud developer-key list --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DevKeyListJson {
     pub ok: bool,
     pub environment: String,
@@ -80,7 +80,7 @@ pub struct DevKeyListJson {
 /// One developer API key in [`DevKeyListJson`] and [`PublishKeyListJson`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DevKeyRowJson {
     pub prefix: String,
     pub created_at: i64,
@@ -103,7 +103,7 @@ pub struct DevKeyRowJson {
 /// `lastdb cloud developer-key revoke --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DevKeyRevokedJson {
     pub ok: bool,
     pub prefix: String,
@@ -115,7 +115,7 @@ pub struct DevKeyRevokedJson {
 /// `lastdb app publish-key create --json`: the delegated CI publish key, printed once.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct PublishKeyCreatedJson {
     /// The one app the key may publish; null when it may publish any app of the account.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
@@ -132,7 +132,7 @@ pub struct PublishKeyCreatedJson {
 /// `lastdb app publish-key list --json`: the developer keys bound to a delegated CI key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct PublishKeyListJson {
     pub environment: String,
     pub keys: Vec<DevKeyRowJson>,
@@ -142,7 +142,7 @@ pub struct PublishKeyListJson {
 /// `lastdb app publish-key revoke --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct PublishKeyRevokedJson {
     pub environment: String,
     pub ok: bool,

@@ -74,16 +74,22 @@ pub const OWNER_PREFIX: &str = concat!("/api/v", owner_api_version!());
 /// The path prefix of every app route: `/app/v<APP_API_VERSION>`.
 pub const APP_PREFIX: &str = concat!("/app/v", app_api_version!());
 
-/// One closed list of wire names: the enum of the names, its `ALL`, and the same names as
-/// text. This macro call is the only place a name is written; `scripts/lints/api_surface.py`
+/// One list of wire names: the enum of the names, its `ALL`, and the same names as text. The
+/// node sends only the names of `ALL`; a reader takes a newer name as `Unknown`. This macro call is the only place a name is written; `scripts/lints/api_surface.py`
 /// reads the names from it.
 macro_rules! closed_names {
     ($(#[$meta:meta])* $name:ident, $all:ident { $($variant:ident => $wire:literal,)+ }) => {
         $(#[$meta])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
         #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+        #[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
+        #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
         pub enum $name {
             $(#[serde(rename = $wire)] $variant,)+
+            /// A name this build does not know: a newer node sent it. Never sent.
+            #[serde(other, skip_serializing)]
+            #[cfg_attr(feature = "schema", schemars(skip))]
+            Unknown,
         }
 
         impl $name {
@@ -95,6 +101,7 @@ macro_rules! closed_names {
             pub const fn as_str(self) -> &'static str {
                 match self {
                     $(Self::$variant => $wire,)+
+                    Self::Unknown => "unknown",
                 }
             }
         }
@@ -106,7 +113,7 @@ macro_rules! closed_names {
 
 closed_names! {
     /// A capability the node advertises on `/api/v1/health`, `/api/v1/version` and `/app/v5/version`. The
-    /// list is closed and sorted.
+    /// list is sorted; a newer node may name more.
     Capability, CAPABILITIES {
         AtomicOwnedMutationsV1 => "atomic_owned_mutations_v1",
         CompoundAlternateKeysV1 => "compound_alternate_keys_v1",
@@ -118,7 +125,8 @@ closed_names! {
 }
 
 closed_names! {
-    /// An app API extension served under `/app/v5/x/<name>`. The list is closed and sorted.
+    /// An app API extension served under `/app/v5/x/<name>`. The list is sorted; a newer node may
+    /// name more.
     Extension, EXTENSIONS {
         AppBind => "app_bind",
         Changes => "changes",
@@ -131,7 +139,7 @@ closed_names! {
 /// This is a list of implemented operations. Each call still needs the appropriate grant.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppFeaturesReply {
     /// Sorted app operation IDs from the route table. Owner-only operations never appear.
     pub operations: Vec<String>,
@@ -141,7 +149,7 @@ pub struct AppFeaturesReply {
 /// app API version and never the build's own `api_version`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppVersionReply {
     /// The one app API version this node binds.
     pub app_api_version: u32,

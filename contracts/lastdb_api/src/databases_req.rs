@@ -62,6 +62,7 @@ impl schemars::JsonSchema for GrantPeriodMs {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesRetention {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -81,6 +82,7 @@ pub struct DatabasesRetention {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesListRequest {
     pub action: ActionList,
 }
@@ -89,6 +91,7 @@ pub struct DatabasesListRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesCreateRequest {
     pub action: ActionCreate,
     pub name: String,
@@ -103,6 +106,7 @@ pub struct DatabasesCreateRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesAcceptLinkRequest {
     pub action: ActionAccept,
     /// Opaque lastdb-read-v1 token.
@@ -117,6 +121,7 @@ pub struct DatabasesAcceptLinkRequest {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesSchemasRequest {
     pub action: ActionSchemas,
     #[serde(default, deserialize_with = "crate::some")]
@@ -137,6 +142,7 @@ pub struct DatabasesSchemasRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesDeclareRequest {
     pub action: ActionDeclareSchema,
     #[serde(default, deserialize_with = "crate::some")]
@@ -163,6 +169,7 @@ pub struct DatabasesDeclareRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesGrantRequest {
     pub action: ActionGrant,
     #[serde(default, deserialize_with = "crate::some")]
@@ -193,6 +200,7 @@ pub struct DatabasesGrantRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesRemoveMemberRequest {
     pub action: ActionRemoveMember,
     #[serde(default, deserialize_with = "crate::some")]
@@ -207,6 +215,7 @@ pub struct DatabasesRemoveMemberRequest {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesGrantsRequest {
     pub action: ActionGrants,
     #[serde(default, deserialize_with = "crate::some")]
@@ -219,6 +228,7 @@ pub struct DatabasesGrantsRequest {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesHeadsRequest {
     pub action: ActionHeads,
     #[serde(default, deserialize_with = "crate::some")]
@@ -231,6 +241,7 @@ pub struct DatabasesHeadsRequest {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesRelaysRequest {
     pub action: ActionRelays,
     #[serde(default, deserialize_with = "crate::some")]
@@ -243,6 +254,7 @@ pub struct DatabasesRelaysRequest {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesBootstrapRelayRequest {
     pub action: ActionBootstrapRelay,
     #[serde(default, deserialize_with = "crate::some")]
@@ -255,6 +267,7 @@ pub struct DatabasesBootstrapRelayRequest {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesShareLinkRequest {
     pub action: ActionShareLink,
     #[serde(default, deserialize_with = "crate::some")]
@@ -267,6 +280,7 @@ pub struct DatabasesShareLinkRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesWriteStatusRequest {
     pub action: ActionWriteStatus,
     #[serde(default, deserialize_with = "crate::some")]
@@ -281,6 +295,7 @@ pub struct DatabasesWriteStatusRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesPublicationStatusRequest {
     pub action: ActionPublicationStatus,
     #[serde(default, deserialize_with = "crate::some")]

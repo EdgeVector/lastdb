@@ -83,6 +83,7 @@ fn database_state_word(state: DatabaseRowState) -> &'static str {
     match state {
         DatabaseRowState::Ready => "ready",
         DatabaseRowState::Restoring => "restoring",
+        DatabaseRowState::Unknown => "unknown",
     }
 }
 

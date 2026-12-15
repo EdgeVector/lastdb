@@ -97,6 +97,12 @@ async fn grant(
         lastdb_api::Role::Read => Role::Read,
         lastdb_api::Role::Submit => Role::Submit,
         lastdb_api::Role::Write => Role::Write,
+        lastdb_api::Role::Unknown => {
+            return Err(HostError::new(
+                lastdb_api::ErrorCode::UnknownFields,
+                "unknown role: the role is read, submit or write",
+            ))
+        }
     };
     let now = chain_grant::now_ms();
     let period_ms = request.period_ms.unwrap_or(chain_grant::DEFAULT_PERIOD_MS);

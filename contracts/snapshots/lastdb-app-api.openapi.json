@@ -32,11 +32,16 @@
       },
       "AlternateKeyFill": {
         "description": "The fill state of one alternate key.",
-        "enum": [
-          "ready",
-          "filling"
+        "oneOf": [
+          {
+            "enum": [
+              "ready",
+              "filling"
+            ],
+            "type": "string"
+          }
         ],
-        "type": "string"
+        "x-lastdb-open": true
       },
       "AppAudience": {
         "description": "Who may install an app from the registry.",
@@ -47,7 +52,7 @@
         "type": "string"
       },
       "AppBindExtensionReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "`POST /app/v5/x/app_bind` reply body.",
         "properties": {
           "data_dir": {
@@ -99,7 +104,7 @@
         ]
       },
       "AppDeclareRetentionApplied": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "The manifest retention the declaration applied.",
         "properties": {
           "age_rule": {
@@ -175,7 +180,7 @@
         "type": "object"
       },
       "AppDeclareRetentionStillRunning": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "The manifest no longer declares a retention, but an earlier manifest TTL is still in force.",
         "properties": {
           "anchor": {
@@ -209,7 +214,7 @@
         "type": "object"
       },
       "AppDeclareSchemaReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "`POST /api/v1/apps/declare-schema` reply body.",
         "properties": {
           "app_id": {
@@ -247,7 +252,8 @@
               "register",
               "reuse"
             ],
-            "type": "string"
+            "type": "string",
+            "x-lastdb-open": true
           },
           "retention": {
             "$ref": "#/components/schemas/AppDeclareRetention"
@@ -279,7 +285,7 @@
         "type": "object"
       },
       "AppFeaturesReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "Optional discovery. Operation IDs are open-ended so older clients can ignore new names.\nThis is a list of implemented operations. Each call still needs the appropriate grant.",
         "properties": {
           "operations": {
@@ -296,7 +302,7 @@
         "type": "object"
       },
       "AppInstall": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "The install plan of an app.",
         "properties": {
           "background": {
@@ -356,7 +362,7 @@
         "type": "object"
       },
       "AppManifest": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "The app manifest, `lastdb-app.json`. Unknown keys are refused.",
         "properties": {
           "access": {
@@ -451,7 +457,7 @@
         "type": "object"
       },
       "AppMetadata": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "What a person sees about an app.",
         "properties": {
           "description": {
@@ -471,7 +477,7 @@
         "type": "object"
       },
       "AppRun": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "How the launcher starts the app's long-running process.",
         "properties": {
           "entrypoint": {
@@ -490,7 +496,7 @@
         "type": "object"
       },
       "AppSkill": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "One skill an app ships for agents.",
         "properties": {
           "description": {
@@ -508,7 +514,7 @@
         "type": "object"
       },
       "AppVersionReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "`GET /app/v5/version` reply body: what an app checks before it calls the node. It carries the\napp API version and never the build's own `api_version`.",
         "properties": {
           "app_api_version": {
@@ -548,7 +554,7 @@
         "type": "object"
       },
       "BackgroundCommand": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "A follower process the launcher keeps running after install. It names one of the app's\nown link commands.",
         "properties": {
           "args": {
@@ -567,19 +573,24 @@
         "type": "object"
       },
       "Capability": {
-        "description": "A capability the node advertises on `/api/v1/health`, `/api/v1/version` and `/app/v5/version`. The\nlist is closed and sorted.",
-        "enum": [
-          "atomic_owned_mutations_v1",
-          "compound_alternate_keys_v1",
-          "independent_hash_range_v1",
-          "named_schema_write_grants_v1",
-          "owned_app_schemas_v1",
-          "whole_database_create_retry_v1"
+        "description": "A capability the node advertises on `/api/v1/health`, `/api/v1/version` and `/app/v5/version`. The\nlist is sorted; a newer node may name more.",
+        "oneOf": [
+          {
+            "enum": [
+              "atomic_owned_mutations_v1",
+              "compound_alternate_keys_v1",
+              "independent_hash_range_v1",
+              "named_schema_write_grants_v1",
+              "owned_app_schemas_v1",
+              "whole_database_create_retry_v1"
+            ],
+            "type": "string"
+          }
         ],
-        "type": "string"
+        "x-lastdb-open": true
       },
       "ChangeEntry": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "One changed record key in commit order.",
         "properties": {
           "deleted": {
@@ -606,7 +617,7 @@
         "type": "object"
       },
       "ChangesReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "`POST /app/v5/x/changes` reply body.",
         "properties": {
           "changes": {
@@ -695,7 +706,8 @@
             "description": "A received database waits for its birth or its snapshot.",
             "type": "string"
           }
-        ]
+        ],
+        "x-lastdb-open": true
       },
       "DatabaseSelector": {
         "description": "1 to 64 bytes: ASCII letters, digits, hyphen, and underscore. Omit the field, or send JSON null, to use the personal database. A bad value is invalid_request and its message is invalid database identifier. An unknown identifier is not_found and its message is database is not registered on this node. list, create, and accept do not take this field.",
@@ -726,7 +738,7 @@
         "type": "object"
       },
       "DatabasesBootstrapRelayReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "bootstrap_relay.",
         "properties": {
           "database_id": {
@@ -788,7 +800,7 @@
         "type": "object"
       },
       "DatabasesDatabaseReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "create and accept. database is the owner row.",
         "properties": {
           "database": {
@@ -839,7 +851,7 @@
         "type": "object"
       },
       "DatabasesGrantMember": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "One member of the folded grants.",
         "properties": {
           "node_key": {
@@ -863,7 +875,8 @@
               "submit",
               "write"
             ],
-            "type": "string"
+            "type": "string",
+            "x-lastdb-open": true
           },
           "until_ms": {
             "description": "The latest end among this member's grants of this role or stronger.",
@@ -879,7 +892,7 @@
         "type": "object"
       },
       "DatabasesGrantReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "grant and remove_member. entry_hash and writer_seq name the signed entry on this node's publisher stream. The grant fields carry the names of the request and of the signed entry: until_ms is the grant end, period_ms the time from signing to that end, and renew_until_ms the renew-until when the grant has one.",
         "properties": {
           "database_id": {
@@ -907,7 +920,8 @@
               "submit",
               "write"
             ],
-            "type": "string"
+            "type": "string",
+            "x-lastdb-open": true
           },
           "status": {
             "$ref": "#/components/schemas/GrantPublicationState",
@@ -968,7 +982,8 @@
               "submit",
               "write"
             ],
-            "type": "string"
+            "type": "string",
+            "x-lastdb-open": true
           },
           "until_ms": {
             "description": "The grant end, in milliseconds since the epoch (exclusive). In the future and at most one period ahead. Default: one period after the entry is signed.",
@@ -984,14 +999,15 @@
         "type": "object"
       },
       "DatabasesGrantsReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "The folded grants: each member with its strongest role in force now. Members whose grants have all ended, and never-granted keys, are absent. any is present only while public read is in force. entry_hash and writer_seq name the latest signed grant.",
         "properties": {
           "any": {
             "enum": [
               "read"
             ],
-            "type": "string"
+            "type": "string",
+            "x-lastdb-open": true
           },
           "any_period_ms": {
             "minimum": 0,
@@ -1054,7 +1070,7 @@
         "type": "object"
       },
       "DatabasesHead": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "One publisher-signed stream tip.",
         "properties": {
           "device_id": {
@@ -1076,7 +1092,7 @@
         "type": "object"
       },
       "DatabasesHeadsReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "heads.",
         "properties": {
           "database_id": {
@@ -1120,7 +1136,7 @@
         "type": "object"
       },
       "DatabasesListItem": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "One database from list, create, or accept. The row says what this node's key may do in the database, not what kind of database it is. may is absent while the store of the database is not open. role is the role the birth and the grants give this node's key, when they give one. publish is the state of this node's own uploads to a database it registered from a link.",
         "properties": {
           "default": {
@@ -1154,7 +1170,8 @@
               "submit",
               "write"
             ],
-            "type": "string"
+            "type": "string",
+            "x-lastdb-open": true
           },
           "state": {
             "$ref": "#/components/schemas/DatabaseRowState"
@@ -1168,7 +1185,7 @@
         "type": "object"
       },
       "DatabasesListReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "list.",
         "properties": {
           "databases": {
@@ -1205,7 +1222,7 @@
         "type": "object"
       },
       "DatabasesMay": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "What the admission function lets this node's key do in a database now, from the birth and the grants the database holds.",
         "properties": {
           "attach_files": {
@@ -1267,7 +1284,7 @@
         "type": "object"
       },
       "DatabasesPublish": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "How many proposals of this member the relay has not acknowledged, and the last relay append attempt. pending is null until a path in this process reads the replica. Owned databases omit this object.",
         "properties": {
           "last_attempt": {
@@ -1301,7 +1318,7 @@
         "type": "object"
       },
       "DatabasesPublishAttempt": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "The last relay upload attempt for one received database. It is kept in memory and is absent again after a restart. at is RFC 3339 UTC with second precision. outcome is confirmed when the relay accepted the append batch, refused on HTTP 401 or 403, or unconfirmed otherwise. status is the HTTP status when the relay answered, no_credentials when the node had no usable cloud credentials, or null when the attempt failed before a status.",
         "properties": {
           "at": {
@@ -1313,7 +1330,8 @@
               "refused",
               "unconfirmed"
             ],
-            "type": "string"
+            "type": "string",
+            "x-lastdb-open": true
           },
           "status": {
             "oneOf": [
@@ -1327,7 +1345,8 @@
                 "enum": [
                   "no_credentials"
                 ],
-                "type": "string"
+                "type": "string",
+                "x-lastdb-open": true
               }
             ]
           }
@@ -1340,7 +1359,7 @@
         "type": "object"
       },
       "DatabasesRelaysReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "relays.",
         "properties": {
           "database_id": {
@@ -1508,7 +1527,7 @@
         "type": "object"
       },
       "DatabasesSchema": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "The declared schema in the stored list form: fields is a list of names and each field's\ntype is in field_types. record_keys is required. A declaration does not carry\nidentity_hash, identity_hash_algo_version or owner_app_id: the node computes them.",
         "properties": {
           "descriptive_name": {
@@ -1622,7 +1641,7 @@
         "type": "object"
       },
       "DatabasesShareLinkReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "The owner open-material envelope. link is one opaque token, not a URL. An app may carry it inside its own message.",
         "properties": {
           "database_id": {
@@ -1663,7 +1682,7 @@
         "type": "object"
       },
       "DatabasesStatusReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "write_status.",
         "properties": {
           "mutation_id": {
@@ -1705,7 +1724,7 @@
         "type": "object"
       },
       "DbRetentionPolicy": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "Schema retention policy.",
         "properties": {
           "hash_partitions": {
@@ -1734,11 +1753,16 @@
       },
       "DbRetentionSource": {
         "description": "Origin of a retention policy.",
-        "enum": [
-          "operator",
-          "manifest"
+        "oneOf": [
+          {
+            "enum": [
+              "operator",
+              "manifest"
+            ],
+            "type": "string"
+          }
         ],
-        "type": "string"
+        "x-lastdb-open": true
       },
       "DeclaredSchemaType": {
         "description": "The layout a declaration may name.",
@@ -1756,7 +1780,7 @@
         "type": "object"
       },
       "Error": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "A refusal. code and message are always present. index is present when a write refusal\nconcerns one mutation. reason is present when a write condition failed. detail is the\nstructured body of a refusal that has one. index, reason and detail are omitted on status\n500. A share call with no cloud account is 409 no_cloud_account and the message is \"this\nnode has no cloud account\"; do not retry. The message \"share configuration is not\nconfirmed\" is 503 share_configuration_unconfirmed, and so is\n\"signed grant was not confirmed\". A 409 conflict on a share call is only\nthe share revision conflict. A grant, remove_member, or publication_status call before\nthis database has published its first snapshot is 503 busy with Retry-After.",
         "properties": {
           "code": {
@@ -1797,7 +1821,7 @@
         }
       },
       "ErrorCode": {
-        "description": "Machine-readable refusal code. version_mismatch: the app declares another app API version than this node serves.",
+        "description": "Machine-readable refusal code. version_mismatch: the app declares another app API version than this node serves. The list grows: a client reads a code it does not know as unknown, and sends that refusal again only when x-lastdb-retry-unknown holds (HTTP 503 with Retry-After).",
         "enum": [
           "invalid_request",
           "permission_denied",
@@ -1828,11 +1852,18 @@
           "needs_upgrade"
         ],
         "type": "string",
+        "x-lastdb-open": true,
         "x-lastdb-retry": {
           "attempts": 4,
           "first_delay_ms": 50,
           "max_wait_secs": 10,
           "timeout_ms": 30000
+        },
+        "x-lastdb-retry-unknown": {
+          "retry_after": true,
+          "statuses": [
+            503
+          ]
         },
         "x-lastdb-retryable": [
           "busy",
@@ -1883,7 +1914,7 @@
         ]
       },
       "ErrorDetailBirthPending": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "A write or schema declaration on a joined database before its birth arrived (status 503).",
         "properties": {
           "error": {
@@ -1905,7 +1936,7 @@
         "type": "object"
       },
       "ErrorDetailCasConflict": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "A compare-and-set conflict (status 409).",
         "properties": {
           "actual": {
@@ -1946,7 +1977,7 @@
         "type": "object"
       },
       "ErrorDetailFieldValueTooLarge": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "A record over the record cap (status 413).",
         "properties": {
           "error": {
@@ -1986,7 +2017,7 @@
         "type": "object"
       },
       "ErrorDetailReadResourceLimit": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "A read over its resource limit (status 400).",
         "properties": {
           "error": {
@@ -2012,7 +2043,7 @@
         "type": "object"
       },
       "ErrorDetailRuleRefusal": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "A proposal the member's own record rule refused (403 or 409).",
         "properties": {
           "error": {
@@ -2029,7 +2060,7 @@
         "type": "object"
       },
       "ErrorDetailSchemaBlocked": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "A blocked schema (status 503).",
         "properties": {
           "error": {
@@ -2055,7 +2086,7 @@
         "type": "object"
       },
       "ErrorDetailShareConfiguration": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "A share link call: no cloud account (409) or unconfirmed configuration (503).",
         "properties": {
           "error": {
@@ -2077,7 +2108,7 @@
         "type": "object"
       },
       "ErrorDetailStorageFull": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "The host filesystem is full (status 507).",
         "properties": {
           "detail": {
@@ -2111,7 +2142,7 @@
         "type": "object"
       },
       "ErrorDetailUnknownFields": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "A mutation names fields the schema does not have (status 400).",
         "properties": {
           "available_fields": {
@@ -2151,7 +2182,7 @@
         "type": "object"
       },
       "ErrorDetailUpgrading": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "A write refused while a prepare-stop hold is set (status 503).",
         "properties": {
           "error": {
@@ -2169,7 +2200,7 @@
         "type": "object"
       },
       "ErrorDetailWriteResourceLimit": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "A write over its resource limit, or compaction behind (status 503).",
         "properties": {
           "error": {
@@ -2195,7 +2226,7 @@
         "type": "object"
       },
       "ErrorEnvelope": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "The error body of every route at every error status, and the per-item `/app/v5/read` error entry.",
         "properties": {
           "error": {
@@ -2213,17 +2244,23 @@
           "absent",
           "revision"
         ],
-        "type": "string"
+        "type": "string",
+        "x-lastdb-open": true
       },
       "Extension": {
-        "description": "An app API extension served under `/app/v5/x/<name>`. The list is closed and sorted.",
-        "enum": [
-          "app_bind",
-          "changes",
-          "databases",
-          "mailbox"
+        "description": "An app API extension served under `/app/v5/x/<name>`. The list is sorted; a newer node may\nname more.",
+        "oneOf": [
+          {
+            "enum": [
+              "app_bind",
+              "changes",
+              "databases",
+              "mailbox"
+            ],
+            "type": "string"
+          }
         ],
-        "type": "string"
+        "x-lastdb-open": true
       },
       "FieldValues": {
         "additionalProperties": true,
@@ -2231,7 +2268,7 @@
         "type": "object"
       },
       "FileInfo": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "Present when the record has a file. name and media_type are null when the marker has none. size is the byte length. local is the path on this device, or null when this device does not have the bytes. path is present only when the read set file to true: a string when this device has the file, null when LastDB holds the bytes and there is no folder to place them. On the app socket that folder is the grant's data folder. On the owner socket it is file_dir.",
         "properties": {
           "local": {
@@ -2292,11 +2329,16 @@
       },
       "GrantPublicationState": {
         "description": "Publication state of a grant this device authored.",
-        "enum": [
-          "pending",
-          "published"
+        "oneOf": [
+          {
+            "enum": [
+              "pending",
+              "published"
+            ],
+            "type": "string"
+          }
         ],
-        "type": "string"
+        "x-lastdb-open": true
       },
       "GranteeSelector": {
         "description": "A node key as 64 lowercase hex characters, or any.",
@@ -2311,7 +2353,7 @@
         ]
       },
       "InlineFileInfo": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "Present when the record has an inline file. name and media_type are null when the marker has none. size is the byte length. sha256 is the lowercase hex content hash of the inline bytes. data is standard base64 of the inline bytes, fetched along with the record. Inline bytes are not placed as a path.",
         "properties": {
           "data": {
@@ -2350,7 +2392,7 @@
         "type": "object"
       },
       "InstallLink": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "One command an install links onto the PATH.",
         "properties": {
           "command": {
@@ -2369,7 +2411,7 @@
         "type": "object"
       },
       "InstallStep": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "One command an install runs.",
         "properties": {
           "accept_exit": {
@@ -2398,7 +2440,7 @@
         "type": "object"
       },
       "Key": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "Key on a reply. Both fields are present. Each is a string or null. A key-list hash is a string, possibly empty. A key-list range is null when the record has no range.",
         "properties": {
           "hash": {
@@ -2438,7 +2480,7 @@
         "type": "object"
       },
       "LaunchEnvironment": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "The environment variables the launcher sets for an app process. The serialized names\nare the variable names. The launcher builds this value and sets exactly its variables:\nthe first five always, the others only in the case each one names.",
         "properties": {
           "LASTDB_APP": {
@@ -2488,7 +2530,7 @@
         "type": "object"
       },
       "ListingAccess": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "The access block on the signed listing. Publish replaces each schema name with that name and its definition id. The string * stays * and means every schema. Unknown keys are rejected.",
         "properties": {
           "extensions": {
@@ -2528,14 +2570,19 @@
       },
       "MailboxEnvironment": {
         "description": "LastDB Cloud environment for a hosted mailbox action. Omitted: the explicit process environment, else the connected account's environment, else prod.",
-        "enum": [
-          "dev",
-          "prod"
+        "oneOf": [
+          {
+            "enum": [
+              "dev",
+              "prod"
+            ],
+            "type": "string"
+          }
         ],
-        "type": "string"
+        "x-lastdb-open": true
       },
       "MailboxFetchReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "fetch reply.",
         "properties": {
           "object": {
@@ -2583,7 +2630,7 @@
         "type": "object"
       },
       "MailboxHeader": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "Clear object header. seal authenticates it as associated data; open returns it.",
         "properties": {
           "address": {
@@ -2614,7 +2661,7 @@
         "type": "object"
       },
       "MailboxIdentityReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "identity reply.",
         "properties": {
           "device_id": {
@@ -2675,10 +2722,11 @@
             "description": "A delivery object, on the wire `deliver`.",
             "type": "string"
           }
-        ]
+        ],
+        "x-lastdb-open": true
       },
       "MailboxOpenReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "open reply.",
         "properties": {
           "header": {
@@ -2722,7 +2770,7 @@
         "type": "object"
       },
       "MailboxRegisterVoucherReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "register_voucher reply.",
         "properties": {
           "ok": {
@@ -2825,7 +2873,7 @@
         ]
       },
       "MailboxSealReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "seal reply.",
         "properties": {
           "object": {
@@ -2877,7 +2925,7 @@
         "type": "object"
       },
       "MailboxSignReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "sign reply.",
         "properties": {
           "ok": {
@@ -2923,7 +2971,7 @@
         "type": "object"
       },
       "MailboxUploadReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "upload reply.",
         "properties": {
           "key": {
@@ -2982,7 +3030,7 @@
         "type": "object"
       },
       "MailboxVerifyReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "verify reply.",
         "properties": {
           "ok": {
@@ -3034,7 +3082,7 @@
         "type": "object"
       },
       "ManifestAccess": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "The access block a developer writes in the app manifest: read, write, and extensions. Any other key is refused. read and write are each a list of schema names or the string *. A schema name is 1 to 128 characters of ASCII letters, digits, underscore, dot, slash, or hyphen. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. A name that breaks those rules fails publish with one generic message. The schema entry itself is not defined here.",
         "properties": {
           "extensions": {
@@ -3102,7 +3150,8 @@
             "description": "This node signed no pending write under that id.",
             "type": "string"
           }
-        ]
+        ],
+        "x-lastdb-open": true
       },
       "Range": {
         "description": "One of the range forms. The first three take text and serve the primary key; the first also reads every record under one value of a field marked as an alternate key. The others serve a field marked as an alternate key or as sorted, and take lists of typed values. Any other combination is refused: the request is HTTP 400 invalid_request. JSON null for prefix, start, or end is not one of these forms and is refused.",
@@ -3394,7 +3443,7 @@
         "type": "object"
       },
       "ReadKeysPage": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "One page of keys returned for a `keys_only` `/app/v5/read` item.",
         "properties": {
           "keys": {
@@ -3418,7 +3467,7 @@
         "type": "object"
       },
       "ReadRecordsPage": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "One page of records returned for a `/app/v5/read` item.",
         "properties": {
           "next_cursor": {
@@ -3442,7 +3491,7 @@
         "type": "object"
       },
       "ReadReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "`POST /app/v5/read` reply body.",
         "properties": {
           "results": {
@@ -3493,7 +3542,7 @@
         ]
       },
       "Record": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "One record. created_by and updated_by are lowercase hex node keys set by the database. The node omits each key when the record has no value for it. It does not send null. file is null when the record has no file. inline_file is null when the record has no inline file.",
         "properties": {
           "created_by": {
@@ -3545,23 +3594,33 @@
       },
       "RetentionChange": {
         "description": "How a declaration changed the manifest TTL.",
-        "enum": [
-          "unchanged",
-          "shortened",
-          "lengthened",
-          "new"
+        "oneOf": [
+          {
+            "enum": [
+              "unchanged",
+              "shortened",
+              "lengthened",
+              "new"
+            ],
+            "type": "string"
+          }
         ],
-        "type": "string"
+        "x-lastdb-open": true
       },
       "RetentionStatus": {
         "description": "What a declaration did to the schema's retention policy.",
-        "enum": [
-          "applied",
-          "updated",
-          "unchanged",
-          "operator_override"
+        "oneOf": [
+          {
+            "enum": [
+              "applied",
+              "updated",
+              "unchanged",
+              "operator_override"
+            ],
+            "type": "string"
+          }
         ],
-        "type": "string"
+        "x-lastdb-open": true
       },
       "RuleRefusalCode": {
         "description": "The code of a proposal refused by the member's own record rule.",
@@ -3583,7 +3642,7 @@
         ]
       },
       "SchemaAlternateKeyState": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "The state of one alternate key, by the marked field name a read gives in via.",
         "properties": {
           "records_done": {
@@ -3606,7 +3665,7 @@
         "type": "object"
       },
       "SchemaDefinition": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "A stored schema definition as the node serializes it. Empty maps, false file_required\nand absent options are omitted.",
         "properties": {
           "descriptive_name": {
@@ -3711,7 +3770,7 @@
         "type": "object"
       },
       "SchemaFieldKey": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "The mark of one field. A field is an alternate key or sorted, not both. At most 16 marked fields.",
         "properties": {
           "alternate_key": {
@@ -3737,10 +3796,11 @@
             "description": "The largest value first. For a time that is the newest first.",
             "type": "string"
           }
-        ]
+        ],
+        "x-lastdb-open": true
       },
       "SchemaFieldValueType": {
-        "description": "A field type. A bare name, or a one-key object for Array, Map, Object and OneOf.",
+        "description": "A field type. A bare name, or a one-key object for Array, Map, Object and OneOf. A reader\ntakes a name, or a one-key object, that it does not know as [`Self::Unknown`].",
         "oneOf": [
           {
             "enum": [
@@ -3814,10 +3874,11 @@
             ],
             "type": "object"
           }
-        ]
+        ],
+        "x-lastdb-open": true
       },
       "SchemaListRow": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "One schema of GET /api/v1/schemas and of the databases schemas action. Without\ninclude_full only name, descriptive_name, purpose_statement, schema_type, record_keys,\nfields, identity_hash, owner_app_id and state come from the definition; include_full\nadds the other definition fields.",
         "properties": {
           "definition": {
@@ -3960,7 +4021,7 @@
         "type": "string"
       },
       "SchemaOrderBy": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "The fields that order the records under one value.",
         "properties": {
           "order_by": {
@@ -3988,7 +4049,7 @@
         ]
       },
       "SchemaOrderedField": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "One order_by part with its order.",
         "properties": {
           "field": {
@@ -4005,7 +4066,7 @@
         "type": "object"
       },
       "SchemaRecordKeyDefinition": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "The primary key of a schema.",
         "properties": {
           "allow_absent": {
@@ -4028,14 +4089,19 @@
       },
       "SchemaRecordKeyKind": {
         "description": "The kind of a primary key.",
-        "enum": [
-          "hash",
-          "hash_range"
+        "oneOf": [
+          {
+            "enum": [
+              "hash",
+              "hash_range"
+            ],
+            "type": "string"
+          }
         ],
-        "type": "string"
+        "x-lastdb-open": true
       },
       "SchemaRecordKeys": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "Explicit record keys.",
         "properties": {
           "primary": {
@@ -4049,24 +4115,34 @@
       },
       "SchemaState": {
         "description": "Whether a schema may be used.",
-        "enum": [
-          "Available",
-          "Blocked"
+        "oneOf": [
+          {
+            "enum": [
+              "Available",
+              "Blocked"
+            ],
+            "type": "string"
+          }
         ],
-        "type": "string"
+        "x-lastdb-open": true
       },
       "SchemaType": {
         "description": "Stored schema layout. A declaration accepts only Hash and HashRange.",
-        "enum": [
-          "Single",
-          "Hash",
-          "Range",
-          "HashRange"
+        "oneOf": [
+          {
+            "enum": [
+              "Single",
+              "Hash",
+              "Range",
+              "HashRange"
+            ],
+            "type": "string"
+          }
         ],
-        "type": "string"
+        "x-lastdb-open": true
       },
       "SchemasListReply": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "`GET /api/v1/schemas` reply body.",
         "properties": {
           "count": {
@@ -4222,7 +4298,7 @@
         "type": "string"
       },
       "WritePending": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "A write that became a proposal. The record changes when a node that may decide the proposal publishes it.",
         "properties": {
           "mutation_id": {
@@ -4334,7 +4410,7 @@
         "type": "object"
       },
       "WriteResult": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "description": "`POST /app/v5/write` 200 applied reply body.",
         "properties": {
           "revisions": {
@@ -4375,7 +4451,7 @@
     }
   },
   "info": {
-    "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api_openapi --features schema --bin lastdb-api-openapi`. Do not edit: change the types under `contracts/lastdb_api`. The app API lastdbd serves: GET /app/v5/version identifies compatibility. GET /app/v5/features lists the supported app operations. info.version is x-lastdb-app-api-version, the one app API version the node binds: a change to a shape that exists, or a removal, raises it. The app socket accepts a request body of at most 8388608 bytes. The owner socket does not use that cap. Every request object and every reply object is closed: an unknown field is refused. Every refusal is an ErrorEnvelope. A read that fails one item returns HTTP 200 and puts the same error envelope in that item.",
+    "description": "Generated from the lastdb_api crate by `cargo run -p lastdb_api_openapi --features schema --bin lastdb-api-openapi`. Do not edit: change the types under `contracts/lastdb_api`. The app API lastdbd serves: GET /app/v5/version identifies compatibility. GET /app/v5/features lists the supported app operations. info.version is x-lastdb-app-api-version, the one app API version the node binds: a change to a shape that exists, or a removal, raises it. The app socket accepts a request body of at most 8388608 bytes. The owner socket does not use that cap. A request object is closed: the node refuses an unknown field. A reply object is open (additionalProperties true): a client ignores a member it does not know, and reads a value of an x-lastdb-open enum that it does not know as unknown. A type that both a request and a reply carry is open. Every refusal is an ErrorEnvelope. A read that fails one item returns HTTP 200 and puts the same error envelope in that item.",
     "title": "LastDB app API",
     "version": "5"
   },
@@ -4579,7 +4655,7 @@
                 }
               }
             },
-            "description": "The app API version, the node key, the build, and the closed lists of capabilities and extensions. It does not carry api_version."
+            "description": "The app API version, the node key, the build, and the lists of capabilities and extensions; a client ignores a name it does not know. It does not carry api_version."
           },
           "400": {
             "$ref": "#/components/responses/Error"

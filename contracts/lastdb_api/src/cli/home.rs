@@ -10,7 +10,7 @@ use crate::types::Nullable;
 /// Full report of one `lastdb home copy` or `verify` run.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct HomeCopyReportJson {
     pub source_api: u32,
     pub target_api: u32,
@@ -45,7 +45,7 @@ pub struct HomeCopyReportJson {
 /// A joined (received) database that `home copy` does not move.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct HomeCopyJoinedDatabaseJson {
     pub id: String,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
@@ -57,7 +57,7 @@ pub struct HomeCopyJoinedDatabaseJson {
 /// Source and target ids of one owned database, with grant members kept on the source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct HomeCopyDatabaseIdsJson {
     pub source: String,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
@@ -68,7 +68,7 @@ pub struct HomeCopyDatabaseIdsJson {
 /// Record counts for one schema name on the source and target.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct HomeCopySchemaCountsJson {
     pub source: usize,
     pub target: usize,
@@ -81,7 +81,7 @@ pub struct HomeCopySchemaCountsJson {
 /// An old-backup database this run erased.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct HomeCopyErasedDatabaseJson {
     pub name: String,
     pub id: String,
@@ -90,7 +90,7 @@ pub struct HomeCopyErasedDatabaseJson {
 /// An old-backup database this run kept, with the reason.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct HomeCopyKeptDatabaseJson {
     pub name: String,
     pub id: String,

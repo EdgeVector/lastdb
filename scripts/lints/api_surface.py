@@ -181,6 +181,13 @@ def surface_text(surface):
     return json.dumps(surface, indent=2) + "\n"
 
 
+def enum_names(schema):
+    """The names of a closed enum, or of an open one (`x-lastdb-open`, the names under `oneOf`)."""
+    if "enum" in schema:
+        return schema["enum"]
+    return [name for part in schema.get("oneOf", []) for name in part.get("enum", [])]
+
+
 def errors_of(surface):
     errors = []
     _, extensions = contract_routes()
@@ -189,7 +196,7 @@ def errors_of(surface):
         if doc["info"]["version"] != str(constant(version)):
             errors.append(f"{rel}: expected {version}")
         for kind, names in (("Capability", capabilities()), ("Extension", extensions_json())):
-            if doc["components"]["schemas"][kind]["enum"] != names:
+            if enum_names(doc["components"]["schemas"][kind]) != names:
                 errors.append(f"{rel}: {kind} names differ from {VERSION}")
     if extensions_json() != extensions:
         errors.append(

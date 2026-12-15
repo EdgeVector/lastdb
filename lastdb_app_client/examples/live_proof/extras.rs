@@ -8,9 +8,7 @@ use std::path::PathBuf;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use lastdb_app_client::lastdb_api::{
-    DatabasesSchemasRequest, FileLink, FilePatch, SchemaState, WriteCreate, WriteReplace,
-};
+use lastdb_app_client::lastdb_api::{DatabasesSchemasRequest, FileLink, FilePatch, SchemaState};
 use lastdb_app_client::{
     ApiError, CallOptions, Client, Error, ErrorCode, ReadItem, ReadResult, Retry, WriteItem,
     WriteReply,
@@ -295,16 +293,15 @@ pub fn inline_files(client: &Client) -> Result<(), String> {
     let payload = b"hello inline";
     let path = std::env::temp_dir().join(format!("lastdb-inline-proof-{}.txt", std::process::id()));
     std::fs::write(&path, payload).map_err(|e| format!("write inline proof file: {e}"))?;
-    let link = FileLink {
-        path: path.to_string_lossy().into_owned(),
-        name: Some("note.txt".into()),
-        media_type: Some("text/plain".into()),
-    };
+    let mut link = FileLink::new(path.to_string_lossy().into_owned());
+    link.name = Some("note.txt".into());
+    link.media_type = Some("text/plain".into());
     let created = write(
         client,
-        vec![WriteItem::Create(WriteCreate {
-            inline_file: Some(link),
-            ..new_record("inline", "open", 1)
+        vec![WriteItem::Create({
+            let mut create = new_record("inline", "open", 1);
+            create.inline_file = Some(link);
+            create
         })],
     );
     let _ = std::fs::remove_file(&path);
@@ -324,9 +321,10 @@ pub fn inline_files(client: &Client) -> Result<(), String> {
         }),
         "an inline_file is fetched along with the record as base64 data",
     )?;
-    let cleared = WriteItem::Replace(WriteReplace {
-        inline_file: FilePatch::Clear,
-        ..replacement("inline", "open", 2, &rev1)
+    let cleared = WriteItem::Replace({
+        let mut replace = replacement("inline", "open", 2, &rev1);
+        replace.inline_file = FilePatch::Clear;
+        replace
     });
     let rev2 = applied(write(client, vec![cleared]).map_err(|e| text(&e))?)?.remove(0);
     let page = records(first(client, vec![get("inline")])?).map_err(|e| text(&e))?;

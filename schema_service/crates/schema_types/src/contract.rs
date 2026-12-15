@@ -15,9 +15,17 @@ use lastdb_api::{
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
 
-impl From<SchemaFieldValueType> for FieldValueType {
-    fn from(value: SchemaFieldValueType) -> Self {
-        match value {
+/// The message for a contract value this build does not know. A reply may carry one (a newer
+/// node sent it); a request or a declaration that carries one is refused.
+fn unknown(what: &str) -> String {
+    format!("{what} is a value this LastDB does not know")
+}
+
+impl TryFrom<SchemaFieldValueType> for FieldValueType {
+    type Error = String;
+
+    fn try_from(value: SchemaFieldValueType) -> Result<Self, String> {
+        Ok(match value {
             SchemaFieldValueType::String => Self::String,
             SchemaFieldValueType::Integer => Self::Integer,
             SchemaFieldValueType::Float => Self::Float,
@@ -27,18 +35,22 @@ impl From<SchemaFieldValueType> for FieldValueType {
             SchemaFieldValueType::Any => Self::Any,
             SchemaFieldValueType::Date => Self::Date,
             SchemaFieldValueType::DateTime => Self::DateTime,
-            SchemaFieldValueType::Array(element) => Self::Array(Box::new((*element).into())),
-            SchemaFieldValueType::Map(value) => Self::Map(Box::new((*value).into())),
+            SchemaFieldValueType::Array(element) => Self::Array(Box::new((*element).try_into()?)),
+            SchemaFieldValueType::Map(value) => Self::Map(Box::new((*value).try_into()?)),
             SchemaFieldValueType::Object(fields) => Self::Object(
                 fields
                     .into_iter()
-                    .map(|(name, kind)| (name, kind.into()))
-                    .collect(),
+                    .map(|(name, kind)| Ok((name, kind.try_into()?)))
+                    .collect::<Result<_, String>>()?,
             ),
-            SchemaFieldValueType::OneOf(variants) => {
-                Self::OneOf(variants.into_iter().map(Into::into).collect())
-            }
-        }
+            SchemaFieldValueType::OneOf(variants) => Self::OneOf(
+                variants
+                    .into_iter()
+                    .map(TryInto::try_into)
+                    .collect::<Result<_, String>>()?,
+            ),
+            _ => return Err(unknown("a field type")),
+        })
     }
 }
 
@@ -69,14 +81,17 @@ impl From<&FieldValueType> for SchemaFieldValueType {
     }
 }
 
-impl From<SchemaType> for DeclarativeSchemaType {
-    fn from(value: SchemaType) -> Self {
-        match value {
+impl TryFrom<SchemaType> for DeclarativeSchemaType {
+    type Error = String;
+
+    fn try_from(value: SchemaType) -> Result<Self, String> {
+        Ok(match value {
             SchemaType::Single => Self::Single,
             SchemaType::Hash => Self::Hash,
             SchemaType::Range => Self::Range,
             SchemaType::HashRange => Self::HashRange,
-        }
+            _ => return Err(unknown("a schema type")),
+        })
     }
 }
 
@@ -100,12 +115,15 @@ impl From<DeclaredSchemaType> for DeclarativeSchemaType {
     }
 }
 
-impl From<SchemaRecordKeyKind> for RecordKeyKind {
-    fn from(value: SchemaRecordKeyKind) -> Self {
-        match value {
+impl TryFrom<SchemaRecordKeyKind> for RecordKeyKind {
+    type Error = String;
+
+    fn try_from(value: SchemaRecordKeyKind) -> Result<Self, String> {
+        Ok(match value {
             SchemaRecordKeyKind::Hash => Self::Hash,
             SchemaRecordKeyKind::HashRange => Self::HashRange,
-        }
+            _ => return Err(unknown("a record key kind")),
+        })
     }
 }
 
@@ -118,17 +136,23 @@ impl From<RecordKeyKind> for SchemaRecordKeyKind {
     }
 }
 
-impl From<SchemaRecordKeys> for RecordKeys {
-    fn from(value: SchemaRecordKeys) -> Self {
-        Self {
+impl TryFrom<SchemaRecordKeys> for RecordKeys {
+    type Error = String;
+
+    fn try_from(value: SchemaRecordKeys) -> Result<Self, String> {
+        Ok(Self {
             primary: RecordKeyDefinition {
-                kind: value.primary.kind.into(),
+                kind: value.primary.kind.try_into()?,
                 allow_absent: false,
-                range_type: value.primary.range_type.map(Into::into),
+                range_type: value
+                    .primary
+                    .range_type
+                    .map(TryInto::try_into)
+                    .transpose()?,
                 fields: None,
             },
             marked: BTreeMap::new(),
-        }
+        })
     }
 }
 
@@ -165,7 +189,7 @@ impl DeclarativeSchemaDefinition {
     /// A message when the layout does not match the primary key, or when the
     /// definition is not valid.
     pub fn from_declared(declared: DatabasesSchema) -> Result<Self, String> {
-        let record_keys = RecordKeys::from(declared.record_keys);
+        let record_keys = RecordKeys::try_from(declared.record_keys)?;
         let kind_type = record_keys.primary.kind.schema_type();
         let schema_type = match declared.schema_type.map(DeclarativeSchemaType::from) {
             Some(named) if named != kind_type => {
@@ -190,8 +214,8 @@ impl DeclarativeSchemaDefinition {
             field_types: declared
                 .field_types
                 .into_iter()
-                .map(|(name, kind)| (name, kind.into()))
-                .collect(),
+                .map(|(name, kind)| Ok((name, kind.try_into()?)))
+                .collect::<Result<_, String>>()?,
             field_keys: declared.field_keys,
             field_hashes: to_hash_map(declared.field_hashes),
             field_versions: to_hash_map(declared.field_versions),

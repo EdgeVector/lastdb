@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 /// Read-key source in `<home>/databases/registry.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(tag = "source", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "source", rename_all = "snake_case")]
 pub enum RegistryReadKeyFile {
     Derived,
     Given {
@@ -24,7 +24,6 @@ pub enum RegistryReadKeyFile {
 /// One database row in `<home>/databases/registry.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct RegistryEntryFile {
     pub id: String,
     #[serde(default, deserialize_with = "crate::some")]
@@ -41,7 +40,6 @@ pub struct RegistryEntryFile {
 /// Owned and received database registry at `<home>/databases/registry.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct DatabaseRegistryFile {
     pub format: u32,
     pub default_id: String,
@@ -60,7 +58,6 @@ pub enum StoredSchemasFile {
 /// One installed-app grant row in `<home>/app-grants.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct StoredAppGrantFile {
     /// The app API version the app registered with.
     pub app_api_version: u32,
@@ -76,7 +73,6 @@ pub struct StoredAppGrantFile {
 /// Installed-app grants catalog at `<home>/app-grants.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct AppGrantsCatalogFile {
     pub version: u32,
     pub apps: BTreeMap<String, StoredAppGrantFile>,
@@ -85,7 +81,6 @@ pub struct AppGrantsCatalogFile {
 /// Saved cloud connection metadata inside `<home>/cloud-credentials.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SavedCloudConnectionFile {
     pub account_id: String,
     pub source_home: String,
@@ -96,7 +91,6 @@ pub struct SavedCloudConnectionFile {
 /// Cloud credentials file at `<home>/cloud-credentials.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SavedCloudCredentialsFile {
     pub api_url: String,
     pub api_key: String,
@@ -109,7 +103,6 @@ pub struct SavedCloudCredentialsFile {
 /// Private registry list prefix catalog at `<apps_root>/private-lists.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct PrivateListsFile {
     pub version: u32,
     pub lists: BTreeMap<String, String>,
@@ -118,7 +111,6 @@ pub struct PrivateListsFile {
 /// One app rollback record in `<apps_root>/dependency-transaction.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct DependencyTransactionEntryFile {
     pub app: String,
     #[serde(default, deserialize_with = "crate::some")]
@@ -136,7 +128,6 @@ pub struct DependencyTransactionEntryFile {
 /// Cached signed registry list envelope under `$XDG_STATE_HOME/lastdb-app-registry/`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct StoredRegistryListFile {
     pub payload_sha256: String,
     pub bytes: Vec<u8>,
@@ -146,7 +137,6 @@ pub struct StoredRegistryListFile {
 /// Credentials-recovery registration intent at `<home>/.native_backup_registration.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct NativeBackupRegistrationFile {
     pub version: u32,
     pub account_id: String,
@@ -158,7 +148,6 @@ pub struct NativeBackupRegistrationFile {
 /// Write-once Origin App attribution record at `<home>/origin-app.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct OriginAppFile {
     pub app_id: String,
     pub recorded_at: u64,
@@ -177,7 +166,6 @@ pub enum TarballEntryKindFile {
 /// One unpacked file, directory, or symlink entry inside [`TarballManifestFile`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct TarballManifestEntryFile {
     pub path: String,
     pub kind: TarballEntryKindFile,
@@ -196,7 +184,6 @@ pub struct TarballManifestEntryFile {
 /// `<apps_root>/<app_id>/versions/<sha>-<ts>/.lastdb-tarball-manifest.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct TarballManifestFile {
     pub sha: String,
     pub tarball_sha256: String,
@@ -206,7 +193,6 @@ pub struct TarballManifestFile {
 /// One agent skill of an installed app inside [`AgentSkillsFile`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct AgentSkillFile {
     pub name: String,
     /// `skills/<name>/SKILL.md` inside the app's source.
@@ -219,7 +205,6 @@ pub struct AgentSkillFile {
 /// `<apps_root>/<app_id>/versions/<sha>-<ts>/agent-skills.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct AgentSkillsFile {
     pub app_id: String,
     pub app_version: String,
@@ -230,7 +215,6 @@ pub struct AgentSkillsFile {
 /// The pairing session of a device that shows a pairing code, at `<home>/log-sync/pairing-session`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct PairingSessionFile {
     pub v: u32,
     /// The session's X25519 secret, 64 lowercase hex characters.

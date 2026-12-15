@@ -26,7 +26,11 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sdk_replies  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 APP_API = "contracts/snapshots/lastdb-app-api.openapi.json"
@@ -334,6 +338,8 @@ def build(app, owner):
     owner_version = (owner.get("info") or {}).get("version")
     if not str(owner_version).isdigit():
         fail("info.version", "missing numeric owner API version")
+    sdk_replies.check_tolerant_replies(app, APP_API, fail)
+    sdk_replies.check_tolerant_replies(owner, OWNER_API, fail)
     schemas = merged_schemas(app, owner)
     operations = []
     for doc, surface in ((app, "app"), (owner, "owner")):

@@ -2,8 +2,8 @@
 //!
 //! Each command prints exactly one of these types, `CliStatusJson`, `CliOpsJson` or
 //! `CliOpsSinceJson` of `sdk_routes`, or a socket reply type as the node sent it. Like the
-//! socket types, every output is closed (`deny_unknown_fields`), so a reader that parses it
-//! fails loudly on a shape change. This crate depends on nothing but serde: a small output
+//! socket replies, every output is open: a reader ignores a member it does not know, so a
+//! newer CLI may add one. This crate depends on nothing but serde: a small output
 //! that shows a type of another crate restates the fields it prints, and an output that
 //! embeds a whole document of another contract (an install receipt, a signed registry
 //! document) takes that document as a type parameter (`app_outputs`). The owner OpenAPI
