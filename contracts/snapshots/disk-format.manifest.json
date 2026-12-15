@@ -4892,10 +4892,10 @@
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 31,
+    "HOME_FORMAT": 32,
     "HOME_FORMAT_BYTES": {
-      "hex": "666f726d61743d33310a",
-      "utf8": "format=31\n"
+      "hex": "666f726d61743d33320a",
+      "utf8": "format=32\n"
     },
     "IDENTITY_HASH_ALGO_VERSION": 5,
     "KEY_FORMAT_VALUE": {
