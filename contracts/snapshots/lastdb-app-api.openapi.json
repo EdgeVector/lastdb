@@ -724,7 +724,7 @@
             "const": "accept"
           },
           "link": {
-            "description": "Opaque lastdb-read-v1 token.",
+            "description": "Opaque share link token (`lastdb-read-v2.`).",
             "type": "string"
           },
           "name": {

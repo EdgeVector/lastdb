@@ -91,8 +91,6 @@ The words of the LastDB sync protocol: the relay, the signed log, the stored syn
 | `scripts/operations/shared_proof_permission.py` | `entry_hash` | A field of the app-facing databases API (grant reply, publication status); apps read it, so it keeps its name. |
 | `scripts/operations/shared_proof_permission.py` | `writer_seq` | A field of the app-facing databases API (grant reply, publication status); apps read it, so it keeps its name. |
 | `scripts/operations/shared_proof_permission.py` | `node_key` | `members[].node_key` of the app-facing databases API; apps read it, so it keeps its name. |
-| `scripts/operations/shared_proof_permission.py` | `device_id` | A field of the share-link token payload (lastdb_node/src/share_link.rs `Payload`), outside the sync protocol. |
-| `scripts/operations/shared_proof_permission.py` | `publisher` | A field of the share-link token payload (lastdb_node/src/share_link.rs `Payload`), outside the sync protocol. |
 | `scripts/operations/shared_proof_multi_writer.py` | `node_key` | `members[].node_key` of the app-facing databases API; apps read it, so it keeps its name. |
 | `scripts/operations/personal_proof_by_id.py` | `node_key` | `members[].node_key` of the app-facing databases API; apps read it, so it keeps its name. |
 | `scripts/operations/personal_proof_keys.py` | `order` | The sort order of an alternate-key read (`largest_first`): a data word, not a time. |

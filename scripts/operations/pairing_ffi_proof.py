@@ -8,8 +8,10 @@ A's personal database, B's device id is new, and a cancelled session cannot
 be imported.
 
 The QR step runs `lastdb pair qr` on A without LASTDB_PAIRING: A shows the
-code, a fresh phone home scans it, commits, and reads A's personal database
-through Node.open_with_seed. The CLI reports the code taken and a second scan
+code (`LASTDB:PAIR1/...`, QR alphanumeric characters only), and a second FFI
+process, also without LASTDB_PAIRING, scans it into a fresh phone home,
+commits, and reads A's personal database through Node.open_with_seed. A code
+of a newer version (`LASTDB:PAIR2/`) is refused with "update the app". The CLI reports the code taken and a second scan
 of the same code finds nothing. Pairing is a plain copy of the identity with
 no deadline: `pair qr` takes no `--for`, its output and the commit carry no
 end time, and the paired home opens again and stays in place. This program
@@ -31,12 +33,13 @@ sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from benchmarks.node import Node  # noqa: E402
 from harness import node_key, send_unix_request  # noqa: E402
 from pairing_proof import (  # noqa: E402
-    Mailbox, mailbox_get, pair_json, start_relay, stop_node,
+    Mailbox, decode_code, mailbox_get, pair_json, start_relay, stop_node,
 )
 from record_runs import definition, require  # noqa: E402
 import v1_records as v1  # noqa: E402
 
 NAMESPACE = "phone"
+QR_ALPHANUMERIC = set("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:")
 SCHEMA = "phone/Item"
 KEY = "note"
 BODY = "from-mac"
@@ -49,17 +52,20 @@ def main():
     relay, relay_url = start_relay(args.relay, root / "relay")[:2]
     owner = None
     phone = None
+    scanner = None
     try:
         owner = start_owner(args, root, relay_url)
         publish_personal(owner)
         phone = Phone(args.ffi, relay_url, mailbox.origin)
         prove_import(args, owner, phone, root, mailbox.origin, relay_url)
         prove_cancel(args, owner, phone, root, mailbox.origin)
-        prove_qr(args, owner, phone, root, mailbox.origin, relay_url)
+        scanner = Phone(args.ffi, relay_url, mailbox.origin, pairing_flag=False)
+        prove_qr(args, owner, scanner, root, mailbox.origin, relay_url)
         print("pairing ffi proof passed", flush=True)
     finally:
-        if phone is not None:
-            phone.close()
+        for process in (phone, scanner):
+            if process is not None:
+                process.close()
         if owner is not None:
             stop_node(owner)
         if relay.poll() is None:
@@ -99,10 +105,12 @@ class MailboxServer:
 class Phone:
     """One long-lived FFI process. The seed never crosses this pipe."""
 
-    def __init__(self, binary, relay_url, origin):
+    def __init__(self, binary, relay_url, origin, pairing_flag=True):
         env = os.environ.copy()
+        env.pop("LASTDB_PAIRING", None)
+        if pairing_flag:
+            env["LASTDB_PAIRING"] = "1"
         env.update(
-            LASTDB_PAIRING="1",
             LASTDB_DEV_LOCAL_MAILBOX=origin,
             LASTDB_RELAY_URL=relay_url,
             LASTDB_DEV_LOCAL_RELAY="1",
@@ -173,7 +181,7 @@ def declare(owner, personal, schema):
 def prove_import(args, owner, phone, root, origin, relay_url):
     home = fresh_home(root, "phone")
     kind, payload = phone.call("start", str(home))
-    require(kind == "ok" and payload.startswith("{"), "pairing_start did not return a code")
+    require(kind == "ok" and payload.startswith("LASTDB:JOIN1/"), "pairing_start did not return a code")
     kind, _rest = phone.call("poll", str(home), payload)
     require(kind == "waiting", "poll committed before the export")
     pair_json(args.cli, owner, origin, "export", payload)
@@ -230,11 +238,24 @@ def prove_qr(args, owner, phone, root, origin, relay_url):
         require(isinstance(shown, dict), f"pair qr printed no code: {cli.stderr.read() if cli.poll() is not None else ''}")
         require(set(shown) == {"qr", "address", "fingerprint", "exp_ms"},
                 f"pair qr output carries more than the code: {sorted(shown)}")
-        code = json.loads(shown["qr"])
-        require(set(code) == {"v", "s", "a", "exp", "f"} and code["v"] == 2, "QR code shape")
-        require(code["a"] == shown["address"] and code["f"] == shown["fingerprint"], "QR code fields")
-        require(0 < code["exp"] - started <= 5 * 60 * 1000 + 5000, "QR code lifetime")
-        require(mailbox_get(origin, json.dumps({"a": code["a"]}))[0] == 200, "pair qr stored nothing")
+        prefix, code = decode_code(shown["qr"])
+        require(prefix == "LASTDB:PAIR1" and set(code) == {1, 2, 3, 4}, f"QR code shape {prefix}")
+        require(all(ch in QR_ALPHANUMERIC for ch in shown["qr"]),
+                "the QR code is not in the QR alphanumeric set")
+        require(code[2].hex() == shown["address"] and code[4].hex() == shown["fingerprint"],
+                "QR code fields")
+        expires = int.from_bytes(code[3], "big")
+        require(expires == shown["exp_ms"], "QR code expiry")
+        require(0 < expires - started <= 5 * 60 * 1000 + 5000, "QR code lifetime")
+        require(mailbox_get(origin, shown["address"])[0] == 200, "pair qr stored nothing")
+
+        newer = "LASTDB:PAIR2/" + shown["qr"].split("/", 1)[1]
+        try:
+            phone.call("scan", str(fresh_home(root, "newer")), newer)
+        except RuntimeError as error:
+            require("update the app" in str(error), f"a newer QR code: {error}")
+        else:
+            raise RuntimeError("a QR code of a newer version was accepted")
 
         home = fresh_home(root, "scanned")
         kind, rest = phone.call("scan", str(home), shown["qr"])
@@ -257,7 +278,7 @@ def prove_qr(args, owner, phone, root, origin, relay_url):
     finally:
         if cli.poll() is None:
             cli.kill()
-    require(mailbox_get(origin, json.dumps({"a": code["a"]}))[0] == 404, "the QR object is still stored")
+    require(mailbox_get(origin, shown["address"])[0] == 404, "the QR object is still stored")
 
     for attempt in ("first", "second"):
         kind, body = phone.call("read", str(home), relay_url, NAMESPACE, KEY)
@@ -298,6 +319,13 @@ def check_preview(args, owner, fingerprint, name, names):
 
 
 def check_commit(owner, home, device_id, committed_fp, fingerprint):
+    # The bundle carries database rows, not the owner's registry file: the phone writes its
+    # own registry from them, with the same databases.
+    theirs = json.loads((owner.home / "databases" / "registry.json").read_text())
+    ours = json.loads((home / "databases" / "registry.json").read_text())
+    require(ours["default_id"] == theirs["default_id"]
+            and {row["id"] for row in ours["databases"]} == {row["id"] for row in theirs["databases"]},
+            "the paired registry does not hold the owner's databases")
     source = (owner.home / "log-sync" / "device-id").read_text().strip()
     require(len(device_id) == 64 and device_id != source, "commit reused A's device id")
     require(committed_fp == fingerprint, "commit fingerprint changed")

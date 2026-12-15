@@ -129,7 +129,7 @@ impl Node {
     ///
     /// The link is invalid, the name is refused, or the store did not open.
     pub fn accept_link(&self, link: &str, name: &str) -> Result<ListedDatabase, String> {
-        let opened = crate::share_link::open(link).map_err(|_| "invalid link".to_owned())?;
+        let opened = crate::share_link::open(link).map_err(str::to_owned)?;
         self.with_host(|host| self.runtime().block_on(accept(host, link, &opened, name)))
     }
 

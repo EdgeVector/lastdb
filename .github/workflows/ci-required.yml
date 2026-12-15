@@ -368,6 +368,12 @@ jobs:
       # as too new (contracts/portable_formats).
       - name: Install receipt vectors match the receipt reader
         run: cargo run --locked --quiet -p portable_formats --bin portable-receipt-vectors -- contracts/portable_formats/vectors/install.json
+      # The pairing codes, the pairing bundle, the share link and the recovery phrase are portable
+      # formats: each sample writes to its text and reads back, unknown parameters and members
+      # read, a newer version is too new, and phrase -> seed -> node key -> account id -> content
+      # key holds. vectors/write_vectors.py wrote the file as a second implementation.
+      - name: Pairing, share link and recovery phrase vectors match the contract crate
+        run: cargo run --locked --quiet -p portable_formats --bin portable-format-vectors -- contracts/portable_formats/vectors/formats.json
       - name: Keep the generated contract snapshots
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

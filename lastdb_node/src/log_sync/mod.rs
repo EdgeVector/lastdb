@@ -106,17 +106,10 @@ pub(crate) fn database_relay_url(
                 return Some(url.to_owned());
             }
             let opened = crate::share_link::open(link).ok()?;
-            if opened.database_id() != entry.id || opened.publisher_hex() != owner {
+            if opened.database_id() != entry.id || opened.owner_hex() != owner {
                 return None;
             }
-            let env = opened.environment();
-            let configured = crate::profile::endpoints::cloud_api_url_for(env)
-                .trim()
-                .trim_end_matches('/');
-            if !configured.is_empty() {
-                return Some(configured.to_owned());
-            }
-            crate::cloud::saved_relay_url_for_environment(&host.home, env)
+            Some(opened.relay().to_owned())
         }
     }
 }

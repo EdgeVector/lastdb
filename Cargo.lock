@@ -1477,7 +1477,7 @@ dependencies = [
 
 [[package]]
 name = "lastdb_api"
-version = "6.0.0"
+version = "6.1.0"
 dependencies = [
  "schemars",
  "serde",
@@ -1498,7 +1498,7 @@ dependencies = [
 
 [[package]]
 name = "lastdb_app_client"
-version = "6.0.0"
+version = "6.1.0"
 dependencies = [
  "httparse",
  "lastdb_api",
@@ -1901,6 +1901,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror 1.0.69",
+ "unified_crypto",
  "zeroize",
 ]
 

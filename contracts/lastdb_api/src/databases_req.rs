@@ -109,7 +109,7 @@ pub struct DatabasesCreateRequest {
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesAcceptLinkRequest {
     pub action: ActionAccept,
-    /// Opaque lastdb-read-v1 token.
+    /// Opaque share link token (`lastdb-read-v2.`).
     pub link: String,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
