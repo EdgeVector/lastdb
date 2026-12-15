@@ -6,8 +6,8 @@ Most releases never need this page. Each store of a home has a marker,
 `databases/<id>/data/home-format`, with two numbers:
 
 ```
-writer=36
-min_reader=36
+writer=37
+min_reader=37
 ```
 
 `writer` is the newest home format that wrote the home, and `min_reader` is the
@@ -17,12 +17,12 @@ own, never lowering either. A release that only adds to what a home stores
 raises `writer` alone: `lastdb upgrade` installs it as usual, and a rollback to
 the older build still opens the home. Only a change that an older build would
 misread raises `min_reader`. That is the SQLite read and write version rule.
-`lastdbd --accepted-home-format` prints a build's home format (`format=36`),
+`lastdbd --accepted-home-format` prints a build's home format (`format=37`),
 and `lastdb upgrade` refuses a build whose format is below the `min_reader` of
 any store of the home:
 
 ```
-this home needs home format 37 or newer and this build is home format 36; it would misread the home, so it is refused and this home is unchanged
+this home needs home format 38 or newer and this build is home format 37; it would misread the home, so it is refused and this home is unchanged
 ```
 
 A home whose marker is the single `format=<n>` line of home format 32 or

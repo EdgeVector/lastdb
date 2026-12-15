@@ -18,18 +18,12 @@ use app_identity_crypto::SigningKey;
 use crate::frame::{author_frame, Frame, FrameHeader, CREATION_STREAM};
 use crate::frame_body::FrameBody;
 use crate::ids::{DatabaseId, Hex32, NodeKey};
-use crate::labels::LogLabel;
 use crate::unified::{database_id, FrameError};
-use crate::versions::{needs, Version, FIRST_UNIFIED_VERSION};
+use crate::versions::needs_of;
 
-/// The `time` of a creation frame that must be the same bytes on every device of the owner:
+/// The `time_ms` of a creation frame that must be the same bytes on every device of the owner:
 /// today's order value of such a creation.
 pub const CREATION_TIME: u64 = 1;
-
-/// The `written_by` of a creation frame. A creation must be the same bytes whichever LastDB
-/// signs it, on every device of the owner and after every upgrade, so it does not carry the
-/// version of the build: it carries the version in which the unified protocol first ships.
-pub const CREATION_WRITTEN_BY: Version = FIRST_UNIFIED_VERSION;
 
 /// Why a frame is not the creation of its database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -48,26 +42,26 @@ pub enum CreationError {
 /// The creation frame of the database of `owner` with `salt`, and the database id.
 ///
 /// The frame is the same bytes on every run and on every build: Ed25519 signing is
-/// deterministic, the time is [`CREATION_TIME`], `needs` is the table value of the label and
-/// `written_by` is [`CREATION_WRITTEN_BY`].
+/// deterministic, the time is [`CREATION_TIME`] and `needs` is the table value of the label. No
+/// build version is in a frame, so every build signs the same bytes.
 pub fn author_creation(
     owner: &SigningKey,
     salt: Hex32,
 ) -> Result<(DatabaseId, Vec<u8>), FrameError> {
     let signer = NodeKey::from_bytes(owner.verifying_key().to_bytes());
     let database = database_id(&signer, &salt);
+    let body = FrameBody::Create { salt };
     let header = FrameHeader {
         signer,
         database,
         stream: CREATION_STREAM,
         seq: 1,
         prev: Hex32::ZERO,
-        time: CREATION_TIME,
-        needs: needs(LogLabel::Create),
-        written_by: CREATION_WRITTEN_BY,
+        time_ms: CREATION_TIME,
+        needs: needs_of(&body.features()),
         seen: Vec::new(),
     };
-    let frame = author_frame(owner, &header, &FrameBody::Create { salt })?;
+    let frame = author_frame(owner, &header, &body)?;
     Ok((database, frame))
 }
 

@@ -103,7 +103,7 @@ impl Member {
             stream: chain.stream,
             stream_head: chain.head(),
             seen: vec![self.grant.id()],
-            seen_times: vec![self.grant.header().time],
+            seen_times: vec![self.grant.header().time_ms],
             time: now_ms(),
         }
     }

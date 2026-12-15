@@ -166,18 +166,18 @@ pub(super) async fn read_verified_head(
         .first()
         .ok_or("the relay lacks the head of the snapshot stream")?;
     let hash = entry.id();
-    // A snapshot entry of a newer LastDB: install nothing and say which LastDB it needs.
+    // A snapshot entry of a newer LastDB: install nothing and say which level it needs.
     if let Some(needs) = entry.needs_newer() {
         return Err(format!(
-            "the newest snapshot needs LastDB {needs} or newer; this is {}",
-            mutation_log::THIS_BUILD
+            "the newest snapshot needs protocol level {needs}; this LastDB reads up to level {}",
+            mutation_log::THIS_LEVEL
         ));
     }
     if let Some(label) = entry.not_understood_label() {
         return Err(format!(
-            "the newest snapshot is a {label} entry, which this LastDB ({}) does not know; it \
-             needs a newer LastDB",
-            mutation_log::THIS_BUILD
+            "the newest snapshot is a {label} entry, which this LastDB (protocol level {}) does \
+             not know; it needs a newer LastDB",
+            mutation_log::THIS_LEVEL
         ));
     }
     let SignedEntry::Snapshot { header, body, .. } = entry else {
@@ -191,7 +191,7 @@ pub(super) async fn read_verified_head(
         && header.stream == stream.device
         && (listed.head_seq == 1) == (header.prev == EntryId::ZERO)
         && header.seen == [stream.creation_entry_id]
-        && header.time < TIME_LIMIT
+        && header.time_ms < TIME_LIMIT
         && body.manifest_bytes > 0
         && body.manifest_bytes <= MANIFEST_LIMIT;
     if !valid {
@@ -203,10 +203,10 @@ pub(super) async fn read_verified_head(
         head: StreamHead {
             entry_id: hash,
             seq: listed.head_seq,
-            time: header.time,
+            time: header.time_ms,
         },
         body: body.clone(),
-        time: header.time,
+        time: header.time_ms,
     }))
 }
 

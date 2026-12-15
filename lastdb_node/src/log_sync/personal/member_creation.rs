@@ -46,7 +46,7 @@ pub(super) async fn learn(
     let next = ReplayStreamHead {
         seq: 1,
         hash: hash.to_hex(),
-        order: entry.header().time,
+        order: entry.header().time_ms,
         frozen: false,
     };
     let rows = [cited::creation_row(&entry)];

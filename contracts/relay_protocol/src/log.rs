@@ -159,8 +159,11 @@ pub struct LogReadAnswer {
 /// One item of a `log.read` page, tagged by `kind`: `{"kind": "entry", "entry": <frame>}` or
 /// `{"kind": "segment", "segment": {...}}`. A reader skips an item of a kind it does not know
 /// ([`ReadItem::Unknown`]): its stream reads as having a gap there, so the reader stops that
-/// stream at it, as at any gap, until an upgrade reads the item.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// stream at it, as at any gap, until an upgrade reads the item. An entry whose frame is of a
+/// format this build does not know (`mutation_log::FrameError::UnknownFormat`) reads the same
+/// way: it is applied nowhere and its stream waits there until a build that knows the format
+/// reads it. Members of an item that this build does not know are ignored.
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReadItem {
@@ -177,6 +180,43 @@ pub enum ReadItem {
     /// An item of a kind this build does not know. A relay never sends it; a reader skips it.
     #[serde(other)]
     Unknown,
+}
+
+impl<'de> Deserialize<'de> for ReadItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        /// The members of any item: a reader takes the ones of its kind and ignores the rest.
+        #[derive(Deserialize)]
+        struct Raw {
+            kind: String,
+            #[serde(default)]
+            entry: Option<String>,
+            #[serde(default)]
+            segment: Option<SegmentRef>,
+        }
+        let raw = Raw::deserialize(deserializer)?;
+        match raw.kind.as_str() {
+            "entry" => {
+                let text = raw
+                    .entry
+                    .ok_or_else(|| serde::de::Error::missing_field("entry"))?;
+                match SignedEntry::from_text(&text) {
+                    Ok(entry) => Ok(Self::Entry {
+                        entry: Box::new(entry),
+                    }),
+                    Err(mutation_log::EntryReadError::Invalid(
+                        mutation_log::FrameError::UnknownFormat(_),
+                    )) => Ok(Self::Unknown),
+                    Err(error) => Err(serde::de::Error::custom(error)),
+                }
+            }
+            "segment" => Ok(Self::Segment {
+                segment: raw
+                    .segment
+                    .ok_or_else(|| serde::de::Error::missing_field("segment"))?,
+            }),
+            _ => Ok(Self::Unknown),
+        }
+    }
 }
 
 /// A stored log segment as `log.read` names it, with the `blob.get` answer for its blob. The

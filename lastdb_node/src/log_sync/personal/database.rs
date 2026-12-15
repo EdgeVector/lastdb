@@ -112,7 +112,7 @@ impl SyncDatabase {
         // The author of the store cites the creation in every entry it signs. A device that
         // joined the database signs once it holds the creation.
         if let Some(author) = crate::database_author::of(&host.home, &database.id) {
-            author.bind_creation(creation_entry_id, creation_entry.header().time);
+            author.bind_creation(creation_entry_id, creation_entry.header().time_ms);
         }
         let creation = AcceptedMeta::of(creation_entry.clone(), true);
         let node_hex = identity.signer.to_hex();

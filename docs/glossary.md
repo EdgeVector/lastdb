@@ -15,7 +15,8 @@ The words of the LastDB sync protocol: the relay, the signed log, the stored syn
 | `device` | One installed LastDB node. Never a protocol field: a device writes on its own stream. |
 | `database` | A named set of schemas; on the wire, its 32-byte database id. |
 | `change` | One signed write to a database's log: the content of one frame. |
-| `frame` | The exact signed bytes of one change: signer, signature, label and header, then body. |
+| `frame` | The exact signed bytes of one change: format byte, signer, signature, label and header, then body. |
+| `format` | The first byte of a frame: 0x01 is Ed25519 + SHA-256 + the frame layout. Another value is not understood and applied nowhere. |
 | `entry` | A frame as a node or relay stores and sends it, with its position in a stream. |
 | `entry_id` | SHA-256 of the frame bytes. It names one entry. |
 | `label` | The kind of a frame (`log.create`, `log.grant`, `log.data`, `log.proposal`, `log.heads`, `log.snapshot`); the signature covers it. |
@@ -23,10 +24,10 @@ The words of the LastDB sync protocol: the relay, the signed log, the stored syn
 | `stream` | The 32-byte id of one chain of entries of one signer; each device writes on its own stream. |
 | `seq` | The position of an entry in its stream, from 1. Prefixed (first_, last_, head_, from_) only where two positions meet in one object. |
 | `prev` | The entry id of seq - 1 in the same stream; zero at seq 1. |
-| `time` | The order value of a frame in milliseconds. |
-| `seen` | The entry ids a frame cites, ascending and distinct. |
-| `needs` | The oldest LastDB version that understands a frame. |
-| `written_by` | The LastDB version that signed a frame. |
+| `time_ms` | The order value of a frame in milliseconds. |
+| `seen` | The entry ids a frame cites, ascending and distinct, at most 64. |
+| `needs` | The protocol feature level a frame needs (u16): the highest level of the features it uses, from the one feature table. Not a LastDB release. |
+| `feature level` | One number per addition to the protocol, from 1. A build reads every level up to its own; a frame that needs a higher one is kept and paused at. |
 | `head` | The last entry of a stream without a gap: its seq and entry id. |
 | `creation` | The first entry of a database (`log.create`), signed by the owner on the creation stream; its entry id names the database's history. |
 | `grant` | An entry (`log.grant`) that gives a grantee a role until a time. |

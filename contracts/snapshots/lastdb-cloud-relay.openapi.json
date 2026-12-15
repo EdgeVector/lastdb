@@ -777,7 +777,7 @@
         "type": "object"
       },
       "ReadItem": {
-        "description": "One item of a `log.read` page, tagged by `kind`: `{\"kind\": \"entry\", \"entry\": <frame>}` or\n`{\"kind\": \"segment\", \"segment\": {...}}`. A reader skips an item of a kind it does not know\n([`ReadItem::Unknown`]): its stream reads as having a gap there, so the reader stops that\nstream at it, as at any gap, until an upgrade reads the item.",
+        "description": "One item of a `log.read` page, tagged by `kind`: `{\"kind\": \"entry\", \"entry\": <frame>}` or\n`{\"kind\": \"segment\", \"segment\": {...}}`. A reader skips an item of a kind it does not know\n([`ReadItem::Unknown`]): its stream reads as having a gap there, so the reader stops that\nstream at it, as at any gap, until an upgrade reads the item. An entry whose frame is of a\nformat this build does not know (`mutation_log::FrameError::UnknownFormat`) reads the same\nway: it is applied nowhere and its stream waits there until a build that knows the format\nreads it. Members of an item that this build does not know are ignored.",
         "oneOf": [
           {
             "description": "One signed entry (boxed: the enum would otherwise trip `large_enum_variant`).",
@@ -937,7 +937,7 @@
         "type": "object"
       },
       "SignedEntry": {
-        "description": "One signed change: the exact bytes of its frame (signer(32) ‖ signature(64) ‖ label ‖ 0x00 ‖ header ‖ body), in base64url without padding.",
+        "description": "One signed change: the exact bytes of its frame (format(1) ‖ signer(32) ‖ signature(64) ‖ label ‖ 0x00 ‖ header ‖ body), in base64url without padding.",
         "pattern": "^[A-Za-z0-9_-]+$",
         "type": "string"
       },

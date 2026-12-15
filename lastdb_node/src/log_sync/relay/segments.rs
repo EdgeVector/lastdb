@@ -77,22 +77,7 @@ impl RelayClient {
         cursor: Option<&str>,
         limit: u32,
     ) -> Result<Page, String> {
-        let request = match cursor {
-            Some(cursor) => LogReadRequest {
-                database_id: database_id.to_owned(),
-                cursor: Some(cursor.to_owned()),
-                limit: Some(limit),
-                ..LogReadRequest::default()
-            },
-            None => LogReadRequest {
-                database_id: database_id.to_owned(),
-                signer: Some(signer.to_owned()),
-                stream: stream.map(str::to_owned),
-                from_seq: Some(from_seq),
-                cursor: None,
-                limit: Some(limit),
-            },
-        };
+        let request = read_request(database_id, signer, stream, from_seq, cursor, limit);
         let LogReadAnswer {
             entries: items,
             cursor: next,
@@ -116,7 +101,7 @@ impl RelayClient {
             .iter()
             .map(|item| self.open_item(item).boxed())
             .collect();
-        let opened: Vec<Option<Vec<SignedEntry>>> = futures::stream::iter(fetches)
+        let opened: Vec<Option<relay_protocol::SegmentEntries>> = futures::stream::iter(fetches)
             .buffered(SEGMENT_FETCHES)
             .try_collect()
             .await?;
@@ -135,13 +120,15 @@ impl RelayClient {
                     });
                 }
                 ReadItem::Segment { segment } => {
-                    let entries = opened.unwrap_or_default();
+                    let Some(opened) = opened else {
+                        continue;
+                    };
                     let from = if index == 0 {
                         skip_below.unwrap_or(0)
                     } else {
                         0
                     };
-                    for entry in entries {
+                    for entry in opened.entries {
                         if entry.header().seq >= from {
                             page.entries.push(ReadEntry {
                                 entry,
@@ -150,6 +137,18 @@ impl RelayClient {
                         }
                     }
                     page.segments.push(segment.blob_id);
+                    // A frame of a format this build does not know: the stream waits there, as
+                    // at an item of an unknown kind.
+                    if let Some(format) = opened.stopped_at_format {
+                        tracing::warn!(
+                            target: "lastdbd::log_sync",
+                            format,
+                            "a log segment holds a frame of a format this LastDB does not \
+                             understand; its stream waits there until an upgrade"
+                        );
+                        page.cursor = None;
+                        break;
+                    }
                 }
                 // An item of a kind this build does not know: the page ends before it and has
                 // no next page, so the stream reads as ending there. The next turn asks again
@@ -164,7 +163,10 @@ impl RelayClient {
     }
 
     /// The entries of `item` when it is a segment, fetched and opened; `None` for an entry.
-    async fn open_item(&self, item: &ReadItem) -> Result<Option<Vec<SignedEntry>>, String> {
+    async fn open_item(
+        &self,
+        item: &ReadItem,
+    ) -> Result<Option<relay_protocol::SegmentEntries>, String> {
         match item {
             ReadItem::Segment { segment } => self.open_segment(segment).await.map(Some),
             ReadItem::Entry { .. } | ReadItem::Unknown => Ok(None),
@@ -176,7 +178,10 @@ impl RelayClient {
     /// `last_entry_id`. The signatures and the chain are the caller's to check, as for any entry.
     /// An entry of a label this build does not know is an entry like the others here: the
     /// reader of the stream keeps it and waits at it.
-    async fn open_segment(&self, segment: &SegmentRef) -> Result<Vec<SignedEntry>, String> {
+    async fn open_segment(
+        &self,
+        segment: &SegmentRef,
+    ) -> Result<relay_protocol::SegmentEntries, String> {
         let bad = |what: &str| format!("log segment {}: {what}", segment.blob_id);
         if segment.bytes == 0 || segment.bytes > MAX_SEGMENT_BYTES {
             return Err(bad("has an unusable length"));
@@ -193,5 +198,33 @@ impl RelayClient {
             )
             .await?;
         decode_segment(segment, &bytes)
+    }
+}
+
+/// The `log.read` request of one page: the next page of `cursor`, or the first page of
+/// `signer` (and `stream`) from `from_seq`.
+fn read_request(
+    database_id: &str,
+    signer: &str,
+    stream: Option<&str>,
+    from_seq: u64,
+    cursor: Option<&str>,
+    limit: u32,
+) -> LogReadRequest {
+    match cursor {
+        Some(cursor) => LogReadRequest {
+            database_id: database_id.to_owned(),
+            cursor: Some(cursor.to_owned()),
+            limit: Some(limit),
+            ..LogReadRequest::default()
+        },
+        None => LogReadRequest {
+            database_id: database_id.to_owned(),
+            signer: Some(signer.to_owned()),
+            stream: stream.map(str::to_owned),
+            from_seq: Some(from_seq),
+            cursor: None,
+            limit: Some(limit),
+        },
     }
 }

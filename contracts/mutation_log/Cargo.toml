@@ -36,6 +36,6 @@ bench = false
 # documents job of ci-required compares the output with the committed file.
 [[bin]]
 name = "protocol-vectors"
-path = "src/bin/protocol_vectors.rs"
+path = "src/bin/protocol_vectors/main.rs"
 test = false
 bench = false
