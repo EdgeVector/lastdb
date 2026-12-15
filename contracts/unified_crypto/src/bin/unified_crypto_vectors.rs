@@ -22,6 +22,10 @@ use unified_crypto::{
 
 /// Fresh random bytes from the system, for the nonce and the one-time secret of the seals this
 /// program makes itself. The library of the crate draws no randomness; this program gives it.
+#[allow(
+    clippy::disallowed_types,
+    reason = "a program reads the system's random bytes; the library of the crate does not"
+)]
 fn random<const N: usize>() -> [u8; N] {
     use std::io::Read as _;
     let mut bytes = [0u8; N];
