@@ -285,9 +285,45 @@ pub struct StatusNeedsUpgrade {
     pub database_paused: bool,
     /// How many streams of the database wait at an entry this LastDB does not understand.
     pub streams: u64,
+    /// The LastDB version the entry says it needs (`0.24.0`), when that is newer than this
+    /// LastDB: "needs LastDB `needs` or newer; this is `versions.this`". Absent when the entry
+    /// names no newer version.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub needs: Option<String>,
 }
 
-/// Upload, download, snapshot and cleanup progress of one database, under `cloud_sync.databases.<id>`. `last_turn_error` is present only after a failed turn, and `needs_upgrade` only while an entry this LastDB does not understand waits.
+/// The LastDB versions one stream showed this node, under
+/// `cloud_sync.databases.<id>.versions.streams`. Every signed entry carries the LastDB version
+/// that signed it and the oldest LastDB that understands it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StatusStreamVersions {
+    /// The stream: `<signer key>:<stream id>`.
+    pub stream: String,
+    /// The LastDB version that signed the newest entry this node read of the stream.
+    pub written_by: String,
+    /// The highest LastDB version that an entry this node read of the stream needs.
+    pub needs: String,
+}
+
+/// The LastDB versions in one database as this node sees them, under
+/// `cloud_sync.databases.<id>.versions`: its own, and what each stream it read showed. It is a
+/// readout only; no version here is a basis for access.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StatusVersions {
+    /// The LastDB version of this node: what it signs as `written_by`, and what it compares
+    /// the `needs` of an entry with.
+    pub this: String,
+    /// One row for each stream of the database that this node read from a relay, by stream.
+    pub streams: Vec<StatusStreamVersions>,
+}
+
+/// Upload, download, snapshot and cleanup progress of one database, under `cloud_sync.databases.<id>`. `last_turn_error` is present only after a failed turn, `needs_upgrade` only while an entry this LastDB does not understand waits, and `versions` once a turn read the database.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -310,6 +346,10 @@ pub struct StatusCloudSyncDatabase {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "StatusNeedsUpgrade"))]
     pub needs_upgrade: Option<StatusNeedsUpgrade>,
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "StatusVersions"))]
+    pub versions: Option<StatusVersions>,
 }
 
 /// `status.cloud_sync` of `GET /api/status`. `snapshot` and `reclaim` are the default (personal) database's.

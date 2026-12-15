@@ -1,7 +1,9 @@
 //! A frame this build does not understand: the node keeps it, and its stream waits at it.
 //!
-//! A newer LastDB may write what this build does not know: a frame of a new label, a sealed
-//! body in a new wrapper, or sealed content of a new kind. The signature of such a frame
+//! A newer LastDB may write what this build does not know: a frame of a new label, a frame of
+//! a known label that says it needs a newer LastDB (`needs` in its header), a sealed body in a
+//! new wrapper, or sealed content of a new kind. When the frame says which LastDB it needs, the
+//! status, the refusal of a write and `lastdb status` name that version and this one. The signature of such a frame
 //! verified and its chain link holds, so it is not damage. The node keeps its exact bytes in
 //! the row `share/held/<stream>` and applies nothing at or after it on that stream. On a stream
 //! of the owner the whole database waits: nothing later of any stream is applied, and the node
@@ -38,6 +40,28 @@ pub(in crate::log_sync) struct Held {
     pub(in crate::log_sync) seq: u64,
     /// True on a stream of the owner: the whole database waits.
     pub(in crate::log_sync) database: bool,
+    /// The LastDB version the frame says it needs, when that is newer than this build.
+    pub(in crate::log_sync) needs: Option<mutation_log::Version>,
+}
+
+impl Held {
+    /// What the stream waits at and why, as one clause of an upgrade message.
+    pub(in crate::log_sync) fn what(&self) -> String {
+        what(&self.unknown, self.needs)
+    }
+}
+
+/// What a stream waits at and why, as one clause: the name this build does not understand, and
+/// the LastDB version its frame needs beside this build's version when the frame says one.
+/// This is the one place the upgrade message is worded.
+fn what(unknown: &str, needs: Option<mutation_log::Version>) -> String {
+    match needs {
+        Some(needs) => format!(
+            "`{unknown}`, which needs LastDB {needs} or newer; this is {}",
+            mutation_log::THIS_BUILD
+        ),
+        None => format!("`{unknown}`, which this LastDB does not understand"),
+    }
 }
 
 /// The wrapper of the sealed body of `entry` when this build does not open it: `seal wrapper
@@ -186,6 +210,7 @@ async fn scan(ctx: &Ctx<'_>) -> Result<(Vec<Held>, Vec<String>), String> {
             stream,
             seq: header.writer_seq,
             database: header.node_key == ctx.owner_key(),
+            needs: entry.needs_newer(),
         });
     }
     Ok((found, passed))
@@ -202,7 +227,7 @@ pub(in crate::log_sync) fn pauses_writes(held: &[Held]) -> Option<&Held> {
 /// database waits. The author keeps it in memory only.
 pub(in crate::log_sync) fn note(ctx: &Ctx<'_>, held: &[Held]) {
     if let Some(author) = crate::database_author::of(&ctx.host.home, &ctx.database_id) {
-        author.set_paused(pauses_writes(held).map(|one| one.unknown.clone()));
+        author.set_paused(pauses_writes(held).map(Held::what));
     }
 }
 
@@ -222,7 +247,8 @@ async fn derive(host: &Host, database_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// What this build does not understand, when the database `database_id` waits for a newer
+/// What this build does not understand and the LastDB it needs ([`Held::what`]), when the
+/// database `database_id` waits for a newer
 /// LastDB and so refuses local writes on this device; `None` when it takes them. Every local
 /// write asks here before it starts. The answer of the last turn is used; before the first
 /// turn of this process it is derived from the kept frames, so it holds with no relay in
@@ -262,29 +288,30 @@ pub(in crate::log_sync) fn status(held: &[Held]) -> Option<lastdb_api::StatusNee
         seq: shown.seq,
         database_paused: shown.database,
         streams: held.len() as u64,
+        needs: shown.needs.map(|needs| needs.to_string()),
     })
 }
 
 /// What a snapshot or sweep request is told while the database waits for a newer LastDB.
-fn refusal(unknown: &str) -> String {
+fn refusal(what: &str) -> String {
     format!(
-        "Upgrade LastDB: this database holds `{unknown}`, which this LastDB does not understand. It publishes no snapshot and sweeps nothing until then."
+        "Upgrade LastDB: this database holds {what}. It publishes no snapshot and sweeps nothing until then."
     )
 }
 
 /// A paused database publishes no snapshot. A request that waits for one gets the reason.
-pub(super) fn refuse_snapshot(ctx: &Ctx<'_>, unknown: &str) {
+pub(super) fn refuse_snapshot(ctx: &Ctx<'_>, what: &str) {
     let home = &ctx.host.home;
     if let Some(Some(nonce)) = snapshot_erase::later_request(home, &ctx.database_id) {
-        SNAPSHOT.fail(home, &ctx.database_id, &nonce, &refusal(unknown));
+        SNAPSHOT.fail(home, &ctx.database_id, &nonce, &refusal(what));
     }
 }
 
 /// No sweep runs while a stream waits at an entry this build does not understand. A request
 /// that waits for one gets the reason; a sweep that is due stays due.
-pub(super) fn refuse_sweep(ctx: &Ctx<'_>, unknown: &str) {
+pub(super) fn refuse_sweep(ctx: &Ctx<'_>, what: &str) {
     let (home, database_id) = (&ctx.host.home, &ctx.database_id);
     if let Some(nonce) = RECLAIM.waiting(home, database_id) {
-        RECLAIM.fail(home, database_id, &nonce, &refusal(unknown));
+        RECLAIM.fail(home, database_id, &nonce, &refusal(what));
     }
 }

@@ -22,7 +22,8 @@ enum Derived {
     NotYet,
     /// The database does not wait.
     Clear,
-    /// The database waits at this name, which this build does not understand.
+    /// The database waits: what it waits at and why, as one clause
+    /// (`log_sync::personal::hold`).
     Paused(String),
 }
 
@@ -30,16 +31,18 @@ enum Derived {
 #[derive(Default)]
 pub(super) struct Pause(Mutex<Derived>);
 
-/// What a refused write is told. The status line of `lastdb status` says the same.
-pub(crate) fn refusal(unknown: &str) -> String {
+/// What a refused write is told. `what` names what the database waits at and, when its frame
+/// says one, the LastDB version it needs beside this one. The status line of `lastdb status`
+/// says the same.
+pub(crate) fn refusal(what: &str) -> String {
     format!(
-        "Upgrade LastDB: this database is paused at `{unknown}`, which this LastDB does not understand. Reads continue; writes are refused until LastDB is upgraded."
+        "Upgrade LastDB: this database is paused at {what}. Reads continue; writes are refused until LastDB is upgraded."
     )
 }
 
 impl DatabaseAuthor {
-    /// Record what the sync code just derived: `Some` names what this build does not
-    /// understand on a stream that holds the whole database, `None` says nothing waits.
+    /// Record what the sync code just derived: `Some` says what this build does not
+    /// understand on a stream that holds the whole database and why, `None` says nothing waits.
     pub(crate) fn set_paused(&self, unknown: Option<String>) {
         *self.pause.0.lock().unwrap_or_else(PoisonError::into_inner) =
             unknown.map_or(Derived::Clear, Derived::Paused);

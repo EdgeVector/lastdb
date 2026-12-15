@@ -9,7 +9,7 @@ import time
 import urllib.error
 import urllib.request
 
-from frame_view import segment_frames, view
+from frame_view import segment_frames, view, views
 from record_runs import require
 
 # Presigned store GETs (segment blobs, manifests, named files) can answer a bare 5xx; relay_post
@@ -35,7 +35,10 @@ def store_download(url, headers, label, timeout=120):
 
 def segment_lines(blob):
     """The signed entries a log segment's bytes hold: the frames, each after its length."""
-    return [view(frame) for frame in segment_frames(blob)]
+    found = views(segment_frames(blob))
+    if any(one is None for one in found):
+        raise ValueError("a log segment holds bytes that are no signed frame")
+    return found
 
 
 def segment_blob(segment):
@@ -49,13 +52,14 @@ def stored_items(directory):
     """The items a reference relay stream directory holds, ascending by key: `(key, value)`. An
     item is a signed entry stored at its seq, or a segment item stored at its last seq."""
     found = [(int(path.stem), path) for path in directory.glob("*.json") if path.stem.isdigit()]
-    items = []
+    rows = []
     for key, path in sorted(found):
         try:
-            items.append((key, stored_row(json.loads(path.read_text()))))
+            rows.append((key, json.loads(path.read_text())))
         except FileNotFoundError:
             continue
-    return items
+    views([row["entry"] for _key, row in rows if isinstance(row.get("entry"), str)])  # one read for all of them
+    return [(key, stored_row(row)) for key, row in rows]
 
 
 def stored_row(row):
@@ -95,6 +99,7 @@ def expand_read(entries):
     """The entries of a `log/read` answer as views, with each segment item replaced by the entries
     its blob holds, fetched from the item's `url` with its `headers`."""
     found = []
+    views([item for item in entries if isinstance(item, str)])  # one read for all of them
     for item in entries:
         if isinstance(item, str):
             found.append(view(item))

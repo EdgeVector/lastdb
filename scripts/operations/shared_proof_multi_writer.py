@@ -13,10 +13,9 @@ import time
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from frame_view import author, data_body, text_of, with_bad_signature
+from frame_view import sign_data, text_of, with_bad_signature
 from personal_proof_trim import relay_post
 from shared_database_proof import (
     Member, SCHEMA, cli, converge, definition, dump, enroll_publisher, held, require, wait,
@@ -129,8 +128,8 @@ def bad_sig_and_expiry(args, owner, a, b, reader, restored, joined_writer, expir
     # An entry is its frame, and a relay verifies a frame as it receives it: a frame of A on a new
     # stream, with one bit of its signature changed, is refused and no stream starts.
     bad_device = secrets.token_hex(32)
-    key = Ed25519PrivateKey.from_private_bytes((a.node.home / "identity.key").read_bytes())
-    honest = author(key, "log.data", a.db, bad_device, 1, "0" * 64, now_ms(), [], data_body(secrets.token_bytes(64)))
+    key = (a.node.home / "identity.key").read_bytes()
+    honest = sign_data(key, a.db, bad_device, 1, "0" * 64, now_ms(), [], secrets.token_bytes(64))
     base_signer = signer(a, a.db)
     bad_signer = SimpleNamespace(
         name=base_signer.name, node=base_signer.node, database=base_signer.database,
@@ -205,8 +204,8 @@ def sign_deferred_missing_schema_entry(owner, member, device_hex, seen_heads, ti
     bound = bytes.fromhex(member.db) + bytes.fromhex(member.key) + bytes.fromhex(device_hex) + struct.pack(">Q", 1)
     nonce = secrets.token_bytes(12)
     sealed = b"\x01" + nonce + AESGCM(read_key).encrypt(nonce, plain_body, bound)
-    key = Ed25519PrivateKey.from_private_bytes((member.node.home / "identity.key").read_bytes())
-    frame = author(key, "log.data", member.db, device_hex, 1, "0" * 64, time_ms, seen_heads, data_body(sealed))
+    key = (member.node.home / "identity.key").read_bytes()
+    frame = sign_data(key, member.db, device_hex, 1, "0" * 64, time_ms, seen_heads, sealed)
     return frame, hashlib.sha256(frame).hexdigest()
 
 
@@ -228,10 +227,9 @@ def deferred_bad_sig_reclaim(args, owner, a, b, reader, restored):
     seq1, entry1_hash = sign_deferred_missing_schema_entry(
         owner, a, deferred_device, template["seen_heads"], time_ms,
     )
-    key = Ed25519PrivateKey.from_private_bytes((a.node.home / "identity.key").read_bytes())
-    bad_seq2 = with_bad_signature(author(
-        key, "log.data", a.db, deferred_device, 2, entry1_hash, time_ms + 1, template["seen_heads"],
-        data_body(secrets.token_bytes(64)),
+    key = (a.node.home / "identity.key").read_bytes()
+    bad_seq2 = with_bad_signature(sign_data(
+        key, a.db, deferred_device, 2, entry1_hash, time_ms + 1, template["seen_heads"], secrets.token_bytes(64),
     ))
     deferred_signer = SimpleNamespace(
         name=base_signer.name, node=base_signer.node, database=base_signer.database,

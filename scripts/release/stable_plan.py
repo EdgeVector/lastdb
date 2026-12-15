@@ -66,8 +66,9 @@ def make(output):
     match = re.search(r'^\s*version "(\d+)\.(\d+)\.(\d+)"', base64.b64decode(formula["content"]).decode(), re.M)
     if match is None:
         raise ValueError("The stable formula has no explicit numeric version")
-    from stable_versions import choose
-    version = choose(".".join(match.groups()), source, os.environ["GITHUB_RUN_ID"])
+    from stable_versions import choose, source_floor
+    floor = source_floor(_capture(["git", "rev-parse", "--show-toplevel"]).strip())
+    version = choose(".".join(match.groups()), source, os.environ["GITHUB_RUN_ID"], floor)
     plan = {"repository": "EdgeVector/lastdb", "source": source, "version": version,
             "base": os.environ.get("BASE_SHA") or _capture(["git", "rev-parse", "HEAD^"]).strip(),
             "tag": "v" + version, "publish": publish, "event_name": event,

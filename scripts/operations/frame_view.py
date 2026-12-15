@@ -1,24 +1,53 @@
 """Signed log entries as the proofs read them: a frame, and a view of its fields.
 
-An entry is its frame (`contracts/mutation_log/src/frame.rs`):
+This file holds no definition of a frame. The layout of a frame is in
+`contracts/mutation_log/src/frame.rs`, and the proofs read and sign frames with the product's own
+code: `reference_relay frames` (`reference_relay/src/frames.rs`). `view` sends frames to that
+program and returns what it read; `sign_data` asks it for one signed data entry, for the proofs
+that put an entry on a relay themselves.
 
-    signer(32) | signature(64) | label | 0x00 | database(32) | stream(32) | seq(8) | prev(32)
-    | time(8) | n(2) | n x seen(32) | body
-
-In JSON it is the base64url text of the frame, without padding. The entry id is SHA-256 of the
-frame. `view` reads a frame into a dict for the checks of a proof; the frame is the thing a proof
-sends, and `view(...)["frame"]` holds its text. `author` signs a frame, for the proofs that put
-an entry on a relay themselves.
+In JSON an entry is the base64url text of its frame, without padding. `view(...)["frame"]` holds
+that text. What stays here is not about frames: the text form, the list of frames in a log
+segment, and where the program is.
 """
 import base64
-import hashlib
+import json
+import os
+from pathlib import Path
 import struct
+import subprocess
 
-LABELS = {"log.create": "birth", "log.grant": "grant", "log.data": "data", "log.proposal": "data",
-          "log.heads": "heads", "log.snapshot": "snapshot"}
-ROLES = ("read", "submit", "write")
-ZERO = "0" * 64
-FLAG_FILE, FLAG_PROPOSAL = 0x01, 0x02
+ROOT = Path(__file__).resolve().parents[2]
+TOOL_ENV = "LASTDB_FRAME_TOOL"
+# A frame fits in one relay request. Longer bytes (a sealed file) are not sent to the program.
+MAX_FRAME_BYTES = 6 * 1024 * 1024
+_tool = None
+_seen = {}
+
+
+def use_tool(binary):
+    """Read and sign frames with this `reference_relay` binary (a proof that starts a relay names its binary)."""
+    global _tool
+    _tool = Path(binary)
+
+
+def _program():
+    named = os.environ.get(TOOL_ENV)
+    candidates = [Path(named)] if named else []
+    candidates += [_tool] if _tool else []
+    candidates += [ROOT / "target" / "debug" / "reference_relay", ROOT / "target" / "release" / "reference_relay"]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    raise RuntimeError(f"no reference_relay binary to read frames with: set {TOOL_ENV} or build reference_relay")
+
+
+def _ask(request):
+    done = subprocess.run([str(_program()), "frames"], input=json.dumps(request).encode(), capture_output=True,
+                          timeout=300, check=False)
+    if done.returncode != 0:
+        raise RuntimeError(f"reference_relay frames failed: {done.stderr.decode(errors='replace').strip()}")
+    return json.loads(done.stdout)
 
 
 def text_of(frame):
@@ -31,103 +60,39 @@ def frame_of(text):
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
-class _Reader:
-    def __init__(self, raw):
-        self.raw, self.at = raw, 0
-
-    def take(self, count):
-        if self.at + count > len(self.raw):
-            raise ValueError("a frame ends before its fields")
-        found = self.raw[self.at:self.at + count]
-        self.at += count
-        return found
-
-    def hex32(self):
-        return self.take(32).hex()
-
-    def u64(self):
-        return struct.unpack(">Q", self.take(8))[0]
-
-    def u16(self):
-        return struct.unpack(">H", self.take(2))[0]
-
-    def rest(self):
-        found = self.raw[self.at:]
-        self.at = len(self.raw)
-        return found
-
-
-def _body(label, reader, signer):
-    if label == "log.create":
-        return {"db_salt": reader.hex32()}
-    if label == "log.grant":
-        grantee = reader.hex32()
-        role, until_ms, renew = reader.take(1)[0], reader.u64(), reader.u64()
-        return {"grantee": "any" if grantee == ZERO else grantee, "role": ROLES[role], "until_ms": until_ms,
-                "renew_until_ms": renew or None}
-    if label == "log.data":
-        flags = reader.take(1)[0]
-        file = reader.hex32() if flags & FLAG_FILE else None
-        proposal = reader.hex32() if flags & FLAG_PROPOSAL else None
-        return {"stream": "direct", "file": {"sha256": file} if file else None, "incorporated_from": proposal,
-                "sealed_bytes": len(reader.rest())}
-    if label == "log.proposal":
-        return {"stream": "proposal", "file": None, "one_time_public": reader.hex32(),
-                "sealed_bytes": len(reader.rest())}
-    if label == "log.heads":
-        return {"heads": [{"device_id": reader.hex32(), "writer_seq": reader.u64(), "entry_hash": reader.hex32()}
-                          for _ in range(reader.u16())]}
-    if label == "log.snapshot":
-        manifest, size = reader.hex32(), reader.u64()
-        through = [{"node_key": reader.hex32(), "device_id": reader.hex32(), "writer_seq": reader.u64(),
-                    "entry_hash": reader.hex32(), "order": reader.u64()} for _ in range(reader.u16())]
-        for position in through:
-            position["own"] = position["node_key"] == signer
-        return {"manifest_sha256": manifest, "manifest_bytes": size, "through": through}
-    reader.rest()
-    return {}
+def views(entries):
+    """What each entry is, from its frame (bytes) or its JSON text: a dict of its fields, or None for
+    bytes that are no frame whose signature verifies. One call of the program reads all of them, and a
+    frame is read once."""
+    texts = [entry if isinstance(entry, str) else text_of(bytes(entry)) if len(entry) <= MAX_FRAME_BYTES else None
+             for entry in entries]
+    fresh = sorted({text for text in texts if text is not None and text not in _seen})
+    answers = dict(zip(fresh, _ask({"view": fresh}))) if fresh else {}
+    _seen.update((text, found) for text, found in answers.items() if found is not None)
+    return [dict(_seen[text]) if text in _seen else None for text in texts]
 
 
 def view(entry):
-    """The fields of one entry, from its frame (bytes) or its JSON text. The signature is not
-    checked here: the relay and the node check it."""
-    frame = frame_of(entry) if isinstance(entry, str) else bytes(entry)
-    reader = _Reader(frame)
-    signer, signature = reader.hex32(), reader.take(64)
-    end = frame.index(b"\x00", reader.at)
-    label = frame[reader.at:end].decode()
-    reader.at = end + 1
-    found = {"label": label, "kind": LABELS.get(label, label), "node_key": signer, "database_id": reader.hex32(),
-             "device_id": reader.hex32(), "writer_seq": reader.u64(), "prev_hash": reader.hex32(),
-             "time": reader.u64()}
-    found["lamport"] = found["time"]
-    found["seen_heads"] = [reader.hex32() for _ in range(reader.u16())]
-    found.update(_body(label, reader, signer))
-    if reader.at != len(frame):
-        raise ValueError(f"bytes follow the body of a {label} frame")
-    found.update(frame=text_of(frame), frame_bytes=len(frame), id=hashlib.sha256(frame).hexdigest(),
-                 signature=signature.hex())
+    """The fields of one entry, from its frame (bytes) or its JSON text."""
+    (found,) = views([entry])
+    if found is None:
+        raise ValueError("these bytes are no signed frame")
     return found
 
 
-def author(key, label, database, stream, seq, prev, time_ms, seen, body):
-    """Sign one frame with `key` (an Ed25519 private key). Returns its bytes."""
-    from cryptography.hazmat.primitives import serialization
-    signer = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-    cited = sorted(bytes.fromhex(one) for one in seen)
-    signed = (label.encode() + b"\x00" + bytes.fromhex(database) + bytes.fromhex(stream) + struct.pack(">Q", seq)
-              + bytes.fromhex(prev) + struct.pack(">QH", time_ms, len(cited)) + b"".join(cited) + body)
-    return signer + key.sign(signed) + signed
-
-
-def data_body(sealed, file=None, proposal=None):
-    """The body of a `log.data` frame."""
-    flags = (FLAG_FILE if file else 0) | (FLAG_PROPOSAL if proposal else 0)
-    return bytes([flags]) + bytes.fromhex(file or "") + bytes.fromhex(proposal or "") + sealed
+def sign_data(key, database, stream, seq, prev, time_ms, seen, sealed, file=None, proposal=None):
+    """Sign one direct data entry with `key` (the 32 bytes of an Ed25519 private key) at one place
+    of a stream. Returns the bytes of its frame."""
+    answer = _ask({"sign_data": {
+        "signing_key": bytes(key).hex(), "database": database, "stream": stream, "seq": seq, "prev": prev,
+        "time": time_ms, "seen": list(seen), "sealed": text_of(sealed), "file": file, "proposal": proposal,
+    }})
+    return frame_of(answer["frame"])
 
 
 def with_bad_signature(frame):
-    """The same frame with one bit of its signature changed: no relay and no node accepts it."""
+    """The same frame with one bit changed, so its signature does not verify: no relay and no node
+    accepts it."""
     raw = bytearray(frame)
     raw[40] ^= 0x01
     return bytes(raw)
@@ -146,15 +111,10 @@ def segment_frames(blob):
 
 
 def _views(frames):
-    found = []
-    for frame in frames:
-        try:
-            one = view(frame)
-        except (ValueError, IndexError, struct.error):
-            return []
-        if one["label"] not in LABELS:
-            return []
-        found.append(one)
+    """The views of `frames`, or none when one of them is no frame this build understands."""
+    found = views(frames)
+    if any(one is None or one["kind"] == "not_understood" for one in found):
+        return []
     return found
 
 
@@ -162,7 +122,6 @@ def entries_in(data):
     """The views of the signed entries that some bytes hold: a stored row of a relay, a `log/read`
     answer, the bytes of a log segment, or one frame. Other bytes (a sealed file, a manifest, a
     segment item) hold none."""
-    import json
     try:
         loaded = json.loads(data)
     except ValueError:

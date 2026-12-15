@@ -196,6 +196,23 @@ impl CloudSyncTracker {
         }
     }
 
+    /// The LastDB versions this node saw on the streams of one database, with its own, as the
+    /// turn just read them. A database with no stream read and nothing else to report gets no
+    /// entry here.
+    pub(crate) fn record_versions(
+        &self,
+        database_id: &str,
+        versions: lastdb_api::StatusVersions,
+        owned: bool,
+    ) {
+        let mut guard = self.lock();
+        if !versions.streams.is_empty() || guard.databases.contains_key(database_id) {
+            let entry = guard.databases.entry(database_id.to_owned()).or_default();
+            entry.owned = owned;
+            entry.versions = Some(versions);
+        }
+    }
+
     /// The snapshot of the database `database_id` that this node just published or installed.
     pub(crate) fn record_snapshot(&self, database_id: &str, snapshot: SnapshotStatus) {
         self.lock().maintenance(database_id).snapshot = snapshot;

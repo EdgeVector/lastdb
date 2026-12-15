@@ -1,21 +1,24 @@
 //! Print the byte vectors of the unified protocol
 //! (`contracts/mutation_log/vectors/protocol.json`): one frame for each of the six log labels
-//! (two for `log.grant`), one frame of a label this build does not know, the database id and
-//! the fixed stream names. The keys are fixed and Ed25519 signing is deterministic, so the
+//! (two for `log.grant`), one frame of a label this build does not know, one frame of a known
+//! label that needs a LastDB newer than every build, the database id and the fixed stream
+//! names. Every frame carries `needs` from the table of this crate and one fixed `written_by`. The keys are fixed and Ed25519 signing is deterministic, so the
 //! output never changes.
 //!
 //! The Contract documents job of `ci-required` runs this and compares the output with the
 //! committed file byte for byte. Before it prints, the program reads every frame back with
 //! `read_frame`: the signature verifies over the bytes, the entry id is `SHA-256(frame)`, the
 //! header and the body are the ones that were signed, the typed entry fills for every known
-//! label, and a frame with one changed byte does not verify.
+//! label, a frame that needs a newer LastDB reads as not understood, and a frame with one
+//! changed byte does not verify.
 
 use app_identity_crypto::{hex_lower, SigningKey};
 use mutation_log::{
     author_creation, author_frame, check_creation, database_id, entry_id, grant_renewing,
-    grant_until, label, read_frame, verify_labelled, DatabaseId, DeviceHead, DeviceId, EntryHash,
-    FrameBody, FrameHeader, Grantee, Hex32, LogLabel, NodeKey, Role, SnapshotBody, SnapshotThrough,
-    StreamId, CREATION_STREAM, SNAPSHOT_STREAM,
+    grant_until, label, needs, read_frame, reads, verify_labelled, DatabaseId, DeviceHead,
+    DeviceId, EntryHash, FrameBody, FrameHeader, Grantee, Hex32, LogLabel, NodeKey, Role,
+    SnapshotBody, SnapshotThrough, StreamId, Version, CREATION_STREAM, FIRST_UNIFIED_VERSION,
+    SNAPSHOT_STREAM,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -34,7 +37,17 @@ const TIME: u64 = 1_800_000_000_000;
 const UNTIL: u64 = 1_900_000_000_000;
 const RENEW_UNTIL: u64 = 2_000_000_000_000;
 /// The length of the header before the cited ids.
-const HEADER_FIXED: usize = 32 + 32 + 8 + 32 + 8 + 2;
+const HEADER_FIXED: usize = 32 + 32 + 8 + 32 + 8 + Version::BYTES + Version::BYTES + 2;
+/// The `written_by` of every vector frame: the vectors do not change with the build.
+const WRITTEN_BY: Version = FIRST_UNIFIED_VERSION;
+/// A `needs` one minor version above the first: what a later LastDB would write.
+const LATER: Version = Version::new(
+    FIRST_UNIFIED_VERSION.major,
+    FIRST_UNIFIED_VERSION.minor + 1,
+    0,
+);
+/// A `needs` that no build reaches, so the vector reads the same on every build.
+const NEVER: Version = Version::new(u16::MAX, 0, 0);
 
 struct Signer {
     key: SigningKey,
@@ -61,6 +74,8 @@ struct Change<'a> {
     seq: u64,
     prev: EntryHash,
     time: u64,
+    /// `None`: the table value of the label.
+    needs: Option<Version>,
     seen: Vec<EntryHash>,
     body: FrameBody,
 }
@@ -81,6 +96,10 @@ impl Vectors {
             seq: change.seq,
             prev: change.prev,
             time: change.time,
+            needs: change.needs.unwrap_or_else(|| {
+                needs(LogLabel::parse(change.body.label()).expect("a vector label is known"))
+            }),
+            written_by: WRITTEN_BY,
             seen: change.seen,
         };
         let frame = author_frame(&change.signer.key, &header, &change.body)
@@ -89,10 +108,21 @@ impl Vectors {
         let read = read_frame(&frame).expect("a vector frame verifies and reads");
         assert!(read.id == entry_id(&frame), "{}: entry id", change.name);
         assert!(read.header == header, "{}: header", change.name);
-        assert!(read.body == change.body, "{}: body", change.name);
+        // A frame that needs a newer LastDB than this build reads as not understood, whatever
+        // its label: its body is the bytes after the header.
+        let understood = change.body.understood() && reads(header.needs);
+        if reads(header.needs) {
+            assert!(read.body == change.body, "{}: body", change.name);
+        } else {
+            assert!(
+                matches!(&read.body, FrameBody::NotUnderstood { label, .. } if label == change.body.label()),
+                "{}: a frame that needs a newer LastDB reads as not understood",
+                change.name
+            );
+        }
         assert!(
             mutation_log::SignedEntry::from_frame(&frame)
-                .is_ok_and(|entry| entry.understood() == change.body.understood()),
+                .is_ok_and(|entry| entry.understood() == understood),
             "{}: typed entry",
             change.name
         );
@@ -115,6 +145,8 @@ impl Vectors {
             "seq": header.seq,
             "prev": header.prev.to_hex(),
             "time": header.time,
+            "needs": header.needs.to_string(),
+            "written_by": header.written_by.to_string(),
             "seen": header.seen.iter().map(Hex32::to_hex).collect::<Vec<_>>(),
             "body": hex_lower(body),
             "frame": hex_lower(&frame),
@@ -147,6 +179,7 @@ fn grants_and_proposal(
         seq: 1,
         prev: Hex32::ZERO,
         time: 1,
+        needs: None,
         seen: Vec::new(),
         body: FrameBody::Create {
             salt: vectors.creation,
@@ -159,6 +192,7 @@ fn grants_and_proposal(
         seq: 1,
         prev: Hex32::ZERO,
         time: TIME,
+        needs: None,
         seen: vec![create],
         body: FrameBody::Grant(grant_renewing(
             Grantee::Member(member.public),
@@ -174,6 +208,7 @@ fn grants_and_proposal(
         seq: 2,
         prev: grant,
         time: TIME + 1,
+        needs: None,
         seen: Vec::new(),
         body: FrameBody::Grant(grant_until(Grantee::Any, Role::Read, UNTIL)),
     });
@@ -184,6 +219,7 @@ fn grants_and_proposal(
         seq: 1,
         prev: Hex32::ZERO,
         time: TIME + 2,
+        needs: None,
         seen: vec![grant],
         body: FrameBody::Proposal {
             one_time_public: ONE_TIME_PUBLIC,
@@ -193,7 +229,8 @@ fn grants_and_proposal(
     (public, proposal)
 }
 
-/// An owner write, the owner's heads, a snapshot and a label this build does not know.
+/// An owner write, the owner's heads, a snapshot, a label this build does not know and a known
+/// label that needs a newer LastDB.
 fn owner_changes(
     vectors: &mut Vectors,
     owner: &Signer,
@@ -208,6 +245,7 @@ fn owner_changes(
         seq: 3,
         prev: public,
         time: TIME + 3,
+        needs: None,
         seen: vec![proposal],
         body: FrameBody::Data {
             file: Some(FILE_BLOB),
@@ -222,6 +260,7 @@ fn owner_changes(
         seq: 4,
         prev: data,
         time: TIME + 4,
+        needs: None,
         seen: vec![proposal],
         body: FrameBody::Heads(vec![DeviceHead {
             device_id: OWNER_STREAM,
@@ -253,6 +292,7 @@ fn owner_changes(
         seq: 1,
         prev: Hex32::ZERO,
         time: TIME + 5,
+        needs: None,
         seen: Vec::new(),
         body: FrameBody::Snapshot(SnapshotBody {
             manifest_sha256: MANIFEST,
@@ -260,18 +300,34 @@ fn owner_changes(
             through,
         }),
     });
-    vectors.sign(Change {
-        name: "a label this build does not know: it verifies, reads its header and has an id",
+    let future = vectors.sign(Change {
+        name: "a label this build does not know, with the needs of a later LastDB: it verifies, reads its header and has an id",
         signer: owner,
         stream: OWNER_STREAM,
         seq: 5,
         prev: heads,
         time: TIME + 6,
+        needs: Some(LATER),
         seen: Vec::new(),
         body: FrameBody::NotUnderstood {
             label: "log.future".to_owned(),
             body: b"not understood yet".to_vec(),
         },
+    });
+    vectors.sign(Change {
+        name: "a grant that needs a LastDB newer than every build: a known label that reads as not understood",
+        signer: owner,
+        stream: OWNER_STREAM,
+        seq: 6,
+        prev: future,
+        time: TIME + 7,
+        needs: Some(NEVER),
+        seen: Vec::new(),
+        body: FrameBody::Grant(grant_until(
+            Grantee::Member(member.public),
+            Role::Read,
+            UNTIL,
+        )),
     });
 }
 
@@ -317,7 +373,10 @@ fn main() {
         "rules": {
             "database_id": "SHA-256(\"id.database\" || 0x00 || owner(32) || salt(32))",
             "entry_id": "SHA-256(frame)",
-            "frame": "signer(32) || signature(64) || label || 0x00 || database(32) || stream(32) || seq(8) || prev(32) || time(8) || n(2) || n x seen(32) || body",
+            "frame": "signer(32) || signature(64) || label || 0x00 || database(32) || stream(32) || seq(8) || prev(32) || time(8) || needs(6) || written_by(6) || n(2) || n x seen(32) || body",
+            "needs": "the oldest LastDB that understands the change, from the one table of the contract; a reader older than it keeps the frame and reads it as a label it does not know",
+            "version": "major(2) || minor(2) || patch(2), big-endian",
+            "written_by": "the LastDB version of the build that signed; the creation carries the first version of the protocol so its bytes are the same on every build",
             "signature": "strict Ed25519 by signer over every byte of the frame after the signature",
         },
         "streams": {

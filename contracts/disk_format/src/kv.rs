@@ -97,6 +97,10 @@ manifest_consts! {
     /// that this build does not understand (`share/held/<signer>:<stream>`). The stream waits
     /// at that frame while a row is there and the build does not understand it.
     pub const SIGNED_LOG_SHARE_HELD_PREFIX: &str = "share/held/";
+    /// `signed-log:` sub-prefix storing, by stream, the LastDB versions this node saw in the
+    /// entries it read of that stream (`share/versions/<signer>:<stream>`): 12 bytes, the
+    /// highest `needs` and then the `written_by` of the newest entry.
+    pub const SIGNED_LOG_SHARE_VERSIONS_PREFIX: &str = "share/versions/";
     /// The two values of a `share/decided/<proposal hash>` row: the row is this text, not JSON.
     pub const SHARE_DECIDED_PUBLISHED: &str = "published";
     pub const SHARE_DECIDED_NOT_ACCEPTED: &str = "not_accepted";

@@ -11,8 +11,9 @@
 //!   (a frame that does not verify is none), a seq that is not the one in the file name, a gap, a
 //!   first entry that does not follow the floor, or a `prev_hash` that is not the hash of the
 //!   entry before it. It also lists the file digests that stored data entries name and the
-//!   manifests that stored `snapshot` entries name, and every stored entry of a label this build
-//!   does not know (`not_understood`), with the label as the frame reader gives it. A segment item (a row keyed at its last seq
+//!   manifests that stored `snapshot` entries name, and every stored entry this build does not
+//!   understand (`not_understood`): one of a label it does not know, or one of a known label
+//!   that needs a newer LastDB (`known_label`, `needs`), with the label as the frame reader gives it. A segment item (a row keyed at its last seq
 //!   that names a blob under `DATA_DIR/blobs/`) is read as the entries its blob holds, and its
 //!   blob counts as a named file.
 //! - `entry_audit chain` reads `{"floor": null | {"seq", "hash"}, "entries": [...]}` on stdin
@@ -64,6 +65,8 @@ fn describe(entry: &SignedEntry) -> Value {
         "hash": entry.id().to_hex(),
         "kind": kind_name(entry),
         "frame_bytes": entry.frame().len(),
+        "needs": header.needs.to_string(),
+        "written_by": header.written_by.to_string(),
     });
     match entry {
         SignedEntry::Data { body, .. } => {
@@ -243,6 +246,11 @@ fn disk(data_dir: &Path) -> Result<Value, String> {
                             "seq": seq,
                             "label": label,
                             "hash": entry.id().to_hex(),
+                            // True for a label this build knows: the entry is not understood
+                            // only because it needs a newer LastDB than this build.
+                            "known_label": mutation_log::LogLabel::parse(label).is_some(),
+                            "needs": entry.header().needs.to_string(),
+                            "written_by": entry.header().written_by.to_string(),
                         })),
                         _ => {}
                     }

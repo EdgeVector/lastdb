@@ -40,6 +40,8 @@ mod incorporate_publish;
 mod personal;
 #[cfg(feature = "proof-future-label")]
 mod proof_future;
+#[cfg(feature = "proof-future-label")]
+pub(crate) use proof_future::needs_raised as proof_needs_raised;
 mod proposal;
 mod publish_state;
 mod record_files;

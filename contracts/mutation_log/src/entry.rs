@@ -16,13 +16,15 @@
 //! | [`EntryHeader::device_id`] | `stream` |
 //! | [`EntryHeader::writer_seq`], [`EntryHeader::prev_hash`] | `seq`, `prev` |
 //! | [`EntryHeader::time`] | `time`, the one clock of an entry |
+//! | [`EntryHeader::needs`], [`EntryHeader::written_by`] | `needs`, `written_by` |
 //! | [`EntryHeader::seen_heads`] | `seen` |
 //! | [`SignedEntry::Birth`] | `log.create`; the owner is the signer |
 //! | [`SignedEntry::Data`] with [`StreamKind::Direct`] | `log.data`; the payload is the sealed bytes |
 //! | [`SignedEntry::Data`] with [`StreamKind::Proposal`] | `log.proposal`; the payload is `one_time_public(32) ‖ sealed` |
 //! | [`DataBody::incorporated_from`] | the entry id of the accepted proposal |
 //!
-//! A frame of a label this build does not know verifies and reads as
+//! A frame of a label this build does not know, or of any label with a `needs` newer than this
+//! build, verifies and reads as
 //! [`SignedEntry::NotUnderstood`]: its header is typed, its body is only the bytes of the frame.
 //! A holder checks its signature and its chain link, keeps and passes on its exact bytes, and
 //! applies nothing of it ([`SignedEntry::understood`]).
@@ -39,6 +41,7 @@ use crate::frame_body::FrameBody;
 use crate::ids::{DatabaseId, DeviceId, EntryHash, Hex32, NodeKey};
 use crate::kinds::{EntryKind, Grantee, Role, StreamKind};
 use crate::unified::FrameError;
+use crate::versions::{reads, Version};
 
 pub use crate::snapshot_body::{SnapshotBody, SnapshotThrough};
 
@@ -66,6 +69,12 @@ pub struct EntryHeader {
     /// The one clock of an entry: the order value, a time in milliseconds. It is above the
     /// previous entry of the stream and every cited entry, and below [`crate::LAMPORT_LIMIT`].
     pub time: u64,
+    /// The oldest LastDB that understands the entry. An entry that needs a newer LastDB than
+    /// this build reads as [`SignedEntry::NotUnderstood`], whatever its label.
+    pub needs: Version,
+    /// The LastDB version of the build that signed the entry. It is shown in readouts and is
+    /// never a basis for access.
+    pub written_by: Version,
     /// The ids of the entries this entry cites, ascending.
     pub seen_heads: Vec<EntryHash>,
     id: EntryHash,
@@ -185,8 +194,9 @@ pub enum SignedEntry {
         /// The body.
         body: SnapshotBody,
     },
-    /// A frame of a label this build does not know. Its signature verified and its header is
-    /// read; its body is not. The bytes of the frame are kept as received.
+    /// A frame of a label this build does not know, or one that needs a newer LastDB than this
+    /// build. Its signature verified and its header is read; its body is not. The bytes of the
+    /// frame are kept as received.
     NotUnderstood {
         /// The header.
         header: EntryHeader,
@@ -231,6 +241,8 @@ impl SignedEntry {
             writer_seq: frame.header.seq,
             prev_hash: frame.header.prev,
             time: frame.header.time,
+            needs: frame.header.needs,
+            written_by: frame.header.written_by,
             seen_heads: frame.header.seen,
             id: frame.id,
             frame: bytes,
@@ -283,13 +295,16 @@ impl SignedEntry {
         }
     }
 
-    /// True when this build applies the entry: it is of one of the six log labels. `false` for
-    /// a frame of a label this build does not know. A holder keeps such a frame and applies
-    /// nothing at or after it on its stream until a build that knows the label reads it.
+    /// True when this build applies the entry: it is of one of the six log labels and needs
+    /// no newer LastDB than this build. `false` for a frame of a label this build does not
+    /// know and for one that needs a newer LastDB. A holder keeps such a frame and applies
+    /// nothing at or after it on its stream until a build that understands it reads it.
     #[must_use]
     pub fn understood(&self) -> bool {
         match self {
-            Self::NotUnderstood { label, .. } => applied_extra_label(label),
+            Self::NotUnderstood { header, label } => {
+                reads(header.needs) && applied_extra_label(label)
+            }
             _ => true,
         }
     }
@@ -298,9 +313,18 @@ impl SignedEntry {
     #[must_use]
     pub fn not_understood_label(&self) -> Option<&str> {
         match self {
-            Self::NotUnderstood { label, .. } if !applied_extra_label(label) => Some(label),
+            Self::NotUnderstood { label, .. } if !self.understood() => Some(label),
             _ => None,
         }
+    }
+
+    /// The LastDB version the entry needs, when that is newer than this build: the version to
+    /// name when the holder says "upgrade LastDB". `None` for an entry this build is new
+    /// enough for.
+    #[must_use]
+    pub fn needs_newer(&self) -> Option<Version> {
+        let needs = self.header().needs;
+        (!reads(needs)).then_some(needs)
     }
 
     /// Read an entry from its JSON string form: the frame in base64url without padding.
