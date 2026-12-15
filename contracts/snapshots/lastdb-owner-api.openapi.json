@@ -43,19 +43,11 @@
         "additionalProperties": true,
         "description": "`POST /api/v2/admin/shed` reply body.",
         "properties": {
-          "ok": {
-            "type": "boolean"
-          },
           "shed": {
             "$ref": "#/components/schemas/ShedOutcome"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "shed"
         ],
         "type": "object"
@@ -400,9 +392,6 @@
           "namespace": {
             "type": "string"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "resolution": {
             "enum": [
               "register",
@@ -419,14 +408,9 @@
           },
           "schema_name": {
             "type": "string"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "app_id",
           "namespace",
           "schema",
@@ -554,17 +538,9 @@
         "properties": {
           "app": {
             "type": "string"
-          },
-          "ok": {
-            "type": "boolean"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "app"
         ],
         "type": "object"
@@ -1233,19 +1209,11 @@
           "app": {
             "type": "string"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "removed": {
             "type": "boolean"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "app",
           "removed"
         ],
@@ -1306,6 +1274,7 @@
             "type": "string"
           },
           "user_hash": {
+            "description": "The owner hash of this node: an upgrade checks that the new daemon serves the same owner.",
             "type": "string"
           },
           "user_id": {
@@ -1359,22 +1328,14 @@
           "error": {
             "type": "string"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "ready": {
             "type": "boolean"
           },
           "report": {
             "$ref": "#/components/schemas/BackupReport"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "ready"
         ],
         "type": "object"
@@ -1388,17 +1349,9 @@
           },
           "nonce": {
             "type": "string"
-          },
-          "ok": {
-            "type": "boolean"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "database_id",
           "nonce"
         ],
@@ -1711,16 +1664,12 @@
           "environment": {
             "type": "string"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "remaining_cleared_cents": {
             "minimum": 0,
             "type": "integer"
           }
         },
         "required": [
-          "ok",
           "account_id",
           "environment",
           "credit_id",
@@ -1768,23 +1717,6 @@
           "version"
         ],
         "type": "object"
-      },
-      "Capability": {
-        "description": "A capability the node advertises on `/api/v2/health`, `/api/v2/version` and `/app/v6/version`. The\nlist is sorted; a newer node may name more.",
-        "oneOf": [
-          {
-            "enum": [
-              "atomic_owned_mutations_v1",
-              "compound_alternate_keys_v1",
-              "independent_hash_range_v1",
-              "named_schema_write_grants_v1",
-              "owned_app_schemas_v1",
-              "whole_database_create_retry_v1"
-            ],
-            "type": "string"
-          }
-        ],
-        "x-lastdb-open": true
       },
       "CasConflictDetail": {
         "additionalProperties": true,
@@ -1858,9 +1790,6 @@
             },
             "type": "array"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "schemas": {
             "items": {
               "$ref": "#/components/schemas/OpsSchemaRow"
@@ -1871,16 +1800,11 @@
             "minimum": 0,
             "type": "integer"
           },
-          "user_hash": {
-            "type": "string"
-          },
           "write_phases": {
             "$ref": "#/components/schemas/OpsWritePhases"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "uptime_secs",
           "calls",
           "schemas"
@@ -2185,9 +2109,6 @@
           "network_request": {
             "type": "boolean"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "recovery_phrase_file": {
             "type": "string"
           },
@@ -2201,7 +2122,6 @@
         },
         "required": [
           "schema",
-          "ok",
           "environment",
           "account_id",
           "home",
@@ -2234,9 +2154,6 @@
             "description": "Prod only: the command to run next, when a payment is required.",
             "type": "string"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "payment_required": {
             "description": "Prod only: whether prod cloud writes wait for a payment.",
             "type": "boolean"
@@ -2254,7 +2171,6 @@
           }
         },
         "required": [
-          "ok",
           "environment",
           "account_id",
           "credentials_saved",
@@ -2304,9 +2220,6 @@
             "description": "Prod only: the command to run next, when a payment is required.",
             "type": "string"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "payment_required": {
             "description": "Prod only: whether prod cloud writes wait for a payment.",
             "type": "boolean"
@@ -2332,7 +2245,6 @@
         },
         "required": [
           "schema",
-          "ok",
           "environment",
           "account_id",
           "home",
@@ -2380,9 +2292,6 @@
           "local_store_opened": {
             "type": "boolean"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "schema": {
             "description": "Always [`CREDENTIALS_RECOVERY_SCHEMA`].",
             "type": "string"
@@ -2390,7 +2299,6 @@
         },
         "required": [
           "schema",
-          "ok",
           "environment",
           "account_id",
           "device_id",
@@ -2422,9 +2330,6 @@
           "environment": {
             "type": "string"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "review_required": {
             "type": "boolean"
           },
@@ -2434,7 +2339,6 @@
           }
         },
         "required": [
-          "ok",
           "account_id",
           "environment",
           "configured",
@@ -2459,9 +2363,6 @@
           "environment": {
             "type": "string"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "origin_app": {
             "description": "The Origin App credited by a checkout. Absent on the portal and on a checkout without one.",
             "type": "string"
@@ -2471,7 +2372,6 @@
           }
         },
         "required": [
-          "ok",
           "account_id",
           "environment",
           "url"
@@ -2491,9 +2391,6 @@
           "destination": {
             "type": "string"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "peak_memory_bytes": {
             "description": "The peak resident memory of the restore, where the system reports it; null elsewhere.",
             "oneOf": [
@@ -2508,7 +2405,6 @@
           }
         },
         "required": [
-          "ok",
           "databases",
           "peak_memory_bytes",
           "destination"
@@ -2596,19 +2492,11 @@
         "additionalProperties": true,
         "description": "`POST /api/v2/cloud/wake` reply body.",
         "properties": {
-          "ok": {
-            "type": "boolean"
-          },
           "restarting": {
             "type": "boolean"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "restarting"
         ],
         "type": "object"
@@ -2664,17 +2552,9 @@
         "properties": {
           "database": {
             "$ref": "#/components/schemas/DatabasesListItem"
-          },
-          "ok": {
-            "type": "boolean"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "database"
         ],
         "type": "object"
@@ -2744,17 +2624,9 @@
               "string",
               "null"
             ]
-          },
-          "ok": {
-            "type": "boolean"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "databases",
           "next_cursor"
         ],
@@ -3019,17 +2891,9 @@
           },
           "link": {
             "type": "string"
-          },
-          "ok": {
-            "type": "boolean"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "database_id",
           "link"
         ],
@@ -3042,15 +2906,11 @@
           "mutation_id": {
             "type": "string"
           },
-          "ok": {
-            "const": true
-          },
           "status": {
             "$ref": "#/components/schemas/PendingWriteState"
           }
         },
         "required": [
-          "ok",
           "mutation_id",
           "status"
         ],
@@ -3075,17 +2935,9 @@
         "properties": {
           "alternate_index": {
             "$ref": "#/components/schemas/AlternateIndexBody"
-          },
-          "ok": {
-            "type": "boolean"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "alternate_index"
         ],
         "type": "object"
@@ -3349,17 +3201,9 @@
         "properties": {
           "cleanup": {
             "$ref": "#/components/schemas/DbCleanupStatus"
-          },
-          "ok": {
-            "type": "boolean"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "cleanup"
         ],
         "type": "object"
@@ -3573,17 +3417,9 @@
         "properties": {
           "delete_ledger": {
             "$ref": "#/components/schemas/DeleteLedgerBody"
-          },
-          "ok": {
-            "type": "boolean"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "delete_ledger"
         ],
         "type": "object"
@@ -3597,17 +3433,9 @@
           },
           "native_flush": {
             "$ref": "#/components/schemas/DbNativeFlush"
-          },
-          "ok": {
-            "type": "boolean"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "durable",
           "native_flush"
         ],
@@ -3758,19 +3586,11 @@
           "native_disk": {
             "$ref": "#/components/schemas/DbNativeDisk"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "storage_diagnostics": {
             "$ref": "#/components/schemas/DbStorageDiagnostics"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "native_disk"
         ],
         "type": "object"
@@ -3882,19 +3702,11 @@
             },
             "type": "array"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "schema": {
-            "type": "string"
-          },
-          "user_hash": {
             "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "schema",
           "observed_hash_partitions",
           "next_cursor"
@@ -3911,9 +3723,6 @@
           "existing_records_may_expire": {
             "type": "boolean"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "retention_policy": {
             "oneOf": [
               {
@@ -3926,14 +3735,9 @@
           },
           "schema": {
             "type": "string"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "schema",
           "retention_policy",
           "anchor",
@@ -4069,19 +3873,11 @@
         "additionalProperties": true,
         "description": "`GET /api/v2/db/schemas` reply body.",
         "properties": {
-          "ok": {
-            "type": "boolean"
-          },
           "schema_storage": {
             "$ref": "#/components/schemas/DbSchemaStorageReport"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "schema_storage"
         ],
         "type": "object"
@@ -4156,13 +3952,9 @@
               "$ref": "#/components/schemas/DevKeyRowJson"
             },
             "type": "array"
-          },
-          "ok": {
-            "type": "boolean"
           }
         },
         "required": [
-          "ok",
           "environment",
           "keys"
         ],
@@ -4175,9 +3967,6 @@
           "environment": {
             "type": "string"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "prefix": {
             "type": "string"
           },
@@ -4189,7 +3978,6 @@
           }
         },
         "required": [
-          "ok",
           "prefix",
           "revoked",
           "removed_saved_key",
@@ -4251,9 +4039,6 @@
           "key_file": {
             "type": "string"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "prefix": {
             "type": "string"
           },
@@ -4262,7 +4047,6 @@
           }
         },
         "required": [
-          "ok",
           "saved",
           "key_file",
           "prefix",
@@ -4284,9 +4068,6 @@
           "key": {
             "type": "string"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "prefix": {
             "type": "string"
           },
@@ -4295,7 +4076,6 @@
           }
         },
         "required": [
-          "ok",
           "saved",
           "key",
           "prefix",
@@ -4410,22 +4190,14 @@
           "existed": {
             "type": "boolean"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "owner_app": {
             "type": "string"
           },
           "schema": {
             "type": "string"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "dropped",
           "existed"
         ],
@@ -4490,9 +4262,6 @@
           "environment": {
             "type": "string"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "origin_invoices_credited": {
             "minimum": 0,
             "type": "integer"
@@ -4511,7 +4280,6 @@
           }
         },
         "required": [
-          "ok",
           "account_id",
           "environment",
           "origin_referrals",
@@ -4718,12 +4486,6 @@
             "minimum": 0,
             "type": "integer"
           },
-          "capabilities": {
-            "items": {
-              "$ref": "#/components/schemas/Capability"
-            },
-            "type": "array"
-          },
           "extensions": {
             "items": {
               "$ref": "#/components/schemas/Extension"
@@ -4740,7 +4502,6 @@
         "required": [
           "status",
           "api_version",
-          "capabilities",
           "extensions",
           "instance_id"
         ],
@@ -6088,9 +5849,6 @@
           "environment": {
             "type": "string"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "prefix": {
             "type": "string"
           },
@@ -6106,7 +5864,6 @@
           "created_at",
           "delegate_key",
           "environment",
-          "ok",
           "prefix",
           "publish_key",
           "publisher_key"
@@ -6125,15 +5882,11 @@
               "$ref": "#/components/schemas/DevKeyRowJson"
             },
             "type": "array"
-          },
-          "ok": {
-            "type": "boolean"
           }
         },
         "required": [
           "environment",
-          "keys",
-          "ok"
+          "keys"
         ],
         "type": "object"
       },
@@ -6143,9 +5896,6 @@
         "properties": {
           "environment": {
             "type": "string"
-          },
-          "ok": {
-            "type": "boolean"
           },
           "prefix": {
             "type": "string"
@@ -6159,7 +5909,6 @@
         },
         "required": [
           "environment",
-          "ok",
           "prefix",
           "removed_saved_key",
           "revoked"
@@ -6403,19 +6152,11 @@
             "description": "The state of each alternate key, by marked field name. Empty when the schema has none.",
             "type": "object"
           },
-          "ok": {
-            "type": "boolean"
-          },
           "schema": {
             "$ref": "#/components/schemas/SchemaWithState"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "schema",
           "key_states"
         ],
@@ -6775,11 +6516,6 @@
         "additionalProperties": true,
         "description": "The primary key of a schema.",
         "properties": {
-          "allow_absent": {
-            "const": false,
-            "description": "Omitted when false. A primary key cannot allow an absent address.",
-            "type": "boolean"
-          },
           "kind": {
             "$ref": "#/components/schemas/SchemaRecordKeyKind"
           },
@@ -6833,13 +6569,11 @@
         "x-lastdb-open": true
       },
       "SchemaType": {
-        "description": "Stored schema layout. A declaration accepts only Hash and HashRange.",
+        "description": "Stored schema layout.",
         "oneOf": [
           {
             "enum": [
-              "Single",
               "Hash",
-              "Range",
               "HashRange"
             ],
             "type": "string"
@@ -6991,9 +6725,6 @@
               "null"
             ]
           },
-          "ok": {
-            "type": "boolean"
-          },
           "ready": {
             "type": "boolean"
           },
@@ -7002,14 +6733,9 @@
               "$ref": "#/components/schemas/SchemaListRow"
             },
             "type": "array"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "schemas",
           "next_cursor",
           "count",
@@ -7026,22 +6752,14 @@
         "additionalProperties": true,
         "description": "`POST /api/v2/schemas/seed-system` reply body.",
         "properties": {
-          "ok": {
-            "type": "boolean"
-          },
           "source": {
             "const": "system_seed"
           },
           "system_seed_schema": {
             "type": "string"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "system_seed_schema",
           "source"
         ],
@@ -7763,19 +7481,11 @@
         "additionalProperties": true,
         "description": "`GET /api/v2/status` reply body.",
         "properties": {
-          "ok": {
-            "type": "boolean"
-          },
           "status": {
             "$ref": "#/components/schemas/NodeStatusBody"
-          },
-          "user_hash": {
-            "type": "string"
           }
         },
         "required": [
-          "ok",
-          "user_hash",
           "status"
         ],
         "type": "object"
@@ -8842,12 +8552,6 @@
           "build": {
             "type": "string"
           },
-          "capabilities": {
-            "items": {
-              "$ref": "#/components/schemas/Capability"
-            },
-            "type": "array"
-          },
           "extensions": {
             "items": {
               "$ref": "#/components/schemas/Extension"
@@ -8856,16 +8560,11 @@
           },
           "instance_id": {
             "type": "string"
-          },
-          "ok": {
-            "type": "boolean"
           }
         },
         "required": [
-          "ok",
           "api_version",
           "build",
-          "capabilities",
           "extensions",
           "instance_id",
           "app_api_version"
@@ -10728,7 +10427,7 @@
             "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Liveness and protocol capabilities probe.",
+        "summary": "Liveness and protocol version probe.",
         "x-lastdb-reply": "HealthOkReply"
       }
     },
@@ -11174,7 +10873,7 @@
             "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Protocol version, build, capabilities, and extensions.",
+        "summary": "Protocol version, build, and extensions.",
         "x-lastdb-reply": "VersionReply"
       }
     }
