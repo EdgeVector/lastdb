@@ -1578,71 +1578,17 @@
       },
       "DatabasesSchema": {
         "additionalProperties": true,
-        "description": "The declared schema in the stored list form: fields is a list of names and each field's\ntype is in field_types. record_keys is required. A declaration does not carry\nidentity_hash, identity_hash_algo_version or owner_app_id: the node computes them.",
+        "description": "A declared schema. `fields` maps each field name to its type, key mark and description.\nrecord_keys is required; the layout follows from record_keys.primary.kind. A declaration\ndoes not carry the schema id, the field hashes or owner_app_id: the node computes them.\nThe schema id depends only on the name, the primary key, each field's name and type, and\nfile_required, so the same declaration gives the same id in this form as in the old list form.",
         "properties": {
           "descriptive_name": {
             "type": "string"
           },
-          "field_classifications": {
-            "additionalProperties": {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "type": "object"
-          },
-          "field_declarations": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          "field_descriptions": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          "field_hashes": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          "field_interest_categories": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          "field_keys": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/SchemaFieldKey"
-            },
-            "type": "object"
-          },
-          "field_types": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/SchemaFieldValueType"
-            },
-            "type": "object"
-          },
-          "field_versions": {
-            "additionalProperties": {
-              "format": "int64",
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "type": "object"
-          },
           "fields": {
-            "description": "The field names, each with an entry in field_types. Field names are nonempty and contain no whitespace, control characters, commas or colons; \"__record\" is reserved.",
-            "items": {
-              "type": "string"
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DeclaredField"
             },
-            "type": "array"
+            "description": "Each field by name. Field names are nonempty and contain no whitespace, control\ncharacters, commas or colons; \"__record\" is reserved.",
+            "type": "object"
           },
           "file_required": {
             "description": "Records carry a file. Omitted when false.",
@@ -1658,10 +1604,6 @@
           },
           "record_keys": {
             "$ref": "#/components/schemas/SchemaRecordKeys"
-          },
-          "schema_type": {
-            "$ref": "#/components/schemas/DeclaredSchemaType",
-            "description": "Optional; when omitted it is inferred from record_keys.primary.kind. Must match it."
           }
         },
         "required": [
@@ -1808,13 +1750,41 @@
         ],
         "x-lastdb-open": true
       },
-      "DeclaredSchemaType": {
-        "description": "The layout a declaration may name.",
-        "enum": [
-          "Hash",
-          "HashRange"
+      "DeclaredField": {
+        "additionalProperties": true,
+        "description": "One declared field.",
+        "properties": {
+          "classifications": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": {
+            "type": "string"
+          },
+          "interest_category": {
+            "type": "string"
+          },
+          "key": {
+            "$ref": "#/components/schemas/SchemaFieldKey",
+            "description": "The field's alternate-key or sort mark. Omitted when the field has none."
+          },
+          "type": {
+            "$ref": "#/components/schemas/SchemaFieldValueType"
+          },
+          "version": {
+            "description": "The canonical field version. Omitted: 1.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "type"
         ],
-        "type": "string"
+        "type": "object"
       },
       "DefinitionMap": {
         "additionalProperties": {
