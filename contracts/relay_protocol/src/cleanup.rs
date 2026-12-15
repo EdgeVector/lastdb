@@ -161,9 +161,9 @@ pub struct Holder<'a> {
     pub first_seq: u64,
     /// The last sequence number the item covers: its own for an entry.
     pub last_seq: u64,
-    /// The entry hash of the last entry the item covers: computed for an entry, the publisher's
+    /// The entry id of the last entry the item covers: computed for an entry, the publisher's
     /// statement for a segment. `None` when the relay cannot say it.
-    pub last_hash: Option<&'a str>,
+    pub last_entry_id: Option<&'a str>,
 }
 
 /// Where the trim of one stream to a position ends.
@@ -178,10 +178,10 @@ pub enum TrimStop {
 }
 
 /// Where the trim of a stream to `through` ends. `holder` is the first item stored at or above
-/// `through`, and `expect` the entry hash the snapshot names for `through` (none on the snapshot
+/// `through`, and `expect` the entry id the snapshot names for `through` (none on the snapshot
 /// stream, whose positions the caller takes from the named entry itself).
 ///
-/// - The holder ends at `through`: it must be the entry the snapshot names, so its hash must be
+/// - The holder ends at `through`: it must be the entry the snapshot names, so its id must be
 ///   `expect`.
 /// - The holder is a segment that holds `through` and ends above it: the segment stays and
 ///   nothing is checked against it.
@@ -198,7 +198,7 @@ pub fn trim_stop(
         return Err(refused);
     };
     if holder.last_seq == through {
-        if expect.is_some_and(|want| holder.last_hash != Some(want)) {
+        if expect.is_some_and(|want| holder.last_entry_id != Some(want)) {
             return Err(refused);
         }
         return Ok(TrimStop::At);
@@ -229,37 +229,37 @@ pub fn trim_keeps_birth(first: Option<TrimItem<'_>>, stop: u64) -> Result<bool, 
 }
 
 impl BlobDropRequest {
-    /// The form of a `blob.drop` of the publisher `publisher` (its node key, 64 hex), before a
+    /// The form of a `blob.drop` of the publisher `publisher` (its signer key, 64 hex), before a
     /// relay reads anything. A refusal is 400 `invalid_request` with the field named here:
     ///
     /// - `database_id`: not 64 hex;
-    /// - `snapshot`: a stream of another writer or with the publisher named (the snapshot stream
-    ///   is the publisher's, and the publisher is implicit), a `device_id` that is not 64 hex, or
-    ///   no entry (`writer_seq` 0);
+    /// - `snapshot`: a stream of another signer or with the publisher named (the snapshot stream
+    ///   is the publisher's, and the publisher is implicit), a `stream` that is not 64 hex, or
+    ///   no entry (`seq` 0);
     /// - `heads`: more than [`MAX_DROP_HEADS`], a head with no entry, an id that is not 64 hex,
-    ///   the publisher named as `writer_key`, the snapshot stream, or a stream named twice;
+    ///   the publisher named as `signer`, the snapshot stream, or a stream named twice;
     /// - `sha256`: none, more than [`MAX_DROP_DIGESTS`], not 64 hex, or a digest named twice.
     pub fn check(&self, publisher: &str) -> Result<(), Refusal> {
         if !is_hex64(&self.database_id) {
             return Err(Refusal::invalid("database_id"));
         }
-        if !is_hex64(&self.snapshot.device_id)
-            || self.snapshot.writer_key.is_some()
-            || self.snapshot.writer_seq == 0
+        if !is_hex64(&self.snapshot.stream)
+            || self.snapshot.signer.is_some()
+            || self.snapshot.seq == 0
         {
             return Err(Refusal::invalid("snapshot"));
         }
         let mut streams = BTreeSet::new();
         let heads_fit = self.heads.len() <= MAX_DROP_HEADS
             && self.heads.iter().all(|head| {
-                is_hex64(&head.device_id)
-                    && head.writer_seq > 0
+                is_hex64(&head.stream)
+                    && head.seq > 0
                     && head
-                        .writer_key
+                        .signer
                         .as_deref()
                         .is_none_or(|key| is_hex64(key) && key != publisher)
-                    && (head.writer_key.is_some() || head.device_id != self.snapshot.device_id)
-                    && streams.insert((head.writer_or(publisher), head.device_id.as_str()))
+                    && (head.signer.is_some() || head.stream != self.snapshot.stream)
+                    && streams.insert((head.signer_or(publisher), head.stream.as_str()))
             });
         if !heads_fit {
             return Err(Refusal::invalid("heads"));
@@ -280,7 +280,7 @@ impl BlobDropRequest {
     /// The streams a `blob.drop` is conditional on, each with the field of its 409 `heads`: the
     /// snapshot stream first (`snapshot`), then each listed stream of the publisher (`heads`).
     ///
-    /// Only the publisher's own streams are a condition. A head on another writer's stream (a
+    /// Only the publisher's own streams are a condition. A head on another signer's stream (a
     /// member of a shared database) is checked for form by [`Self::check`] and is no condition:
     /// the relay does not ask whether a member still needs a file, and a file goes with the
     /// snapshot or log entry that owns it.
@@ -300,7 +300,7 @@ impl BlobDropRequest {
         let mut streams = Vec::with_capacity(self.heads.len() + 1);
         streams.push((&self.snapshot, "snapshot"));
         for head in &self.heads {
-            if fence_members || head.writer_or(publisher) == publisher {
+            if fence_members || head.signer_or(publisher) == publisher {
                 streams.push((head, "heads"));
             }
         }

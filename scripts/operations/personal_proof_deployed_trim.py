@@ -5,7 +5,7 @@ and afterwards signs requests as A: the repeat of those entries must be answered
 read there must be 410, and the contiguous head that `log/streams` reports must not move. What it cannot
 do on a deployed relay: list the stored entries, read the floors, or read the quota counter.
 """
-from frame_tool import node_key
+from frame_tool import signer
 from personal_proof_nodes import require
 from personal_proof_segments import expand_read
 from personal_proof_trim import relay_post
@@ -14,7 +14,7 @@ EARLY = (3, 7)
 
 
 def node_hex(device):
-    return node_key((device.node.home / "identity.key").read_bytes())
+    return signer((device.node.home / "identity.key").read_bytes())
 
 
 def before_trim(relay, a):
@@ -23,20 +23,20 @@ def before_trim(relay, a):
     found, seq = {}, 1
     while seq <= max(EARLY):
         status, answer = relay_post(relay, a, a.database, node, "/relay/v5/log/read",
-                                    {"database_id": a.database, "writer_key": node, "device_id": a.device_id(),
+                                    {"database_id": a.database, "signer": node, "stream": a.device_id(),
                                      "from_seq": seq, "limit": 10})
         require(status == 200 and answer["entries"], f"early entries of A at {seq}: {status}")
         # A segment item is read as the entries its blob holds.
-        found.update((entry["writer_seq"], entry) for entry in expand_read(answer["entries"]))
+        found.update((entry["seq"], entry) for entry in expand_read(answer["entries"]))
         seq = max(found) + 1
     return {"node": node, "head": head_of(relay, a, node), "entries": {seq: found[seq] for seq in EARLY}}
 
 
 def head_of(relay, a, node):
     status, answer = relay_post(relay, a, a.database, node, "/relay/v5/log/streams",
-                                {"database_id": a.database, "writer_key": node})
+                                {"database_id": a.database, "signer": node})
     require(status == 200, f"log/streams: {status} {answer!r}")
-    return {item["device_id"]: item["head_seq"] for item in answer["streams"]}[a.device_id()]
+    return {item["stream"]: item["head_seq"] for item in answer["streams"]}[a.device_id()]
 
 
 def after_trim(relay, a, kept):
@@ -48,7 +48,7 @@ def after_trim(relay, a, kept):
                                     {"database_id": a.database, "entries": [entry["frame"]]})
         require(status == 200 and answer.get("duplicate") is True, f"repeat of entry {seq}: {status} {answer!r}")
         status, answer = relay_post(relay, a, a.database, node, "/relay/v5/log/read",
-                                    {"database_id": a.database, "writer_key": node, "device_id": a.device_id(),
+                                    {"database_id": a.database, "signer": node, "stream": a.device_id(),
                                      "from_seq": seq, "limit": 1})
         seen.append((seq, status, answer.get("code")))
         require(status == 410 and answer.get("code") == "trimmed", f"read at entry {seq}: {status} {answer!r}")

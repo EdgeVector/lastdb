@@ -39,7 +39,7 @@ pub(crate) async fn blob_list(
     let req = parse_verified::<BlobList>(&verified, &body)?;
     require_hex64(&req.database_id, error_fields::DATABASE_ID)?;
     let db = gate::parse_id(&req.database_id, error_fields::DATABASE_ID)?;
-    state.check_read(&db, &verified.node_key).await?;
+    state.check_read(&db, &verified.signer).await?;
     req.check()?;
     let mut listed = {
         let _blob_guard = state.blob_lock.lock().await;
@@ -83,14 +83,14 @@ pub(crate) async fn blob_drop(
 ) -> ApiResult<Json<BlobDropAnswer>> {
     let req = parse_verified::<BlobDrop>(&verified, &body)?;
     let db = gate::parse_id(&req.database_id, error_fields::DATABASE_ID)?;
-    let writer = verified.node_key.to_hex();
+    let writer = verified.signer.to_hex();
     // The form of the request and the streams it is conditional on are the protocol's rules.
     req.check(&writer)?;
     // Not beside a trim, and not beside a commit of a blob.
     let _trim_guard = state.trim_lock.lock().await;
     let _blob_guard = state.blob_lock.lock().await;
     let grants = state.grants.lock().await;
-    gate::admit(&grants, &db, &verified.node_key, Operation::BlobDrop)?;
+    gate::admit(&grants, &db, &verified.signer, Operation::BlobDrop)?;
     let fence_members = grants
         .grants(&db)
         .is_some_and(mutation_log::GrantState::has_writer);
@@ -99,8 +99,8 @@ pub(crate) async fn blob_drop(
         &state.store,
         &SnapshotName {
             database_id: &req.database_id,
-            device_id: &req.snapshot.device_id,
-            writer_seq: req.snapshot.writer_seq,
+            stream: &req.snapshot.stream,
+            seq: req.snapshot.seq,
         },
         &writer,
     )
@@ -110,11 +110,10 @@ pub(crate) async fn blob_drop(
         return Err(ApiError::invalid(error_fields::SHA256));
     }
     for (at, field, token) in tokens {
-        let current =
-            state
-                .store
-                .heads
-                .token(&req.database_id, at.writer_or(&writer), &at.device_id);
+        let current = state
+            .store
+            .heads
+            .token(&req.database_id, at.signer_or(&writer), &at.stream);
         if current != Some(token) {
             return Err(ApiError::heads_moved(field));
         }
@@ -144,11 +143,11 @@ fn collect_fence_tokens<'a>(
 ) -> ApiResult<Vec<(&'a StreamPosition, &'static str, HeadToken)>> {
     let mut tokens = Vec::with_capacity(req.heads.len() + 1);
     for (at, field) in req.fenced_for(writer, fence_members) {
-        let is_publisher_stream = at.writer_or(writer) == writer;
+        let is_publisher_stream = at.signer_or(writer) == writer;
         let token = store
             .heads
-            .token(&req.database_id, at.writer_or(writer), &at.device_id)
-            .filter(|token| token.seq == at.writer_seq && (!is_publisher_stream || !token.beyond))
+            .token(&req.database_id, at.signer_or(writer), &at.stream)
+            .filter(|token| token.seq == at.seq && (!is_publisher_stream || !token.beyond))
             .ok_or_else(|| ApiError::heads_moved(field))?;
         tokens.push((at, field, token));
     }
@@ -169,7 +168,7 @@ fn collect_fence_tokens<'a>(
             fenced
                 && tokens
                     .iter()
-                    .all(|(at, _, _)| at.writer_or(writer) != key || at.device_id != *device)
+                    .all(|(at, _, _)| at.signer_or(writer) != key || at.stream != *device)
         });
     if unnamed {
         return Err(ApiError::heads_moved(error_fields::HEADS));

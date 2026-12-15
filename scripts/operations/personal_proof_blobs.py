@@ -35,17 +35,17 @@ def omitted_stream_refused(relay, device, view):
     """
     database, node, snapshot = device.database, node_hex(device), view["snapshot"]
     status, answer = relay_post(relay, device, database, node, "/relay/v5/log/streams",
-                                {"database_id": database, "writer_key": node})
+                                {"database_id": database, "signer": node})
     require(status == 200, f"log/streams: {status} {answer!r}")
-    heads = [{"device_id": item["device_id"], "writer_seq": item["head_seq"]} for item in answer["streams"]
-             if item["device_id"] != snapshot["device_id"]]
+    heads = [{"stream": item["stream"], "seq": item["head_seq"]} for item in answer["streams"]
+             if item["stream"] != snapshot["stream"]]
     sealed = sorted(view["named"] - set(view["files"]))
     require(len(heads) >= 2 and sealed, f"the proof needs two streams and a sealed file: {len(heads)} streams, {len(sealed)} files")
-    body = {"database_id": database, "snapshot": {"device_id": snapshot["device_id"], "writer_seq": snapshot["writer_seq"]},
+    body = {"database_id": database, "snapshot": {"stream": snapshot["stream"], "seq": snapshot["seq"]},
             "heads": heads[1:], "sha256": sealed[:1]}
     status, answer = relay_post(relay, device, database, node, "/relay/v5/blob/drop", body)
     require(status == 409 and answer.get("code") == "heads" and answer.get("field") == "heads",
-            f"a blob/drop that omits the stream {heads[0]['device_id'][:8]} was answered {status} {answer!r}, expected 409 heads")
+            f"a blob/drop that omits the stream {heads[0]['stream'][:8]} was answered {status} {answer!r}, expected 409 heads")
     require(list_blobs(relay, device, node) == view["blobs"], "the refused blob/drop changed what the relay holds")
     print(f"   a blob/drop that names {len(heads) - 1} of the publisher's {len(heads)} streams was answered 409 heads and "
           "dropped nothing", flush=True)

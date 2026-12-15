@@ -88,8 +88,8 @@ impl RelayClient {
     ) -> Result<bool, String> {
         let request = LogReadRequest {
             database_id: database_id.to_owned(),
-            writer_key: Some(self.node_key_hex.clone()),
-            device_id: Some(self.device_id.clone()),
+            signer: Some(self.node_key_hex.clone()),
+            stream: Some(self.device_id.clone()),
             from_seq: Some(seq),
             cursor: None,
             limit: Some(1),
@@ -308,8 +308,8 @@ fn retry_wait(retried: u32) -> Duration {
 
 fn sign_headers(
     key: &SigningKey,
-    node_key_hex: &str,
-    device_id: &str,
+    signer: &str,
+    stream: &str,
     database_id: &str,
     path: &str,
     body: &[u8],
@@ -321,8 +321,8 @@ fn sign_headers(
     sign_request_headers(
         key,
         &SignInput {
-            node_key: node_key_hex,
-            device_id,
+            signer,
+            stream,
             database_id,
             path,
             body,

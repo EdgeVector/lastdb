@@ -10,18 +10,18 @@ struct FileName {
 
 #[derive(Serialize)]
 struct Head {
-    device_id: String,
-    writer_seq: u64,
-    entry_hash: String,
+    stream: String,
+    seq: u64,
+    entry_id: String,
 }
 
 #[derive(Serialize)]
 struct Position {
-    node_key: String,
-    device_id: String,
-    writer_seq: u64,
-    entry_hash: String,
-    order: u64,
+    signer: String,
+    stream: String,
+    seq: u64,
+    entry_id: String,
+    time: u64,
     /// True for a stream of the signer of the snapshot entry.
     own: bool,
 }
@@ -40,7 +40,8 @@ enum KindFields {
         renew_until_ms: Option<u64>,
     },
     Data {
-        stream: &'static str,
+        /// `direct` or `proposal`. Not `stream`, which names the stream of the frame.
+        data_stream: &'static str,
         file: Option<FileName>,
         incorporated_from: Option<String>,
         sealed_bytes: usize,
@@ -68,13 +69,12 @@ pub struct View {
     /// False for an entry this build keeps and does not apply: one of a label it does not
     /// know, or one that needs a newer LastDB.
     understood: bool,
-    node_key: String,
+    signer: String,
     database_id: String,
-    device_id: String,
-    writer_seq: u64,
+    stream: String,
+    seq: u64,
     prev_hash: String,
     time: u64,
-    lamport: u64,
     needs: String,
     written_by: String,
     seen_heads: Vec<String>,
@@ -117,7 +117,7 @@ fn body_of(entry: &SignedEntry) -> KindFields {
             // The payload of a proposal starts with its one-time public key.
             let key_bytes = if proposal { 32 } else { 0 };
             KindFields::Data {
-                stream: if proposal { "proposal" } else { "direct" },
+                data_stream: if proposal { "proposal" } else { "direct" },
                 file: body.file.as_ref().map(|file| FileName {
                     sha256: file.to_hex(),
                 }),
@@ -130,9 +130,9 @@ fn body_of(entry: &SignedEntry) -> KindFields {
                 .publisher_heads
                 .iter()
                 .map(|head| Head {
-                    device_id: head.device_id.to_hex(),
-                    writer_seq: head.writer_seq,
-                    entry_hash: head.entry_hash.to_hex(),
+                    stream: head.device_id.to_hex(),
+                    seq: head.writer_seq,
+                    entry_id: head.entry_hash.to_hex(),
                 })
                 .collect(),
         },
@@ -145,11 +145,11 @@ fn body_of(entry: &SignedEntry) -> KindFields {
                 .map(|position| {
                     let stream = position.stream_id(header.node_key);
                     Position {
-                        node_key: stream.node_key.to_hex(),
-                        device_id: stream.device_id.to_hex(),
-                        writer_seq: position.writer_seq,
-                        entry_hash: position.entry_hash.to_hex(),
-                        order: position.order,
+                        signer: stream.node_key.to_hex(),
+                        stream: stream.device_id.to_hex(),
+                        seq: position.seq,
+                        entry_id: position.entry_id.to_hex(),
+                        time: position.time,
                         own: stream.node_key == header.node_key,
                     }
                 })
@@ -168,13 +168,12 @@ pub fn view_of(entry: &SignedEntry) -> View {
     View {
         kind: kind_name(entry),
         understood: entry.understood(),
-        node_key: header.node_key.to_hex(),
+        signer: header.node_key.to_hex(),
         database_id: header.database_id.to_hex(),
-        device_id: header.device_id.to_hex(),
-        writer_seq: header.writer_seq,
+        stream: header.device_id.to_hex(),
+        seq: header.writer_seq,
         prev_hash: header.prev_hash.to_hex(),
         time: header.time,
-        lamport: header.time,
         needs: header.needs.to_string(),
         written_by: header.written_by.to_string(),
         seen_heads: header.seen_heads.iter().map(Hex32::to_hex).collect(),

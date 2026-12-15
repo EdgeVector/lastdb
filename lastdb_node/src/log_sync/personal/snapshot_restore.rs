@@ -70,7 +70,7 @@ impl SnapshotBase {
         self.through.iter().find_map(|position| {
             let stream = position.stream_id(self.publisher);
             let held = format!("{}:{}", stream.node_key.to_hex(), stream.device_id.to_hex());
-            (held == name).then_some(position.writer_seq)
+            (held == name).then_some(position.seq)
         })
     }
 }
@@ -284,9 +284,9 @@ pub(super) async fn adopt(
         .map_err(|error| format!("the stream heads could not be read: {error}"))?;
     for (position, head) in base.through.iter().zip(heads) {
         let same = head.is_some_and(|held| {
-            held.seq == position.writer_seq
-                && held.hash == position.entry_hash.to_hex()
-                && held.order == position.order
+            held.seq == position.seq
+                && held.hash == position.entry_id.to_hex()
+                && held.order == position.time
         });
         if !same {
             return Err(
@@ -345,7 +345,7 @@ async fn restored_clock_floor(
     let through_floor = base
         .through
         .iter()
-        .map(|position| clamp_remote(position.order, position.publisher_device().is_some()))
+        .map(|position| clamp_remote(position.time, position.publisher_stream().is_some()))
         .max()
         .unwrap_or(0);
     let grant_floor = super::cited::grant_book(&ctx.store)

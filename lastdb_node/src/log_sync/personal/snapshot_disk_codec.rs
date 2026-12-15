@@ -13,30 +13,29 @@ use super::snapshot_state::Last;
 
 pub(super) fn through_to_disk(position: &SnapshotThrough) -> SnapshotThroughFile {
     SnapshotThroughFile {
-        writer_key: position.writer_key().as_ref().map(NodeKey::to_hex),
-        device_id: position.device_id().to_hex(),
-        writer_seq: position.writer_seq,
-        entry_hash: position.entry_hash.to_hex(),
-        order: position.order,
+        signer: position.signer().as_ref().map(NodeKey::to_hex),
+        stream: position.stream().to_hex(),
+        seq: position.seq,
+        entry_id: position.entry_id.to_hex(),
+        time: position.time,
     }
 }
 
 pub(super) fn through_from_disk(file: SnapshotThroughFile) -> Result<SnapshotThrough, String> {
     let SnapshotThroughFile {
-        writer_key,
-        device_id,
-        writer_seq,
-        entry_hash,
-        order,
+        signer,
+        stream,
+        seq,
+        entry_id,
+        time,
     } = file;
-    let writer_key = writer_key
-        .map(|hex| NodeKey::from_hex(&hex).map_err(|_| "invalid writer key".to_owned()))
+    let signer = signer
+        .map(|hex| NodeKey::from_hex(&hex).map_err(|_| "invalid signer".to_owned()))
         .transpose()?;
-    let device_id = DeviceId::from_hex(&device_id).map_err(|_| "invalid device id".to_owned())?;
-    let entry_hash =
-        EntryHash::from_hex(&entry_hash).map_err(|_| "invalid entry hash".to_owned())?;
+    let stream = DeviceId::from_hex(&stream).map_err(|_| "invalid stream".to_owned())?;
+    let entry_id = EntryHash::from_hex(&entry_id).map_err(|_| "invalid entry id".to_owned())?;
     Ok(SnapshotThrough::from_parts(
-        writer_key, device_id, writer_seq, entry_hash, order,
+        signer, stream, seq, entry_id, time,
     ))
 }
 

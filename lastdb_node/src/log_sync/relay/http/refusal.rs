@@ -35,11 +35,11 @@ pub(super) fn is_permanent_refusal(status: u16, answer: Option<&ErrorAnswer>) ->
     {
         return false;
     }
-    // A future `lamport` refusal clears once wall-clock time catches up (e.g., local NTP drift).
+    // A future `time` refusal clears once wall-clock time catches up (e.g., local NTP drift).
     if status == 400
         && answer.is_some_and(|answer| {
             answer.code == ErrorCode::InvalidRequest
-                && answer.field == relay_protocol::error_fields::ENTRIES_LAMPORT
+                && answer.field == relay_protocol::error_fields::ENTRIES_TIME
         })
     {
         return false;

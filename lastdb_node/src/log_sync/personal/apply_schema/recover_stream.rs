@@ -217,7 +217,7 @@ async fn load_snapshot_anchors(
             let id = at.stream_id(publisher);
             (
                 format!("{}:{}", id.node_key.to_hex(), id.device_id.to_hex()),
-                (at.writer_seq, at.entry_hash, at.order),
+                (at.seq, at.entry_id, at.time),
             )
         })
         .collect())

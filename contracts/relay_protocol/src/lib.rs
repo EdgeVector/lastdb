@@ -29,7 +29,7 @@
 //! # The request signature
 //!
 //! A request is signed by the Unified signing rule under the label [`REQUEST_LABEL`]:
-//! `Ed25519(node key, "cloud.request" ‖ 0x00 ‖ message)`, with the message of
+//! `Ed25519(signer, "cloud.request" ‖ 0x00 ‖ message)`, with the message of
 //! [`signed_message`]. The protocol number is not in the signed bytes. Nothing stored is
 //! signed with this label.
 
@@ -74,19 +74,19 @@ pub const SUCCESS_STATUS: u16 = 200;
 pub mod headers {
     /// The protocol version, [`crate::PROTOCOL`]. Another value is answered 426.
     pub const PROTOCOL: &str = "X-LastDB-Relay-Protocol";
-    /// The caller's Ed25519 public key, 64 lowercase hex.
-    pub const NODE_KEY: &str = "X-LastDB-Node-Key";
+    /// The signer: the caller's Ed25519 public key, 64 lowercase hex.
+    pub const SIGNER: &str = "X-LastDB-Signer";
     /// The database the request is about, 64 lowercase hex. It must equal the body's
     /// `database_id`.
     pub const DATABASE_ID: &str = "X-LastDB-Database-Id";
-    /// The caller's device stream, 64 lowercase hex. Not part of the signature or the grant gate.
-    pub const DEVICE_ID: &str = "X-LastDB-Device-Id";
+    /// The caller's stream, 64 lowercase hex. Not part of the signature or the grant gate.
+    pub const STREAM: &str = "X-LastDB-Stream";
     /// Unix seconds when the request was signed (the relay allows 60 seconds either way).
     pub const ISSUED_AT: &str = "X-LastDB-Issued-At";
     /// 32 random bytes, 64 lowercase hex. The relay refuses a nonce it has seen, and consumes the
     /// nonce of a request it refuses, so a retry is signed again.
     pub const NONCE: &str = "X-LastDB-Nonce";
-    /// Ed25519 signature of [`crate::signed_message`] by the node key, base64url without padding.
+    /// Ed25519 signature of [`crate::signed_message`] by the signer, base64url without padding.
     pub const SIGNATURE: &str = "X-LastDB-Signature";
 }
 
@@ -102,11 +102,11 @@ pub fn user_agent(build_version: &str) -> String {
 /// The label a request signature is made under, by the Unified signing rule.
 pub const REQUEST_LABEL: &str = "cloud.request";
 /// The message of a request. Its signature covers `"cloud.request" ‖ 0x00 ‖ message`:
-/// `POST\n<path>\n<node_key>\n<database_id>\n<body_sha256 hex>\n<issued_at>\n<nonce>`.
+/// `POST\n<path>\n<signer>\n<database_id>\n<body_sha256 hex>\n<issued_at>\n<nonce>`.
 #[must_use]
 pub fn signed_message(
     path: &str,
-    node_key: &str,
+    signer: &str,
     database_id: &str,
     body_sha256_hex: &str,
     issued_at: &str,
@@ -114,7 +114,7 @@ pub fn signed_message(
 ) -> String {
     auth::message_for(
         path,
-        [node_key, database_id, body_sha256_hex, issued_at, nonce],
+        [signer, database_id, body_sha256_hex, issued_at, nonce],
     )
 }
 
@@ -123,9 +123,9 @@ pub fn signed_message(
 pub enum Route {
     /// Store signed entries, or one log segment, on the caller's stream.
     LogAppend,
-    /// Read one writer's entries.
+    /// Read one signer's entries.
     LogRead,
-    /// List one writer's device streams and how far each reaches.
+    /// List one signer's streams and how far each reaches.
     LogStreams,
     /// Drop what a snapshot entry covers (publisher only).
     LogTrim,
@@ -257,12 +257,12 @@ endpoint!(
 );
 endpoint!(
     /// `log.read`.
-    LogRead, LogRead, "logRead", "Read one writer's entries.",
+    LogRead, LogRead, "logRead", "Read one signer's entries.",
     LogReadRequest, LogReadAnswer
 );
 endpoint!(
     /// `log.streams`.
-    LogStreams, LogStreams, "logStreams", "List stream heads by writer and device.",
+    LogStreams, LogStreams, "logStreams", "List stream heads by signer and stream.",
     LogStreamsRequest, LogStreamsAnswer
 );
 endpoint!(

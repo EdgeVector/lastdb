@@ -29,7 +29,7 @@ pub(crate) async fn blob_put(
     let (req, stage) = parse_blob_put(&body)?;
     verified.check_database(&req.database_id)?;
     require_hex64(&req.database_id, error_fields::DATABASE_ID)?;
-    let caller = verified.node_key;
+    let caller = verified.signer;
     let db = gate::parse_id(&req.database_id, error_fields::DATABASE_ID)?;
     state.check_blob_put(&db, &caller).await?;
     req.check(None)?;
@@ -110,7 +110,7 @@ pub(crate) async fn blob_get(
 ) -> ApiResult<Json<BlobGetAnswer>> {
     let req = parse_verified::<BlobGet>(&verified, &body)?;
     require_hex64(&req.database_id, error_fields::DATABASE_ID)?;
-    let caller = verified.node_key;
+    let caller = verified.signer;
     let db = gate::parse_id(&req.database_id, error_fields::DATABASE_ID)?;
     state.check_read(&db, &caller).await?;
     req.check()?;

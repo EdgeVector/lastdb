@@ -119,7 +119,7 @@ def prove_lane(args):
         # What the snapshot says, and what the relay holds.
         seq, entry = newest_snapshot_entry(relay, w.database)
         require(seq == 1 and stored_seqs(snapshot_stream(relay, w.database)) == [1], f"snapshot entries: seq {seq}")
-        through = {position["device_id"]: position["writer_seq"] for position in entry["through"]}
+        through = {position["stream"]: position["seq"] for position in entry["through"]}
         head = w.spool_state()["head"]
         require(through.get(w.device_id()) == cut and head > cut,
                 f"the snapshot holds {through!r}; W was acknowledged through {cut} at the cut and signed up to {head}")

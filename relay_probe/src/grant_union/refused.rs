@@ -47,7 +47,7 @@ impl Stage<'_> {
             let answer = root
                 .call::<LogRead>(&LogReadRequest {
                     database_id: root.database_hex.clone(),
-                    writer_key: Some(member.actor.node_key.to_hex()),
+                    signer: Some(member.actor.node_key.to_hex()),
                     cursor: cursor.take(),
                     limit: Some(1),
                     ..LogReadRequest::default()
@@ -121,7 +121,7 @@ async fn kept(client: &RelayClient, writer: &str, entry: &SignedEntry) -> Result
     }
     let head = entry.id().to_hex();
     let listed = client.streams(writer).await?.iter().any(|stream| {
-        stream.device_id == device && stream.head_seq == 1 && stream.head_hash == head
+        stream.stream == device && stream.head_seq == 1 && stream.head_entry_id == head
     });
     if listed {
         Ok(())

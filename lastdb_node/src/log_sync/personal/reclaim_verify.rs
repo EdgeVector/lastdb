@@ -42,19 +42,19 @@ pub(super) fn check_stream_coverage(
             return Err("the relay listed a device stream more than once".into());
         }
     }
-    for at in snapshot.through.iter().filter(|at| at.writer_seq > 0) {
+    for at in snapshot.through.iter().filter(|at| at.seq > 0) {
         let id = at.stream_id(publisher);
         if !fence_members && id.node_key != publisher {
             continue;
         }
         let hex = id.device_id.to_hex();
-        let covered = streams.iter().any(|stream| {
-            stream.is(&id.node_key.to_hex(), &hex) && stream.head_seq >= at.writer_seq
-        });
+        let covered = streams
+            .iter()
+            .any(|stream| stream.is(&id.node_key.to_hex(), &hex) && stream.head_seq >= at.seq);
         if !covered {
             return Err(format!(
                 "the relay lacks stream {hex} through entry {} that the newest snapshot covers",
-                at.writer_seq
+                at.seq
             ));
         }
     }

@@ -17,9 +17,9 @@ const SIGNATURE_B64_LEN: usize = 86;
 #[derive(Clone, Copy, Debug)]
 pub struct SignInput<'a> {
     /// Caller's Ed25519 public key, 64 lowercase hex.
-    pub node_key: &'a str,
-    /// Caller's device stream id, 64 lowercase hex.
-    pub device_id: &'a str,
+    pub signer: &'a str,
+    /// Caller's stream, 64 lowercase hex.
+    pub stream: &'a str,
     /// Target database id, 64 lowercase hex.
     pub database_id: &'a str,
     /// Canonical route path (e.g. `Route::LogAppend.path()`).
@@ -44,7 +44,7 @@ pub fn sign_request_headers(
     let message = message_for(
         input.path,
         [
-            input.node_key,
+            input.signer,
             input.database_id,
             &body_hash,
             &issued_at,
@@ -55,9 +55,9 @@ pub fn sign_request_headers(
     let signature = URL_SAFE_NO_PAD.encode(sig);
     [
         (headers::PROTOCOL, protocol.to_owned()),
-        (headers::NODE_KEY, input.node_key.to_owned()),
+        (headers::SIGNER, input.signer.to_owned()),
         (headers::DATABASE_ID, input.database_id.to_owned()),
-        (headers::DEVICE_ID, input.device_id.to_owned()),
+        (headers::STREAM, input.stream.to_owned()),
         (headers::ISSUED_AT, issued_at),
         (headers::NONCE, input.nonce.to_owned()),
         (headers::SIGNATURE, signature),
@@ -65,11 +65,11 @@ pub fn sign_request_headers(
     ]
 }
 
-/// The message of a request. `fields` are the node key, the database id, the SHA-256 of the
+/// The message of a request. `fields` are the signer, the database id, the SHA-256 of the
 /// body in hex, the issue time and the nonce.
 pub(crate) fn message_for(path: &str, fields: [&str; 5]) -> String {
-    let [node_key, database_id, body_sha256_hex, issued_at, nonce] = fields;
-    format!("POST\n{path}\n{node_key}\n{database_id}\n{body_sha256_hex}\n{issued_at}\n{nonce}")
+    let [signer, database_id, body_sha256_hex, issued_at, nonce] = fields;
+    format!("POST\n{path}\n{signer}\n{database_id}\n{body_sha256_hex}\n{issued_at}\n{nonce}")
 }
 
 /// The bytes a request signature covers: `label ‖ 0x00 ‖ message`, the Unified signing rule.
@@ -86,12 +86,12 @@ fn labelled(message: &str) -> Vec<u8> {
 pub struct RequestHeaders<'a> {
     /// `X-LastDB-Relay-Protocol`.
     pub protocol: Option<&'a str>,
-    /// `X-LastDB-Node-Key`.
-    pub node_key: Option<&'a str>,
+    /// `X-LastDB-Signer`.
+    pub signer: Option<&'a str>,
     /// `X-LastDB-Database-Id`.
     pub database_id: Option<&'a str>,
-    /// `X-LastDB-Device-Id`.
-    pub device_id: Option<&'a str>,
+    /// `X-LastDB-Stream`.
+    pub stream: Option<&'a str>,
     /// `X-LastDB-Issued-At`.
     pub issued_at: Option<&'a str>,
     /// `X-LastDB-Nonce`.
@@ -104,11 +104,11 @@ pub struct RequestHeaders<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifiedCaller {
     /// Verified Ed25519 public key of the caller.
-    pub node_key: NodeKey,
+    pub signer: NodeKey,
     /// Signed `X-LastDB-Database-Id` (64 lowercase hex).
     pub database_id: String,
-    /// Validated `X-LastDB-Device-Id` (64 lowercase hex).
-    pub device_id: String,
+    /// Validated `X-LastDB-Stream` (64 lowercase hex).
+    pub stream: String,
     /// Signed `X-LastDB-Nonce` (64 lowercase hex), for replay detection.
     pub nonce: String,
 }
@@ -133,9 +133,9 @@ impl VerifiedCaller {
 /// Enforces:
 /// - `X-LastDB-Relay-Protocol` present (401 `relay_protocol`) and equal to [`PROTOCOL`]
 ///   (426 `request.protocol`)
-/// - 64 lowercase hex on `node_key`, `database_id`, `device_id`, `nonce`
+/// - 64 lowercase hex on `signer`, `database_id`, `stream`, `nonce`
 /// - Decimal `issued_at` within `±SKEW_SECS` of `now_secs`
-/// - Non-weak Ed25519 `node_key` (`!vk.is_weak()`)
+/// - Non-weak Ed25519 `signer` (`!vk.is_weak()`)
 /// - Exact 86-character unpadded base64url signature verifying
 ///   `"cloud.request" ‖ 0x00 ‖` [`signed_message`] strictly.
 ///
@@ -155,15 +155,15 @@ pub fn verify_request(
     if protocol != served {
         return Err(Refusal::upgrade_required(error_fields::REQUEST_PROTOCOL));
     }
-    let node_key = hdrs
-        .node_key
-        .ok_or_else(|| Refusal::unauthorized(error_fields::NODE_KEY))?;
+    let signer = hdrs
+        .signer
+        .ok_or_else(|| Refusal::unauthorized(error_fields::SIGNER))?;
     let database_id = hdrs
         .database_id
         .ok_or_else(|| Refusal::unauthorized(error_fields::DATABASE_ID))?;
-    let device_id = hdrs
-        .device_id
-        .ok_or_else(|| Refusal::unauthorized(error_fields::DEVICE_ID))?;
+    let stream = hdrs
+        .stream
+        .ok_or_else(|| Refusal::unauthorized(error_fields::STREAM))?;
     let issued_at = hdrs
         .issued_at
         .ok_or_else(|| Refusal::unauthorized(error_fields::ISSUED_AT))?;
@@ -174,45 +174,45 @@ pub fn verify_request(
         .signature
         .ok_or_else(|| Refusal::unauthorized(error_fields::SIGNATURE))?;
 
-    validate_formats(node_key, database_id, device_id, issued_at, nonce)?;
+    validate_formats(signer, database_id, stream, issued_at, nonce)?;
     check_skew(issued_at, now_secs)?;
 
     let key_bytes =
-        decode_hex32(node_key).ok_or_else(|| Refusal::unauthorized(error_fields::NODE_KEY))?;
+        decode_hex32(signer).ok_or_else(|| Refusal::unauthorized(error_fields::SIGNER))?;
     let vk = VerifyingKey::from_bytes(&key_bytes)
-        .map_err(|_| Refusal::unauthorized(error_fields::NODE_KEY))?;
+        .map_err(|_| Refusal::unauthorized(error_fields::SIGNER))?;
     if vk.is_weak() {
-        return Err(Refusal::unauthorized(error_fields::NODE_KEY));
+        return Err(Refusal::unauthorized(error_fields::SIGNER));
     }
     let sig = decode_signature(signature)?;
     let body_hash = hex_lower(&Sha256::digest(body));
-    let message = message_for(path, [node_key, database_id, &body_hash, issued_at, nonce]);
+    let message = message_for(path, [signer, database_id, &body_hash, issued_at, nonce]);
     verify(&vk, &sig, &labelled(&message))
         .map_err(|_| Refusal::unauthorized(error_fields::SIGNATURE))?;
 
     Ok(VerifiedCaller {
-        node_key: NodeKey::from_bytes(key_bytes),
+        signer: NodeKey::from_bytes(key_bytes),
         database_id: database_id.to_owned(),
-        device_id: device_id.to_owned(),
+        stream: stream.to_owned(),
         nonce: nonce.to_owned(),
     })
 }
 
 fn validate_formats(
-    node_key: &str,
+    signer: &str,
     database_id: &str,
-    device_id: &str,
+    stream: &str,
     issued_at: &str,
     nonce: &str,
 ) -> Result<(), Refusal> {
-    if !is_hex64(node_key) {
-        return Err(Refusal::unauthorized(error_fields::NODE_KEY));
+    if !is_hex64(signer) {
+        return Err(Refusal::unauthorized(error_fields::SIGNER));
     }
     if !is_hex64(database_id) {
         return Err(Refusal::unauthorized(error_fields::DATABASE_ID));
     }
-    if !is_hex64(device_id) {
-        return Err(Refusal::unauthorized(error_fields::DEVICE_ID));
+    if !is_hex64(stream) {
+        return Err(Refusal::unauthorized(error_fields::STREAM));
     }
     if issued_at.is_empty()
         || issued_at.len() > 20

@@ -23,8 +23,8 @@ pub struct EncodedSegment {
 ///
 /// # Errors
 ///
-/// Returns an error if `entries` is empty, spans multiple writers/devices, is not contiguous in
-/// `writer_seq`, or exceeds [`MAX_SEGMENT_BYTES`].
+/// Returns an error if `entries` is empty, spans more than one stream, is not contiguous in
+/// `seq`, or exceeds [`MAX_SEGMENT_BYTES`].
 pub fn encode_segment(entries: &[&SignedEntry]) -> Result<EncodedSegment, String> {
     let (Some(first), Some(last)) = (entries.first(), entries.last()) else {
         return Err("cannot encode an empty log segment".into());
@@ -56,10 +56,10 @@ pub fn encode_segment(entries: &[&SignedEntry]) -> Result<EncodedSegment, String
     let sha256 = hex_lower(&Sha256::digest(&bytes));
     let last_header = last.header();
     let append = SegmentAppend {
-        device_id: last_header.device_id.to_hex(),
+        stream: last_header.device_id.to_hex(),
         first_seq: first_header.writer_seq,
         last_seq: last_header.writer_seq,
-        last_hash: last.id().to_hex(),
+        last_entry_id: last.id().to_hex(),
         sha256,
         bytes: byte_len,
     };
@@ -88,8 +88,8 @@ pub fn segment_frames(bytes: &[u8]) -> Option<Vec<&[u8]>> {
 /// Decode and validate the bytes of a fetched log segment against its [`SegmentRef`].
 ///
 /// Verifies byte bounds, the framing, the signature of every frame over its bytes, stream
-/// identity (`node_key`, `device_id`), contiguous sequence numbers `first_seq..=last_seq`, and
-/// that the id of the last entry is `last_hash`. The chain links remain the caller's
+/// identity (`signer`, `stream`), contiguous sequence numbers `first_seq..=last_seq`, and
+/// that the id of the last entry is `last_entry_id`. The chain links remain the caller's
 /// responsibility.
 ///
 /// # Errors
@@ -111,8 +111,8 @@ pub fn decode_segment(segment: &SegmentRef, bytes: &[u8]) -> Result<Vec<SignedEn
     for (offset, frame) in frames.into_iter().enumerate() {
         let entry = SignedEntry::from_frame(frame).map_err(|_| bad("holds an invalid entry"))?;
         let header = entry.header();
-        if header.node_key.to_hex() != segment.node_key
-            || header.device_id.to_hex() != segment.device_id
+        if header.node_key.to_hex() != segment.signer
+            || header.device_id.to_hex() != segment.stream
             || Some(header.writer_seq) != segment.first_seq.checked_add(offset as u64)
         {
             return Err(bad("holds another entry than the relay named"));
@@ -120,7 +120,7 @@ pub fn decode_segment(segment: &SegmentRef, bytes: &[u8]) -> Result<Vec<SignedEn
         entries.push(entry);
     }
     let last = entries.last().ok_or_else(|| bad("is empty"))?;
-    if last.header().writer_seq != segment.last_seq || last.id().to_hex() != segment.last_hash {
+    if last.header().writer_seq != segment.last_seq || last.id().to_hex() != segment.last_entry_id {
         return Err(bad("does not end at the entry the relay named"));
     }
     Ok(entries)
@@ -133,8 +133,8 @@ impl SegmentAppend {
     ///
     /// Returns 400 `invalid_request` naming the failing `segment.*` field.
     pub fn check(&self, max_blob_bytes: Option<u64>) -> Result<(), Refusal> {
-        if !is_hex64(&self.device_id) {
-            return Err(Refusal::invalid(error_fields::SEGMENT_DEVICE_ID));
+        if !is_hex64(&self.stream) {
+            return Err(Refusal::invalid(error_fields::SEGMENT_STREAM));
         }
         if self.first_seq == 0 {
             return Err(Refusal::invalid(error_fields::SEGMENT_FIRST_SEQ));
@@ -142,8 +142,8 @@ impl SegmentAppend {
         if self.last_seq < self.first_seq {
             return Err(Refusal::invalid(error_fields::SEGMENT_LAST_SEQ));
         }
-        if !is_hex64(&self.last_hash) {
-            return Err(Refusal::invalid(error_fields::SEGMENT_LAST_HASH));
+        if !is_hex64(&self.last_entry_id) {
+            return Err(Refusal::invalid(error_fields::SEGMENT_LAST_ENTRY_ID));
         }
         if !is_hex64(&self.sha256) {
             return Err(Refusal::invalid(error_fields::SEGMENT_SHA256));

@@ -62,7 +62,7 @@ fn admit_with(
     mutation_log::admit(caller, owner.as_ref(), grants, now_ms(), operation).map_err(|refused| {
         ApiError::forbidden(match refused {
             Refused::NoOwner | Refused::OwnerOnly => error_fields::PUBLISHER,
-            Refused::Signer => error_fields::ENTRIES_NODE_KEY,
+            Refused::Signer => error_fields::ENTRIES_SIGNER,
             Refused::Role => error_fields::ROLE,
         })
     })

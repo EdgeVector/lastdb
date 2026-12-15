@@ -21,7 +21,7 @@ from personal_proof_trim import relay_post
 from record_runs import require
 
 # The fields of a not-understood entry that the parts compare or report. The frame text stays out.
-NOT_UNDERSTOOD_FIELDS = ("database_id", "node_key", "device_id", "seq", "label", "hash", "known_label", "needs",
+NOT_UNDERSTOOD_FIELDS = ("database_id", "signer", "stream", "seq", "label", "hash", "known_label", "needs",
                          "written_by", "frame_bytes")
 
 
@@ -69,11 +69,11 @@ def audit(args, relay):
     streams, not_understood, snapshots = [], [], []
     for device, writer in readers:
         status, answer = relay_post(relay, device, database, writer, "/relay/v5/log/streams",
-                                    {"database_id": database, "writer_key": writer})
+                                    {"database_id": database, "signer": writer})
         require(status == 200, f"log/streams of {writer[:12]} in {database[:12]}: {status} {answer!r}")
         for item in answer["streams"]:
             head = item["head_seq"]
-            floor, entries, _inline, _segments = read_stream(relay, device, database, writer, item["device_id"], head)
+            floor, entries, _inline, _segments = read_stream(relay, device, database, writer, item["stream"], head)
             checked = run_audit(args.entry_audit, "chain",
                                 text=json.dumps({"floor": None, "entries": [entry["frame"] for entry in entries]}))
             problems = list(checked["problems"])
@@ -82,23 +82,23 @@ def audit(args, relay):
             # seq at or below this floor fails on the floor (`require_retained`, `snapshot_visible`).
             if len(entries) != head - floor:
                 problems.append(f"read {len(entries)} entries above the floor {floor}, the head is {head}")
-            if entries and checked["last_hash"] != item.get("head_hash"):
-                problems.append(f"the last entry hashes to {checked['last_hash']}, log/streams says {item.get('head_hash')}")
-            streams.append({"database_id": database, "node_key": writer, "device_id": item["device_id"],
-                            "floor": floor, "first": entries[0]["writer_seq"] if entries else 0, "last": head,
+            if entries and checked["last_entry_id"] != item.get("head_entry_id"):
+                problems.append(f"the last entry hashes to {checked['last_entry_id']}, log/streams says {item.get('head_entry_id')}")
+            streams.append({"database_id": database, "signer": writer, "stream": item["stream"],
+                            "floor": floor, "first": entries[0]["seq"] if entries else 0, "last": head,
                             "count": len(entries), "kinds": sorted({entry["kind"] for entry in entries}),
                             "problems": problems})
-            following = {entry["writer_seq"]: entry for entry in entries}
+            following = {entry["seq"]: entry for entry in entries}
             for entry in entries:
                 if entry["kind"] == "snapshot":
-                    snapshots.append({"device_id": item["device_id"], "seq": entry["writer_seq"]})
+                    snapshots.append({"stream": item["stream"], "seq": entry["seq"]})
                 if entry["understood"]:
                     continue
-                said = {"database_id": entry["database_id"], "node_key": entry["node_key"],
-                        "device_id": entry["device_id"], "seq": entry["writer_seq"], "label": entry["label"],
+                said = {"database_id": entry["database_id"], "signer": entry["signer"],
+                        "stream": entry["stream"], "seq": entry["seq"], "label": entry["label"],
                         "hash": entry["id"], "known_label": entry["known_label"], "needs": entry["needs"],
                         "written_by": entry["written_by"], "frame_bytes": entry["frame_bytes"]}
-                after = following.get(entry["writer_seq"] + 1)
+                after = following.get(entry["seq"] + 1)
                 # The id the writer gave this frame when it signed the next entry of its stream.
                 said["next_names"] = after["prev_hash"] if after else None
                 not_understood.append(said)

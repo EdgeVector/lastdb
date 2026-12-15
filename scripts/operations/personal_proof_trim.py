@@ -89,8 +89,8 @@ def entry_of(directory, seq):
 
 
 def positions(entry):
-    """The stream positions a snapshot entry names: device id -> last seq it holds."""
-    return {position["device_id"]: position["writer_seq"] for position in entry["through"]}
+    """The stream positions a snapshot entry names: stream -> last seq it holds."""
+    return {position["stream"]: position["seq"] for position in entry["through"]}
 
 
 def blob_names(relay):
@@ -155,7 +155,7 @@ def relay_post(relay, device, database, node_hex, path, body):
     for tried in range(TRANSIENT_RETRIES + 1):
         # The product signs: the message, the label and the header names are the contract crate's.
         headers = sign_request(key, device.device_id(), database, path, text, int(time.time()), secrets.token_hex(32))
-        require(headers.get("X-LastDB-Node-Key") == node_hex, "the request is signed by another node key")
+        require(headers.get("X-LastDB-Signer") == node_hex, "the request is signed by another signer")
         request = urllib.request.Request(relay.url + path, data=raw, headers=headers, method="POST")
         try:
             with urllib.request.urlopen(request, timeout=60) as answer:
@@ -200,7 +200,7 @@ def late_repeat(relay, a, database, newest, kept):
         require(status == 200 and answer.get("duplicate") is True, f"a repeat of entry {repeated}: {status} {answer!r}")
         require(not (directory / f"{repeated}.json").exists(), f"the relay stored entry {repeated} again below the floor")
         status, answer = relay_post(relay, a, database, node_hex, "/relay/v5/log/read",
-                                    {"database_id": database, "writer_key": node_hex, "device_id": a.device_id(),
+                                    {"database_id": database, "signer": node_hex, "stream": a.device_id(),
                                      "from_seq": repeated, "limit": 1})
         require(status == 410 and answer.get("code") == "trimmed", f"a read at entry {repeated}: {status} {answer!r}")
     require(stored_seqs(directory) == before, "the repeats changed the entries of A's stream")

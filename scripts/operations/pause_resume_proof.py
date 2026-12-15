@@ -97,11 +97,11 @@ def served(args, relay, database, device, seq, signed_hash, whose):
     Prints and returns the line that says so."""
     found = audit(args, relay)
     floor = next((one["floor"] for one in found["streams"]
-                  if one["database_id"] == database and one["device_id"] == device), None)
+                  if one["database_id"] == database and one["stream"] == device), None)
     if floor is not None:
         require_retained(floor, seq, f"the frame at entry {seq}")
     held = [one for one in found["not_understood"]
-            if one["database_id"] == database and one["device_id"] == device and one["seq"] == seq]
+            if one["database_id"] == database and one["stream"] == device and one["seq"] == seq]
     require(len(held) == 1, f"the relay serves {held!r} at entry {seq}")
     line = read_back(held[0], signed_hash, whose)
     print(f"   read back: {line}", flush=True)
@@ -151,7 +151,7 @@ def prove_owner(args, relay, a, b):
     # An entry of the extra label needs the proof build's version: the status names it.
     newer = shown.get("needs")
     message = upgrade_message(newer, wait("B to say its version", lambda: own_version(b.node, b.database)))
-    expected = {"unknown": label, "stream": f"{stream['node_key']}:{a.device_id()}", "seq": seq,
+    expected = {"unknown": label, "stream": f"{stream['signer']}:{a.device_id()}", "seq": seq,
                 "database_paused": True, "streams": 1, "needs": newer}
     require(shown == expected, f"B's needs_upgrade is {shown!r}, expected {expected!r}")
     lines = [line for line in status_lines(b) if line.startswith("Upgrade LastDB")]
@@ -190,7 +190,7 @@ def prove_owner(args, relay, a, b):
     # alone, which `log/read` finds (an entry at or below the floor answers 410).
     trims = [] if relay.deployed else relay.requests_since(0, "log/trim")
     require(not trims, f"the relay got a trim: {trims!r}")
-    floors = {one["device_id"]: one["floor"] for one in held["streams"]}
+    floors = {one["stream"]: one["floor"] for one in held["streams"]}
     require(not any(floors.values()), f"a stream of the relay was trimmed: {floors!r}")
     report["refused"] = {"snapshot": said.strip().splitlines()[-1], "sweep": swept.strip().splitlines()[-1]}
     report["relay"] = {"snapshot_entries": 0, "streams": len(held["streams"]), "floors": floors,
@@ -271,7 +271,7 @@ def prove_member(args, relay, out):
         device = (w.node.home / "log-sync" / "device-id").read_text().strip()
         stream = wait("the relay to hold W's unknown entry and the one after it",
                       lambda: unknown_on_relay(args, relay, owner.db, device, signed))
-        require(stream["node_key"] == w.key, f"the unknown entry is on a stream of {stream['node_key']}, not of W")
+        require(stream["signer"] == w.key, f"the unknown entry is on a stream of {stream['signer']}, not of W")
         print(f"2. W signed {label} at entry {seq} of its stream and wrote one more record; the relay "
               "(normal build) stores them", flush=True)
         read = (served(args, relay, owner.db, device, seq, signed["entry_hash"], "W (the proof build)")

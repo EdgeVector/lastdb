@@ -30,7 +30,7 @@ Canonical acceptance is **local** (`AcceptEntry`). Relays store, serve, and
 apply a **spam/cost gate** from publisher-signed grant metadata. That gate
 is **not** AcceptEntry: the relay does **not** decrypt payloads, check the
 causal floor or `seen_heads`, or run full merge (it only rejects member
-`data` entries whose `lamport` is too far in the future; see "Order value").
+`data` entries whose `time` is too far in the future; see "Order value").
 Nodes still verify everything
 locally, so the trust model is unchanged — a relay that lets junk through,
 or wrongly refuses, **cannot** make honest nodes disagree. It can only
@@ -84,19 +84,19 @@ that publisher’s relay data.
 
 The `time` of a frame is the order value of an entry: a time in
 milliseconds, set when the write was made (a refusal still names it as the field
-`entries.lamport`). A node accepts an entry only if its
+`entries.time`). A node accepts an entry only if its
 value is above the previous entry of the same stream, above every entry it
 cites in `seen_heads`, and below `4102444800000` (2100-01-01 in milliseconds).
 Nothing else ties the value to the entries before it. An author signs the
 larger of its clock and one more than the highest value it has seen, so a
 write made after another is always above it. Records resolve by
-`(lamport, node_key, device_id)`: the higher position wins.
+`(time, signer, stream)`: the higher position wins.
 
 **Relay future-time guard (member entries).** Relays do not run causal
 `AcceptEntry` checks, but as a spam/clock-skew guard on `log.append`, a relay
 rejects any **member** (non-owner) `data` entry whose
-`lamport > now_ms + relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS` (5 minutes =
-`300_000` ms) with **400** `invalid_request`, field `entries.lamport`. Publisher
+`time > now_ms + relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS` (5 minutes =
+`300_000` ms) with **400** `invalid_request`, field `entries.time`. Publisher
 (owner) entries are not subject to this wall-clock ceiling.
 
 ## Surface
@@ -126,16 +126,16 @@ version that caused it.
 ### Request signature (`nodeSignature`)
 
 Every request carries the 7 required headers from `relay_protocol::headers` (`X-LastDB-Relay-Protocol`,
-`X-LastDB-Node-Key`, `X-LastDB-Database-Id`, `X-LastDB-Device-Id`, `X-LastDB-Issued-At`,
+`X-LastDB-Signer`, `X-LastDB-Database-Id`, `X-LastDB-Stream`, `X-LastDB-Issued-At`,
 `X-LastDB-Nonce`, `X-LastDB-Signature`). The Ed25519 signature (86-character unpadded base64url)
 is computed by `relay_protocol::sign_request_headers` and verified by `relay_protocol::verify_request`:
 
 | Header | Role |
 |---|---|
 | `X-LastDB-Relay-Protocol` | the protocol of the path: `"5"` (`relay_protocol::PROTOCOL`) under `/relay/v5/`; any other value → **426** `upgrade_required` |
-| `X-LastDB-Node-Key` | caller’s non-weak Ed25519 public key (64 lowercase hex) |
+| `X-LastDB-Signer` | caller’s non-weak Ed25519 public key (64 lowercase hex) |
 | `X-LastDB-Database-Id` | target database id (64 lowercase hex, must match body `database_id`) |
-| `X-LastDB-Device-Id` | caller’s device stream id (64 lowercase hex; required header, not signed or grant-gated) |
+| `X-LastDB-Stream` | caller’s device stream id (64 lowercase hex; required header, not signed or grant-gated) |
 | `X-LastDB-Issued-At` | unix seconds (skew ±`relay_protocol::SKEW_SECS`, 60 s) |
 | `X-LastDB-Nonce` | 32 random bytes as 64 lowercase hex (replay protection ≥2× skew retention) |
 | `X-LastDB-Signature` | 86-char unpadded base64url Ed25519 signature over `signed_message` |
@@ -143,7 +143,7 @@ is computed by `relay_protocol::sign_request_headers` and verified by `relay_pro
 Wire lines (`relay_protocol::signed_message`):
 
 ```
-POST\n<path>\n<protocol>\n<node_key>\n<database_id>\n<body_sha256 hex>\n<issued_at>\n<nonce>
+POST\n<path>\n<protocol>\n<signer>\n<database_id>\n<body_sha256 hex>\n<issued_at>\n<nonce>
 ```
 
 Bad, replayed, weak-key, out-of-skew, or missing signature headers → **401** `unauthorized`.
@@ -167,7 +167,7 @@ grants, so it does not depend on their order.
 the `birth` entry, verified against `database_id` (the db public key) and
 the birth signature.
 
-**`log.append`.** Accepted only when the signing `node_key` is the
+**`log.append`.** Accepted only when the signing `signer` is the
 publisher, **or** a publisher-signed grant in that database’s chain
 gives that key **`submit`** or **`write`** and is in force (its `until_ms`,
 if any, has not passed by the relay's clock). A member holding `submit` may
@@ -181,8 +181,8 @@ Member bundles and the publisher kinds remain the publisher’s alone
 relay does **not** retroactively delete them.
 
 Any member (non-owner) `data` entry with
-`lamport > now_ms + relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS` (5 minutes) is
-rejected with **400** `invalid_request`, field `entries.lamport`.
+`time > now_ms + relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS` (5 minutes) is
+rejected with **400** `invalid_request`, field `entries.time`.
 
 When a new `data` entry names a record `file` whose `sha256` is not committed
 on the relay, `log.append` answers **404** `not_found`, field `entries.file`,
@@ -206,7 +206,7 @@ blobs while trimmed entries never upload orphans.
 grant in force.
 
 **`log.read` / `log.streams` / `blob.get`.** Require a grant in force for the
-signing `node_key`, or a **`grant#any` / `read`** in force. Meaning of
+signing `signer`, or a **`grant#any` / `read`** in force. Meaning of
 `grant#any`: **any caller with a valid request signature** may read — not
 unsigned/anonymous access. There is no unsigned public path.
 
@@ -245,14 +245,14 @@ non-`grant#any` reads.
 
 ### `log.append` / `log.read` / `log.streams`
 
-Store key `(database_id, node_key, device_id, writer_seq)`; `device_id` is
+Store key `(database_id, signer, stream, seq)`; `stream` is
 Hex32 (64 lowercase hex, 32 bytes in `signed_bytes`), never a UUID. Entries:
 `birth`|`data`|`bundle`|`grant`|`schema`|`blob_delete`|`heads`|`relays`|`snapshot`.
 
-Read by `writer_key` from `from_seq` (default 1) or opaque delivery cursor
+Read by `signer` from `from_seq` (default 1) or opaque delivery cursor
 (pagination only; never expires). A read of one device stream from a seq that a
-trim dropped (see `log.trim`) answers 410 `trimmed`. Omit `device_id` to receive that writer's
-entries across every device; the cursor carries the device. With `device_id`,
+trim dropped (see `log.trim`) answers 410 `trimmed`. Omit `stream` to receive that writer's
+entries across every device; the cursor carries the device. With `stream`,
 read that one device chain. Nodes run `AcceptEntry` on read (pending until
 `seen_heads` deps — and for `bundle`, a valid blob — arrive).
 
@@ -261,22 +261,22 @@ far does each reach?" so a node can ask once, then read each stream only from
 the entry after the last one it already holds, instead of rereading every
 stream from seq 1. An idle sync costs one listing and reads no entries.
 
-Request `{ "database_id", "writer_key"? }` (`writer_key` may be omitted by the publisher to list
+Request `{ "database_id", "signer"? }` (`signer` may be omitted by the publisher to list
 every writer's streams, Revision 3+). Response
-`{ "streams": [ { "writer_key"?, "device_id", "head_seq", "head_hash" } ] }`, sorted by
-`(writer_key, device_id)` (ascending, lowercase hex; `writer_key` is populated on whole-database
+`{ "streams": [ { "signer"?, "stream", "head_seq", "head_entry_id" } ] }`, sorted by
+`(signer, stream)` (ascending, lowercase hex; `signer` is populated on whole-database
 listings). `head_seq` is the **contiguous head**:
-the highest `writer_seq` such that every sequence number from 1 up to it is
+the highest `seq` such that every sequence number from 1 up to it is
 stored on that stream. **No relay refuses an entry beyond a gap**: this is the
 one rule about gaps, for the reference relay and for LastDB Cloud. A stream
 can hold seq 1, 2 and 5; its head is 2, and seq 5 counts only once 3 and 4 are
 stored. A stream is therefore gapless up to its head by the definition of the
-head, and an entry that continues the head advances it. `head_hash` is the entry hash (`mutation_log::entry_hash`, 64 lowercase
+head, and an entry that continues the head advances it. `head_entry_id` is the entry id (the frame's SHA-256, 64 lowercase
 hex) of the entry at `head_seq`. A stream whose seq 1 is not stored is not
 listed. A writer with no stream gets `{ "streams": [] }`, not an error.
 
 **Access is exactly the access of an all-devices `log.read` of the same
-`writer_key`**, decided by the same check: the publisher, a current grant, or an
+`signer`**, decided by the same check: the publisher, a current grant, or an
 `grant#any`/`read` in force may list; a caller with no grant, or whose grants
 have all ended, gets 403 `forbidden`. The relay is still
 a mailbox: the listing is derived from what it stores and says nothing about
@@ -285,7 +285,7 @@ whether the entries are valid.
 Contract for another relay (LastDB Cloud): same route, same signed request, same
 body and response; errors as in the table below (401 bad signature, 403 no
 grant in force, 400 `invalid_request` for a malformed
-`database_id` or `writer_key`, 426 protocol); the heads must be contiguous
+`database_id` or `signer`, 426 protocol); the heads must be contiguous
 heads as defined here, and answering must not require reading every entry.
 
 ### `log.trim`
@@ -294,11 +294,11 @@ The owner of a database, **personal or shared** (every data and schema entry
 carries the namespace `sealed`), asks the relay to drop what a snapshot covers, so
 the relay does not keep a history that a snapshot already holds. A shared database
 has one snapshot, the owner's, and its `through` names every writer's streams: the
-owner's devices and each member's proposal stream (`writer_key` set). The snapshot
+owner's devices and each member's proposal stream (`signer` set). The snapshot
 carries the birth, the grants, the undecided proposals, the decisions and the latest
 `relays` and `heads` as signed-log rows, so the log entries it covers may go.
 
-Request `{ "database_id", "device_id", "writer_seq" }`: the snapshot stream and the
+Request `{ "database_id", "stream", "seq" }`: the snapshot stream and the
 sequence number of one `snapshot` entry on it. Response
 `{ "done", "entries_deleted", "released_bytes" }`: how many entries this call dropped and the length of their stored copies. The node keeps both in its account of the relay (`log-sync/<database>/cloud-usage.json`); a trim also drops the entries of the owner's other devices, so the sum is the relay's own account of what it released. The account has a start (`since_ms`) and says `complete: false` on a home that uploaded before it began: nothing is backfilled, and its totals are then only what it put since.
 A call does a bounded amount of work and answers `done: false` when more is left;
@@ -310,7 +310,7 @@ so far, never an error that loses them. The caller adds the counts of every 200 
 - **What the relay trusts.** Nothing in the request but the name of the entry. It reads
   that stored entry, checks that it is a `snapshot` entry of the publisher at that
   position, verifies its signature, and takes every position from its `through`
-  list. The entry stored for a position must hash to the `entry_hash` that the
+  list. The entry stored for a position must hash to the `entry_id` that the
   snapshot names, or the call fails with 400 `through` and drops nothing from that
   stream. A snapshot that names a position beyond what the relay holds fails the
   same way.
@@ -388,10 +388,10 @@ any file, before the append that names it, and is charged like any blob.
 {
   "database_id": "<hex64>",
   "segment": {
-    "device_id": "<hex64>",
+    "stream": "<hex64>",
     "first_seq": 101,
     "last_seq": 190,
-    "last_hash": "<hex64 entry hash of entry 190>",
+    "last_entry_id": "<hex64 entry id of entry 190>",
     "sha256": "<hex64 of the blob>",
     "bytes": 3964021
   }
@@ -405,7 +405,7 @@ in entries: `{ "stored": last_seq - first_seq + 1 }`, with `"duplicate": true` f
 repeat.
 
 - **Who.** Only the publisher (403 `forbidden`, field `publisher`).
-- **Fields.** `first_seq` at least 1, `last_seq` at least `first_seq`, `last_hash` and
+- **Fields.** `first_seq` at least 1, `last_seq` at least `first_seq`, `last_entry_id` and
   `sha256` 64 lowercase hex, `bytes` at least 1 and at most the relay's largest blob (400
   `invalid_request`, field `segment.<name>`). An unknown field is 400, field `body`.
 - **The blob.** `sha256` must be committed with exactly `bytes`, and not dropped (404
@@ -425,10 +425,10 @@ repeat.
 - **An inline repeat.** An inline `log.append` of an entry that a stored segment holds (at
   or below the head, or at the segment's `last_seq`) is a duplicate: nothing stored.
 - **What it stores.** One item for the stream at `last_seq`, holding `first_seq`,
-  `last_seq`, `last_hash`, `sha256` and `bytes`, and the head moves to `last_seq` and
-  `last_hash` in the same step. The item itself is not charged; its blob was.
+  `last_seq`, `last_entry_id`, `sha256` and `bytes`, and the head moves to `last_seq` and
+  `last_entry_id` in the same step. The item itself is not charged; its blob was.
 
-The relay cannot hash entries it does not hold, so `last_hash` is the publisher's
+The relay cannot hash entries it does not hold, so `last_entry_id` is the publisher's
 statement, as the blob's content is. A reader checks both (below). A false statement can
 only damage the publisher's own database.
 
@@ -438,8 +438,8 @@ object with one field:
 ```json
 {
   "segment": {
-    "node_key": "<hex64>", "device_id": "<hex64>",
-    "first_seq": 101, "last_seq": 190, "last_hash": "<hex64>",
+    "signer": "<hex64>", "stream": "<hex64>",
+    "first_seq": 101, "last_seq": 190, "last_entry_id": "<hex64>",
     "sha256": "<hex64>", "bytes": 3964021,
     "url": "<presigned GET>", "headers": {}, "expires_at_ms": 1764000000000
   }
@@ -456,7 +456,7 @@ that holds `from_seq` when one does, so the first segment of a page can start be
 The reader rejects a segment with `bytes == 0` or above 16 MiB (`MAX_SEGMENT_BYTES`), fetches
 up to 8 segments of a page concurrently, downloads the blob, checks its SHA-256 and length,
 and checks that it holds exactly the entries `first_seq` through `last_seq` of that stream, in
-order, and that the hash of the last is `last_hash`. A mismatch is an error, as a bad entry
+order, and that the hash of the last is `last_entry_id`. A mismatch is an error, as a bad entry
 is. It then takes the entries from `from_seq` on and checks them like entries read inline
 (signature, chain).
 
@@ -494,7 +494,7 @@ the entry is appended).
   of each stream that the snapshot holds, its id, and its order value.
 - **Signed bytes:** the frame (`contracts/mutation_log/src/frame.rs`, `frame_body.rs`). All
   integers big-endian; the entry id is SHA-256 of the frame, as for every label.
-- **Order value:** the normal rule, and above every `order` in `through`. A
+- **Order value:** the normal rule, and above every `time` in `through`. A
   personal snapshot entry cites only the birth in `seen_heads`.
 - **The manifest** is `relay_protocol::SnapshotManifest`, JSON `{ "version": 1, "upload_id":
   "<uuid>", "files": [ { "path", "bytes", "sha256" } ] }` (`version` is required; the one
@@ -608,8 +608,8 @@ length, and asks again after it appended the `snapshot` entry.
 ```json
 {
   "database_id": "<hex64>",
-  "snapshot": {"device_id": "<hex64>", "writer_seq": 7},
-  "heads": [{"device_id": "<hex64>", "writer_seq": 99987}],
+  "snapshot": {"stream": "<hex64>", "seq": 7},
+  "heads": [{"stream": "<hex64>", "seq": 99987}],
   "sha256": ["<hex64>", "..."]
 }
 ```
@@ -622,14 +622,14 @@ length, and asks again after it appended the `snapshot` entry.
 - **`heads`** are the stream heads the node saw when it computed the list: every
   stream of the publisher that `log.streams` listed (the snapshot stream not among
   them), plus — when any `write` grant exists in the database — every published member
-  stream (`writer_key` set). At most `relay_protocol::MAX_DROP_HEADS` (1024 on
+  stream (`signer` set). At most `relay_protocol::MAX_DROP_HEADS` (1024 on
   revision 8+, `Feature::ExpandedDropHeads`; `relay_protocol::LEGACY_MAX_DROP_HEADS`
   = 32 on relays announcing revision 7 or earlier), each
-  stream once, each at an entry (`writer_seq >= 1`, 400 field `heads` otherwise). The
+  stream once, each at an entry (`seq >= 1`, 400 field `heads` otherwise). The
   list is empty only when no other fenced stream exists. When no `write` grant exists
   (personal databases, or shared databases with only `read` / `submit` grants), only the
   publisher's own streams are fenced: member proposal streams are neither read nor
-  fenced by reclaim, and a `StreamPosition` with `writer_key` set is validated for form
+  fenced by reclaim, and a `StreamPosition` with `signer` set is validated for form
   only. When any `write` grant exists (`GrantState::has_writer`),
   `BlobDropRequest::fenced_for(&publisher, true)` fences both the publisher's streams
   and the listed member streams.
@@ -696,11 +696,11 @@ snapshot. The node calls it only for `lastdb cloud snapshot --erase-old-backup`,
 only as the first step of a first snapshot.
 
 - The form is `DatabaseResetRequest::check`: a 64-hex id, at most `MAX_RESET_HEADS`
-  heads, each a publisher stream (no `writer_key`), a hex device, `writer_seq > 0`, no
+  heads, each a publisher stream (no `signer`), a hex device, `seq > 0`, no
   device twice. Otherwise **400** `invalid_request`.
 - The permission and the fence are `reset_permits`, which both relays call. A database
   with no publisher record and no named heads answers `done: true` with nothing erased.
-  Only the publisher may reset (**403** `node_key`). A database where another key holds a
+  Only the publisher may reset (**403** `signer`). A database where another key holds a
   stream, or where any grant names another key or `any`, is refused (**403**
   `database_id`): a shared database is never reset. Every stream the relay holds must be
   named at exactly its contiguous head; another head, or an unnamed stream, is **409**
@@ -725,7 +725,7 @@ Family and Friends) asks once which of them moved instead of running a turn for 
   relay does not hold, gets no `version`, and the request still answers 200, so one database
   never fails the others and the answer does not tell the two cases apart.
 - `version` is `relay_protocol::database_version` of every stream head the relay holds for
-  the database: SHA-256 over sorted `<writer>:<device>:<head_seq>:<head_hash>` lines. It
+  the database: SHA-256 over sorted `<signer>:<stream>:<head_seq>:<head_entry_id>` lines. It
   changes when any stream gains an entry, and only then. Both relays call the same function.
 - The answer is `{databases: [{database_id, version?}]}` in request order.
 - Only the embedded node uses it (`log_sync::sync_changed`, FFI `Node::sync_changed`), and
@@ -756,7 +756,7 @@ append and read across several relays; compare publisher-signed `heads`
 (and tip hashes); switch with no migration. A relay that withholds an
 entry cited by `seen_heads` or `heads` is detected when the dependency
 never arrives. The `snapshot` entry plays no part in that. Equivocation freezes that stream;
-recovery is a new `device_id`, not a relay feature. Failover relays rebuild
+recovery is a new `stream`, not a relay feature. Failover relays rebuild
 the grant index from verified publisher birth/grant entries in the logs (and, on a
 relay that trimmed them, from the grants it kept apart).
 
@@ -789,7 +789,7 @@ platform set that number. Once app text moved into ~44 KB entries, every full
 | Blob GC | After valid chain `blob_delete`, product erase, or `blob.drop` (personal or shared; the files the newest snapshot and the entries after it do not name) |
 | Bundle blob max | 64 MiB / 10_000 changes (node-enforced) |
 | Download | Presigned URL only |
-| Fork recovery | New `device_id` (frozen stream; no resolve) |
+| Fork recovery | New `stream` (frozen stream; no resolve) |
 | Accounts | LastDB Cloud: publisher account for quota/billing only; grantees need none. Pure relays need no accounts. |
 | Grant checks | Per-db grant index from publisher birth/grant entries (spam/cost only) |
 | Quota | Charged to the database’s **publisher** (publisher pays) |
@@ -798,13 +798,13 @@ platform set that number. Once app text moved into ~44 KB entries, every full
 
 | HTTP | code | notes |
 |---|---|---|
-| 400 | `invalid_request` | arg paths; `grants.any.role` (any must be read); signatures; member `data` entry with `lamport > now_ms + MAX_MEMBER_FUTURE_SKEW_MS` (`entries.lamport`) |
+| 400 | `invalid_request` | arg paths; `grants.any.role` (any must be read); signatures; member `data` entry with `time > now_ms + MAX_MEMBER_FUTURE_SKEW_MS` (`entries.time`) |
 | 400 | `batch_too_large` | batch caps |
 | 401 | `unauthorized` | bad or missing request signature |
-| 403 | `forbidden` | no current grant for this `node_key` / role |
+| 403 | `forbidden` | no current grant for this `signer` / role |
 | 403 | `payment_required` | LastDB Cloud billing refuses the publisher (field `payment.subscription`) |
 | 404 | `not_found` | missing log/blob (incl. after `blob_delete`); `blob.put` commit of a blob not uploaded; `log.append` of a new `data` entry naming an uncommitted file blob (`entries.file`); `log.read` of a segment whose blob is gone (`segment.sha256`); `log.trim` names no stored snapshot entry |
-| 409 | `conflict` | a segment or entry out of order (`segment.first_seq`, `entries.writer_seq`); `blob.put` commit that differs from the stored blob |
+| 409 | `conflict` | a segment or entry out of order (`segment.first_seq`, `entries.seq`); `blob.put` commit that differs from the stored blob |
 | 409 | `heads` | `blob.drop`: a stream is not as the caller named it, or the caller did not name it (field `snapshot` or `heads`); nothing was dropped, compute the list again |
 | 410 | `trimmed` | `log.read` starts at an entry that `log.trim` dropped |
 | 426 | `upgrade_required` | `request.protocol` |

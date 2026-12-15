@@ -11,7 +11,7 @@ pub const MINIMUM_PROTOCOL_VERSION: u32 = 5;
 /// Maximum clock skew accepted on `X-LastDB-Issued-At`, in seconds.
 pub const SKEW_SECS: u64 = 60;
 
-/// Maximum future clock skew accepted on a member `data` entry's `lamport` order value, in
+/// Maximum future clock skew accepted on a member `data` entry's order value `time`, in
 /// milliseconds (5 minutes).
 pub const MAX_MEMBER_FUTURE_SKEW_MS: u64 = 300_000;
 

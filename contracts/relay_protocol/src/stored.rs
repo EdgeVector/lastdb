@@ -11,23 +11,23 @@ use serde::{Deserialize, Serialize};
 use crate::SegmentAppend;
 
 /// The version every stored row names.
-pub const STORED_ROW: u32 = 2;
+pub const STORED_ROW: u32 = 3;
 
-/// A stored log segment: the appended segment and its writer. The entries are in its blob.
+/// A stored log segment: the appended segment and its signer. The entries are in its blob.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StoredSegment {
-    /// The writer of every entry in the segment.
-    pub node_key: String,
-    /// The device stream.
-    pub device_id: String,
+    /// The signer of every entry in the segment.
+    pub signer: String,
+    /// The stream.
+    pub stream: String,
     /// The sequence number of the first entry.
     pub first_seq: u64,
     /// The sequence number of the last entry; the row is stored at it.
     pub last_seq: u64,
-    /// The entry hash of the last entry.
-    pub last_hash: String,
+    /// The entry id of the last entry.
+    pub last_entry_id: String,
     /// SHA-256 of the blob.
     pub sha256: String,
     /// Length of the blob.
@@ -35,15 +35,15 @@ pub struct StoredSegment {
 }
 
 impl StoredSegment {
-    /// The stored form of `segment`, appended by `node_key`.
+    /// The stored form of `segment`, appended by `signer`.
     #[must_use]
-    pub fn new(node_key: &str, segment: &SegmentAppend) -> Self {
+    pub fn new(signer: &str, segment: &SegmentAppend) -> Self {
         Self {
-            node_key: node_key.to_owned(),
-            device_id: segment.device_id.clone(),
+            signer: signer.to_owned(),
+            stream: segment.stream.clone(),
             first_seq: segment.first_seq,
             last_seq: segment.last_seq,
-            last_hash: segment.last_hash.clone(),
+            last_entry_id: segment.last_entry_id.clone(),
             sha256: segment.sha256.clone(),
             bytes: segment.bytes,
         }

@@ -106,7 +106,7 @@ pub(crate) async fn auth_and_refuse(
         .nonces
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .insert((caller.node_key, caller.nonce.clone()), now_secs);
+        .insert((caller.signer, caller.nonce.clone()), now_secs);
     if !fresh {
         return ApiError::unauthorized(error_fields::NONCE).into_response();
     }

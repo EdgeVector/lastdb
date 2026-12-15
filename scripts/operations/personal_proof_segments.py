@@ -65,7 +65,7 @@ def stored_items(directory):
 def stored_row(row):
     """The item of one stored row (`relay_protocol::StoredRow`): the view of the signed entry,
     or `{"segment": {...}}` for a log segment."""
-    require(row.get("row") == 2, f"a stored row names version {row.get('row')!r}, not 2")
+    require(row.get("row") == 3, f"a stored row names version {row.get('row')!r}, not 3")
     held = [name for name in ("entry", "segment") if name in row]
     require(len(held) == 1 and set(row) == {"row", held[0]}, f"a stored row holds {sorted(row)}")
     return view(row["entry"]) if held == ["entry"] else {"segment": row["segment"]}
@@ -88,10 +88,10 @@ def stored_entries(directory):
                 continue
             raise
         held = segment_lines(raw)
-        seqs = [entry["writer_seq"] for entry in held]
+        seqs = [entry["seq"] for entry in held]
         require(seqs == list(range(segment["first_seq"], segment["last_seq"] + 1)),
                 f"the segment at {key} holds entries {seqs[:1]}..{seqs[-1:]}, not {segment['first_seq']}..{key}")
-        entries.update((entry["writer_seq"], entry) for entry in held)
+        entries.update((entry["seq"], entry) for entry in held)
     return entries
 
 

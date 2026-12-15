@@ -24,16 +24,16 @@ pub fn verify_birth(db: &DatabaseId, entry: &SignedEntry) -> Result<VerifiedBirt
         return Err("entries.database_id");
     }
     if header.node_key != body.owner {
-        return Err("entries.node_key");
+        return Err("entries.signer");
     }
     if header.writer_seq != 1 {
-        return Err("entries.writer_seq");
+        return Err("entries.seq");
     }
     if header.prev_hash != EntryHash::ZERO {
         return Err("entries.prev_hash");
     }
     if header.device_id != CREATION_STREAM || !header.seen_heads.is_empty() {
-        return Err("entries.device_id");
+        return Err("entries.stream");
     }
     if *db != database_id(&body.owner, &body.db_salt) {
         return Err("entries.database_id");
@@ -57,7 +57,7 @@ pub fn verify_publisher_grant(
         return Err("entries.database_id");
     }
     if header.node_key != *publisher {
-        return Err("entries.node_key");
+        return Err("entries.signer");
     }
     if body.grantee == Grantee::Any && body.role != Role::Read {
         return Err("grants.any.role");

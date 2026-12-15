@@ -38,11 +38,11 @@ def held_entries(relay, member, database):
     """
     device, node = signer(member, database), node_hex(member)
     status, answer = relay_post(relay, device, database, node, "/relay/v5/log/streams",
-                                {"database_id": database, "writer_key": node})
+                                {"database_id": database, "signer": node})
     require(status == 200, f"{member.name}: log/streams of {database[:12]}: {status} {answer!r}")
     entries, segments = [], set()
     for item in answer["streams"]:
-        _floor, held, _inline, named = read_stream(relay, device, database, node, item["device_id"], item["head_seq"])
+        _floor, held, _inline, named = read_stream(relay, device, database, node, item["stream"], item["head_seq"])
         entries += held
         segments |= named
     return entries, segments
@@ -52,10 +52,10 @@ def stream_head(relay, member, database):
     """The sequence number the relay holds this device's own stream of the database through. 0 for none."""
     device, node = signer(member, database), node_hex(member)
     status, answer = relay_post(relay, device, database, node, "/relay/v5/log/streams",
-                                {"database_id": database, "writer_key": node})
+                                {"database_id": database, "signer": node})
     require(status == 200, f"{member.name}: log/streams of {database[:12]}: {status} {answer!r}")
     own = device.device_id()
-    return next((item["head_seq"] for item in answer["streams"] if item["device_id"] == own), 0)
+    return next((item["head_seq"] for item in answer["streams"] if item["stream"] == own), 0)
 
 
 def relay_bytes(relay, pub, writers, database):
@@ -63,7 +63,7 @@ def relay_bytes(relay, pub, writers, database):
     found = []
     for member in writers:
         entries, _ = held_entries(relay, member, database)
-        found += [(f"relay entry {member.name} seq {entry.get('writer_seq')}",
+        found += [(f"relay entry {member.name} seq {entry.get('seq')}",
                    as_bytes(entry["frame"])) for entry in entries]
     owner = signer(pub, database)
     for digest, length in sorted(list_blobs(relay, owner, node_hex(pub)).items()):
@@ -99,9 +99,9 @@ def prove_cleaned(relay, pub, writers, databases, cli):
         view = view_of(relay, pub, writers if database == pub.db else (pub,), database)
         stored, sealed, _ = check_exact(f"{name} after the last sweep", view)
         taken = snapshot.get("snapshot_seq")
-        require(taken == view["snapshot"]["writer_seq"],
-                f"{name}: snapshot {taken} was trimmed; the relay holds {view['snapshot']['writer_seq']}")
-        cleaned[name] = {"snapshot_seq": view["snapshot"]["writer_seq"], "relay_files": len(view["blobs"]),
+        require(taken == view["snapshot"]["seq"],
+                f"{name}: snapshot {taken} was trimmed; the relay holds {view['snapshot']['seq']}")
+        cleaned[name] = {"snapshot_seq": view["snapshot"]["seq"], "relay_files": len(view["blobs"]),
                          "relay_file_bytes": stored, "relay_entries": view["entries"], "files_named_by_entries": len(sealed),
                          "snapshot": snapshot, "reclaim": reclaim}
         print(f"9. {name}: the last snapshot and sweep left the relay with snapshot {cleaned[name]['snapshot_seq']}, "

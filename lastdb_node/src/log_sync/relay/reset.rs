@@ -29,9 +29,9 @@ impl RelayClient {
             heads: streams
                 .iter()
                 .map(|s| StreamPosition {
-                    writer_key: None,
-                    device_id: s.device_id.clone(),
-                    writer_seq: s.head_seq,
+                    signer: None,
+                    stream: s.device_id.clone(),
+                    seq: s.head_seq,
                 })
                 .collect(),
         };

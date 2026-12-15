@@ -269,7 +269,7 @@ fn positions_in_order(owner: NodeKey, through: &[SnapshotThrough]) -> bool {
             .all(|pair| pair[0].stream_id(owner) < pair[1].stream_id(owner))
         && through
             .iter()
-            .all(|position| position.writer_key() != Some(owner))
+            .all(|position| position.signer() != Some(owner))
 }
 
 const SNAPSHOT_ORDER: &str =
@@ -290,9 +290,9 @@ fn encode_snapshot(
         let stream = position.stream_id(owner);
         out.extend_from_slice(stream.node_key.as_bytes());
         out.extend_from_slice(stream.device_id.as_bytes());
-        out.extend_from_slice(&position.writer_seq.to_be_bytes());
-        out.extend_from_slice(position.entry_hash.as_bytes());
-        out.extend_from_slice(&position.order.to_be_bytes());
+        out.extend_from_slice(&position.seq.to_be_bytes());
+        out.extend_from_slice(position.entry_id.as_bytes());
+        out.extend_from_slice(&position.time.to_be_bytes());
     }
     Ok(())
 }

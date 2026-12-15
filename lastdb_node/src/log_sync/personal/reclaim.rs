@@ -255,9 +255,9 @@ fn other_heads(ctx: &Ctx<'_>, streams: &[RelayStream], fence_members: bool) -> V
                 && !stream.is(&ctx.publisher_hex, &ctx.snapshot_device_hex)
         })
         .map(|stream| HeadAt {
-            writer_key: (stream.writer != ctx.publisher_hex).then(|| stream.writer.clone()),
-            device_id: stream.device_id.clone(),
-            writer_seq: stream.head_seq,
+            signer: (stream.writer != ctx.publisher_hex).then(|| stream.writer.clone()),
+            stream: stream.device_id.clone(),
+            seq: stream.head_seq,
         })
         .collect()
 }
@@ -360,9 +360,9 @@ async fn drop_batches(
     dead: &[String],
 ) -> Result<Pass, String> {
     let at = HeadAt {
-        writer_key: None,
-        device_id: ctx.snapshot_device_hex.clone(),
-        writer_seq: snapshot_seq,
+        signer: None,
+        stream: ctx.snapshot_device_hex.clone(),
+        seq: snapshot_seq,
     };
     for (index, batch) in dead
         .chunks(DROP_BATCH)

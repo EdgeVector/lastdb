@@ -120,8 +120,8 @@ impl RelayClient {
     pub async fn trim(&self, device_hex: &str, writer_seq: u64) -> Result<LogTrimAnswer, String> {
         let request = LogTrimRequest {
             database_id: self.database_hex.clone(),
-            device_id: device_hex.to_owned(),
-            writer_seq,
+            stream: device_hex.to_owned(),
+            seq: writer_seq,
         };
         self.call::<LogTrim>(&request).await
     }
@@ -135,8 +135,8 @@ impl RelayClient {
     ) -> Result<Vec<SignedEntry>, String> {
         self.read_page(LogReadRequest {
             database_id: self.database_hex.clone(),
-            writer_key: Some(writer_key.to_owned()),
-            device_id: Some(device_hex.to_owned()),
+            signer: Some(writer_key.to_owned()),
+            stream: Some(device_hex.to_owned()),
             from_seq: Some(from_seq),
             cursor: None,
             limit: Some(READ_LIMIT),
@@ -148,7 +148,7 @@ impl RelayClient {
     pub async fn read_writer(&self, writer_key: &str) -> Result<Vec<SignedEntry>, String> {
         self.read_page(LogReadRequest {
             database_id: self.database_hex.clone(),
-            writer_key: Some(writer_key.to_owned()),
+            signer: Some(writer_key.to_owned()),
             limit: Some(READ_LIMIT),
             ..LogReadRequest::default()
         })
@@ -178,7 +178,7 @@ impl RelayClient {
 
     pub(crate) async fn fence_streams(&self) -> Result<Vec<StreamHead>, String> {
         let streams = self.list_streams(None).await?;
-        if streams.iter().any(|head| head.writer_key.is_none()) {
+        if streams.iter().any(|head| head.signer.is_none()) {
             return Err("database stream listing omitted the writer".into());
         }
         Ok(streams)
@@ -187,7 +187,7 @@ impl RelayClient {
     async fn list_streams(&self, writer_key: Option<&str>) -> Result<Vec<StreamHead>, String> {
         let request = LogStreamsRequest {
             database_id: self.database_hex.clone(),
-            writer_key: writer_key.map(str::to_owned),
+            signer: writer_key.map(str::to_owned),
         };
         Ok(self.call::<LogStreams>(&request).await?.streams)
     }
@@ -358,8 +358,8 @@ impl RelayClient {
         relay_protocol::sign_request_headers(
             &self.signing_key,
             &SignInput {
-                node_key: &self.node_key_hex,
-                device_id: &self.device_hex,
+                signer: &self.node_key_hex,
+                stream: &self.device_hex,
                 database_id: &self.database_hex,
                 path,
                 body: raw,

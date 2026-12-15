@@ -71,11 +71,11 @@ fn read_item(
                 presign::make_get_url(origin, &state.secret, database_id, &stored.sha256, now_ms());
             Ok(ReadItem::Segment {
                 segment: SegmentRef {
-                    node_key: stored.node_key,
-                    device_id: stored.device_id,
+                    signer: stored.signer,
+                    stream: stored.stream,
                     first_seq: stored.first_seq,
                     last_seq: stored.last_seq,
-                    last_hash: stored.last_hash,
+                    last_entry_id: stored.last_entry_id,
                     sha256: stored.sha256,
                     bytes: stored.bytes,
                     url,

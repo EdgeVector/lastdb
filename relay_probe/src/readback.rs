@@ -56,26 +56,27 @@ pub async fn read_back(
     let mut streams = BTreeMap::new();
     let mut named = Vec::new();
     for listed in client.streams(&owner).await? {
-        let entries = client.read(&owner, &listed.device_id, 1).await?;
+        let entries = client.read(&owner, &listed.stream, 1).await?;
         if entries.len() >= READ_LIMIT as usize {
             return Err(format!(
                 "stream {} has a full page; the probe writes fewer entries",
-                listed.device_id
+                listed.stream
             ));
         }
-        let head = check_chain(&listed.device_id, &entries)?;
-        if (entries.len() as u64, head.to_hex()) != (listed.head_seq, listed.head_hash.clone()) {
+        let head = check_chain(&listed.stream, &entries)?;
+        if (entries.len() as u64, head.to_hex()) != (listed.head_seq, listed.head_entry_id.clone())
+        {
             return Err(format!(
                 "log.streams lists head {} {} for stream {}, log.read ends at {} {}",
                 listed.head_seq,
-                listed.head_hash,
-                listed.device_id,
+                listed.head_entry_id,
+                listed.stream,
                 entries.len(),
                 head.to_hex()
             ));
         }
         named.extend(entries.iter().filter_map(file_of));
-        streams.insert(listed.device_id, entries);
+        streams.insert(listed.stream, entries);
     }
     let mut want: Vec<Hex32> = up.blobs.iter().map(|(sha256, _)| *sha256).collect();
     want.sort();
