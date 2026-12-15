@@ -230,7 +230,7 @@ def check_omitted_schema_type_and_catalog(bin_path: Path, summary: dict[str, obj
                     raise SystemExit(f"unexpected catalog warning on prod/{channel}: {rev.stderr!r}")
             if CATALOG_UNAVAILABLE not in rev.stderr:
                 read.append(f"prod/{channel}")
-            docs = json.loads(rev.stdout)
+            docs = json.loads(rev.stdout)["items"]
             if [d.get("schema") for d in docs] != ["HashNote", "TimelineEvent"]:
                 raise SystemExit(f"unexpected review output for omitted schema_type: {rev.stdout!r}")
         summary["signed_rank_read"] = read
