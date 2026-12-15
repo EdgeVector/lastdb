@@ -184,7 +184,7 @@ def sign_deferred_missing_schema_entry(owner, member, device_hex, seen_heads, ti
     """Sign a direct data frame that targets an undeclared schema (it waits for its schema).
     Returns the frame and its entry id."""
     link = owner.act(action="share_link", database=owner.db)["link"]
-    prefix = "lastdb-read-v1."
+    prefix = "lastdb-read-v2."
     require(link.startswith(prefix), f"unexpected share link prefix: {link!r}")
     token = link[len(prefix):]
     read_key = json.loads(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)))["content_key"]

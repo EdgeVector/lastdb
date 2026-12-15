@@ -31,20 +31,20 @@ GRANT_MS = 60 * 60 * 1000
 def personal_link_token(database_id):
     """A well-formed open-read token whose database id is `database_id`.
 
-    The payload matches `share_link::Payload` (RFC 8785 bytes, URL-safe body). Accept must
-    refuse with selector-in-use when this node already owns `database_id`.
+    The payload is a share link v2 (contracts/portable_formats share_link.rs: RFC 8785 bytes,
+    URL-safe body). Accept must refuse with selector-in-use when this node already owns
+    `database_id`.
     """
     payload = {
         "content_key": "11" * 32,
         "database": database_id,
-        "device_id": "22" * 32,
-        "environment": "dev",
-        "publisher": "33" * 32,
-        "scope": {"account_generation": "0", "account_id": "44" * 16},
-        "version": 1,
+        "key_epoch": 0,
+        "owner": "33" * 32,
+        "relay": "http://127.0.0.1:9",
+        "stream": "22" * 32,
     }
     raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
-    return "lastdb-read-v1." + base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    return "lastdb-read-v2." + base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
 def row_of(node, database):
