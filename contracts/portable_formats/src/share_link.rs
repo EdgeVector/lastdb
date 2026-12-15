@@ -128,7 +128,11 @@ impl ShareLink {
         {
             return Err(LinkError::Invalid);
         }
-        let raw = Zeroizing::new(URL_SAFE_NO_PAD.decode(body).map_err(|_| LinkError::Invalid)?);
+        let raw = Zeroizing::new(
+            URL_SAFE_NO_PAD
+                .decode(body)
+                .map_err(|_| LinkError::Invalid)?,
+        );
         let mut value: Value = serde_json::from_slice(&raw).map_err(|_| LinkError::Invalid)?;
         let canonical = Zeroizing::new(
             app_identity_crypto::canonicalize(&value).map_err(|_| LinkError::Invalid)?,

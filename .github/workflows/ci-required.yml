@@ -367,7 +367,7 @@ jobs:
       # and writes back in its shape, unknown members and values read, a newer version is refused
       # as too new (contracts/portable_formats).
       - name: Install receipt vectors match the receipt reader
-        run: cargo run --locked --quiet -p portable_formats --bin portable-receipt-vectors -- contracts/portable_formats/vectors/receipt.json
+        run: cargo run --locked --quiet -p portable_formats --bin portable-receipt-vectors -- contracts/portable_formats/vectors/install.json
       - name: Keep the generated contract snapshots
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

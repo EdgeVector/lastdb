@@ -12,7 +12,6 @@ use lastdb_api::version::API_VERSION;
 /// of other contracts as type parameters; here they get the contract types the CLI prints, so
 /// each output is in this document under the name the frozen command list gives it.
 fn register_cli_outputs(generator: &mut schemars::SchemaGenerator) {
-    use portable_formats::install_receipt::InstallReceipt as Receipt;
     use lastdb_api::cli::app_outputs::{
         AppShowSummary, PreviewSummary, PublishCheckSummary, SchemaFindings, StatusRow, UpgradeRow,
     };
@@ -20,6 +19,7 @@ fn register_cli_outputs(generator: &mut schemars::SchemaGenerator) {
         EntrySignedFields, OwnerAppInterface, OwnerAppTarball, PublishAppRequest, RankLinksDto,
         SignedAppKeyRotation, SignedAppRevocation,
     };
+    use portable_formats::install_receipt::InstallReceipt as Receipt;
     lastdb_api::cli::register_schemas(generator);
     let _ = generator.subschema_for::<StatusRow<Receipt>>();
     let _ = generator.subschema_for::<UpgradeRow<Receipt, SignedAppRevocation>>();

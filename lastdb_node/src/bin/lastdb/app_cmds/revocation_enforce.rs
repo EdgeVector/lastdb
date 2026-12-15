@@ -159,7 +159,7 @@ fn first_broken_dependency(
         let Some(dep) = installed.get(&dep_id).filter(|d| !d.inactive) else {
             return Ok(Some(dep_id));
         };
-        if !app_identity_crypto::npm_satisfies(&dep.version, &range)? {
+        if !app_identity_crypto::npm_satisfies(&dep.app_version, &range)? {
             return Ok(Some(dep_id));
         }
     }

@@ -18,7 +18,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
-unified_crypto = { path = "../unified_crypto" }
 zeroize = { workspace = true }
 
 [features]
@@ -40,7 +39,7 @@ path = "src/bin/portable_format_vectors.rs"
 test = false
 bench = false
 
-# Checks the install receipt against its sample vectors (`vectors/receipt.json`). The Contract
+# Checks the install receipt against its sample vectors (`vectors/install.json`). The Contract
 # documents job of ci-required runs it.
 [[bin]]
 name = "portable-receipt-vectors"

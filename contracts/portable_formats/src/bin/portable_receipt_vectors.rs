@@ -1,4 +1,4 @@
-//! Check the install receipt against its sample vectors (`vectors/receipt.json`). The
+//! Check the install receipt against its sample vectors (`vectors/install.json`). The
 //! Contract documents job of `ci-required` runs this with the path of the file.
 //!
 //! Each sample is a receipt object and what a reader of this build must make of it:
@@ -19,7 +19,7 @@ use serde_json::Value;
 fn main() {
     let path = std::env::args()
         .nth(1)
-        .expect("usage: portable-receipt-vectors <vectors/receipt.json>");
+        .expect("usage: portable-receipt-vectors <vectors/install.json>");
     let text = std::fs::read_to_string(&path).expect("the vectors file reads");
     let document: Value = serde_json::from_str(&text).expect("the vectors file is JSON");
     let samples = document["receipts"]

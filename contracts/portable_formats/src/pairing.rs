@@ -92,7 +92,11 @@ impl PairOffer {
         let mut body = Zeroizing::new(Vec::with_capacity(88));
         push(&mut body, TAG_KEY, &self.secret);
         push(&mut body, TAG_ADDRESS, &self.address);
-        push(&mut body, TAG_EXPIRES_AT_MS, &self.expires_at_ms.to_be_bytes());
+        push(
+            &mut body,
+            TAG_EXPIRES_AT_MS,
+            &self.expires_at_ms.to_be_bytes(),
+        );
         push(&mut body, TAG_FINGERPRINT, &self.fingerprint);
         Zeroizing::new(format!(
             "{OFFER_STEM}{OFFER_VERSION}/{}",
@@ -153,7 +157,11 @@ impl JoinRequest {
         let mut body = Vec::with_capacity(78);
         push(&mut body, TAG_KEY, &self.public_key);
         push(&mut body, TAG_ADDRESS, &self.address);
-        push(&mut body, TAG_EXPIRES_AT_MS, &self.expires_at_ms.to_be_bytes());
+        push(
+            &mut body,
+            TAG_EXPIRES_AT_MS,
+            &self.expires_at_ms.to_be_bytes(),
+        );
         format!("{REQUEST_STEM}{REQUEST_VERSION}/{}", base32::encode(&body))
     }
 
