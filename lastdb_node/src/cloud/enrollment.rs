@@ -1,12 +1,13 @@
 //! Home identity key loading, recovery-phrase derivation, environment pinning, and device enrollment.
-use super::{load_saved_credentials, SavedConnection};
+use super::{load_saved_credentials, SavedConnection, SavedCredentials};
 use crate::cloud_backup_client::{build_shared_http_client, https, read_bounded_bytes};
 use crate::profile::endpoints::{self, cloud_api_url_for, Environment};
 use crate::profile::user_hash_from_pubkey;
 use app_identity_crypto::SigningKey;
 use fold_db::security::Ed25519KeyPair;
 use hkdf::Hkdf;
-use lastdb_cloud_api::scalar::AccountId;
+use lastdb_cloud_api::scalar::{AccountId, Id};
+use rand::RngCore;
 use sha2::Sha256;
 use std::path::Path;
 use std::time::Duration;
@@ -224,10 +225,6 @@ pub async fn register_native_device(
         .then_some((api_key, user_hash))
         .ok_or_else(|| "Register returned credentials for another signed account".into())
 }
-
-use super::SavedCredentials;
-use lastdb_cloud_api::scalar::Id;
-use rand::RngCore;
 
 pub fn canonical_backup_endpoint(env: Environment) -> Result<String, String> {
     let url = cloud_api_url_for(env);
