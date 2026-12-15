@@ -3420,31 +3420,31 @@
       "additionalProperties": false,
       "description": "One stream frontier entry inside [`SnapshotLastFile`] and [`SnapshotBaseFile`].\nMirrors `mutation_log::SnapshotThrough`.",
       "properties": {
-        "device_id": {
+        "entry_id": {
           "type": "string"
         },
-        "entry_hash": {
-          "type": "string"
-        },
-        "order": {
+        "seq": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "writer_key": {
+        "signer": {
           "type": "string"
         },
-        "writer_seq": {
+        "stream": {
+          "type": "string"
+        },
+        "time": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         }
       },
       "required": [
-        "device_id",
-        "writer_seq",
-        "entry_hash",
-        "order"
+        "stream",
+        "seq",
+        "entry_id",
+        "time"
       ],
       "type": "object"
     },
@@ -5095,10 +5095,10 @@
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 28,
+    "HOME_FORMAT": 29,
     "HOME_FORMAT_BYTES": {
-      "hex": "666f726d61743d32380a",
-      "utf8": "format=28\n"
+      "hex": "666f726d61743d32390a",
+      "utf8": "format=29\n"
     },
     "IDENTITY_HASH_ALGO_VERSION": 5,
     "KEY_FORMAT_VALUE": {

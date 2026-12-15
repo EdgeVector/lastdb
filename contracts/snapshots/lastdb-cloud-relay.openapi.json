@@ -301,7 +301,7 @@
             "type": "string"
           },
           "heads": {
-            "description": "The head of every stream of the database, as `log.streams` listed them (the birth and the\nsnapshot stream included). All are the publisher's: no `writer_key`. At most 1024.",
+            "description": "The head of every stream of the database, as `log.streams` listed them (the birth and the\nsnapshot stream included). All are the publisher's: no `signer`. At most 1024.",
             "items": {
               "$ref": "#/components/schemas/StreamPosition"
             },
@@ -653,10 +653,10 @@
       },
       "LogReadRequest": {
         "additionalProperties": false,
-        "description": "`log.read`: one writer's entries, from `from_seq` of one device stream or across every device\nstream, or the page after `cursor`.",
+        "description": "`log.read`: one signer's entries, from `from_seq` of one stream or across every\nstream, or the page after `cursor`.",
         "properties": {
           "cursor": {
-            "description": "The `cursor` of the previous page; it carries the writer, the device and the position.",
+            "description": "The `cursor` of the previous page; it carries the signer, the stream and the position.",
             "type": [
               "string",
               "null"
@@ -666,15 +666,8 @@
             "description": "The database, 64 lowercase hex.",
             "type": "string"
           },
-          "device_id": {
-            "description": "One device stream, 64 lowercase hex. Without it, every device stream of the writer.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "from_seq": {
-            "description": "The first sequence number to read (default 1). A read of one device stream from a\nposition a trim dropped answers 410 `trimmed`.",
+            "description": "The first sequence number to read (default 1). A read of one stream from a\nposition a trim dropped answers 410 `trimmed`.",
             "minimum": 0,
             "type": [
               "integer",
@@ -689,8 +682,15 @@
               "null"
             ]
           },
-          "writer_key": {
-            "description": "The writer's node key, 64 lowercase hex. Required without `cursor`.",
+          "signer": {
+            "description": "The signer, 64 lowercase hex. Required without `cursor`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stream": {
+            "description": "One stream, 64 lowercase hex. Without it, every stream of the signer.",
             "type": [
               "string",
               "null"
@@ -704,10 +704,10 @@
       },
       "LogStreamsAnswer": {
         "additionalProperties": false,
-        "description": "The answer to a `log.streams`. A writer with no stream gets an empty list.",
+        "description": "The answer to a `log.streams`. A signer with no stream gets an empty list.",
         "properties": {
           "streams": {
-            "description": "Streams sorted by writer and device. A stream whose entry 1 is not stored is not listed.",
+            "description": "Streams sorted by signer and stream. A stream whose entry 1 is not stored is not listed.",
             "items": {
               "$ref": "#/components/schemas/StreamHead"
             },
@@ -721,14 +721,14 @@
       },
       "LogStreamsRequest": {
         "additionalProperties": false,
-        "description": "`log.streams`: contiguous stream heads for a writer, or for the whole database when the publisher requests it.",
+        "description": "`log.streams`: contiguous stream heads for a signer, or for the whole database when the publisher requests it.",
         "properties": {
           "database_id": {
             "description": "The database, 64 lowercase hex.",
             "type": "string"
           },
-          "writer_key": {
-            "description": "Select one writer. Only the publisher can omit this to list all writers.",
+          "signer": {
+            "description": "Select one signer. Only the publisher can omit this to list all signers.",
             "type": [
               "string",
               "null"
@@ -768,26 +768,26 @@
       },
       "LogTrimRequest": {
         "additionalProperties": false,
-        "description": "`log.trim`: drop what the `snapshot` entry at `writer_seq` of stream `device_id` covers.\nOnly the database publisher can trim.",
+        "description": "`log.trim`: drop what the `snapshot` entry at `seq` of `stream` covers.\nOnly the database publisher can trim.",
         "properties": {
           "database_id": {
             "description": "The database, 64 lowercase hex.",
             "type": "string"
           },
-          "device_id": {
-            "description": "The snapshot stream, 64 lowercase hex.",
-            "type": "string"
-          },
-          "writer_seq": {
+          "seq": {
             "description": "The sequence number of the snapshot entry.",
             "minimum": 0,
             "type": "integer"
+          },
+          "stream": {
+            "description": "The snapshot stream, 64 lowercase hex.",
+            "type": "string"
           }
         },
         "required": [
           "database_id",
-          "device_id",
-          "writer_seq"
+          "stream",
+          "seq"
         ],
         "type": "object"
       },
@@ -816,24 +816,20 @@
       },
       "SegmentAppend": {
         "additionalProperties": false,
-        "description": "A log segment in a `log.append`: the signed entries `first_seq` through `last_seq` of the\ncaller's stream `device_id`, whose bytes are the blob `sha256` (each entry's frame after its\n4-byte big-endian length, in order). The blob is committed through `blob.put` before the append.",
+        "description": "A log segment in a `log.append`: the signed entries `first_seq` through `last_seq` of the\ncaller's `stream`, whose bytes are the blob `sha256` (each entry's frame after its\n4-byte big-endian length, in order). The blob is committed through `blob.put` before the append.",
         "properties": {
           "bytes": {
             "description": "The length of the blob, at least 1.",
             "minimum": 0,
             "type": "integer"
           },
-          "device_id": {
-            "description": "The stream, 64 lowercase hex.",
-            "type": "string"
-          },
           "first_seq": {
             "description": "The first entry's sequence number, at least 1.",
             "minimum": 0,
             "type": "integer"
           },
-          "last_hash": {
-            "description": "The entry hash of entry `last_seq`, 64 lowercase hex.",
+          "last_entry_id": {
+            "description": "The entry id of entry `last_seq`, 64 lowercase hex.",
             "type": "string"
           },
           "last_seq": {
@@ -844,13 +840,17 @@
           "sha256": {
             "description": "The SHA-256 of the blob, 64 lowercase hex.",
             "type": "string"
+          },
+          "stream": {
+            "description": "The stream, 64 lowercase hex.",
+            "type": "string"
           }
         },
         "required": [
-          "device_id",
+          "stream",
           "first_seq",
           "last_seq",
-          "last_hash",
+          "last_entry_id",
           "sha256",
           "bytes"
         ],
@@ -858,16 +858,12 @@
       },
       "SegmentRef": {
         "additionalProperties": false,
-        "description": "A stored log segment as `log.read` names it, with the `blob.get` answer for its blob. The\nreader checks that the blob holds exactly entries `first_seq` through `last_seq` of the\nstream, in order, and that the last one's hash is `last_hash`.",
+        "description": "A stored log segment as `log.read` names it, with the `blob.get` answer for its blob. The\nreader checks that the blob holds exactly entries `first_seq` through `last_seq` of the\nstream, in order, and that the id of the last one is `last_entry_id`.",
         "properties": {
           "bytes": {
             "description": "The length of the blob.",
             "minimum": 0,
             "type": "integer"
-          },
-          "device_id": {
-            "description": "The stream, 64 lowercase hex.",
-            "type": "string"
           },
           "expires_at_ms": {
             "description": "When `url` stops working, unix milliseconds.",
@@ -886,8 +882,8 @@
             "description": "Headers to send with the GET, exactly as given.",
             "type": "object"
           },
-          "last_hash": {
-            "description": "The entry hash of entry `last_seq`, 64 lowercase hex.",
+          "last_entry_id": {
+            "description": "The entry id of entry `last_seq`, 64 lowercase hex.",
             "type": "string"
           },
           "last_seq": {
@@ -895,12 +891,16 @@
             "minimum": 0,
             "type": "integer"
           },
-          "node_key": {
-            "description": "The writer, 64 lowercase hex.",
-            "type": "string"
-          },
           "sha256": {
             "description": "The SHA-256 of the blob, 64 lowercase hex.",
+            "type": "string"
+          },
+          "signer": {
+            "description": "The signer, 64 lowercase hex.",
+            "type": "string"
+          },
+          "stream": {
+            "description": "The stream, 64 lowercase hex.",
             "type": "string"
           },
           "url": {
@@ -909,11 +909,11 @@
           }
         },
         "required": [
-          "node_key",
-          "device_id",
+          "signer",
+          "stream",
           "first_seq",
           "last_seq",
-          "last_hash",
+          "last_entry_id",
           "sha256",
           "bytes",
           "url",
@@ -1016,24 +1016,20 @@
       },
       "StoredSegment": {
         "additionalProperties": false,
-        "description": "A stored log segment: the appended segment and its writer. The entries are in its blob.",
+        "description": "A stored log segment: the appended segment and its signer. The entries are in its blob.",
         "properties": {
           "bytes": {
             "description": "Length of the blob.",
             "minimum": 0,
             "type": "integer"
           },
-          "device_id": {
-            "description": "The device stream.",
-            "type": "string"
-          },
           "first_seq": {
             "description": "The sequence number of the first entry.",
             "minimum": 0,
             "type": "integer"
           },
-          "last_hash": {
-            "description": "The entry hash of the last entry.",
+          "last_entry_id": {
+            "description": "The entry id of the last entry.",
             "type": "string"
           },
           "last_seq": {
@@ -1041,21 +1037,25 @@
             "minimum": 0,
             "type": "integer"
           },
-          "node_key": {
-            "description": "The writer of every entry in the segment.",
-            "type": "string"
-          },
           "sha256": {
             "description": "SHA-256 of the blob.",
+            "type": "string"
+          },
+          "signer": {
+            "description": "The signer of every entry in the segment.",
+            "type": "string"
+          },
+          "stream": {
+            "description": "The stream.",
             "type": "string"
           }
         },
         "required": [
-          "node_key",
-          "device_id",
+          "signer",
+          "stream",
           "first_seq",
           "last_seq",
-          "last_hash",
+          "last_entry_id",
           "sha256",
           "bytes"
         ],
@@ -1063,14 +1063,10 @@
       },
       "StreamHead": {
         "additionalProperties": false,
-        "description": "One device stream and its contiguous head.",
+        "description": "One stream and its contiguous head.",
         "properties": {
-          "device_id": {
-            "description": "The stream, 64 lowercase hex.",
-            "type": "string"
-          },
-          "head_hash": {
-            "description": "The entry hash of entry `head_seq`, 64 lowercase hex.",
+          "head_entry_id": {
+            "description": "The entry id of entry `head_seq`, 64 lowercase hex.",
             "type": "string"
           },
           "head_seq": {
@@ -1078,18 +1074,22 @@
             "minimum": 0,
             "type": "integer"
           },
-          "writer_key": {
-            "description": "Stream signer when listing the entire database. Implicit in a single-writer request.",
+          "signer": {
+            "description": "Stream signer when listing the entire database. Implicit in a request for one signer.",
             "type": [
               "string",
               "null"
             ]
+          },
+          "stream": {
+            "description": "The stream, 64 lowercase hex.",
+            "type": "string"
           }
         },
         "required": [
-          "device_id",
+          "stream",
           "head_seq",
-          "head_hash"
+          "head_entry_id"
         ],
         "type": "object"
       },
@@ -1097,26 +1097,26 @@
         "additionalProperties": false,
         "description": "One stream at one entry.",
         "properties": {
-          "device_id": {
-            "description": "The stream, 64 lowercase hex.",
-            "type": "string"
+          "seq": {
+            "description": "The sequence number.",
+            "minimum": 0,
+            "type": "integer"
           },
-          "writer_key": {
+          "signer": {
             "description": "Stream signer when different from the snapshot publisher.",
             "type": [
               "string",
               "null"
             ]
           },
-          "writer_seq": {
-            "description": "The sequence number.",
-            "minimum": 0,
-            "type": "integer"
+          "stream": {
+            "description": "The stream, 64 lowercase hex.",
+            "type": "string"
           }
         },
         "required": [
-          "device_id",
-          "writer_seq"
+          "stream",
+          "seq"
         ],
         "type": "object"
       },
@@ -1171,7 +1171,7 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Node-Key",
+            "name": "X-LastDB-Signer",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -1189,7 +1189,7 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Device-Id",
+            "name": "X-LastDB-Stream",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -1344,7 +1344,7 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Node-Key",
+            "name": "X-LastDB-Signer",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -1362,7 +1362,7 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Device-Id",
+            "name": "X-LastDB-Stream",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -1507,7 +1507,7 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Node-Key",
+            "name": "X-LastDB-Signer",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -1525,7 +1525,7 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Device-Id",
+            "name": "X-LastDB-Stream",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -1660,7 +1660,7 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Node-Key",
+            "name": "X-LastDB-Signer",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -1678,7 +1678,7 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Device-Id",
+            "name": "X-LastDB-Stream",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -1833,7 +1833,7 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Node-Key",
+            "name": "X-LastDB-Signer",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -1851,7 +1851,7 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Device-Id",
+            "name": "X-LastDB-Stream",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -1996,7 +1996,7 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Node-Key",
+            "name": "X-LastDB-Signer",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -2014,7 +2014,7 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Device-Id",
+            "name": "X-LastDB-Stream",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -2169,7 +2169,7 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Node-Key",
+            "name": "X-LastDB-Signer",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -2187,7 +2187,7 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Device-Id",
+            "name": "X-LastDB-Stream",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -2322,7 +2322,7 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Node-Key",
+            "name": "X-LastDB-Signer",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -2340,7 +2340,7 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Device-Id",
+            "name": "X-LastDB-Stream",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -2477,7 +2477,7 @@
             "description": "Refused"
           }
         },
-        "summary": "Read one writer's entries."
+        "summary": "Read one signer's entries."
       }
     },
     "/relay/v5/log/streams": {
@@ -2495,7 +2495,7 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Node-Key",
+            "name": "X-LastDB-Signer",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -2513,7 +2513,7 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Device-Id",
+            "name": "X-LastDB-Stream",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -2630,7 +2630,7 @@
             "description": "Refused"
           }
         },
-        "summary": "List stream heads by writer and device."
+        "summary": "List stream heads by signer and stream."
       }
     },
     "/relay/v5/log/trim": {
@@ -2648,7 +2648,7 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Node-Key",
+            "name": "X-LastDB-Signer",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
@@ -2666,7 +2666,7 @@
           },
           {
             "in": "header",
-            "name": "X-LastDB-Device-Id",
+            "name": "X-LastDB-Stream",
             "required": true,
             "schema": {
               "pattern": "^[0-9a-f]{64}$",
