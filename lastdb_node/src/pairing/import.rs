@@ -12,7 +12,7 @@ use disk_format::dto_home::{DatabaseRegistryFile, RegistryReadKeyFile};
 
 use super::bundle::{open_sealed, Bundle};
 use super::code::{self, Session};
-use super::{require_enabled, transfer};
+use super::transfer;
 
 #[derive(Serialize)]
 pub struct Preview {
@@ -54,11 +54,10 @@ struct Opened {
     bundle: Bundle,
     address: ObjectAddress,
     recipient: [u8; 32],
-    exp_ms: u64,
+    expires_at_ms: u64,
 }
 
 pub async fn preview(home: &Path, payload: &str) -> Result<Preview, String> {
-    require_enabled()?;
     let opened = open_for(home, payload).await?;
     Ok(view(&opened.bundle))
 }
@@ -106,7 +105,6 @@ pub async fn commit_for_host(
 /// A session that is already gone is finished. After this returns, the payload
 /// cannot be opened: the key that would open it is gone.
 pub async fn cancel(home: &Path) -> Result<(), String> {
-    require_enabled()?;
     let Some(session) = code::current(home)? else {
         return Ok(());
     };
@@ -126,15 +124,19 @@ async fn finish(
     confirm: &str,
     place: SeedPlace,
 ) -> Result<Installed, String> {
-    require_enabled()?;
     let opened = open_for(home, payload).await?;
     if opened.bundle.fingerprint() != confirm.trim() {
         return Err("pairing confirmation does not match this node's fingerprint".into());
     }
     let _stopped = lock_stopped(home)?;
     let session = code::load_session(home)?;
-    require_same_session(&session, opened.address, opened.recipient, opened.exp_ms)?;
-    let mut installed = install(home, opened.bundle, place)?;
+    require_same_session(
+        &session,
+        opened.address,
+        opened.recipient,
+        opened.expires_at_ms,
+    )?;
+    let mut installed = install(home, &opened.bundle, place)?;
     let session_deleted = code::delete_session(home);
     let mailbox_deleted = transfer::delete(home, &opened.address).await;
     if matches!(place, SeedPlace::File) {
@@ -173,16 +175,16 @@ fn host_cleanup(
 }
 
 async fn open_for(home: &Path, payload: &str) -> Result<Opened, String> {
-    let (address, recipient, exp_ms) = code::parse_payload(payload)?;
+    let (address, recipient, expires_at_ms) = code::parse_payload(payload)?;
     let session = code::load_session(home)?;
-    require_same_session(&session, address, recipient, exp_ms)?;
+    require_same_session(&session, address, recipient, expires_at_ms)?;
     let object = transfer::fetch(home, &address).await?;
-    let bundle = open_sealed(&object, &session.secret, address, recipient, exp_ms)?;
+    let bundle = open_sealed(&object, &session.secret, address, recipient, expires_at_ms)?;
     Ok(Opened {
         bundle,
         address,
         recipient,
-        exp_ms,
+        expires_at_ms,
     })
 }
 
@@ -190,9 +192,12 @@ fn require_same_session(
     session: &Session,
     address: ObjectAddress,
     recipient: [u8; 32],
-    exp_ms: u64,
+    expires_at_ms: u64,
 ) -> Result<(), String> {
-    if session.address == address && session.public_key == recipient && session.exp_ms == exp_ms {
+    if session.address == address
+        && session.public_key == recipient
+        && session.expires_at_ms == expires_at_ms
+    {
         Ok(())
     } else {
         Err("pairing code is not valid".into())
@@ -204,7 +209,7 @@ fn view(bundle: &Bundle) -> Preview {
         name: bundle.name().to_owned(),
         fingerprint: bundle.fingerprint().to_owned(),
         account: bundle.account().to_owned(),
-        node_key: bundle.node_key().to_owned(),
+        node_key: bundle.owner().to_owned(),
         databases: bundle.database_count(),
         database_names: bundle.database_names(),
     }
@@ -223,7 +228,7 @@ struct Installed {
     mailbox_cleanup: Option<String>,
 }
 
-fn install(home: &Path, bundle: Bundle, place: SeedPlace) -> Result<Installed, String> {
+fn install(home: &Path, bundle: &Bundle, place: SeedPlace) -> Result<Installed, String> {
     crate::host::owned::refuse_populated(home)?;
     if matches!(place, SeedPlace::Host)
         && crate::offline_home::read_home_identity_seed(home)?.is_some()
@@ -231,8 +236,8 @@ fn install(home: &Path, bundle: Bundle, place: SeedPlace) -> Result<Installed, S
         return Err("the host stores the pairing seed; this home already has identity.key".into());
     }
     let seed = bundle.seed_bytes()?;
-    let shown = view(&bundle);
-    let registry = bundle.into_registry();
+    let shown = view(bundle);
+    let registry = bundle.registry();
     crate::host::owned::validate_pairing_registry(&seed, &registry)?;
     let previous_registry = snapshot_registry(home)?;
     let new_stores = derived_ids(&registry);

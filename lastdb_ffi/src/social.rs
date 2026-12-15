@@ -1,4 +1,4 @@
-//! Phone calls for Last Social, compiled only with the `embedded` feature.
+//! Phone database and record calls, compiled only with the `embedded` feature.
 //!
 //! A `cfg` on a method of the main `Node` export is dropped, and a build
 //! without this feature then looks the method up and fails. These exports
@@ -100,7 +100,7 @@ impl Node {
             .map_err(FfiError::node)
     }
 
-    /// Write one last-social record. Returns its revision.
+    /// Write one record. Returns its revision.
     ///
     /// # Errors
     ///

@@ -31,10 +31,10 @@ Default features stay `sentry-telemetry`.
 | `sync_tick()` | One sync turn, no pause. An embedded build that fell behind catches up before this returns. |
 | `put` / `get` / `list` | Records in the app namespace schema `{namespace}/Item` (hash key, `body` string). `list` is that schema's primary keys, capped at 4096. |
 | `catch_up_in_process()` | Close the store, open it again, replay from the relay. Does not re-exec. |
-| `pairing_start` | QR payload for this home: one-time public key, mailbox address, 10-minute expiry. Requires `LASTDB_PAIRING=1`. |
+| `pairing_start` | The code this home shows (`LASTDB:JOIN1/…`): one-time public key, mailbox address, 10-minute expiry. Requires `LASTDB_PAIRING=1`. |
 | `pairing_poll` | Fetch the sealed object. Returns the node fingerprint and database names, or nothing when the Mac has not exported. Does not commit. |
 | `pairing_commit` | Confirm the fingerprint, install the registry and a fresh device id, and return the 32-byte seed. Does not write `identity.key`. A cleanup failure is `mailbox_cleanup`; the seed is still returned. |
-| `pairing_scan` | Keep the secret from a QR code `lastdb pair qr` showed as this home's pairing session. Returns this phone's session code for `pairing_poll` and `pairing_commit`, and the node fingerprint the code names. Requires `LASTDB_PAIRING=1`. |
+| `pairing_scan` | Keep the secret from a QR code `lastdb pair qr` showed as this home's pairing session. Returns this phone's session code for `pairing_poll` and `pairing_commit`, and the node fingerprint the code names. Needs no flag. A code of a newer version is refused with "update the app". |
 | `pairing_cancel` | Delete the one-time key and the mailbox object. The payload cannot be imported after this. |
 | `open_with_seed` | Open the home with the seed the host stored. Does not write `identity.key`; succeeds when absent, and refuses to open if an existing `identity.key` holds a different seed. |
 | `recovery_phrase` / `confirm_recovery_phrase` | Words for a node this process just created, until the person confirms. Derived from the in-memory seed. Not logged, and not read from `identity.key`. |
@@ -95,7 +95,7 @@ That produces `target/aarch64-apple-ios-sim/debug/liblastdb_ffi.a`. The job
 then writes Swift bindings from that static library with the host
 `uniffi-bindgen` binary (`lastdb_ffi` feature `bindgen`, UniFFI 0.33 library
 mode) and checks that `lastdb_ffi.swift` contains `catchUpInProcess`,
-`pairingStart`, `pairingCommit`, `openWithSeed`, and the last-social calls
+`pairingStart`, `pairingCommit`, `openWithSeed`, and the database and record calls
 (`recoveryPhrase`, `createDatabase`, `putRecord`, `readOriginal`,
 `restoreFromRecoveryPhrase`, `deviceId`). The generated files stay in the
 runner's temporary directory.
@@ -117,8 +117,21 @@ one-time X25519 key and a mailbox address, seals the same bundle as
 `lastdb pair export` to that key, puts it in the mailbox, and shows a QR code
 with the one-time secret, the address, a 5-minute expiry, and the node
 fingerprint. The phone calls `pairing_scan`, then `pairing_poll` and
-`pairing_commit` as for a phone-shown code. Commit deletes the object, so a
-code opens once; the CLI reports it taken, or deletes it when it expires.
+`pairing_commit` as for a phone-shown code; none of them needs a flag. Commit
+deletes the object, so a code opens once; the CLI reports it taken, or deletes
+it when it expires.
+
+The formats are contracts in `contracts/portable_formats` with sample vectors:
+
+- The QR code is `LASTDB:PAIR1/` and base32 of tagged parameters (the one-time
+  secret, the address, `expires_at_ms`, the fingerprint). Every character is in
+  the QR alphanumeric set. A phone-shown code is `LASTDB:JOIN1/…` in the same
+  form. The version is only in the prefix; a reader skips a parameter it does
+  not know, and a newer version is its own error that says to update the app.
+- The sealed bundle (`PairingBundle`) has its own version and its own database
+  rows. It does not carry the sender's registry file: the phone writes its
+  registry in its own home format. The mailbox header states when the object
+  was issued; the code's expiry is `expires_at_ms` in the bundle.
 
 This is the one narrow exception that copies the node seed off the node.
 The QR code is a secret for its 5 minutes, like the recovery phrase: do not
@@ -134,9 +147,9 @@ The phone calls `lastdb_node::pairing`. It does not implement the seal.
 still returned and `mailbox_cleanup` names the failure. The iOS app stores
 those bytes in the Keychain as ThisDeviceOnly and passes them to
 `open_with_seed` on the next launch.
-The CLI `lastdb pair import --commit` still writes the file. The shipping
-daemon does not call this path, and pairing stays off unless
-`LASTDB_PAIRING=1`.
+The CLI `lastdb pair import --commit` still writes the file. The phone-shown
+code (`pairing_start`, then `lastdb pair export` on the node) stays off unless
+`LASTDB_PAIRING=1`; the shipping daemon does not call it.
 
 The Linux proof is a second step of the `pairing_proof` job. A daemon
 exports. `pairing_ffi_proof` imports only through `lastdb_ffi`. It does
@@ -149,7 +162,7 @@ chain grant with a grant end; the read link only carries the read key; there is 
 revoke. The FFI calls are the desktop node's own lines without the socket:
 
 - `grant(database, grantee_node_key, role, period_ms)`: `log_sync::chain_grant::grant`,
-  one period, no renewal. Last Social grants `submit` for 7 days.
+  one period, no renewal (the share proof grants `submit` for 7 days).
 - `share_link(database)`: `share_link::issue`, with the desktop route's checks.
 - `accept_link(link, name)`: `owned.accept`, then the store opens.
 - `database_role(database)`: what the grants give this node now.
@@ -157,7 +170,7 @@ revoke. The FFI calls are the desktop node's own lines without the socket:
   and cites its grant; a `submit` member signs a proposal, which an owner device decides
   by the record rule (a member's own comment or reaction is accepted).
 
-The app owns the invitation protocol (People's `last-social-mailbox-invites` spec). The
+The app owns the invitation protocol. The
 node holds the key, so it provides:
 
 - `mailbox_identity()`: node key (the contact code) and X25519 encryption key.

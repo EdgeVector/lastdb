@@ -218,11 +218,29 @@ def pair_json(cli, node, origin, *args):
     return json.loads(text)
 
 
+def decode_code(text):
+    """The prefix and parameters of a pairing code (contracts/portable_formats pairing.rs).
+
+    The text is `<stem><version>/<base32>`; the body is `tag, length, value` triples.
+    Returns the prefix (`LASTDB:JOIN1`, `LASTDB:PAIR1`) and `{tag: bytes}`.
+    """
+    prefix, _, body = text.strip().upper().partition("/")
+    raw = base64.b32decode(body + "=" * (-len(body) % 8))
+    params = {}
+    while raw:
+        tag, length = raw[0], raw[1]
+        params[tag] = raw[2:2 + length]
+        raw = raw[2 + length:]
+    return prefix, params
+
+
 def check_code(payload):
-    code = json.loads(payload)
-    require(set(code) == {"v", "k", "a", "exp"} and code["v"] == 1, "pairing code shape")
-    require(len(code["k"]) == 64 and len(code["a"]) == 64, "pairing code key or address")
-    remaining = code["exp"] - int(time.time() * 1000)
+    prefix, params = decode_code(payload)
+    require(prefix == "LASTDB:JOIN1" and set(params) == {1, 2, 3}, f"pairing code shape {prefix}")
+    require(len(params[1]) == 32 and len(params[2]) == 32, "pairing code key or address")
+    require(all(ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567:/" for ch in payload.removeprefix("LASTDB:JOIN1/")),
+            "pairing code is not in the QR alphanumeric set")
+    remaining = int.from_bytes(params[3], "big") - int(time.time() * 1000)
     require(8 * 60 * 1000 < remaining <= 10 * 60 * 1000, f"pairing expiry {remaining}")
 
 
@@ -314,8 +332,9 @@ def stop_node(node):
         print(f"stop: {error}", file=sys.stderr)
 
 
-def mailbox_get(origin, payload):
-    address = json.loads(payload)["a"]
+def mailbox_get(origin, code):
+    """GET the mailbox object of a pairing code, or of a hex address."""
+    address = decode_code(code)[1][2].hex() if code.upper().startswith("LASTDB:") else code
     try:
         with urllib.request.urlopen(f"{origin}/m/{address}", timeout=10) as response:
             return response.status, response.read()

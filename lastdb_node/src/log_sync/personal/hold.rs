@@ -78,7 +78,7 @@ pub(super) fn unknown_wrapper(entry: &SignedEntry) -> Option<String> {
 }
 
 /// What this build does not understand of `entry`, if anything: its label, the wrapper of its
-/// sealed body, or the kind of its sealed content. An entry that does not open or does not
+/// sealed body, or the version, kind or a critical member of its sealed content. An entry that does not open or does not
 /// parse is not named here: that is damage, and the reader of the stream judges it.
 pub(super) fn unknown(ctx: &Ctx<'_>, entry: &SignedEntry) -> Option<String> {
     if let Some(label) = entry.not_understood_label() {
@@ -94,13 +94,7 @@ pub(super) fn unknown(ctx: &Ctx<'_>, entry: &SignedEntry) -> Option<String> {
         return None;
     }
     let plain = ctx.sealer.open(header, &data.payload)?;
-    let accepted = body::parse(&plain).ok()?;
-    body::unknown_kind(&accepted).map(named_kind)
-}
-
-/// The name the status gives a content kind this build does not know.
-pub(super) fn named_kind(kind: &str) -> String {
-    format!("content kind {kind}")
+    body::not_understood(&plain)
 }
 
 fn key(stream: &str) -> String {

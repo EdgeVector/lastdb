@@ -142,8 +142,11 @@ pub(super) async fn accept(
     if body.link.len() > LINK_LIMIT {
         return Err(HostError::new(lastdb_api::ErrorCode::InvalidRequest, "invalid link").into());
     }
-    let Ok(opened) = crate::share_link::open(&body.link) else {
-        return Err(HostError::new(lastdb_api::ErrorCode::InvalidRequest, "invalid link").into());
+    let opened = match crate::share_link::open(&body.link) {
+        Ok(opened) => opened,
+        Err(message) => {
+            return Err(HostError::new(lastdb_api::ErrorCode::InvalidRequest, message).into());
+        }
     };
     let creating = host.owned.lock_creating().await;
     match host

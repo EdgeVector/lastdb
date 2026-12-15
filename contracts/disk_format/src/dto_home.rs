@@ -13,10 +13,16 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "source", rename_all = "snake_case")]
 pub enum RegistryReadKeyFile {
+    /// The node seed derives the read key (a database this node's identity created).
     Derived,
+    /// A share link gave the read key.
     Given {
+        /// The read key, 64 lower-case hex digits.
         key: String,
+        /// The owner's node key, 64 lower-case hex digits.
         owner: String,
+        /// The share link the key came by: a share link v2 (`lastdb-read-v2.`,
+        /// `portable_formats::share_link`). Its database, owner and key equal this row's.
         link: String,
     },
 }

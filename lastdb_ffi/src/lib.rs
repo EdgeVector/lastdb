@@ -3,7 +3,8 @@
 //! Swift (and other UniFFI targets) call [`Node`]. The shipping macOS and
 //! Linux daemon is a different binary and does not link this crate.
 //!
-//! Phone pairing is compiled with the `embedded` feature and still requires
+//! Phone pairing is compiled with the `embedded` feature. Scanning the node's QR
+//! code needs no flag; a phone-shown code (`pairing_start`) still requires
 //! `LASTDB_PAIRING=1`. It calls `lastdb_node::pairing` and returns the node
 //! seed to the host instead of writing `identity.key`.
 
