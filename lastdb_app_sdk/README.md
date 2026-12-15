@@ -179,9 +179,9 @@ with the status of its command.
 `databasesListAction({ action: 'list' })` returns every database of the node, one
 `DatabasesListItem` each. A row says what this node's key may do there (`may`), the role the
 grants give it (`role`), and whether a call that names no database reaches it (`default`).
-`databasesCreateAction({ action: 'create', name, database_id? })` creates or joins a database.
-`database_id` joins a database that another device of the same owner created; its writes answer
-503 `birth_pending` until the birth arrives from the relay (the client sends them again). Name
+`databasesCreateAction({ action: 'create', name, database? })` creates or joins a database.
+`database` (an id) joins a database that another device of the same owner created; its writes answer
+503 `creation_pending` until the birth arrives from the relay (the client sends them again). Name
 the database with the `database` field of each read, write and action, or omit it for the
 default database.
 
@@ -204,7 +204,7 @@ Point both at the same LastDB home. The People client returns the database ID.
 
 Every database is read with `read` and written with `write`, with `database` set to its ID. A
 key that may write directly gets a `WriteResult` (`status: 'applied'`). A key that may only
-propose gets a `WritePending` (`status: 'pending'`, `mutation_id`, `submission_sequence`): the
+propose gets a `WritePending` (`status: 'pending'`, `mutation_id`, `submission_seq`): the
 node signed a proposal of the one mutation and wrote no record. A key that may do neither is
 refused with `AppApiError` 403 `permission_denied`. A change the record rule of the database
 would not accept is refused at once with `not_record_creator` (403) or
@@ -288,7 +288,7 @@ JavaScript cannot represent them exactly.
 - `TransportError`: no socket, a timeout, or a broken connection.
 - `SplitCallError`: one part of a split list failed.
 
-A retryable refusal (`RETRYABLE_CODES`: `busy`, `upgrading`, `birth_pending`, `key_filling`,
+A retryable refusal (`RETRYABLE_CODES`: `busy`, `upgrading`, `creation_pending`, `key_filling`,
 ...) is sent again after `Retry-After`, or after a doubling delay, up to `RETRY_POLICY.attempts`
 runs. Pass `retry: NO_RETRY` to send once. A transport failure is never sent again: a write's
 outcome is then unknown.

@@ -335,7 +335,7 @@ class Workload:
                 for clients in (1, 4, 16, 32):
                     for mode in ("read", "write", "mixed"):
                         self.measure(f"concurrent-{mode}/{clients}", mode, clients=clients)
-            native, _, _ = self.node.call("/api/db/native-status")
+            native, _, _ = self.node.call("/api/db/storage")
             save(self.output / "native-status.json", native)
             if native["native_disk"].get("writer_failed") is not False:
                 raise RuntimeError("The final native writer is unhealthy")

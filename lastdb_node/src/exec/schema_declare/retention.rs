@@ -161,7 +161,7 @@ async fn still_running(
         AppDeclareRetentionStillRunning {
             declared: ConstFalse,
             status: RetentionStillRunning,
-            ttl_seconds: m_ttl,
+            ttl_ms: m_ttl.saturating_mul(1000),
             anchor: anchor.to_owned(),
             warnings: vec![warn],
         },
@@ -245,11 +245,11 @@ pub(super) async fn finish_retention(
     let effective = store_contract::retention_policy(out.effective);
     Ok(Some(AppDeclareRetention::Applied(
         AppDeclareRetentionApplied {
-            ttl_seconds: ttl,
+            ttl_ms: ttl.saturating_mul(1000),
             source: RetentionSourceManifest,
             anchor: anchor.to_owned(),
             change,
-            previous_ttl_seconds: prev_ttl,
+            previous_ttl_ms: prev_ttl.map(|secs| secs.saturating_mul(1000)),
             age_rule: lay.age_rule.to_owned(),
             warnings: lay.warnings,
             existing_records_may_expire: may_expire,

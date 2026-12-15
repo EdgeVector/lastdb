@@ -33,9 +33,9 @@ const fn role_to_row(role: mutation_log::Role) -> GrantRoleRow {
 /// The reply a retry of the request gets: the one the first call got.
 fn reply_from_row(grant: GrantOperationGrantRow) -> DatabasesGrantReply {
     DatabasesGrantReply {
-        database_id: grant.database_id,
-        entry_hash: grant.entry_id,
-        writer_seq: grant.seq,
+        database: grant.database_id,
+        entry_id: grant.entry_id,
+        seq: grant.seq,
         role: match grant.role {
             GrantRoleRow::Read => lastdb_api::Role::Read,
             GrantRoleRow::Submit => lastdb_api::Role::Submit,

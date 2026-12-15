@@ -7,8 +7,8 @@ use std::time::Duration;
 use disk_format::dto_upgrade::UpgradeRecordStored;
 use lastdb_api::read::{ReadByKey, ReadItem, ReadKeyList, ReadResult};
 use lastdb_api::route::{
-    DbNativeStatusGetRoute, DbSchemasRoute, StatusRoute, SystemAutoIdentityRoute,
-    SystemBootIdentityRoute,
+    DbStorageGetRoute, DbSchemasRoute, StatusRoute, SystemIdentityRoute,
+    SystemBootRoute,
 };
 use lastdb_api::{Key, KeyInput, SchemaName};
 use sha2::{Digest as _, Sha256};
@@ -56,14 +56,14 @@ pub(super) fn health_ok(socket: &Path) -> bool {
 /// The pid and start time the daemon reports, and its build.
 pub(super) fn boot_identity(socket: &Path) -> Result<(u32, u64, String), String> {
     let reply = client(socket)
-        .get::<SystemBootIdentityRoute>()
+        .get::<SystemBootRoute>()
         .map_err(|error| format!("boot identity: {}", describe(&error)))?;
     Ok((reply.pid, reply.process_start_ts, reply.build))
 }
 
 pub(super) fn writer_failed(socket: &Path) -> Result<bool, String> {
     client(socket)
-        .get::<DbNativeStatusGetRoute>()
+        .get::<DbStorageGetRoute>()
         .map(|reply| reply.native_disk.writer_failed)
         .map_err(|error| format!("native status: {}", describe(&error)))
 }
@@ -71,7 +71,7 @@ pub(super) fn writer_failed(socket: &Path) -> Result<bool, String> {
 /// The owner user hash of the daemon.
 pub(super) fn user_hash(socket: &Path) -> Result<String, String> {
     client(socket)
-        .get::<SystemAutoIdentityRoute>()
+        .get::<SystemIdentityRoute>()
         .map(|reply| reply.user_hash)
         .map_err(|error| format!("identity: {}", describe(&error)))
 }

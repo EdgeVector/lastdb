@@ -184,7 +184,7 @@ class GrowthWorkload:
                         [s["memory_bytes"] for s in self.samples] + idle)
                     save(self.output / "growth.json", self.cases)
                     print(json.dumps({"growth_case": case, **self.cases[case]["metrics"]}), flush=True)
-                native, _, _ = self.node.call("/api/db/native-status")
+                native, _, _ = self.node.call("/api/db/storage")
                 save(self.output / "native-status.json", native)
                 if native["native_disk"].get("writer_failed") is not False:
                     raise RuntimeError("The growth benchmark ended with an unhealthy writer")

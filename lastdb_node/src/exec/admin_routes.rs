@@ -8,10 +8,10 @@ use fold_db::schema::types::DeclarativeSchemaDefinition;
 use fold_db::schema::SchemaRetentionPolicy;
 use lastdb_api::{
     AdminShedReply, DbCleanupReply, DbCleanupRequest, DbDeleteLedgerReply, DbFlushReply,
-    DbNativeStatusReply, DbNativeStatusRequest, DbSchemaRetentionAction,
-    DbSchemaRetentionPartitionsReply, DbSchemaRetentionPolicyReply, DbSchemaRetentionReply,
-    DbSchemaRetentionRequest, DbSchemasReply, DeleteLedgerBody, DeleteLedgerQuery, Error,
-    SeedSystemSchemaReply, SeedSystemSchemaRequest, ShedOutcome,
+    DbSchemaRetentionAction, DbSchemaRetentionPartitionsReply, DbSchemaRetentionPolicyReply,
+    DbSchemaRetentionReply, DbSchemaRetentionRequest, DbSchemasReply, DbStorageReply,
+    DbStorageRequest, DeleteLedgerBody, DeleteLedgerQuery, Error, SeedSystemSchemaReply,
+    SeedSystemSchemaRequest, ShedOutcome,
 };
 
 use super::reply::{map_host_err, HostError};
@@ -126,10 +126,10 @@ pub(super) async fn db_flush(ctx: &AccessContext, host: &Host) -> Result<DbFlush
 }
 
 pub(super) async fn db_native_status(
-    request: DbNativeStatusRequest,
+    request: DbStorageRequest,
     ctx: &AccessContext,
     host: &Host,
-) -> Result<DbNativeStatusReply, Error> {
+) -> Result<DbStorageReply, Error> {
     require_owner(ctx, "the native status route is owner-only")?;
     let rt = host
         .records()
@@ -148,7 +148,7 @@ pub(super) async fn db_native_status(
             storage_diagnostics = Some(store_contract::storage_diagnostics(&r));
         }
     }
-    Ok(DbNativeStatusReply {
+    Ok(DbStorageReply {
         native_disk: store_contract::native_disk(rt.status_native()),
         storage_diagnostics,
     })
@@ -251,16 +251,10 @@ pub(super) async fn db_retention(
     let policy = match b.action {
         DbSchemaRetentionAction::Get | DbSchemaRetentionAction::Partitions => prev,
         DbSchemaRetentionAction::Set => {
-            let ttl_seconds = b.ttl_seconds.ok_or_else(|| {
+            let ttl_ms = b.ttl_ms.ok_or_else(|| {
                 HostError::new(
                     lastdb_api::ErrorCode::InvalidRequest,
-                    "ttl_seconds is required for set",
-                )
-            })?;
-            let ttl_ms = ttl_seconds.checked_mul(1000).ok_or_else(|| {
-                HostError::new(
-                    lastdb_api::ErrorCode::InvalidRequest,
-                    "ttl_seconds is too large",
+                    "ttl_ms is required for set",
                 )
             })?;
             store

@@ -148,7 +148,7 @@ impl RequestFiles {
             if answer.request() == nonce {
                 return Ok(lastdb_api::BackupSnapshotGetReply {
                     ready: true,
-                    database_id: Some(database_id),
+                    database: Some(database_id),
                     report: Some(disk_convert::report_from_disk(answer)),
                     error: None,
                 });
@@ -161,7 +161,7 @@ impl RequestFiles {
             .and_then(|entry| (entry.request == nonce).then_some(entry.error));
         Ok(lastdb_api::BackupSnapshotGetReply {
             ready: false,
-            database_id: None,
+            database: None,
             report: None,
             error,
         })

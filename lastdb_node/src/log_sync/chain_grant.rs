@@ -212,9 +212,9 @@ async fn author_optional_locked(
         .unwrap_or_else(PoisonError::into_inner)
         .ok_or(ChainError::Unconfirmed)?;
     Ok(Some(DatabasesGrantReply {
-        database_id: id,
-        entry_hash: authored.entry_id.to_hex(),
-        writer_seq: authored.seq,
+        database: id,
+        entry_id: authored.entry_id.to_hex(),
+        seq: authored.seq,
         role: chain_read::api_role(body.role),
         until_ms: body.until_ms,
         period_ms: body.until_ms.saturating_sub(time),

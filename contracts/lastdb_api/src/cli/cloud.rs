@@ -156,7 +156,7 @@ pub struct CloudRestoreJson {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudRestoredDatabase {
-    pub database_id: String,
+    pub database: String,
     /// Device streams read, not counting the creation stream.
     pub devices: u64,
     /// The highest sequence number applied.
@@ -190,7 +190,7 @@ pub struct CloudCredentialsRecoveryJson {
     pub schema: String,
     pub environment: String,
     pub account_id: String,
-    pub device_id: String,
+    pub stream: String,
     pub credentials_only: bool,
     pub cloud_sync_off: bool,
     pub data_directory_created: bool,

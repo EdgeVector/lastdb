@@ -132,7 +132,7 @@ def prove_restore_by_id(args):
 
         # One call, one path, both databases: the home is rebuilt from the phrase alone.
         restored = y.restore(phrase, (shared,))
-        found = {one["database_id"]: one for one in restored["databases"]}
+        found = {one["database"]: one for one in restored["databases"]}
         require(sorted(found) == sorted((a.database, shared)), f"the restore named {sorted(found)!r}")
         for database, one in found.items():
             require(one["snapshot"] is not None and one["replayed"] == (4 if database == shared else 3),
@@ -153,7 +153,7 @@ def prove_restore_by_id(args):
         # The grant signed before the loss is in the restored database; the owner can still grant, and can
         # make a link: no row keeps a sharing spec, so the grants decide, as they do on A.
         held = act(y, action="grants", database=shared)["members"]
-        require(any(member["node_key"] == before for member in held), f"the grant before the loss is gone: {held!r}")
+        require(any(member["signer"] == before for member in held), f"the grant before the loss is gone: {held!r}")
         act(y, action="grant", database=shared, grantee=secrets.token_hex(32), role="read",
             until_ms=int(time.time() * 1000) + HOUR_MS)
         link = act(y, action="share_link", database=shared).get("link")

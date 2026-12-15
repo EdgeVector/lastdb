@@ -24,11 +24,11 @@ pub struct VersionReply {
     pub app_api_version: u32,
 }
 
-/// `GET /api/v2/system/auto-identity` reply body (raw JSON, no `ok` envelope).
+/// `GET /api/v2/system/identity` reply body (raw JSON, no `ok` envelope).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct AutoIdentityReply {
+pub struct IdentityReply {
     pub user_id: String,
     /// The owner hash of this node: an upgrade checks that the new daemon serves the same owner.
     pub user_hash: String,
@@ -74,7 +74,7 @@ pub struct CreateDatabaseRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     #[serde(deserialize_with = "crate::some")]
-    pub database_id: Option<String>,
+    pub database: Option<String>,
 }
 
 /// `POST /api/v2/databases/accept` request body.
@@ -126,7 +126,7 @@ pub struct CliStatusJson {
     pub upgrade: String,
 }
 
-/// The warm set counters of `lastdb status --json`, from `native_disk` of `/api/v2/db/native-status`.
+/// The warm set counters of `lastdb status --json`, from `native_disk` of `/api/v2/db/storage`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]

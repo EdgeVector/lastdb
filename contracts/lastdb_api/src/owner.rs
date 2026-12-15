@@ -263,11 +263,11 @@ pub struct DropSchemaReply {
     pub schema: Option<String>,
 }
 
-/// `GET /api/v2/system/boot-identity` reply body (raw JSON, no `ok` envelope).
+/// `GET /api/v2/system/boot` reply body (raw JSON, no `ok` envelope).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct BootIdentityReply {
+pub struct BootReply {
     pub pid: u32,
     pub process_start_ts: u64,
     pub build: String,

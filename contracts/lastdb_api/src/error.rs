@@ -54,7 +54,7 @@ error_codes! {
     TooLarge = "too_large",
     Busy = "busy",
     Upgrading = "upgrading",
-    BirthPending = "birth_pending",
+    CreationPending = "creation_pending",
     KeyFilling = "key_filling",
     SchemaAbsent = "schema_absent",
     NotRecordCreator = "not_record_creator",
@@ -95,7 +95,7 @@ impl ErrorCode {
             self,
             Self::Busy
                 | Self::Upgrading
-                | Self::BirthPending
+                | Self::CreationPending
                 | Self::KeyFilling
                 | Self::SchemaBlocked
                 | Self::WriteResourceLimit
@@ -125,7 +125,7 @@ impl ErrorCode {
             Self::TooLarge | Self::FieldValueTooLarge => 413,
             Self::Busy
             | Self::Upgrading
-            | Self::BirthPending
+            | Self::CreationPending
             | Self::ShareConfigurationUnconfirmed
             | Self::SchemaBlocked
             | Self::WriteResourceLimit
@@ -142,7 +142,7 @@ impl ErrorCode {
     pub const fn retry_after_secs(self) -> Option<u64> {
         match self {
             Self::Upgrading => Some(crate::limits::UPGRADING_RETRY_AFTER_MS.div_ceil(1000)),
-            Self::BirthPending => Some(crate::limits::BIRTH_PENDING_RETRY_SECS),
+            Self::CreationPending => Some(crate::limits::CREATION_PENDING_RETRY_SECS),
             Self::KeyFilling => Some(crate::limits::KEY_FILLING_RETRY_SECS),
             Self::SchemaBlocked | Self::Busy => Some(1),
             Self::WriteResourceLimit | Self::CompactionBehind => Some(2),

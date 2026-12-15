@@ -136,7 +136,7 @@ pub struct DatabasesListItem {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    pub publisher: Option<String>,
+    pub owner: Option<String>,
     /// True for the one database a call reaches when it names none.
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -181,15 +181,15 @@ pub struct DatabasesDatabaseReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesGrantReply {
-    pub database_id: String,
+    pub database: String,
     /// 64 lowercase hex characters.
     #[cfg_attr(
         feature = "schema",
         schemars(extend("pattern" = crate::limits::HEX_64_PATTERN))
     )]
-    pub entry_hash: String,
+    pub entry_id: String,
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
-    pub writer_seq: u64,
+    pub seq: u64,
     pub role: Role,
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
     pub until_ms: u64,
@@ -215,7 +215,7 @@ pub struct DatabasesGrantMember {
         feature = "schema",
         schemars(extend("pattern" = crate::limits::HEX_64_PATTERN))
     )]
-    pub node_key: String,
+    pub signer: String,
     pub role: Role,
     /// The latest end among this member's grants of this role or stronger.
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
@@ -237,7 +237,7 @@ pub struct DatabasesGrantMember {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesGrantsReply {
-    pub database_id: String,
+    pub database: String,
     pub members: Vec<DatabasesGrantMember>,
     /// Null when the list is whole, the only answer today. A later node may page this list:
     /// a reader that finds a cursor sends it back as `cursor` until this is null.
@@ -263,11 +263,11 @@ pub struct DatabasesGrantsReply {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     #[serde(deserialize_with = "crate::some")]
-    pub entry_hash: Option<String>,
+    pub entry_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
     #[serde(deserialize_with = "crate::some")]
-    pub writer_seq: Option<u64>,
+    pub seq: Option<u64>,
 }
 
 /// One publisher-signed stream tip.
@@ -275,10 +275,10 @@ pub struct DatabasesGrantsReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesHead {
-    pub device_id: String,
+    pub stream: String,
     #[cfg_attr(feature = "schema", schemars(with = "PositiveInt"))]
-    pub writer_seq: u64,
-    pub entry_hash: String,
+    pub seq: u64,
+    pub entry_id: String,
 }
 
 /// heads.
@@ -286,7 +286,7 @@ pub struct DatabasesHead {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesHeadsReply {
-    pub database_id: String,
+    pub database: String,
     pub heads: Vec<DatabasesHead>,
 }
 
@@ -295,7 +295,7 @@ pub struct DatabasesHeadsReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesRelaysReply {
-    pub database_id: String,
+    pub database: String,
     pub urls: Vec<String>,
     /// Null when the list is whole, the only answer today. A later node may page this list:
     /// a reader that finds a cursor sends it back as `cursor` until this is null.
@@ -308,7 +308,7 @@ pub struct DatabasesRelaysReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesBootstrapRelayReply {
-    pub database_id: String,
+    pub database: String,
     pub url: String,
 }
 
@@ -317,7 +317,7 @@ pub struct DatabasesBootstrapRelayReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesShareLinkReply {
-    pub database_id: String,
+    pub database: String,
     pub link: String,
 }
 

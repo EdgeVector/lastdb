@@ -58,7 +58,7 @@ impl schemars::JsonSchema for GrantPeriodMs {
     }
 }
 
-/// ttl_days or ttl_seconds, not both. It sits beside schema, not inside it.
+/// ttl_days or ttl_ms (whole seconds, in milliseconds), not both. It sits beside schema, not inside it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -71,7 +71,7 @@ pub struct DatabasesRetention {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "u64"))]
-    pub ttl_seconds: Option<u64>,
+    pub ttl_ms: Option<u64>,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "bool"))]
@@ -95,11 +95,11 @@ pub struct DatabasesListRequest {
 pub struct DatabasesCreateRequest {
     pub action: ActionCreate,
     pub name: String,
-    /// A 64-character lowercase hex database id. Join a database another device of this owner created. Takes no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 birth_pending with Retry-After.
+    /// A 64-character lowercase hex database id. Join a database another device of this owner created. Takes no Idempotency-Key. The device takes the birth from the relay; until it arrives a write or schema declaration answers 503 creation_pending with Retry-After.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     #[serde(deserialize_with = "crate::some")]
-    pub database_id: Option<String>,
+    pub database: Option<String>,
 }
 
 /// POST /api/v2/databases/accept. Registers open material as a received signed_log database. This action has no database field. The token is opaque, not a URL. An app may carry it inside its own message.
@@ -302,8 +302,8 @@ pub struct DatabasesPublicationStatusRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "DatabaseSelector"))]
     pub database: Option<DatabaseSelector>,
-    pub entry_hash: String,
-    pub writer_seq: u64,
+    pub entry_id: String,
+    pub seq: u64,
 }
 
 action_contract! {

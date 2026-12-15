@@ -1,5 +1,5 @@
 //! The commit log line of `lastdb status`, from `/api/v2/status`, and the warm set
-//! line, from `/api/v2/db/native-status`.
+//! line, from `/api/v2/db/storage`.
 
 use std::path::Path;
 use std::time::Duration;
@@ -23,7 +23,7 @@ pub(crate) fn commit_log_line(log: &StatusCommitLog) -> String {
     )
 }
 
-/// The warm set counters from `/api/v2/db/native-status`. `hits` and `misses`
+/// The warm set counters from `/api/v2/db/storage`. `hits` and `misses`
 /// count record fetches since the daemon started: a hit is answered from
 /// memory, a miss from disk. `None` when the daemon is not serving.
 pub(crate) fn warm_set(running: bool, socket: &Path, budget: Duration) -> Option<CliWarmSet> {
@@ -32,7 +32,7 @@ pub(crate) fn warm_set(running: bool, socket: &Path, budget: Duration) -> Option
     }
     let native = super::uds_client::Client::at(socket)
         .timeout(budget)
-        .get::<lastdb_api::route::DbNativeStatusGetRoute>()
+        .get::<lastdb_api::route::DbStorageGetRoute>()
         .ok()?;
     let disk = native.native_disk;
     Some(CliWarmSet {

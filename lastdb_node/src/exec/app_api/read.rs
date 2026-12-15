@@ -331,7 +331,7 @@ fn records_page(page: QueryPage) -> Result<RecordsPage, HostError> {
                 name: marker.name.clone(),
                 media_type: marker.media_type.clone(),
                 size: marker.size_bytes,
-                sha256: marker.sha256.clone(),
+                blob_id: marker.sha256.clone(),
                 // `file_place` fills the bytes.
                 data: String::new(),
             });

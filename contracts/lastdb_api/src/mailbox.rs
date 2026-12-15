@@ -258,13 +258,13 @@ action_contract! {
 pub struct MailboxIdentityReply {
     /// This node's signing key (Ed25519), 64 lowercase hex characters.
     #[cfg_attr(feature = "schema", schemars(with = "Hex64"))]
-    pub node_key: String,
+    pub signer: String,
     /// This node's encryption key (X25519 form of node_key), 64 lowercase hex characters.
     #[cfg_attr(feature = "schema", schemars(with = "Hex64"))]
     pub encryption_key: String,
     /// This device's id, 64 lowercase hex characters.
     #[cfg_attr(feature = "schema", schemars(with = "Hex64"))]
-    pub device_id: String,
+    pub stream: String,
     pub environment: MailboxEnvironment,
 }
 
@@ -328,7 +328,7 @@ pub struct MailboxUploadReply {
     pub key: String,
     /// Lowercase hex SHA-256 of the stored bytes.
     #[cfg_attr(feature = "schema", schemars(with = "Hex64"))]
-    pub sha256: String,
+    pub blob_id: String,
     /// Stored byte count.
     pub size: u64,
 }

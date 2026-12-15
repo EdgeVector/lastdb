@@ -41,7 +41,7 @@ impl Pending {
         let payload = WriteReply::Pending(WritePending {
             status: StatusPending,
             mutation_id: self.mutation_id.to_string(),
-            submission_sequence: self.sequence,
+            submission_seq: self.sequence,
         });
         let mut response = json_ok(&payload);
         if response.status == 200 {

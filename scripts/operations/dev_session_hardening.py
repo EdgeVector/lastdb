@@ -41,11 +41,11 @@ def post(payload):
         conn.close()
 
 st, ident = post({"action": "identity"})
-assert st == 200 and isinstance(ident.get("node_key"), str), f"identity failed: {st} {ident}"
+assert st == 200 and isinstance(ident.get("signer"), str), f"identity failed: {st} {ident}"
 st, signed = post({"action": "sign", "purpose": "managed-proof", "payload": {"n": 7}})
 assert st == 200 and "statement" in signed, f"sign failed: {st} {signed}"
 st, ver = post({"action": "verify", "purpose": "managed-proof", "statement": signed["statement"]})
-assert st == 200 and ver["signer"] == ident["node_key"] and ver["payload"] == {"n": 7}, ver
+assert st == 200 and ver["signer"] == ident["signer"] and ver["payload"] == {"n": 7}, ver
 st, cross = post({"action": "verify", "purpose": "owner-check", "statement": owner_stmt})
 assert st == 400, f"app verified owner-scoped statement: {st} {cross}"
 big_plain = base64.b64encode(b"x" * 70000).decode("ascii")

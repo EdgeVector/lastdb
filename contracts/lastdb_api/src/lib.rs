@@ -108,26 +108,26 @@ pub use mailbox::{
 pub use owner::{
     AppBindReply, AppBindRequest, AppDeclareSchemaReply, AppDeclareSchemaRequest,
     AppRegisterAccess, AppRegisterNameList, AppRegisterReply, AppRegisterRequest,
-    AppUnregisterReply, AppUnregisterRequest, BootIdentityReply, DropSchemaByName, DropSchemaReply,
+    AppUnregisterReply, AppUnregisterRequest, BootReply, DropSchemaByName, DropSchemaReply,
     DropSchemaRequest, DropSchemasOfApp, HealthOkReply, PrepareStopCancelReply, PrepareStopReply,
     PrepareStopRequest, SeedSystemSchemaReply, SeedSystemSchemaRequest,
 };
 pub use owner_admin::{
     AdminShedReply, AlternateIndexBody, BackupSnapshotGetReply, BackupSnapshotPostReply,
     BackupSnapshotRequest, BuildInfo, CloudWakeReply, DatabaseWriteStatusRequest,
-    DbAlternateIndexAction, DbAlternateIndexReply, DbAlternateIndexRequest, DbCleanupReply,
-    DbCleanupRequest, DbDeleteLedgerReply, DbFlushReply, DbNativeStatusReply,
-    DbNativeStatusRequest, DbSchemaRetentionAction, DbSchemaRetentionPartitionsReply,
-    DbSchemaRetentionPolicyReply, DbSchemaRetentionReply, DbSchemaRetentionRequest, DbSchemasReply,
-    DeleteLedgerBody, NodeStatusBody, ShedOutcome, StatusDatabasesSummary, StatusReply,
+    DbAlternateKeysAction, DbAlternateKeysReply, DbAlternateKeysRequest, DbCleanupReply,
+    DbCleanupRequest, DbDeleteLedgerReply, DbFlushReply, DbSchemaRetentionAction,
+    DbSchemaRetentionPartitionsReply, DbSchemaRetentionPolicyReply, DbSchemaRetentionReply,
+    DbSchemaRetentionRequest, DbSchemasReply, DbStorageReply, DbStorageRequest, DeleteLedgerBody,
+    NodeStatusBody, ShedOutcome, StatusDatabasesSummary, StatusReply,
 };
 pub use owner_db::{
-    BackupReport, BackupSnapshotReport, BackupSweepReport, DbAlternateIndexSchema,
-    DbAlternateIndexWork, DbAlternateIndexWorkPhase, DbCasDeleteRecovery,
-    DbCasDeleteRecoveryOutcome, DbCleanupBoundary, DbCleanupHome, DbCleanupPhase, DbCleanupStatus,
-    DbCoreWarmBytes, DbDeleteLedgerEntry, DbLogicalInventory, DbNativeDisk, DbNativeFlush,
-    DbRetentionPolicy, DbRetentionSource, DbRunHomeDiagnostics, DbSchemaStorage,
-    DbSchemaStorageReport, DbStorageDiagnostics,
+    BackupReport, BackupSnapshotReport, BackupSweepReport, DbAlternateKeysSchema,
+    DbAlternateKeysWork, DbAlternateKeysWorkPhase, DbCasDeleteRecovery, DbCasDeleteRecoveryOutcome,
+    DbCleanupBoundary, DbCleanupHome, DbCleanupPhase, DbCleanupStatus, DbCoreWarmBytes,
+    DbDeleteLedgerEntry, DbLogicalInventory, DbNativeDisk, DbNativeFlush, DbRetentionPolicy,
+    DbRetentionSource, DbRunHomeDiagnostics, DbSchemaStorage, DbSchemaStorageReport,
+    DbStorageDiagnostics,
 };
 pub use owner_status::{
     ClosedDatabaseState, StatusBlockedUpload, StatusCatchUp, StatusCatchUpPhase,
@@ -160,8 +160,8 @@ pub use schema_def::{
     SchemaRecordKeys, SchemaState, SchemaType, SchemaWithState,
 };
 pub use sdk_routes::{
-    AcceptDatabaseLinkRequest, AutoIdentityReply, CliOpsCommitLog, CliOpsJson, CliOpsSinceJson,
-    CliOpsWindow, CliStatusJson, CliWarmSet, CreateDatabaseRequest, OpsCallRow, OpsSchemaRow,
+    AcceptDatabaseLinkRequest, CliOpsCommitLog, CliOpsJson, CliOpsSinceJson, CliOpsWindow,
+    CliStatusJson, CliWarmSet, CreateDatabaseRequest, IdentityReply, OpsCallRow, OpsSchemaRow,
     OpsWritePhaseRow, OpsWritePhases, SchemaDetailReply, SchemasListReply, VersionReply,
 };
 pub use tags::{

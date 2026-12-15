@@ -16,7 +16,7 @@ use fold_db::storage::disk_pack::{
     NativeFlushReceipt, NativeStorageDiagnostics, RunHomeDiagnostics,
 };
 use lastdb_api::{
-    DbAlternateIndexSchema, DbAlternateIndexWork, DbAlternateIndexWorkPhase, DbCasDeleteRecovery,
+    DbAlternateKeysSchema, DbAlternateKeysWork, DbAlternateKeysWorkPhase, DbCasDeleteRecovery,
     DbCasDeleteRecoveryOutcome, DbCleanupBoundary, DbCleanupHome, DbCleanupPhase, DbCleanupStatus,
     DbCoreWarmBytes, DbDeleteLedgerEntry, DbLogicalInventory, DbNativeDisk, DbNativeFlush,
     DbRetentionPolicy, DbRetentionSource, DbRunHomeDiagnostics, DbSchemaStorage,
@@ -56,9 +56,9 @@ fn schema_storage(storage: SchemaStorage) -> DbSchemaStorage {
 pub(in crate::exec) fn native_flush(receipt: &NativeFlushReceipt) -> DbNativeFlush {
     DbNativeFlush {
         generation: receipt.generation,
-        frontier: receipt.frontier,
-        target_sequence: receipt.target_sequence,
-        completed_sequence: receipt.completed_sequence,
+        head: receipt.frontier,
+        target_seq: receipt.target_sequence,
+        completed_seq: receipt.completed_sequence,
     }
 }
 
@@ -98,8 +98,8 @@ fn cleanup_phase(phase: NativeCleanupPhase) -> DbCleanupPhase {
 
 fn cleanup_boundary(boundary: NativeCleanupBoundary) -> DbCleanupBoundary {
     DbCleanupBoundary {
-        main_frontier: boundary.main_frontier,
-        cas_frontier: boundary.cas_frontier,
+        main_head: boundary.main_frontier,
+        cas_head: boundary.cas_frontier,
         main_generation: boundary.main_generation,
         cas_generation: boundary.cas_generation,
     }
@@ -120,11 +120,11 @@ pub(in crate::exec) fn native_disk(status: NativeDiskStatus) -> DbNativeDisk {
     DbNativeDisk {
         cleanup: cleanup_status(status.cleanup),
         generation: status.generation,
-        frontier: status.frontier,
+        head: status.frontier,
         accepted_batch: status.accepted_batch,
         accepted_batches: count(status.accepted_batches),
-        accepted_sequence: status.accepted_sequence,
-        completed_sequence: status.completed_sequence,
+        accepted_seq: status.accepted_sequence,
+        completed_seq: status.completed_sequence,
         writer_failed: status.writer_failed,
         cas_delete_recovery: status.cas_delete_recovery.map(cas_delete_recovery),
         warm_records: count(status.warm_records),
@@ -149,9 +149,9 @@ fn cas_delete_recovery(recovery: CasDeleteRecovery) -> DbCasDeleteRecovery {
             }
         },
         intent_keys: recovery.intent_keys,
-        main_frontier: recovery.main_frontier,
-        cas_frontier_before: recovery.cas_frontier_before,
-        cas_frontier_after: recovery.cas_frontier_after,
+        main_head: recovery.main_frontier,
+        cas_head_before: recovery.cas_frontier_before,
+        cas_head_after: recovery.cas_frontier_after,
         intent_released: recovery.intent_released,
     }
 }
@@ -179,7 +179,7 @@ pub(in crate::exec) fn storage_diagnostics(
 fn run_home_diagnostics(home: &RunHomeDiagnostics) -> DbRunHomeDiagnostics {
     DbRunHomeDiagnostics {
         generation: home.generation,
-        frontier: home.frontier,
+        head: home.frontier,
         inventory: home.inventory.as_ref().map(logical_inventory),
     }
 }
@@ -205,20 +205,20 @@ pub(in crate::exec) fn delete_ledger_entry(row: RecordDeleteLedgerRow) -> DbDele
 
 pub(in crate::exec) fn retention_policy(policy: SchemaRetentionPolicy) -> DbRetentionPolicy {
     DbRetentionPolicy {
-        ttl_seconds: policy.ttl_ms / 1000,
+        ttl_ms: policy.ttl_ms,
         source: match policy.source {
             RetentionSource::Operator => DbRetentionSource::Operator,
             RetentionSource::Manifest => DbRetentionSource::Manifest,
         },
-        overridden_manifest_ttl_seconds: policy.overridden_manifest_ttl_ms.map(|ms| ms / 1000),
+        overridden_manifest_ttl_ms: policy.overridden_manifest_ttl_ms,
         hash_partitions: policy.hash_partitions,
     }
 }
 
 pub(in crate::exec) fn alternate_index_schema(
     report: AlternateIndexReport,
-) -> DbAlternateIndexSchema {
-    DbAlternateIndexSchema {
+) -> DbAlternateKeysSchema {
+    DbAlternateKeysSchema {
         schema: report.schema,
         alternate_keys: count(report.alternate_keys),
         records: report.records,
@@ -232,16 +232,16 @@ pub(in crate::exec) fn alternate_index_schema(
     }
 }
 
-pub(in crate::exec) fn alternate_index_work(row: KeyWorkRow) -> DbAlternateIndexWork {
-    DbAlternateIndexWork {
+pub(in crate::exec) fn alternate_index_work(row: KeyWorkRow) -> DbAlternateKeysWork {
+    DbAlternateKeysWork {
         id: row.id,
         schema: row.schema,
         name: row.name,
         phase: match row.phase {
-            KeyWorkPhaseRow::Count => DbAlternateIndexWorkPhase::Count,
-            KeyWorkPhaseRow::Rows => DbAlternateIndexWorkPhase::Rows,
-            KeyWorkPhaseRow::Records => DbAlternateIndexWorkPhase::Records,
-            KeyWorkPhaseRow::Remove => DbAlternateIndexWorkPhase::Remove,
+            KeyWorkPhaseRow::Count => DbAlternateKeysWorkPhase::Count,
+            KeyWorkPhaseRow::Rows => DbAlternateKeysWorkPhase::Rows,
+            KeyWorkPhaseRow::Records => DbAlternateKeysWorkPhase::Records,
+            KeyWorkPhaseRow::Remove => DbAlternateKeysWorkPhase::Remove,
         },
         after: row.after,
         done: row.done,

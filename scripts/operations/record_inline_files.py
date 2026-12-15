@@ -71,7 +71,7 @@ def exercise_drop_tracking(node):
     kept = definition("RecordDropKeep", "HashRange", DROP_FIELDS)
     system_seed(node, kept)
     node.call("/api/db/schema-retention",
-              {"action": "set", "schema": kept["name"], "ttl_seconds": TTL_SECONDS})
+              {"action": "set", "schema": kept["name"], "ttl_ms": TTL_SECONDS * 1000})
     write(node, [run_mutation(kept["name"], {"hash": "aged", "range": key},
                               {"id": key, "bucket": "aged", "value": "kept"}, "create")])
     hashes = [f"drop-{number:05d}" for number in range(TRACKED_HASHES)]
@@ -142,7 +142,7 @@ def _expect_refusal(node, directory, label, refusal, prepare_home, expected_mark
             if outcome == "opened":
                 status = json.loads(send_unix_request(socket, "GET", "/api/status", timeout=10)[1])
                 named = status["status"]["databases"]["unavailable"]
-                reply = send_unix_request(socket, "GET", "/api/db/native-status", timeout=10)
+                reply = send_unix_request(socket, "GET", "/api/db/storage", timeout=10)
                 answer = (reply[0], reply[1].decode("utf-8", "replace"))
         finally:
             stop_process(process, timeout=10, crash=True)

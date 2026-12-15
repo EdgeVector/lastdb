@@ -120,7 +120,7 @@ def read_record(sock):
 
 
 def running_build(sock):
-    return call(sock, "/api/system/boot-identity")["build"].split()[0]
+    return call(sock, "/api/system/boot")["build"].split()[0]
 
 
 class Host:

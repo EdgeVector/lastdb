@@ -80,19 +80,19 @@ pub(crate) async fn read(
                 .map_err(|_| ChainError::Unconfirmed)?
                 .iter()
                 .map(|head| DatabasesHead {
-                    device_id: head.stream.to_string(),
-                    writer_seq: head.seq,
-                    entry_hash: head.entry_id.to_hex(),
+                    stream: head.stream.to_string(),
+                    seq: head.seq,
+                    entry_id: head.entry_id.to_hex(),
                 })
                 .collect();
             Ok(DatabasesReply::Heads(DatabasesHeadsReply {
-                database_id: id,
+                database: id,
                 heads,
             }))
         }
         View::Relays => Ok(DatabasesReply::Relays(DatabasesRelaysReply {
             next_cursor: None,
-            database_id: id,
+            database: id,
             urls: Vec::new(),
         })),
         View::BootstrapRelay => Err(ChainError::NotFound(
@@ -115,7 +115,7 @@ fn grants(database_id: String, book: &GrantBook) -> DatabasesGrantsReply {
         .map(|(key, role)| {
             let (period_ms, renew_until_ms) = renewal_fields(&newest, Grantee::Member(key));
             DatabasesGrantMember {
-                node_key: key.to_hex(),
+                signer: key.to_hex(),
                 role: api_role(role),
                 until_ms: folded.end_of(&key, role).unwrap_or(0),
                 period_ms,
@@ -138,14 +138,14 @@ fn grants(database_id: String, book: &GrantBook) -> DatabasesGrantsReply {
     let tip = book.latest();
     DatabasesGrantsReply {
         next_cursor: None,
-        database_id,
+        database: database_id,
         members,
         any,
         any_until_ms,
         any_period_ms,
         any_renew_until_ms,
-        entry_hash: tip.map(|tip| tip.entry_id.to_hex()),
-        writer_seq: tip.map(|tip| tip.seq),
+        entry_id: tip.map(|tip| tip.entry_id.to_hex()),
+        seq: tip.map(|tip| tip.seq),
     }
 }
 

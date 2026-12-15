@@ -124,21 +124,20 @@ use crate::databases_req::DatabasesRequest;
 use crate::mailbox::{MailboxReply, MailboxRequest};
 use crate::owner::{
     AppBindReply, AppBindRequest, AppDeclareSchemaReply, AppDeclareSchemaRequest, AppRegisterReply,
-    AppRegisterRequest, AppUnregisterReply, AppUnregisterRequest, BootIdentityReply,
-    DropSchemaReply, DropSchemaRequest, HealthOkReply, PrepareStopCancelReply, PrepareStopReply,
-    PrepareStopRequest, SeedSystemSchemaReply, SeedSystemSchemaRequest,
+    AppRegisterRequest, AppUnregisterReply, AppUnregisterRequest, BootReply, DropSchemaReply,
+    DropSchemaRequest, HealthOkReply, PrepareStopCancelReply, PrepareStopReply, PrepareStopRequest,
+    SeedSystemSchemaReply, SeedSystemSchemaRequest,
 };
 use crate::owner_admin::{
     AdminShedReply, BackupSnapshotGetReply, BackupSnapshotPostReply, BackupSnapshotRequest,
-    CloudWakeReply, DatabaseWriteStatusRequest, DbAlternateIndexReply, DbAlternateIndexRequest,
-    DbCleanupReply, DbCleanupRequest, DbDeleteLedgerReply, DbFlushReply, DbNativeStatusReply,
-    DbNativeStatusRequest, DbSchemaRetentionReply, DbSchemaRetentionRequest, DbSchemasReply,
-    StatusReply,
+    CloudWakeReply, DatabaseWriteStatusRequest, DbAlternateKeysReply, DbAlternateKeysRequest,
+    DbCleanupReply, DbCleanupRequest, DbDeleteLedgerReply, DbFlushReply, DbSchemaRetentionReply,
+    DbSchemaRetentionRequest, DbSchemasReply, DbStorageReply, DbStorageRequest, StatusReply,
 };
 use crate::read::{ReadReply, ReadRequest};
 use crate::sdk_routes::{
-    AcceptDatabaseLinkRequest, AutoIdentityReply, CliOpsJson, CreateDatabaseRequest,
-    SchemaDetailReply, SchemasListReply, VersionReply,
+    AcceptDatabaseLinkRequest, CliOpsJson, CreateDatabaseRequest, IdentityReply, SchemaDetailReply,
+    SchemasListReply, VersionReply,
 };
 use crate::version::{AppFeaturesReply, AppVersionReply};
 use crate::write::{WritePending, WriteReply, WriteRequest, WriteResult};
@@ -225,12 +224,12 @@ database_routes! {
         Json(BackupSnapshotRequest) => BackupSnapshotPostReply,
         headers [],
         "Request a snapshot or sweep.";
-    SystemAutoIdentityRoute: Owner Get owner_path!("/system/auto-identity"), "systemAutoIdentity",
-        None(NoRequest) => AutoIdentityReply,
+    SystemIdentityRoute: Owner Get owner_path!("/system/identity"), "systemIdentity",
+        None(NoRequest) => IdentityReply,
         headers [],
         "Node public key and user hash.";
-    SystemBootIdentityRoute: Owner Get owner_path!("/system/boot-identity"), "systemBootIdentity",
-        None(NoRequest) => BootIdentityReply,
+    SystemBootRoute: Owner Get owner_path!("/system/boot"), "systemBoot",
+        None(NoRequest) => BootReply,
         headers [],
         "Daemon process id, boot timestamp, and build.";
     SystemPrepareStopRoute: Owner Post owner_path!("/system/prepare-stop"), "systemPrepareStop",
@@ -306,12 +305,12 @@ database_routes! {
         OptionalJson(DbCleanupRequest) => DbCleanupReply,
         headers [],
         "Trigger native disk cleanup.";
-    DbNativeStatusGetRoute, DatabaseDbNativeStatusGetRoute: Get "/db/native-status", "dbNativeStatusGet", "databaseDbNativeStatusGet",
-        None(NoRequest) => DbNativeStatusReply,
+    DbStorageGetRoute, DatabaseDbStorageGetRoute: Get "/db/storage", "dbStorageGet", "databaseDbStorageGet",
+        None(NoRequest) => DbStorageReply,
         headers [],
         "Read native disk pack status.";
-    DbNativeStatusPostRoute, DatabaseDbNativeStatusPostRoute: Post "/db/native-status", "dbNativeStatusPost", "databaseDbNativeStatusPost",
-        OptionalJson(DbNativeStatusRequest) => DbNativeStatusReply,
+    DbStoragePostRoute, DatabaseDbStoragePostRoute: Post "/db/storage", "dbStoragePost", "databaseDbStoragePost",
+        OptionalJson(DbStorageRequest) => DbStorageReply,
         headers [],
         "Read native disk pack status with optional timing diagnostics.";
     DbDeleteLedgerRoute, DatabaseDbDeleteLedgerRoute: Get "/db/delete-ledger", "dbDeleteLedger", "databaseDbDeleteLedger",
@@ -322,8 +321,8 @@ database_routes! {
         Json(DbSchemaRetentionRequest) => DbSchemaRetentionReply,
         headers [],
         "Inspect or update schema TTL retention policy.";
-    DbAlternateIndexRoute, DatabaseDbAlternateIndexRoute: Post "/db/alternate-index", "dbAlternateIndex", "databaseDbAlternateIndex",
-        Json(DbAlternateIndexRequest) => DbAlternateIndexReply,
+    DbAlternateKeysRoute, DatabaseDbAlternateKeysRoute: Post "/db/alternate-keys", "dbAlternateKeys", "databaseDbAlternateKeys",
+        Json(DbAlternateKeysRequest) => DbAlternateKeysReply,
         headers [],
         "Check or rebuild alternate-key rows.";
 }

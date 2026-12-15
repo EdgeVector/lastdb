@@ -72,7 +72,7 @@ impl Node {
                 .map_err(|error| error.reply().message.into_owned())?;
             crate::log_sync::note_write(&host.home, &id);
             Ok(SignedGrant {
-                entry_hash: reply.entry_hash,
+                entry_hash: reply.entry_id,
                 role: role_name(role).to_owned(),
                 until_ms: reply.until_ms,
             })

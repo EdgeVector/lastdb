@@ -38,11 +38,11 @@ def exercise_api(call, apps, previous=None):
             "recipient_key": identity["encryption_key"], "plaintext": plain})["object"]
     else:
         require(all(identity[key] == previous["identity"][key]
-                    for key in ("node_key", "encryption_key", "device_id")),
+                    for key in ("signer", "encryption_key", "stream")),
                 "mailbox public identity changed after restart")
         statement, object_bytes = previous["statement"], previous["object"]
     verified = granted({"action": "verify", "purpose": "opaque-proof", "statement": statement})
-    require(verified["signer"] == identity["node_key"] and verified["payload"] == {"message": "synthetic"},
+    require(verified["signer"] == identity["signer"] and verified["payload"] == {"message": "synthetic"},
             "mailbox signature did not preserve opaque data")
     require(call(apps[0], {"action": "verify", "purpose": "another-purpose", "statement": statement})[0] == 400,
             "a statement verified for a different purpose")

@@ -202,7 +202,7 @@ def wildcard_schema_access(app, tag, kept=False):
 @case("record-author-attribution")
 def record_author_attribution(app, tag, kept=False):
     st, ident = app.post("/app/x/mailbox", contract.action_request("mailbox", "identity"))
-    node_key = ident.get("node_key") if isinstance(ident, dict) else None
+    node_key = ident.get("signer") if isinstance(ident, dict) else None
     require(st == 200 and isinstance(node_key, str) and len(node_key) == 64
             and all(c in "0123456789abcdef" for c in node_key),
             f"could not read node_key from mailbox identity: {st} {ident!r}")

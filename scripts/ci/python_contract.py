@@ -34,7 +34,7 @@ ALLOWED = {
     "maxLength", "pattern", "minItems", "maxItems", "uniqueItems", "items", "required",
     "properties", "additionalProperties", "minProperties", "maxProperties", "oneOf", "anyOf",
 }
-PROSE = {"description", "title", "default", "examples"}
+PROSE = {"description", "title", "default", "examples", "format"}
 SCHEMA_PREFIX = "#/components/schemas/"
 TARGET = Path(__file__).with_name("python_contract_target.py")
 RUNTIME = Path(__file__).with_name("python_contract_runtime.py")

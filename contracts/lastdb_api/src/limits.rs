@@ -115,7 +115,7 @@ pub const DEFAULT_GRANT_PERIOD_MS: u64 = 24 * 60 * 60 * 1000;
 /// Longest allowed grant period in milliseconds (366 days).
 pub const MAX_GRANT_PERIOD_MS: u64 = 366 * 24 * 60 * 60 * 1000;
 /// `Retry-After` seconds reported when a joined database is waiting for its birth entry.
-pub const BIRTH_PENDING_RETRY_SECS: u64 = 5;
+pub const CREATION_PENDING_RETRY_SECS: u64 = 5;
 /// `Retry-After` seconds reported when an alternate key is still being filled.
 pub const KEY_FILLING_RETRY_SECS: u64 = 1;
 /// `Retry-After` seconds reported when a share/chain operation asks the caller to retry.

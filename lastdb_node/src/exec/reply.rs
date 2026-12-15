@@ -142,9 +142,9 @@ impl HostError {
     /// The refusal of a write to a shared database this device joined by id
     /// before its birth arrived from the relay. The sync loop pulls the birth;
     /// the same write succeeds after it.
-    pub(in crate::exec) fn birth_pending() -> Self {
+    pub(in crate::exec) fn creation_pending() -> Self {
         Self::new(
-            ErrorCode::BirthPending,
+            ErrorCode::CreationPending,
             "this database has no signed birth on this node yet; retry after sync",
         )
     }

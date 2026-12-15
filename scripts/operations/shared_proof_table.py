@@ -44,7 +44,7 @@ def read(member, database):
 
 def native_status(member):
     """HTTP status and reply text of the owner route that reads the store of the default database."""
-    status, raw, _, _, _ = send_unix_request(member.node.socket, "GET", "/api/db/native-status", None, {})
+    status, raw, _, _, _ = send_unix_request(member.node.socket, "GET", "/api/db/storage", None, {})
     return status, raw.decode("utf-8", "replace")
 
 

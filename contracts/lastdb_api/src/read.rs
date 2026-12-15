@@ -256,7 +256,7 @@ pub struct InlineFileInfo {
     #[cfg_attr(feature = "schema", schemars(with = "InlineFileSize"))]
     pub size: u64,
     /// Lowercase hex SHA-256 of the inline bytes.
-    pub sha256: String,
+    pub blob_id: String,
     /// Standard base64 of the inline bytes.
     pub data: String,
 }

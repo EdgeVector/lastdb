@@ -31,6 +31,8 @@ paths = [
   "scripts/operations/shared_database_proof.py",
   "scripts/operations/pause_resume*.py",
   "scripts/operations/snapshot_restore_proof.py",
+  "contracts/lastdb_api/",
+  "lastdb_node/src/bin/lastdb/",
 ]
 
 [[word]]
@@ -355,39 +357,9 @@ name = "head_hash"
 reason = "A summary key (`streams[].head_hash`) that lastdb-infra scripts/ops/audit_relay_storage.py reads."
 
 [[exception]]
-path = "scripts/operations/shared_proof_permission.py"
-name = "entry_hash"
-reason = "A field of the app-facing databases API (grant reply, publication status); apps read it, so it keeps its name."
-
-[[exception]]
-path = "scripts/operations/shared_proof_permission.py"
-name = "writer_seq"
-reason = "A field of the app-facing databases API (grant reply, publication status); apps read it, so it keeps its name."
-
-[[exception]]
-path = "scripts/operations/shared_proof_permission.py"
-name = "node_key"
-reason = "`members[].node_key` of the app-facing databases API; apps read it, so it keeps its name."
-
-[[exception]]
-path = "scripts/operations/shared_proof_multi_writer.py"
-name = "node_key"
-reason = "`members[].node_key` of the app-facing databases API; apps read it, so it keeps its name."
-
-[[exception]]
-path = "scripts/operations/personal_proof_by_id.py"
-name = "node_key"
-reason = "`members[].node_key` of the app-facing databases API; apps read it, so it keeps its name."
-
-[[exception]]
 path = "scripts/operations/personal_proof_keys.py"
 name = "order"
 reason = "The sort order of an alternate-key read (`largest_first`): a data word, not a time."
-
-[[exception]]
-path = "scripts/operations/shared_proof_admin.py"
-name = "seconds"
-reason = "`ttl_seconds` of the schema retention policy in the app and owner API: a data word, out of the sync scope."
 
 [[exception]]
 path = "contracts/disk_format/src/crypto.rs"
@@ -408,3 +380,93 @@ reason = "`FileMarkerRow.sha256` is a member inside the signed body of a frame (
 path = "contracts/disk_format/src/dto_store_replay.rs"
 name = "order"
 reason = "`OrderedFieldRow.order` mirrors the `order` member of a schema document, which is the hashed input of the schema id (SCHEMA_ID_DOMAIN); a hashed identity input keeps its name."
+
+[[exception]]
+path = "contracts/lastdb_api/src/cli/app.rs"
+name = "publisher"
+reason = "The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it."
+
+[[exception]]
+path = "contracts/lastdb_api/src/cli/app_outputs.rs"
+name = "publisher"
+reason = "The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it."
+
+[[exception]]
+path = "contracts/lastdb_api/src/cli/developer.rs"
+name = "publisher"
+reason = "The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it."
+
+[[exception]]
+path = "contracts/lastdb_api/src/schema_parts.rs"
+name = "order"
+reason = "The sort direction of an ordered field (`ascending` or `descending`): a data word, not a time."
+
+[[exception]]
+path = "lastdb_node/src/bin/lastdb/app_cmds/dependency_install.rs"
+name = "publisher"
+reason = "The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it."
+
+[[exception]]
+path = "lastdb_node/src/bin/lastdb/app_cmds/lifecycle.rs"
+name = "publisher"
+reason = "The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it."
+
+[[exception]]
+path = "lastdb_node/src/bin/lastdb/app_cmds/publish_credentials.rs"
+name = "publisher"
+reason = "The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it."
+
+[[exception]]
+path = "lastdb_node/src/bin/lastdb/app_cmds/publish_key.rs"
+name = "publisher"
+reason = "The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it."
+
+[[exception]]
+path = "lastdb_node/src/bin/lastdb/app_cmds/publish_plan.rs"
+name = "publisher"
+reason = "The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it."
+
+[[exception]]
+path = "lastdb_node/src/bin/lastdb/app_cmds/publish_tarball.rs"
+name = "publisher"
+reason = "The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it."
+
+[[exception]]
+path = "lastdb_node/src/bin/lastdb/app_cmds/publish_tarball.rs"
+name = "sha256"
+reason = "The tarball digest of a registry listing (`tarball_sha256` of the signed registry payload)."
+
+[[exception]]
+path = "lastdb_node/src/bin/lastdb/app_cmds/status_table.rs"
+name = "publisher"
+reason = "The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it."
+
+[[exception]]
+path = "lastdb_node/src/bin/lastdb/app_registry_index/dependency_transaction.rs"
+name = "publisher"
+reason = "The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it."
+
+[[exception]]
+path = "lastdb_node/src/bin/lastdb/app_registry_index/transition.rs"
+name = "publisher"
+reason = "The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it."
+
+[[exception]]
+path = "lastdb_node/src/bin/lastdb/cli_defs.rs"
+name = "frozen"
+reason = "The frozen CLI contract (`lastdb_api::cli`): `frozen` names the fixed command set, not a pause."
+
+[[exception]]
+path = "lastdb_node/src/bin/lastdb/cli_defs/app.rs"
+name = "publisher"
+reason = "The App Registry publisher: the key that signs an app listing (`publisher_key` of the signed registry documents). It is not the owner of a database, and the signed registry format keeps it."
+
+[[exception]]
+path = "lastdb_node/src/bin/lastdb/cli_defs/frozen.rs"
+name = "frozen"
+reason = "The frozen CLI contract (`lastdb_api::cli`): `frozen` names the fixed command set, not a pause."
+
+[[exception]]
+path = "lastdb_node/src/bin/lastdb/cloud_cmds/enrollment_home.rs"
+name = "device_id"
+reason = "The LastDB Cloud enrollment device id (a UUID of the cloud account API), not a sync stream."

@@ -33,7 +33,7 @@ def call(node, method, path, database=None, body=None):
 
 def admin_row(node, database, label):
     """Native status, schema report, flush and delete ledger of one database: each answers HTTP 200."""
-    status, native = call(node, "GET", "/api/db/native-status", database)
+    status, native = call(node, "GET", "/api/db/storage", database)
     require(status == 200 and native["native_disk"]["writer_failed"] is False,
             f"{label}: native-status answered HTTP {status} {native!r}")
     status, schemas = call(node, "GET", "/api/db/schemas", database)
@@ -43,7 +43,7 @@ def admin_row(node, database, label):
     require(status == 200 and flush.get("durable") is True, f"{label}: flush answered HTTP {status} {flush!r}")
     status, ledger = call(node, "GET", "/api/db/delete-ledger", database)
     require(status == 200, f"{label}: delete-ledger answered HTTP {status} {ledger!r}")
-    status, index = call(node, "POST", "/api/db/alternate-index", database, {"action": "check"})
+    status, index = call(node, "POST", "/api/db/alternate-keys", database, {"action": "check"})
     require(status == 200 and isinstance(index["alternate_index"]["schemas"], list),
             f"{label}: alternate-index check answered HTTP {status} {index!r}")
     return {"native_status": 200, "flush": 200, "schemas": names, "ledger": 200}
@@ -59,8 +59,8 @@ def swept(node, database):
 
 def set_ttl(node, database, label):
     status, reply = call(node, "POST", "/api/db/schema-retention", database,
-                         {"action": "set", "schema": SCHEMA, "ttl_seconds": TTL_SECONDS})
-    require(status == 200 and reply["retention_policy"]["ttl_seconds"] == TTL_SECONDS,
+                         {"action": "set", "schema": SCHEMA, "ttl_ms": TTL_SECONDS * 1000})
+    require(status == 200 and reply["retention_policy"]["ttl_ms"] == TTL_SECONDS * 1000,
             f"{label}: the retention policy was not set: HTTP {status} {reply!r}")
 
 
@@ -79,7 +79,7 @@ def prove_admin(pub, member, wait, default):
             f"the default id: {unnamed!r} != {rows['no grants']!r}")
     require(SCHEMA in rows["owned, shared"]["schemas"] and SCHEMA in rows["received"]["schemas"],
             f"the schema report of the shared database does not hold {SCHEMA}: {rows!r}")
-    status, reply = call(pub, "GET", "/api/db/native-status", "0" * 64)
+    status, reply = call(pub, "GET", "/api/db/storage", "0" * 64)
     require(status == 404, f"an admin call for a database the node does not hold: HTTP {status} {reply!r}")
 
     # The TTL job. The store keeps the age of a record written after its policy was set.

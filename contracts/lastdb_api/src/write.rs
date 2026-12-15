@@ -205,7 +205,7 @@ pub struct WritePending {
     /// The id of the proposal: the Idempotency-Key of the request, or the id the node made.
     pub mutation_id: String,
     #[cfg_attr(feature = "schema", schemars(with = "PositiveU64"))]
-    pub submission_sequence: u64,
+    pub submission_seq: u64,
 }
 
 /// `POST /app/v6/write` 200 applied reply body.

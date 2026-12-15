@@ -46,11 +46,11 @@ pub(super) fn identity(host: &Host) -> Result<MailboxIdentityReply, HostError> {
     let device = crate::device_identity::device_id(&host.home)
         .map_err(|_| HostError::internal("mailbox identity unavailable"))?;
     Ok(MailboxIdentityReply {
-        node_key: app_identity_crypto::hex_lower(key.verifying_key().as_bytes()),
+        signer: app_identity_crypto::hex_lower(key.verifying_key().as_bytes()),
         encryption_key: app_identity_crypto::hex_lower(
             &key.verifying_key().to_montgomery().to_bytes(),
         ),
-        device_id: device.to_hex(),
+        stream: device.to_hex(),
         environment: super::mailbox::wire_environment(super::mailbox::environment(host)?),
     })
 }

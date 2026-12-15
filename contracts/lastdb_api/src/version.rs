@@ -146,7 +146,7 @@ pub struct AppVersionReply {
         feature = "schema",
         schemars(extend("pattern" = crate::limits::HEX_64_PATTERN))
     )]
-    pub node_key: String,
+    pub signer: String,
     /// The build of the node that answers.
     pub build: String,
     pub extensions: Vec<Extension>,
