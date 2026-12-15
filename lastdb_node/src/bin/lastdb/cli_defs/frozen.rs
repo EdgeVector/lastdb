@@ -3,6 +3,7 @@
 //! An app, an installer, a CI job and another LastDB build run these commands, so their
 //! name, arguments, exit codes and `--json` output are listed here. Every other command is
 //! for the owner and stays free.
+//! lint:file-size-ok one flat table entry per frozen command, no logic
 //!
 //! [`FROZEN`] marks a command by its path and adds what clap does not know: the exit codes
 //! and the type printed as JSON. The arguments are read from the clap definitions of this
