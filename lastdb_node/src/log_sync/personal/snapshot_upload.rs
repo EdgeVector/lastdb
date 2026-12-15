@@ -107,6 +107,12 @@ pub(super) async fn upload_and_name(
     through: &[mutation_log::SnapshotThrough],
     opts: UploadOpts<'_>,
 ) -> Result<(mutation_log::SignedEntry, String, usize, u64), String> {
+    // A proof build names a later layout marker when the proof asks (`log_sync::proof_future`).
+    #[cfg(feature = "proof-future-label")]
+    let later = crate::log_sync::proof_future::later_layout(ctx.host, &ctx.database_id)
+        .map(|bytes| with_layout(list, &bytes));
+    #[cfg(feature = "proof-future-label")]
+    let list = later.as_ref().unwrap_or(list);
     let ((uploaded_files, uploaded_bytes), (sha256, length)) =
         stage_cut_blobs(ctx, client, cut, list, &opts).await?;
     let entry = super::snapshot_entry::append_snapshot(
@@ -210,6 +216,19 @@ async fn upload_files(
     Ok((uploaded_files, uploaded_bytes))
 }
 
+/// Proof builds only: `list` with its `layout` entry naming `bytes`.
+#[cfg(feature = "proof-future-label")]
+fn with_layout(list: &Manifest, bytes: &[u8]) -> Manifest {
+    let mut list = list.clone();
+    for file in &mut list.files {
+        if file.path == disk_format::layout::LAYOUT_FILE {
+            file.sha256 = app_identity_crypto::hex_lower(&Sha256::digest(bytes));
+            file.bytes = bytes.len() as u64;
+        }
+    }
+    list
+}
+
 /// Put one file of the cut on the relay.
 async fn put_file(
     ctx: &Ctx<'_>,
@@ -218,6 +237,15 @@ async fn put_file(
     entry: &FileEntry,
     first: bool,
 ) -> Result<(), String> {
+    #[cfg(feature = "proof-future-label")]
+    if entry.path == disk_format::layout::LAYOUT_FILE {
+        if let Some(bytes) = crate::log_sync::proof_future::later_layout(ctx.host, &ctx.database_id)
+        {
+            return client
+                .blob_put_bytes(&ctx.database_id, &entry.sha256, &bytes)
+                .await;
+        }
+    }
     let mut file = cut
         .open_file(Path::new(&entry.path))
         .map_err(|error| error.to_string())?;
