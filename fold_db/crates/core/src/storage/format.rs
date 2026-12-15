@@ -19,18 +19,39 @@ use lastdb_model::record_space::RECORD_PREFIX;
 use lastdb_model::record_value::MAX_RECORD_BYTES;
 
 pub const HOME_FORMAT: u32 = disk_format::versions::HOME_FORMAT;
-pub const RECORD_NODE_BYTES: &[u8] = disk_format::versions::RECORD_NODE_BYTES;
-pub const RETIRED_SHARED_NODE_BYTES: &[u8] = disk_format::versions::RETIRED_SHARED_NODE_BYTES;
+pub const HOME_FORMAT_BYTES: &[u8] = disk_format::versions::HOME_FORMAT_BYTES;
+pub const LAYOUT_BYTES: &[u8] = disk_format::versions::LAYOUT_BYTES;
 pub const RETIRED_SHARED_DIR: &str = disk_format::layout::RETIRED_SHARED_DIR;
 pub(in crate::storage) const RECORD_PROFILE: u16 = disk_format::versions::RECORD_PROFILE;
 
-pub const NODE_MARKER: &str = disk_format::layout::NODE_MARKER;
+pub const LAYOUT_FILE: &str = disk_format::layout::LAYOUT_FILE;
+pub const HOME_FORMAT_FILE: &str = disk_format::layout::HOME_FORMAT_FILE;
+pub const RETIRED_NODE_MARKER: &str = disk_format::layout::RETIRED_NODE_MARKER;
 pub const RUN_DIR: &str = disk_format::layout::RUN_DIR;
 pub const CAS_DIR: &str = disk_format::layout::CAS_DIR;
 pub(in crate::storage) const CREATION_INTENT: &str = disk_format::layout::CREATION_INTENT;
-pub(in crate::storage) const STAGED_NODE_MARKER: &str = disk_format::layout::STAGED_NODE_MARKER;
-pub(in crate::storage) const HOME_KEY_LABEL: &[u8] = disk_format::crypto::HOME_KEY_LABEL;
-pub(in crate::storage) const CAS_KEY_LABEL: &[u8] = disk_format::crypto::CAS_KEY_LABEL;
+pub(in crate::storage) const STAGED_LAYOUT_FILE: &str = disk_format::layout::STAGED_LAYOUT_FILE;
+pub(in crate::storage) const STAGED_HOME_FORMAT_FILE: &str =
+    disk_format::layout::STAGED_HOME_FORMAT_FILE;
+pub(in crate::storage) const STORE_RECORDS_LABEL: &str = disk_format::crypto::STORE_RECORDS_LABEL;
+pub(in crate::storage) const STORE_BLOBS_LABEL: &str = disk_format::crypto::STORE_BLOBS_LABEL;
+/// The codec of one field key: its blind key is `derive(read key, "key.blind", field key id)`.
+#[must_use]
+pub(crate) fn field_key_codec(
+    node_key: &[u8; 32],
+    field_key_id: &str,
+    range_profile: schema_types::field_range_profile::FieldRangeProfile,
+) -> lastdb_model::field_key_codec::FieldKeyCodec {
+    lastdb_model::field_key_codec::FieldKeyCodec::from_blind_key(
+        unified_crypto::derive(
+            node_key,
+            disk_format::crypto::KEY_BLIND,
+            field_key_id.as_bytes(),
+        ),
+        range_profile,
+    )
+}
+
 /// Device-only derived data in a store's `data/`: never uploaded, never restored, safe to delete.
 pub const LOCAL_DIR: &str = disk_format::layout::LOCAL_DIR;
 

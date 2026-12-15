@@ -265,7 +265,7 @@ def upgrade_handoff_version():
 def broken_pair(host, folder, version):
     folder.mkdir()
     marker = next(
-        (host.home / "databases").glob("*/data/laststore-pack-node-v1"),
+        (host.home / "databases").glob("*/data/home-format"),
         host.home / "data" / "laststore-pack-node-v1",
     )
     source = folder / "broken.c"

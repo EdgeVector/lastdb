@@ -141,8 +141,6 @@ pub(crate) mod frame {
     use crate::{Error, Result};
     use aes_gcm::aead::{AeadInPlace, KeyInit};
     use aes_gcm::{Aes256Gcm, Nonce, Tag};
-    use hkdf::Hkdf;
-    use sha2::Sha256;
     use std::io;
     use uuid::Uuid;
     use zeroize::{Zeroize, Zeroizing};
@@ -163,12 +161,13 @@ pub(crate) mod frame {
         Error::Corrupt(msg.into())
     }
 
+    /// The key of one block: `derive(store key, "store.block", chunk id)`.
     fn chunk_key(data_key: &[u8; 32], chunk_uuid: Uuid) -> Result<Zeroizing<[u8; 32]>> {
-        let mut out = Zeroizing::new([0u8; 32]);
-        Hkdf::<Sha256>::new(Some(chunk_uuid.as_bytes()), data_key)
-            .expand(disk_format::crypto::FRAME_KEY_INFO, out.as_mut())
-            .map_err(|_| Error::Config("hkdf expand failed".into()))?;
-        Ok(out)
+        Ok(unified_crypto::derive(
+            data_key,
+            disk_format::crypto::STORE_BLOCK_LABEL,
+            chunk_uuid.as_bytes(),
+        ))
     }
 
     fn nonce_for(counter: u64) -> [u8; 12] {

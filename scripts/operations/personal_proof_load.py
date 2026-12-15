@@ -34,7 +34,7 @@ def idle_turn_reads_nothing(relay, a):
     def fingerprint():
         store = a.store_dir()
         return sorted((str(path.relative_to(store)), path.stat().st_size, path.stat().st_mtime_ns)
-                      for path in (store / "disk-run").rglob("*") if path.is_file())
+                      for path in (store / "records").rglob("*") if path.is_file())
 
     first = fingerprint()
     turns = count_turns(relay, mark)

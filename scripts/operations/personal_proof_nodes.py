@@ -227,7 +227,7 @@ class Device:
 
     def old_spool_dir(self):
         """The spool folder of a build from before the spool moved into the store."""
-        return self.store_dir() / "disk-run" / "accepted-v1"
+        return self.store_dir() / "records" / "accepted-v1"
 
     def spool_state(self):
         """The spool (`head`, `acked`) from the daemon's status or an older build's folder; None if it is down."""

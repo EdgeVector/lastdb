@@ -1,7 +1,7 @@
 //! Canonical on-disk KV row DTOs for signed-log replay state, alternate-key work,
 //! schema catalog/retention tracking, and shared-database cited/proposal rows.
 //!
-//! All of these rows reside inside `disk-run` (`metadata`, `records`, `schema_states`)
+//! All of these rows reside inside `records` (`metadata`, `records`, `schema_states`)
 //! and travel in snapshots.
 
 use std::collections::BTreeMap;

@@ -7,7 +7,7 @@ use std::io::Read as _;
 use std::path::Path;
 use std::time::Duration;
 
-use fold_db::storage::disk_pack::NODE_MARKER;
+use fold_db::storage::disk_pack::{HOME_FORMAT_FILE, RETIRED_NODE_MARKER};
 use sha2::{Digest as _, Sha256};
 
 use super::list::Release;
@@ -286,7 +286,7 @@ fn read_marker(path: &Path) -> Result<Option<Vec<u8>>, StageError> {
 
 fn collect_markers(home: &Path) -> Result<Vec<Vec<u8>>, StageError> {
     let mut markers = Vec::new();
-    if let Some(have) = read_marker(&home.join("data").join(NODE_MARKER))? {
+    if let Some(have) = read_marker(&home.join("data").join(RETIRED_NODE_MARKER))? {
         markers.push(have);
     }
     let dbs = home.join("databases");
@@ -303,8 +303,12 @@ fn collect_markers(home: &Path) -> Result<Vec<Vec<u8>>, StageError> {
     for entry in entries {
         let entry = entry.map_err(|e| refused(format!("cannot read databases entry: {e}")))?;
         if entry.path().is_dir() {
-            if let Some(have) = read_marker(&entry.path().join("data").join(NODE_MARKER))? {
-                markers.push(have);
+            // A store of format 24 or older holds its number in the retired marker; its
+            // bytes never equal a `home-format` file, so the build is refused.
+            for name in [HOME_FORMAT_FILE, RETIRED_NODE_MARKER] {
+                if let Some(have) = read_marker(&entry.path().join("data").join(name))? {
+                    markers.push(have);
+                }
             }
         }
     }
@@ -344,7 +348,7 @@ pub(super) fn check_home_format(dir: &Path, home: &Path) -> Result<(), StageErro
     // 0.23.62 wrote format 16 before the default store and its key moved.
     // Equal format markers alone would let the updater stop a working home.
     if out.stdout.starts_with(b"format=16\n") {
-        let interim_home = read_marker(&home.join("data").join(NODE_MARKER))?.is_some();
+        let interim_home = read_marker(&home.join("data").join(RETIRED_NODE_MARKER))?.is_some();
         let target = procs::version_word(&dir.join("lastdbd")).map_err(StageError::Refused)?;
         if received || interim_home || build_matches(&target, "0.23.62") {
             return Err(refused(

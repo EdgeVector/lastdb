@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use fold_db::storage::disk_pack::{NODE_MARKER, RECORD_NODE_BYTES};
+use fold_db::storage::disk_pack::{HOME_FORMAT_BYTES, HOME_FORMAT_FILE};
 use lastdb_api::{
     CliWarmSet, DatabasesListItem, NodeStatusBody, StatusCloudSync, StatusCommitLog,
     StatusDatabaseRow, StatusDatabasesSummary,
@@ -130,7 +130,7 @@ pub(super) fn print_tail(home: &Path) {
     println!("{telemetry}");
     if has_record_store_marker(home) {
         println!(
-            "Layout: format {} record home (disk-run for records, disk-cas for file blobs, typed range keys)",
+            "Layout: format {} record home (records and blobs stores, snapshot layout 1, typed range keys)",
             fold_db::storage::disk_pack::HOME_FORMAT
         );
     }
@@ -165,8 +165,8 @@ fn has_record_store_marker(home: &Path) -> bool {
         return false;
     };
     entries.flatten().any(|entry| {
-        let path = entry.path().join("data").join(NODE_MARKER);
-        std::fs::read(path).ok().as_deref() == Some(RECORD_NODE_BYTES)
+        let path = entry.path().join("data").join(HOME_FORMAT_FILE);
+        std::fs::read(path).ok().as_deref() == Some(HOME_FORMAT_BYTES)
     })
 }
 

@@ -351,7 +351,7 @@ fn run() -> Result<(), String> {
 /// the home. `run` answers it in any other position, so the flag never boots a node.
 fn print_accepted_home_format() -> std::io::Result<()> {
     let mut out = std::io::stdout().lock();
-    out.write_all(fold_db::storage::disk_pack::RECORD_NODE_BYTES)?;
+    out.write_all(fold_db::storage::disk_pack::HOME_FORMAT_BYTES)?;
     out.flush()
 }
 

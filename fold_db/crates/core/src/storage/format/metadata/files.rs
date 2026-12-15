@@ -10,11 +10,9 @@ use crate::storage::local_file_ref::{SidecarAddition, SidecarOp, SidecarPlan};
 use crate::storage::KvMutation;
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
-use hkdf::Hkdf;
 use lastdb_model::hex::{hex_decode_array, sha256_hex};
 use lastdb_model::record_value::{FileMarker, StoredRecord};
 use lastdb_model::storage_policy::native_write::LOCAL_FILE_INPUT_MEMORY_BYTES;
-use sha2::Sha256;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use zeroize::{Zeroize, Zeroizing};
@@ -52,19 +50,13 @@ fn file_key(
 ) -> Result<(Zeroizing<[u8; 32]>, [u8; NONCE_SIZE]), FoldDbError> {
     let hash = hex_decode_array::<32>(sha256)
         .ok_or_else(|| crypto_err("the file hash is not 64 hex digits"))?;
-    let mut key = Zeroizing::new(hash);
-    let mut nonce: [u8; NONCE_SIZE] = hash[..NONCE_SIZE]
+    // The blob key: `derive(read key, "key.blob", SHA-256(plain file))`; the nonce: the first
+    // 12 bytes of `derive(blob key, "key.blob-nonce", empty)`.
+    let key = unified_crypto::derive(content_key, disk_format::crypto::KEY_BLOB, &hash);
+    let nonce_bytes = unified_crypto::derive(&key[..], disk_format::crypto::KEY_BLOB_NONCE, &[]);
+    let nonce: [u8; NONCE_SIZE] = nonce_bytes[..NONCE_SIZE]
         .try_into()
         .map_err(|_| crypto_err("nonce length"))?;
-    Hkdf::<Sha256>::new(Some(disk_format::crypto::FILE_DEK_SALT), content_key)
-        .expand(
-            &[disk_format::crypto::FILE_DEK_INFO_PREFIX, hash.as_slice()].concat(),
-            key.as_mut(),
-        )
-        .map_err(crypto_err)?;
-    Hkdf::<Sha256>::new(Some(disk_format::crypto::FILE_NONCE_SALT), key.as_slice())
-        .expand(disk_format::crypto::FILE_NONCE_INFO, &mut nonce)
-        .map_err(crypto_err)?;
     Ok((key, nonce))
 }
 

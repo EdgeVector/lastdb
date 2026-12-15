@@ -161,7 +161,7 @@ async fn fail_or_retry_join(
         || matches!(
             cleanup
                 .folder
-                .join(fold_db::storage::disk_pack::NODE_MARKER)
+                .join(fold_db::storage::disk_pack::LAYOUT_FILE)
                 .try_exists(),
             Ok(false)
         );

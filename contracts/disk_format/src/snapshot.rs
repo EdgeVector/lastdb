@@ -190,6 +190,42 @@ pub const LEVELS: &[Level] = &[
     level!("row value: an unknown JSON member", Skip),
 ];
 
+/// What the bytes of a `layout` marker say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    /// The layout this build reads and writes ([`crate::versions::LAYOUT_VERSION`]).
+    Known,
+    /// Another layout number: the store needs another LastDB. Not damage.
+    Other(u64),
+    /// Not the marker form: damage.
+    Damaged,
+}
+
+/// Read a `layout` marker. The form is [`crate::versions::LAYOUT_NAME`], one space, a decimal
+/// number with no leading zero, one line feed, and nothing else.
+#[must_use]
+pub fn read_layout(bytes: &[u8]) -> Layout {
+    let Some(rest) = bytes
+        .strip_prefix(crate::versions::LAYOUT_NAME.as_bytes())
+        .and_then(|rest| rest.strip_prefix(b" "))
+        .and_then(|rest| rest.strip_suffix(b"\n"))
+    else {
+        return Layout::Damaged;
+    };
+    let digits_only = !rest.is_empty() && rest.iter().all(u8::is_ascii_digit);
+    if !digits_only || rest.first() == Some(&b'0') || rest.len() > 19 {
+        return Layout::Damaged;
+    }
+    let number = rest
+        .iter()
+        .fold(0u64, |number, digit| number * 10 + u64::from(digit - b'0'));
+    if number == u64::from(crate::versions::LAYOUT_VERSION) {
+        Layout::Known
+    } else {
+        Layout::Other(number)
+    }
+}
+
 /// The manifest section of this module.
 #[cfg(feature = "schema")]
 #[must_use]

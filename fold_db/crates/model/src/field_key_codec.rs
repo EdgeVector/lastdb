@@ -30,22 +30,14 @@ impl std::fmt::Debug for FieldKeyCodec {
 
 impl FieldKeyCodec {
     #[must_use]
-    pub fn from_node_key(
-        node_key: &[u8; 32],
-        field_key_id: &str,
+    /// A codec over one blind key. The storage layer derives the blind key by the Unified key
+    /// rule: `derive(read key, "key.blind", field key id)`.
+    pub fn from_blind_key(
+        blind_key: Zeroizing<[u8; 32]>,
         range_profile: FieldRangeProfile,
     ) -> Self {
-        let mut extract =
-            Hmac::<Sha256>::new_from_slice(disk_format::crypto::FIELD_BLIND_KEY_DOMAIN)
-                .expect("HMAC accepts any key length");
-        extract.update(node_key);
-        let prk: Zeroizing<[u8; 32]> = Zeroizing::new(extract.finalize().into_bytes().into());
-        let mut expand =
-            Hmac::<Sha256>::new_from_slice(prk.as_slice()).expect("HMAC accepts any key length");
-        expand.update(field_key_id.as_bytes());
-        expand.update(&[1u8]);
         Self {
-            blind_key: Zeroizing::new(expand.finalize().into_bytes().into()),
+            blind_key,
             range_profile,
         }
     }

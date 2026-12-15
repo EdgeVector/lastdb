@@ -161,7 +161,7 @@ def files(node):
     # The last two bodies break the contract on purpose: a file link with bytes, and a delete with a file.
     for item, unchecked in [({**by_id("nofile", "b8", "v"), "file": {"path": str(folder / "absent.bin")}}, False),
                             ({**by_id("nofile", "b8", "v"),
-                              "file": {"path": str(node.store_dir() / "laststore-pack-node-v1")}}, False),
+                              "file": {"path": str(node.store_dir() / "layout")}}, False),
                             ({**by_id("nofile", "b8", "v"), "file": {"path": str(node.home / "identity.key")}}, False),
                             ({**by_id("nofile", "b8", "v"), "file": {"path": str(original), "bytes_b64": "QQ=="}}, True),
                             ({**delete(BY_ID, {"hash": "filed"}, second), "file": link}, True)]:

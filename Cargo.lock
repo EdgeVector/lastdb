@@ -1542,6 +1542,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "unified_crypto",
  "zeroize",
 ]
 
@@ -1596,11 +1597,11 @@ dependencies = [
  "aes-gcm",
  "crc32fast",
  "disk_format",
- "hkdf",
  "libc",
  "rustix",
  "serde",
  "sha2",
+ "unified_crypto",
  "uuid",
  "zeroize",
  "zstd",

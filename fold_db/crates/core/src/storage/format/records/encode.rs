@@ -10,7 +10,6 @@ use crate::storage::format::{
     AlternateAddress, AlternateEntry, RecordAddress, MAX_ALTERNATE_ENTRIES,
 };
 use crate::storage::KvMutation;
-use lastdb_model::field_key_codec::FieldKeyCodec;
 use lastdb_model::field_key_id::alternate_field_key_id;
 use lastdb_model::record_value::InlineWrite;
 use std::collections::HashSet;
@@ -42,7 +41,7 @@ fn encode_alternates(
                 continue;
             }
             let field_key = alternate_field_key_id(&schema.name, name, key);
-            let codec = FieldKeyCodec::from_node_key(
+            let codec = crate::storage::format::field_key_codec(
                 node_key,
                 &field_key,
                 def.range_profile().map_err(inv)?,
@@ -89,8 +88,11 @@ pub(super) fn alternate_row(
         .as_ref()
         .ok_or_else(|| inv("alternate key is not declared"))?;
     let field_key = alternate_field_key_id(&schema.name, name, key);
-    let codec =
-        FieldKeyCodec::from_node_key(node_key, &field_key, def.range_profile().map_err(inv)?);
+    let codec = crate::storage::format::field_key_codec(
+        node_key,
+        &field_key,
+        def.range_profile().map_err(inv)?,
+    );
     let key = AlternateAddress::new(&codec, &field_key, matched, primary)?.encoded;
     let entry = AlternateEntry {
         primary: primary.key.clone(),

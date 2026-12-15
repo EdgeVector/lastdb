@@ -25,15 +25,15 @@ The footer, frame authentication, run identity, counter, and size checks still e
 A home (`disk_run::home::RunHome`) is a directory:
 
 ```text
-<root>/laststore-run-home-v2   64 B clear descriptor: magic, home id, CRC
+<root>/store   64 B clear descriptor: magic, home id, CRC
 <root>/LOCK                    exclusive owner lock (flock)
 <root>/CURRENT                 sealed list of runs + frontier
-<root>/runs/<run id>.ldrun     immutable run files
+<root>/runs/<run id>.run     immutable run files
 <root>/commit-log/<seq>.log    encrypted commit-log frames (when opened with open_logged)
 ```
 
-- `RunHome::open_logged` (`disk-run`): each commit appends one encrypted frame to `commit-log/<seq>.log` with one ordered flush (`F_BARRIERFSYNC` on macOS, `fdatasync` elsewhere) and records the commit in the memory layer. Background sealing, explicit cleanup, snapshots, and `close_log` write logged commits into a sorted `.ldrun` and publish `CURRENT` by rename.
-- `RunHome::open` (`disk-cas`): each commit writes one sorted `.ldrun`, makes it durable, and publishes `CURRENT` by rename without a commit log. If a prior logged owner left unsealed frames, `open` seals them and removes `commit-log/`.
+- `RunHome::open_logged` (`records`): each commit appends one encrypted frame to `commit-log/<seq>.log` with one ordered flush (`F_BARRIERFSYNC` on macOS, `fdatasync` elsewhere) and records the commit in the memory layer. Background sealing, explicit cleanup, snapshots, and `close_log` write logged commits into a sorted `.run` and publish `CURRENT` by rename.
+- `RunHome::open` (`blobs`): each commit writes one sorted `.run`, makes it durable, and publishes `CURRENT` by rename without a commit log. If a prior logged owner left unsealed frames, `open` seals them and removes `commit-log/`.
 - A read holds one published root (`CURRENT` plus any unsealed memory layer) for its full call, so it sees complete commits only.
 - `merge_step_with_space` seals the commit log when ready, merges eight runs of one level into one run, and moves old runs into the base.
 - `space.rs` enforces free-space headroom, replacement reservations, and bounded file inventory across the home.

@@ -106,7 +106,7 @@ impl RunReader {
             .file_name()
             .and_then(|n| n.to_str()?.strip_suffix(RUN_SUFFIX))
             .and_then(|s| Uuid::parse_str(s).ok())
-            .ok_or_else(|| corrupt("run file name is not <run id>.ldrun"))?;
+            .ok_or_else(|| corrupt("run file name is not <run id>.run"))?;
         let file = File::open(path)?;
         let len = file.metadata()?.len();
         if len < FOOTER_BYTES as u64 {

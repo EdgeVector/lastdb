@@ -30,9 +30,8 @@ LABELS = ("log.create", "log.grant", "log.data", "log.proposal", "log.heads", "l
           "key.read", "db.salt", "seal.to-key", "cloud.request")
 # The store bytes of a snapshot (`disk_format::crypto`, `disk_format::binary`, `disk_format::layout`,
 # `disk_format::versions`).
-STORE = ("lastdb/run-home/v2", "laststore/frame/aes-256-gcm/v1", "lastdb-file-blob-account-v2",
-         "aes-256-gcm-nonce", "lastdb-field-blind-key-v1", "LDRHOME4", "LDRCUR2", "LSF1", "LDRUN",
-         "LDRCAS1", "LDRCLN1")
+STORE = ("store.records", "store.blobs", "store.block", "key.blob", "key.blob-nonce", "key.blind",
+         "LDBSTORE", "LDBCUR", "LDBF", "LDBRUN", "LDRCAS1", "LDRCLN1", "lastdb-store")
 LABEL = re.compile(r"(?<![\w.-])(?:" + "|".join(re.escape(label) for label in LABELS + STORE) + r")(?![\w-])")
 LITERAL = re.compile(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'')
 # path -> why a label literal may stand there.

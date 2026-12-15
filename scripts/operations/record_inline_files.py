@@ -17,7 +17,7 @@ for _entry in (str(_OPS), str(_SCRIPTS)):
         sys.path.insert(0, _entry)
 
 from harness import (  # noqa: E402
-    HOME_FORMAT, LAYOUT, NODE_MARKER as PRIVATE_MARKER,
+    HOME_FORMAT, LAYOUT, HOME_FORMAT_BYTES as PRIVATE_MARKER,
     poll_until, send_unix_request, source_constant, stop_process,
 )
 import v1_records as v1  # noqa: E402
@@ -28,9 +28,9 @@ from record_runs import (  # noqa: E402
 
 TRACKED_HASHES = 40_050
 
-MARKER_FILE = source_constant(LAYOUT, "NODE_MARKER")
+MARKER_FILE = source_constant(LAYOUT, "HOME_FORMAT_FILE")
 BOOT_ERROR = source_constant(LAYOUT, "LAST_BOOT_ERROR_FILE")
-REFUSAL = "node range admission: the node range format is unsupported"
+REFUSAL = "node range admission: the store is of another home format"
 PANIC_MARKER = "LastDB panic"
 DEADLINE_SECONDS = 120
 
@@ -90,9 +90,7 @@ def exercise_drop_tracking(node):
 
 def _wrong_bytes(marker):
     require(len(marker) > 2 and marker.endswith(b"\n"), "the private marker has no trailing line")
-    changed = bytearray(marker)
-    changed[-2] ^= 1
-    return bytes(changed)
+    return marker + b"extra\n"
 
 
 def _older_format(marker):

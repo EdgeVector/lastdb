@@ -172,23 +172,29 @@ manifest_consts! {
 
     // --- Per-database `data/` entries (`<home>/databases/<id>/data/...`) ---
 
-    /// Node marker file; its bytes are `versions::RECORD_NODE_BYTES`.
-    pub const NODE_MARKER: &str = "laststore-pack-node-v1";
-    /// Temp file used when staging `NODE_MARKER`.
-    pub const STAGED_NODE_MARKER: &str = ".laststore-pack-node-v1.tmp";
+    /// The marker of the snapshot layout; its bytes are `versions::LAYOUT_BYTES`. It is in
+    /// every snapshot.
+    pub const LAYOUT_FILE: &str = "layout";
+    /// Temp file used when staging `LAYOUT_FILE`.
+    pub const STAGED_LAYOUT_FILE: &str = ".layout.tmp";
+    /// The home format of this store; its bytes are `versions::HOME_FORMAT_BYTES`. Local to
+    /// the home: never in a snapshot. A restore writes the restoring build's own.
+    pub const HOME_FORMAT_FILE: &str = "home-format";
+    /// Temp file used when staging `HOME_FORMAT_FILE`.
+    pub const STAGED_HOME_FORMAT_FILE: &str = ".home-format.tmp";
     /// Initialization guard file present while creating a fresh store.
     pub const CREATION_INTENT: &str = "laststore-run-initializing";
-    /// Primary KV run-home directory.
-    pub const RUN_DIR: &str = "disk-run";
-    /// Record file CAS run-home directory.
-    pub const CAS_DIR: &str = "disk-cas";
+    /// The records store: schemas, records, alternate entries and sync state.
+    pub const RUN_DIR: &str = "records";
+    /// The file blob store.
+    pub const CAS_DIR: &str = "blobs";
     /// Device-local derived directory (excluded from snapshots).
     pub const LOCAL_DIR: &str = "local";
     /// Encrypted local-file-reference catalog (`0o600`, excluded from snapshots).
     pub const LOCAL_FILE_REFS_FILE: &str = "local-file-refs.enc";
-    /// Per-run-home exclusive flock file (`disk-run/LOCK`, `disk-cas/LOCK`).
+    /// Per-store exclusive flock file (`records/LOCK`, `blobs/LOCK`).
     pub const LOCK_FILE: &str = "LOCK";
-    /// Spooled accepted-file sidecar directory (`disk-run/accepted-files`).
+    /// Spooled accepted-file sidecar directory (`records/accepted-files`).
     pub const ACCEPTED_FILES_DIR: &str = "accepted-files";
 
     /// Initial-snapshot prearm markers beside `<home>/databases/<id>/data`.
@@ -200,33 +206,37 @@ manifest_consts! {
     pub const RETIRED_SHARED_DIR: &str = "disk-private";
     pub const RETIRED_ACCEPTED_DIR: &str = "accepted-v1";
     pub const RETIRED_RECEIVED_DATABASES_DIR: &str = "received-databases";
+    /// The marker of a store of home format 24 or older, which held the home format number.
+    pub const RETIRED_NODE_MARKER: &str = "laststore-pack-node-v1";
 
     // --- Single canonical snapshot file whitelist ---
 
-    /// Top-level pieces swapped atomically on snapshot restore.
-    pub const SNAPSHOT_PIECES: [&str; 3] = [NODE_MARKER, RUN_DIR, CAS_DIR];
+    /// Top-level pieces swapped atomically on snapshot restore: the snapshot's files and the
+    /// home format file the restoring build writes beside them.
+    pub const SNAPSHOT_PIECES: [&str; 4] = [LAYOUT_FILE, HOME_FORMAT_FILE, RUN_DIR, CAS_DIR];
 
-    /// Run-home roots whose `laststore-run-home-v2`, `CURRENT`, and `runs/<uuid>.ldrun`
-    /// files travel in a snapshot.
+    /// Store roots whose `store`, `CURRENT`, and `runs/<uuid>.run` files travel in a
+    /// snapshot.
     pub const SNAPSHOT_RUN_ROOTS: [&str; 2] = [RUN_DIR, CAS_DIR];
 
     /// The 5 mandatory fixed relative paths in every valid snapshot manifest.
     pub const SNAPSHOT_REQUIRED_FILES: [&str; 5] = [
-        "laststore-pack-node-v1",
-        "disk-run/laststore-run-home-v2",
-        "disk-run/CURRENT",
-        "disk-cas/laststore-run-home-v2",
-        "disk-cas/CURRENT",
+        "layout",
+        "records/store",
+        "records/CURRENT",
+        "blobs/store",
+        "blobs/CURRENT",
     ];
 
     /// Relative paths inside `<id>/data/` that are explicitly excluded from snapshots.
     pub const SNAPSHOT_EXCLUDED_PATHS: &[&str] = &[
-        "disk-run/LOCK",
-        "disk-cas/LOCK",
-        "disk-run/commit-log/",
-        "disk-run/accepted-files/",
-        "disk-run/CAS_DELETE",
-        "disk-run/NODE_CLEANUP",
+        "home-format",
+        "records/LOCK",
+        "blobs/LOCK",
+        "records/commit-log/",
+        "records/accepted-files/",
+        "records/CAS_DELETE",
+        "records/NODE_CLEANUP",
         "local-file-refs.enc",
         "local/",
     ];
@@ -284,7 +294,7 @@ const _: () = {
     ));
     assert!(bytes_eq(
         SNAPSHOT_REQUIRED_FILES[0].as_bytes(),
-        NODE_MARKER.as_bytes(),
+        LAYOUT_FILE.as_bytes(),
     ));
     assert!(concat_eq(
         RUN_DIR.as_bytes(),
@@ -333,11 +343,11 @@ pub fn is_canonical_lowercase_uuid(s: &str) -> bool {
 }
 
 /// Return `true` iff `path` (relative to `<id>/data/`) is permitted inside a snapshot manifest:
-/// the node marker, either store's `CURRENT` / `laststore-run-home-v2`, or
-/// `(disk-run|disk-cas)/runs/<canonical-lowercase-uuid>.ldrun`.
+/// the layout marker, either store's `CURRENT` / `store`, or
+/// `(records|blobs)/runs/<canonical-lowercase-uuid>.run`.
 #[must_use]
 pub fn is_snapshot_native_path(path: &str) -> bool {
-    if path == NODE_MARKER {
+    if path == LAYOUT_FILE {
         return true;
     }
     let Some((root, name)) = path.split_once('/') else {

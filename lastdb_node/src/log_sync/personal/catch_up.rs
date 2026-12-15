@@ -34,7 +34,7 @@
 //!    the relay confirmed, each unsent entry with its sealed file, and a member's rows of its
 //!    own proposals. Then the mark says `replacing`.
 //! 3. Mark the move as begun. The start opens the stores again, and the open moves the marker,
-//!    `disk-run` and `disk-cas` of the installed files into the store's folder first.
+//!    `records` and `blobs` of the installed files into the store's folder first.
 //! 4. Adopt: the store takes an author stream of its own, must hold exactly the snapshot's
 //!    positions, and holds the kept stream again (`adopt_restored_snapshot`). Then the mark
 //!    says `applying`.
@@ -227,7 +227,7 @@ pub(super) async fn start(
         Some(Mark::Replacing { .. })
             if place
                 .staging()
-                .join(fold_db::storage::disk_pack::NODE_MARKER)
+                .join(fold_db::storage::disk_pack::LAYOUT_FILE)
                 .exists() =>
         {
             Some(Mark::Behind {

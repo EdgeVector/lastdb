@@ -135,7 +135,7 @@ pub struct OpsHistorySample {
     pub databases: BTreeMap<String, OpsDatabaseSample>,
 }
 
-/// JSON payload inside authenticated checkpoint `<id>/data/disk-run/CAS_DELETE`.
+/// JSON payload inside authenticated checkpoint `<id>/data/records/CAS_DELETE`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -150,7 +150,7 @@ pub struct CasDeleteIntentFile {
     pub keys: Vec<String>,
 }
 
-/// On-disk phase tag inside `<id>/data/disk-run/NODE_CLEANUP`.
+/// On-disk phase tag inside `<id>/data/records/NODE_CLEANUP`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -165,7 +165,7 @@ pub enum NodeCleanupPhaseFile {
     Complete,
 }
 
-/// Frontier and generation boundary inside `<id>/data/disk-run/NODE_CLEANUP`.
+/// Frontier and generation boundary inside `<id>/data/records/NODE_CLEANUP`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -176,7 +176,7 @@ pub struct NodeCleanupBoundaryFile {
     pub cas_generation: u64,
 }
 
-/// Per-store counters inside `<id>/data/disk-run/NODE_CLEANUP`.
+/// Per-store counters inside `<id>/data/records/NODE_CLEANUP`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -187,7 +187,7 @@ pub struct NodeCleanupHomeFile {
     pub removed_files: u64,
 }
 
-/// Authenticated checkpoint JSON inside `<id>/data/disk-run/NODE_CLEANUP`.
+/// Authenticated checkpoint JSON inside `<id>/data/records/NODE_CLEANUP`.
 /// Decoupled from HTTP `NativeCleanupStatus` responses via explicit conversion.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
