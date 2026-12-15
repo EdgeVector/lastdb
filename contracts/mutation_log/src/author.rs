@@ -12,6 +12,7 @@ use crate::frame_body::FrameBody;
 use crate::ids::{DatabaseId, DeviceId, EntryHash, Hex32, NodeKey};
 use crate::kinds::{Grantee, Role, StreamKind};
 use crate::unified::{entry_id, FrameError};
+use crate::versions::{needs_of, Version, THIS_BUILD};
 
 /// Maximum causal heads [`AuthorCtx::cite`] attaches to an authored entry.
 pub const MAX_AUTHOR_SEEN_HEADS: usize = 64;
@@ -61,7 +62,9 @@ impl AuthorCtx {
         }
     }
 
-    fn header(&self) -> FrameHeader {
+    /// The header of the next change of the stream, for a change that needs `needs`.
+    /// `written_by` is this build.
+    fn header(&self, needs: Version) -> FrameHeader {
         let (seq, prev, prev_lamport) = match self.stream_head {
             None => (1, EntryHash::ZERO, 0),
             Some(h) => (h.writer_seq + 1, h.entry_hash, h.lamport),
@@ -80,13 +83,26 @@ impl AuthorCtx {
             seq,
             prev,
             time,
+            needs,
+            written_by: THIS_BUILD,
             seen,
         }
     }
 
-    /// Sign one change at the next position of the stream and return its typed entry.
+    /// Sign one change at the next position of the stream and return its typed entry. Its
+    /// `needs` comes from the table of the contract, by its label: no caller passes one.
     fn sign(&self, signing_key: &SigningKey, body: FrameBody) -> Result<SignedEntry, FrameError> {
-        let header = self.header();
+        let needs = needs_of(body.label());
+        self.sign_with(signing_key, needs, body)
+    }
+
+    fn sign_with(
+        &self,
+        signing_key: &SigningKey,
+        needs: Version,
+        body: FrameBody,
+    ) -> Result<SignedEntry, FrameError> {
+        let header = self.header(needs);
         let bytes = author_frame(signing_key, &header, &body)?;
         typed(header, body, bytes)
     }
@@ -128,11 +144,28 @@ pub fn author_data(
     signing_key: &SigningKey,
     body: DataBody,
 ) -> Result<SignedEntry, FrameError> {
+    ctx.sign(signing_key, data_frame_body(body)?)
+}
+
+/// Proof builds only: author a data entry as a newer LastDB would that puts a later addition
+/// in it. The label and the body are those of [`author_data`]; `needs` is this build's
+/// version, which is above the table value, so an older LastDB keeps the entry and waits at it.
+#[cfg(feature = "proof-future-label")]
+pub fn author_data_as_newer(
+    ctx: &AuthorCtx,
+    signing_key: &SigningKey,
+    body: DataBody,
+) -> Result<SignedEntry, FrameError> {
+    ctx.sign_with(signing_key, THIS_BUILD, data_frame_body(body)?)
+}
+
+/// The frame body of a direct or proposal data entry.
+fn data_frame_body(body: DataBody) -> Result<FrameBody, FrameError> {
     let malformed = |what: &'static str| FrameError::Malformed {
         label: crate::labels::label::LOG_PROPOSAL.to_owned(),
         what,
     };
-    let frame_body = match body.stream {
+    Ok(match body.stream {
         StreamKind::Direct => FrameBody::Data {
             file: body.file,
             proposal: body.incorporated_from,
@@ -153,8 +186,7 @@ pub fn author_data(
                 sealed: sealed.to_vec(),
             }
         }
-    };
-    ctx.sign(signing_key, frame_body)
+    })
 }
 
 /// Author a grant entry.

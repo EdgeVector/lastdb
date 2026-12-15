@@ -27,6 +27,7 @@ pub(crate) struct DatabaseSyncStatus {
     pub(crate) catch_up: Option<StatusCatchUp>,
     pub(crate) last_turn_error: Option<String>,
     pub(crate) needs_upgrade: Option<lastdb_api::StatusNeedsUpgrade>,
+    pub(crate) versions: Option<lastdb_api::StatusVersions>,
     pub(super) owned: bool,
 }
 
@@ -42,6 +43,7 @@ impl DatabaseSyncStatus {
             catch_up: self.catch_up,
             last_turn_error: self.last_turn_error,
             needs_upgrade: self.needs_upgrade,
+            versions: self.versions,
         }
     }
 }

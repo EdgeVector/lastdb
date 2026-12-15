@@ -1,5 +1,6 @@
 """Reserve new stable versions without replacing a failed immutable publication."""
 
+from pathlib import Path
 import re
 
 from git_refs import SHA, checked, read_ref, remote
@@ -32,7 +33,20 @@ def reserved_tap_versions():
     return versions
 
 
-def choose(current, source, run_id):
+def source_floor(root):
+    """The workspace version of the source at `root`: the oldest version it may be released as.
+
+    Every signed change says which LastDB wrote it and which LastDB it needs
+    (`contracts/mutation_log/src/versions.rs`), and a build never says it is older than its source.
+    A stable release therefore never takes a number below the workspace version."""
+    match = re.search(r'(?ms)^\[workspace\.package\]\s*\n(?:(?!\[)[^\n]*\n)*?version\s*=\s*"([^"\n]+)"',
+                      (Path(root) / "Cargo.toml").read_text())
+    if match is None or not re.fullmatch(VERSION, match[1]):
+        raise ValueError("The workspace version is not a numeric release core")
+    return tuple(map(int, match[1].split(".")))
+
+
+def choose(current, source, run_id, floor=None):
     if (not re.fullmatch(VERSION, current) or not SHA.fullmatch(source)
             or not re.fullmatch(r"[1-9][0-9]*", run_id)):
         raise ValueError("The stable version reservation context is invalid")
@@ -51,6 +65,9 @@ def choose(current, source, run_id):
     # Tags and formula branches survive rejected/closed formula PRs or partial pushes.
     # Both reserve their version; choosing only from the accepted formula would collide.
     version = tuple(map(int, current.split(".")))
+    if floor is not None and floor > version:
+        # The first release at or above the source's own version takes exactly that version.
+        version = (floor[0], floor[1], floor[2] - 1)
     patches = [version[2]]
     for reserved in reserved_tap_versions():
         if reserved[:2] == version[:2]:

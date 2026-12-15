@@ -10,6 +10,13 @@
 //! The next sync turn of that database signs one entry of that label on this device's
 //! stream, before its send step, removes the file and writes
 //! `proof-future-entry.done` with the sequence number and the id of the entry.
+//!
+//! A proof build is also one minor version above the same source built without the feature
+//! (`mutation_log::THIS_BUILD`). When the file `log-sync/<database id>/proof-raise-needs` is in
+//! the home, the next sync turn makes this process sign every later record write (`log.data`,
+//! a label every build knows) as one that needs this build's version, and writes
+//! `proof-raise-needs.done` with that version: a change of a known label that an older LastDB
+//! must wait at. It stays so until the process ends.
 
 use std::path::PathBuf;
 
@@ -19,6 +26,8 @@ use crate::host::Host;
 
 const ASK: &str = "proof-future-entry";
 const DONE: &str = "proof-future-entry.done";
+const RAISE: &str = "proof-raise-needs";
+const RAISED: &str = "proof-raise-needs.done";
 
 fn folder(host: &Host, database_id: &str) -> PathBuf {
     host.home
@@ -29,6 +38,17 @@ fn folder(host: &Host, database_id: &str) -> PathBuf {
 /// Sign the entry when the proof asked for one in this database.
 pub(super) async fn author_if_asked(host: &Host, database_id: &str) {
     let folder = folder(host, database_id);
+    if folder.join(RAISE).is_file() && !folder.join(RAISED).is_file() {
+        crate::database_author::proof_raise_needs();
+        // A version: no character of it needs a JSON escape.
+        let said = format!("{{\"needs\":\"{}\"}}", mutation_log::THIS_BUILD);
+        let _ = std::fs::write(folder.join(RAISED), said);
+        tracing::info!(
+            target: "lastdbd::log_sync",
+            id = %database_id,
+            "proof build: every later record write is signed as one that needs this build"
+        );
+    }
     let ask = folder.join(ASK);
     if !ask.is_file() {
         return;

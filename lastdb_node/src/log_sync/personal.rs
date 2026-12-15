@@ -73,6 +73,7 @@ mod snapshot_upload;
 mod startup;
 mod turn;
 mod verify;
+mod versions;
 
 pub(super) use catch_up::{abandon_join, prepare_join, Asked};
 pub(crate) use erase_database::erase_copy as erase_database_copy;

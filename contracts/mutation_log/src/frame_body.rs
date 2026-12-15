@@ -68,7 +68,8 @@ pub enum FrameBody {
     Heads(Vec<DeviceHead>),
     /// `log.snapshot`: the name of a snapshot and the stream positions it covers.
     Snapshot(SnapshotBody),
-    /// A label this build does not know. The bytes are kept as received.
+    /// A label this build does not know, or a body of any label in a frame that needs a newer
+    /// LastDB than this build. The bytes are kept as received.
     NotUnderstood {
         /// The label of the frame.
         label: String,
@@ -92,7 +93,8 @@ impl FrameBody {
         }
     }
 
-    /// True when the label is one this build knows.
+    /// True when the body was read: its label is one this build knows and its frame needs no
+    /// newer LastDB.
     #[must_use]
     pub fn understood(&self) -> bool {
         !matches!(self, Self::NotUnderstood { .. })

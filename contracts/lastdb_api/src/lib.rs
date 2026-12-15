@@ -127,7 +127,8 @@ pub use owner_status::{
     StatusClosedDatabaseRow, StatusCloudSync, StatusCloudSyncDatabase, StatusCloudUsage,
     StatusCommitLog, StatusDatabaseRow, StatusDownloadSync, StatusNeedsUpgrade,
     StatusOpenDatabaseRow, StatusReclaim, StatusSnapshot, StatusSnapshotState, StatusSpool,
-    StatusUdsPool, StatusUnavailableDatabase, StatusUploadSync,
+    StatusStreamVersions, StatusUdsPool, StatusUnavailableDatabase, StatusUploadSync,
+    StatusVersions,
 };
 pub use range::{
     Range, RangeAll, RangeBounds, RangeFieldFrom, RangeFieldPrefix, RangeFieldUntil, RangePrefix,

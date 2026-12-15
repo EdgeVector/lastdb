@@ -22,7 +22,8 @@ enum Derived {
     NotYet,
     /// The database does not wait.
     Clear,
-    /// The database waits at this name, which this build does not understand.
+    /// The database waits: what it waits at and why, as one clause
+    /// (`log_sync::personal::hold`).
     Paused(String),
 }
 
@@ -30,16 +31,18 @@ enum Derived {
 #[derive(Default)]
 pub(super) struct Pause(Mutex<Derived>);
 
-/// What a refused write is told. The status line of `lastdb status` says the same.
-pub(crate) fn refusal(unknown: &str) -> String {
+/// What a refused write is told. `what` names what the database waits at and, when its frame
+/// says one, the LastDB version it needs beside this one. The status line of `lastdb status`
+/// says the same.
+pub(crate) fn refusal(what: &str) -> String {
     format!(
-        "Upgrade LastDB: this database is paused at `{unknown}`, which this LastDB does not understand. Reads continue; writes are refused until LastDB is upgraded."
+        "Upgrade LastDB: this database is paused at {what}. Reads continue; writes are refused until LastDB is upgraded."
     )
 }
 
 impl DatabaseAuthor {
-    /// Record what the sync code just derived: `Some` names what this build does not
-    /// understand on a stream that holds the whole database, `None` says nothing waits.
+    /// Record what the sync code just derived: `Some` says what this build does not
+    /// understand on a stream that holds the whole database and why, `None` says nothing waits.
     pub(crate) fn set_paused(&self, unknown: Option<String>) {
         *self.pause.0.lock().unwrap_or_else(PoisonError::into_inner) =
             unknown.map_or(Derived::Clear, Derived::Paused);
@@ -73,4 +76,21 @@ impl DatabaseAuthor {
             None => Ok(()),
         }
     }
+}
+
+/// Proof builds only: true once the proof asked this process to sign its record writes as a
+/// newer LastDB would (`log_sync::proof_future`).
+#[cfg(feature = "proof-future-label")]
+static PROOF_NEEDS_RAISED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Proof builds only: sign every later record write of this process as one that needs this build.
+#[cfg(feature = "proof-future-label")]
+pub(crate) fn proof_raise_needs() {
+    PROOF_NEEDS_RAISED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(feature = "proof-future-label")]
+pub(super) fn proof_needs_raised() -> bool {
+    PROOF_NEEDS_RAISED.load(std::sync::atomic::Ordering::Relaxed)
 }

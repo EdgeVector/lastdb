@@ -35,7 +35,7 @@ use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
 use mutation_log::{SignedEntry, StreamKind};
 
 use super::verify::{self, Verdict};
-use super::{apply, cited, hold, incoming_kinds, member_streams, Ctx};
+use super::{apply, cited, hold, incoming_kinds, member_streams, versions, Ctx};
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
 
 mod data;
@@ -62,6 +62,8 @@ pub(super) struct Applied {
     paused_earlier: bool,
     /// The streams that wait at an entry this build does not understand.
     pub(super) held: Vec<hold::Held>,
+    /// The LastDB versions the entries read carried, by stream (`versions`).
+    pub(super) seen: versions::Seen,
 }
 
 impl Applied {
@@ -193,6 +195,7 @@ async fn receive_inner(ctx: &Ctx<'_>, client: &RelayClient, own: bool) -> Receiv
                 total.held.push(one);
             }
         }
+        versions::merge(&mut total.seen, pass.seen);
         if total.database_held() {
             break;
         }
@@ -268,6 +271,7 @@ async fn apply_entry(
         }
         _ => apply::at_head(ctx, &cursor.name, &next, header, &rows).await?,
     }
+    versions::see(&mut applied.seen, &cursor.name, entry);
     applied.entries += 1;
     applied.through = applied.through.max(header.writer_seq);
     applied.tip = applied.tip.max(header.writer_seq);
@@ -296,11 +300,13 @@ async fn wait_at(
         "a stream waits at an entry this LastDB does not understand; upgrade LastDB"
     );
     cursor.reader.stop();
+    versions::see(&mut applied.seen, &cursor.name, entry);
     applied.held.push(hold::Held {
         unknown,
         stream: cursor.name.clone(),
         seq: entry.header().writer_seq,
         database,
+        needs: entry.needs_newer(),
     });
     Ok(())
 }

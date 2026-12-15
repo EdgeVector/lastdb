@@ -12,7 +12,10 @@
 //! # The unified protocol
 //!
 //! A signed change is one frame of exact bytes ([`read_frame`], [`author_frame`]):
-//! `signer(32) ‖ signature(64) ‖ label ‖ 0x00 ‖ header ‖ body`. Its entry id is
+//! `signer(32) ‖ signature(64) ‖ label ‖ 0x00 ‖ header ‖ body`. The header carries two LastDB
+//! versions: `needs`, from the one table [`needs`], and `written_by`, this build
+//! ([`THIS_BUILD`]). A frame that needs a newer LastDB than the reader reads as one of a label
+//! the reader does not know. Its entry id is
 //! `SHA-256(frame)`. One function signs ([`sign_labelled`]) and one verifies, over the bytes as
 //! received ([`verify_labelled`]). The six labels and their bodies are in [`FrameBody`]. A
 //! database id is [`database_id`], and a database is created by one `log.create` frame
@@ -56,6 +59,7 @@ mod auth;
 mod author;
 mod creation;
 mod entry;
+mod entry_understood;
 mod frame;
 mod frame_body;
 mod grant_book;
@@ -72,19 +76,22 @@ mod sealed;
 mod signature_text;
 mod snapshot_body;
 mod unified;
+mod versions;
 
 pub use accept::{
     evaluate, position_of, stream_id_of, AcceptContext, AcceptOutcome, PendingReason, RejectReason,
     StreamHead, LAMPORT_LIMIT,
 };
 pub use admission::{admit, Operation, Refused};
-#[cfg(feature = "proof-future-label")]
-pub use author::author_proof_future;
 pub use author::{
     author_birth, author_data, author_grant, author_heads, author_snapshot, grant_renewing,
     grant_until, AuthorCtx, MAX_AUTHOR_SEEN_HEADS,
 };
-pub use creation::{author_creation, check_creation, CreationError, CREATION_TIME};
+#[cfg(feature = "proof-future-label")]
+pub use author::{author_data_as_newer, author_proof_future};
+pub use creation::{
+    author_creation, check_creation, CreationError, CREATION_TIME, CREATION_WRITTEN_BY,
+};
 pub use entry::{
     BirthBody, DataBody, DeviceHead, EntryHeader, EntryReadError, GrantBody, HeadsBody,
     SignedEntry, SnapshotBody, SnapshotThrough,
@@ -114,3 +121,4 @@ pub use record_key::{join_record_key, split_record_key, RANGE_SEPARATOR};
 pub use sealed::{pack_hiding_namespace, unpack_hiding_namespace, SealOpener};
 pub use signature_text::{decode_signature_b64url, encode_signature_b64url, SignatureTextError};
 pub use unified::{database_id, entry_id, sign_labelled, verify_labelled, FrameError, Labelled};
+pub use versions::{needs, reads, SeenVersions, Version, FIRST_UNIFIED_VERSION, THIS_BUILD};

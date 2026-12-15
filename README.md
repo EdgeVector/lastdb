@@ -187,9 +187,13 @@ When crash reports are on, an event holds only the release SHA, `environment=use
 | LastDB Mini (`lastdb` + `lastdbd`) | `lastdb_node` | Homebrew `edgevector/lastdb/lastdb` via [`.github/workflows/stable-release.yml`](.github/workflows/stable-release.yml) → `EdgeVector/homebrew-lastdb` |
 
 Releases: nightly GitHub prereleases from `.github/workflows/nightly-release.yml`. There is no DMG
-or desktop-app channel. A nightly is named `0.1.0-nightly.<date>.g<commit>`; that `0.1.0` is a fixed
-placeholder, not a version. Stable releases carry the real version (for example `0.23.102`), shown
-by `brew info edgevector/lastdb/lastdb` and `lastdb --version`.
+or desktop-app channel. A nightly is named `<workspace version>-nightly.<date>.g<commit>`, for
+example `0.24.0-nightly.<date>.g<commit>`. The workspace version (`[workspace.package]` in
+`Cargo.toml`) is the base version of a nightly and the oldest number a stable release of that
+source takes; a stable release carries its own number (for example `0.24.1`), shown by
+`brew info edgevector/lastdb/lastdb` and `lastdb --version`. Every signed change says which LastDB
+wrote it and which LastDB it needs (`contracts/mutation_log/src/versions.rs`), so raise the
+workspace version in the change that adds a `needs` line above it.
 
 ## Record size limit
 

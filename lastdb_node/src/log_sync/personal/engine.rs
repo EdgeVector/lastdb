@@ -27,7 +27,7 @@ use mutation_log::Operation;
 use super::turn::TurnOutcome;
 use super::{
     catch_up, hold, incoming, is_unborn_403, member_streams, normalize_error, outgoing, reclaim,
-    shared_send, snapshot, snapshot_lane, snapshot_state, Ctx, SyncDatabase,
+    shared_send, snapshot, snapshot_lane, snapshot_state, versions, Ctx, SyncDatabase,
 };
 use crate::host::Host;
 use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
@@ -152,7 +152,7 @@ async fn sweep_step(
     sent: bool,
 ) -> Result<(), String> {
     if let Some(first) = held.first() {
-        hold::refuse_sweep(ctx, &first.unknown);
+        hold::refuse_sweep(ctx, &first.what());
         Ok(())
     } else if ctx.may(Operation::Trim) && sent {
         reclaim::run(ctx, client, streams).await
@@ -174,7 +174,7 @@ async fn snapshot_step(
     clean: bool,
 ) -> Result<(), String> {
     if let Some(paused) = held.iter().find(|one| one.database) {
-        hold::refuse_snapshot(ctx, &paused.unknown);
+        hold::refuse_snapshot(ctx, &paused.what());
         Ok(())
     } else if ctx.may(Operation::DepositSegment) && clean && !crate::prepare_stop::holding() {
         snapshot::run(ctx, client, host).await
@@ -202,6 +202,11 @@ async fn held_now(
         hold::status(&held),
         outgoing::owned(ctx),
     );
+    // The LastDB versions the read of this turn saw, kept by stream, and the readout of them.
+    let versions = versions::record(ctx, read.map(|applied| &applied.seen)).await;
+    ctx.host
+        .cloud_sync
+        .record_versions(&ctx.database_id, versions, outgoing::owned(ctx));
     Ok(held)
 }
 

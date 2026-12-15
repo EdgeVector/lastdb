@@ -1,4 +1,4 @@
-//! The cloud usage lines of `lastdb status`, from `cloud_sync.databases.<id>.usage` of `/api/status`.
+//! The cloud usage, upgrade and version lines of `lastdb status`, from `cloud_sync.databases.<id>` of `/api/status`.
 
 use lastdb_api::StatusCloudSync;
 
@@ -79,18 +79,69 @@ fn blocked_upload_lines(sync: &StatusCloudSync) -> Vec<String> {
             } else {
                 "one member stream waits. Local reads and writes continue."
             };
+            // The daemon says its own version in the same row; the CLI is the same build.
+            let this = database
+                .versions
+                .as_ref()
+                .map_or_else(|| mutation_log::THIS_BUILD.to_string(), |seen| seen.this.clone());
+            let why = needs.needs.as_ref().map_or_else(
+                || {
+                    format!(
+                        "this LastDB does not understand `{}` (entry {})",
+                        needs.unknown, needs.seq
+                    )
+                },
+                |newer| {
+                    format!(
+                        "`{}` (entry {}) needs LastDB {newer} or newer; this is {this}",
+                        needs.unknown, needs.seq
+                    )
+                },
+            );
             lines.push(format!(
-                "Upgrade LastDB ({label}): needs_upgrade, this LastDB does not understand `{}` (entry {}); {scope}",
-                needs.unknown, needs.seq
+                "Upgrade LastDB ({label}): needs_upgrade, {why}; {scope}"
             ));
         }
     }
     lines
 }
 
-/// Blocked upload and usage lines of `lastdb status`.
+/// The LastDB versions in each database: this node's own, and for every stream it read, the
+/// LastDB that signed the newest entry and the newest LastDB that an entry needs. A stream is
+/// named by the first characters of its signer key and of its stream id.
+fn version_lines(sync: &StatusCloudSync) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (id, database) in &sync.databases {
+        let Some(versions) = database.versions.as_ref() else {
+            continue;
+        };
+        let label = id.get(..8).unwrap_or(id);
+        lines.push(format!(
+            "LastDB versions ({label}): this LastDB is {}; {} streams read",
+            versions.this,
+            versions.streams.len()
+        ));
+        for stream in &versions.streams {
+            let (signer, device) = stream
+                .stream
+                .split_once(':')
+                .unwrap_or((stream.stream.as_str(), ""));
+            lines.push(format!(
+                "  stream {}:{} written by LastDB {}, needs LastDB {} or newer",
+                signer.get(..8).unwrap_or(signer),
+                device.get(..8).unwrap_or(device),
+                stream.written_by,
+                stream.needs
+            ));
+        }
+    }
+    lines
+}
+
+/// Blocked upload, version and usage lines of `lastdb status`.
 pub(crate) fn status_tail_lines(sync: &StatusCloudSync) -> Vec<String> {
     let mut lines = blocked_upload_lines(sync);
+    lines.extend(version_lines(sync));
     push_usage_lines(sync, &mut lines);
     lines
 }

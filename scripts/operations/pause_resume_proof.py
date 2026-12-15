@@ -1,14 +1,17 @@
 """Pause and resume: a node keeps an entry it does not understand, waits at it, and reads on after an upgrade.
 
-A newer LastDB may sign an entry of a label an older build does not know. The older build checks
+A newer LastDB may sign an entry of a label an older build does not know, or an entry of a known
+label that says in its header that it needs a newer LastDB. The older build checks
 the signature and the chain link, keeps the frame, applies nothing at or after it on that stream,
-and says `needs_upgrade` with the unknown name. It writes no mark: the wait is recomputed each turn.
+and says `needs_upgrade` with the unknown name and the version the entry needs. It writes no mark: the wait is recomputed each turn.
 While the whole database waits, the device refuses every local write to it and signs nothing.
 The same home, started on a build that knows the label, reads on and writes again with no repair step.
 
 The proof runs real nodes of two builds of this revision against a reference relay. The proof build
-has the cargo feature `proof-future-label`: it knows one extra label and signs
-one entry of it when the file `log-sync/<database>/proof-future-entry` asks. No release is built with
+has the cargo feature `proof-future-label`: it is one minor version above the normal build of the
+same source, it knows one extra label and signs one entry of it when the file
+`log-sync/<database>/proof-future-entry` asks, and it signs its record writes as ones that need its
+own version once the file `log-sync/<database>/proof-raise-needs` asks. No release is built with
 that feature. The normal build is the one a release ships.
 
 Part `owner` (the entry is on a stream of the owner, so the whole database waits):
@@ -37,6 +40,20 @@ Part `member` (the entry is on a member's stream, so only that stream waits):
    whole database refuses writes); V applies the owner's.
 4. The owner's home starts on the proof build and holds W's later record with no other command.
 
+Part `needs` (an entry of a label every build knows says it needs a newer LastDB):
+
+1. A (proof build) writes records. B (normal build) restores from the recovery phrase and holds them.
+2. A is asked to sign its record writes as a newer LastDB would, then writes records. The relay
+   (normal build) stores them; its frame reader says they are of a known label and need A's version.
+3. B says `needs_upgrade` with the label, the sequence number and the version the entry needs. The
+   status line of `lastdb status` says "needs LastDB <that version> or newer; this is <B's version>".
+4. B's readout shows A's stream with the version that wrote it and the version it needs, beside B's
+   own version.
+5. The refusal of a local write on B says the same two versions. B holds none of the records A wrote
+   from that entry on.
+6. B's home starts on the proof build, whose version is the one the entry needs. With no other command
+   it applies everything and equals A, and a local write on B succeeds and reaches A.
+
 This script starts programs, calls commands and compares what they print. It reads and writes no
 format bytes and holds no definition of the format. The label comes from the proof build, which takes it
 from the contract crate and writes it beside the entry it signed. What the relay stores is read by the
@@ -46,7 +63,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import time
 from types import SimpleNamespace
@@ -55,93 +71,12 @@ _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from personal_proof_nodes import (  # noqa: E402
     ALPHA, BETA, FIELDS, SCHEMAS, DeployedRelay, Device, Relay, converged, create, expect, wait)
+from pause_resume_needs import prove_needs  # noqa: E402
+from pause_resume_steps import (  # noqa: E402
+    SETTLE_SECONDS, ask_for_future_entry, audit, cli_text, needs_upgrade, own_version, refused_write, start_on,
+    stream_last, unknown_on_relay, upgrade_message)
 from personal_proof_status import status_lines  # noqa: E402
 from record_runs import definition, require, system_seed  # noqa: E402
-
-ASK, DONE = "proof-future-entry", "proof-future-entry.done"
-# Long enough for several sync turns: a node that would apply a later entry has done so by then.
-SETTLE_SECONDS = 10
-
-
-def ask_for_future_entry(home, database):
-    """Ask the proof build of `home` for one entry of its extra label. Returns what it signed."""
-    folder = home / "log-sync" / database
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / ASK).write_text("")
-
-    def signed():
-        done = folder / DONE
-        return json.loads(done.read_text()) if done.is_file() and not (folder / ASK).exists() else None
-    found = wait("the proof build to sign one entry of its extra label", signed)
-    require(found.get("label") and found.get("writer_seq") and len(found.get("entry_hash", "")) == 64,
-            f"the proof build signed {found!r}")
-    return found
-
-
-def needs_upgrade(node, database):
-    """`cloud_sync.databases.<id>.needs_upgrade` of /api/status, or None."""
-    try:
-        sync = node.call("/api/status")[0]["status"]["cloud_sync"]
-    except Exception:  # noqa: BLE001 the node may be starting
-        return None
-    return ((sync.get("databases") or {}).get(database) or {}).get("needs_upgrade")
-
-
-def refused_write(device, mutations, label):
-    """The refusal of one local write of `device` while its database waits: what the node answered."""
-    try:
-        device.write(mutations)
-    except RuntimeError as error:
-        said = str(error)
-        require(getattr(error, "status", None) == 409 and "needs_upgrade" in said and "Upgrade LastDB" in said
-                and label in said and "writes are refused" in said, f"the refusal of a local write is {said!r}")
-        return said
-    raise RuntimeError("a database that waits for a newer LastDB took a local write")
-
-
-def stream_last(args, relay, database, device):
-    """The last sequence number the relay stores of one device's stream; 0 when it stores none."""
-    return max((one["last"] for one in audit(args, relay)["streams"]
-                if one["database_id"] == database and one["device_id"] == device), default=0)
-
-
-def cli_text(device, arguments):
-    """The exit code and the output of one `lastdb` command against the running daemon of `device`."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("LASTDB")}
-    env.update(LASTDB_SOCKET_PATH=str(device.node.socket), LASTDB_HOME=str(device.node.home))
-    result = subprocess.run([str(device.cli), *arguments], capture_output=True, text=True, timeout=300,
-                            check=False, env=env)
-    return result.returncode, result.stdout + result.stderr
-
-
-def audit(args, relay):
-    """What the relay stores, as the product's own frame reader says it (`entry_audit disk`)."""
-    done = subprocess.run([str(args.entry_audit), "disk", str(relay.data)], capture_output=True, text=True,
-                          timeout=300, check=False)
-    require(done.returncode == 0, f"entry_audit disk failed: {done.stderr[-1500:]}")
-    return json.loads(done.stdout)
-
-
-def unknown_on_relay(args, relay, database, device, signed):
-    """The stream of `device` once the relay stores the signed entry of the extra label and one after it."""
-    found = audit(args, relay)
-    held = [one for one in found["not_understood"] if one["database_id"] == database and one["device_id"] == device]
-    stream = next((one for one in found["streams"]
-                   if one["database_id"] == database and one["device_id"] == device), None)
-    if stream is None or not held or stream["last"] <= signed["writer_seq"]:
-        return None
-    require(held == [{"database_id": database, "node_key": stream["node_key"], "device_id": device,
-                      "seq": signed["writer_seq"], "label": signed["label"], "hash": signed["entry_hash"]}],
-            f"the relay holds {held!r}, the proof build signed {signed!r}")
-    require(not stream["problems"], f"the stream with the unknown entry has problems: {stream['problems']!r}")
-    return stream
-
-
-def start_on(node, binary):
-    """Start the stopped daemon of a home on another build."""
-    node.binary = Path(binary)
-    node.start()
-
 
 def prove_owner(args, relay, a, b):
     report, state = {}, {}
@@ -177,12 +112,15 @@ def prove_owner(args, relay, a, b):
 
     # 3. B waits at the entry and says so.
     shown = wait("B to say needs_upgrade", lambda: needs_upgrade(b.node, b.database))
+    # An entry of the extra label needs the proof build's version: the status names it.
+    newer = shown.get("needs")
+    message = upgrade_message(newer, wait("B to say its version", lambda: own_version(b.node, b.database)))
     expected = {"unknown": label, "stream": f"{stream['node_key']}:{a.device_id()}", "seq": seq,
-                "database_paused": True, "streams": 1}
+                "database_paused": True, "streams": 1, "needs": newer}
     require(shown == expected, f"B's needs_upgrade is {shown!r}, expected {expected!r}")
     lines = [line for line in status_lines(b) if line.startswith("Upgrade LastDB")]
     require(len(lines) == 1 and "needs_upgrade" in lines[0] and label in lines[0] and f"entry {seq}" in lines[0]
-            and "the database is paused" in lines[0], f"lastdb status of B shows {lines!r}")
+            and message in lines[0] and "the database is paused" in lines[0], f"lastdb status of B shows {lines!r}")
     time.sleep(SETTLE_SECONDS)
     require(b.snapshot() == state, "B applied a record that A wrote after the unknown entry")
     require(needs_upgrade(b.node, b.database) == expected, "B's needs_upgrade changed while it waited")
@@ -194,6 +132,7 @@ def prove_owner(args, relay, a, b):
     require(b.snapshot() == state, "B does not read its records while it waits")
     head, stored = b.spool_state()["head"], stream_last(args, relay, b.database, b.device_id())
     refusal = refused_write(b, [create(BETA, "local-b", "local")], label)
+    require(message in refusal, f"the refusal of a local write does not say {message!r}: {refusal!r}")
     time.sleep(SETTLE_SECONDS)
     require(b.spool_state()["head"] == head, "B signed an entry for a write it refused")
     require(stream_last(args, relay, b.database, b.device_id()) == stored, "the relay holds a new entry from B")
@@ -236,6 +175,8 @@ def prove_owner(args, relay, a, b):
     wait("B on the proof build to stop saying needs_upgrade", lambda: needs_upgrade(b.node, b.database) is None)
     require(not [line for line in status_lines(b) if line.startswith("Upgrade LastDB")],
             "lastdb status of B still says Upgrade LastDB on the proof build")
+    resumed_as = wait("B on the proof build to say its version", lambda: own_version(b.node, b.database))
+    require(resumed_as == newer, f"the entry needed LastDB {newer}; the build that resumed is {resumed_as}")
     b.write([create(ALPHA, "resumed-b", "resumed")])
     expect(after, ALPHA, "resumed-b", "resumed")
     wait("A to hold what B wrote after it resumed", lambda: converged((a, b), after))
@@ -289,8 +230,11 @@ def prove_member(args, relay, out):
         print(f"2. W signed {label} at entry {seq} of its stream and wrote one more record; the relay "
               "(normal build) stores them", flush=True)
 
-        expected = {"unknown": label, "stream": f"{w.key}:{device}", "seq": seq, "database_paused": False, "streams": 1}
         shown = wait("the owner to say needs_upgrade for W's stream", lambda: needs_upgrade(owner.node, owner.db))
+        newer = shown.get("needs")
+        upgrade_message(newer, wait("the owner to say its version", lambda: own_version(owner.node, owner.db)))
+        expected = {"unknown": label, "stream": f"{w.key}:{device}", "seq": seq, "database_paused": False,
+                    "streams": 1, "needs": newer}
         require(shown == expected, f"the owner's needs_upgrade is {shown!r}, expected {expected!r}")
         applied(plain(v, "v-during", "from V", v.db))
         converge((owner,), "v-during", "from V", v.key, v.key)
@@ -309,6 +253,8 @@ def prove_member(args, relay, out):
         converge((owner,), "w-after", "after the unknown entry", w.key, w.key)
         wait("the owner on the proof build to stop saying needs_upgrade",
              lambda: needs_upgrade(owner.node, owner.db) is None)
+        resumed_as = wait("the owner on the proof build to say its version", lambda: own_version(owner.node, owner.db))
+        require(resumed_as == newer, f"the entry needed LastDB {newer}; the build that resumed is {resumed_as}")
         print("4. the owner's home started on the proof build and holds W's later record with no other command",
               flush=True)
         return {"unknown_entry": {"label": label, "seq": seq, "entry_hash": signed["entry_hash"]},
@@ -334,7 +280,7 @@ def main():
     for name in ("daemon", "cli", "proof-daemon", "relay-bin", "entry-audit", "revision"):
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--part", required=True, choices=("owner", "member"))
+    parser.add_argument("--part", required=True, choices=("owner", "member", "needs"))
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("this product operation requires an isolated CI runner")
@@ -343,13 +289,13 @@ def main():
     relay = Relay(Path(args.relay_bin), args.output)
     relay.start()
     try:
-        if args.part == "owner":
+        if args.part in ("owner", "needs"):
             a = Device("device-a", SimpleNamespace(daemon=args.proof_daemon, cli=args.cli, revision=args.revision),
                        args.output, relay)
             b = Device("device-b", SimpleNamespace(daemon=args.daemon, cli=args.cli, revision=args.revision),
                        args.output, relay)
             devices = [a, b]
-            report = prove_owner(args, relay, a, b)
+            report = (prove_owner if args.part == "owner" else prove_needs)(args, relay, a, b)
         else:
             report = prove_member(args, relay, args.output)
         (args.output / "summary.json").write_text(json.dumps(report, indent=2))
