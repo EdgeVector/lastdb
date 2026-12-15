@@ -49,6 +49,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  # Rust and native dependencies must agree on the minimum OS for both slices.
+  IPHONEOS_DEPLOYMENT_TARGET: "17.0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_BUILD_JOBS: "4"
   CARGO_TERM_COLOR: always
@@ -75,7 +77,7 @@ jobs:
         run: |
           set -euo pipefail
           rustup target add aarch64-apple-ios-sim
-          cargo build -p lastdb_ffi --features embedded --locked --target aarch64-apple-ios-sim
+          SDKROOT="$(xcrun --sdk iphonesimulator --show-sdk-path)" cargo build -p lastdb_ffi --features embedded --locked --target aarch64-apple-ios-sim
           out="${RUNNER_TEMP}/lastdb-swift"
           cargo run -p lastdb_ffi --bin uniffi-bindgen --features bindgen --locked -- \
             generate --language swift --out-dir "$out" --no-format \
@@ -108,7 +110,7 @@ jobs:
         run: |
           set -euo pipefail
           rustup target add aarch64-apple-ios
-          cargo build -p lastdb_ffi --features embedded --locked --target aarch64-apple-ios
+          SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)" cargo build -p lastdb_ffi --features embedded --locked --target aarch64-apple-ios
           sdk="$RUNNER_TEMP/embedded-ios"
           mkdir -p "$sdk"
           cp "$RUNNER_TEMP/lastdb-swift/"* "$sdk/"
