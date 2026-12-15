@@ -52,6 +52,10 @@ row written by a newer LastDB keeps what that LastDB added through a write of an
 Format 29 (2026-12-15) names a snapshot position in `snapshot-last.json` and in the catch-up
 mark with the names of the frame (`signer`, `stream`, `seq`, `entry_id`, `time`), as the relay
 API does (decision `decision-2026-12-15-relay-api-uses-frame-names`).
+Format 30 (2026-12-15) uses the words of `contracts/glossary.toml` in the sync files (Amendment 1
+of the same decision): `creation.json` replaces `birth.json`, the `sweep-*` files replace
+`reclaim-*`, and the stored snapshot, sweep and catch-up rows name `seq`, `last_seq`, `owner`,
+`creation_entry_id`, `blob_id`, `manifest_blob_id` and `time`.
 Older manifests may omit the version entirely. `vendor/laststore/README.md` describes the run-file
 engine internals.
 
