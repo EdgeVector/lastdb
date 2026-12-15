@@ -1336,10 +1336,13 @@
       },
       "DatabasesPublishAttempt": {
         "additionalProperties": true,
-        "description": "The last relay upload attempt for one received database. It is kept in memory and is absent again after a restart. at is RFC 3339 UTC with second precision. outcome is confirmed when the relay accepted the append batch, refused on HTTP 401 or 403, or unconfirmed otherwise. status is the HTTP status when the relay answered, no_credentials when the node had no usable cloud credentials, or null when the attempt failed before a status.",
+        "description": "The last relay upload attempt for one received database. It is kept in memory and is absent again after a restart. at_ms is the attempt time in milliseconds since the Unix epoch. outcome is confirmed when the relay accepted the append batch, refused on HTTP 401 or 403, or unconfirmed otherwise. status is the HTTP status when the relay answered, no_credentials when the node had no usable cloud credentials, or null when the attempt failed before a status.",
         "properties": {
-          "at": {
-            "type": "string"
+          "at_ms": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
           },
           "outcome": {
             "enum": [
@@ -1398,7 +1401,7 @@
           }
         },
         "required": [
-          "at",
+          "at_ms",
           "outcome",
           "status"
         ],
@@ -1556,24 +1559,22 @@
       },
       "DatabasesRetention": {
         "additionalProperties": false,
-        "description": "ttl_days or ttl_ms (whole seconds, in milliseconds), not both. It sits beside schema, not inside it.",
+        "description": "Retention of one schema. It sits beside schema, not inside it.",
         "properties": {
           "confirm_expire_existing": {
             "type": "boolean"
           },
-          "ttl_days": {
-            "format": "int64",
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
           "ttl_ms": {
+            "description": "How long a record is kept, in milliseconds. A whole number of seconds.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
           }
         },
+        "required": [
+          "ttl_ms"
+        ],
         "type": "object"
       },
       "DatabasesSchema": {
@@ -1888,7 +1889,7 @@
         "x-lastdb-retry": {
           "attempts": 4,
           "first_delay_ms": 50,
-          "max_wait_secs": 10,
+          "max_wait_ms": 10000,
           "timeout_ms": 30000
         },
         "x-lastdb-retryable": [
@@ -2157,8 +2158,8 @@
             },
             "type": "array"
           },
-          "timeout_s": {
-            "description": "Seconds before the step is stopped. Default 30.",
+          "timeout_ms": {
+            "description": "Milliseconds before the step is stopped, from 1000 to 600000. Default 30000.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 0,
@@ -2827,7 +2828,7 @@
         ]
       },
       "OrderValue": {
-        "description": "One typed value of an order_by part of a marked field: text, an integer, or a boolean. A Date or a DateTime is text in its usual form.",
+        "description": "One typed value of an order_by part of a marked field: text, an integer, or a boolean. A `date` or a `date_time` is text in its usual form.",
         "format": "int64",
         "maximum": 9007199254740991,
         "type": [
@@ -3520,14 +3521,10 @@
           },
           "record_keys": {
             "$ref": "#/components/schemas/SchemaRecordKeys"
-          },
-          "schema_type": {
-            "$ref": "#/components/schemas/SchemaType"
           }
         },
         "required": [
           "name",
-          "schema_type",
           "fields"
         ],
         "type": "object"
@@ -3563,19 +3560,19 @@
         "x-lastdb-open": true
       },
       "SchemaFieldValueType": {
-        "description": "A field type. A bare name, or a one-key object for Array, Map, Object and OneOf. A reader\ntakes a name, or a one-key object, that it does not know as [`Self::Unknown`].",
+        "description": "A field type. A bare snake_case name, or a one-key object for array, map, object and\none_of. A reader takes a name, or a one-key object, that it does not know as\n[`Self::Unknown`].",
         "oneOf": [
           {
             "enum": [
-              "String",
-              "Integer",
-              "Float",
-              "Number",
-              "Boolean",
-              "Null",
-              "Any",
-              "Date",
-              "DateTime"
+              "string",
+              "integer",
+              "float",
+              "number",
+              "boolean",
+              "null",
+              "any",
+              "date",
+              "date_time"
             ],
             "type": "string"
           },
@@ -3583,12 +3580,12 @@
             "additionalProperties": false,
             "description": "Array of the element type.",
             "properties": {
-              "Array": {
+              "array": {
                 "$ref": "#/components/schemas/SchemaFieldValueType"
               }
             },
             "required": [
-              "Array"
+              "array"
             ],
             "type": "object"
           },
@@ -3596,12 +3593,12 @@
             "additionalProperties": false,
             "description": "Object with any keys and values of this type.",
             "properties": {
-              "Map": {
+              "map": {
                 "$ref": "#/components/schemas/SchemaFieldValueType"
               }
             },
             "required": [
-              "Map"
+              "map"
             ],
             "type": "object"
           },
@@ -3609,7 +3606,7 @@
             "additionalProperties": false,
             "description": "Object with these named fields; a missing field is checked as null.",
             "properties": {
-              "Object": {
+              "object": {
                 "additionalProperties": {
                   "$ref": "#/components/schemas/SchemaFieldValueType"
                 },
@@ -3617,7 +3614,7 @@
               }
             },
             "required": [
-              "Object"
+              "object"
             ],
             "type": "object"
           },
@@ -3625,7 +3622,7 @@
             "additionalProperties": false,
             "description": "A value that matches any one variant.",
             "properties": {
-              "OneOf": {
+              "one_of": {
                 "items": {
                   "$ref": "#/components/schemas/SchemaFieldValueType"
                 },
@@ -3633,7 +3630,7 @@
               }
             },
             "required": [
-              "OneOf"
+              "one_of"
             ],
             "type": "object"
           }
@@ -3642,7 +3639,7 @@
       },
       "SchemaListRow": {
         "additionalProperties": true,
-        "description": "One schema of GET /api/v2/schemas and of the databases schemas action. Without\ninclude_full only name, descriptive_name, purpose_statement, schema_type, record_keys,\nfields, identity_hash, owner_app_id and state come from the definition; include_full\nadds the other definition fields.",
+        "description": "One schema of GET /api/v2/schemas and of the databases schemas action. Without\ninclude_full only name, descriptive_name, purpose_statement, record_keys,\nfields, identity_hash, owner_app_id and state come from the definition; include_full\nadds the other definition fields.",
         "properties": {
           "definition": {
             "description": "With include_definitions. The wire form the definition id hashes; null when the schema is not loaded.",
@@ -3768,16 +3765,12 @@
           "record_keys": {
             "$ref": "#/components/schemas/SchemaRecordKeys"
           },
-          "schema_type": {
-            "$ref": "#/components/schemas/SchemaType"
-          },
           "state": {
             "$ref": "#/components/schemas/SchemaState"
           }
         },
         "required": [
           "name",
-          "schema_type",
           "fields",
           "state"
         ],
@@ -3882,19 +3875,6 @@
             "enum": [
               "available",
               "blocked"
-            ],
-            "type": "string"
-          }
-        ],
-        "x-lastdb-open": true
-      },
-      "SchemaType": {
-        "description": "Stored schema layout.",
-        "oneOf": [
-          {
-            "enum": [
-              "Hash",
-              "HashRange"
             ],
             "type": "string"
           }
