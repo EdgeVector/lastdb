@@ -34,6 +34,8 @@ def call(sock, path, body=None, headers=None):
     if path.startswith(app_namespace.CURRENT):
         app_api_version = _APP_API_VERSIONS[str(sock)]
         wire_path = app_namespace.wire_path(path, app_api_version)
+    if path == "/app/read" and _APP_API_VERSIONS.get(str(sock), 0) >= app_namespace.BATCH_APP_API:
+        body = {**body, "reads": [tagged_read(item) for item in body["reads"]]}
     payload = None if body is None else json.dumps(body, separators=(",", ":")).encode()
     connection = UnixConnection(sock, timeout=300)
     try:
@@ -59,6 +61,14 @@ def call(sock, path, body=None, headers=None):
                 or not isinstance(revisions, list) or len(revisions) != count):
             raise RuntimeError(f"{wire_path}: expected one applied revision per mutation")
     return reply
+
+
+def tagged_read(item):
+    """One read item in the form of a pre-freeze build (app API 6), which names the form with `kind`."""
+    item = dict(item)
+    if item.pop("keys_only", False):
+        return {"kind": "key_list", **item}
+    return {"kind": "key" if "key" in item else "range", **item}
 
 
 def version_info(sock):

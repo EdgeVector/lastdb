@@ -202,7 +202,7 @@ def check_post_install():
             denied = True
         check(denied, "Seatbelt allowed post_install to write to checkout source directory")
     (data / "post-installed").write_text("done")
-    item = {"kind": "key", "schema": "checkproof/Note", "key": {"hash": "post-proof"}}
+    item = {"schema": "checkproof/Note", "key": {"hash": "post-proof"}}
     status, body = post(path, "/app/write", {"mutations": [{**item, "op": "create", "record": {"text": "post"}}]}, app)
     check(not refused(status, body), f"post_install could not use its installed grant: {status} {body}")
 
@@ -235,7 +235,7 @@ def check_app_identity(marker_path, caller_home_str):
         assert_sandbox_denies(Path(caller_home_str))
     status, read_post = post(path, "/app/read", {"reads": [{"kind": "key", "schema": "checkproof/Note", "key": {"hash": "post-proof"}}]}, app)
     check(not refused(status, read_post) and "post" in json.dumps(read_post), f"probe missed post_install record: {read_post}")
-    item = {"kind": "key", "schema": "checkproof/Note", "key": {"hash": "proof"}}
+    item = {"schema": "checkproof/Note", "key": {"hash": "proof"}}
     status, body = post(path, "/app/write", {"mutations": [{**item, "op": "create", "record": {"text": "hi"}}]}, app)
     check(not refused(status, body), f"probe could not use its installed grant: {status} {body}")
     Path(marker_path).write_text(json.dumps({"data": str(data), "probe_home": str(probe_home)}))

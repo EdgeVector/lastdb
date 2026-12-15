@@ -240,7 +240,23 @@ class Node:
         version = self.call("/api/version")[0]
         self.api_version = version["api_version"]
         self.app_api_version = version["app_api_version"]
+        self.untagged_reads = self._reads_untagged()
         return version
+
+    def _reads_untagged(self):
+        """Whether this build takes read items without `kind`. A comparison baseline is a main build
+        at the same app API version as the candidate, so the version cannot tell; one read of an
+        absent schema in the tagged form asks the build itself, before anything is measured. Only
+        a build that refuses `kind` as an unknown field is sent the untagged form. Once main holds
+        the tagged form, no baseline refuses it."""
+        if self.app_api_version < app_namespace.BATCH_APP_API:
+            return True
+        probe = {"reads": [{"kind": "key", "schema": "benchmark-probe/Absent", "key": {"hash": "probe"}}]}
+        status, raw, _, _, _ = send_unix_request(
+            self.socket, "POST", self.wire_path("/app/read"), probe,
+            {"Content-Type": "application/json", "X-LastDB-Client": "github-benchmark"},
+            timeout=60, contract_check=False)
+        return status == 400 and b"unknown field `kind`" in raw
 
     def wire_path(self, path):
         """Use the namespace advertised by the daemon, including previous releases."""
@@ -250,9 +266,13 @@ class Node:
                   method=None, check=True):
         method = method or ("GET" if body is None else "POST")
         sent = json.loads(body) if isinstance(body, (bytes, bytearray)) else body
+        untagged = getattr(self, "untagged_reads", False) and app_namespace.alias_form(path) == "/app/read"
+        if untagged:
+            sent = body = app_namespace.previous_form(path, sent, app_namespace.BATCH_APP_API - 1)
+            check = False
         wire_path = self.wire_path(path)
         try:
-            operation = contract.operation_for(method, path)
+            operation = None if untagged else contract.operation_for(method, path)
         except contract.ContractError:
             if check:
                 raise
