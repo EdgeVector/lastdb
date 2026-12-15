@@ -31,10 +31,10 @@ Default features stay `sentry-telemetry`.
 | `sync_tick()` | One sync turn, no pause. An embedded build that fell behind catches up before this returns. |
 | `put` / `get` / `list` | Records in the app namespace schema `{namespace}/Item` (hash key, `body` string). `list` is that schema's primary keys, capped at 4096. |
 | `catch_up_in_process()` | Close the store, open it again, replay from the relay. Does not re-exec. |
-| `pairing_start` | QR payload for this home: one-time public key, mailbox address, 10-minute expiry. Requires `LASTDB_PAIRING=1`. |
+| `pairing_start` | The code this home shows (`LASTDB:JOIN1/…`): one-time public key, mailbox address, 10-minute expiry. Requires `LASTDB_PAIRING=1`. |
 | `pairing_poll` | Fetch the sealed object. Returns the node fingerprint and database names, or nothing when the Mac has not exported. Does not commit. |
 | `pairing_commit` | Confirm the fingerprint, install the registry and a fresh device id, and return the 32-byte seed. Does not write `identity.key`. A cleanup failure is `mailbox_cleanup`; the seed is still returned. |
-| `pairing_scan` | Keep the secret from a QR code `lastdb pair qr` showed as this home's pairing session. Returns this phone's session code for `pairing_poll` and `pairing_commit`, and the node fingerprint the code names. Requires `LASTDB_PAIRING=1`. |
+| `pairing_scan` | Keep the secret from a QR code `lastdb pair qr` showed as this home's pairing session. Returns this phone's session code for `pairing_poll` and `pairing_commit`, and the node fingerprint the code names. Needs no flag. A code of a newer version is refused with "update the app". |
 | `pairing_cancel` | Delete the one-time key and the mailbox object. The payload cannot be imported after this. |
 | `open_with_seed` | Open the home with the seed the host stored. Does not write `identity.key`; succeeds when absent, and refuses to open if an existing `identity.key` holds a different seed. |
 | `recovery_phrase` / `confirm_recovery_phrase` | Words for a node this process just created, until the person confirms. Derived from the in-memory seed. Not logged, and not read from `identity.key`. |
@@ -117,8 +117,21 @@ one-time X25519 key and a mailbox address, seals the same bundle as
 `lastdb pair export` to that key, puts it in the mailbox, and shows a QR code
 with the one-time secret, the address, a 5-minute expiry, and the node
 fingerprint. The phone calls `pairing_scan`, then `pairing_poll` and
-`pairing_commit` as for a phone-shown code. Commit deletes the object, so a
-code opens once; the CLI reports it taken, or deletes it when it expires.
+`pairing_commit` as for a phone-shown code; none of them needs a flag. Commit
+deletes the object, so a code opens once; the CLI reports it taken, or deletes
+it when it expires.
+
+The formats are contracts in `contracts/portable_formats` with sample vectors:
+
+- The QR code is `LASTDB:PAIR1/` and base32 of tagged parameters (the one-time
+  secret, the address, `expires_at_ms`, the fingerprint). Every character is in
+  the QR alphanumeric set. A phone-shown code is `LASTDB:JOIN1/…` in the same
+  form. The version is only in the prefix; a reader skips a parameter it does
+  not know, and a newer version is its own error that says to update the app.
+- The sealed bundle (`PairingBundle`) has its own version and its own database
+  rows. It does not carry the sender's registry file: the phone writes its
+  registry in its own home format. The mailbox header states when the object
+  was issued; the code's expiry is `expires_at_ms` in the bundle.
 
 This is the one narrow exception that copies the node seed off the node.
 The QR code is a secret for its 5 minutes, like the recovery phrase: do not
@@ -134,9 +147,9 @@ The phone calls `lastdb_node::pairing`. It does not implement the seal.
 still returned and `mailbox_cleanup` names the failure. The iOS app stores
 those bytes in the Keychain as ThisDeviceOnly and passes them to
 `open_with_seed` on the next launch.
-The CLI `lastdb pair import --commit` still writes the file. The shipping
-daemon does not call this path, and pairing stays off unless
-`LASTDB_PAIRING=1`.
+The CLI `lastdb pair import --commit` still writes the file. The phone-shown
+code (`pairing_start`, then `lastdb pair export` on the node) stays off unless
+`LASTDB_PAIRING=1`; the shipping daemon does not call it.
 
 The Linux proof is a second step of the `pairing_proof` job. A daemon
 exports. `pairing_ffi_proof` imports only through `lastdb_ffi`. It does

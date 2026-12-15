@@ -102,8 +102,8 @@ pub(super) enum Command {
     Identity(crate::identity_cmds::IdentityCommand),
     /// Pair a phone with this node (`lastdb pair qr`), or a device that shows a code.
     ///
-    /// `pair qr` is the owner's command and needs no flag. The other pairing
-    /// commands are off unless `LASTDB_PAIRING=1`. None opens the app socket.
+    /// `pair qr` and `pair import` need no flag. `show-code`, `export` and
+    /// `seal-canary` are off unless `LASTDB_PAIRING=1`. None opens the app socket.
     #[command(subcommand)]
     Pair(crate::pair_cmds::PairCommand),
     /// Enable, disable, or inspect opt-in crash reports and the anonymous usage counts.

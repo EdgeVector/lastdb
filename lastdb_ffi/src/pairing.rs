@@ -50,12 +50,14 @@ pub struct PairingScan {
 
 /// Keep the secret from a QR code that `lastdb pair qr` showed.
 ///
-/// The secret goes only into this home's private pairing session, which
-/// commit and cancel delete. Requires `LASTDB_PAIRING=1`.
+/// The code is `LASTDB:PAIR1/…` (`portable_formats::pairing::PairOffer`). The
+/// secret goes only into this home's private pairing session, which commit and
+/// cancel delete. Needs no flag.
 ///
 /// # Errors
 ///
-/// Pairing is off, or the QR code is not valid or has expired.
+/// The QR code is not valid or has expired, or it is of a newer version: the
+/// error then says to update the app.
 #[uniffi::export]
 pub fn pairing_scan(data_dir: &str, qr: &str) -> Result<PairingScan, FfiError> {
     let home = home(data_dir)?;
@@ -68,8 +70,9 @@ pub fn pairing_scan(data_dir: &str, qr: &str) -> Result<PairingScan, FfiError> {
 
 /// Start a pairing session and return the QR payload.
 ///
-/// The payload is a one-time public key, a mailbox address, and a 10-minute
-/// expiry. It holds no node secret. Requires `LASTDB_PAIRING=1`.
+/// The payload is `LASTDB:JOIN1/…` (`portable_formats::pairing::JoinRequest`): a
+/// one-time public key, a mailbox address, and a 10-minute expiry. It holds no
+/// node secret. Requires `LASTDB_PAIRING=1`.
 ///
 /// # Errors
 ///
@@ -86,7 +89,7 @@ pub fn pairing_start(data_dir: &str) -> Result<String, FfiError> {
 ///
 /// # Errors
 ///
-/// Pairing is off, the code expired, or the object is not this session's.
+/// The code expired, or the object is not this session's.
 #[uniffi::export]
 pub fn pairing_poll(data_dir: &str, payload: &str) -> Result<Option<PairingPreview>, FfiError> {
     let home = home(data_dir)?;
@@ -129,7 +132,7 @@ pub fn pairing_commit(
 ///
 /// # Errors
 ///
-/// Pairing is off, or the mailbox object could not be deleted after the key was.
+/// The mailbox object could not be deleted after the key was.
 #[uniffi::export]
 pub fn pairing_cancel(data_dir: &str) -> Result<(), FfiError> {
     let home = home(data_dir)?;
