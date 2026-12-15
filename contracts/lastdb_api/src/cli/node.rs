@@ -114,7 +114,6 @@ pub struct PairQrLineJson {
     pub address: String,
     pub fingerprint: String,
     pub exp_ms: u64,
-    pub device_expires_ms: u64,
 }
 
 /// The second line of `lastdb pair qr --json`: whether a phone took the code.

@@ -36,7 +36,6 @@ Default features stay `sentry-telemetry`.
 | `pairing_commit` | Confirm the fingerprint, install the registry and a fresh device id, and return the 32-byte seed. Does not write `identity.key`. A cleanup failure is `mailbox_cleanup`; the seed is still returned. |
 | `pairing_scan` | Keep the secret from a QR code `lastdb pair qr` showed as this home's pairing session. Returns this phone's session code for `pairing_poll` and `pairing_commit`, and the node fingerprint the code names. Requires `LASTDB_PAIRING=1`. |
 | `pairing_cancel` | Delete the one-time key and the mailbox object. The payload cannot be imported after this. |
-| `open_paired` | `open_with_seed` with the end time `pairing_commit` returned as `expires_ms`. At or after that time it deletes the paired home and returns "this phone's pairing has ended". The host then deletes the seed. |
 | `open_with_seed` | Open the home with the seed the host stored. Does not write `identity.key`; succeeds when absent, and refuses to open if an existing `identity.key` holds a different seed. |
 | `recovery_phrase` / `confirm_recovery_phrase` | Words for a node this process just created, until the person confirms. Derived from the in-memory seed. Not logged, and not read from `identity.key`. |
 | `create_database` / `list_databases` | Create a database from a setup document the caller passes (JSON bytes) and list the registry. LastDB does not vendor that document. |
@@ -123,13 +122,11 @@ code opens once; the CLI reports it taken, or deletes it when it expires.
 
 This is the one narrow exception that copies the node seed off the node.
 The QR code is a secret for its 5 minutes, like the recovery phrase: do not
-share or photograph it. The bundle carries `device_expires_ms` (30 days by
-default, `--for` up to 365 days). The phone stores it with the seed and opens
-with `open_paired`, which refuses and deletes the paired home once that time
-passes. There is no revoke; the time limit is the end, and the owner shows a
-new code to pair again. `lastdb pair import --commit` refuses a time-limited
-bundle, because `identity.key` has no end time. Old bundles have no end time
-and import as before.
+share or photograph it. Pairing is a plain copy of the node's identity with
+no time limit. The phone receives the full seed, so a deadline would not limit
+what it can do, and LastDB does not promise to delete the phone's copy: it
+cannot enforce that. There is no revoke and no expiry. The phone opens the
+paired home with `open_with_seed` for as long as the host keeps the seed.
 
 The phone calls `lastdb_node::pairing`. It does not implement the seal.
 `pairing_commit` returns the node seed to the host and does not write
