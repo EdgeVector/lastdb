@@ -227,12 +227,16 @@ pub(super) async fn post_publish(
     url: &str,
     api_key: &str,
     key_source: &str,
+    app_id: &str,
     req: &lastdb_cloud_api::registry::PublishAppRequest,
 ) -> Result<lastdb_cloud_api::registry::PublishAppResponse, String> {
+    if !crate::app_registry_index::valid_app_id(app_id) {
+        return Err("invalid app_id".into());
+    }
     let endpoint = reqwest::Url::parse(&format!(
         "{}{}",
         url.trim_end_matches('/'),
-        lastdb_cloud_api::registry::REGISTRY_APPS_PATH
+        lastdb_cloud_api::registry::REGISTRY_APP_RELEASES_PATH_TEMPLATE.replace("{app_id}", app_id)
     ))
     .map_err(|_| "invalid registry URL".to_owned())?;
     if endpoint.scheme() != "https" || endpoint.host_str().is_none() {
@@ -252,7 +256,7 @@ pub(super) async fn post_publish(
         resp,
         &endpoint,
         key_source,
-        Some((url, api_key, req.app_id.as_str())),
+        Some((url, api_key, app_id)),
     )
     .await
 }
@@ -267,9 +271,9 @@ pub(super) async fn get_owned_app(
         return Err("invalid app_id".into());
     }
     let endpoint = reqwest::Url::parse(&format!(
-        "{}{}/{app_id}",
+        "{}{}",
         url.trim_end_matches('/'),
-        lastdb_cloud_api::registry::REGISTRY_APPS_PATH
+        lastdb_cloud_api::registry::REGISTRY_APP_PATH_TEMPLATE.replace("{app_id}", app_id)
     ))
     .map_err(|_| "invalid registry URL".to_owned())?;
     if endpoint.scheme() != "https" || endpoint.host_str().is_none() {

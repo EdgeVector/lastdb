@@ -7,9 +7,9 @@ use std::path::PathBuf;
 pub(crate) struct RotateKeyArgs {
     /// Owned app whose root publisher key should rotate to a new Ed25519 key.
     pub app_id: String,
-    /// New canonical base64 32-byte Ed25519 root publisher public key.
-    #[arg(long, value_name = "PUBKEY")]
-    pub new_key: String,
+    /// New root publisher signing key. The rotation is signed by the existing and the new key.
+    #[arg(long, value_name = "FILE")]
+    pub new_key_file: PathBuf,
     #[arg(long, value_parser = ["dev", "prod"])]
     pub env: Option<String>,
     #[arg(long)]

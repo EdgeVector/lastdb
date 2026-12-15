@@ -45,10 +45,13 @@ impl Paths {
     }
 
     pub(super) fn cache_files(&self, channel: &str, target: &str) -> (PathBuf, PathBuf) {
+        // The list grammar names the files, as it names the tree: a list of another grammar
+        // is a different list, not an older witness of this one.
         let dir = self.dir().join(disk_format::layout::UPGRADE_LIST_CACHE_DIR);
+        let grammar = lastdb_cloud_api::node_release::NODE_LIST_GRAMMAR;
         (
-            dir.join(format!("{channel}-{target}.json")),
-            dir.join(format!("{channel}-{target}.json.sig")),
+            dir.join(format!("{channel}-{target}.v{grammar}.json")),
+            dir.join(format!("{channel}-{target}.v{grammar}.json.sig")),
         )
     }
 

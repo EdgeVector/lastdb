@@ -2,12 +2,11 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-use lastdb_cloud_api::registry::{
-    AppRevocationTargetType, SignedAppKeyRotation, SignedAppRevocation,
-};
+use lastdb_cloud_api::registry::{AppRevocationTargetType, SignedAppRevocation};
 
 use super::{
-    build_rotation_edges, has_directed_rotation_path, self_revoked_keys, MAX_KEY_ROTATION_HOPS,
+    build_rotation_edges, has_directed_rotation_path, self_revoked_keys, SignedAppKeyRotation,
+    MAX_KEY_ROTATION_HOPS,
 };
 
 fn authorized_key_revokers<'a>(

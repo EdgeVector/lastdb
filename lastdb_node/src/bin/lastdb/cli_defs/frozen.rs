@@ -171,7 +171,12 @@ const FROZEN: &[Frozen] = &[
                 false,
                 "owner",
             ),
-            output("--prepare FILE --json", "PublishAppRequest", false, "cloud"),
+            output(
+                "--prepare FILE --json",
+                "AppReleaseStatement",
+                false,
+                "cloud",
+            ),
             output("--check --json", "PublishCheckSummary", false, "owner"),
             JsonOut {
                 failure_type: Some(stringify!(PreviewFailed)),
@@ -187,10 +192,10 @@ const FROZEN: &[Frozen] = &[
         "app list",
         WITH_APP,
         &[
-            output("--json", "VersionedInterfaceListDoc", false, "cloud"),
+            output("--json", "VerifiedInterfaceList", false, "cloud"),
             output(
                 "APP --json, or APP --catalog-entry",
-                "VersionedInterfaceListEntry",
+                "VerifiedListEntry",
                 false,
                 "cloud",
             ),

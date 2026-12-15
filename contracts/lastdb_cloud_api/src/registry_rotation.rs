@@ -1,53 +1,56 @@
-//! Root-signed app key-rotation DTOs (`lastdb:app-key-rotation:v1`).
+//! App root key rotation (`app.key-rotation`), signed by the old and the new key.
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Rotate app root publisher key endpoint template (`POST`).
-pub const REGISTRY_APP_ROTATE_KEY_PATH_TEMPLATE: &str = "/v1/apps/{app_id}/rotate-key";
-/// Domain tag signed by the old root publisher key to authorize a rotation to a new key.
-pub const APP_KEY_ROTATION_KIND: &str = "lastdb:app-key-rotation:v1";
+pub const REGISTRY_APP_KEY_ROTATIONS_PATH_TEMPLATE: &str = "/v5/apps/{app_id}/key-rotations";
+/// The `kind` of a key rotation statement, and the label of both its signatures.
+pub const APP_KEY_ROTATION_KIND: &str = "app.key-rotation";
 
-/// Canonical RFC 8785 statement signed by `old_publisher_key`.
+/// What the old and the new root publisher key both sign to move an app to the new key.
+///
+/// `version` counts the rotations of one app: the first is 1, and each next one is one more
+/// than the last. A reader keeps the rotation with the highest version it can verify.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct AppKeyRotationStatement {
+    #[cfg_attr(feature = "schema", schemars(extend("const" = APP_KEY_ROTATION_KIND)))]
     pub kind: String,
     pub app_id: String,
     pub old_publisher_key: String,
     pub new_publisher_key: String,
+    pub version: u64,
 }
 
-/// Root-signed key-rotation link projected in top-level `key_rotations` on `list_version: 2` catalogues.
+/// A key rotation as sent and listed.
+///
+/// `statement` is standard base64 of the exact RFC 8785 bytes of an
+/// [`AppKeyRotationStatement`]. `old_sig` and `new_sig` are Ed25519 over
+/// `"app.key-rotation" ‖ 0x00 ‖ SHA-256(statement bytes)` by the old and the new key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct SignedAppKeyRotation {
-    pub app_id: String,
-    pub old_publisher_key: String,
-    pub new_publisher_key: String,
-    pub statement: AppKeyRotationStatement,
+pub struct KeyRotationRecord {
+    pub statement: String,
     pub old_sig: String,
+    pub new_sig: String,
     pub rotated_at: String,
 }
 
-/// Request body for `POST /v1/apps/{app_id}/rotate-key`.
+/// Request body for `POST /v5/apps/{app_id}/key-rotations`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RotateAppKeyRequest {
-    pub kind: String,
-    pub old_publisher_key: String,
-    pub new_publisher_key: String,
+    pub statement: String,
     pub old_sig: String,
+    pub new_sig: String,
 }
 
-/// 2xx response body for `POST /v1/apps/{app_id}/rotate-key`.
+/// 2xx response body for `POST /v5/apps/{app_id}/key-rotations`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct RotateAppKeyResponse {
     pub app_id: String,
     pub key_id: String,

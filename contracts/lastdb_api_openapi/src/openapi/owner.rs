@@ -16,19 +16,19 @@ fn register_cli_outputs(generator: &mut schemars::SchemaGenerator) {
         AppShowSummary, PreviewSummary, PublishCheckSummary, SchemaFindings, StatusRow, UpgradeRow,
     };
     use lastdb_cloud_api::registry::{
-        EntrySignedFields, OwnerAppInterface, OwnerAppTarball, PublishAppRequest, RankLinksDto,
-        SignedAppKeyRotation, SignedAppRevocation,
+        AppReleaseStatement, KeyRotationRecord, OwnerAppInterface, OwnerAppTarball, RankLinksDto,
+        SignedAppRevocation,
     };
     use portable_formats::install_receipt::InstallReceipt as Receipt;
     lastdb_api::cli::register_schemas(generator);
     let _ = generator.subschema_for::<StatusRow<Receipt>>();
     let _ = generator.subschema_for::<UpgradeRow<Receipt, SignedAppRevocation>>();
-    let _ = generator.subschema_for::<PublishCheckSummary<EntrySignedFields>>();
-    let _ = generator.subschema_for::<PreviewSummary<PublishAppRequest>>();
+    let _ = generator.subschema_for::<PublishCheckSummary<AppReleaseStatement>>();
+    let _ = generator.subschema_for::<PreviewSummary<AppReleaseStatement>>();
     let _ = generator.subschema_for::<SchemaFindings<RankLinksDto>>();
     let _ = generator.subschema_for::<AppShowSummary<
         OwnerAppInterface,
-        SignedAppKeyRotation,
+        KeyRotationRecord,
         SignedAppRevocation,
         OwnerAppTarball,
     >>();

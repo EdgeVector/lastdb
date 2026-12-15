@@ -163,16 +163,33 @@ def check_entry(entry, channel, target):
         parse_time(entry["withdrawn_at"], "withdrawn_at")
 
 
-def check_list(doc, channel, target):
+# The kind of a node release list, and the label of its signature (from the contract).
+NODE_LIST_KIND = _contract.SIGNED_KINDS["NodeList"]
+# How long a signed list stays valid. node-rollout re-signs a list when less than
+# REFRESH_BEFORE of this is left, so a list never expires while the hourly job runs.
+VALID_FOR = timedelta(days=30)
+REFRESH_BEFORE = timedelta(days=14)
+
+# The grammar of the legacy tree (`v1/node`), which released LastDB builds read until move day.
+# Retire with that tree: delete these and every `legacy` branch in node_list_*.
+V1_LIST_KEYS = {"list_version", "kind", "channel", "target", "generated_at", "seq", "releases"}
+V1_OPTIONAL_LIST_KEYS = {"expires_at", "environment"}
+
+
+def check_list(doc, channel, target, legacy=False):
     if type(doc) is not dict:
         raise ListError("The list is not an object")
     keys = set(doc)
-    if not LIST_KEYS.issubset(keys) or not keys.issubset(LIST_KEYS | OPTIONAL_LIST_KEYS):
+    required, optional = (V1_LIST_KEYS, V1_OPTIONAL_LIST_KEYS) if legacy else (LIST_KEYS, OPTIONAL_LIST_KEYS)
+    if not required.issubset(keys) or not keys.issubset(required | optional):
         raise ListError("The list has fields other than those of the contract")
-    if doc["list_version"] != 1 or type(doc["list_version"]) is not int:
-        raise ListError("list_version is not 1")
-    if doc["kind"] != "lastdb-node":
-        raise ListError("kind is not lastdb-node")
+    if legacy:
+        if doc["list_version"] != 1 or type(doc["list_version"]) is not int:
+            raise ListError("list_version is not 1")
+        if doc["kind"] != "lastdb-node":
+            raise ListError("kind is not lastdb-node")
+    elif doc["kind"] != NODE_LIST_KIND:
+        raise ListError(f"kind is not {NODE_LIST_KIND}")
     if doc["channel"] != channel or doc["target"] != target:
         raise ListError("The list channel or target differs from its path")
     if "environment" in doc and doc["environment"] not in ("prod", "dev"):

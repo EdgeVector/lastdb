@@ -7,8 +7,8 @@
 //! - [`error`]: the one refusal type, [`error::CloudApiError`], with the closed [`error::CloudErrorCode`].
 //! - [`auth`]: CLI device registration, payments status/checkout/portal/webhook, developer API keys, and key validation.
 //! - [`mailbox`]: Contract-only encrypted mailbox upload; paid accounts upload objects, and one invite voucher pays for a single 64 KiB request.
-//! - [`registry`]: App registry publish/inspect/withdraw/health and signed list/rank documents.
-//! - [`node_release`]: Signed node release list (`v1/node/{channel}/{target}.json`).
+//! - [`registry`]: App registry publish/inspect/withdraw/health and signed list (`/lists/v3`) and rank (`/rank/v2`) documents.
+//! - [`node_release`]: Signed node release list (`/node/v2/{channel}/{target}.json`).
 //! - [`route`]: Every HTTP route as a marker type in [`route::ROUTES`]; OpenAPI paths come from that table.
 //!   Includes `POST /v1/usage` (body [`usage_events::UsageEvent`]) and `POST /api/developer/validate-key`.
 //!

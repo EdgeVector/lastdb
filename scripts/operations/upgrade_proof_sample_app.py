@@ -98,7 +98,7 @@ def publish_sample_app(host, folder, app, version, origin, schema, key):
     index = host.root / "index"
     write_catalog(index, registry, entry["api_version"], 1, [entry], [entry])
     host.env["LASTDB_DEV_ENVIRONMENTS_JSON"] = json.dumps(
-        {"registry_list_key": encode(registry.public_key().public_bytes_raw())})
+        {"registry_list_keys": [encode(registry.public_key().public_bytes_raw())]})
     return index
 
 

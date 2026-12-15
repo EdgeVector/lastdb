@@ -1,17 +1,18 @@
-//! Root-signed app key-rotation verification and unrevoked continuity path resolution.
+//! App key rotations (`app.key-rotation`), signed by the old and the new root key, and
+//! unrevoked continuity path resolution.
 
 use crate::{
-    canonicalize, sign, valid_app_id, verify, verifying_key_from_base64, SigningKey, SIGNATURE_LEN,
+    canonicalize, sign_labeled, valid_app_id, verify_labeled, verifying_key_from_base64, SigningKey,
 };
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 pub use lastdb_cloud_api::registry::{
-    AppKeyRotationStatement, SignedAppKeyRotation, APP_KEY_ROTATION_KIND,
+    AppKeyRotationStatement, KeyRotationRecord, APP_KEY_ROTATION_KIND,
 };
 use lastdb_cloud_api::registry::{
     AppRevocationTargetType, RotateAppKeyRequest, SignedAppRevocation,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 #[path = "rotation_path.rs"]
@@ -22,23 +23,57 @@ pub use rotation_path::has_unrevoked_rotation_path;
 /// Maximum directed key-rotation chain length accepted for unattended subscriber upgrades.
 pub const MAX_KEY_ROTATION_HOPS: usize = 16;
 
-fn canonicalize_typed<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
-    let as_value = serde_json::to_value(value).map_err(|e| e.to_string())?;
-    canonicalize(&as_value).map_err(|e| e.to_string())
+/// Largest key rotation statement a reader decodes (4 KiB).
+const MAX_ROTATION_STATEMENT_BYTES: usize = 4096;
+
+/// A verified key rotation: the fields of its statement and the record that carries it.
+///
+/// It serializes as its [`KeyRotationRecord`] and deserializes only a record that verifies.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(into = "KeyRotationRecord", try_from = "KeyRotationRecord")]
+pub struct SignedAppKeyRotation {
+    /// The app whose root key moved.
+    pub app_id: String,
+    /// The root key before the rotation.
+    pub old_publisher_key: String,
+    /// The root key after the rotation.
+    pub new_publisher_key: String,
+    /// The rotation's place among the app's rotations, from 1.
+    pub version: u64,
+    /// When the registry recorded the rotation (RFC 3339).
+    pub rotated_at: String,
+    /// The record as listed, with its statement bytes and both signatures.
+    pub record: KeyRotationRecord,
 }
 
-/// Build the canonical statement signed by `old_publisher_key` for a v1 key rotation.
+impl From<SignedAppKeyRotation> for KeyRotationRecord {
+    fn from(rotation: SignedAppKeyRotation) -> Self {
+        rotation.record
+    }
+}
+
+impl TryFrom<KeyRotationRecord> for SignedAppKeyRotation {
+    type Error = String;
+
+    fn try_from(record: KeyRotationRecord) -> Result<Self, String> {
+        verify_key_rotation(&record)
+    }
+}
+
+/// Build the statement both root keys sign to move `app_id` to `new_publisher_key`.
 #[must_use]
 pub fn key_rotation_statement(
     app_id: &str,
     old_publisher_key: &str,
     new_publisher_key: &str,
+    version: u64,
 ) -> AppKeyRotationStatement {
     AppKeyRotationStatement {
         kind: APP_KEY_ROTATION_KIND.to_owned(),
         app_id: app_id.to_owned(),
         old_publisher_key: old_publisher_key.to_owned(),
         new_publisher_key: new_publisher_key.to_owned(),
+        version,
     }
 }
 
@@ -53,74 +88,72 @@ pub(crate) fn validate_canonical_key(
     Ok(vk)
 }
 
-/// Sign a [`RotateAppKeyRequest`] under the current root `old_root_key` handing off to `new_publisher_key`.
+/// Sign a [`RotateAppKeyRequest`] with the current root key and the new root key. `version`
+/// is one more than the app's last rotation (1 for the first).
 pub fn sign_key_rotation(
     old_root_key: &SigningKey,
+    new_root_key: &SigningKey,
     app_id: &str,
-    new_publisher_key: &str,
+    version: u64,
 ) -> Result<RotateAppKeyRequest, String> {
     if !valid_app_id(app_id) {
         return Err("invalid app_id for key rotation".into());
     }
-    validate_canonical_key(new_publisher_key, "new_publisher_key")?;
+    if version == 0 {
+        return Err("key rotation version starts at 1".into());
+    }
     let old_publisher_key = BASE64.encode(old_root_key.verifying_key().as_bytes());
+    let new_publisher_key = BASE64.encode(new_root_key.verifying_key().as_bytes());
     if new_publisher_key == old_publisher_key {
         return Err("new publisher key must differ from current publisher key".into());
     }
-    let statement = key_rotation_statement(app_id, &old_publisher_key, new_publisher_key);
-    let bytes = canonicalize_typed(&statement)?;
-    let sig = sign(old_root_key, &bytes);
+    let statement = key_rotation_statement(app_id, &old_publisher_key, &new_publisher_key, version);
+    let value = serde_json::to_value(&statement).map_err(|e| e.to_string())?;
+    let bytes = canonicalize(&value).map_err(|e| e.to_string())?;
     Ok(RotateAppKeyRequest {
-        kind: APP_KEY_ROTATION_KIND.to_owned(),
-        old_publisher_key,
-        new_publisher_key: new_publisher_key.to_owned(),
-        old_sig: BASE64.encode(sig),
+        statement: BASE64.encode(&bytes),
+        old_sig: sign_labeled(old_root_key, APP_KEY_ROTATION_KIND, &bytes),
+        new_sig: sign_labeled(new_root_key, APP_KEY_ROTATION_KIND, &bytes),
     })
 }
 
-/// Verify a [`SignedAppKeyRotation`] link from `list_version: 2` against `old_publisher_key`
-/// over RFC 8785 JCS(`statement`).
-pub fn verify_key_rotation(rotation: &SignedAppKeyRotation) -> Result<(), String> {
-    if !valid_app_id(&rotation.app_id) {
-        return Err("invalid app_id in key rotation".into());
+/// Verify a listed [`KeyRotationRecord`]: both signatures over the exact statement bytes,
+/// then the statement read tolerantly.
+pub fn verify_key_rotation(record: &KeyRotationRecord) -> Result<SignedAppKeyRotation, String> {
+    let bytes = BASE64
+        .decode(&record.statement)
+        .map_err(|_| "key rotation statement is not base64".to_owned())?;
+    if bytes.len() > MAX_ROTATION_STATEMENT_BYTES {
+        return Err("key rotation statement exceeds 4 KiB".into());
     }
-    let old_vk = validate_canonical_key(&rotation.old_publisher_key, "old_publisher_key")?;
-    validate_canonical_key(&rotation.new_publisher_key, "new_publisher_key")?;
-    if rotation.old_publisher_key == rotation.new_publisher_key {
+    let stmt: AppKeyRotationStatement = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("key rotation statement does not parse: {e}"))?;
+    if stmt.kind != APP_KEY_ROTATION_KIND || !valid_app_id(&stmt.app_id) || stmt.version == 0 {
+        return Err("invalid key rotation statement".into());
+    }
+    let old_vk = validate_canonical_key(&stmt.old_publisher_key, "old_publisher_key")?;
+    let new_vk = validate_canonical_key(&stmt.new_publisher_key, "new_publisher_key")?;
+    if stmt.old_publisher_key == stmt.new_publisher_key {
         return Err(format!(
             "key rotation for {} cannot target the same key",
-            rotation.app_id
+            stmt.app_id
         ));
     }
-    if !crate::tarball::valid_rfc3339(&rotation.rotated_at) {
+    if !crate::tarball::valid_rfc3339(&record.rotated_at) {
         return Err(format!(
             "key rotation rotated_at timestamp for {} is invalid",
-            rotation.app_id
+            stmt.app_id
         ));
     }
-    let stmt = &rotation.statement;
-    if stmt.kind != APP_KEY_ROTATION_KIND
-        || stmt.app_id != rotation.app_id
-        || stmt.old_publisher_key != rotation.old_publisher_key
-        || stmt.new_publisher_key != rotation.new_publisher_key
-    {
-        return Err(format!(
-            "key rotation statement does not match rotation metadata for {}",
-            rotation.app_id
-        ));
-    }
-    let raw_sig = BASE64
-        .decode(&rotation.old_sig)
-        .map_err(|e| format!("key rotation signature is not valid base64: {e}"))?;
-    let sig: [u8; SIGNATURE_LEN] = raw_sig
-        .try_into()
-        .map_err(|_| "key rotation signature must be 64 bytes".to_owned())?;
-    let bytes = canonicalize_typed(stmt)?;
-    verify(&old_vk, &sig, &bytes).map_err(|_| {
-        format!(
-            "key rotation signature does not verify for {}",
-            rotation.app_id
-        )
+    verify_labeled(&old_vk, &record.old_sig, APP_KEY_ROTATION_KIND, &bytes)?;
+    verify_labeled(&new_vk, &record.new_sig, APP_KEY_ROTATION_KIND, &bytes)?;
+    Ok(SignedAppKeyRotation {
+        app_id: stmt.app_id,
+        old_publisher_key: stmt.old_publisher_key,
+        new_publisher_key: stmt.new_publisher_key,
+        version: stmt.version,
+        rotated_at: record.rotated_at.clone(),
+        record: record.clone(),
     })
 }
 

@@ -5,14 +5,13 @@ use std::fs;
 use std::time::Duration;
 
 use app_identity_crypto::{key_id, verifying_key_from_base64, VerifyingKey};
-use base64::Engine as _;
 use lastdb_cloud_api::registry::IndexSignatureEnvelope as Envelope;
 use lastdb_node::profile::endpoints::{node_index_url_for, node_release_keys_for, Environment};
 
 use super::list::{host_target, NodeList};
 use super::state::Paths;
 
-/// A reader takes at most 256 KiB per object.
+/// A reader takes at most `MAX_NODE_LIST_BYTES` (1 MiB) per object.
 const MAX_OBJECT_BYTES: u64 = lastdb_cloud_api::node_release::MAX_NODE_LIST_BYTES;
 
 /// How a verification can fail. A mismatch of the two objects is the writer's gap
@@ -63,7 +62,7 @@ fn verify_list_inner(
     check_expiry: bool,
 ) -> Result<NodeList, VerifyError> {
     if bytes.len() as u64 > MAX_OBJECT_BYTES || signature.len() as u64 > MAX_OBJECT_BYTES {
-        return Err(VerifyError::Bad("the list is larger than 256 KiB".into()));
+        return Err(VerifyError::Bad("the list is larger than 1 MiB".into()));
     }
     let envelope: Envelope = serde_json::from_slice(signature)
         .map_err(|e| VerifyError::Bad(format!("invalid list signature: {e}")))?;
@@ -85,14 +84,13 @@ fn verify_list_inner(
             "the list and its signature do not describe the same bytes".into(),
         ));
     }
-    let raw = base64::engine::general_purpose::STANDARD
-        .decode(envelope.sig.trim())
-        .map_err(|_| VerifyError::Bad("the list signature is not base64".into()))?;
-    let sig: [u8; 64] = raw
-        .try_into()
-        .map_err(|_| VerifyError::Bad("the list signature is not 64 bytes".into()))?;
-    app_identity_crypto::verify(key, &sig, digest.as_bytes())
-        .map_err(|_| VerifyError::Bad("the list signature does not verify".into()))?;
+    app_identity_crypto::verify_labeled(
+        key,
+        &envelope.sig,
+        lastdb_cloud_api::node_release::NODE_LIST_KIND,
+        bytes,
+    )
+    .map_err(VerifyError::Bad)?;
     let list: NodeList = serde_json::from_slice(bytes)
         .map_err(|e| VerifyError::Bad(format!("invalid release list: {e}")))?;
     let valid = if check_expiry {

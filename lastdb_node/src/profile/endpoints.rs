@@ -46,10 +46,10 @@ pub fn registry_api_url_for(env: Environment) -> &'static str {
 }
 
 #[must_use]
-pub fn registry_list_key_for(env: Environment) -> &'static str {
+pub fn registry_list_keys_for(env: Environment) -> &'static [&'static str] {
     match env {
-        Environment::Dev => super::dev_endpoints::get().map_or("", |d| d.registry_list_key),
-        Environment::Prod => gen::PROD_REGISTRY_LIST_KEY,
+        Environment::Dev => super::dev_endpoints::get().map_or(&[], |d| d.registry_list_keys),
+        Environment::Prod => gen::PROD_REGISTRY_LIST_KEYS,
     }
 }
 

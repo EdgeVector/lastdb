@@ -1,94 +1,219 @@
-//! Authenticate and validate canonical signed registry wire declarations.
+//! Authenticate and read signed app lists (`/lists/v3`).
+//!
+//! The list is verified as a whole under the registry key, then each entry on its own under its
+//! publisher key, over the exact statement bytes the publisher sent. An entry that does not
+//! verify, does not parse, or names another channel or app API version is skipped; the rest of
+//! the list stays usable. Unknown members of the list and of a statement are ignored.
+
 use crate::{
-    canonicalize, list_compat::check_release_identities, list_compat::validate_entry_fields,
-    tarball::decode_v2_tarballs, verify, verify_detached_index_signature_with_key,
-    verify_index_envelope_with_key, verify_key_rotation, verify_revocation, VerifyingKey,
-    LIST_CHANNELS, MAX_LIST_BYTES, SIGNATURE_LEN,
+    list_compat::check_release_identities, list_compat::validate_entry_fields,
+    tarball::decode_tarballs, verify_detached_index_signature, verify_index_envelope,
+    verify_key_rotation, verify_labeled, verify_revocation, SignedAppKeyRotation, SigningKey,
+    VerifyingKey, LIST_CHANNELS, MAX_LIST_BYTES,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 pub use lastdb_cloud_api::registry::{
-    EntrySignedFields, VersionedInterfaceListDoc as InterfaceList,
-    VersionedInterfaceListEntry as ListEntry,
+    AppReleaseStatement, RegistryTarballMeta, SignedAppRevocation, APP_RELEASE_KIND, LIST_KIND,
 };
-use serde::Serialize;
-use std::collections::HashSet;
+use lastdb_cloud_api::registry::{
+    KeyRotationRecord, PublishAppRequest, ReleaseListEntry, MAX_LIST_APPS, MAX_LIST_RELEASES,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-const MAX_LIST_APPS: usize = 500;
+/// Largest app release statement a reader decodes (64 KiB).
+pub const MAX_RELEASE_STATEMENT_BYTES: usize = 65_536;
 
-/// Verified interface list. `incompatible` is empty: unknown fields refuse the catalogue.
+/// One verified app release: its signed statement with the list's unsigned row data.
+pub use lastdb_cloud_api::registry::VerifiedListEntry as ListEntry;
+
+/// A verified signed app list: every entry, rotation, revocation and tarball in it verified.
+/// It serializes as [`lastdb_cloud_api::registry::VerifiedInterfaceList`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct InterfaceList {
+    /// The channel the list is for (`stable` or `next`).
+    pub channel: String,
+    /// The app API version the list is for.
+    pub api_version: u32,
+    /// When the registry signed the list (RFC 3339).
+    pub generated_at: String,
+    /// After this time (RFC 3339) a reader refuses the list.
+    pub expires_at: String,
+    /// The environment that signed the list (`prod` or `dev`).
+    pub environment: String,
+    /// The list's sequence number; it never goes down.
+    pub seq: u64,
+    /// The current release of each listed app.
+    pub apps: Vec<ListEntry>,
+    /// Earlier releases of the listed apps.
+    pub releases: Vec<ListEntry>,
+    /// Verified source tarballs, keyed `<app_id>@<sha>`.
+    pub tarballs: BTreeMap<String, RegistryTarballMeta>,
+    /// Verified revocations.
+    pub revocations: Vec<SignedAppRevocation>,
+    /// Verified key rotations.
+    pub key_rotations: Vec<SignedAppKeyRotation>,
+}
+
+/// A verified list and how many of its members this build skipped.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoadedInterfaceList {
-    /// Verified catalogue containing only entries validated by this build.
+    /// The verified list, without the skipped members.
     pub list: InterfaceList,
-    /// Reserved for callers; always empty under closed contract decode.
-    pub incompatible: Vec<IncompatibleEntry>,
+    /// Entries, rotations and tarballs that did not verify or parse, and were left out.
+    pub skipped: usize,
 }
 
-/// Placeholder kept for callers that still name quarantined entries.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct IncompatibleEntry {
-    /// The app id declared by the entry.
-    pub app_id: String,
-    /// The SemVer app version declared by the entry, when present.
-    pub app_version: Option<String>,
-    /// True when the entry appeared in the current `apps` array.
-    pub in_apps: bool,
-    /// Human-readable explanation.
-    pub reason: String,
-}
-
-fn entry_signed_fields(entry: &ListEntry) -> EntrySignedFields {
-    EntrySignedFields {
-        app_id: entry.app_id.clone(),
-        channel: entry.channel.clone(),
-        app_version: entry.app_version.clone(),
-        source: entry.source.clone(),
-        sha: entry.sha.clone(),
-        api_version: entry.api_version,
-        lastdb_build: entry.lastdb_build.clone(),
-        audience: entry.audience.clone(),
-        access: entry.access.clone(),
-        dependencies: entry.dependencies.clone(),
-        indexers: entry.indexers.clone(),
-        indexer: entry.indexer,
-        publisher_delegation: entry.publisher_delegation.clone(),
+/// Build the statement of one app release; `kind` is [`APP_RELEASE_KIND`].
+#[must_use]
+pub fn release_statement(fields: AppReleaseStatement) -> AppReleaseStatement {
+    AppReleaseStatement {
+        kind: APP_RELEASE_KIND.to_owned(),
+        ..fields
     }
 }
 
-fn canonicalize_typed<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
-    let as_value = serde_json::to_value(value).map_err(|e| e.to_string())?;
-    canonicalize(&as_value).map_err(|e| e.to_string())
+/// Sign an app release statement and build the publish request that carries its exact bytes.
+/// `publisher_key` is the root key; `signing_key` is the root key or the delegate key the
+/// statement's `publisher_delegation` names. Returns the request and the signed bytes.
+pub fn sign_release(
+    statement: &AppReleaseStatement,
+    publisher_key: &str,
+    signing_key: &SigningKey,
+) -> Result<(PublishAppRequest, Vec<u8>), String> {
+    if statement.kind != APP_RELEASE_KIND {
+        return Err(format!("a release statement has kind {APP_RELEASE_KIND}"));
+    }
+    let value = serde_json::to_value(statement).map_err(|e| e.to_string())?;
+    let bytes = crate::canonicalize(&value).map_err(|e| e.to_string())?;
+    let sig = crate::sign_labeled(signing_key, APP_RELEASE_KIND, &bytes);
+    Ok((
+        PublishAppRequest {
+            statement: BASE64.encode(&bytes),
+            publisher_key: publisher_key.to_owned(),
+            publisher_sig: sig,
+        },
+        bytes,
+    ))
 }
 
-fn verify_entry(entry: &ListEntry) -> Result<(), String> {
-    let key = match &entry.publisher_delegation {
+/// Verify one entry over its exact statement bytes, then read the statement.
+fn read_entry(wire: &ReleaseListEntry) -> Result<ListEntry, String> {
+    let bytes = BASE64
+        .decode(&wire.statement)
+        .map_err(|_| "release statement is not base64".to_owned())?;
+    if bytes.len() > MAX_RELEASE_STATEMENT_BYTES {
+        return Err("release statement exceeds 64 KiB".into());
+    }
+    let statement: AppReleaseStatement = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("release statement does not parse: {e}"))?;
+    if statement.kind != APP_RELEASE_KIND {
+        return Err(format!("release statement kind is '{}'", statement.kind));
+    }
+    let key = match &statement.publisher_delegation {
         Some(delegation) => {
-            crate::verify_delegation(&entry.publisher_key, delegation, Some(&entry.app_id))
-                .map_err(|e| format!("invalid publisher delegation for {}: {e}", entry.app_id))?
+            crate::verify_delegation(&wire.publisher_key, delegation, Some(&statement.app_id))
+                .map_err(|e| format!("invalid publisher delegation: {e}"))?
         }
-        None => crate::verifying_key_from_base64(&entry.publisher_key)
-            .map_err(|e| format!("invalid publisher key for {}: {e}", entry.app_id))?,
+        None => crate::verifying_key_from_base64(&wire.publisher_key)
+            .map_err(|e| format!("invalid publisher key: {e}"))?,
     };
-    let raw = BASE64
-        .decode(&entry.publisher_sig)
-        .map_err(|e| e.to_string())?;
-    let signature: [u8; SIGNATURE_LEN] = raw
-        .try_into()
-        .map_err(|_| "publisher signature must be 64 bytes")?;
-    let bytes = canonicalize_typed(&entry_signed_fields(entry))?;
-    verify(&key, &signature, &bytes)
-        .map_err(|_| format!("publisher signature does not verify for {}", entry.app_id))
+    verify_labeled(&key, &wire.publisher_sig, APP_RELEASE_KIND, &bytes)?;
+    let AppReleaseStatement {
+        kind: _,
+        app_id,
+        channel,
+        app_version,
+        source,
+        sha,
+        api_version,
+        lastdb_build,
+        audience,
+        access,
+        dependencies,
+        indexers,
+        indexer,
+        description,
+        publisher_delegation,
+        ..
+    } = statement;
+    Ok(ListEntry {
+        app_id,
+        channel,
+        app_version,
+        source,
+        sha,
+        api_version,
+        lastdb_build,
+        publisher_account: wire.publisher_account.clone(),
+        publisher_key: wire.publisher_key.clone(),
+        publisher_sig: wire.publisher_sig.clone(),
+        publisher_delegation,
+        status: wire.status.clone(),
+        published_at: wire.published_at.clone(),
+        audience,
+        access,
+        dependencies,
+        indexers,
+        indexer,
+        description,
+    })
 }
 
-/// Authenticate exact list bytes and validate every entry as the closed contract type.
+/// A [`lastdb_cloud_api::registry::VersionedInterfaceListDoc`] read member by member: a
+/// member this build cannot read is skipped, not a reason to refuse the list. Revocations stay
+/// whole: a list whose revocation this build cannot read is refused, so no revoked release is
+/// installed for want of reading its revocation.
+#[derive(Deserialize)]
+struct ListDocMembers {
+    kind: String,
+    channel: String,
+    api_version: u32,
+    generated_at: String,
+    expires_at: String,
+    environment: String,
+    seq: u64,
+    apps: Vec<Value>,
+    #[serde(default)]
+    releases: Vec<Value>,
+    #[serde(default)]
+    tarballs: BTreeMap<String, Value>,
+    #[serde(default)]
+    revocations: Vec<SignedAppRevocation>,
+    #[serde(default)]
+    key_rotations: Vec<Value>,
+}
+
+fn read_entries(
+    wire: Vec<Value>,
+    channel: &str,
+    api_version: u32,
+    skipped: &mut usize,
+) -> Vec<ListEntry> {
+    let mut out = Vec::with_capacity(wire.len());
+    for row in wire {
+        let row = serde_json::from_value::<ReleaseListEntry>(row).map_err(|e| e.to_string());
+        match row.and_then(|row| read_entry(&row)).and_then(|entry| {
+            validate_entry_fields(&entry, channel, api_version)?;
+            Ok(entry)
+        }) {
+            Ok(entry) => out.push(entry),
+            Err(_) => *skipped += 1,
+        }
+    }
+    out
+}
+
+/// Authenticate exact list bytes against a detached signature, then read the list.
 pub fn load_interface_list_detailed(
     bytes: &[u8],
     signature_bytes: &[u8],
-    trust: &VerifyingKey,
+    trust: &[VerifyingKey],
     channel: &str,
     api_version: u32,
 ) -> Result<LoadedInterfaceList, String> {
-    verify_detached_index_signature_with_key(bytes, signature_bytes, trust, MAX_LIST_BYTES)?;
+    verify_detached_index_signature(bytes, signature_bytes, trust, LIST_KIND, MAX_LIST_BYTES)?;
     parse_and_validate_list(bytes, channel, api_version)
 }
 
@@ -97,16 +222,15 @@ fn parse_and_validate_list(
     channel: &str,
     api_version: u32,
 ) -> Result<LoadedInterfaceList, String> {
-    let list: InterfaceList =
+    let doc: ListDocMembers =
         serde_json::from_slice(bytes).map_err(|e| format!("invalid registry list: {e}"))?;
-    validate_and_decode_list(list, channel, api_version)
+    validate_and_decode_list(doc, channel, api_version)
 }
 
-/// Authenticate an atomic `{ payload, signature }` signed interface list bundle,
-/// then validate every publisher statement and dependency.
+/// Authenticate an atomic `{ payload, signature }` list object, then read the list.
 pub fn load_interface_list_bundle(
     envelope_bytes: &[u8],
-    trust: &VerifyingKey,
+    trust: &[VerifyingKey],
     channel: &str,
     api_version: u32,
 ) -> Result<InterfaceList, String> {
@@ -114,25 +238,24 @@ pub fn load_interface_list_bundle(
         .map(|(list, _)| list)
 }
 
-/// Authenticate an atomic `{ payload, signature }` signed interface list bundle,
-/// validate every publisher statement and dependency, and return both the
-/// decoded list and the verified raw JSON payload bytes.
+/// Authenticate an atomic `{ payload, signature }` list object, read the list, and return it
+/// with the verified payload bytes.
 pub fn load_interface_list_bundle_with_bytes(
     envelope_bytes: &[u8],
-    trust: &VerifyingKey,
+    trust: &[VerifyingKey],
     channel: &str,
     api_version: u32,
 ) -> Result<(InterfaceList, Vec<u8>), String> {
-    let bytes = verify_index_envelope_with_key(envelope_bytes, trust, MAX_LIST_BYTES)?;
+    let bytes = verify_index_envelope(envelope_bytes, trust, LIST_KIND, MAX_LIST_BYTES)?;
     let list = parse_and_validate_list(&bytes, channel, api_version)?.list;
     Ok((list, bytes))
 }
 
-/// Authenticate exact list bytes, then validate every publisher statement and dependency.
+/// Authenticate exact list bytes against a detached signature, then read the list.
 pub fn load_interface_list(
     bytes: &[u8],
     signature_bytes: &[u8],
-    trust: &VerifyingKey,
+    trust: &[VerifyingKey],
     channel: &str,
     api_version: u32,
 ) -> Result<InterfaceList, String> {
@@ -141,59 +264,106 @@ pub fn load_interface_list(
 }
 
 fn validate_and_decode_list(
-    mut list: InterfaceList,
+    doc: ListDocMembers,
     channel: &str,
     api_version: u32,
 ) -> Result<LoadedInterfaceList, String> {
-    if list.list_version != lastdb_cloud_api::registry::INTERFACE_RELEASE_LIST_VERSION
-        || list.channel != channel
-        || list.api_version != api_version
+    if doc.kind != LIST_KIND
+        || doc.channel != channel
+        || doc.api_version != api_version
         || api_version == 0
     {
         return Err(
             "registry list does not match the requested channel and app API version".into(),
         );
     }
-    if list
-        .environment
-        .as_deref()
-        .is_some_and(|env| env != "prod" && env != "dev")
-    {
+    if doc.environment != "prod" && doc.environment != "dev" {
         return Err("registry list names an unrecognized environment".into());
     }
-    if list.apps.len() > MAX_LIST_APPS || list.releases.len() > 4096 {
-        return Err("registry list exceeds 500 apps".into());
+    if !crate::tarball::valid_rfc3339(&doc.expires_at)
+        || !crate::tarball::valid_rfc3339(&doc.generated_at)
+    {
+        return Err("registry list has an invalid generated_at or expires_at".into());
     }
-    for rotation in &list.key_rotations {
-        verify_key_rotation(rotation)?;
+    if doc.apps.len() > MAX_LIST_APPS || doc.releases.len() > MAX_LIST_RELEASES {
+        return Err(format!(
+            "registry list exceeds {MAX_LIST_APPS} apps or {MAX_LIST_RELEASES} releases"
+        ));
     }
-    for revocation in &list.revocations {
+    let mut skipped = 0;
+    let mut key_rotations = Vec::with_capacity(doc.key_rotations.len());
+    let mut rotation_versions: HashMap<(String, u64), SignedAppKeyRotation> = HashMap::new();
+    for record in doc.key_rotations {
+        let record = serde_json::from_value::<KeyRotationRecord>(record);
+        let Ok(rotation) = record
+            .map_err(|e| e.to_string())
+            .and_then(|r| verify_key_rotation(&r))
+        else {
+            skipped += 1;
+            continue;
+        };
+        let slot = (rotation.app_id.clone(), rotation.version);
+        if let Some(seen) = rotation_versions.get(&slot) {
+            if seen != &rotation {
+                return Err(format!(
+                    "registry list has two key rotations of {} with version {}",
+                    rotation.app_id, rotation.version
+                ));
+            }
+            continue;
+        }
+        rotation_versions.insert(slot, rotation.clone());
+        key_rotations.push(rotation);
+    }
+    for revocation in &doc.revocations {
         verify_revocation(revocation, channel, api_version)?;
     }
+    let mut apps = Vec::with_capacity(doc.apps.len());
     let mut seen_apps = HashSet::new();
-    for entry in &list.apps {
-        if !seen_apps.insert(entry.app_id.clone()) {
-            return Err("registry list has an invalid or duplicate app entry".into());
+    for entry in read_entries(doc.apps, channel, api_version, &mut skipped) {
+        if seen_apps.insert(entry.app_id.clone()) {
+            apps.push(entry);
+        } else {
+            skipped += 1;
         }
-        validate_entry_fields(entry, channel, api_version)?;
-        verify_entry(entry)?;
     }
+    let mut releases = Vec::with_capacity(doc.releases.len());
     let mut seen_releases = HashSet::new();
-    for entry in &list.releases {
-        if !seen_apps.contains(&entry.app_id) {
-            return Err("release history names an unlisted app".into());
+    for entry in read_entries(doc.releases, channel, api_version, &mut skipped) {
+        if seen_apps.contains(&entry.app_id)
+            && seen_releases.insert((entry.app_id.clone(), entry.app_version.clone()))
+        {
+            releases.push(entry);
+        } else {
+            skipped += 1;
         }
-        if !seen_releases.insert((entry.app_id.clone(), entry.app_version.clone())) {
-            return Err("registry release history contains duplicate versions".into());
-        }
-        validate_entry_fields(entry, channel, api_version)?;
-        verify_entry(entry)?;
     }
-    check_release_identities(&list.apps, &list.releases)?;
-    list.tarballs = decode_v2_tarballs(&list.tarballs, &list.apps, &list.releases)?;
+    check_release_identities(&apps, &releases)?;
+    let mut tarballs = BTreeMap::new();
+    for (key, meta) in doc.tarballs {
+        match serde_json::from_value::<RegistryTarballMeta>(meta) {
+            Ok(meta) => {
+                tarballs.insert(key, meta);
+            }
+            Err(_) => skipped += 1,
+        }
+    }
+    let tarballs = decode_tarballs(&tarballs, &apps, &releases, &mut skipped);
     Ok(LoadedInterfaceList {
-        list,
-        incompatible: Vec::new(),
+        list: InterfaceList {
+            channel: doc.channel,
+            api_version: doc.api_version,
+            generated_at: doc.generated_at,
+            expires_at: doc.expires_at,
+            environment: doc.environment,
+            seq: doc.seq,
+            apps,
+            releases,
+            tarballs,
+            revocations: doc.revocations,
+            key_rotations,
+        },
+        skipped,
     })
 }
 
