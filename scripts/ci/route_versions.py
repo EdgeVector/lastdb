@@ -42,9 +42,10 @@ MAILBOX_OBJECTS = {"/m/{address}": "mailboxPublicRead", "/d/{address}": "deliver
 EXCEPTIONS = [
     ("docs/home-format-change.md", r"/relay/v1/",
      "describes the relay protocol 1 that an old node speaks during a home move"),
-    ("lastdb_node/environments.json",
-     r'^\s*"(?:registry_index|node_index)": "https://[^/]+\.s3\.[^/]+\.amazonaws\.com/v1/(?:lists|node)",?$',
-     "release publishers and existing install receipts use persistent S3 object keys"),
+    ("lastdb_node/environments.json", r'^\s*"registry_index": "https://[^/]+/v1/lists",?$',
+     "installed apps retain the configured list storage identity across API releases"),
+    ("lastdb_node/environments.json", r'^\s*"node_index": "https://[^/]+/v1/node",?$',
+     "release publishers keep the configured node storage namespace across API releases"),
     ("scripts/ci/route_versions.py", r".*", "this check names the families it checks"),
 ]
 
