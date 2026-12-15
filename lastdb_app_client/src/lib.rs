@@ -1,6 +1,10 @@
 //! A blocking client for the LastDB API over the node's Unix socket. The Rust twin of
 //! `@lastdb/app-sdk`.
 //!
+//! Pin `lastdb_app_client = "=5.4.0"` under `[dependencies]` in `Cargo.toml`.
+//! If a write returns [`ErrorCode::NeedsUpgrade`], prompt the user to upgrade LastDB
+//! before retrying it.
+//!
 //! The client is generated from the contract at build time: `build.rs` reads the app and owner
 //! OpenAPI documents of `contracts/lastdb_api` and writes `$OUT_DIR/generated.rs`, with one
 //! method for each route of the app socket and the owner socket and one for each action of `/app/x/databases` and
