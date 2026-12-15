@@ -50,7 +50,7 @@ const { BusyError, LastDbClient, TooLargeError, connectApp } = await import(
 const parentApp = process.env.LASTDB_APP;
 const childApp = process.env.TS_SDK_CHILD_APP;
 const schema = process.env.TS_SDK_SCHEMA;
-const readA = (client) => client.read({ reads: [{ schema, key: { hash: 'child-k' } }] });
+const readA = (client) => client.read({ reads: [{ kind: 'key', schema, key: { hash: 'child-k' } }] });
 
 assert.equal(parentApp, process.env.TS_SDK_APP_ID);
 const parent = connectApp();

@@ -144,7 +144,8 @@ class App:
         """
         got, reply = self.post(path, body, app_id, unchecked)
         error = reply.get("error") if isinstance(reply, dict) else None
-        require(got == status and isinstance(error, dict) and set(reply) == {"error"} and error.get("code") == code
+        require(got == status and isinstance(error, dict) and set(reply) == {"kind", "error"} and reply["kind"] == "error"
+                and error.get("code") == code
                 and isinstance(error.get("message"), str) and error["message"]
                 and isinstance(error.get("retryable"), bool)
                 and set(error) <= {"code", "message", "retryable", "retry_after_ms", "request_id",
