@@ -84,7 +84,7 @@ def main():
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     os.environ["LASTDB_RELAY_HTTP_METRICS_FILE"] = str(args.metrics_prefix)
-    members = [Member(name, args, args.output) for name in ("publisher", "receiver")]
+    members = [Member(name, args, args.output) for name in ("owner", "receiver")]
     pub, receiver = members
     relay = type("DeployedRelay", (), {"url": args.relay_url.rstrip("/"), "deployed": True})()
     proposals, outcomes, failure, cleanup_failure = {}, {}, None, None

@@ -321,7 +321,7 @@ def main():
         raise SystemExit("this product operation requires an isolated loopback CI runner")
     args.relay = SimpleNamespace(url=args.relay_url.rstrip("/"), deployed=False)
     nodes = [Member(name, args, Path(args.output)) for name in (
-        "publisher-org", "writer-a", "writer-b", "reader", "restored-reader",
+        "owner-org", "writer-a", "writer-b", "reader", "restored-reader",
         "joined-writer", "expiring-writer",
     )]
     try:

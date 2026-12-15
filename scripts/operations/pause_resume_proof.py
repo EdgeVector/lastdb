@@ -244,7 +244,7 @@ def prove_member(args, relay, out):
     def member(name, daemon):
         return Member(name, SimpleNamespace(cli=args.cli, relay_url=relay.url, daemon=daemon, revision=args.revision), out)
 
-    owner, v, w = member("publisher-org", args.daemon), member("writer-v", args.daemon), member("writer-w", args.proof_daemon)
+    owner, v, w = member("owner-org", args.daemon), member("writer-v", args.daemon), member("writer-w", args.proof_daemon)
     nodes = (owner, v, w)
     reading = ExitStack()
     try:
