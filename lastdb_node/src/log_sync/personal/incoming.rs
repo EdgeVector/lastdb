@@ -289,7 +289,6 @@ async fn wait_at(
     unknown: String,
     applied: &mut Applied,
 ) -> Result<(), String> {
-    hold::keep(ctx, &cursor.name, entry).await?;
     let database = cursor.reader.writer == ctx.publisher_hex;
     tracing::info!(
         target: "lastdbd::log_sync",
@@ -308,7 +307,11 @@ async fn wait_at(
         database,
         needs: entry.needs_newer(),
     });
-    Ok(())
+    // Stop signing as soon as we see an owner frame, even if saving it fails.
+    if database {
+        hold::note(ctx, &applied.held);
+    }
+    hold::keep(ctx, &cursor.name, entry).await
 }
 
 /// Mark a stream that carried an entry that is damage: one of a known label that is not valid.

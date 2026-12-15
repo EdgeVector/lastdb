@@ -9,7 +9,6 @@
 use super::{read_err, Metadata};
 use crate::schema::types::{LogRow, SchemaError};
 use lastdb_model::kind_partition::exact_prefix_bounds;
-use lastdb_model::record_value::MAX_RECORD_BYTES;
 
 type Res<T = ()> = Result<T, SchemaError>;
 
@@ -74,18 +73,10 @@ impl Metadata {
     }
 
     /// Stage puts and deletes of signed-log rows in the current scope.
+    /// Values can include entire signed frames. The store enforces its value limit here.
     pub(crate) async fn stage_signed_log_rows(&self, rows: &[LogRow]) -> Res {
-        let mut staged = Vec::new();
+        let mut staged = Vec::with_capacity(rows.len());
         for row in rows {
-            if row
-                .value
-                .as_ref()
-                .is_some_and(|value| value.len() > MAX_RECORD_BYTES)
-            {
-                return Err(SchemaError::InvalidData(format!(
-                    "a signed-log row holds at most {MAX_RECORD_BYTES} bytes"
-                )));
-            }
             staged.push((row_key(&row.key)?, row.value.clone()));
         }
         if staged.is_empty() {

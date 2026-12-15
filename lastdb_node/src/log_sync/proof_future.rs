@@ -138,8 +138,9 @@ async fn author(host: &Host, database_id: &str) -> Result<Authored, ChainError> 
     };
     let key = &target.identity.signing_key;
     chain_author::author_publisher(&target, &[], &[], |ctx| {
-        mutation_log::author_proof_future(&ctx, key, b"a change of a newer LastDB".to_vec())
-            .map_err(|_| ChainError::Unconfirmed)
+        // The older daemon must keep a whole frame even when its body exceeds one record.
+        let body = vec![b'x'; disk_format::versions::MAX_RECORD_BYTES + 1];
+        mutation_log::author_proof_future(&ctx, key, body).map_err(|_| ChainError::Unconfirmed)
     })
     .await
 }

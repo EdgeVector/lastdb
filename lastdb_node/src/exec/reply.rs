@@ -123,7 +123,10 @@ impl HostError {
         host: &crate::host::Host,
         database_id: &str,
     ) -> Result<(), Self> {
-        match crate::log_sync::write_refusal(host, database_id).await {
+        match crate::log_sync::write_refusal(host, database_id)
+            .await
+            .map_err(Self::internal)?
+        {
             Some(unknown) => Err(Self::new(
                 ErrorCode::NeedsUpgrade,
                 crate::database_author::paused_refusal(&unknown),

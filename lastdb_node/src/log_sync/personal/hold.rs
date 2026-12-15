@@ -27,7 +27,8 @@ use super::{body, snapshot_erase, Ctx, SyncDatabase};
 use crate::host::Host;
 
 const HELD: &str = disk_format::kv::SIGNED_LOG_SHARE_HELD_PREFIX;
-const PAGE: usize = 1000;
+// A held row can carry a whole relay segment's worth of bytes. Read a few streams at a time.
+const PAGE: usize = 4;
 
 /// One stream that waits at a frame this build does not understand.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,9 +109,7 @@ fn key(stream: &str) -> String {
     format!("{HELD}{stream}")
 }
 
-/// Keep the frame of `entry`, the entry after the head row of `stream`. A frame too large for
-/// a row stays on the relay only; the stream waits at it all the same, from the read of each
-/// turn.
+/// Keep the exact frame after the head of `stream` so the pause survives an offline restart.
 pub(super) async fn keep(ctx: &Ctx<'_>, stream: &str, entry: &SignedEntry) -> Result<(), String> {
     let manager = ctx.store.mutation_manager();
     let key = key(stream);
@@ -125,16 +124,10 @@ pub(super) async fn keep(ctx: &Ctx<'_>, stream: &str, entry: &SignedEntry) -> Re
         key,
         value: Some(entry.frame().to_vec()),
     };
-    if let Err(error) = manager.stage_signed_log_rows(&[row]).await {
-        tracing::warn!(
-            target: "lastdbd::log_sync",
-            %stream,
-            seq = entry.header().writer_seq,
-            %error,
-            "a frame this LastDB does not understand was not kept; the relay holds it"
-        );
-    }
-    Ok(())
+    manager
+        .stage_signed_log_rows(&[row])
+        .await
+        .map_err(|error| format!("the frame of {stream} could not be kept: {error}"))
 }
 
 /// The streams of the database that wait, recomputed from the kept frames and the head rows.
@@ -160,7 +153,8 @@ pub(in crate::log_sync) async fn held(ctx: &Ctx<'_>) -> Result<Vec<Held>, String
 /// rows a build that understands them has passed. It writes nothing.
 async fn scan(ctx: &Ctx<'_>) -> Result<(Vec<Held>, Vec<String>), String> {
     let manager = ctx.store.mutation_manager();
-    let mut rows = Vec::new();
+    let mut found = Vec::new();
+    let mut passed = Vec::new();
     let mut after: Option<String> = None;
     loop {
         let page = manager
@@ -169,29 +163,37 @@ async fn scan(ctx: &Ctx<'_>) -> Result<(Vec<Held>, Vec<String>), String> {
             .map_err(|error| format!("the kept frames could not be read: {error}"))?;
         let full = page.len() == PAGE;
         after = page.last().map(|(key, _)| key.clone());
-        rows.extend(page);
+        if page.is_empty() {
+            break;
+        }
+        scan_page(ctx, page, &mut found, &mut passed).await?;
         if !full {
             break;
         }
     }
-    if rows.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
-    }
+    Ok((found, passed))
+}
+
+/// Batch the head lookups for this page and release its frame bytes before reading the next.
+async fn scan_page(
+    ctx: &Ctx<'_>,
+    rows: Vec<(String, Vec<u8>)>,
+    found: &mut Vec<Held>,
+    passed: &mut Vec<String>,
+) -> Result<(), String> {
     let names: Vec<String> = rows
         .iter()
         .map(|(key, _)| key.strip_prefix(HELD).unwrap_or(key).to_owned())
         .collect();
-    let heads = manager
+    let heads = ctx
+        .store
+        .mutation_manager()
         .replay_stream_heads(&names)
         .await
         .map_err(|error| format!("the stream heads could not be read: {error}"))?;
-    let mut found = Vec::new();
-    let mut passed = Vec::new();
     for (((row_key, frame), stream), head) in rows.into_iter().zip(names).zip(heads) {
-        let Ok(entry) = SignedEntry::from_frame(&frame) else {
-            passed.push(row_key);
-            continue;
-        };
+        let entry = SignedEntry::from_frame(&frame)
+            .map_err(|error| format!("the kept frame of {stream} is invalid: {error}"))?;
         let header = entry.header();
         let (at, hash) = head.as_ref().map_or_else(
             || (0, mutation_log::Hex32::ZERO.to_hex()),
@@ -213,7 +215,7 @@ async fn scan(ctx: &Ctx<'_>) -> Result<(Vec<Held>, Vec<String>), String> {
             needs: entry.needs_newer(),
         });
     }
-    Ok((found, passed))
+    Ok(())
 }
 
 /// The wait that makes this device refuse local writes to the database, if one of `held` is
@@ -253,10 +255,15 @@ async fn derive(host: &Host, database_id: &str) -> Result<(), String> {
 /// write asks here before it starts. The answer of the last turn is used; before the first
 /// turn of this process it is derived from the kept frames, so it holds with no relay in
 /// reach. A store with no author keeps no signed log and never waits.
-pub(crate) async fn write_refusal(host: &Host, database_id: &str) -> Option<String> {
-    let author = crate::database_author::of(&host.home, database_id)?;
+pub(crate) async fn write_refusal(
+    host: &Host,
+    database_id: &str,
+) -> Result<Option<String>, String> {
+    let Some(author) = crate::database_author::of(&host.home, database_id) else {
+        return Ok(None);
+    };
     if author.pause_derived() {
-        return author.paused_at();
+        return Ok(author.paused_at());
     }
     if let Err(error) = Box::pin(derive(host, database_id)).await {
         tracing::warn!(
@@ -265,10 +272,10 @@ pub(crate) async fn write_refusal(host: &Host, database_id: &str) -> Option<Stri
             %error,
             "the kept frames of a database could not be read before a write"
         );
-        // The next turn derives it again.
-        author.set_paused(None);
+        // Leave the answer underived so the next write retries the read.
+        return Err("cannot check the database's held frames before a write".to_owned());
     }
-    author.paused_at()
+    Ok(author.paused_at())
 }
 
 /// Derive the wait of every open database when the node starts, before it serves.
