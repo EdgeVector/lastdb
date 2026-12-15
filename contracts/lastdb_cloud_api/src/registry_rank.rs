@@ -1,4 +1,4 @@
-//! Wire DTOs and path constants for signed app/schema rank documents (`v1/rank/*`).
+//! Wire DTOs and path constants for signed app/schema rank documents (`/v5/rank/*`).
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 /// the exact bytes of a [`RankDocumentDto`]. `api_version` is the app API version the
 /// rank is filed under. This is the object a node reads.
 pub const REGISTRY_SIGNED_RANK_PATH_TEMPLATE: &str =
-    "/v1/rank/{channel}/api/{api_version}/rank.signed.json";
+    cloud_path!("/rank/{channel}/api/{api_version}/rank.signed.json");
 /// Supported signed rank document grammar version.
 pub const RANK_DOCUMENT_VERSION: u32 = 1;
 
@@ -48,7 +48,7 @@ pub struct RankedSchemaDto {
 }
 
 /// Signed rank document: the payload of the bundle at
-/// `GET /v1/rank/{channel}/api/{api_version}/rank.signed.json`. `api_version` is the
+/// `GET /v5/rank/{channel}/api/{api_version}/rank.signed.json`. `api_version` is the
 /// app API version it is filed under; a reader refuses a document that states
 /// another one than it asked for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

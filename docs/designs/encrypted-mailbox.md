@@ -56,8 +56,8 @@ The cloud binds address, size and SHA-256 to the upload reservation. Identical
 retries can obtain a renewed upload URL without a second charge; changed bytes
 conflict. Presigned URL validity cannot exceed the original permission deadline.
 
-The service retains its deployed transport paths: `/mailbox/v1/upload`,
-`/mailbox/v1/voucher`, and the legacy-named `/mailbox/v1/invite-upload` alias for
+The Cloud contract defines `/mailbox/v5/upload`,
+`/mailbox/v5/voucher`, and the legacy-named `/mailbox/v5/invite-upload` alias for
 opaque voucher uploads. That path name and the voucher hash domain remain stable;
 neither gives LastDB Cloud knowledge of an invitation. The canonical transport fields
 and bounds are in [lastdb_cloud_api](../../contracts/lastdb_cloud_api/src/mailbox.rs).

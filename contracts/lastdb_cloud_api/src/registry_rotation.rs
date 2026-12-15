@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Rotate app root publisher key endpoint template (`POST`).
-pub const REGISTRY_APP_ROTATE_KEY_PATH_TEMPLATE: &str = "/v1/apps/{app_id}/rotate-key";
+pub const REGISTRY_APP_ROTATE_KEY_PATH_TEMPLATE: &str = cloud_path!("/apps/{app_id}/rotate-key");
 /// Domain tag signed by the old root publisher key to authorize a rotation to a new key.
 pub const APP_KEY_ROTATION_KIND: &str = "lastdb:app-key-rotation:v1";
 
@@ -33,7 +33,7 @@ pub struct SignedAppKeyRotation {
     pub rotated_at: String,
 }
 
-/// Request body for `POST /v1/apps/{app_id}/rotate-key`.
+/// Request body for `POST /v5/apps/{app_id}/rotate-key`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -44,7 +44,7 @@ pub struct RotateAppKeyRequest {
     pub old_sig: String,
 }
 
-/// 2xx response body for `POST /v1/apps/{app_id}/rotate-key`.
+/// 2xx response body for `POST /v5/apps/{app_id}/rotate-key`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]

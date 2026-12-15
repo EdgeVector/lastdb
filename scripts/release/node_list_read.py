@@ -80,10 +80,13 @@ def node_index(env):
     if data.get("node_index"):
         return data["node_index"].rstrip("/")
     base = data["registry_index"].rstrip("/")
-    source = _contract.SIGNED_OBJECTS["registrySignedReleaseList"][0]
-    if not base.endswith(source):
-        raise ListError(f"registry_index does not end in {source}, so node_index cannot be derived")
-    return base[: -len(source)] + _contract.SIGNED_OBJECTS["nodeList"][0]
+    # Releases are published to the configured storage namespace. Only the
+    # collection name changes when deriving its sibling node object directory.
+    root, _, collection = base.rpartition("/")
+    source = _contract.SIGNED_OBJECTS["registrySignedReleaseList"][0].rsplit("/", 1)[1]
+    if not root or collection != source:
+        raise ListError(f"registry_index does not end in /{source}, so node_index cannot be derived")
+    return root + "/" + _contract.SIGNED_OBJECTS["nodeList"][0].rsplit("/", 1)[1]
 
 
 def pinned_keys(env, extra=()):

@@ -190,7 +190,13 @@ def load_cloud_contract():
     schemas = {}
     merge_schemas(schemas, document, "cloud")
     objects = {}
+    paths = {}
     for path, methods in document["paths"].items():
+        for method, operation in methods.items():
+            name = operation.get("operationId")
+            if not name or name in paths:
+                fail(f"{method} {path}", f"missing or duplicate Cloud operationId {name!r}")
+            paths[name] = path
         operation = methods.get("get", {})
         name = operation.get("operationId")
         if name not in {"nodeList", "nodeListSig", "registrySignedReleaseList"}:
@@ -202,7 +208,7 @@ def load_cloud_contract():
         objects[name] = (base, marker[1:] + rest, success[0])
     if len(objects) != 3:
         fail("cloud", "missing signed object route")
-    return schemas, objects
+    return schemas, objects, paths
 
 
 def contract(documents):
@@ -234,7 +240,7 @@ def contract(documents):
         for name in names:
             if name is not None and name not in schemas:
                 fail(operation_id, f"names unknown component {name}")
-    cloud_schemas, objects = load_cloud_contract()
+    cloud_schemas, objects, cloud_paths = load_cloud_contract()
     list_required, list_optional = object_key_sets(cloud_schemas, "NodeList")
     entry_required, entry_optional = object_key_sets(cloud_schemas, "Release")
     envelope_required, envelope_optional = object_key_sets(cloud_schemas, "IndexSignatureEnvelope")
@@ -243,6 +249,7 @@ def contract(documents):
     if envelope_optional or binary_optional or rollout_optional:
         fail("cloud", "IndexSignatureEnvelope, Binary, and Rollout must have no optional fields")
     return {
+        "CLOUD_PATHS": cloud_paths,
         "SIGNED_OBJECTS": objects,
         "ERROR_HTTP_STATUS": documents["app"]["x-lastdb-error-http-status"],
         "API_VERSION": int(versions["owner"]),

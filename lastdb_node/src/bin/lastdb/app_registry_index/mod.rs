@@ -198,7 +198,7 @@ impl IndexLocation {
         }
         if raw.starts_with("http://") || raw.starts_with("https://") {
             return Ok(Self::Url {
-                base: raw.to_string(),
+                base: lastdb_node::profile::endpoints::registry_list_identity_url(raw)?,
                 locator: None,
             });
         }

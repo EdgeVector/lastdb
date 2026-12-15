@@ -45,6 +45,64 @@ pub fn registry_api_url_for(env: Environment) -> &'static str {
     }
 }
 
+fn registry_request_base_for(env: Environment, path: &str) -> Result<String, String> {
+    let base = registry_api_url_for(env).trim_end_matches('/');
+    if base.is_empty() {
+        return Err(dev_setting_not_configured(env, "registry API URL"));
+    }
+    if !base.starts_with("https://") {
+        return Err("registry API URL must use HTTPS".into());
+    }
+    Ok(format!("{base}{path}"))
+}
+
+fn registry_list_api_base_for(env: Environment) -> String {
+    let base = registry_api_url_for(env).trim_end_matches('/');
+    if base.is_empty() {
+        return String::new();
+    }
+    format!("{base}{}", lastdb_cloud_api::registry::list_base_path())
+}
+
+/// Keep official API list URLs on the existing receipt, cache, and tarball identity.
+pub fn registry_list_identity_url(index_url: &str) -> Result<String, String> {
+    let Some((env, prefix, ListOrigin::Api)) = registry_list_location(index_url) else {
+        return Ok(index_url.to_owned());
+    };
+    let identity = registry_index_url_for(env).trim_end_matches('/');
+    if identity.is_empty() {
+        return Err(dev_setting_not_configured(env, "registry index URL"));
+    }
+    Ok(match prefix {
+        Some(prefix) => format!("{identity}/private/{prefix}"),
+        None => identity.to_owned(),
+    })
+}
+
+/// Fetch stock lists through the current API without changing their stored source identity.
+/// Explicit mirrors retain their configured address.
+pub fn registry_list_request_base(index_url: &str) -> Result<String, String> {
+    let Some((env, prefix, _)) = registry_list_location(index_url) else {
+        return Ok(index_url.trim_end_matches('/').to_owned());
+    };
+    let path = if let Some(prefix) = prefix {
+        lastdb_cloud_api::registry::private_list_base_path(prefix)
+    } else {
+        lastdb_cloud_api::registry::list_base_path().to_owned()
+    };
+    registry_request_base_for(env, &path)
+}
+
+/// Current signed rank endpoint; the configured object index remains its storage identity.
+pub fn registry_rank_request_base_for(env: Environment) -> Result<String, String> {
+    registry_request_base_for(env, lastdb_cloud_api::registry::rank_base_path())
+}
+
+/// Current signed node list endpoint, independent of its persistent object-store keys.
+pub fn node_list_request_base_for(env: Environment) -> Result<String, String> {
+    registry_request_base_for(env, lastdb_cloud_api::node_release::node_base_path())
+}
+
 #[must_use]
 pub fn registry_list_key_for(env: Environment) -> &'static str {
     match env {
@@ -100,33 +158,48 @@ pub fn environment_for_registry_api_url(api_url: &str) -> Option<Environment> {
         .flatten()
 }
 
-#[must_use]
-pub fn private_list_prefix_for(index_url: &str) -> Option<(Environment, &str)> {
+enum ListOrigin {
+    Storage,
+    Api,
+}
+
+/// Both official URL forms identify the same signed list. Only an exact base
+/// or a validated private suffix can select the environment's pinned key.
+fn registry_list_location(index_url: &str) -> Option<(Environment, Option<&str>, ListOrigin)> {
     let trimmed_raw = index_url.trim().trim_end_matches('/');
     let norm_url =
         super::url_norm::normalize_http_url(trimmed_raw).unwrap_or_else(|| trimmed_raw.to_owned());
     for env in [Environment::Prod, Environment::Dev] {
-        let raw_base = registry_index_url_for(env).trim().trim_end_matches('/');
-        if raw_base.is_empty() {
-            continue;
-        }
-        let norm_base =
-            super::url_norm::normalize_http_url(raw_base).unwrap_or_else(|| raw_base.to_owned());
-        let Some(prefix) = norm_url
-            .strip_prefix(&norm_base)
-            .and_then(|s| s.strip_prefix("/private/"))
-        else {
-            continue;
-        };
-        if prefix.len() == 32
-            && prefix
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
-            let start = trimmed_raw.len().checked_sub(prefix.len())?;
-            let raw_slice = trimmed_raw.get(start..)?;
-            if raw_slice.eq_ignore_ascii_case(prefix) && raw_slice == prefix {
-                return Some((env, raw_slice));
+        let api_base = registry_list_api_base_for(env);
+        for (base, origin) in [
+            (registry_index_url_for(env), ListOrigin::Storage),
+            (api_base.as_str(), ListOrigin::Api),
+        ] {
+            let raw_base = base.trim().trim_end_matches('/');
+            if raw_base.is_empty() {
+                continue;
+            }
+            if matches_base(raw_base, trimmed_raw) {
+                return Some((env, None, origin));
+            }
+            let norm_base = super::url_norm::normalize_http_url(raw_base)
+                .unwrap_or_else(|| raw_base.to_owned());
+            let Some(prefix) = norm_url
+                .strip_prefix(&norm_base)
+                .and_then(|s| s.strip_prefix("/private/"))
+            else {
+                continue;
+            };
+            if prefix.len() == 32
+                && prefix
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
+                let start = trimmed_raw.len().checked_sub(prefix.len())?;
+                let raw_slice = trimmed_raw.get(start..)?;
+                if raw_slice == prefix {
+                    return Some((env, Some(raw_slice), origin));
+                }
             }
         }
     }
@@ -134,15 +207,14 @@ pub fn private_list_prefix_for(index_url: &str) -> Option<(Environment, &str)> {
 }
 
 #[must_use]
+pub fn private_list_prefix_for(index_url: &str) -> Option<(Environment, &str)> {
+    let (env, prefix, _) = registry_list_location(index_url)?;
+    prefix.map(|prefix| (env, prefix))
+}
+
+#[must_use]
 pub fn environment_for_registry_index_url(index_url: &str) -> Option<Environment> {
-    let url = index_url.trim().trim_end_matches('/');
-    if url.is_empty() {
-        return None;
-    }
-    [Environment::Prod, Environment::Dev]
-        .into_iter()
-        .find(|e| matches_base(registry_index_url_for(*e), url))
-        .or_else(|| private_list_prefix_for(url).map(|(env, _)| env))
+    registry_list_location(index_url).map(|(env, _, _)| env)
 }
 
 impl Environment {

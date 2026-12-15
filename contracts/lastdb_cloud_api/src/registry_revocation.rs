@@ -63,7 +63,7 @@ pub struct AppRevocationStatement {
     pub revoked_at: String,
 }
 
-/// Root-signed revocation statement carried in `POST /v1/apps/{app_id}/revoke`
+/// Root-signed revocation statement carried in `POST /v5/apps/{app_id}/revoke`
 /// and in top-level `revocations` on `list_version: 2` catalogues.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -74,7 +74,7 @@ pub struct SignedAppRevocation {
     pub sig: String,
 }
 
-/// 2xx response body for `POST /v1/apps/{app_id}/revoke`.
+/// 2xx response body for `POST /v5/apps/{app_id}/revoke`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]

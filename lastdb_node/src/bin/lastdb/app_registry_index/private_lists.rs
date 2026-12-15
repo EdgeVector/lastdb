@@ -3,7 +3,7 @@
 //!
 //! Install receipts and CLI output record the non-secret
 //! `private:<env>:<account>:<app_id>` locator instead of persisting raw
-//! `/v1/lists/private/<32-hex>` URLs.
+//! private list URLs containing the 32-hex prefix.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};

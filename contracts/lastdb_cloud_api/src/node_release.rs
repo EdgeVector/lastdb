@@ -1,11 +1,20 @@
-//! Canonical signed node release list contract (`GET /v1/node/{channel}/{target}.json`).
+//! Canonical signed node release list contract (`GET /v5/node/{channel}/{target}.json`).
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Signed node release list path template (`GET`, paired with `.sig`).
-pub const NODE_LIST_PATH_TEMPLATE: &str = "/v1/node/{channel}/{target}.json";
+pub const NODE_LIST_PATH_TEMPLATE: &str = cloud_path!("/node/{channel}/{target}.json");
+/// Detached signature for the signed node release list.
+pub const NODE_LIST_SIG_PATH_TEMPLATE: &str = cloud_path!("/node/{channel}/{target}.json.sig");
+
+/// Node release endpoint relative to the registry origin.
+#[must_use]
+pub fn node_base_path() -> &'static str {
+    crate::route::bundle_parts(NODE_LIST_PATH_TEMPLATE).0
+}
+
 /// Object keys relative to the configured node index, in list and signature order.
 #[must_use]
 pub fn list_object_paths(channel: &str, target: &str) -> (String, String) {
@@ -32,7 +41,7 @@ pub const NODE_TARGETS: [&str; 3] = [
     "aarch64-unknown-linux-gnu",
 ];
 
-/// Signed node release list served at `GET /v1/node/{channel}/{target}.json`.
+/// Signed node release list served at `GET /v5/node/{channel}/{target}.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]

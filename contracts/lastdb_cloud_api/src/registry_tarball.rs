@@ -1,4 +1,4 @@
-//! Wire DTOs and constants for mirrored app source tarballs (`POST /v1/apps/{app_id}/tarballs`).
+//! Wire DTOs and constants for mirrored app source tarballs (`POST /v5/apps/{app_id}/tarballs`).
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::registry::PublisherDelegation;
 
 /// Upload immutable source tarball endpoint template (`POST`).
-pub const REGISTRY_APP_TARBALLS_PATH_TEMPLATE: &str = "/v1/apps/{app_id}/tarballs";
+pub const REGISTRY_APP_TARBALLS_PATH_TEMPLATE: &str = cloud_path!("/apps/{app_id}/tarballs");
 /// Largest gzipped source tarball mirrored by the registry (5 MiB).
 pub const MAX_APP_TARBALL_BYTES: usize = 5 * 1024 * 1024;
 /// Largest uncompressed source tree accepted inside a mirrored tarball (32 MiB).
@@ -53,7 +53,7 @@ fn tarball_size<'de, D: serde::Deserializer<'de>>(de: D) -> Result<u64, D::Error
     }
 }
 
-/// Request body for `POST /v1/apps/{app_id}/tarballs`.
+/// Request body for `POST /v5/apps/{app_id}/tarballs`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -85,7 +85,7 @@ pub struct UploadTarballRequest {
     pub publisher_sig: String,
 }
 
-/// 2xx response body for `POST /v1/apps/{app_id}/tarballs`.
+/// 2xx response body for `POST /v5/apps/{app_id}/tarballs`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]

@@ -7,7 +7,9 @@ use std::time::Duration;
 use app_identity_crypto::{key_id, verifying_key_from_base64, VerifyingKey};
 use base64::Engine as _;
 use lastdb_cloud_api::registry::IndexSignatureEnvelope as Envelope;
-use lastdb_node::profile::endpoints::{node_index_url_for, node_release_keys_for, Environment};
+use lastdb_node::profile::endpoints::{
+    node_list_request_base_for, node_release_keys_for, Environment,
+};
 
 use super::list::{host_target, NodeList};
 use super::state::Paths;
@@ -199,16 +201,7 @@ pub(super) fn load_channel_list(
     target: &str,
 ) -> Result<NodeList, ListError> {
     let keys = pinned_keys(env).map_err(ListError::Refused)?;
-    let base = node_index_url_for(env).trim_end_matches('/').to_owned();
-    if !base.starts_with("https://") {
-        let message = "the release list URL must use HTTPS";
-        let message = if base.is_empty() {
-            lastdb_node::profile::endpoints::note_rejected_dev_config(env, message)
-        } else {
-            message.to_owned()
-        };
-        return Err(ListError::Refused(message));
-    }
+    let base = node_list_request_base_for(env).map_err(ListError::Refused)?;
     let mut mismatch = String::new();
     for attempt in 0..2 {
         if attempt > 0 {

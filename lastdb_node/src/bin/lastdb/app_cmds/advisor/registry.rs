@@ -154,14 +154,8 @@ impl RegistryClient {
     }
 
     fn rank_base(&self) -> Result<String, String> {
-        let index = self.index_base()?;
-        let Some(root) = index.strip_suffix(lastdb_cloud_api::registry::list_base_path()) else {
-            return Err(format!("invalid registry list endpoint: {index}"));
-        };
-        Ok(format!(
-            "{root}{}",
-            lastdb_cloud_api::registry::rank_base_path()
-        ))
+        self.index_base()?;
+        lastdb_node::profile::endpoints::registry_rank_request_base_for(self.environment)
     }
 
     /// Fetch and verify `{channel}/api/{APP_API_VERSION}/releases.signed.json`.
@@ -174,7 +168,9 @@ impl RegistryClient {
     pub(crate) fn load_list_with_descriptions(
         &self,
     ) -> Result<(InterfaceList, BTreeMap<String, String>), String> {
-        let (trust, base) = (self.trust_key()?, self.index_base()?);
+        let trust = self.trust_key()?;
+        let base =
+            lastdb_node::profile::endpoints::registry_list_request_base(&self.index_base()?)?;
         let api = lastdb_api::APP_API_VERSION;
         let bundle_url = format!(
             "{base}/{}",

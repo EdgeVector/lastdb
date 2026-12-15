@@ -21,7 +21,7 @@ use crate::mailbox::{
     MailboxInviteUploadRequest, MailboxUploadRequest, MailboxUploadResponse, MailboxVoucherRequest,
     MailboxVoucherResponse, MAILBOX_INVITE_UPLOAD_PATH, MAILBOX_UPLOAD_PATH, MAILBOX_VOUCHER_PATH,
 };
-use crate::node_release::{NodeList, NODE_LIST_PATH_TEMPLATE};
+use crate::node_release::{NodeList, NODE_LIST_PATH_TEMPLATE, NODE_LIST_SIG_PATH_TEMPLATE};
 use crate::registry::{
     IndexSignatureEnvelope, OwnerAppResponse, PublishAppRequest, PublishAppResponse,
     RegistryHealthResponse, RotateAppKeyRequest, RotateAppKeyResponse, SignedAppRevocation,
@@ -180,7 +180,7 @@ cloud_routes! {
         responses ["200": "Fetch signed LastDB node release list" => ResponseBody::Json("NodeList"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],
         contract_only false, mailbox_origin false,
         "Fetch signed LastDB node release list";
-    NodeListSigRoute: Get "/v1/node/{channel}/{target}.json.sig", "nodeListSig",
+    NodeListSigRoute: Get NODE_LIST_SIG_PATH_TEMPLATE, "nodeListSig",
         None(NoRequest) => IndexSignatureEnvelope, auth None, path_params [NODE_CHANNEL, TARGET],
         responses ["200": "Fetch Ed25519 signature envelope for node release list" => ResponseBody::Json("IndexSignatureEnvelope"), "403": "Object absent or inaccessible" => EMPTY, "404": "Object absent" => EMPTY],
         contract_only false, mailbox_origin false,

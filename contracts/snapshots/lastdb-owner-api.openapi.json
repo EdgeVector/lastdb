@@ -5818,7 +5818,7 @@
       },
       "OwnerAppInterface": {
         "additionalProperties": false,
-        "description": "One listed interface row returned by `GET /v1/apps/{app_id}`.",
+        "description": "One listed interface row returned by `GET /v5/apps/{app_id}`.",
         "properties": {
           "api_version": {
             "minimum": 0,
@@ -5852,7 +5852,7 @@
       },
       "OwnerAppTarball": {
         "additionalProperties": false,
-        "description": "One mirrored source tarball row returned by `GET /v1/apps/{app_id}`.",
+        "description": "One mirrored source tarball row returned by `GET /v5/apps/{app_id}`.",
         "properties": {
           "sha": {
             "type": "string"
@@ -6124,7 +6124,7 @@
       },
       "PublishAppRequest": {
         "additionalProperties": false,
-        "description": "Request body for `POST /v1/apps`.",
+        "description": "Request body for `POST /v5/apps`.",
         "properties": {
           "access": {
             "oneOf": [
@@ -7471,7 +7471,7 @@
       },
       "SignedAppRevocation": {
         "additionalProperties": false,
-        "description": "Root-signed revocation statement carried in `POST /v1/apps/{app_id}/revoke`\nand in top-level `revocations` on `list_version: 2` catalogues.",
+        "description": "Root-signed revocation statement carried in `POST /v5/apps/{app_id}/revoke`\nand in top-level `revocations` on `list_version: 2` catalogues.",
         "properties": {
           "sig": {
             "type": "string"

@@ -103,7 +103,16 @@ from its contract's version, which is written once, in a macro of the contract c
 | App socket | `/app/v<APP_API_VERSION>/` | `app_api_version!` in `lastdb_api/src/version.rs` |
 | Owner socket | `/api/v<API_VERSION>/` (health included) | `owner_api_version!` in `lastdb_api/src/version.rs` |
 | Relay | `/relay/v<PROTOCOL>/` | `relay_protocol_version!` in `relay_protocol/src/lib.rs` |
-| Cloud API | `/v<CLOUD_API_VERSION>/`, `/mailbox/v<CLOUD_API_VERSION>/` (still `v1`: the move waits for LastDB Cloud and the registry) | `CLOUD_API_VERSION` in `lastdb_cloud_api/src/lib.rs` |
+| Cloud API | `/v<CLOUD_API_VERSION>/`, `/mailbox/v<CLOUD_API_VERSION>/` | `cloud_api_version!` in `lastdb_cloud_api/src/lib.rs` |
+
+Cloud and the registry accept the previous paths for released clients and existing
+webhook registrations. Enable the new paths on both services before switching
+callers. Retire an old path once its callers have migrated. The registry serves
+signed lists, ranks and node releases from the same stored objects at either
+address. Storage keys and signed contents keep their own formats. In a catalogue
+URL, `{api_version}` still selects the app API supported by the listed releases.
+The two permanent object links `/m/{address}` and `/d/{address}` use the separate
+`mailbox_origin` and stay unchanged.
 
 `API_VERSION` was reset from 72 to 1 on 2026-12-15 and follows rule 2 since: it used to rise on
 every change, additions included. No version rises for an addition. `scripts/ci/route_versions.py`
@@ -139,8 +148,8 @@ keeps its ID and introduction version within a release line.
 | `contracts/lastdb_api/` | The LastDB wire format: every route of the app socket (`/app/v5/*`, `/app/v5/x/*`) and the owner socket (`/api/v1/health`, `/api/v1/*`, `/api/v1/databases/{database}/*`) as a marker type in `route.rs` (`ROUTES`), every request and reply body, the one `ErrorEnvelope`, the app manifest (`AppManifest`), the launch environment (`LaunchEnvironment`), versions, capabilities, extensions, and limits | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json`, `lastdb-api-surface.json` |
 | `contracts/relay_protocol/` | Relay protocol 5 (`/relay/v5/`), the one protocol, with paths generated from `ROUTES`, request and reply types, the request signature under the label `cloud.request`, binary log segments, bundle limits, `SnapshotManifest`, `StoredRow` and trim/drop rules. | `lastdb-cloud-relay.openapi.json` |
 | `contracts/mutation_log/` | The signed log entry: a frame (`frame.rs`, `SignedEntry::from_frame`), read as the exact bytes its writer signed and never encoded again, a frame of an unknown label as `SignedEntry::NotUnderstood` (kept and passed on, never applied), database creation (`author_creation`, `check_creation`), committed vectors (`vectors/`), `AcceptEntry`, and grant book | Embedded into `lastdb-cloud-relay.openapi.json` via feature `schema` |
-| `contracts/lastdb_cloud_api/` | Non-relay LastDB Cloud HTTP API as marker types in `route.rs` (`ROUTES`): device self-registration, billing/payments, developer API keys (including `POST /api/developer/validate-key`), anonymous `POST /v1/usage` (`usage_events::UsageEvent`), app registry publish/inspect/withdraw, signed static list/rank/node release documents, and contract-only encrypted mailbox upload (`mailbox.rs`; paid accounts; write-once `m/<address>`, owner-bound `d/<address>`, address-bound vouchers; public read URLs). Every refusal is the one `CloudApiError` (`error.rs`). The validated account scalars (`scalar.rs`: account identity, 64-hex id and digest, decimal integer) have no route of their own. OpenAPI `paths` come from `ROUTES`. | `lastdb-cloud.openapi.json` |
-| `contracts/usage_events/` | The one allowlist of anonymous usage events: each event, key and value comes from a fixed list, and nothing holds free text. The client builds every event through it and LastDB Cloud rejects any other. The schema of `UsageEvent` is built from the same lists: one closed `oneOf` branch per event, with its event name, its property keys and their values, and `channel`, `os` and `arch` as closed enums. | In `lastdb-cloud.openapi.json` as the body of `POST /v1/usage` |
+| `contracts/lastdb_cloud_api/` | Non-relay LastDB Cloud HTTP API as marker types in `route.rs` (`ROUTES`): device self-registration, billing/payments, developer API keys (including `POST /v5/developer/validate-key`), anonymous `POST /v5/usage` (`usage_events::UsageEvent`), app registry publish/inspect/withdraw, signed static list/rank/node release documents, and contract-only encrypted mailbox upload (`mailbox.rs`; paid accounts; write-once `m/<address>`, owner-bound `d/<address>`, address-bound vouchers; public read URLs). Every refusal is the one `CloudApiError` (`error.rs`). The validated account scalars (`scalar.rs`: account identity, 64-hex id and digest, decimal integer) have no route of their own. OpenAPI `paths` come from `ROUTES`. | `lastdb-cloud.openapi.json` |
+| `contracts/usage_events/` | The one allowlist of anonymous usage events: each event, key and value comes from a fixed list, and nothing holds free text. The client builds every event through it and LastDB Cloud rejects any other. The schema of `UsageEvent` is built from the same lists: one closed `oneOf` branch per event, with its event name, its property keys and their values, and `channel`, `os` and `arch` as closed enums. | In `lastdb-cloud.openapi.json` as the body of `POST /v5/usage` |
 | `contracts/lastdb_api_openapi/` | Unpublished generator that emits the app and owner OpenAPI snapshots from `lastdb_api` types and `ROUTES`. | `lastdb-app-api.openapi.json`, `lastdb-owner-api.openapi.json` |
 | `contracts/openapi_emit/` | Shared route-table-to-OpenAPI helpers and the one schemars normalizer (`anyOf`→`oneOf`, `x-lastdb-keep-any-of`, `$ref` rewrite) used by `lastdb_api_openapi`, `lastdb_cloud_api`, and `relay_protocol`. Not published. | None; consumed by the three OpenAPI emitters |
 | `contracts/encrypted_mailbox/` | Generic encrypted mailbox and Deliver: fixed object addresses, secrets, Deliver links, the object envelope, seal framing, and header-bound signing checks. Pure Rust, no I/O or invitation policy. | None for this crate. The upload, voucher, and legacy-named invite-upload transport routes are in `lastdb-cloud.openapi.json`. |
@@ -300,8 +309,8 @@ no earlier protocol is kept.
 `encrypted_mailbox` is the pure wire contract for generic encrypted mailbox and Deliver objects:
 opaque 32-byte object addresses, vouchers, Deliver links, sealed object
 headers and seal framing, and header-bound signing checks. Application invitation protocols live
-in the calling app; this crate performs no seal decryption or network I/O. `POST /mailbox/v1/upload`,
-`POST /mailbox/v1/voucher`, and the legacy-named `POST /mailbox/v1/invite-upload` voucher upload route
+in the calling app; this crate performs no seal decryption or network I/O. `POST /mailbox/v5/upload`,
+`POST /mailbox/v5/voucher`, and the legacy-named `POST /mailbox/v5/invite-upload` voucher upload route
 are documented on the LastDB Cloud API. `m/<address>` is write-once (refusal code `already_exists`, presigned `If-None-Match: *`); live
 `d/<address>` objects are bound to their creating account (refusal code `forbidden` with field
 `address` on a cross-account overwrite); vouchers are bound exclusively to their registered `m/<address>`. Public reads use

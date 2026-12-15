@@ -111,7 +111,8 @@ def main() -> int:
     index = args.index
     if not index:
         with open(ENVIRONMENTS_FILE, encoding="utf-8") as f:
-            index = json.load(f)["environments"]["prod"]["registry_index"]
+            origin = json.load(f)["environments"]["prod"]["registry_api"]
+            index = origin.rstrip("/") + SIGNED_OBJECTS["registrySignedReleaseList"][0]
     index = index.rstrip("/")
     lines.append(
         f"App API version {old_api} -> {new_api}. "

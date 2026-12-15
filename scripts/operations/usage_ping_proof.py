@@ -28,6 +28,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from lastdb_contract import CLOUD_PATHS  # noqa: E402
 from node_updater_host import Fail, Host, require, say  # noqa: E402
 
 UUID4 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
@@ -66,7 +68,7 @@ def events(endpoint, base):
     """The recorded requests, each checked against the allowlist, as parsed bodies."""
     parsed = []
     for path, raw in endpoint.take():
-        require(path == "/v1/usage", f"request to {path}, not /v1/usage")
+        require(path == CLOUD_PATHS["usageEvent"], f"unexpected usage path {path}")
         body = json.loads(raw)
         require(set(body) <= ENVELOPE, f"field outside the envelope: {sorted(set(body) - ENVELOPE)}")
         check = subprocess.run([str(base / "lastdb"), "telemetry", "check-body"], input=raw, capture_output=True,
