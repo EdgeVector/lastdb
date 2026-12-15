@@ -193,6 +193,59 @@ impl Node {
         })
     }
 
+    /// Sponsor one encrypted reply at a fixed address. Only the hash is registered.
+    ///
+    /// # Errors
+    ///
+    /// Requires an enrolled paid DEV sender, a fresh voucher and a valid expiry.
+    pub fn mailbox_register_voucher(
+        &self,
+        address: &str,
+        voucher: &str,
+        ends_at_ms: u64,
+    ) -> Result<(), String> {
+        use encrypted_mailbox::{voucher_hash, Voucher};
+        use lastdb_cloud_api::mailbox::MailboxVoucherRequest;
+        let Transport::Dev(client) = self.with_host(|host| transport(host))? else {
+            return Err("vouchers require the DEV mailbox".into());
+        };
+        let secret = Voucher::from_hex(voucher).map_err(|_| "invalid mailbox voucher")?;
+        let request = MailboxVoucherRequest {
+            voucher_hash: app_identity_crypto::hex_lower(&voucher_hash(&secret)),
+            address: address.to_owned(),
+            ends_at_ms,
+        };
+        let receipt = self
+            .runtime()
+            .block_on(client.register_voucher(&request, fold_db::clock::unix_millis()))
+            .map_err(|error| error.to_string())?;
+        if receipt.address != request.address
+            || receipt.voucher_hash != request.voucher_hash
+            || receipt.ends_at_ms != request.ends_at_ms
+        {
+            return Err("mailbox voucher confirmation mismatch".into());
+        }
+        Ok(())
+    }
+
+    /// Send a sealed reply using only the sender's voucher for upload authorization.
+    ///
+    /// # Errors
+    ///
+    /// Requires an enrolled DEV home and an unexpired voucher for this object.
+    pub fn mailbox_put_with_voucher(&self, object: &[u8], voucher: &str) -> Result<(), String> {
+        let Transport::Dev(_) = self.with_host(|host| transport(host))? else {
+            return Err("vouchers require the DEV mailbox".into());
+        };
+        self.runtime()
+            .block_on(mailbox::voucher_upload(Environment::Dev, voucher, object))
+            .map(|_| ())
+            .map_err(|error| match error {
+                MailboxError::WriteOnce => "already_exists".to_owned(),
+                other => other.to_string(),
+            })
+    }
+
     /// The object at `address`, or none.
     ///
     /// # Errors
