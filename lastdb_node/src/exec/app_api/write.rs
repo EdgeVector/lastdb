@@ -1,4 +1,4 @@
-//! `POST /app/v5/write`: a list of conditional mutations, committed all or nothing.
+//! `POST /app/v6/write`: a list of conditional mutations, committed all or nothing.
 //!
 //! The call is the same lines on every node and for every database. It asks
 //! `mutation_log::admit` what this node's key may do there. A key that may write

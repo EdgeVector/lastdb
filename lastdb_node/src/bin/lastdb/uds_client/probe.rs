@@ -53,7 +53,7 @@ pub(crate) struct RunningNode {
     pub(crate) app_api_version: u32,
 }
 
-/// The running node's build and app API version from `/app/v5/version`. When no node answers,
+/// The running node's build and app API version from `/app/v6/version`. When no node answers,
 /// the build of the sibling `lastdbd`, or of this CLI, and the app API version compiled in.
 pub(crate) fn running_node(home: &Path) -> RunningNode {
     let sock = crate::app_sandbox::caller_is_sandboxed()

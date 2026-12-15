@@ -1,8 +1,8 @@
-//! Canonical `POST /app/v5/x/app_bind` request and reply DTOs.
+//! Canonical `POST /app/v6/x/app_bind` request and reply DTOs.
 
 use serde::{Deserialize, Serialize};
 
-/// `POST /app/v5/x/app_bind` request body.
+/// `POST /app/v6/x/app_bind` request body.
 ///
 /// Requires the `"app_bind"` extension on the calling app's grant. Binds a per-app capability
 /// socket for an already-registered target app (`app`), optionally scoped to `database`.
@@ -25,7 +25,7 @@ pub struct AppBindExtensionRequest {
     pub launcher_dir: Option<String>,
 }
 
-/// `POST /app/v5/x/app_bind` reply body.
+/// `POST /app/v6/x/app_bind` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]

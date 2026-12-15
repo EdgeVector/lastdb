@@ -14,7 +14,7 @@ use crate::owner_status::{
 #[cfg(feature = "schema")]
 use crate::types::Nullable;
 
-/// `POST /api/v1/cloud/wake` reply body.
+/// `POST /api/v2/cloud/wake` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -65,7 +65,7 @@ pub struct NodeStatusBody {
     pub databases: StatusDatabasesSummary,
 }
 
-/// `GET /api/v1/status` reply body.
+/// `GET /api/v2/status` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -86,7 +86,7 @@ pub struct ShedOutcome {
     pub error: Option<String>,
 }
 
-/// `POST /api/v1/admin/shed` reply body.
+/// `POST /api/v2/admin/shed` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -96,7 +96,7 @@ pub struct AdminShedReply {
     pub shed: ShedOutcome,
 }
 
-/// `GET /api/v1/db/schemas` reply body.
+/// `GET /api/v2/db/schemas` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -106,7 +106,7 @@ pub struct DbSchemasReply {
     pub schema_storage: DbSchemaStorageReport,
 }
 
-/// `POST /api/v1/db/flush` reply body.
+/// `POST /api/v2/db/flush` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -117,7 +117,7 @@ pub struct DbFlushReply {
     pub native_flush: DbNativeFlush,
 }
 
-/// `POST /api/v1/db/cleanup` request body.
+/// `POST /api/v2/db/cleanup` request body.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -129,7 +129,7 @@ pub struct DbCleanupRequest {
     pub request_id: Option<String>,
 }
 
-/// `GET | POST /api/v1/db/cleanup` reply body.
+/// `GET | POST /api/v2/db/cleanup` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -139,7 +139,7 @@ pub struct DbCleanupReply {
     pub cleanup: DbCleanupStatus,
 }
 
-/// Optional `POST /api/v1/db/native-status` request body when `LASTDB_SNAPSHOT_TIMING` is enabled.
+/// Optional `POST /api/v2/db/native-status` request body when `LASTDB_SNAPSHOT_TIMING` is enabled.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -149,7 +149,7 @@ pub struct DbNativeStatusRequest {
     pub inventory: bool,
 }
 
-/// `GET | POST /api/v1/db/native-status` reply body.
+/// `GET | POST /api/v2/db/native-status` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -172,7 +172,7 @@ pub struct DeleteLedgerBody {
     pub entries: Vec<DbDeleteLedgerEntry>,
 }
 
-/// `GET /api/v1/db/delete-ledger` reply body.
+/// `GET /api/v2/db/delete-ledger` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -182,7 +182,7 @@ pub struct DbDeleteLedgerReply {
     pub delete_ledger: DeleteLedgerBody,
 }
 
-/// The `action` of `POST /api/v1/db/schema-retention`.
+/// The `action` of `POST /api/v2/db/schema-retention`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -194,7 +194,7 @@ pub enum DbSchemaRetentionAction {
     Partitions,
 }
 
-/// `POST /api/v1/db/schema-retention` request body.
+/// `POST /api/v2/db/schema-retention` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -220,7 +220,7 @@ pub struct DbSchemaRetentionRequest {
     pub limit: Option<usize>,
 }
 
-/// `POST /api/v1/db/schema-retention` reply for `action = "partitions"`.
+/// `POST /api/v2/db/schema-retention` reply for `action = "partitions"`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -233,7 +233,7 @@ pub struct DbSchemaRetentionPartitionsReply {
     pub next_cursor: Option<String>,
 }
 
-/// `POST /api/v1/db/schema-retention` reply for `action = "get" | "set" | "clear"`.
+/// `POST /api/v2/db/schema-retention` reply for `action = "get" | "set" | "clear"`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -247,7 +247,7 @@ pub struct DbSchemaRetentionPolicyReply {
     pub existing_records_may_expire: bool,
 }
 
-/// `POST /api/v1/db/schema-retention` reply union.
+/// `POST /api/v2/db/schema-retention` reply union.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
@@ -257,7 +257,7 @@ pub enum DbSchemaRetentionReply {
     Policy(DbSchemaRetentionPolicyReply),
 }
 
-/// The `action` of `POST /api/v1/db/alternate-index`.
+/// The `action` of `POST /api/v2/db/alternate-index`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -272,7 +272,7 @@ pub enum DbAlternateIndexAction {
     Unknown,
 }
 
-/// `POST /api/v1/db/alternate-index` request body.
+/// `POST /api/v2/db/alternate-index` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -295,7 +295,7 @@ pub struct AlternateIndexBody {
     pub work: Vec<DbAlternateIndexWork>,
 }
 
-/// `POST /api/v1/db/alternate-index` reply body.
+/// `POST /api/v2/db/alternate-index` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -305,7 +305,7 @@ pub struct DbAlternateIndexReply {
     pub alternate_index: AlternateIndexBody,
 }
 
-/// `POST /api/v1/backup/snapshot` request body.
+/// `POST /api/v2/backup/snapshot` request body.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -328,7 +328,7 @@ pub struct BackupSnapshotRequest {
     pub erase_relay_copy: bool,
 }
 
-/// `POST /api/v1/backup/snapshot` reply body.
+/// `POST /api/v2/backup/snapshot` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -339,7 +339,7 @@ pub struct BackupSnapshotPostReply {
     pub nonce: String,
 }
 
-/// `GET /api/v1/backup/snapshot` reply body.
+/// `GET /api/v2/backup/snapshot` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
@@ -361,7 +361,7 @@ pub struct BackupSnapshotGetReply {
     pub error: Option<String>,
 }
 
-/// `POST /api/v1/databases/{database}/write/status` request body.
+/// `POST /api/v2/databases/{database}/write/status` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]

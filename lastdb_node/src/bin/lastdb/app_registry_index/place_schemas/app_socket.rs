@@ -1,5 +1,5 @@
 //! Read held schema definitions and declare schemas via the owner socket or
-//! an external per-app capability socket (`POST /app/v5/x/databases`) when sandboxed.
+//! an external per-app capability socket (`POST /app/v6/x/databases`) when sandboxed.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

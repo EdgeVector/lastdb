@@ -11,9 +11,9 @@ and normal LastDB read links retain their existing formats.
 
 ## App capability
 
-An app declares the `mailbox` extension and calls `POST /app/v5/x/mailbox` on its
+An app declares the `mailbox` extension and calls `POST /app/v6/x/mailbox` on its
 restricted capability socket. The node advertises the extension in
-`GET /api/v1/version`. Mailbox is on by default; an explicit process or home opt-out
+`GET /api/v2/version`. Mailbox is on by default; an explicit process or home opt-out
 still refuses the capability. See the [App API](../app-api.md#opaque-mailbox-extension)
 for request and reply fields.
 

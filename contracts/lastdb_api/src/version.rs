@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 #[macro_export]
 macro_rules! owner_api_version {
     () => {
-        1
+        2
     };
 }
 
@@ -21,7 +21,7 @@ macro_rules! owner_api_version {
 #[macro_export]
 macro_rules! app_api_version {
     () => {
-        5
+        6
     };
 }
 
@@ -54,7 +54,8 @@ macro_rules! app_path {
 ///
 /// It was reset to 1 on 2026-12-15 (decision-2026-12-15-route-path-version-equals-contract-version):
 /// before then it rose on every change, additions included, and reached 72. A daemon of that
-/// era serves no `/api/v1/` path, so a 1 never matches one of them.
+/// era serves no versioned owner path, so a small number never matches one of them. The
+/// pre-freeze batch raised it to 2 once, with APP_API_VERSION 6.
 pub const API_VERSION: u32 = owner_api_version!();
 
 /// The app API version an installed app is built against.
@@ -112,7 +113,7 @@ macro_rules! closed_names {
 }
 
 closed_names! {
-    /// A capability the node advertises on `/api/v1/health`, `/api/v1/version` and `/app/v5/version`. The
+    /// A capability the node advertises on `/api/v2/health`, `/api/v2/version` and `/app/v6/version`. The
     /// list is sorted; a newer node may name more.
     Capability, CAPABILITIES {
         AtomicOwnedMutationsV1 => "atomic_owned_mutations_v1",
@@ -125,7 +126,7 @@ closed_names! {
 }
 
 closed_names! {
-    /// An app API extension served under `/app/v5/x/<name>`. The list is sorted; a newer node may
+    /// An app API extension served under `/app/v6/x/<name>`. The list is sorted; a newer node may
     /// name more.
     Extension, EXTENSIONS {
         AppBind => "app_bind",
@@ -145,7 +146,7 @@ pub struct AppFeaturesReply {
     pub operations: Vec<String>,
 }
 
-/// `GET /app/v5/version` reply body: what an app checks before it calls the node. It carries the
+/// `GET /app/v6/version` reply body: what an app checks before it calls the node. It carries the
 /// app API version and never the build's own `api_version`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

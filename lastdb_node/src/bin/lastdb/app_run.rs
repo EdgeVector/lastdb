@@ -213,7 +213,7 @@ pub(crate) struct AppSandboxContext {
 }
 
 /// One entry of `LASTDB_BOUND_APP_SOCKETS` (app id to its bound socket and data folder): the
-/// reply of `/api/v1/apps/bind`, passed on to the child.
+/// reply of `/api/v2/apps/bind`, passed on to the child.
 pub(super) type BoundReply = lastdb_api::AppBindReply;
 
 fn bound_reply(socket: &Path, data_dir: &Path) -> BoundReply {

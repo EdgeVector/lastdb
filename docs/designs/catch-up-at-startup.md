@@ -192,7 +192,7 @@ snapshot: everything every device wrote through the snapshot, without what this 
 after the position the snapshot has of its stream, sent or unsent. For a member, the status of
 its own proposals is kept; the records they made appear when the entries are read. A write is
 accepted, is read back at once, and is sent after the catch-up ends, under the next number of
-the stream. `GET /api/v1/status` says so, in `cloud_sync.databases.<id>.catch_up`:
+the stream. `GET /api/v2/status` says so, in `cloud_sync.databases.<id>.catch_up`:
 
 | Field | Meaning |
 |---|---|
@@ -248,7 +248,7 @@ no store again. Until that change a join re-launched once. A member that accepts
 before the owner granted it anything, or while the relay cannot be reached, re-launches never
 too: the store of a database opens only once the node holds its birth. Until then the database
 waits in the table of the node with the cause (`waiting for a grant`, `waiting for the relay`),
-`/api/v1/status` (`databases.waiting`) and `lastdb status` name it, and a request to it is refused
+`/api/v2/status` (`databases.waiting`) and `lastdb status` name it, and a request to it is refused
 with the cause (HTTP 503). Each turn asks the relay again, and the turn that learns the birth
 installs the snapshot and opens the store (`log_sync/waiting.rs`). The numbers are the same for every kind of database, and the proofs print them
 side by side and fail when they differ (`scripts/operations/proof_catch_up_trail.py`). The node
@@ -372,7 +372,7 @@ ten minutes, and every device in a proof holds one unsent change when it falls b
 | 3d | The start opens the stores again in the same process to move a snapshot in, in place of a second re-launch: a stopped device re-launches never, a running one once | The side-by-side trail of both proofs: 0 re-launches stopped, 1 running, 1 joined, for every kind | Done (this change) |
 | 3e | The second open in one process waits until nothing holds a closed store, and restarts in place when one stays held (section 3a) | Both proofs: every kind opens its stores again exactly once and reports none held; a node that did so writes, sends, takes a snapshot and sweeps without a restart | Done (this change) |
 | 3c | Startup waited for the alternate-key lookups of a store that a snapshot replaced | Removed with the sidecar (`native-alternate-keys.md`, step 4): the entries are rows of the store and come with the snapshot, so there is no wait and no `lookups` line | Removed |
-| 3f | The read-back of the device's own entries holds the open while the relay answers; without the relay the node serves and says so in `cloud_sync.databases.<id>.catch_up` of `/api/v1/status` (section 3b) | Both proofs, every kind. Running and behind with one entry on the relay after the snapshot's position and one unsent: the first read after the start holds both (`shared_database_proof` 8f, `personal_database_proof` 16c). The same with the relay shut the moment the snapshot is installed: the node serves the snapshot without them, the status says `applying` and `relay_reached: false`, it takes a write, and a turn catches it up when the relay is back (8i, 16d) | Done (this change) |
+| 3f | The read-back of the device's own entries holds the open while the relay answers; without the relay the node serves and says so in `cloud_sync.databases.<id>.catch_up` of `/api/v2/status` (section 3b) | Both proofs, every kind. Running and behind with one entry on the relay after the snapshot's position and one unsent: the first read after the start holds both (`shared_database_proof` 8f, `personal_database_proof` 16c). The same with the relay shut the moment the snapshot is installed: the node serves the snapshot without them, the status says `applying` and `relay_reached: false`, it takes a write, and a turn catches it up when the relay is back (8i, 16d) | Done (this change) |
 | 4 | Documents (`unified-sharing.md`, `shared-databases.md`, `../home-format.md`) and the failure-review checklist | — | Not started |
 
 Rules that bind the work: every database runs the personal database's code; no second path; no

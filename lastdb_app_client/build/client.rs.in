@@ -84,7 +84,7 @@ impl<const OWNER: bool> SocketClient<OWNER> {
         self.app_id.as_deref()
     }
 
-    /// `GET /app/v5/version`, and [`Error::VersionMismatch`] when the node's `app_api_version`
+    /// `GET /app/v6/version`, and [`Error::VersionMismatch`] when the node's `app_api_version`
     /// is not this client's.
     ///
     /// # Errors

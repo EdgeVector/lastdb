@@ -42,11 +42,19 @@ class ApiError(RuntimeError):
 
     @property
     def retryable(self) -> bool:
-        """The same request can pass later. A code this client does not know (a newer node may
-        send one) is retryable only as a 503 with Retry-After (`x-lastdb-retry-unknown`)."""
-        if self.code in ERROR_HTTP_STATUS:
-            return self.code in RETRYABLE_CODES
-        return self.status == 503 and self.retry_after is not None
+        """The same request can pass later: the refusal's own `retryable`, also for a code this
+        client does not know."""
+        error = self.envelope.get("error", {}) if isinstance(self.envelope, dict) else {}
+        return error.get("retryable") is True
+
+    @property
+    def retry_after_ms(self) -> Optional[int]:
+        """The wait the refusal names, else the Retry-After header, in milliseconds."""
+        error = self.envelope.get("error", {}) if isinstance(self.envelope, dict) else {}
+        wait = error.get("retry_after_ms")
+        if isinstance(wait, int) and not isinstance(wait, bool):
+            return wait
+        return None if self.retry_after is None else self.retry_after * 1000
 
 
 def _mismatch(schema: Any, value: Any, where: str) -> Optional[str]:

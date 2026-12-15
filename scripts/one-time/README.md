@@ -109,11 +109,11 @@ apps you set up again before you install them again (step 9 of
 SOCK="$(lastdb status --json | jq -r .socket)"
 for app in people org; do
   curl -fsS --unix-socket "$SOCK" -H 'Content-Type: application/json' -H 'X-LastDB-Client: home-move' \
-    -d "{\"owner_app\":\"$app\"}" http://localhost/api/v1/schemas/drop; echo
+    -d "{\"owner_app\":\"$app\"}" http://localhost/api/v2/schemas/drop; echo
 done
 ```
 
-`POST /api/v1/schemas/drop` with `owner_app` drops every schema that app owns in the personal database, with all of
+`POST /api/v2/schemas/drop` with `owner_app` drops every schema that app owns in the personal database, with all of
 its records; the reply lists them under `dropped`. There is no `lastdb` CLI verb for it. This deletes all People data
 on the new home (contacts, circles, database links, sharing requests); the old home keeps it. Org owns no schema of
 its own (its database link is People's `DatabaseApp` record), so its drop lists nothing. Then run step 9: `lastdb

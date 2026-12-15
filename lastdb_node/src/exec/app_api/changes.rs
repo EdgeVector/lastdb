@@ -1,4 +1,4 @@
-//! `POST /app/v5/x/changes`: the app API extension that reads the numbered list of
+//! `POST /app/v6/x/changes`: the app API extension that reads the numbered list of
 //! changed record keys.
 
 use fold_db::access::AccessContext;

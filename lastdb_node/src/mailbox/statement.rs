@@ -1,6 +1,6 @@
 //! App-scoped mailbox statements and the app envelope inside a sealed object.
 //!
-//! The app API (`POST /app/v5/x/mailbox`) and the embedded node call the same lines:
+//! The app API (`POST /app/v6/x/mailbox`) and the embedded node call the same lines:
 //! a statement is signed with the node key under the domain `lastdb-app-mailbox-v1`,
 //! and a sealed object carries `{"app", "plaintext"}` so it opens only for its app.
 //! Neither path ever hands out the node's private key.

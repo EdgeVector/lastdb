@@ -1,5 +1,5 @@
-//! `lastdb read` and `lastdb write`: one contract request to `POST /app/v5/read` or
-//! `POST /app/v5/write`, sent as is, and the contract reply printed as is.
+//! `lastdb read` and `lastdb write`: one contract request to `POST /app/v6/read` or
+//! `POST /app/v6/write`, sent as is, and the contract reply printed as is.
 
 use crate::uds_client::{describe, print_pretty_json, resolve_client_home_and_socket, Client};
 use lastdb_api::read::ReadRequest;

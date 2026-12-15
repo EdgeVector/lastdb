@@ -1,7 +1,9 @@
 """Generate an SDK app that uses the same manifest in development and in the registry."""
 
 
-STARTER_SDK_VERSION = "5.5.0"
+STARTER_SDK_VERSION = "7.0.0"
+# The app API version a scaffolded app declares. The SDK has its own SemVer, so its major is not this.
+STARTER_APP_API_VERSION = 6
 STARTER_SKILL_DIR = "skills/notes-usage"
 
 STARTER_APP = """\
@@ -60,7 +62,7 @@ def starter_manifest(app_id):
     return {
         "app_id": app_id,
         "version": "0.1.0",
-        "app_api_version": int(STARTER_SDK_VERSION.split(".")[0]),
+        "app_api_version": STARTER_APP_API_VERSION,
         "audience": "public",
         "metadata": {
             "display_name": app_id,
