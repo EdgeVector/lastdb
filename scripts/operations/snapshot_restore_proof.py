@@ -70,7 +70,7 @@ def unask(device, name):
 
 def floors(args, relay):
     """The floor each watched stream's read followed. A trim moves it forward."""
-    return {one["device_id"]: one["floor"] for one in audit(args, relay)["streams"]}
+    return {one["stream"]: one["floor"] for one in audit(args, relay)["streams"]}
 
 
 def snapshot_seqs(args, relay):

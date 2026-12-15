@@ -78,9 +78,9 @@ impl Stream {
     /// The head of the stream as `blob/drop` names it.
     fn position(&self) -> Result<StreamPosition, String> {
         Ok(StreamPosition {
-            writer_key: None,
-            device_id: self.chain.device_id.to_hex(),
-            writer_seq: self
+            signer: None,
+            stream: self.chain.device_id.to_hex(),
+            seq: self
                 .chain
                 .head()
                 .ok_or("a stream with no entry")?
@@ -203,7 +203,7 @@ async fn after_trim(
 
     let owner_client = scene.root.client(http, &relay.base_url);
     let mut member_head = scene.member.position()?;
-    member_head.writer_key = Some(scene.member.signer.actor.node_key.to_hex());
+    member_head.signer = Some(scene.member.signer.actor.node_key.to_hex());
     let request = BlobDropRequest {
         database_id: scene.db.to_hex(),
         snapshot: scene.snap.position()?,

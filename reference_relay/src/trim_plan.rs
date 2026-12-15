@@ -102,12 +102,12 @@ pub(crate) async fn plan(
             Ok(bytes) => {
                 let last: StoredLogItem = serde_json::from_slice(&bytes)
                     .map_err(|_| ApiError::invalid(error_fields::THROUGH))?;
-                let hash = segment::last_hash(&last);
+                let hash = segment::last_entry_id(&last);
                 let (first_seq, last_seq) = segment::covers(through, &last);
                 let holder = Holder {
                     first_seq,
                     last_seq,
-                    last_hash: Some(&hash),
+                    last_entry_id: Some(&hash),
                 };
                 trim_stop(through, expect, Some(holder))?;
                 Some((through, hash))
@@ -180,7 +180,7 @@ async fn inside_segment(
             Some(Holder {
                 first_seq,
                 last_seq,
-                last_hash: None,
+                last_entry_id: None,
             })
         }
         None => None,
@@ -191,7 +191,7 @@ async fn inside_segment(
         return Ok(None);
     };
     let item = read_log_item(&dir.join(format!("{last}.json"))).await?;
-    Ok(Some((*last, segment::last_hash(&item))))
+    Ok(Some((*last, segment::last_entry_id(&item))))
 }
 
 /// Drop what a plan names. `done` counts the entries that went and the length of their files,

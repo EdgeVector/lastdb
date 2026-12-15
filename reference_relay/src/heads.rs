@@ -76,7 +76,7 @@ impl StreamHead {
             return;
         }
         let last = span.last_seq;
-        (self.seq, self.hash) = (last, span.last_hash);
+        (self.seq, self.hash) = (last, span.last_entry_id);
         self.pending.retain(|stored, _| *stored > last);
         self.join_pending();
     }

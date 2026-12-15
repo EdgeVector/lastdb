@@ -32,7 +32,7 @@ pub struct DatabaseResetRequest {
     /// The database, 64 lowercase hex.
     pub database_id: String,
     /// The head of every stream of the database, as `log.streams` listed them (the birth and the
-    /// snapshot stream included). All are the publisher's: no `writer_key`. At most 1024.
+    /// snapshot stream included). All are the publisher's: no `signer`. At most 1024.
     pub heads: Vec<StreamPosition>,
 }
 
@@ -55,10 +55,10 @@ pub struct DatabaseResetAnswer {
 /// One stream head a relay holds of the database, as it read it before it deletes anything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HeldHead<'a> {
-    /// The node key that signs the stream, 64 hex.
-    pub writer: &'a str,
+    /// The signer of the stream, 64 hex.
+    pub signer: &'a str,
     /// The stream, 64 hex.
-    pub device: &'a str,
+    pub stream: &'a str,
     /// The sequence number of its newest entry.
     pub seq: u64,
 }
@@ -74,8 +74,8 @@ pub enum ResetPermit {
 
 impl DatabaseResetRequest {
     /// The form, before a relay reads anything. A refusal is 400 `invalid_request` naming
-    /// `database_id` (not 64 hex) or `heads` (more than [`MAX_RESET_HEADS`], a `writer_key`, a
-    /// `device_id` that is not 64 hex, a head with no entry, or a stream named twice).
+    /// `database_id` (not 64 hex) or `heads` (more than [`MAX_RESET_HEADS`], a `signer`, a
+    /// `stream` that is not 64 hex, a head with no entry, or a stream named twice).
     pub fn check(&self) -> Result<(), Refusal> {
         if !is_hex64(&self.database_id) {
             return Err(Refusal::invalid("database_id"));
@@ -83,10 +83,10 @@ impl DatabaseResetRequest {
         let mut seen = std::collections::BTreeSet::new();
         let fit = self.heads.len() <= MAX_RESET_HEADS
             && self.heads.iter().all(|head| {
-                head.writer_key.is_none()
-                    && is_hex64(&head.device_id)
-                    && head.writer_seq > 0
-                    && seen.insert(head.device_id.as_str())
+                head.signer.is_none()
+                    && is_hex64(&head.stream)
+                    && head.seq > 0
+                    && seen.insert(head.stream.as_str())
             });
         if fit {
             Ok(())
@@ -96,17 +96,17 @@ impl DatabaseResetRequest {
     }
 }
 
-/// Whether the caller `caller` (its verified node key) may erase the database, given what the
+/// Whether the caller `caller` (its verified signer key) may erase the database, given what the
 /// relay holds of it: the publisher it recorded (`None` when it holds no publisher record), every
 /// stream head it holds, and whether any grant row names a key other than the publisher.
 ///
 /// - No publisher and no head: [`ResetPermit::Nothing`] (never held, or already erased).
 /// - A head but no publisher: 403 `forbidden` / `database_id` (the publisher record goes last,
 ///   so this is not a state a reset leaves).
-/// - The caller is not the publisher: 403 `forbidden` / `node_key`.
-/// - A stream of another writer, or a grant to another key: 403 `forbidden` / `database_id`
+/// - The caller is not the publisher: 403 `forbidden` / `signer`.
+/// - A stream of another signer, or a grant to another key: 403 `forbidden` / `database_id`
 ///   (a shared database; this route erases only a personal one).
-/// - A held head the request does not name, or names at another `writer_seq`: 409 `heads`.
+/// - A held head the request does not name, or names at another `seq`: 409 `heads`.
 ///   Something was written after the caller listed the streams (the old home may still run).
 ///   Nothing was erased; stop the writer and list again. A named head the relay no longer holds
 ///   is no refusal: an earlier call of the same reset erased it.
@@ -125,19 +125,19 @@ pub fn reset_permits(
         };
     };
     if caller != publisher {
-        return Err(Refusal::forbidden("node_key"));
+        return Err(Refusal::forbidden("signer"));
     }
-    if grants_to_others || held.iter().any(|head| head.writer != publisher) {
+    if grants_to_others || held.iter().any(|head| head.signer != publisher) {
         return Err(Refusal::forbidden("database_id"));
     }
     let named: BTreeMap<&str, u64> = request
         .heads
         .iter()
-        .map(|head| (head.device_id.as_str(), head.writer_seq))
+        .map(|head| (head.stream.as_str(), head.seq))
         .collect();
     if held
         .iter()
-        .any(|head| named.get(head.device).copied() != Some(head.seq))
+        .any(|head| named.get(head.stream).copied() != Some(head.seq))
     {
         return Err(Refusal {
             code: ErrorCode::Heads,

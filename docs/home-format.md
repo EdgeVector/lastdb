@@ -49,6 +49,9 @@ wrote it.
 Format 28 (2026-12-15) keeps the JSON members this build does not know on four rows when it
 writes them again: the record row, the schema row, the replay stamp and the work row of a key. A
 row written by a newer LastDB keeps what that LastDB added through a write of an older one.
+Format 29 (2026-12-15) names a snapshot position in `snapshot-last.json` and in the catch-up
+mark with the names of the frame (`signer`, `stream`, `seq`, `entry_id`, `time`), as the relay
+API does (decision `decision-2026-12-15-relay-api-uses-frame-names`).
 Older manifests may omit the version entirely. `vendor/laststore/README.md` describes the run-file
 engine internals.
 

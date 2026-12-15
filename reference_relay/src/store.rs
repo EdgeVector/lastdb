@@ -97,7 +97,7 @@ impl Store {
             );
             if let Some(prev) = seen.get(&stream_key) {
                 if *prev != entry {
-                    return Err(ApiError::conflict(error_fields::ENTRIES_WRITER_SEQ));
+                    return Err(ApiError::conflict(error_fields::ENTRIES_SEQ));
                 }
                 out.push(PreparedEntry::BatchDuplicate);
                 continue;
@@ -129,9 +129,7 @@ impl Store {
                             hash: hash.to_owned(),
                         })
                     }
-                    StoredLogItem::Entry(_) => {
-                        Err(ApiError::conflict(error_fields::ENTRIES_WRITER_SEQ))
-                    }
+                    StoredLogItem::Entry(_) => Err(ApiError::conflict(error_fields::ENTRIES_SEQ)),
                 }
             }
             Err(err) if err.kind() == ErrorKind::NotFound => {
@@ -168,7 +166,7 @@ impl Store {
             return Ok(false);
         }
         if meta.writer_seq == floor && floor_hash.as_deref().is_some_and(|fh| fh != hash) {
-            return Err(ApiError::conflict(error_fields::ENTRIES_WRITER_SEQ));
+            return Err(ApiError::conflict(error_fields::ENTRIES_SEQ));
         }
         Ok(true)
     }
@@ -252,7 +250,7 @@ pub(crate) struct EntryKey {
 impl EntryKey {
     fn from_header(header: &EntryHeader) -> ApiResult<Self> {
         if header.writer_seq < 1 {
-            return Err(ApiError::invalid(error_fields::ENTRIES_WRITER_SEQ));
+            return Err(ApiError::invalid(error_fields::ENTRIES_SEQ));
         }
         Ok(Self {
             database_id: header.database_id.to_hex(),

@@ -336,9 +336,9 @@ impl Probe<'_> {
                 let request = BlobDropRequest {
                     database_id: client.database_hex.clone(),
                     snapshot: StreamPosition {
-                        writer_key: None,
-                        device_id: root,
-                        writer_seq: 1,
+                        signer: None,
+                        stream: root,
+                        seq: 1,
                     },
                     heads: Vec::new(),
                     sha256: vec![Hex32::from_bytes(random_32()).to_hex()],

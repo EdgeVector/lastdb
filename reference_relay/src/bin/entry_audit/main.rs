@@ -59,9 +59,9 @@ const fn kind_name(entry: &SignedEntry) -> &'static str {
 fn describe(entry: &SignedEntry) -> Value {
     let header = entry.header();
     let mut said = json!({
-        "node_key": header.node_key.to_hex(),
-        "device_id": header.device_id.to_hex(),
-        "writer_seq": header.writer_seq,
+        "signer": header.node_key.to_hex(),
+        "stream": header.device_id.to_hex(),
+        "seq": header.writer_seq,
         "hash": entry.id().to_hex(),
         "kind": kind_name(entry),
         "frame_bytes": entry.frame().len(),
@@ -128,7 +128,7 @@ fn check(stream: Stream) -> Value {
         "first": stream.entries.first().map_or(0, |(seq, _)| *seq),
         "last": stream.entries.last().map_or(0, |(seq, _)| *seq),
         "count": stream.entries.len(),
-        "last_hash": hashes.last().map_or(Value::Null, |item| item["hash"].clone()),
+        "last_entry_id": hashes.last().map_or(Value::Null, |item| item["hash"].clone()),
         "kinds": kinds,
         "hashes": hashes,
         "entries": described,
@@ -234,15 +234,15 @@ fn disk(data_dir: &Path) -> Result<Value, String> {
                             files.extend(body.file.as_ref().map(mutation_log::Hex32::to_hex));
                         }
                         SignedEntry::Snapshot { body, .. } => snapshots.push(json!({
-                            "device_id": device,
+                            "stream": device,
                             "seq": seq,
                             "manifest_sha256": body.manifest_sha256.to_hex(),
                             "manifest_bytes": body.manifest_bytes,
                         })),
                         SignedEntry::NotUnderstood { label, .. } => not_understood.push(json!({
                             "database_id": database,
-                            "node_key": node,
-                            "device_id": device,
+                            "signer": node,
+                            "stream": device,
                             "seq": seq,
                             "label": label,
                             "hash": entry.id().to_hex(),
@@ -268,8 +268,8 @@ fn disk(data_dir: &Path) -> Result<Value, String> {
                 report["entries"] = Value::Null;
                 report["segments"] = json!(rows.segments);
                 report["database_id"] = json!(database);
-                report["node_key"] = json!(node);
-                report["device_id"] = json!(device);
+                report["signer"] = json!(node);
+                report["stream"] = json!(device);
                 streams.push(report);
             }
         }
@@ -284,7 +284,7 @@ fn disk(data_dir: &Path) -> Result<Value, String> {
 
 /// The entries a segment item stored at `key` holds, read from its blob under `DATA_DIR/blobs/`.
 /// The item must be stored at its last seq, and the blob must hold exactly `first_seq..=last_seq`
-/// with the last entry hashing to `last_hash`. A problem names the item.
+/// with the last entry hashing to `last_entry_id`. A problem names the item.
 fn expand_segment(
     data_dir: &Path,
     key: u64,
@@ -298,11 +298,11 @@ fn expand_segment(
     let bytes = std::fs::read(data_dir.join("blobs").join(sha256))
         .map_err(|error| format!("the segment blob {sha256} of item {key}: {error}"))?;
     let seg_ref = relay_protocol::SegmentRef {
-        node_key: segment.node_key.clone(),
-        device_id: segment.device_id.clone(),
+        signer: segment.signer.clone(),
+        stream: segment.stream.clone(),
         first_seq: first,
         last_seq: last,
-        last_hash: segment.last_hash.clone(),
+        last_entry_id: segment.last_entry_id.clone(),
         sha256: sha256.clone(),
         bytes: segment.bytes,
         url: String::new(),

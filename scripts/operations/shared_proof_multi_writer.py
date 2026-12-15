@@ -107,7 +107,7 @@ def post_snapshot_and_offline_restart(args, b, reader, restored, joined_writer):
     entries = wait("joined writer's direct entries on the relay", lambda: (
         found if len(found := held_entries(args.relay, joined_writer, joined_writer.db)[0]) >= 2 else None
     ))
-    require(all(entry.get("stream") == "direct" for entry in entries),
+    require(all(entry.get("data_stream") == "direct" for entry in entries),
             f"offline-restarted writer emitted non-direct entries: {entries!r}")
     print("A post-snapshot Write member published directly before and after an offline restart.", flush=True)
 
@@ -139,9 +139,9 @@ def bad_sig_and_expiry(args, owner, a, b, reader, restored, joined_writer, expir
     require(status == 400, f"a frame with a bad signature was not refused: HTTP {status} {answer!r}")
     status, answer = relay_post(
         args.relay, bad_signer, a.db, a.key, "/relay/v5/log/streams",
-        {"database_id": a.db, "writer_key": a.key},
+        {"database_id": a.db, "signer": a.key},
     )
-    require(status == 200 and bad_device not in {item["device_id"] for item in answer["streams"]},
+    require(status == 200 and bad_device not in {item["stream"] for item in answer["streams"]},
             f"the relay started a stream from a frame with a bad signature: HTTP {status} {answer!r}")
 
     applied(plain(b, "after-bad-sig", "honest B after bad sig", b.db))
@@ -212,8 +212,8 @@ def deferred_bad_sig_reclaim(args, owner, a, b, reader, restored):
     a_entries = wait("a's direct data entry on the relay", lambda: [
         entry for entry in held_entries(args.relay, a, a.db)[0]
         if entry.get("kind") == "data"
-        and entry.get("stream") == "direct"
-        and entry.get("device_id") == own_device
+        and entry.get("data_stream") == "direct"
+        and entry.get("stream") == own_device
         and entry.get("seen_heads")
     ])
     template = a_entries[-1]
@@ -266,7 +266,7 @@ def exercise(args, owner, a, b, reader, restored, joined_writer, expiring):
     owner.node.stop()
     applied(plain(a, "first", "while the owner is offline", a.db))
     wait("the writer's first entry on the relay", lambda:
-         any(entry.get("node_key") == a.key and entry.get("stream") == "direct"
+         any(entry.get("signer") == a.key and entry.get("data_stream") == "direct"
              for entry in held_entries(args.relay, a, a.db)[0]))
     converge((reader,), "first", "while the owner is offline", a.key, a.key)
     status, reply = plain(reader, "refused", "read only", reader.db)

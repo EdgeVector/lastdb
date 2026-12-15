@@ -74,7 +74,7 @@ def tail_entries(relay, database, entry):
 
     A snapshot drops the entries it covers, so the history is counted by the last entry of each stream.
     """
-    through = {position["device_id"]: position["writer_seq"] for position in entry["through"]}
+    through = {position["stream"]: position["seq"] for position in entry["through"]}
     tail = total = 0
     for path in stream_dirs(relay, database):
         if stream_kind(path) in ("snapshot", "birth"):

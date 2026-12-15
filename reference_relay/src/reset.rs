@@ -32,7 +32,7 @@ pub(crate) async fn database_reset(
     let req = parse_verified::<DatabaseReset>(&verified, &body)?;
     req.check()?;
     let db = gate::parse_id(&req.database_id, error_fields::DATABASE_ID)?;
-    let caller = verified.node_key.to_hex();
+    let caller = verified.signer.to_hex();
     let _trim_guard = state.trim_lock.lock().await;
     let _blob_guard = state.blob_lock.lock().await;
     let mut grants = state.grants.lock().await;
@@ -44,8 +44,8 @@ pub(crate) async fn database_reset(
     let held: Vec<HeldHead<'_>> = listed
         .iter()
         .map(|head| HeldHead {
-            writer: head.writer_key.as_deref().unwrap_or_default(),
-            device: &head.device_id,
+            signer: head.signer.as_deref().unwrap_or_default(),
+            stream: &head.stream,
             seq: head.head_seq,
         })
         .collect();

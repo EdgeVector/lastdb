@@ -161,12 +161,12 @@ impl TailReader<'_, '_> {
         } else {
             match self.snapshot.through.iter().find(|at| {
                 let id = at.stream_id(self.ctx.birth_entry.header().node_key);
-                stream.is(&id.node_key.to_hex(), &id.device_id.to_hex()) && at.writer_seq > 0
+                stream.is(&id.node_key.to_hex(), &id.device_id.to_hex()) && at.seq > 0
             }) {
                 Some(at) => Position {
-                    seq: at.writer_seq,
-                    hash: Some(at.entry_hash),
-                    lamport: Some(at.order),
+                    seq: at.seq,
+                    hash: Some(at.entry_id),
+                    lamport: Some(at.time),
                     halted: false,
                 },
                 None => Position {

@@ -234,8 +234,8 @@ impl RelayClient {
     ) -> Result<bool, String> {
         let request = LogTrimRequest {
             database_id: database_id.to_owned(),
-            device_id: device_id.to_owned(),
-            writer_seq,
+            stream: device_id.to_owned(),
+            seq: writer_seq,
         };
         let answer = self.call::<LogTrim>(&request).await?;
         if let Some(usage) = &self.usage {
@@ -284,7 +284,7 @@ impl RelayClient {
     ) -> Result<Vec<StreamHead>, String> {
         let request = LogStreamsRequest {
             database_id: database_id.to_owned(),
-            writer_key: scope.map(str::to_owned),
+            signer: scope.map(str::to_owned),
         };
         let streams = self
             .call::<LogStreams>(&request)
@@ -292,7 +292,7 @@ impl RelayClient {
             .streams
             .into_iter()
             .map(|head| {
-                let writer = match (scope, head.writer_key.as_deref()) {
+                let writer = match (scope, head.signer.as_deref()) {
                     (Some(requested), Some(returned)) if requested != returned => {
                         return Err("unexpected stream writer".to_owned())
                     }
@@ -301,15 +301,15 @@ impl RelayClient {
                     (None, None) => return Err("stream listing omitted the writer".to_owned()),
                 };
                 mutation_log::NodeKey::from_hex(writer).map_err(|_| "invalid stream writer")?;
-                mutation_log::DeviceId::from_hex(&head.device_id)
+                mutation_log::DeviceId::from_hex(&head.stream)
                     .map_err(|_| "invalid stream device")?;
-                mutation_log::EntryHash::from_hex(&head.head_hash)
+                mutation_log::EntryHash::from_hex(&head.head_entry_id)
                     .map_err(|_| "invalid stream head hash")?;
                 Ok(StreamHead {
                     writer: writer.to_owned(),
-                    device_id: head.device_id,
+                    device_id: head.stream,
                     head_seq: head.head_seq,
-                    head_hash: head.head_hash,
+                    head_hash: head.head_entry_id,
                 })
             })
             .collect::<Result<Vec<StreamHead>, String>>()?;

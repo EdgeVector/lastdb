@@ -95,7 +95,7 @@ pub(super) async fn entries_since(
             let stream = position.stream_id(publisher);
             (
                 format!("{}:{}", stream.node_key.to_hex(), stream.device_id.to_hex()),
-                position.writer_seq,
+                position.seq,
             )
         })
         .collect();
@@ -264,7 +264,7 @@ async fn sign(
     // previous snapshot entry, so a reader sees it as made after them.
     let floor = through
         .iter()
-        .map(|position| position.order)
+        .map(|position| position.time)
         .max()
         .unwrap_or(0)
         .saturating_add(1)

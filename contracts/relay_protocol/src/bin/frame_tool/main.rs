@@ -15,8 +15,8 @@
 //!   signature that does not verify (`mutation_log::refused_frames`).
 //! - `{"sign_request": {...}}`: `{"headers": {...}}`, the headers of a signed relay request
 //!   (`relay_protocol::sign_request_headers`).
-//! - `{"node_key": "<64 hex of an Ed25519 seed>"}`: `{"node_key": "<64 hex>"}`, the node key
-//!   of that seed, as the node and the relay name it.
+//! - `{"signer": "<64 hex of an Ed25519 seed>"}`: `{"signer": "<64 hex>"}`, the public key
+//!   of that seed, as a frame and the relay name its signer.
 //!
 //! Ids and keys are 64 hex characters; bytes are base64url without padding. A script gives the
 //! random bytes and the time, which this crate may not draw.
@@ -57,8 +57,8 @@ enum Asked {
     ChangeSignature(String),
     /// One relay request to sign.
     SignRequest(Box<SignRequest>),
-    /// The Ed25519 seed whose node key is asked.
-    NodeKey(Hex32),
+    /// The Ed25519 seed whose public key (the signer) is asked.
+    Signer(Hex32),
 }
 
 /// A direct data entry to sign, and its place on a stream.
@@ -90,7 +90,7 @@ struct SignData {
 #[serde(deny_unknown_fields)]
 struct SignRequest {
     signing_key: Hex32,
-    device_id: String,
+    stream: String,
     database_id: String,
     path: String,
     /// The exact request body.
@@ -106,8 +106,8 @@ struct SignedHeaders {
 }
 
 #[derive(Serialize)]
-struct NodeKeyOf {
-    node_key: String,
+struct SignerOf {
+    signer: String,
 }
 
 #[derive(Serialize)]
@@ -182,12 +182,12 @@ fn sign_data(request: SignData) -> Result<Signed, String> {
 /// The headers of one signed relay request.
 fn sign_request(request: &SignRequest) -> SignedHeaders {
     let key = SigningKey::from_bytes(request.signing_key.as_bytes());
-    let node_key = NodeKey::from_bytes(key.verifying_key().to_bytes()).to_hex();
+    let signer = NodeKey::from_bytes(key.verifying_key().to_bytes()).to_hex();
     let headers = sign_request_headers(
         &key,
         &SignInput {
-            node_key: &node_key,
-            device_id: &request.device_id,
+            signer: &signer,
+            stream: &request.stream,
             database_id: &request.database_id,
             path: &request.path,
             body: request.body.as_bytes(),
@@ -235,10 +235,10 @@ fn answer(input: &str) -> Result<String, String> {
             })
         }
         Asked::SignRequest(request) => serde_json::to_string(&sign_request(&request)),
-        Asked::NodeKey(seed) => {
+        Asked::Signer(seed) => {
             let key = SigningKey::from_bytes(seed.as_bytes());
-            serde_json::to_string(&NodeKeyOf {
-                node_key: NodeKey::from_bytes(key.verifying_key().to_bytes()).to_hex(),
+            serde_json::to_string(&SignerOf {
+                signer: NodeKey::from_bytes(key.verifying_key().to_bytes()).to_hex(),
             })
         }
     }

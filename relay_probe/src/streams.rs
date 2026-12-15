@@ -176,13 +176,16 @@ fn find<'a>(listed: &'a [StreamHead], chain: &Chain) -> Result<&'a StreamHead, S
     let device = chain.device_id.to_hex();
     listed
         .iter()
-        .find(|s| s.device_id == device)
+        .find(|s| s.stream == device)
         .ok_or_else(|| format!("log.streams does not list device {device}"))
 }
 
 fn expect_head(what: &str, got: &StreamHead, want: &Expected) -> Result<(), String> {
-    if (got.device_id.as_str(), got.head_seq, got.head_hash.as_str())
-        == (want.0.as_str(), want.1, want.2.as_str())
+    if (
+        got.stream.as_str(),
+        got.head_seq,
+        got.head_entry_id.as_str(),
+    ) == (want.0.as_str(), want.1, want.2.as_str())
     {
         Ok(())
     } else {
@@ -195,7 +198,7 @@ fn expect_head(what: &str, got: &StreamHead, want: &Expected) -> Result<(), Stri
 fn expect(what: &str, got: &[StreamHead], want: &[Expected]) -> Result<(), String> {
     let same = got.len() == want.len()
         && got.iter().zip(want).all(|(g, w)| {
-            (g.device_id.as_str(), g.head_seq, g.head_hash.as_str())
+            (g.stream.as_str(), g.head_seq, g.head_entry_id.as_str())
                 == (w.0.as_str(), w.1, w.2.as_str())
         });
     if same {

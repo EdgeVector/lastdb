@@ -20,9 +20,9 @@ pub(crate) fn verify_request(map: &HeaderMap, path: &str, body: &[u8]) -> ApiRes
     let get = |name: &str| map.get(name).and_then(|v| v.to_str().ok());
     let hdrs = RequestHeaders {
         protocol: get(headers::PROTOCOL),
-        node_key: get(headers::NODE_KEY),
+        signer: get(headers::SIGNER),
         database_id: get(headers::DATABASE_ID),
-        device_id: get(headers::DEVICE_ID),
+        stream: get(headers::STREAM),
         issued_at: get(headers::ISSUED_AT),
         nonce: get(headers::NONCE),
         signature: get(headers::SIGNATURE),

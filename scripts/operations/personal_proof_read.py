@@ -57,7 +57,7 @@ def read_following_floor(read, collect, device_id, head, check):
             entries += found
             inline += page_inline
             segments |= page_segments
-            seq = found[-1]["writer_seq"] + 1
+            seq = found[-1]["seq"] + 1
         if moved is None:
             return floor, entries, inline, segments
         check(moved > start, f"log/read of {device_id[:8]} restarted at seq {start}")
@@ -72,7 +72,7 @@ def require_retained(floor, seq, what):
 
 def require_entries(floor, entries, seqs, what):
     """Fail when any of `seqs` was trimmed or is missing from the entries above `floor`."""
-    have = {entry["writer_seq"] for entry in entries}
+    have = {entry["seq"] for entry in entries}
     for seq in seqs:
         require_retained(floor, seq, what)
         require(seq in have, f"{what}: entry {seq} is above floor {floor} but was not read")
@@ -87,6 +87,6 @@ def snapshot_visible(streams, snapshots, seq):
     if seq in snapshots:
         return seq
     for stream in streams:
-        if stream.get("device_id") == SNAPSHOT_STREAM and stream.get("floor", 0) >= seq:
+        if stream.get("stream") == SNAPSHOT_STREAM and stream.get("floor", 0) >= seq:
             require_retained(stream["floor"], seq, f"snapshot {seq}")
     return None

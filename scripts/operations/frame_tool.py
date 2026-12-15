@@ -89,16 +89,16 @@ def change_signature(text):
     return _ask({"change_signature": text})["frame"]
 
 
-def sign_request(key, device_id, database, path, body, issued_at, nonce):
+def sign_request(key, stream, database, path, body, issued_at, nonce):
     """The headers of one relay request signed with `key`, as the node signs it. `body` is the exact text
     of the request body, `issued_at` the time in seconds and `nonce` 32 random bytes in hex."""
-    return _ask({"sign_request": {"signing_key": bytes(key).hex(), "device_id": device_id, "database_id": database,
+    return _ask({"sign_request": {"signing_key": bytes(key).hex(), "stream": stream, "database_id": database,
                                   "path": path, "body": body, "issued_at_secs": issued_at, "nonce": nonce}})["headers"]
 
 
-def node_key(key):
-    """The node key (64 hex) of the Ed25519 seed `key`, as the node and the relay name it."""
-    return _ask({"node_key": bytes(key).hex()})["node_key"]
+def signer(key):
+    """The public key (64 hex) of the Ed25519 seed `key`: the `signer` of a frame and of a relay request."""
+    return _ask({"signer": bytes(key).hex()})["signer"]
 
 
 def entries_in(data):

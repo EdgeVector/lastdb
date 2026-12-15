@@ -126,12 +126,12 @@ def hash_file(path):
 def check_entries(relay, database, audit, streams_through):
     """Every stream holds exactly floor+1 .. position, intact. Returns the count and length of the stored entries."""
     reports = [stream for stream in audit["streams"] if stream["database_id"] == database]
-    held = {stream["device_id"] for stream in reports}
+    held = {stream["stream"] for stream in reports}
     require(held == set(streams_through), f"the relay holds streams {sorted(held)}, the nodes put on {sorted(streams_through)}")
     count = size = 0
     seen = {}
     for stream in reports:
-        device_id = stream["device_id"]
+        device_id = stream["stream"]
         require(not stream["problems"], f"stream {device_id[:8]}: {stream['problems'][:3]}")
         directory = next(path for path in stream_dirs(relay, database) if path.name == device_id)
         floor = relay.stream_floor(database, device_id)
@@ -147,7 +147,7 @@ def check_entries(relay, database, audit, streams_through):
         count += len(seqs)
         size += length
         seen[device_id] = {"floor": floor, "head": position, "entries": len(seqs), "bytes": length,
-                           "kinds": stream["kinds"], "last_hash": stream["last_hash"]}
+                           "kinds": stream["kinds"], "last_entry_id": stream["last_entry_id"]}
     return count, size, seen
 
 
@@ -155,17 +155,17 @@ def check_heads(relay, database, a, seen):
     """The hash of the last entry is the head the relay reports, and A's confirmed position is A's head."""
     node = node_hex(a)
     status, answer = relay_post(relay, a, database, node, "/relay/v5/log/streams",
-                                {"database_id": database, "writer_key": node})
+                                {"database_id": database, "signer": node})
     require(status == 200, f"log/streams: {status} {answer!r}")
-    listed = {item["device_id"]: item for item in answer["streams"]}
+    listed = {item["stream"]: item for item in answer["streams"]}
     require(set(listed) == set(seen), f"log/streams lists {sorted(listed)}, the relay holds {sorted(seen)}")
     for device_id, item in listed.items():
         require(item["head_seq"] == seen[device_id]["head"],
                 f"stream {device_id[:8]}: log/streams head {item['head_seq']}, the nodes' position {seen[device_id]['head']}")
         if seen[device_id]["entries"]:
-            require(item["head_hash"] == seen[device_id]["last_hash"],
+            require(item["head_entry_id"] == seen[device_id]["last_entry_id"],
                     f"stream {device_id[:8]}: the head hash differs from the hash of the last stored entry")
-    return {device_id: item["head_hash"] for device_id, item in listed.items()}
+    return {device_id: item["head_entry_id"] for device_id, item in listed.items()}
 
 
 def check_positions(devices, streams_through):
@@ -261,7 +261,7 @@ def read_stream(relay, a, database, node, device_id, head):
     """
     def read(seq, limit):
         return relay_post(relay, a, database, node, "/relay/v5/log/read",
-                          {"database_id": database, "writer_key": node, "device_id": device_id,
+                          {"database_id": database, "signer": node, "stream": device_id,
                            "from_seq": seq, "limit": limit})
 
     def collect(answer, seq):
@@ -270,7 +270,7 @@ def read_stream(relay, a, database, node, device_id, head):
         digests = {item["segment"]["sha256"] for item in raw if not isinstance(item, str)}
         inline = sum(one["frame_bytes"] for one in views(item for item in raw if isinstance(item, str)))
         # The first segment can begin below `seq`.
-        found = [entry for entry in expand_read(raw) if entry["writer_seq"] >= seq]
+        found = [entry for entry in expand_read(raw) if entry["seq"] >= seq]
         return found, inline, digests
 
     return read_following_floor(read, collect, device_id, head, require)
@@ -305,9 +305,9 @@ def reconcile_deployed(relay, a, devices, binary):
     total, streams_through, pending = stable_usage(devices)
     require_complete(devices)
     status, answer = relay_post(relay, a, database, node, "/relay/v5/log/streams",
-                                {"database_id": database, "writer_key": node})
+                                {"database_id": database, "signer": node})
     require(status == 200, f"log/streams: {status} {answer!r}")
-    listed = {item["device_id"]: item for item in answer["streams"]}
+    listed = {item["stream"]: item for item in answer["streams"]}
     heads = {device_id: item["head_seq"] for device_id, item in listed.items()}
     require(heads == streams_through, f"log/streams heads {heads!r}, the nodes' positions {streams_through!r}")
     for device in devices:
@@ -325,13 +325,13 @@ def reconcile_deployed(relay, a, devices, binary):
         checked = run_audit(binary, "chain", text=json.dumps({"floor": None, "entries": [entry["frame"] for entry in entries]}))
         require(not checked["problems"], f"stream {device_id[:8]}: {checked['problems'][:3]}")
         if entries:
-            require(checked["last_hash"] == listed[device_id]["head_hash"],
-                    f"stream {device_id[:8]}: the last entry hashes to {checked['last_hash']}, log/streams says "
-                    f"{listed[device_id]['head_hash']}")
+            require(checked["last_entry_id"] == listed[device_id]["head_entry_id"],
+                    f"stream {device_id[:8]}: the last entry hashes to {checked['last_entry_id']}, log/streams says "
+                    f"{listed[device_id]['head_entry_id']}")
         held_entries += len(entries)
         held_bytes += length
         streams[device_id] = {"floor": floor, "head": head, "entries": len(entries), "read_back_bytes": length,
-                              "head_hash": listed[device_id]["head_hash"]}
+                              "head_hash": listed[device_id]["head_entry_id"]}
         for entry in entries:
             if entry.get("file"):
                 files[entry["file"]["sha256"]] = "a file of a retained entry"
@@ -341,7 +341,7 @@ def reconcile_deployed(relay, a, devices, binary):
     require(held_entries == expect_entries, f"the relay returns {held_entries} entries, the accounts say {expect_entries} "
             f"(put {total['entries']}, released {total['released_entries']})")
     # The files of the newest snapshot, and every file a retained entry names, downloaded and hashed.
-    newest = max(snapshots, key=lambda entry: entry["writer_seq"])
+    newest = max(snapshots, key=lambda entry: entry["seq"])
     manifest_bytes = get_blob(relay, a, database, node, newest["manifest_sha256"], newest["manifest_bytes"], "the manifest")
     listed_files = json.loads(manifest_bytes)["files"]
     downloaded = len(manifest_bytes)
@@ -357,12 +357,12 @@ def reconcile_deployed(relay, a, devices, binary):
     seconds = round(time.monotonic() - started, 1)
     print(f"reconcile: log/streams heads equal the positions of {len(devices)} devices on {len(heads)} streams; each stream "
           f"read from its floor is a chain of {held_entries} entries whose last hashes equal the heads; the manifest of snapshot "
-          f"{newest['writer_seq']} and its {len(listed_files)} files and {len(files)} entry files downloaded ({downloaded} bytes) "
+          f"{newest['seq']} and its {len(listed_files)} files and {len(files)} entry files downloaded ({downloaded} bytes) "
           f"match their lengths and SHA-256; the nodes' accounts: {total['entries']} entries ({total['entry_bytes']} bytes) put, "
           f"{total['released_entries']} released ({total['released_bytes']} bytes), {total['blobs']} blobs ({total['blob_bytes']} bytes) "
           f"put, {total['released_blobs']} released ({total['released_blob_bytes']} bytes); {seconds}s", flush=True)
     return {"database_id": database, "publisher_node_key": node, "account_id": account_id(a), "streams": streams,
             "accounts": total, "cut_off_blobs": len(pending), "entries_on_the_relay": held_entries,
             "entry_bytes_read_back": held_bytes, "entry_bytes_match": held_bytes == total["entry_bytes"] - total["released_bytes"],
-            "newest_snapshot_seq": newest["writer_seq"], "downloaded_files": len(listed_files) + len(files) + 1,
+            "newest_snapshot_seq": newest["seq"], "downloaded_files": len(listed_files) + len(files) + 1,
             "downloaded_bytes": downloaded, "seconds": seconds}

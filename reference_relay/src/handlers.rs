@@ -82,7 +82,7 @@ pub(crate) async fn log_append(
 ) -> ApiResult<Json<LogAppendAnswer>> {
     let req = parse_verified::<LogAppend>(&verified, &body)?;
     require_hex64(req.database_id(), error_fields::DATABASE_ID)?;
-    let caller = verified.node_key;
+    let caller = verified.signer;
     let db = gate::parse_id(req.database_id(), error_fields::DATABASE_ID)?;
     let entries = match req.body() {
         AppendBody::Entries(entries) => entries,
@@ -93,7 +93,7 @@ pub(crate) async fn log_append(
     let mut grants = state.grants.lock().await;
     let plan = gate::authorize_append(&grants, &db, &caller, entries)?;
     let birth = grants.birth(&db).or(plan.birth());
-    check_member_lamport(birth, &caller, entries)?;
+    check_member_time(birth, &caller, entries)?;
     crate::blob_reclaim::check_record_files(&state.store, &db, req.database_id(), entries).await?;
     let (stored, duplicate) = state
         .store
@@ -107,7 +107,7 @@ pub(crate) async fn log_append(
 }
 
 /// Reject member (non-owner) `data` entries whose `time` order value is too far in the future.
-fn check_member_lamport(
+fn check_member_time(
     birth: Option<Birth>,
     caller: &NodeKey,
     entries: &[SignedEntry],
@@ -115,7 +115,7 @@ fn check_member_lamport(
     if birth.is_none_or(|birth| birth.owner == *caller) {
         return Ok(());
     }
-    let max_lamport = now_ms().saturating_add(MAX_MEMBER_FUTURE_SKEW_MS);
+    let max_time = now_ms().saturating_add(MAX_MEMBER_FUTURE_SKEW_MS);
     for entry in entries {
         // A member deposits data, or an entry of a kind this relay does not know. The cap is
         // on the header, which the relay reads of both.
@@ -124,8 +124,8 @@ fn check_member_lamport(
             SignedEntry::Data { .. } | SignedEntry::NotUnderstood { .. }
         ) {
             let header = entry.header();
-            if header.time > max_lamport {
-                return Err(ApiError::invalid(error_fields::ENTRIES_LAMPORT));
+            if header.time > max_time {
+                return Err(ApiError::invalid(error_fields::ENTRIES_TIME));
             }
         }
     }
@@ -141,7 +141,7 @@ pub(crate) async fn log_read(
     let req = parse_log_read(&body)?;
     verified.check_database(&req.database_id)?;
     req.check_form()?;
-    let caller = verified.node_key;
+    let caller = verified.signer;
     let db = gate::parse_id(&req.database_id, error_fields::DATABASE_ID)?;
     let position = read_position(&req)?;
     let all_devices = matches!(&position, ReadPosition::Writer { .. });
@@ -206,9 +206,9 @@ pub(crate) async fn log_streams(
 ) -> ApiResult<Json<LogStreamsAnswer>> {
     let req = parse_verified::<LogStreams>(&verified, &body)?;
     req.check()?;
-    let caller = verified.node_key;
+    let caller = verified.signer;
     let db = gate::parse_id(&req.database_id, error_fields::DATABASE_ID)?;
-    let streams = if let Some(writer) = req.writer_key.as_deref() {
+    let streams = if let Some(writer) = req.signer.as_deref() {
         state.check_read(&db, &caller).await?;
         state.store.list_streams(&req.database_id, writer)
     } else {
@@ -229,7 +229,7 @@ pub(crate) async fn log_changed(
 ) -> ApiResult<Json<LogChangedAnswer>> {
     let req = parse_verified::<LogChanged>(&verified, &body)?;
     req.check()?;
-    let caller = verified.node_key;
+    let caller = verified.signer;
     let grants = state.grants.lock().await;
     let databases = req
         .databases
@@ -276,8 +276,8 @@ fn fit_response(
     // A segment carries its stream and ends at `last_seq`; an entry at `writer_seq`.
     let (node_key, device_id, seq) = match &entries[cut - 1] {
         ReadItem::Segment { segment } => (
-            Some(segment.node_key.clone()),
-            Some(segment.device_id.clone()),
+            Some(segment.signer.clone()),
+            Some(segment.stream.clone()),
             Some(segment.last_seq),
         ),
         ReadItem::Entry(entry) => {

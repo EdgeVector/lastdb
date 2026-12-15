@@ -19,7 +19,7 @@ impl Store {
         from_seq: u64,
         limit: usize,
     ) -> ApiResult<(Vec<StoredLogItem>, Option<String>)> {
-        require_hex64(device_id, error_fields::ENTRIES_DEVICE_ID)?;
+        require_hex64(device_id, error_fields::ENTRIES_STREAM)?;
         let limit = limit.clamp(1, MAX_BATCH);
         let mut seq = from_seq.max(1);
         if seq <= self.heads.floor(database_id, node_key, device_id) {
@@ -109,7 +109,7 @@ impl Store {
         from_seq: u64,
         limit: usize,
     ) -> ApiResult<(Vec<StoredLogItem>, Option<String>)> {
-        require_hex64(writer_key, error_fields::WRITER_KEY)?;
+        require_hex64(writer_key, error_fields::SIGNER)?;
         if let Some(device) = from_device {
             require_hex64(device, error_fields::CURSOR)?;
         }
@@ -222,22 +222,22 @@ pub(crate) fn read_position(req: &LogReadRequest) -> ApiResult<ReadPosition> {
             return Err(ApiError::invalid(error_fields::CURSOR));
         }
         let parsed = parse_cursor(cursor)?;
-        if parsed.single_device == Some(false) && req.device_id.is_some() {
+        if parsed.single_device == Some(false) && req.stream.is_some() {
             return Err(ApiError::invalid(error_fields::CURSOR));
         }
-        if let Some(req_writer) = req.writer_key.as_deref() {
-            require_hex64(req_writer, error_fields::WRITER_KEY)?;
+        if let Some(req_writer) = req.signer.as_deref() {
+            require_hex64(req_writer, error_fields::SIGNER)?;
             if req_writer != parsed.writer_key {
                 return Err(ApiError::invalid(error_fields::CURSOR));
             }
         }
-        if let Some(req_device) = req.device_id.as_deref() {
-            require_hex64(req_device, error_fields::DEVICE_ID)?;
+        if let Some(req_device) = req.stream.as_deref() {
+            require_hex64(req_device, error_fields::STREAM)?;
             if req_device != parsed.device_id {
                 return Err(ApiError::invalid(error_fields::CURSOR));
             }
         }
-        let is_single = parsed.single_device.unwrap_or(req.device_id.is_some());
+        let is_single = parsed.single_device.unwrap_or(req.stream.is_some());
         return if is_single {
             Ok(ReadPosition::Device {
                 writer_key: parsed.writer_key,
@@ -256,13 +256,13 @@ pub(crate) fn read_position(req: &LogReadRequest) -> ApiResult<ReadPosition> {
         return Err(ApiError::invalid(error_fields::FROM_SEQ));
     }
     let writer_key = req
-        .writer_key
+        .signer
         .clone()
-        .ok_or_else(|| ApiError::invalid(error_fields::WRITER_KEY))?;
-    require_hex64(&writer_key, error_fields::WRITER_KEY)?;
+        .ok_or_else(|| ApiError::invalid(error_fields::SIGNER))?;
+    require_hex64(&writer_key, error_fields::SIGNER)?;
     let from_seq = req.from_seq.unwrap_or(1);
-    if let Some(device_id) = req.device_id.as_deref() {
-        require_hex64(device_id, error_fields::DEVICE_ID)?;
+    if let Some(device_id) = req.stream.as_deref() {
+        require_hex64(device_id, error_fields::STREAM)?;
         Ok(ReadPosition::Device {
             writer_key,
             device_id: device_id.to_owned(),

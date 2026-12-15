@@ -75,20 +75,20 @@ impl LogAppendRequest {
 }
 
 /// A log segment in a `log.append`: the signed entries `first_seq` through `last_seq` of the
-/// caller's stream `device_id`, whose bytes are the blob `sha256` (each entry's frame after its
+/// caller's `stream`, whose bytes are the blob `sha256` (each entry's frame after its
 /// 4-byte big-endian length, in order). The blob is committed through `blob.put` before the append.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SegmentAppend {
     /// The stream, 64 lowercase hex.
-    pub device_id: String,
+    pub stream: String,
     /// The first entry's sequence number, at least 1.
     pub first_seq: u64,
     /// The last entry's sequence number, at least `first_seq`.
     pub last_seq: u64,
-    /// The entry hash of entry `last_seq`, 64 lowercase hex.
-    pub last_hash: String,
+    /// The entry id of entry `last_seq`, 64 lowercase hex.
+    pub last_entry_id: String,
     /// The SHA-256 of the blob, 64 lowercase hex.
     pub sha256: String,
     /// The length of the blob, at least 1.
@@ -119,7 +119,7 @@ pub struct LogAppendAnswer {
     pub duplicate: bool,
 }
 
-/// `log.read`: one writer's entries, from `from_seq` of one device stream or across every device
+/// `log.read`: one signer's entries, from `from_seq` of one stream or across every
 /// stream, or the page after `cursor`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -127,17 +127,17 @@ pub struct LogAppendAnswer {
 pub struct LogReadRequest {
     /// The database, 64 lowercase hex.
     pub database_id: String,
-    /// The writer's node key, 64 lowercase hex. Required without `cursor`.
+    /// The signer, 64 lowercase hex. Required without `cursor`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub writer_key: Option<String>,
-    /// One device stream, 64 lowercase hex. Without it, every device stream of the writer.
+    pub signer: Option<String>,
+    /// One stream, 64 lowercase hex. Without it, every stream of the signer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub device_id: Option<String>,
-    /// The first sequence number to read (default 1). A read of one device stream from a
+    pub stream: Option<String>,
+    /// The first sequence number to read (default 1). A read of one stream from a
     /// position a trim dropped answers 410 `trimmed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_seq: Option<u64>,
-    /// The `cursor` of the previous page; it carries the writer, the device and the position.
+    /// The `cursor` of the previous page; it carries the signer, the stream and the position.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
     /// At most this many items (an entry or a segment each).
@@ -174,21 +174,21 @@ pub enum ReadItem {
 
 /// A stored log segment as `log.read` names it, with the `blob.get` answer for its blob. The
 /// reader checks that the blob holds exactly entries `first_seq` through `last_seq` of the
-/// stream, in order, and that the last one's hash is `last_hash`.
+/// stream, in order, and that the id of the last one is `last_entry_id`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SegmentRef {
-    /// The writer, 64 lowercase hex.
-    pub node_key: String,
+    /// The signer, 64 lowercase hex.
+    pub signer: String,
     /// The stream, 64 lowercase hex.
-    pub device_id: String,
+    pub stream: String,
     /// The first entry's sequence number.
     pub first_seq: u64,
     /// The last entry's sequence number.
     pub last_seq: u64,
-    /// The entry hash of entry `last_seq`, 64 lowercase hex.
-    pub last_hash: String,
+    /// The entry id of entry `last_seq`, 64 lowercase hex.
+    pub last_entry_id: String,
     /// The SHA-256 of the blob, 64 lowercase hex.
     pub sha256: String,
     /// The length of the blob.
@@ -202,41 +202,41 @@ pub struct SegmentRef {
     pub expires_at_ms: u64,
 }
 
-/// `log.streams`: contiguous stream heads for a writer, or for the whole database when the publisher requests it.
+/// `log.streams`: contiguous stream heads for a signer, or for the whole database when the publisher requests it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct LogStreamsRequest {
     /// The database, 64 lowercase hex.
     pub database_id: String,
-    /// Select one writer. Only the publisher can omit this to list all writers.
+    /// Select one signer. Only the publisher can omit this to list all signers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub writer_key: Option<String>,
+    pub signer: Option<String>,
 }
 
-/// The answer to a `log.streams`. A writer with no stream gets an empty list.
+/// The answer to a `log.streams`. A signer with no stream gets an empty list.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct LogStreamsAnswer {
-    /// Streams sorted by writer and device. A stream whose entry 1 is not stored is not listed.
+    /// Streams sorted by signer and stream. A stream whose entry 1 is not stored is not listed.
     pub streams: Vec<StreamHead>,
 }
 
-/// One device stream and its contiguous head.
+/// One stream and its contiguous head.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StreamHead {
-    /// Stream signer when listing the entire database. Implicit in a single-writer request.
+    /// Stream signer when listing the entire database. Implicit in a request for one signer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub writer_key: Option<String>,
+    pub signer: Option<String>,
     /// The stream, 64 lowercase hex.
-    pub device_id: String,
+    pub stream: String,
     /// The highest sequence number such that every one from 1 up to it is stored.
     pub head_seq: u64,
-    /// The entry hash of entry `head_seq`, 64 lowercase hex.
-    pub head_hash: String,
+    /// The entry id of entry `head_seq`, 64 lowercase hex.
+    pub head_entry_id: String,
 }
 
 /// `log.changed`: one version for each named database, so a reader can skip the databases that
@@ -276,8 +276,8 @@ pub struct DatabaseVersion {
 }
 
 /// The version of a database: SHA-256, 64 lowercase hex, over one line
-/// `<writer_key>:<device_id>:<head_seq>:<head_hash>\n` for each stream head, sorted by writer and
-/// device. It changes whenever any stream of the database gains an entry, and only then.
+/// `<signer>:<stream>:<head_seq>:<head_entry_id>\n` for each stream head, sorted by signer and
+/// stream. It changes whenever any stream of the database gains an entry, and only then.
 #[must_use]
 pub fn database_version(heads: &[StreamHead]) -> String {
     use sha2::{Digest, Sha256};
@@ -286,10 +286,10 @@ pub fn database_version(heads: &[StreamHead]) -> String {
         .map(|head| {
             format!(
                 "{}:{}:{}:{}\n",
-                head.writer_key.as_deref().unwrap_or(""),
-                head.device_id,
+                head.signer.as_deref().unwrap_or(""),
+                head.stream,
                 head.head_seq,
-                head.head_hash
+                head.head_entry_id
             )
         })
         .collect();
@@ -304,7 +304,7 @@ pub fn database_version(heads: &[StreamHead]) -> String {
         .collect()
 }
 
-/// `log.trim`: drop what the `snapshot` entry at `writer_seq` of stream `device_id` covers.
+/// `log.trim`: drop what the `snapshot` entry at `seq` of `stream` covers.
 /// Only the database publisher can trim.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -313,9 +313,9 @@ pub struct LogTrimRequest {
     /// The database, 64 lowercase hex.
     pub database_id: String,
     /// The snapshot stream, 64 lowercase hex.
-    pub device_id: String,
+    pub stream: String,
     /// The sequence number of the snapshot entry.
-    pub writer_seq: u64,
+    pub seq: u64,
 }
 
 /// The answer to a `log.trim`. A call does a bounded amount of work; the caller repeats while

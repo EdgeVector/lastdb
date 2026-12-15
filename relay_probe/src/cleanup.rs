@@ -193,21 +193,21 @@ async fn drop_all(
         let snapshot_seq = streams
             .iter()
             .find(|s| {
-                s.writer_key.as_deref().unwrap_or(publisher_hex) == publisher_hex
-                    && s.device_id == snapshot_device
+                s.signer.as_deref().unwrap_or(publisher_hex) == publisher_hex
+                    && s.stream == snapshot_device
             })
             .map(|s| s.head_seq)
             .ok_or("log/streams does not list the cleanup snapshot stream")?;
         let heads: Vec<StreamPosition> = streams
             .iter()
             .filter(|s| {
-                s.writer_key.as_deref().unwrap_or(publisher_hex) != publisher_hex
-                    || s.device_id != snapshot_device
+                s.signer.as_deref().unwrap_or(publisher_hex) != publisher_hex
+                    || s.stream != snapshot_device
             })
             .map(|s| StreamPosition {
-                writer_key: s.writer_key.clone().filter(|key| key != publisher_hex),
-                device_id: s.device_id.clone(),
-                writer_seq: s.head_seq,
+                signer: s.signer.clone().filter(|key| key != publisher_hex),
+                stream: s.stream.clone(),
+                seq: s.head_seq,
             })
             .collect();
         while !left.is_empty() {
@@ -215,9 +215,9 @@ async fn drop_all(
             let request = BlobDropRequest {
                 database_id: client.database_hex.clone(),
                 snapshot: StreamPosition {
-                    writer_key: None,
-                    device_id: snapshot_device.to_owned(),
-                    writer_seq: snapshot_seq,
+                    signer: None,
+                    stream: snapshot_device.to_owned(),
+                    seq: snapshot_seq,
                 },
                 heads: heads.clone(),
                 sha256: batch.to_vec(),

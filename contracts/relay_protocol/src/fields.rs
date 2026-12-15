@@ -6,15 +6,15 @@ pub mod error_fields {
     pub const REQUEST_PROTOCOL: &str = "request.protocol";
     /// Request header `X-LastDB-Relay-Protocol` is missing (401).
     pub const RELAY_PROTOCOL: &str = "relay_protocol";
-    /// Request header `X-LastDB-Node-Key` is missing or malformed (401).
-    pub const NODE_KEY: &str = "node_key";
+    /// Request header `X-LastDB-Signer`, or a body `signer` field, is missing or malformed.
+    pub const SIGNER: &str = "signer";
     /// Database id header or body field is missing, malformed, or mismatched.
     pub const DATABASE_ID: &str = "database_id";
     /// `log.changed` `databases` is empty, too long, repeats a database, or does not start with
     /// `database_id`.
     pub const DATABASES: &str = "databases";
-    /// Device id header or body field is missing or malformed.
-    pub const DEVICE_ID: &str = "device_id";
+    /// Request header `X-LastDB-Stream`, or a body `stream` field, is missing or malformed.
+    pub const STREAM: &str = "stream";
     /// Request header `X-LastDB-Issued-At` is missing, malformed, or outside skew window.
     pub const ISSUED_AT: &str = "issued_at";
     /// Request header `X-LastDB-Nonce` is missing, malformed, or already seen.
@@ -24,10 +24,8 @@ pub mod error_fields {
 
     /// Request JSON body could not be parsed or exceeded the payload limit.
     pub const BODY: &str = "body";
-    /// `writer_key` field is missing or malformed.
-    pub const WRITER_KEY: &str = "writer_key";
-    /// `writer_seq` field is missing, zero, or out of range.
-    pub const WRITER_SEQ: &str = "writer_seq";
+    /// `seq` field is missing, zero, or out of range.
+    pub const SEQ: &str = "seq";
     /// `from_seq` field is zero or trimmed.
     pub const FROM_SEQ: &str = "from_seq";
     /// `cursor` field is malformed, too long, or combined with conflicting parameters.
@@ -38,29 +36,29 @@ pub mod error_fields {
     pub const ENTRIES: &str = "entries";
     /// An entry's `database_id` disagrees with the request's `database_id`.
     pub const ENTRIES_DATABASE_ID: &str = "entries.database_id";
-    /// An entry's `writer_seq` is missing, non-monotonic, or conflicts with stored history.
-    pub const ENTRIES_WRITER_SEQ: &str = "entries.writer_seq";
+    /// An entry's `seq` is missing, non-monotonic, or conflicts with stored history.
+    pub const ENTRIES_SEQ: &str = "entries.seq";
     /// An entry names a file blob that is not committed on the relay.
     pub const ENTRIES_FILE: &str = "entries.file";
     /// A `birth` entry conflicts with the database's installed birth or another birth in the batch.
     pub const ENTRIES_BIRTH: &str = "entries.birth";
-    /// An entry's signer (`node_key`) does not match the caller or stream owner.
-    pub const ENTRIES_NODE_KEY: &str = "entries.node_key";
-    /// An entry's `device_id` is not 64 lowercase hex.
-    pub const ENTRIES_DEVICE_ID: &str = "entries.device_id";
-    /// A member `data` entry's `lamport` order value is too far in the future.
-    pub const ENTRIES_LAMPORT: &str = "entries.lamport";
+    /// An entry's `signer` does not match the caller or stream owner.
+    pub const ENTRIES_SIGNER: &str = "entries.signer";
+    /// An entry's `stream` is not 64 lowercase hex.
+    pub const ENTRIES_STREAM: &str = "entries.stream";
+    /// A member `data` entry's order value `time` is too far in the future.
+    pub const ENTRIES_TIME: &str = "entries.time";
 
     /// `segment` object is missing, duplicated with `entries`, or malformed.
     pub const SEGMENT: &str = "segment";
-    /// `segment.device_id` is not 64 lowercase hex.
-    pub const SEGMENT_DEVICE_ID: &str = "segment.device_id";
+    /// `segment.stream` is not 64 lowercase hex.
+    pub const SEGMENT_STREAM: &str = "segment.stream";
     /// `segment.first_seq` is zero or out of order with the stream head.
     pub const SEGMENT_FIRST_SEQ: &str = "segment.first_seq";
     /// `segment.last_seq` is below `segment.first_seq`.
     pub const SEGMENT_LAST_SEQ: &str = "segment.last_seq";
-    /// `segment.last_hash` is not 64 lowercase hex.
-    pub const SEGMENT_LAST_HASH: &str = "segment.last_hash";
+    /// `segment.last_entry_id` is not 64 lowercase hex.
+    pub const SEGMENT_LAST_ENTRY_ID: &str = "segment.last_entry_id";
     /// `segment.sha256` is not 64 lowercase hex or names no committed blob.
     pub const SEGMENT_SHA256: &str = "segment.sha256";
     /// `segment.bytes` is zero or above the relay's blob limit.

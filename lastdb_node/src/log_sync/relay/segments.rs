@@ -86,8 +86,8 @@ impl RelayClient {
             },
             None => LogReadRequest {
                 database_id: database_id.to_owned(),
-                writer_key: Some(writer_key.to_owned()),
-                device_id: device_id.map(str::to_owned),
+                signer: Some(writer_key.to_owned()),
+                stream: device_id.map(str::to_owned),
                 from_seq: Some(from_seq),
                 cursor: None,
                 limit: Some(limit),
@@ -165,8 +165,8 @@ impl RelayClient {
     }
 
     /// The entries of a log segment, after a check that the blob holds exactly the entries the
-    /// relay named: that stream, `first_seq` through `last_seq` in order, the last with hash
-    /// `last_hash`. The signatures and the chain are the caller's to check, as for any entry.
+    /// relay named: that stream, `first_seq` through `last_seq` in order, the last with id
+    /// `last_entry_id`. The signatures and the chain are the caller's to check, as for any entry.
     /// An entry of a label this build does not know is an entry like the others here: the
     /// reader of the stream keeps it and waits at it.
     async fn open_segment(&self, segment: &SegmentRef) -> Result<Vec<SignedEntry>, String> {

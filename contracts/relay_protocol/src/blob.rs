@@ -149,17 +149,17 @@ pub struct BlobDropRequest {
 pub struct StreamPosition {
     /// Stream signer when different from the snapshot publisher.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub writer_key: Option<String>,
+    pub signer: Option<String>,
     /// The stream, 64 lowercase hex.
-    pub device_id: String,
+    pub stream: String,
     /// The sequence number.
-    pub writer_seq: u64,
+    pub seq: u64,
 }
 
 impl StreamPosition {
     /// Resolve this position against the authenticated snapshot publisher.
-    pub fn writer_or<'a>(&'a self, publisher: &'a str) -> &'a str {
-        self.writer_key.as_deref().unwrap_or(publisher)
+    pub fn signer_or<'a>(&'a self, publisher: &'a str) -> &'a str {
+        self.signer.as_deref().unwrap_or(publisher)
     }
 }
 

@@ -55,7 +55,7 @@ def prove_needs(args, relay, a, b):
     shown = wait("B to say needs_upgrade", lambda: needs_upgrade(b.node, b.database))
     this = wait("B to say its version", lambda: own_version(b.node, b.database))
     message = upgrade_message(newer, this)
-    name = f"{stream['node_key']}:{a.device_id()}"
+    name = f"{stream['signer']}:{a.device_id()}"
     expected = {"unknown": label, "stream": name, "seq": seq, "database_paused": True, "streams": 1, "needs": newer}
     require(shown == expected, f"B's needs_upgrade is {shown!r}, expected {expected!r}")
     readout = {"stream": name, "written_by": newer, "needs": newer}

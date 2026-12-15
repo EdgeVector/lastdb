@@ -109,9 +109,9 @@ fn operation(info: &RouteInfo) -> (String, Value) {
             headers::PROTOCOL,
             &json!({ "type": "string", "const": PROTOCOL }),
         ),
-        header_param(headers::NODE_KEY, &hex64),
+        header_param(headers::SIGNER, &hex64),
         header_param(headers::DATABASE_ID, &hex64),
-        header_param(headers::DEVICE_ID, &hex64),
+        header_param(headers::STREAM, &hex64),
         header_param(
             headers::ISSUED_AT,
             &json!({ "type": "string", "pattern": "^[0-9]+$" }),

@@ -58,8 +58,8 @@ pub(super) fn record(ctx: &Ctx<'_>, taken: &Taken<'_>) {
             taken
                 .through
                 .iter()
-                .find(|position| position.publisher_device() == Some(taken.device))
-                .map_or(0, |position| position.writer_seq),
+                .find(|position| position.publisher_stream() == Some(taken.device))
+                .map_or(0, |position| position.seq),
         ),
         snapshot_seq: Some(taken.snapshot_seq),
         streams: Some(taken.through.len() as u64),

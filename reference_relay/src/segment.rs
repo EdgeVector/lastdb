@@ -69,7 +69,7 @@ pub(crate) fn stored_entry(bytes: &[u8]) -> Option<SignedEntry> {
 pub(crate) struct Span {
     pub(crate) first_seq: u64,
     pub(crate) last_seq: u64,
-    pub(crate) last_hash: String,
+    pub(crate) last_entry_id: String,
 }
 
 /// The span of a stored item when it is a segment.
@@ -78,7 +78,7 @@ pub(crate) fn span(item: &StoredLogItem) -> Option<Span> {
         StoredLogItem::Segment { segment } => Some(Span {
             first_seq: segment.first_seq,
             last_seq: segment.last_seq,
-            last_hash: segment.last_hash.clone(),
+            last_entry_id: segment.last_entry_id.clone(),
         }),
         StoredLogItem::Entry(_) => None,
     }
@@ -93,9 +93,9 @@ pub(crate) fn covers(key: u64, item: &StoredLogItem) -> (u64, u64) {
 }
 
 /// The hash of the last entry a stored item covers.
-pub(crate) fn last_hash(item: &StoredLogItem) -> String {
+pub(crate) fn last_entry_id(item: &StoredLogItem) -> String {
     match item {
-        StoredLogItem::Segment { segment } => segment.last_hash.clone(),
+        StoredLogItem::Segment { segment } => segment.last_entry_id.clone(),
         StoredLogItem::Entry(entry) => crate::heads::hash_of(entry),
     }
 }
@@ -116,7 +116,7 @@ impl Store {
         node_key: &str,
         segment: &SegmentAppend,
     ) -> ApiResult<Appended> {
-        let device = segment.device_id.as_str();
+        let device = segment.stream.as_str();
         let head = self
             .heads
             .head_seq(database_id, node_key, device)
@@ -156,7 +156,7 @@ impl Store {
         let span = Span {
             first_seq: segment.first_seq,
             last_seq: segment.last_seq,
-            last_hash: segment.last_hash.clone(),
+            last_entry_id: segment.last_entry_id.clone(),
         };
         self.heads
             .record_segment(database_id, node_key, device, span);

@@ -264,11 +264,11 @@ pub struct SnapshotThroughFile {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    pub writer_key: Option<String>,
-    pub device_id: String,
-    pub writer_seq: u64,
-    pub entry_hash: String,
-    pub order: u64,
+    pub signer: Option<String>,
+    pub stream: String,
+    pub seq: u64,
+    pub entry_id: String,
+    pub time: u64,
 }
 
 /// One file digest row inside [`SnapshotManifestFile`].

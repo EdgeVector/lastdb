@@ -86,9 +86,9 @@ def newer_on_relay(args, relay, database, device):
     """
     found = audit(args, relay)
     held = sorted((one for one in found["not_understood"]
-                   if one["database_id"] == database and one["device_id"] == device), key=lambda one: one["seq"])
+                   if one["database_id"] == database and one["stream"] == device), key=lambda one: one["seq"])
     stream = next((one for one in found["streams"]
-                   if one["database_id"] == database and one["device_id"] == device), None)
+                   if one["database_id"] == database and one["stream"] == device), None)
     if stream is None or not held or stream["last"] <= held[0]["seq"]:
         return None
     require(not stream["problems"], f"the stream with the entry has problems: {stream['problems']!r}")
@@ -114,7 +114,7 @@ def stream_last(args, relay, database, device):
     leaves the head. Callers use this to see whether a new entry arrived.
     """
     return max((one["last"] for one in audit(args, relay)["streams"]
-                if one["database_id"] == database and one["device_id"] == device), default=0)
+                if one["database_id"] == database and one["stream"] == device), default=0)
 
 
 def cli_text(device, arguments):
@@ -140,16 +140,16 @@ def audit(args, relay):
 def unknown_on_relay(args, relay, database, device, signed):
     """The stream of `device` once the relay stores the signed entry of the extra label and one after it."""
     found = audit(args, relay)
-    held = [one for one in found["not_understood"] if one["database_id"] == database and one["device_id"] == device]
+    held = [one for one in found["not_understood"] if one["database_id"] == database and one["stream"] == device]
     stream = next((one for one in found["streams"]
-                   if one["database_id"] == database and one["device_id"] == device), None)
+                   if one["database_id"] == database and one["stream"] == device), None)
     if stream is not None and signed["writer_seq"] <= stream["floor"]:
         require_retained(stream["floor"], signed["writer_seq"], f"entry {signed['writer_seq']} of {device[:8]}")
     if stream is None or not held or stream["last"] <= signed["writer_seq"]:
         return None
-    named = [{key: one[key] for key in ("database_id", "node_key", "device_id", "seq", "label", "hash")}
+    named = [{key: one[key] for key in ("database_id", "signer", "stream", "seq", "label", "hash")}
              for one in held]
-    require(named == [{"database_id": database, "node_key": stream["node_key"], "device_id": device,
+    require(named == [{"database_id": database, "signer": stream["signer"], "stream": device,
                        "seq": signed["writer_seq"], "label": signed["label"], "hash": signed["entry_hash"]}]
             and not held[0]["known_label"],
             f"the relay holds {held!r}, the proof build signed {signed!r}")

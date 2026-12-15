@@ -177,7 +177,7 @@ def relay_view(relay, device):
     """What the relay holds of the database of `device`: its one snapshot, its entries and its stored files."""
     database, node = device.database, node_hex(device)
     status, answer = relay_post(relay, device, database, node, "/relay/v5/log/streams",
-                                {"database_id": database, "writer_key": node})
+                                {"database_id": database, "signer": node})
     require(status == 200, f"log/streams: {status} {answer!r}")
     # Each read returns the floor it followed and the entries above it. After a sweep the relay keeps
     # the newest snapshot and what follows it, so trimmed history is the prefix this view leaves out.
@@ -185,7 +185,7 @@ def relay_view(relay, device):
     # snapshot is either absent (no single snapshot) or a different seq.
     entries, inline, segments = [], 0, set()
     for item in answer["streams"]:
-        _floor, held, length, named = read_stream(relay, device, database, node, item["device_id"], item["head_seq"])
+        _floor, held, length, named = read_stream(relay, device, database, node, item["stream"], item["head_seq"])
         entries += held
         inline += length
         segments |= named
@@ -221,7 +221,7 @@ def check_exact(label, view):
 
 def check_node(label, device, view, stored, sealed, sealed_bytes, report):
     """The node's account of the sweep says what the relay says, in the report, the status object and the status line."""
-    expected = {"snapshot_seq": view["snapshot"]["writer_seq"], "snapshot_files": len(view["manifest"]),
+    expected = {"snapshot_seq": view["snapshot"]["seq"], "snapshot_files": len(view["manifest"]),
                 "snapshot_bytes": sum(file["bytes"] for file in view["manifest"]), "snapshot_blobs": len(view["files"]),
                 "snapshot_blob_bytes": sum(view["files"].values()), "manifest_bytes": view["snapshot"]["manifest_bytes"],
                 "named_files": len(sealed), "named_bytes": sealed_bytes, "missing_files": 0, "entries": view["entries"],
@@ -271,7 +271,7 @@ def measure(relay, writer, label, before):
     require(total <= sizes[1] + allowance + SLACK_BYTES,
             f"{label}: the relay holds {total} bytes ({stored} of files, {view['entry_bytes']} of entries); the local store "
             f"holds {sizes[1]} bytes of files, and the allowance is {allowance} + {SLACK_BYTES}")
-    return {"snapshot_seq": view["snapshot"]["writer_seq"], "relay_bytes": total, "relay_files": len(view["blobs"]),
+    return {"snapshot_seq": view["snapshot"]["seq"], "relay_bytes": total, "relay_files": len(view["blobs"]),
             "relay_file_bytes": stored, "relay_entries": view["entries"], "relay_entry_bytes": view["entry_bytes"],
             # Sealed files are the files entries name; the segment blobs that hold the entries count apart.
             "manifest_bytes": manifest, "sealed_files": len(sealed - view["segments"]),
