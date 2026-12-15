@@ -1,23 +1,42 @@
 #!/usr/bin/env python3
-"""One-time move of a pre-strict LastDB home to a strict build. Delete this file once no home runs a pre-strict build.
+"""One-time move of a home of the old protocol (home format 16) to a build of the unified protocol.
 
-The strict `lastdb home copy` reads its source through this build's contract types, so it cannot read a
-pre-strict node (0.1.0-nightly.20261211.gf42f42d8d: home format 16, API 55). This script reads that node as
-plain JSON over its owner socket and writes the new node (home format 20, a fresh home) over its own. No home
-stops at format 17, 18 or 19: the move is from 16 to the current format. It is run by hand, once per home
+Delete this file once no home runs a build of the old protocol.
+
+The source is the build the primary and the alpha install run today: stable 0.23.104 or nightly
+0.1.0-nightly.20261211.gf42f42d8d (home format 16, API 55, the old sync protocol). The target is a fresh home of a
+unified-protocol build (home format 28 or later). The source is read as plain JSON over its owner socket and is never
+written; the target is written through its normal calls. Run by hand, once per home
 (decision-2026-12-12-first-strict-move-one-time-local-script); it is not part of the `lastdb` program.
-Later moves use the strict `lastdb home` of the build being left.
 
-The steps around it are docs/home-format-change.md; run this script where that page runs `lastdb home`:
-  python3 strict_move.py plan   --source-socket OLD.sock --target-socket NEW.sock
-  python3 strict_move.py copy   --source-socket OLD.sock --target-socket NEW.sock --files-dir FILES
-  python3 strict_move.py verify --source-socket OLD.sock --target-socket NEW.sock
-  python3 strict_move.py apps   [--check]   # the apps folder, which lies outside the home
+  python3 strict_move.py precheck --source-socket OLD.sock
+  python3 strict_move.py plan     --source-socket OLD.sock --target-socket NEW.sock
+  python3 strict_move.py copy     --source-socket OLD.sock --target-socket NEW.sock --files-dir FILES --id-map MAP.json
+  python3 strict_move.py verify   --source-socket OLD.sock --target-socket NEW.sock
+  python3 strict_move.py apps     [--check]   # the apps folder, which lies outside the home
 
-The source is never written. Every database the home owns is copied (an owned database with members is refused
-unless --accept-new-id); a joined database is listed with the command that joins it again. A schema definition is
-translated from the old listing form to the strict declare form; one that has no strict form is refused by name.
-Standard library only.
+What it does, by database kind:
+- The personal (default) database: copied into the new home's personal database.
+- A database the home owns with no member and no public read: created on the new home under the same name, copied.
+- A database the home owns that has members or public read: refused, by name, with its members and roles. With
+  --accept-new-id it is copied like the others; the members must be shared with again by hand (the copy prints how).
+- A database the home joined from someone else: not copied; its data stays with its owner. Listed with what to do.
+- A database still restoring on the old home: refused; finish the restore on the old home first.
+
+Every database gets a new id on the new home (the Unified id rule); nothing assumes an id is kept. `copy` writes the
+id map (old id -> new id, one entry per database) to --id-map and prints it. Record keys are kept. A second `copy`
+writes only what is missing and gets the same ids (the new id of an owned database comes from its old id).
+
+`copy` and `verify` compare every schema, every record by key, and every file's bytes on both nodes, count them, and
+exit 1 on any difference. Do not swap the homes unless both print VERIFIED.
+
+Authors: the new home signs each copied record itself, so `created_by` and `updated_by` name the new home's node key
+(the same key as before when the new home has the same identity.key or recovery phrase). The old values are kept
+only in the old home; the copy counts the records whose authors change. No caller sets them.
+
+LastDB Cloud: this script calls no backup route on either node and never erases anything. The old home's cloud
+backup stays as it is until the owner deletes it. The new home starts its own backup, under the new ids, when it
+connects. Standard library only.
 """
 import argparse
 import base64
@@ -31,6 +50,7 @@ import time
 
 from strict_move_reads import call, catalog, database_rows, keys_of, selector, version_info  # noqa: E402
 from strict_move_apps import tidy_apps  # noqa: E402
+from strict_move_check import compare, new_counts, print_counts, write_id_map  # noqa: E402
 
 READ_BATCH = 64
 STRICT_API = 57  # the first strict build (cf3055287); every build below it is pre-strict
@@ -55,7 +75,6 @@ REQUESTS = {  # operation id -> builder of its request body
     "appsDeclareSchema": lambda name, definition: {"app_id": name.split("/")[0], "schema": definition},
     "databases": lambda database_id: {"action": "grants", "database": database_id},
     "databasesCreate": lambda name: {"name": name},
-    "backupSnapshotRequest": lambda database_id: {"database": database_id, "erase_relay_copy": True},
 }
 
 
@@ -150,17 +169,6 @@ def write_all(sock, schema, rows, db=None):
             call(sock, "/app/write", {"mutations": batch})
 
 
-def inline_matches(a, b):
-    if (a is None) != (b is None):
-        return False
-    if a is None:
-        return True
-    keys = ("name", "media_type", "size", "sha256")
-    if any(a.get(k) != b.get(k) for k in keys):
-        return False
-    return ("data" not in a) or ("data" not in b) or (a["data"] == b["data"])
-
-
 def split_databases(sock):
     """(default row, owned non-default rows, joined rows). A joined row names its publisher."""
     rows = database_rows(sock)
@@ -194,15 +202,15 @@ def precheck(src):
 
 
 def members_of(sock, row):
-    """Who follows an owned database by its id: the keys with a grant in force, and 'any' for public read."""
+    """Who follows an owned database by its id: `{node_key, role}` per grant in force, and 'any' for public read."""
     try:
         reply = call(sock, "/app/x/databases", REQUESTS["databases"](row["id"]))
     except RuntimeError as error:
         if "no_cloud_account" in str(error):  # a node with no cloud account cannot share: nobody follows its databases
             return []
         raise
-    found = [m["nodeKey"] for m in reply.get("members") or []]
-    return found + (["any"] if reply.get("any") else [])
+    found = [{"node_key": m["nodeKey"], "role": m.get("role")} for m in reply.get("members") or []]
+    return found + ([{"node_key": "any", "role": reply.get("any")}] if reply.get("any") else [])
 
 
 def target_database(dst, row, mode):
@@ -245,110 +253,93 @@ def copy_database(args, src, dst, sdb, ddb, label, files, report):
                 moved += len(rows)
             entry["copied"] = len(todo)
         have = set(keys_of(dst, name, ddb))
+        entry["target"] = len(have)
         if have != set(keys):
             problems.append(f"{label}{name}: keys differ (source {len(keys)}, target {len(have)})")
-            continue
-        if args.mode == "verify":
-            for start in range(0, len(keys), 640):
-                part = keys[start:start + 640]
-                a, b = read_records(src, name, part, db=sdb), read_records(dst, name, part, db=ddb)
-                for key in part:
-                    if (a[key][0] != b[key][0] or bool(a[key][1]) != bool(b[key][1])
-                            or not inline_matches(a[key][2], b[key][2])):
-                        problems.append(f"{label}{name} {key}: record differs")
     return moved, problems
 
 
-def erase_old_copies(args, src, dst, units, report):
-    """After the copy: verify every database record by record, then have the source node erase the relay copy of each
-    other owned database under its old id. Members keep their copy. Returns the problems."""
-    check = argparse.Namespace(**{**vars(args), "mode": "verify"})
-    problems = []
-    for label, sdb, ddb, name in units:
-        problems += copy_database(check, src, dst, sdb, ddb, label, None, {"schemas": {}})[1]
-    if problems:
-        print("NOT ERASED: the copy did not verify, so no old backup was erased", flush=True)
-        return problems
-    report["erased_old_databases"], report["kept_old_databases"] = [], []
-    for name, ids in report["database_ids"].items():
-        if ids["members"]:
-            report["kept_old_databases"].append({"name": name, "id": ids["source"], "reason": "members"})
-            print(f"KEPT: the old cloud copy of database {name} ({ids['source']}) stays, because its members still read it", flush=True)
-            continue
+def database_kinds(src, args, report):
+    """(units to copy, failed lines, id map entries, not copied entries). A unit is (label, old id or None, name, followers)."""
+    default, owned, joined = split_databases(src)
+    units, failed, entries, not_copied = [], [], [], []
+    for d in joined:
+        name = d.get("name") or d["id"]
+        rejoin = f"accept a new invitation to {name} from the publisher, in the app you share with"
+        report["joined_databases"].append({"id": d["id"], "name": d.get("name"), "publisher": d["publisher"], "rejoin": rejoin})
+        not_copied.append({"name": name, "old_id": d["id"], "kind": "joined", "publisher": d["publisher"],
+                           "action": f"its data stays with the publisher; {rejoin}"})
+        print(f"NOT COPIED: database {name} is joined from {d['publisher']}; its data stays with the publisher. "
+              f"To join it again: {rejoin}", flush=True)
+    rows = ([("(default)", default, "personal")] if default else []) + [(d.get("name") or d["id"], d, "owned") for d in owned]
+    for name, row, kind in rows:
         try:
-            call(src, "/api/backup/snapshot", REQUESTS["backupSnapshotRequest"](ids["source"]))
-            report["erased_old_databases"].append({"name": name, "id": ids["source"]})
-            print(f"ERASED: the old cloud copy of database {name} ({ids['source']})", flush=True)
-        except RuntimeError as error:
-            text = str(error)
-            if "no relay is configured" in text:
-                print(f"NOTHING TO ERASE: database {name} has no cloud copy", flush=True)
-            elif "unknown field" in text:
-                problems.append(f"{name}: the source node is too old to erase a cloud copy; run the source on a build that does, then erase by hand")
-            else:
-                problems.append(f"{name}: the old cloud copy was not erased: {text}")
-    return problems
+            if row.get("state") not in (None, "ready"):
+                raise RuntimeError(f"it is {row.get('state')} on the old home; let it finish there, then run the copy again")
+            followers = members_of(src, row) if args.mode != "verify" else []
+            if followers and not args.accept_new_id:
+                shown = ", ".join(f"{m['node_key'][:12]} ({m['role']})" for m in followers)
+                raise RuntimeError(f"it has members ({len(followers)}: {shown}) and every database gets a new id on the new home, "
+                                   "so they would lose it. Nothing was copied for it. To copy it anyway, run again with "
+                                   "--accept-new-id, then share the new database with each member again by hand")
+            units.append((name, row["id"], kind, followers))
+        except Exception as error:  # one database is refused alone; the rest still run, the exit code is 1
+            failed.append(f"{name}: {error}")
+            not_copied.append({"name": name, "old_id": row["id"], "kind": kind, "action": str(error)})
+            print(f"FAILED database {name}: {error}", flush=True)
+    return units, failed, entries, not_copied
 
 
 def run(args):
     if args.mode == "apps":
         return tidy_apps(args)
     if args.mode == "precheck":
+        version_info(args.source_socket)  # the app routes of the source are named by its app API version
         return precheck(args.source_socket)
     started = time.monotonic()
     src, dst = args.source_socket, args.target_socket
     versions = [version_info(src), version_info(dst)]
     if versions[0]["api_version"] >= STRICT_API:
-        sys.exit(f"the source speaks API {versions[0]['api_version']}: it is a strict build, so use its `lastdb home` instead")
+        sys.exit(f"the source speaks API {versions[0]['api_version']}: it is not a build of the old protocol, so use its `lastdb home` instead")
     if versions[1]["api_version"] < STRICT_API:
-        sys.exit(f"the target speaks API {versions[1]['api_version']}: it must be a strict build (API {STRICT_API} or later)")
-    report = {"source_api": versions[0]["api_version"], "target_api": versions[1]["api_version"], "schemas": {}}
-    _, owned, joined = split_databases(src)
-    report["databases"] = ["(default)"] + [d.get("name") or d["id"] for d in owned]
-    report["joined_databases"] = [{"id": d["id"], "name": d.get("name"), "publisher": d["publisher"],
-                                   "rejoin": f"accept a new invitation to {d.get('name') or d['id']} from the publisher, in the app you share with"}
-                                  for d in joined]
-    for d in report["joined_databases"]:
-        print(f"NOT COPIED: database {d['name'] or d['id']} is joined from {d['publisher']}; its data stays with the publisher. "
-              f"To join it again: {d['rejoin']}", flush=True)
+        sys.exit(f"the target speaks API {versions[1]['api_version']}: it must be a build of the unified protocol")
+    report = {"source_api": versions[0]["api_version"], "target_api": versions[1]["api_version"], "schemas": {},
+              "joined_databases": [], "database_ids": {}}
+    units, failed, entries, not_copied = database_kinds(src, args, report)
+    report["databases"] = [name for name, *_ in units]
     files = Path(args.files_dir) if args.files_dir else None
     if files:
         files.mkdir(mode=0o700, parents=True, exist_ok=True)
-    problems, moved, failed = [], 0, []
-    units = [("", None, None, "(default)")]
-    report["database_ids"] = {}
-    for row in owned:
-        name = row.get("name") or row["id"]
+    target_default = next((d["id"] for d in database_rows(dst) if d.get("default")), None)
+    problems, moved, counts = [], 0, new_counts()
+    for name, old_id, kind, followers in units:
+        label = "" if kind == "personal" else f"[{name}] "
         try:
-            followers = members_of(src, row) if args.mode != "verify" else []
-            if followers and not args.accept_new_id:
-                raise RuntimeError(f"it has members ({len(followers)}: {', '.join(k[:12] for k in followers)}) and the copy gets a new "
-                                   "database id, so they would lose it. Nothing was copied for it. To copy it anyway and give them "
-                                   "the new database, run again with --accept-new-id and follow docs/home-format-change.md#databases-you-shared")
-            ddb = target_database(dst, row, args.mode)
-            units.append((f"[{name}] ", row["id"], ddb, name))
-            report["database_ids"][name] = {"source": row["id"], "target": ddb, "members": followers}
+            ddb = None if kind == "personal" else target_database(dst, {"id": old_id, "name": name}, args.mode)
+            new_id = target_default if kind == "personal" else ddb
+            report["database_ids"][name] = {"source": old_id, "target": new_id, "members": [m["node_key"] for m in followers]}
+            entries.append({"name": name, "kind": kind, "old_id": old_id, "new_id": new_id, "members": followers})
+            if kind != "personal" and ddb is None and args.mode != "plan":
+                raise RuntimeError("the target holds no database with this name")
             if followers and ddb:
-                print(f"NEW ID: database {name} has {len(followers)} member(s). Old id {row['id']}, new id {ddb}. After the swap, "
-                      f"share the new database with each member again from the app you share with; that grants them access and sends them a new invitation", flush=True)
-        except Exception as error:  # a failed create is reported with the database's name
-            failed.append(f"{name}: {error}")
-            print(f"FAILED database {name}: {error}", flush=True)
-    for label, sdb, ddb, name in units:
-        if sdb and ddb is None and args.mode != "plan":
-            failed.append(f"{name}: the target holds no database with this name")
-            print(f"FAILED database {name}: the target holds no database with this name", flush=True)
-            continue
-        try:
+                print(f"NEW ID: database {name} has {len(followers)} member(s). Old id {old_id}, new id {ddb}. After the swap, "
+                      "share the new database with each member again by hand (their node keys and roles are in the id map)",
+                      flush=True)
+            sdb = None if kind == "personal" else old_id
             did, bad = copy_database(args, src, dst, sdb, ddb, label, files, report)
             moved += did
             problems += bad
+            if args.mode in ("copy", "verify") and not bad:
+                problems += compare(src, dst, sdb, ddb, label, counts)
+                counts["databases"] += 1
         except Exception as error:  # one database fails alone; the rest still run, the exit code is 1
             failed.append(f"{name}: {error}")
             print(f"FAILED database {name}: {error}", flush=True)
     problems += [f"database {f}" for f in failed]
-    if args.erase_old_backup and not problems:
-        problems += erase_old_copies(args, src, dst, units, report)
+    if args.mode in ("copy", "verify"):
+        report["verified"] = print_counts(counts, problems)
+    if args.mode == "copy":
+        write_id_map(args.id_map, entries, not_copied, versions=(versions[0]["api_version"], versions[1]["api_version"]))
     report.update(records_total=sum(s["source"] for s in report["schemas"].values()), records_copied=moved,
                   seconds=round(time.monotonic() - started, 2), problems=problems)
     if moved:
@@ -369,9 +360,8 @@ def main():
     parser.add_argument("--files-dir", help="where file bytes are placed (copy needs it); keep it while records name them")
     parser.add_argument("--skip-inline", action="store_true")
     parser.add_argument("--accept-new-id", action="store_true",
-                        help="copy owned databases that have members, which get a new id (members must be given the new database)")
-    parser.add_argument("--erase-old-backup", action="store_true",
-                        help="copy only: after the copy verifies, erase the old cloud copy of each other owned database (not one with members)")
+                        help="copy owned databases that have members too; they get a new id like every database, and each member must be shared with again by hand")
+    parser.add_argument("--id-map", help="copy: where the id map (old database id -> new database id) is written")
     parser.add_argument("--report")
     parser.add_argument("--apps-root", help="apps: the apps folder (default $LASTDB_APPS_ROOT or ~/.local/share/lastdb-apps)")
     parser.add_argument("--check", action="store_true", help="apps: report only, change nothing")
@@ -382,8 +372,8 @@ def main():
         sys.exit(f"{args.mode} needs --source-socket")
     if args.mode != "precheck" and (not args.target_socket or os.path.realpath(args.source_socket) == os.path.realpath(args.target_socket)):
         sys.exit("name a target socket other than the source")
-    if args.erase_old_backup and args.mode != "copy":
-        sys.exit("--erase-old-backup applies to copy")
+    if args.mode == "copy" and not args.id_map:
+        sys.exit("copy needs --id-map: the file the id map (old database id -> new database id) is written to")
     if args.mode == "copy" and not args.files_dir:
         sys.exit("copy needs --files-dir: a lasting folder for the bytes of records' files")
     sys.exit(run(args))

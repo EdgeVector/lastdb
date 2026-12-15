@@ -1,38 +1,95 @@
-# One-time move of a pre-strict home
+# One-time move of a home of the old protocol to the unified protocol
 
-Delete this folder once no home runs a pre-strict build. Decision:
-`decision-2026-12-12-first-strict-move-one-time-local-script`.
+Delete this folder once no home runs a build of the old protocol. Decisions:
+`decision-2026-12-12-first-strict-move-one-time-local-script` (a one-time local script) and the unified protocol's
+clean slate (every database gets a new id; history is not carried; the old home and its cloud backup stay).
 
-A pre-strict build (API below 57, for example `0.1.0-nightly.20261211.gf42f42d8d`) cannot move to a
-strict build with `lastdb upgrade`, and the strict `lastdb home copy` cannot read it. Follow
-[docs/home-format-change.md](../../docs/home-format-change.md) with one change: wherever that page runs
-`"$BIN/lastdb" home <mode> ...`, run this script with the same arguments instead.
+The old build is stable `0.23.104` or nightly `0.1.0-nightly.20261211.gf42f42d8d` (home format 16, API 55, the old
+sync protocol). It cannot move to a build of the unified protocol with `lastdb upgrade` (it refuses a home format
+change), and the `lastdb home` of the new build cannot read it. This script reads the old node as plain JSON over its
+owner socket and never writes it; it writes the new node through its normal calls. Nothing else changes the old home.
+Move day is the owner's call.
+
+## Move day
+
+Get the new build into `$BIN` (step 1 of [docs/home-format-change.md](../../docs/home-format-change.md)). Then, with
+the old home running as it does today:
 
 ```sh
-for f in one-time/strict_move.py one-time/strict_move_reads.py one-time/strict_move_apps.py app_namespace.py app_namespace.json; do curl -fsSLO "https://raw.githubusercontent.com/EdgeVector/lastdb/main/scripts/$f"; done
-python3 strict_move.py plan   --source-socket "$SRC" --target-socket "$DST"
-python3 strict_move.py copy   --source-socket "$SRC" --target-socket "$DST" --files-dir "$FILES"
-python3 strict_move.py verify --source-socket "$SRC" --target-socket "$DST"
-python3 strict_move.py apps
+OLD="$HOME/.lastdb"; NEW="$HOME/.lastdb-next"; FILES="$HOME/.local/share/lastdb-copied-files"; BIN="$HOME/lastdb-next-build"
+for f in one-time/strict_move.py one-time/strict_move_reads.py one-time/strict_move_check.py one-time/strict_move_apps.py app_namespace.py app_namespace.json; do curl -fsSLO "https://raw.githubusercontent.com/EdgeVector/lastdb/main/scripts/$f"; done
+SRC="$(lastdb status --json | jq -r .socket)"
+mkdir -m 700 "$NEW" "$FILES" && cp -p "$OLD/identity.key" "$NEW/"
+"$BIN/lastdbd" --data-dir "$NEW" > "$NEW.log" 2>&1 &
+DST="$("$BIN/lastdb" --data-dir "$NEW" status --json | jq -r .socket)"
+python3 strict_move.py precheck --source-socket "$SRC"
+python3 strict_move.py plan     --source-socket "$SRC" --target-socket "$DST"
+# stop your apps and agents now, so nothing writes to the old home during the copy
+python3 strict_move.py copy     --source-socket "$SRC" --target-socket "$DST" --files-dir "$FILES" --id-map "$NEW.id-map.json"
+python3 strict_move.py verify   --source-socket "$SRC" --target-socket "$DST"
+python3 strict_move.py apps --check && python3 strict_move.py apps
 ```
 
-- `$BIN` is the strict build you move to (home format 20; no home stops at format 17, 18 or 19); `$SRC` is your running node's socket (`lastdb status`); the rest
-  is as that page says. The script needs only `python3` (standard library); keep the five files in one folder.
-- The script reads the old node and never writes it. It refuses a source that is already strict, and a
-  target that is not.
-- Before the swap, run `python3 strict_move.py apps --check`, then `python3 strict_move.py apps`. The apps folder
-  (`$LASTDB_APPS_ROOT`, default `~/.local/share/lastdb-apps`) is outside the home, so the copy does not move it.
-  A pre-strict CLI wrote an account-only `<env>:<account>` key in `private-lists.json` beside the per-app
-  `<env>:<account>:<app>` keys, and a strict CLI refuses the whole file for it. The step drops such a key when a
-  per-app key names the same list, keeps the old file as `private-lists.json.pre-strict`, and stops without a change
-  when a key has no per-app twin. It also names any install receipt a strict CLI cannot read (reinstall that app).
-  The old build reads the tidied file as before.
-- After the swap (step 9 of that page), install each app at the app API reported by `$BIN`:
-  `lastdb app status` lists them, and `lastdb app install <app>` installs the newest listing. An app without a
-  listing for that app API does not register on the new build.
-- Your cloud backup moves as the "LastDB Cloud" section of that page says.
+`copy` and `verify` must both print `VERIFIED:` and exit 0. Then follow steps 7 to 10 of
+[docs/home-format-change.md](../../docs/home-format-change.md) (stop both nodes, swap the folders, install the service
+of the new build, install your apps again), and connect the new home to LastDB Cloud with the same account:
+`lastdb cloud connect --existing --env prod --api-key-stdin`. The new home then publishes its own first backup.
 
-Proven in CI (log-sync-proofs) on every change to this folder: `scripts/operations/home_copy_proof.py` (job
-log-sync-proofs, step "The owner's build is copied ...") seeds the pinned pre-strict nightly with synthetic data and
-runs this script into the build under test: every database, schema shape, record and file copied, verify equal, a
-second copy writes nothing, equal again after a restart of the target, and the `apps` step on a synthetic apps folder.
+## What it does with each kind of database
+
+| Kind | What happens |
+|---|---|
+| Your personal (default) database | Copied into the new home's personal database. New id. |
+| A database you own with no member and no public read | Created on the new home under the same name and copied. New id. |
+| A database you own that has members or public read | Refused, named, with each member's key and role; nothing is made for it. Run `copy` again with `--accept-new-id` to copy it under its new id, then share it with each member again by hand from the app you share with (the id map lists their keys and roles). Their old copy stops receiving changes. |
+| A database you joined from someone else | Not copied: its data stays with its owner. Listed with what to do: accept a new invitation from the owner after the owner moves. |
+| A database still restoring on the old home | Refused until the restore finishes there. |
+
+## The id map
+
+Every database gets a new id under the unified rule, so nothing may assume an id is kept. `copy` prints one line per
+database (`ID MAP: <name> <old id> -> <new id>`) and writes the file named by `--id-map` (mode 0600):
+
+```json
+{
+ "kind": "lastdb-home-move-id-map",
+ "source_api": 55, "target_api": 72,
+ "record_keys": "unchanged: every record keeps its schema name and its key",
+ "files": "the same bytes; stored and encrypted again by the new home",
+ "databases": [
+  {"name": "(default)", "kind": "personal", "old_id": "<64 hex>", "new_id": "<64 hex>", "members": []},
+  {"name": "team-notes", "kind": "owned", "old_id": "<64 hex>", "new_id": "<64 hex>",
+   "members": [{"node_key": "<64 hex>", "role": "read"}]}
+ ],
+ "not_copied": [{"name": "shared-with-me", "old_id": "<64 hex>", "kind": "joined", "publisher": "<64 hex>", "action": "..."}]
+}
+```
+
+Apps that store a database id must be pointed at the new id from this file. A second `copy` writes only what is
+missing and gets the same new ids: the new node derives each owned database's creation salt from its old id.
+
+## Checks and refusals
+
+- `copy` and `verify` compare, for every database: every schema (fields, key, marked fields, field types), every
+  record by key (fields, file bytes by SHA-256, inline file), and count them. Any difference prints
+  `NOT VERIFIED`, names it, and exits 1. Do not swap the homes then; stop the new node, delete `$NEW`, start again.
+- Authors: the new home signs every copied record, so `created_by` and `updated_by` name the new home's node key. With
+  the same `identity.key` that is the key the old home had, so your own records keep their authors. A record that
+  another key wrote (a member with write access) now names you; its old authors stay only in the old home, and
+  `verify` prints how many such records there are. No caller can set these values.
+- LastDB Cloud: the script calls no backup route on either node and erases nothing. There is no `--erase-old-backup`.
+  The old backup stays exactly as it is until the owner deletes it; the new home's backup is a new one, under the new
+  ids, made when it connects.
+- The apps step: the apps folder (`$LASTDB_APPS_ROOT`, default `~/.local/share/lastdb-apps`) is outside the home. A
+  pre-strict CLI wrote an account-only `<env>:<account>` key in `private-lists.json`; a newer CLI refuses the file for
+  it. The step drops such a key when a per-app key names the same list, keeps the old file as
+  `private-lists.json.pre-strict`, and stops without a change when a key has no per-app twin.
+
+## Proven in CI
+
+Every change to this folder runs, in log-sync-proofs (job `upgrade`, macOS):
+`scripts/operations/home_move_proof.py` with the stable 0.23.104 and with the pinned nightly as the old build, on a
+reference relay; and `scripts/operations/home_copy_proof.py` (20,000 records of the owner's size). LastDB Cloud
+(lastdb-infra, `dev-frame-relay-proof.yml` job `home-move`) runs `home_move_proof.py --relay-url` against DEV daily
+and before each PROD deploy, where the old home also backs up to DEV first and a fresh home of the old build restores
+that old backup after the move.
