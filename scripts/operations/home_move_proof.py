@@ -93,7 +93,8 @@ def app_call(device, path, body):
     """One call on the app socket in the namespace the node speaks (`/v1/` for the old build)."""
     wire = app_namespace.wire_path(path, device.node.app_api_version)
     status, raw, *_ = send_unix_request(Path(device.node.socket).with_name("apps.sock"), "POST", wire, body,
-                                        {"Content-Type": "application/json", "X-LastDB-App": APP})
+                                        {"Content-Type": "application/json", "X-LastDB-App": APP},
+                                        contract_check=False)
     require(status == 200, f"{device.name} {wire} {body.get('action')}: HTTP {status} {raw[:300]!r}")
     return json.loads(raw) if raw else {}
 
