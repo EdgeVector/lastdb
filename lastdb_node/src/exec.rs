@@ -46,6 +46,7 @@ mod uds_conn;
 mod uds_server;
 mod wire;
 
+use database_routes::scoped;
 use reply::{error_reply, reply};
 
 pub use schema_declare::normalize_app_manifest_schema;
@@ -271,114 +272,193 @@ pub(in crate::exec) async fn node_route(
                 database_share::share_link(selector, host)
             });
         }
-        return database_routes::in_database(selector, matched, req, ctx, host).await;
     }
     store_route(matched, req, ctx, host).await
 }
 
-/// The schema and store routes. They act on the database the request runs in: the one
-/// `/api/v2/databases/{database}/...` names, or the default database.
+/// The schema and store routes. Each acts on the database its request names (the `database`
+/// member of the body, or the `database` query parameter of a GET), or on the default
+/// database when it names none.
 pub(in crate::exec) async fn store_route(
     matched: &Matched,
     req: &UdsRequest,
     ctx: &AccessContext,
     host: &Host,
 ) -> UdsResponse {
-    if matched.is::<ListSchemasRoute>() || matched.is::<DatabaseListSchemasRoute>() {
-        return call!(DatabaseListSchemasRoute, query_params, req, |request| {
-            schema_routes::list_schemas(&request, host)
+    if matched.is::<ListSchemasRoute>() {
+        return call!(ListSchemasRoute, query_params, req, async |request| {
+            let database = request.database.clone();
+            scoped(database, false, ctx, host, async {
+                schema_routes::list_schemas(&request, host)
+            })
         });
     }
-    if matched.is::<GetSchemaRoute>() || matched.is::<DatabaseGetSchemaRoute>() {
+    if matched.is::<GetSchemaRoute>() {
         let name = matched.name.as_deref().map(wire::percent_decode);
-        return call!(DatabaseGetSchemaRoute, no_body, req, |_request| {
-            schema_routes::get_schema(name.as_deref().unwrap_or_default(), host)
+        return call!(GetSchemaRoute, query_params, req, async |request| {
+            scoped(request.database, false, ctx, host, async {
+                schema_routes::get_schema(name.as_deref().unwrap_or_default(), host)
+            })
         });
     }
-    if matched.is::<AppsDeclareSchemaRoute>() || matched.is::<DatabaseAppsDeclareSchemaRoute>() {
+    if matched.is::<AppsDeclareSchemaRoute>() {
         let caller = req.header(X_LASTDB_APP);
-        return call!(DatabaseAppsDeclareSchemaRoute, strict, req, async |body| {
-            schema_declare::declare(body, caller, host)
+        return call!(AppsDeclareSchemaRoute, strict, req, async |body| {
+            let database = named(body.database.as_ref());
+            scoped(
+                database,
+                true,
+                ctx,
+                host,
+                schema_declare::declare(body, caller, host),
+            )
         });
     }
-    if matched.is::<SeedSystemSchemaRoute>() || matched.is::<DatabaseSeedSystemSchemaRoute>() {
-        return call!(DatabaseSeedSystemSchemaRoute, strict, req, async |body| {
-            admin_routes::seed_system(body, host)
+    if matched.is::<SeedSystemSchemaRoute>() {
+        return call!(SeedSystemSchemaRoute, strict, req, async |body| {
+            let database = named(body.database.as_ref());
+            scoped(
+                database,
+                true,
+                ctx,
+                host,
+                admin_routes::seed_system(body, host),
+            )
         });
     }
-    if matched.is::<DropSchemaRoute>() || matched.is::<DatabaseDropSchemaRoute>() {
-        return call!(DatabaseDropSchemaRoute, json, req, async |request| {
-            schema_routes::drop_schema(request, host)
+    if matched.is::<DropSchemaRoute>() {
+        return call!(DropSchemaRoute, json, req, async |request| {
+            let database = named(request.database());
+            scoped(
+                database,
+                true,
+                ctx,
+                host,
+                schema_routes::drop_schema(request, host),
+            )
         });
     }
     db_maintenance_route(matched, req, ctx, host).await
 }
 
+/// The database a request body names, as the selector [`scoped`] takes.
+fn named(database: Option<&lastdb_api::DatabaseName>) -> Option<String> {
+    database.map(|name| name.0.clone())
+}
+
 /// Shed, flush, cleanup, native status, the delete ledger, retention, and the
-/// alternate-key index. They act on the database the request runs in.
+/// alternate-key index. Each acts on the database its request names.
 async fn db_maintenance_route(
     matched: &Matched,
     req: &UdsRequest,
     ctx: &AccessContext,
     host: &Host,
 ) -> UdsResponse {
-    if matched.is::<AdminShedRoute>() || matched.is::<DatabaseAdminShedRoute>() {
-        return call!(DatabaseAdminShedRoute, no_body, req, async |_request| {
-            admin_routes::admin_shed(host)
+    if matched.is::<AdminShedRoute>() {
+        return call!(AdminShedRoute, optional_json, req, async |request| {
+            let database = named(request.database.as_ref());
+            scoped(database, false, ctx, host, admin_routes::admin_shed(host))
         });
     }
-    if matched.is::<DbSchemasRoute>() || matched.is::<DatabaseDbSchemasRoute>() {
-        return call!(DatabaseDbSchemasRoute, no_body, req, async |_request| {
-            admin_routes::db_schemas(host)
+    if matched.is::<DbSchemasRoute>() {
+        return call!(DbSchemasRoute, query_params, req, async |request| {
+            scoped(
+                request.database,
+                false,
+                ctx,
+                host,
+                admin_routes::db_schemas(host),
+            )
         });
     }
-    if matched.is::<DbFlushRoute>() || matched.is::<DatabaseDbFlushRoute>() {
-        return call!(DatabaseDbFlushRoute, no_body, req, async |_request| {
-            admin_routes::db_flush(ctx, host)
+    if matched.is::<DbFlushRoute>() {
+        return call!(DbFlushRoute, optional_json, req, async |request| {
+            let database = named(request.database.as_ref());
+            scoped(
+                database,
+                false,
+                ctx,
+                host,
+                admin_routes::db_flush(ctx, host),
+            )
         });
     }
-    if matched.is::<DbCleanupStatusRoute>() || matched.is::<DatabaseDbCleanupStatusRoute>() {
-        return call!(DatabaseDbCleanupStatusRoute, no_body, req, |_request| {
-            admin_routes::db_cleanup_status(ctx, host)
+    if matched.is::<DbCleanupStatusRoute>() {
+        return call!(DbCleanupStatusRoute, query_params, req, async |request| {
+            scoped(request.database, false, ctx, host, async {
+                admin_routes::db_cleanup_status(ctx, host)
+            })
         });
     }
-    if matched.is::<DbCleanupRequestRoute>() || matched.is::<DatabaseDbCleanupRequestRoute>() {
-        return call!(
-            DatabaseDbCleanupRequestRoute,
-            optional_json,
-            req,
-            async |request| admin_routes::db_cleanup_request(request, ctx, host)
-        );
-    }
-    if matched.is::<DbStorageGetRoute>() || matched.is::<DatabaseDbStorageGetRoute>() {
-        return call!(DatabaseDbStorageGetRoute, no_body, req, async |_request| {
-            admin_routes::db_native_status(lastdb_api::DbStorageRequest::default(), ctx, host)
+    if matched.is::<DbCleanupRequestRoute>() {
+        return call!(DbCleanupRequestRoute, optional_json, req, async |request| {
+            let database = named(request.database.as_ref());
+            scoped(
+                database,
+                false,
+                ctx,
+                host,
+                admin_routes::db_cleanup_request(request, ctx, host),
+            )
         });
     }
-    if matched.is::<DbStoragePostRoute>() || matched.is::<DatabaseDbStoragePostRoute>() {
-        return call!(
-            DatabaseDbStoragePostRoute,
-            optional_json,
-            req,
-            async |request| admin_routes::db_native_status(request, ctx, host)
-        );
-    }
-    if matched.is::<DbDeleteLedgerRoute>() || matched.is::<DatabaseDbDeleteLedgerRoute>() {
-        return call!(
-            DatabaseDbDeleteLedgerRoute,
-            query_params,
-            req,
-            async |request| admin_routes::db_delete_ledger(request, host)
-        );
-    }
-    if matched.is::<DbSchemaRetentionRoute>() || matched.is::<DatabaseDbSchemaRetentionRoute>() {
-        return call!(DatabaseDbSchemaRetentionRoute, json, req, async |request| {
-            admin_routes::db_retention(request, ctx, host)
+    if matched.is::<DbStorageGetRoute>() {
+        return call!(DbStorageGetRoute, query_params, req, async |request| {
+            scoped(
+                request.database,
+                false,
+                ctx,
+                host,
+                admin_routes::db_native_status(lastdb_api::DbStorageRequest::default(), ctx, host),
+            )
         });
     }
-    if matched.is::<DbAlternateKeysRoute>() || matched.is::<DatabaseDbAlternateKeysRoute>() {
-        return call!(DatabaseDbAlternateKeysRoute, json, req, async |request| {
-            alternate_index_route::db_alternate_index(request, ctx, host)
+    if matched.is::<DbStoragePostRoute>() {
+        return call!(DbStoragePostRoute, optional_json, req, async |request| {
+            let database = named(request.database.as_ref());
+            scoped(
+                database,
+                false,
+                ctx,
+                host,
+                admin_routes::db_native_status(request, ctx, host),
+            )
+        });
+    }
+    if matched.is::<DbDeleteLedgerRoute>() {
+        return call!(DbDeleteLedgerRoute, query_params, req, async |request| {
+            let database = request.database.clone();
+            scoped(
+                database,
+                false,
+                ctx,
+                host,
+                admin_routes::db_delete_ledger(request, host),
+            )
+        });
+    }
+    if matched.is::<DbSchemaRetentionRoute>() {
+        return call!(DbSchemaRetentionRoute, json, req, async |request| {
+            let database = named(request.database.as_ref());
+            scoped(
+                database,
+                false,
+                ctx,
+                host,
+                admin_routes::db_retention(request, ctx, host),
+            )
+        });
+    }
+    if matched.is::<DbAlternateKeysRoute>() {
+        return call!(DbAlternateKeysRoute, json, req, async |request| {
+            let database = named(request.database.as_ref());
+            scoped(
+                database,
+                false,
+                ctx,
+                host,
+                alternate_index_route::db_alternate_index(request, ctx, host),
+            )
         });
     }
     // Health, the binds, the app API and the schema routes are answered before a request reaches here.

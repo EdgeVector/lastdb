@@ -7,12 +7,9 @@ use std::time::Duration;
 
 use lastdb_api::databases_req::{ActionDeclareSchema, ActionSchemas};
 use lastdb_api::limits::headers::X_LASTDB_APP;
-use lastdb_api::route::{
-    AppsDeclareSchemaRoute, DatabaseAppsDeclareSchemaRoute, DatabaseListSchemasRoute,
-    ListSchemasRoute,
-};
+use lastdb_api::route::{AppsDeclareSchemaRoute, ListSchemasRoute};
 use lastdb_api::{
-    AppDeclareSchemaRequest, DatabaseSelector, DatabasesDeclareRequest, DatabasesReply,
+    AppDeclareSchemaRequest, DatabaseName, DatabaseSelector, DatabasesDeclareRequest, DatabasesReply,
     DatabasesRequest, DatabasesSchemasRequest, ListSchemasQuery, SchemaFieldKey, SchemasListReply,
 };
 
@@ -70,16 +67,13 @@ fn owner_node_definitions(
         ));
     }
     let query = ListSchemasQuery {
+        database: database.map(str::to_owned),
         include_definition_ids: Some(true),
         ..ListSchemasQuery::default()
     };
-    let reply = match database {
-        Some(db) => client
-            .param("database", db)
-            .call::<DatabaseListSchemasRoute>(&query),
-        None => client.call::<ListSchemasRoute>(&query),
-    }
-    .map_err(|error| (false, describe(&error)))?;
+    let reply = client
+        .call::<ListSchemasRoute>(&query)
+        .map_err(|error| (false, describe(&error)))?;
     held_schemas(reply).map_err(|error| (false, error))
 }
 
@@ -135,21 +129,17 @@ pub(super) fn post_one(
     match mode {
         SocketMode::Owner(socket) => {
             let request = AppDeclareSchemaRequest {
+                database: database.map(|db| DatabaseName(db.to_owned())),
                 app_id: namespace.to_owned(),
                 schema,
                 intent: None,
                 retention: item.retention,
             };
-            let client = Client::at(socket)
+            Client::at(socket)
                 .timeout(lastdb_node::lastdb_uds::admin_handler_timeout())
-                .header(X_LASTDB_APP, app_id.to_owned());
-            match database {
-                Some(db) => client
-                    .param("database", db)
-                    .call::<DatabaseAppsDeclareSchemaRoute>(&request),
-                None => client.call::<AppsDeclareSchemaRoute>(&request),
-            }
-            .map_err(|error| refused(&name, &describe(&error)))?;
+                .header(X_LASTDB_APP, app_id.to_owned())
+                .call::<AppsDeclareSchemaRoute>(&request)
+                .map_err(|error| refused(&name, &describe(&error)))?;
         }
         SocketMode::App(socket) => {
             let request = DatabasesRequest::DeclareSchema(DatabasesDeclareRequest {

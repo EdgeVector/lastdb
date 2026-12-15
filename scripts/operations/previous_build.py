@@ -9,6 +9,7 @@ with the build under test still is.
 import json
 from pathlib import Path
 import sys
+from urllib.parse import quote
 
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
@@ -62,6 +63,26 @@ def takes_list_form(socket):
     if type(version) is not int:
         raise RuntimeError(f"/api/version names no app_api_version: {raw[:300]!r}")
     return version < app_namespace.BATCH_APP_API
+
+
+# The owner API version whose schema and store routes name a database in the `database` member of the
+# body (POST) or the `database` query parameter (GET). A build that reports a lower owner API version
+# names it in the path, `/api/databases/<database>/<route>`. Only proof tooling that speaks to such a
+# released build sends that form.
+DATABASE_MEMBER_API = 2
+
+
+def database_route(node, method, path, database, body=None):
+    """(path, body) of owner schema or store route `path` on `database`; None is the default database.
+    A GET names the database in its query string and a POST in its body. A previous build (an
+    unchecked `PreviousBuildNode`) of an older owner API names it in the path."""
+    if database is None:
+        return path, body
+    if not getattr(node, "contract_bound", True) and reported_api_version(node.socket) < DATABASE_MEMBER_API:
+        return path.replace("/api/", f"/api/databases/{database}/", 1), body
+    if method == "GET":
+        return f"{path}{'&' if '?' in path else '?'}database={quote(database, safe='')}", body
+    return path, {**(body or {}), "database": database}
 
 
 # Each member of a declared field and the per-field map of the old list form that carries it.

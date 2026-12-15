@@ -173,6 +173,7 @@ fn schemas_query(
 ) -> Result<(String, ListSchemasQuery), HostError> {
     let id = database_id(request.database.as_ref(), host)?;
     let query = ListSchemasQuery {
+        database: None,
         include_full: request.include_full,
         include_definition_ids: request.include_definition_ids,
         include_definitions: None,
@@ -212,6 +213,7 @@ fn declare_body(
     }
     let id = database_id(request.database.as_ref(), host)?;
     let body = AppDeclareSchemaRequest {
+        database: None,
         app_id,
         schema: request.schema,
         intent: request.intent,

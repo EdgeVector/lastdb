@@ -37,6 +37,9 @@ pub(crate) struct Client {
     any_build: bool,
     /// Use the app-route namespace of pre-v5 daemons for the explicit home migration client.
     legacy_app_routes: Option<(String, String)>,
+    /// Name this database in the path of an owner route, for a daemon whose owner API
+    /// predates the `database` member (`previous_database_path`).
+    previous_database: Option<String>,
 }
 
 impl Client {
@@ -54,6 +57,7 @@ impl Client {
             params: Vec::new(),
             any_build: false,
             legacy_app_routes: None,
+            previous_database: None,
         }
     }
 
@@ -130,7 +134,7 @@ impl Client {
         R::Reply: DeserializeOwned,
     {
         build_check::check::<R>(self)?;
-        let path = self.path(R::PATH)?;
+        let path = self.previous_database_route::<R>(self.path(R::PATH)?);
         if self.legacy_app_routes.is_some() {
             // A daemon from before versioned route paths: send the alias form at once.
             let old = lastdb_api::route::alias_form(&path).unwrap_or(path);

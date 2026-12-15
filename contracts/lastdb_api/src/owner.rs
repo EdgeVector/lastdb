@@ -10,6 +10,7 @@ use crate::define_literal_tag;
 use crate::owner_status::StatusDatabaseRow;
 use crate::schema_def::{AppDeclareRetention, DatabasesSchema};
 use crate::tags::DeclareResolution;
+use crate::types::DatabaseName;
 #[cfg(feature = "schema")]
 use crate::types::Nullable;
 
@@ -147,12 +148,17 @@ pub struct AppUnregisterReply {
     pub removed: bool,
 }
 
-/// `POST /api/v2/apps/declare-schema` (and `/api/v2/databases/{database}/apps/declare-schema`) request body.
+/// `POST /api/v2/apps/declare-schema` request body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppDeclareSchemaRequest {
+    /// The database to act on. Omitted: the default database.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
+    pub database: Option<DatabaseName>,
     pub app_id: String,
     pub schema: DatabasesSchema,
     #[serde(default, deserialize_with = "crate::some")]
@@ -194,6 +200,11 @@ pub struct AppDeclareSchemaReply {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct SeedSystemSchemaRequest {
+    /// The database to act on. Omitted: the default database.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
+    pub database: Option<DatabaseName>,
     /// The schema to seed. owner_app_id must be absent.
     pub schema: DatabasesSchema,
     #[serde(default)]
@@ -220,12 +231,28 @@ pub enum DropSchemaRequest {
     OwnerApp(DropSchemasOfApp),
 }
 
+impl DropSchemaRequest {
+    /// The database the request names; `None` for the default database.
+    #[must_use]
+    pub fn database(&self) -> Option<&DatabaseName> {
+        match self {
+            Self::Schema(by_name) => by_name.database.as_ref(),
+            Self::OwnerApp(of_app) => of_app.database.as_ref(),
+        }
+    }
+}
+
 /// Drop one schema by name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DropSchemaByName {
+    /// The database to act on. Omitted: the default database.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
+    pub database: Option<DatabaseName>,
     /// The schema to drop.
     pub schema: String,
     /// Refuse with 404 when no schema is installed under that name.
@@ -239,6 +266,11 @@ pub struct DropSchemaByName {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DropSchemasOfApp {
+    /// The database to act on. Omitted: the default database.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
+    pub database: Option<DatabaseName>,
     /// The app whose schemas are dropped.
     pub owner_app: String,
     /// Refuse with 404 when the app owns no installed schema.

@@ -1,7 +1,7 @@
 //! Owner-only admin, storage maintenance, schema-retention, and isolated system-seed routes.
 //!
 //! Each route acts on the store of the database the request runs in (`Host::records`):
-//! the one `/api/v2/databases/{id}/...` names, or the default database when the path names none.
+//! the one the request's `database` member names, or the default database when it names none.
 
 use fold_db::access::AccessContext;
 use fold_db::schema::types::DeclarativeSchemaDefinition;

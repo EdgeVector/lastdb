@@ -10,6 +10,7 @@ use crate::owner_status::{
     StatusCloudSync, StatusCommitLog, StatusDatabaseRow, StatusSpool, StatusUdsPool,
     StatusUnavailableDatabase,
 };
+use crate::types::DatabaseName;
 #[cfg(feature = "schema")]
 use crate::types::Nullable;
 
@@ -99,6 +100,20 @@ pub struct DbSchemasReply {
     pub schema_storage: DbSchemaStorageReport,
 }
 
+/// Body of an owner `POST` route that takes only the database: `POST /api/v2/admin/shed` and
+/// `POST /api/v2/db/flush`. An empty body is the default database.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+pub struct DatabaseScopeRequest {
+    /// The database to act on. Omitted: the default database.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
+    pub database: Option<DatabaseName>,
+}
+
 /// `POST /api/v2/db/flush` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -114,6 +129,11 @@ pub struct DbFlushReply {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbCleanupRequest {
+    /// The database to act on. Omitted: the default database.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
+    pub database: Option<DatabaseName>,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
@@ -134,6 +154,11 @@ pub struct DbCleanupReply {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbStorageRequest {
+    /// The database to act on. Omitted: the default database.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
+    pub database: Option<DatabaseName>,
     #[serde(default)]
     pub inventory: bool,
 }
@@ -185,6 +210,11 @@ pub enum DbSchemaRetentionAction {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbSchemaRetentionRequest {
+    /// The database to act on. Omitted: the default database.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
+    pub database: Option<DatabaseName>,
     pub action: DbSchemaRetentionAction,
     pub schema: String,
     #[serde(default, deserialize_with = "crate::some")]
@@ -259,6 +289,11 @@ pub enum DbAlternateKeysAction {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbAlternateKeysRequest {
+    /// The database to act on. Omitted: the default database.
+    #[serde(default, deserialize_with = "crate::some")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "DatabaseName"))]
+    pub database: Option<DatabaseName>,
     pub action: DbAlternateKeysAction,
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]

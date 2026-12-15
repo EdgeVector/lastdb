@@ -152,9 +152,9 @@ def prove_same_namespace_control(sock, database):
 
 def prove_owner_socket_cross_namespace_attribution(node, sock, database):
     """Owner-socket declare-schema with X-LastDB-App enforces CrossNamespace (place_schemas path)."""
-    path = f"/api/databases/{database}/apps/declare-schema"
+    path = "/api/apps/declare-schema"
     subset = decl(SCHEMA, {"a": "string", "c": "string"})
-    status, reply = owner_post_as(node.socket, APP_B, path, {"app_id": APP_A, "schema": subset})
+    status, reply = owner_post_as(node.socket, APP_B, path, {"database": database, "app_id": APP_A, "schema": subset})
     require(status == 200 and reply.get("resolution") == "reuse",
             f"owner-socket cross-namespace subset did not reuse: {status} {reply!r}")
     after = fetch_schema(sock, APP_A, database, SCHEMA)
@@ -162,7 +162,7 @@ def prove_owner_socket_cross_namespace_attribution(node, sock, database):
             f"owner-socket cross-namespace subset wiped c key: {after!r}")
 
     edit_c = decl(SCHEMA, {"a": "string", "c": "string"}, keys={"c": ALTERNATE})
-    status, reply = owner_post_as(node.socket, APP_B, path, {"app_id": APP_A, "schema": edit_c})
+    status, reply = owner_post_as(node.socket, APP_B, path, {"database": database, "app_id": APP_A, "schema": edit_c})
     error = reply.get("error") or {}
     require(status == 403 and error.get("code") == "permission_denied"
             and f"app '{APP_B}' may not modify existing field_key 'c'" in str(error.get("message")),

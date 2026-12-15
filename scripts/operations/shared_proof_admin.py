@@ -1,7 +1,7 @@
 """Admin calls and the TTL job, for every database of a node.
 
-An owner route that acts on one store runs on the database its path names
-(`/api/databases/{id}/db/...`). A path that names none (`/api/db/...`) acts on the default database, as before. The TTL job runs over every open database. It erases where this node may
+An owner route that acts on one store runs on the database its request names: the `database` query
+parameter of a GET, the `database` member of a POST body. A request that names none acts on the default database. The TTL job runs over every open database. It erases where this node may
 write records directly; where it may not, the node that may runs the job and its erasures arrive with
 the log. This step runs the same calls on a database with no grants (the default one), on a shared
 database the node owns and on one it received, and prints them side by side.
@@ -21,8 +21,10 @@ SWEEP_SECONDS = 2
 
 def call(node, method, path, database=None, body=None):
     """One owner-socket call that names `database` (None: it names none). HTTP status and the reply."""
-    if database is not None:
-        path = f"/api/databases/{database}/{path.removeprefix('/api/')}"
+    if database is not None and method == "GET":
+        path = f"{path}{'&' if '?' in path else '?'}database={database}"
+    elif database is not None:
+        body = {**(body or {}), "database": database}
     headers = {"Content-Type": "application/json"} if body is not None else {}
     status, raw, _, _, _ = send_unix_request(node.node.socket, method, path, body, headers)
     try:

@@ -169,26 +169,3 @@ macro_rules! routes {
         }
     };
 }
-
-// Keep the published marker names, operation IDs and route order. Only the
-// database selector differs between the two paths of each operation.
-macro_rules! database_routes {
-    ({ $($single:tt)* } $(
-        $default:ident, $named:ident: $method:ident $suffix:literal, $id:literal, $named_id:literal,
-        $body:ident($req:ident) => $reply:ident,
-        headers $headers:tt,
-        $summary:literal;
-    )+) => {
-        routes! {
-            $($single)*
-            $(
-                $default: Owner $method owner_path!($suffix), $id,
-                    $body($req) => $reply, headers $headers, $summary;
-            )+
-            $(
-                $named: Owner $method owner_path!(concat!("/databases/{database}", $suffix)), $named_id,
-                    $body($req) => $reply, headers $headers, $summary;
-            )+
-        }
-    };
-}

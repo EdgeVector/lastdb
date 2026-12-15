@@ -9,9 +9,8 @@ use lastdb_api::limits::headers::IDEMPOTENCY_KEY;
 use lastdb_api::limits::{READS_PER_REQUEST, READ_PAGE_CAP};
 use lastdb_api::read::{ReadByKey, ReadItem, ReadKeyList, ReadResult};
 use lastdb_api::route::{
-    AppsDeclareSchemaRoute, DatabaseAppsDeclareSchemaRoute, DatabaseListSchemasRoute,
-    DatabasesCreateRoute, DatabasesListRoute, DatabasesRoute, ListSchemasRoute, ReadRoute,
-    VersionRoute, WriteRoute,
+    AppsDeclareSchemaRoute, DatabasesCreateRoute, DatabasesListRoute, DatabasesRoute,
+    ListSchemasRoute, ReadRoute, VersionRoute, WriteRoute,
 };
 use lastdb_api::write::{OpCreate, WriteCreate, WriteItem, WriteReply, WriteRequest};
 use lastdb_api::{
@@ -76,6 +75,21 @@ pub(super) fn client(socket: &Endpoint) -> Client {
     }
 }
 
+/// The first owner API whose schema routes name a database in the `database` member. A
+/// released build of a lower owner API names it in the path (`previous_database_path`).
+const DATABASE_MEMBER_API: u32 = 2;
+
+/// The client of a schema route on `database` of `socket`, and the `database` member of its
+/// request. A build that predates the member names the database in the path instead.
+fn database_client(socket: &Endpoint, database: Option<&str>) -> (Client, Option<String>) {
+    match database {
+        Some(db) if socket.version.api_version < DATABASE_MEMBER_API => {
+            (client(socket).previous_database_path(db), None)
+        }
+        db => (client(socket), db.map(str::to_owned)),
+    }
+}
+
 pub(super) fn database_rows(socket: &Endpoint) -> Result<Vec<DatabasesListItem>, String> {
     Ok(client(socket)
         .get::<DatabasesListRoute>()
@@ -107,18 +121,16 @@ pub(super) fn catalog(
     socket: &Endpoint,
     database: Option<&str>,
 ) -> Result<BTreeMap<String, SchemaListRow>, String> {
+    let (client, database) = database_client(socket, database);
     let query = ListSchemasQuery {
+        database,
         include_full: Some(true),
         include_definition_ids: Some(true),
         include_definitions: Some(true),
     };
-    let reply = match database {
-        Some(db) => client(socket)
-            .param("database", db)
-            .call::<DatabaseListSchemasRoute>(&query),
-        None => client(socket).call::<ListSchemasRoute>(&query),
-    }
-    .map_err(|error| format!("schemas: {}", describe(&error)))?;
+    let reply = client
+        .call::<ListSchemasRoute>(&query)
+        .map_err(|error| format!("schemas: {}", describe(&error)))?;
     let mut out = BTreeMap::new();
     for row in reply.schemas {
         if matches!(row.definition, Some(Some(_))) {
@@ -234,19 +246,18 @@ pub(super) fn declare_schema(
     let app_id = schema_name
         .split_once('/')
         .map_or_else(|| schema_name.to_owned(), |(app, _)| app.to_owned());
+    let (client, database) = database_client(socket, database);
     let request = AppDeclareSchemaRequest {
+        database: database.map(DatabaseName),
         app_id,
         schema: to_declared(definition)?,
         intent: None,
         retention: None,
     };
-    let result = match database {
-        Some(db) => client(socket)
-            .param("database", db)
-            .call::<DatabaseAppsDeclareSchemaRoute>(&request),
-        None => client(socket).call::<AppsDeclareSchemaRoute>(&request),
-    };
-    result.map(|_| ()).map_err(|error| describe(&error))
+    client
+        .call::<AppsDeclareSchemaRoute>(&request)
+        .map(|_| ())
+        .map_err(|error| describe(&error))
 }
 
 /// The declaration that recreates a stored definition: each typed field with its key mark,

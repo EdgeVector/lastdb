@@ -1,8 +1,8 @@
 //! `lastdb admin alternate-keys check|rebuild`.
 
 use super::*;
-use lastdb_api::route::{DatabaseDbAlternateKeysRoute, DbAlternateKeysRoute};
-use lastdb_api::{DbAlternateKeysAction, DbAlternateKeysReply, DbAlternateKeysRequest};
+use lastdb_api::route::DbAlternateKeysRoute;
+use lastdb_api::{DatabaseName, DbAlternateKeysAction, DbAlternateKeysReply, DbAlternateKeysRequest};
 use std::path::PathBuf;
 
 /// `lastdb admin alternate-keys check|rebuild`: one call for the schemas asked.
@@ -14,17 +14,13 @@ pub(super) fn alternate_index(
     let (_, socket) = resolve_client_home_and_socket(data_dir)?;
     require_reachable(&socket)?;
     let body = DbAlternateKeysRequest {
+        database: args.database.clone().map(DatabaseName),
         action,
         schema: args.schema.clone(),
     };
-    let client = Client::at(&socket);
-    let reply: DbAlternateKeysReply = match &args.database {
-        None => client.call::<DbAlternateKeysRoute>(&body),
-        Some(id) => client
-            .param("database", id)
-            .call::<DatabaseDbAlternateKeysRoute>(&body),
-    }
-    .map_err(|error| format!("alternate-key index: {}", describe(&error)))?;
+    let reply: DbAlternateKeysReply = Client::at(&socket)
+        .call::<DbAlternateKeysRoute>(&body)
+        .map_err(|error| format!("alternate-key index: {}", describe(&error)))?;
     let reports = &reply.alternate_index.schemas;
     let damaged: u64 = reports
         .iter()

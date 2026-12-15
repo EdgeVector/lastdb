@@ -1,47 +1,44 @@
-//! The routes under `/api/v2/databases/{database}/`: the schema and store routes of one database
-//! of this node, and the same database scope for the handlers the app API's databases
-//! action calls.
+//! The database scope of the schema and store routes: the database a request names in its
+//! `database` member (or query parameter), and the same scope for the handlers the app API's
+//! databases action calls.
 
 use std::future::Future;
 
 use fold_db::access::AccessContext;
-use lastdb_api::route::{
-    DatabaseAppsDeclareSchemaRoute, DatabaseDropSchemaRoute, DatabaseSeedSystemSchemaRoute,
-};
-use lastdb_api::Error;
+use lastdb_api::{Error, ErrorCode};
 
 use super::app_api::Target;
-use super::reply::{error_reply, HostError};
+use super::reply::HostError;
 use crate::host::Host;
-use crate::lastdb_uds::uds_http::{UdsRequest, UdsResponse};
-use crate::lastdb_uds::uds_router::Matched;
+use crate::lastdb_uds::uds_router::{valid_selector, UNKNOWN_ROUTE};
 use crate::log_sync::WritePath;
 
-/// A schema or store route on the database `selector` names. Every database of this node is
-/// reached through the database selector shared by app calls.
-pub(in crate::exec) async fn in_database(
-    selector: &str,
-    matched: &Matched,
-    req: &UdsRequest,
+/// Run `handler` on the database `database` names, or on the default database when it names
+/// none. Only the owner names a database. A schema change (`schema_change`: a declaration, seed
+/// or drop) on a named database is refused where this node may not change its schemas.
+pub(in crate::exec) async fn scoped<T>(
+    database: Option<String>,
+    schema_change: bool,
     ctx: &AccessContext,
     host: &Host,
-) -> UdsResponse {
-    let schema_change = matched.is::<DatabaseSeedSystemSchemaRoute>()
-        || matched.is::<DatabaseDropSchemaRoute>()
-        || matched.is::<DatabaseAppsDeclareSchemaRoute>();
-    let target = match prepare(selector, schema_change, host).await {
-        Ok(target) => target,
-        Err(error) => return error_reply(error),
+    handler: impl Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
+    let Some(selector) = database else {
+        return handler.await;
     };
-    host.with_database(
-        target.id,
-        target.store,
-        super::store_route(matched, req, ctx, host),
-    )
-    .await
+    if !ctx.is_owner {
+        return Err(Error::new(ErrorCode::NotFound, UNKNOWN_ROUTE));
+    }
+    if !valid_selector(&selector) {
+        return Err(Error::new(
+            ErrorCode::InvalidRequest,
+            "invalid database identifier",
+        ));
+    }
+    within(&selector, schema_change, host, handler).await
 }
 
-/// Run a handler of the database `selector` names, as [`in_database`] runs a route there.
+/// Run a handler of the database `selector` names.
 /// `schema_change` is true for a schema declaration, seed or drop.
 pub(in crate::exec) async fn within<T>(
     selector: &str,

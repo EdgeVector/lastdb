@@ -101,15 +101,14 @@ RACED = definition("RecordRace", "Hash", FIELDS, field_keys=BY_BUCKET)
 
 
 def system_seed(node, schema, database_id=None):
-    """Seed a declared schema. A previous build (an unchecked `PreviousBuildNode`) that reports an
-    owner API version from before the `fields` map gets the same declaration in its old list form."""
-    path = "/api/schemas/seed-system" if database_id is None else f"/api/databases/{database_id}/schemas/seed-system"
+    """Seed a declared schema in `database_id` (None: the default database). A previous build (an
+    unchecked `PreviousBuildNode`) that reports an owner API version from before the `fields` map gets
+    the same declaration in its old list form, and names the database in the old path form."""
+    from previous_build import database_route, old_list_form, takes_list_form
     request = v1.contract.build("SeedSystemSchemaRequest", isolated_copy=True, schema=schema)
-    if not getattr(node, "contract_bound", True):
-        from previous_build import old_list_form, takes_list_form
-        if takes_list_form(node.socket):
-            request = {**request, "schema": old_list_form(schema)}
-    node.call(path, request)
+    if not getattr(node, "contract_bound", True) and takes_list_form(node.socket):
+        request = {**request, "schema": old_list_form(schema)}
+    node.call(*database_route(node, "POST", "/api/schemas/seed-system", database_id, request))
 
 
 def install(node):

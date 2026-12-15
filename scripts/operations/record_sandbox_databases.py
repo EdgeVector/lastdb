@@ -124,7 +124,7 @@ def exercise(node, cli, work_id, install_local_app):
     admin_res = _run_app(node, cli, DB_ADMIN_APP)
     require(admin_res.returncode == 0, f"sandbox db-admin proof failed: {admin_res.stdout}\n{admin_res.stderr}")
 
-    work_schemas = {row["name"] for row in node.call(f"/api/databases/{work_id}/schemas")[0]["schemas"]}
+    work_schemas = {row["name"] for row in node.call(f"/api/schemas?database={work_id}")[0]["schemas"]}
     require(PREP_SCHEMA_NAME in work_schemas, f"app prepare schema missing from work: {work_schemas}")
     default_schemas = {row["name"] for row in node.call("/api/schemas")[0]["schemas"]}
     require(PREP_SCHEMA_NAME not in default_schemas, "app prepare leaked schema into default db")

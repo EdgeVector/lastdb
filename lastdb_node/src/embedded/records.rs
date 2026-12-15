@@ -197,6 +197,7 @@ fn schema_name(namespace: &str) -> Result<String, String> {
 
 fn declare_request(name: &str, namespace: &str) -> AppDeclareSchemaRequest {
     AppDeclareSchemaRequest {
+        database: None,
         app_id: namespace.to_owned(),
         schema: item_schema(name),
         intent: None,
