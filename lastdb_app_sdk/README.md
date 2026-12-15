@@ -41,10 +41,10 @@ For a new app, start with [Build and publish a LastDB app](https://github.com/Ed
 For an existing app, install the exact version from npm and commit the lockfile.
 
 ```bash
-bun add --exact @lastdb/app-sdk@5.4.0
+bun add --exact @lastdb/app-sdk@5.5.0
 ```
 
-SDK 5.4.0 reports `needs_upgrade` as `NeedsUpgradeError`. Prompt the user to
+SDK 5.5.0 reports `needs_upgrade` as `NeedsUpgradeError`. Prompt the user to
 upgrade LastDB before retrying the write.
 
 See the [SDK release runbook](https://github.com/EdgeVector/lastdb/blob/main/docs/runbooks/app-sdk-release.md)
