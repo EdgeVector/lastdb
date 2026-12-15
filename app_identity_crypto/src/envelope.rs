@@ -58,7 +58,7 @@ pub fn decode_signed_bundle_with_limit(
 /// Verify `payload_bytes` against `signature` and `trust`.
 ///
 /// The Ed25519 signature covers the lowercase hex SHA-256 of `payload_bytes`
-/// (ASCII UTF-8 bytes), matching the KMS envelope used for `v1/lists` and `v1/rank`.
+/// (ASCII UTF-8 bytes), matching the KMS envelope used for signed lists and ranks.
 pub fn verify_signed_bytes(
     trust: &VerifyingKey,
     payload_bytes: &[u8],

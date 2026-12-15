@@ -80,7 +80,7 @@ async fn local_put(origin: &Url, address: &ObjectAddress, object: &[u8]) -> Resu
     };
     let http = http_client()?;
     let upload = origin
-        .join("mailbox/v1/upload")
+        .join(lastdb_cloud_api::mailbox::MAILBOX_UPLOAD_PATH)
         .map_err(|_| "pairing mailbox transport failed")?;
     let response = http
         .post(upload)

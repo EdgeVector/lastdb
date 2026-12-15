@@ -1,4 +1,4 @@
-//! Signed registry rank documents (`v1/rank/{channel}/api/{api_version}/rank.signed.json`).
+//! Signed registry rank documents (`/v5/rank/{channel}/api/{api_version}/rank.signed.json`).
 //!
 //! A rank is filed under one app API version. A reader asks for the version it
 //! serves and refuses a document that states another one.

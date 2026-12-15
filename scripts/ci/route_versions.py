@@ -53,8 +53,9 @@ FAMILIES = {
     "app": (r"/app/v(\d+)/", "APP_API_VERSION"),
     "owner": (r"/api/v(\d+)/", "API_VERSION"),
     "relay": (r"/relay/v(\d+)/", "PROTOCOL"),
-    "mailbox": (r"/mailbox/v(\d+)/", "CLOUD_API_VERSION"),
-    "cloud": (r"(?<!/api)(?<!/app)(?<!/relay)(?<!/mailbox)/v(\d+)/(?:auth|developer|usage|apps|health|lists|rank|node)\b", "CLOUD_API_VERSION"),
+    "mailbox": (r"""(?:/|["'])mailbox/v(\d+)/""", "CLOUD_API_VERSION"),
+    "cloud": (r"""(?<!/api)(?<!/app)(?<!/relay)(?<!/mailbox)(?:/|["'])v(\d+)/"""
+              r"(?:auth|developer|usage|apps|health|lists|rank|node)\b", "CLOUD_API_VERSION"),
 }
 
 DOCUMENTS = {
@@ -65,8 +66,8 @@ DOCUMENTS = {
 }
 
 # Rust route tables write no version by hand.
-HAND_WRITTEN = re.compile(r'"/(?:(?:app|api|relay|mailbox)/)?v\d')
-UNVERSIONED_CLOUD = re.compile(r"/api/(?:auth|developer)/")
+HAND_WRITTEN = re.compile(r'"/?(?:(?:app|api|relay|mailbox)/v\d|v\d+/)')
+UNVERSIONED_CLOUD = re.compile(r"""(?:/|["'])api/(?:auth|developer)/""")
 RUST_ROOTS = ("contracts/", "lastdb_node/src/", "reference_relay/src/", "lastdb_app_client/")
 
 TEXT_SUFFIXES = {".rs", ".py", ".ts", ".js", ".mjs", ".md", ".json", ".yml", ".yaml", ".toml",

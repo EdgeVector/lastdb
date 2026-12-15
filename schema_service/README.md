@@ -17,7 +17,7 @@ checks live in `crates/core/src/lib.rs`.
 | `crates/core`         | Canonical field vocabulary, field-name policy, offline schema advice, and signed rank verification. |
 
 `schema_service_core::ranking` verifies the registry's KMS-signed
-`v1/rank/{channel}/api/1.json` with the pinned list key (same envelope as
+`/v5/rank/{channel}/api/{api_version}/rank.signed.json` with the pinned list key (same envelope as
 signed lists) and exposes per-schema score, link counts, and using apps.
 `advice::CatalogSchema` can carry that rank row so `add_catalog_examples`
 orders suggestions by usage and adds rank evidence. Canonical field names stay

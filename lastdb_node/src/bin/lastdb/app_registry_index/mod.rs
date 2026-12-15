@@ -225,7 +225,39 @@ pub(crate) fn registry_http_client() -> Result<&'static reqwest::Client, String>
     CLIENT.get().ok_or_else(|| "HTTP client unavailable".into())
 }
 
-/// One GET with the registry's error shapes and a byte cap. A 403 or 404 is the
+/// Signed catalogue and release reads share a rate-limited API. Spread out at
+/// most two retries. A longer or unrecognized Retry-After ends this request.
+fn registry_retry_delay(url: &str, response: &reqwest::Response, attempt: u32) -> Option<Duration> {
+    use lastdb_node::profile::endpoints::{registry_api_url_for, Environment};
+    use rand::Rng;
+
+    if response.status() != reqwest::StatusCode::TOO_MANY_REQUESTS || attempt >= 2 {
+        return None;
+    }
+    let official = [Environment::Prod, Environment::Dev]
+        .into_iter()
+        .any(|env| {
+            let base = registry_api_url_for(env).trim_end_matches('/');
+            !base.is_empty()
+                && url
+                    .strip_prefix(base)
+                    .is_some_and(|path| path.starts_with('/'))
+        });
+    if !official {
+        return None;
+    }
+    let minimum = match response.headers().get(reqwest::header::RETRY_AFTER) {
+        Some(value) => value.to_str().ok()?.trim().parse::<u64>().ok()?,
+        None => 0,
+    };
+    if minimum > 3 {
+        return None;
+    }
+    let jitter = rand::thread_rng().gen_range(250_u64..=1000) << attempt;
+    Some(Duration::from_secs(minimum) + Duration::from_millis(jitter))
+}
+
+/// A GET with the registry's error shapes and a byte cap. A 403 or 404 is the
 /// [`ABSENT`] error, because the bucket answers 403 for a missing object.
 pub(crate) async fn fetch_url_capped(
     client: &reqwest::Client,
@@ -234,11 +266,20 @@ pub(crate) async fn fetch_url_capped(
     cap: u64,
 ) -> Result<Vec<u8>, String> {
     // A transport failure names the host and the cause, not the long object URL.
-    let resp = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| lastdb_node::net_error::describe(&e, url))?;
+    let mut attempt = 0;
+    let resp = loop {
+        let response = client
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| lastdb_node::net_error::describe(&e, url))?;
+        let Some(delay) = registry_retry_delay(url, &response, attempt) else {
+            break response;
+        };
+        drop(response);
+        tokio::time::sleep(delay).await;
+        attempt += 1;
+    };
     let code = resp.status().as_u16();
     if code == 403 || code == 404 {
         return Err(format!("{ABSENT}: GET {shown} returned {code}"));
