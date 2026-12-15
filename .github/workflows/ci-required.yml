@@ -47,7 +47,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Check that CI points down the layers
-        uses: EdgeVector/.github/repo-layer-check@cdfc526f998ce1961183f4195458a4384356fd6a # warnings only
+        uses: EdgeVector/.github/repo-layer-check@d449647f04e8ff727484074a7ec23053bc2d6d7e # warnings only
       - name: Install Rust
         uses: ./.github/actions/setup-rust
         with:
@@ -66,7 +66,7 @@ jobs:
           scripts/release/*.py
           scripts/ci/*.py
       - name: No build-artifact blobs in tree
-        uses: EdgeVector/.github/no-build-artifacts@f250aa7f93f92e9d6876fbedbb097a7c5e145f95
+        uses: EdgeVector/.github/no-build-artifacts@d449647f04e8ff727484074a7ec23053bc2d6d7e
         with:
           tree: HEAD
       - name: Source lints (egress, redaction, byte slice, spawn, URLs, edition, statics, model purity)
@@ -97,7 +97,7 @@ jobs:
       - name: App concept boundary (People presets stay in People)
         run: python3 scripts/lints/lint-concept-boundary.py
       - name: Module layer check
-        uses: EdgeVector/.github/layer-check@f250aa7f93f92e9d6876fbedbb097a7c5e145f95
+        uses: EdgeVector/.github/layer-check@d449647f04e8ff727484074a7ec23053bc2d6d7e
         with:
           crates: fold_db/crates/model fold_db/crates/core lastdb_node
       - name: Heavy clippy workspace-coverage lint
@@ -196,7 +196,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Enforce source diff size and allow policy
-        uses: EdgeVector/.github/source-diff-policy@f250aa7f93f92e9d6876fbedbb097a7c5e145f95
+        uses: EdgeVector/.github/source-diff-policy@d449647f04e8ff727484074a7ec23053bc2d6d7e
         with:
           base: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
           head: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
@@ -225,7 +225,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Scan tracked text files for secrets
-        uses: EdgeVector/.github/secret-scan@f250aa7f93f92e9d6876fbedbb097a7c5e145f95
+        uses: EdgeVector/.github/secret-scan@d449647f04e8ff727484074a7ec23053bc2d6d7e
 
   # Both tools read Cargo.lock, the manifests, and the RustSec advisory DB.
   # Neither compiles. A newly published advisory fails this job on every PR
