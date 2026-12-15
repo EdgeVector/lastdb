@@ -225,6 +225,7 @@ pub(super) async fn finish_retention(
                 RetentionChange::Shortened => "shortened",
                 RetentionChange::Lengthened => "lengthened",
                 RetentionChange::New => "new",
+                RetentionChange::Unknown => "unknown",
             }
         )],
         ManifestRetentionStatus::Unchanged => Vec::new(),

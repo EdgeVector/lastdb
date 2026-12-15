@@ -36,6 +36,22 @@ pub const MAX_KEYS: usize = 16;
 
 /// The key `mark` defines on `field`. `None` for `"alternate_key": false` alone.
 fn mark_key(mark: &FieldKey, field: &str) -> Result<Option<ComputedKey>, String> {
+    let orders = mark.sorted.into_iter().chain(match &mark.alternate_key {
+        Some(AlternateKeyMark::Ordered(by)) => by
+            .order_by
+            .iter()
+            .filter_map(|part| match part {
+                OrderPart::Ordered(ordered) => Some(ordered.order),
+                OrderPart::Field(_) => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    });
+    for order in orders {
+        if order == FieldOrder::Unknown {
+            return Err(format!("field {field}: an order this LastDB does not know"));
+        }
+    }
     let part = |part: &OrderPart| match part {
         OrderPart::Field(field) => KeyPart::new(field, FieldOrder::Ascending),
         OrderPart::Ordered(ordered) => KeyPart::new(&ordered.field, ordered.order),

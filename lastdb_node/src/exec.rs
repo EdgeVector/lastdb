@@ -29,6 +29,7 @@ mod database_owned;
 mod database_routes;
 mod database_share;
 mod database_write_status;
+mod declared_members;
 mod key_states;
 mod mutation;
 mod prepare_stop_routes;
@@ -298,13 +299,13 @@ pub(in crate::exec) async fn store_route(
     }
     if matched.is::<AppsDeclareSchemaRoute>() || matched.is::<DatabaseAppsDeclareSchemaRoute>() {
         let caller = req.header(X_LASTDB_APP);
-        return call!(DatabaseAppsDeclareSchemaRoute, json, req, async |request| {
-            schema_declare::declare(request, caller, ctx, host)
+        return call!(DatabaseAppsDeclareSchemaRoute, strict, req, async |body| {
+            schema_declare::declare(body, caller, ctx, host)
         });
     }
     if matched.is::<SeedSystemSchemaRoute>() || matched.is::<DatabaseSeedSystemSchemaRoute>() {
-        return call!(DatabaseSeedSystemSchemaRoute, json, req, async |request| {
-            admin_routes::seed_system(request, ctx, host)
+        return call!(DatabaseSeedSystemSchemaRoute, strict, req, async |body| {
+            admin_routes::seed_system(body, ctx, host)
         });
     }
     if matched.is::<DropSchemaRoute>() || matched.is::<DatabaseDropSchemaRoute>() {

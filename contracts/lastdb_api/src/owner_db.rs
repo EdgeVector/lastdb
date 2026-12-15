@@ -9,7 +9,7 @@ use crate::types::Nullable;
 /// Storage of one schema.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbSchemaStorage {
     pub schema_name: String,
     #[serde(default, deserialize_with = "crate::some")]
@@ -24,7 +24,7 @@ pub struct DbSchemaStorage {
 /// `schema_storage` of `GET /api/v1/db/schemas`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbSchemaStorageReport {
     /// RFC 3339 UTC timestamp.
     pub measured_at: String,
@@ -39,7 +39,7 @@ pub struct DbSchemaStorageReport {
 /// `native_flush` of `POST /api/v1/db/flush`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbNativeFlush {
     pub generation: u64,
     pub frontier: u64,
@@ -51,6 +51,8 @@ pub struct DbNativeFlush {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub enum DbCleanupPhase {
     Idle,
     Pending,
@@ -59,12 +61,16 @@ pub enum DbCleanupPhase {
     Retrying,
     RecoveryRequired,
     Complete,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
 }
 
 /// Store frontiers and generations a cleanup targets or completed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbCleanupBoundary {
     pub main_frontier: u64,
     pub cas_frontier: u64,
@@ -75,7 +81,7 @@ pub struct DbCleanupBoundary {
 /// Cleanup counters of one run home.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbCleanupHome {
     pub tiered_runs: u64,
     pub merging_runs: u64,
@@ -86,7 +92,7 @@ pub struct DbCleanupHome {
 /// Native cleanup status.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbCleanupStatus {
     pub version: u64,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
@@ -117,16 +123,22 @@ pub struct DbCleanupStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub enum DbCasDeleteRecoveryOutcome {
     MainNotPublished,
     Completed,
     AlreadyComplete,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
 }
 
 /// CAS delete recovery done at open.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbCasDeleteRecovery {
     pub outcome: DbCasDeleteRecoveryOutcome,
     pub intent_keys: u64,
@@ -139,7 +151,7 @@ pub struct DbCasDeleteRecovery {
 /// Warm set byte counters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbCoreWarmBytes {
     pub limit_bytes: u64,
     pub used_bytes: u64,
@@ -152,7 +164,7 @@ pub struct DbCoreWarmBytes {
 /// `native_disk` of `/api/v1/db/native-status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbNativeDisk {
     pub cleanup: DbCleanupStatus,
     pub generation: u64,
@@ -176,7 +188,7 @@ pub struct DbNativeDisk {
 /// Newest-key inventory of one run home.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbLogicalInventory {
     pub complete: bool,
     pub merged_keys: u64,
@@ -185,7 +197,7 @@ pub struct DbLogicalInventory {
 /// Published root of one run home.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbRunHomeDiagnostics {
     pub generation: u64,
     pub frontier: u64,
@@ -196,7 +208,7 @@ pub struct DbRunHomeDiagnostics {
 /// `storage_diagnostics` of `/api/v1/db/native-status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbStorageDiagnostics {
     pub main: DbRunHomeDiagnostics,
     pub cas: DbRunHomeDiagnostics,
@@ -205,7 +217,7 @@ pub struct DbStorageDiagnostics {
 /// One delete audit ledger row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbDeleteLedgerEntry {
     pub verb: String,
     pub at: String,
@@ -220,15 +232,21 @@ pub struct DbDeleteLedgerEntry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub enum DbRetentionSource {
     Operator,
     Manifest,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
 }
 
 /// Schema retention policy.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbRetentionPolicy {
     pub ttl_seconds: u64,
     pub source: DbRetentionSource,
@@ -243,7 +261,7 @@ pub struct DbRetentionPolicy {
 /// Check or rebuild result of one schema.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbAlternateIndexSchema {
     pub schema: String,
     pub alternate_keys: u64,
@@ -261,17 +279,23 @@ pub struct DbAlternateIndexSchema {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub enum DbAlternateIndexWorkPhase {
     Count,
     Rows,
     Records,
     Remove,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
 }
 
 /// One alternate-key fill or removal work row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DbAlternateIndexWork {
     pub id: String,
     pub schema: String,
@@ -291,7 +315,7 @@ pub struct DbAlternateIndexWork {
 /// Result of a snapshot request (`nonce=<nonce>`): `request` and the snapshot report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct BackupSnapshotReport {
     pub request: String,
     pub seq: u64,
@@ -307,7 +331,7 @@ pub struct BackupSnapshotReport {
 /// Result of a sweep request (`sweep=<nonce>`): `request` and what the sweep found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct BackupSweepReport {
     pub request: String,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
@@ -351,6 +375,7 @@ pub struct BackupSweepReport {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 #[allow(clippy::large_enum_variant)] // one reply per call; boxing only adds an allocation
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum BackupReport {
     Snapshot(BackupSnapshotReport),
     Sweep(BackupSweepReport),

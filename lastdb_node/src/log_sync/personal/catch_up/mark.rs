@@ -199,6 +199,7 @@ fn phase_name(phase: StatusCatchUpPhase) -> &'static str {
         StatusCatchUpPhase::Behind => "behind",
         StatusCatchUpPhase::Replacing => "replacing",
         StatusCatchUpPhase::Applying => "applying",
+        StatusCatchUpPhase::Unknown => "unknown",
     }
 }
 

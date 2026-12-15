@@ -3,6 +3,7 @@
 //! The request is one closed object per action, selected by `action`. Each action has its
 //! own reply type ([`MAILBOX_ACTION_REPLIES`]). Application protocols belong to the caller.
 //! Types that can carry plaintext or a secret do not implement `Debug`.
+// lint:file-size-ok one closed request and one reply per mailbox action, kept together
 
 use serde::{Deserialize, Serialize};
 
@@ -64,26 +65,38 @@ use schema_strings::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub enum MailboxEnvironment {
     Dev,
     Prod,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
 }
 
 /// Encrypted mailbox object kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub enum MailboxKind {
     Mailbox,
     /// A delivery object, on the wire `deliver`.
     #[serde(rename = "deliver")]
     DeliveryObject,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
 }
 
 /// Clear object header. seal authenticates it as associated data; open returns it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxHeader {
     /// Object header version. Always 1.
     pub version: MailboxHeaderVersion,
@@ -100,6 +113,7 @@ pub struct MailboxHeader {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxIdentityRequest {
     pub action: MailboxActionIdentity,
 }
@@ -108,6 +122,7 @@ pub struct MailboxIdentityRequest {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxSignRequest {
     pub action: MailboxActionSign,
     /// Statement purpose: 1 to 80 ASCII letters, digits, '-', '_' or '.'.
@@ -122,6 +137,7 @@ pub struct MailboxSignRequest {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxVerifyRequest {
     pub action: MailboxActionVerify,
     /// Statement purpose: 1 to 80 ASCII letters, digits, '-', '_' or '.'.
@@ -136,6 +152,7 @@ pub struct MailboxVerifyRequest {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxSealRequest {
     pub action: MailboxActionSeal,
     pub header: MailboxHeader,
@@ -151,6 +168,7 @@ pub struct MailboxSealRequest {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxOpenRequest {
     pub action: MailboxActionOpen,
     /// A sealed mailbox object (at most 65536 bytes). Canonical standard padded base64; a noncanonical encoding is refused.
@@ -162,6 +180,7 @@ pub struct MailboxOpenRequest {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxRegisterVoucherRequest {
     pub action: MailboxActionRegisterVoucher,
     #[cfg_attr(feature = "schema", schemars(with = "NonEmpty"))]
@@ -180,6 +199,7 @@ pub struct MailboxRegisterVoucherRequest {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxUploadRequest {
     pub action: MailboxActionUpload,
     /// The sealed object to store. Canonical standard padded base64; a noncanonical encoding is refused.
@@ -200,6 +220,7 @@ pub struct MailboxUploadRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxFetchRequest {
     pub action: MailboxActionFetch,
     pub kind: MailboxKind,
@@ -234,7 +255,7 @@ action_contract! {
 /// identity reply.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxIdentityReply {
     pub ok: ConstTrue,
     /// This node's signing key (Ed25519), 64 lowercase hex characters.
@@ -252,7 +273,7 @@ pub struct MailboxIdentityReply {
 /// sign reply.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxSignReply {
     pub ok: ConstTrue,
     /// The canonical signed statement. Canonical standard padded base64.
@@ -263,7 +284,7 @@ pub struct MailboxSignReply {
 /// verify reply.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxVerifyReply {
     pub ok: ConstTrue,
     /// The signer's node key, 64 lowercase hex characters.
@@ -277,7 +298,7 @@ pub struct MailboxVerifyReply {
 /// seal reply.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxSealReply {
     pub ok: ConstTrue,
     /// The sealed mailbox object. Canonical standard padded base64.
@@ -288,7 +309,7 @@ pub struct MailboxSealReply {
 /// open reply.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxOpenReply {
     pub ok: ConstTrue,
     pub header: MailboxHeader,
@@ -300,7 +321,7 @@ pub struct MailboxOpenReply {
 /// register_voucher reply.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxRegisterVoucherReply {
     pub ok: ConstTrue,
 }
@@ -308,7 +329,7 @@ pub struct MailboxRegisterVoucherReply {
 /// upload reply.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxUploadReply {
     pub ok: ConstTrue,
     /// Stored object key: m/<address> or d/<address>.
@@ -324,7 +345,7 @@ pub struct MailboxUploadReply {
 /// fetch reply.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxFetchReply {
     pub ok: ConstTrue,
     /// The stored object, standard base64; null when no object is stored at the address.
@@ -337,6 +358,7 @@ pub struct MailboxFetchReply {
 /// the reply type of the action it sent ([`MAILBOX_ACTION_REPLIES`]) rather than this union.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum MailboxReply {
     Identity(MailboxIdentityReply),
     Sign(MailboxSignReply),

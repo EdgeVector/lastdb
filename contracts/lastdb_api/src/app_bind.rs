@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppBindExtensionRequest {
     /// Registered target app id to bind a socket for.
     pub app: String,
@@ -27,7 +28,7 @@ pub struct AppBindExtensionRequest {
 /// `POST /app/v5/x/app_bind` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppBindExtensionReply {
     /// Absolute path to the bound capability Unix socket for the target app.
     pub socket: String,

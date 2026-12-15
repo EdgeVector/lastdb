@@ -50,6 +50,7 @@ const fn sentence(reason: ErrorReason) -> &'static str {
         ErrorReason::Exists => "a record already holds the key",
         ErrorReason::Absent => "no record holds the key",
         ErrorReason::Revision => "the record is at another revision",
+        ErrorReason::Unknown => "the write condition failed",
     }
 }
 

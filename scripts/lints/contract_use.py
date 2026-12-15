@@ -78,6 +78,10 @@ OPEN_JSON_ALIASES = frozenset({"DraftDocument", "AnyJson"})
 # Relative path (file or directory prefix) → one-line reason. Suppresses all rules.
 ALLOWLIST: tuple[tuple[str, str], ...] = (
     (
+        "lastdb_node/src/exec/declared_members.rs",
+        "compares the sent JSON of a schema declaration with the parsed DatabasesSchema to refuse unknown members",
+    ),
+    (
         "lastdb_node/src/log_sync/relay/http_metrics.rs",
         "NDJSON metrics markers for log_sync HTTP, not socket DTOs",
     ),

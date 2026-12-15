@@ -167,6 +167,7 @@ async fn fetch(request: &MailboxFetchRequest, host: &Host) -> Result<MailboxFetc
     let kind = match request.kind {
         MailboxKind::Mailbox => encrypted_mailbox::ObjectKind::Mailbox,
         MailboxKind::DeliveryObject => encrypted_mailbox::ObjectKind::DeliverObject,
+        MailboxKind::Unknown => return Err(bad("kind is not mailbox or delivery_object")),
     };
     let object = crate::mailbox::fetch_public(
         request_environment(request.environment, host)?,
@@ -198,10 +199,11 @@ pub(super) const fn wire_environment(env: Environment) -> MailboxEnvironment {
     }
 }
 
-const fn node_environment(env: MailboxEnvironment) -> Environment {
+fn node_environment(env: MailboxEnvironment) -> Result<Environment, HostError> {
     match env {
-        MailboxEnvironment::Dev => Environment::Dev,
-        MailboxEnvironment::Prod => Environment::Prod,
+        MailboxEnvironment::Dev => Ok(Environment::Dev),
+        MailboxEnvironment::Prod => Ok(Environment::Prod),
+        MailboxEnvironment::Unknown => Err(bad("environment is not dev or prod")),
     }
 }
 
@@ -211,11 +213,12 @@ fn request_environment(
 ) -> Result<Environment, HostError> {
     match requested {
         None => environment(host),
-        Some(env) => Ok(node_environment(env)),
+        Some(env) => node_environment(env),
     }
 }
 
 fn client(requested: Option<MailboxEnvironment>, host: &Host) -> Result<MailboxClient, HostError> {
+    let requested = requested.map(node_environment).transpose()?;
     let creds = crate::cloud::load_verified_cloud_credentials(&host.home)
         .map_err(|_| HostError::new(ErrorCode::Busy, "cloud credentials unavailable"))?
         .ok_or_else(|| {
@@ -224,7 +227,7 @@ fn client(requested: Option<MailboxEnvironment>, host: &Host) -> Result<MailboxC
                 "mailbox upload requires a connected paid account",
             )
         })?;
-    if requested.is_some_and(|env| node_environment(env) != creds.env) {
+    if requested.is_some_and(|env| env != creds.env) {
         return Err(bad(
             "mailbox environment does not match the connected account",
         ));

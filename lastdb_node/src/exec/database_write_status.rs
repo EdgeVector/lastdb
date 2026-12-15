@@ -38,7 +38,7 @@ pub(super) async fn write_status(
         status: match status {
             "published" => PendingWriteState::Published,
             "not_accepted" => PendingWriteState::NotAccepted,
-            "unknown" => PendingWriteState::Unknown,
+            "unknown" => PendingWriteState::NoSuchWrite,
             _ => PendingWriteState::Pending,
         },
     })

@@ -1,5 +1,6 @@
-//! Normalize schemars output through the shared [`openapi_emit`] normalizer and attach
-//! LastDB-specific `x-lastdb-status-codes` on the Error schema.
+//! Normalize schemars output through the shared [`openapi_emit`] normalizer, state that every
+//! object a type does not close is open, and attach LastDB-specific `x-lastdb-status-codes` on
+//! the Error schema.
 
 use std::collections::BTreeMap;
 
@@ -11,15 +12,50 @@ use lastdb_api::ErrorCode;
 /// Normalize all component schemas and attach LastDB-specific vendor metadata (`x-lastdb-status-codes`).
 pub(super) fn schemas(raw: Map<String, Value>) -> Map<String, Value> {
     let mut out = normalize_schemas(raw, &NormalizeOptions::lastdb_api());
+    for schema in out.values_mut() {
+        state_open(schema);
+    }
     if let Some(Value::Object(error)) = out.get_mut("Error") {
         error.insert("x-lastdb-status-codes".to_owned(), error_status_codes());
     }
     out
 }
 
+/// Write `additionalProperties: true` on every object with properties that does not say:
+/// a type without `deny_unknown_fields` reads unknown members and ignores them (a reply, a
+/// stored or a shared type). A request-only type stays `additionalProperties: false`.
+fn state_open(value: &mut Value) {
+    let Value::Object(obj) = value else {
+        return;
+    };
+    if obj.contains_key("properties") && !obj.contains_key("additionalProperties") {
+        obj.insert("additionalProperties".to_owned(), Value::Bool(true));
+    }
+    for key in ["properties", "$defs", "definitions"] {
+        if let Some(Value::Object(map)) = obj.get_mut(key) {
+            for child in map.values_mut() {
+                state_open(child);
+            }
+        }
+    }
+    for key in ["items", "additionalProperties"] {
+        if let Some(child) = obj.get_mut(key) {
+            state_open(child);
+        }
+    }
+    for key in ["oneOf", "anyOf", "allOf"] {
+        if let Some(Value::Array(branches)) = obj.get_mut(key) {
+            for branch in branches {
+                state_open(branch);
+            }
+        }
+    }
+}
+
 /// Normalize one schema in place (query-parameter schemas).
 pub(super) fn schema(value: &mut Value) {
     shared_normalize(value, &NormalizeOptions::lastdb_api());
+    state_open(value);
 }
 
 pub(super) fn error_codes() -> impl Iterator<Item = ErrorCode> {

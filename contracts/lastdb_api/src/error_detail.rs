@@ -22,7 +22,7 @@ define_literal_tag!(int DetailRetryAfter2 = 2);
 /// A write refused while a prepare-stop hold is set (status 503).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ErrorDetailUpgrading {
     pub error: DetailUpgrading,
     pub retry_after_ms: u64,
@@ -31,7 +31,7 @@ pub struct ErrorDetailUpgrading {
 /// A write or schema declaration on a joined database before its birth arrived (status 503).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ErrorDetailBirthPending {
     pub error: DetailBirthPending,
     pub message: String,
@@ -41,7 +41,7 @@ pub struct ErrorDetailBirthPending {
 /// A blocked schema (status 503).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ErrorDetailSchemaBlocked {
     pub error: DetailSchemaBlocked,
     pub retryable: ConstTrue,
@@ -52,7 +52,7 @@ pub struct ErrorDetailSchemaBlocked {
 /// A read over its resource limit (status 400).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ErrorDetailReadResourceLimit {
     pub error: DetailReadResourceLimit,
     pub retryable: ConstFalse,
@@ -64,6 +64,7 @@ pub struct ErrorDetailReadResourceLimit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum WriteLimitCode {
     WriteResourceLimit,
     CompactionBehind,
@@ -72,7 +73,7 @@ pub enum WriteLimitCode {
 /// A write over its resource limit, or compaction behind (status 503).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ErrorDetailWriteResourceLimit {
     pub error: WriteLimitCode,
     pub retryable: ConstTrue,
@@ -83,7 +84,7 @@ pub struct ErrorDetailWriteResourceLimit {
 /// A compare-and-set conflict (status 409).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ErrorDetailCasConflict {
     pub ok: ConstFalse,
     pub error: DetailCasConflict,
@@ -98,7 +99,7 @@ pub struct ErrorDetailCasConflict {
 /// A record over the record cap (status 413).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ErrorDetailFieldValueTooLarge {
     pub ok: ConstFalse,
     pub error: DetailFieldValueTooLarge,
@@ -112,7 +113,7 @@ pub struct ErrorDetailFieldValueTooLarge {
 /// The host filesystem is full (status 507).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ErrorDetailStorageFull {
     pub ok: ConstFalse,
     pub error: DetailStorageFull,
@@ -125,7 +126,7 @@ pub struct ErrorDetailStorageFull {
 /// A mutation names fields the schema does not have (status 400).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ErrorDetailUnknownFields {
     pub ok: ConstFalse,
     pub error: DetailUnknownFields,
@@ -139,6 +140,7 @@ pub struct ErrorDetailUnknownFields {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum ShareConfigurationCode {
     NoCloudAccount,
     ShareConfigurationUnconfirmed,
@@ -147,7 +149,7 @@ pub enum ShareConfigurationCode {
 /// A share link call: no cloud account (409) or unconfirmed configuration (503).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ErrorDetailShareConfiguration {
     pub ok: ConstFalse,
     pub error: ShareConfigurationCode,
@@ -158,6 +160,7 @@ pub struct ErrorDetailShareConfiguration {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum RuleRefusalCode {
     NotRecordCreator,
     ExpectedStateMismatch,
@@ -166,7 +169,7 @@ pub enum RuleRefusalCode {
 /// A proposal the member's own record rule refused (403 or 409).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ErrorDetailRuleRefusal {
     pub error: RuleRefusalCode,
     pub message: String,
@@ -177,6 +180,7 @@ pub struct ErrorDetailRuleRefusal {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum ErrorDetail {
     Upgrading(ErrorDetailUpgrading),
     BirthPending(ErrorDetailBirthPending),

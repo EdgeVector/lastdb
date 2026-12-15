@@ -11,11 +11,20 @@ documents from it and keeps them byte for byte in
 (the owner routes). This page explains the behavior behind those types. Where it
 and the code differ, the code wins.
 
-The contract is strict:
+Requests are strict and replies are open
+(decision-2026-12-14-lastdb-freeze-once-additive-only-tolerant-readers):
 
-- Every object is closed. A request with a member the type does not name is
-  refused with `400 unknown_fields`. A reply never carries a member the type
-  does not name.
+- A request object is closed. A request with a member the type does not name is
+  refused with `400 unknown_fields`.
+- A reply object is open (`additionalProperties: true`). A newer node may add a
+  member; a client ignores a member it does not know. A type that both a request
+  and a reply carry (a schema declaration, a role) is open.
+- An enum marked `x-lastdb-open` may gain values. A client reads a value it does
+  not know as `unknown` (Rust `Unknown`), and a node refuses `unknown` in a
+  request. Error codes, capabilities and extensions are open enums.
+- The Rust contract types are `#[non_exhaustive]`: build one with its `new`
+  constructor and set the optional fields, and give every `match` a `_` arm.
+  The SDKs have their own semver; see [Release the app SDKs](runbooks/app-sdk-release.md).
 - Every refusal, at every status, is the one error envelope
   (see [Errors](#errors)).
 - The node, the CLI and the Rust client use the contract types and nothing else.
@@ -614,7 +623,7 @@ envelope.
 
 | Member | Presence | Meaning |
 |---|---|---|
-| `code` | always | One `ErrorCode`. The list is closed: a node sends no other code, and a client refuses a reply with another code. |
+| `code` | always | One `ErrorCode`. The list is open: a newer node may send a code this client does not know. The client reads it as `unknown`, does not check its status, and sends the call again only when the status is 503 with a `Retry-After` header (`x-lastdb-retry-unknown`). |
 | `message` | always | A sentence for people. It can change; a program reads `code`. |
 | `index` | when the refusal concerns one item | The zero-based position of the mutation or the read. |
 | `reason` | when a write condition failed | `exists`, `absent`, or `revision`. |
@@ -948,7 +957,8 @@ adds it to the list and proves it from then on.
 `API_VERSION` (72) and `APP_API_VERSION` (5) live in
 `contracts/lastdb_api/src/version.rs`. An app asks `GET /app/v5/version`, on its own
 socket. The `AppVersionReply` carries the app API version, the node key, the
-build, and the closed lists of capabilities and extensions. It does not carry
+build, and the lists of capabilities and extensions (open: a client ignores a
+name it does not know). It does not carry
 `api_version`.
 
 <!-- contract: AppVersionReply -->

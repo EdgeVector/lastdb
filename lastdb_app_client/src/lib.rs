@@ -1,7 +1,9 @@
 //! A blocking client for the LastDB API over the node's Unix socket. The Rust twin of
 //! `@lastdb/app-sdk`.
 //!
-//! Pin `lastdb_app_client = "=5.5.0"` under `[dependencies]` in `Cargo.toml`.
+//! Pin `lastdb_app_client = "=5.5.0"` under `[dependencies]` in `Cargo.toml`. The SDKs have their
+//! own semver, apart from the app API version: a rise of the app or owner API version is a new
+//! major, and any other contract change a new minor.
 //! If a write returns [`ErrorCode::NeedsUpgrade`], prompt the user to upgrade LastDB
 //! before retrying it.
 //!
@@ -18,11 +20,17 @@
 //! write list over its limit into several calls ([`Error::Split`] names the items committed
 //! before a failed part). A transport failure is never sent again.
 //!
+//! Replies are read tolerantly: a member this build does not know is ignored, and a value of an
+//! open enum it does not know reads as `Unknown` (an unknown error code is [`ErrorCode::Unknown`],
+//! retried only as a 503 with `Retry-After`). Contract types are `#[non_exhaustive]`: build a
+//! request with its `new` constructor and set the optional fields, and give every `match` on a
+//! contract enum a `_` arm.
+//!
 //! ```ignore
 //! use lastdb_app_client::{AppClient, CallOptions, ReadRequest};
 //!
 //! let client = AppClient::connect("my-app")?;
-//! let reply = client.read(&ReadRequest { reads }, &CallOptions::NONE)?;
+//! let reply = client.read(&ReadRequest::new(reads), &CallOptions::NONE)?;
 //! ```
 //!
 //! Calls block. A tokio app runs each call in `spawn_blocking`; `Client` is `Clone` and cheap.

@@ -45,7 +45,6 @@ console.log(`ok: the npm package wrote and read a record on build ${version.buil
 """
 
 RUST_CONSUMER = """\
-use lastdb_app_client::lastdb_api::write::OpCreate;
 use lastdb_app_client::lastdb_api::{FieldValues, KeyInput, ReadByKey, SchemaName, WriteCreate};
 use lastdb_app_client::{
     CallOptions, Client, ReadItem, ReadRequest, ReadResult, WriteItem, WriteReply, WriteRequest,
@@ -53,38 +52,21 @@ use lastdb_app_client::{
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let schema = SchemaName(std::env::var("SDK_SCHEMA")?);
-    let key = KeyInput { hash: "rust".into(), range: None };
+    let key = KeyInput::new("rust".into());
     let client = Client::connect("packaged-sdk-rust")?;
     let version = client.check_version()?;
     let record = FieldValues(serde_json::from_str(r#"{"id":"rust","text":"from the crates"}"#)?);
-    let create = WriteCreate {
-        database: None,
-        schema: schema.clone(),
-        op: OpCreate,
-        key: key.clone(),
-        record,
-        file: None,
-        inline_file: None,
-    };
+    // The contract types are #[non_exhaustive]: a consumer builds them with `new`.
+    let create = WriteCreate::new(schema.clone(), key.clone(), record);
     let written = client.write(
-        &WriteRequest { mutations: vec![WriteItem::Create(create)] },
+        &WriteRequest::new(vec![WriteItem::Create(create)]),
         &CallOptions::NONE,
     )?;
     if !matches!(written, WriteReply::Applied(_)) {
         return Err("the write became a proposal".into());
     }
-    let read = ReadItem::ByKey(ReadByKey {
-        database: None,
-        schema,
-        key,
-        via: None,
-        limit: None,
-        cursor: None,
-        keys_only: None,
-        file: None,
-        file_dir: None,
-    });
-    let reply = client.read(&ReadRequest { reads: vec![read] }, &CallOptions::NONE)?;
+    let read = ReadItem::ByKey(ReadByKey::new(schema, key));
+    let reply = client.read(&ReadRequest::new(vec![read]), &CallOptions::NONE)?;
     let found = match reply.results.first() {
         Some(ReadResult::Records(page)) => page.records.first().map(|r| r.record.0["text"].clone()),
         _ => None,

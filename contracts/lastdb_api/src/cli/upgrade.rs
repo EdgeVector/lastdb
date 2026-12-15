@@ -8,7 +8,7 @@ use crate::types::Nullable;
 /// `lastdb upgrade --json` for every verb but `--status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct UpgradeOutcomeJson {
     /// The exit code of the command.
     pub exit_code: i32,
@@ -19,7 +19,7 @@ pub struct UpgradeOutcomeJson {
 /// `lastdb upgrade --status --json`. It reads only local files.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct UpgradeStatusJson {
     pub home: String,
     /// The running program pair; null when the home has none.
@@ -60,7 +60,7 @@ pub struct UpgradeStatusJson {
 /// The stop window of the service job in [`UpgradeStatusJson`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct UpgradeStopWindowJson {
     /// Seconds the service manager waits before it kills the node; null is no limit.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
@@ -74,7 +74,7 @@ pub struct UpgradeStopWindowJson {
 /// A newer release in the last verified list, in [`UpgradeStatusJson`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct UpgradeAvailableJson {
     pub version: String,
     pub published_at: String,
@@ -86,7 +86,7 @@ pub struct UpgradeAvailableJson {
 /// One attempt of the upgrade history, in [`UpgradeStatusJson`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct UpgradeAttemptJson {
     pub started_at: String,
     pub finished_at: String,

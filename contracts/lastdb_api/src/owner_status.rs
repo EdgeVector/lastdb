@@ -12,7 +12,7 @@ use crate::types::Nullable;
 /// Worker pool snapshot of one Unix socket listener (`status.uds` for the owner socket, `status.app_socket` for the app socket).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusUdsPool {
     pub workers: u64,
     pub queue_capacity: u64,
@@ -24,7 +24,7 @@ pub struct StatusUdsPool {
 /// What the spool of a database holds (`status.spool` for the default database; `spool` of an open row of `databases.all`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusSpool {
     pub head: u64,
     pub acked: u64,
@@ -38,7 +38,7 @@ pub struct StatusSpool {
 /// Ordered flushes of one store's commit log since it opened, and its memory layer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusCommitLog {
     pub flushes: u64,
     pub mean_flush_micros: u64,
@@ -51,7 +51,7 @@ pub struct StatusCommitLog {
 /// A database whose store is not open on this node (`databases.unavailable[]` and `databases.waiting[]`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusUnavailableDatabase {
     pub id: String,
     pub error: String,
@@ -62,7 +62,7 @@ define_literal_tag!(enum DatabaseStateOpen = "open");
 /// A row of `databases.all` (and `databases` of prepare-stop) for an open database.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusOpenDatabaseRow {
     pub state: DatabaseStateOpen,
     pub spool_head: u64,
@@ -80,6 +80,7 @@ pub struct StatusOpenDatabaseRow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum ClosedDatabaseState {
     Waiting,
     Unavailable,
@@ -88,7 +89,7 @@ pub enum ClosedDatabaseState {
 /// A row of `databases.all` (and `databases` of prepare-stop) for a database whose store is not open.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusClosedDatabaseRow {
     pub state: ClosedDatabaseState,
     pub default: bool,
@@ -99,6 +100,7 @@ pub struct StatusClosedDatabaseRow {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum StatusDatabaseRow {
     Open(StatusOpenDatabaseRow),
     Closed(StatusClosedDatabaseRow),
@@ -108,18 +110,24 @@ pub enum StatusDatabaseRow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub enum StatusSnapshotState {
     None,
     InProgress,
     Published,
     Installed,
     Blocked,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
 }
 
 /// What this node knows about the newest snapshot of a database.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusSnapshot {
     pub state: StatusSnapshotState,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
@@ -145,7 +153,7 @@ pub struct StatusSnapshot {
 /// What the last finished sweep of this node found on the relay. Every count is null until a sweep finished.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusSweep {
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
     pub swept_at_ms: Option<u64>,
@@ -186,7 +194,7 @@ pub struct StatusSweep {
 /// What this device put on the relay and the relay accepted, for one database.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusCloudUsage {
     pub entries: u64,
     pub entry_bytes: u64,
@@ -205,7 +213,7 @@ pub struct StatusCloudUsage {
 /// Oldest queued upload waiting behind a send failure or relay refusal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusBlockedUpload {
     pub seq: u64,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
@@ -216,7 +224,7 @@ pub struct StatusBlockedUpload {
 /// Positions in this device's durable upload queue for one database.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusUploadSync {
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
     pub spool_head: Option<u64>,
@@ -231,7 +239,7 @@ pub struct StatusUploadSync {
 /// Local applied tip of the signed-log pull for one database.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusDownloadSync {
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
     pub applied_through: Option<u64>,
@@ -243,16 +251,22 @@ pub struct StatusDownloadSync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
+#[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub enum StatusCatchUpPhase {
     Behind,
     Replacing,
     Applying,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
+    #[serde(other, skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    Unknown,
 }
 
 /// The catch-up of one database while it is behind what the relay kept.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusCatchUp {
     pub phase: StatusCatchUpPhase,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<u64>"))]
@@ -270,7 +284,7 @@ pub struct StatusCatchUp {
 /// 409) until then; without it local writes go on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusNeedsUpgrade {
     /// What this LastDB does not know: a label (`log.name`), a seal wrapper byte
     /// (`seal wrapper 0x02`) or a content kind (`content kind name`).
@@ -299,7 +313,7 @@ pub struct StatusNeedsUpgrade {
 /// that signed it and the oldest LastDB that understands it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusStreamVersions {
     /// The stream: `<signer key>:<stream id>`.
     pub stream: String,
@@ -314,7 +328,7 @@ pub struct StatusStreamVersions {
 /// readout only; no version here is a basis for access.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusVersions {
     /// The LastDB version of this node: what it signs as `written_by`, and what it compares
     /// the `needs` of an entry with.
@@ -326,7 +340,7 @@ pub struct StatusVersions {
 /// Upload, download, snapshot and cleanup progress of one database, under `cloud_sync.databases.<id>`. `last_turn_error` is present only after a failed turn, `needs_upgrade` only while an entry this LastDB does not understand waits, and `versions` once a turn read the database.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusCloudSyncDatabase {
     pub upload: StatusUploadSync,
     pub download: StatusDownloadSync,
@@ -355,7 +369,7 @@ pub struct StatusCloudSyncDatabase {
 /// `status.cloud_sync` of `GET /api/v1/status`. `snapshot` and `sweep` are the default (personal) database's.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct StatusCloudSync {
     pub connected: bool,
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]

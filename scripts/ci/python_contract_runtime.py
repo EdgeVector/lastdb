@@ -1,6 +1,8 @@
 """Strict LastDB app and owner API contract for CI scripts.
 
-Every request and reply object is closed: an unknown field is refused. Build
+A request object is closed: an unknown field is refused. A reply object is open
+in the contract (additionalProperties true), so a script reads what this build
+sends and ignores a member it does not name. Build
 request bodies with the builders here, send them with `call` or `exchange`,
 and read replies that `check_reply` has validated. Every refusal is an
 ErrorEnvelope `{error: {code, message, ...}}`; `call` raises it as `ApiError`.

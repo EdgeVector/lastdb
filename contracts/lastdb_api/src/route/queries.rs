@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ListSchemasQuery {
     /// Include every definition field of each schema.
     #[serde(default, deserialize_with = "crate::some")]
@@ -28,6 +29,7 @@ pub struct ListSchemasQuery {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct BackupSnapshotQuery {
     /// Database selector; omitted: the default database.
     #[serde(default, deserialize_with = "crate::some")]
@@ -50,6 +52,7 @@ pub struct BackupSnapshotQuery {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DeleteLedgerQuery {
     /// Most entries to return. Default and cap 10000.
     #[serde(default, deserialize_with = "crate::some")]

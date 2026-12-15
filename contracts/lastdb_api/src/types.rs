@@ -128,6 +128,7 @@ impl schemars::JsonSchema for DatabaseSelector {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct KeyInput {
     #[cfg_attr(feature = "schema", schemars(extend("minLength" = 1)))]
     pub hash: String,
@@ -140,7 +141,7 @@ pub struct KeyInput {
 /// Key on a reply. Both fields are present. Each is a string or null. A key-list hash is a string, possibly empty. A key-list range is null when the record has no range.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct Key {
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub hash: Option<String>,
@@ -178,6 +179,7 @@ impl schemars::JsonSchema for FieldValues {
 /// One typed value of an order_by part of a marked field: text, an integer, or a boolean. A Date or a DateTime is text in its usual form.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum OrderValue {
     String(String),
     Integer(i64),
