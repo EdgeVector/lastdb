@@ -1,4 +1,5 @@
 //! The typed client of the `lastdb` CLI.
+// lint:file-size-ok one typed client: the call path, the error envelope and its CLI rendering stay together
 //!
 //! Every call names one contract route (`lastdb_api::route::*Route`), sends that route's
 //! request type and returns that route's reply type. A non-2xx status is the contract

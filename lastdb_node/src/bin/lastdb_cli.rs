@@ -175,10 +175,10 @@ fn main() {
     let result = run(cli_errors::parse_cli());
     lastdb_node::usage::finish();
     if let Err(error) = result {
+        // The message goes to stderr either way; under --json stdout also carries the envelope.
+        eprintln!("error: {error}");
         if json_requested() {
             app_cmds::print_json_failure(&error);
-        } else {
-            eprintln!("error: {error}");
         }
         std::process::exit(app_cmds::exit_status_for(&error));
     }
