@@ -255,7 +255,7 @@ impl Metadata {
             writer_key: writer_hex(writer)?,
             writer_device: writer_device.to_owned(),
             writer_seq: seq,
-            extra: Default::default(),
+            extra: disk_format::dto_store::UnknownMembers::new(),
         })
     }
 

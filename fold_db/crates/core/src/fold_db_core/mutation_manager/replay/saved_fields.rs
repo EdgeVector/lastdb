@@ -52,7 +52,7 @@ pub(super) fn saved_from_mutation(
         meta: replacement_metadata(mutation),
         ordering_ms: Some(stamp.ordering_ms),
         inline_file,
-        extra: Default::default(),
+        extra: disk_format::dto_store::UnknownMembers::new(),
     })
 }
 
@@ -75,7 +75,7 @@ pub(super) fn saved_from_live(
             .and_then(RecordMeta::drop_reserved_authors),
         ordering_ms: Some(live.stamp.authored_at_ms),
         inline_file,
-        extra: Default::default(),
+        extra: disk_format::dto_store::UnknownMembers::new(),
     }
 }
 

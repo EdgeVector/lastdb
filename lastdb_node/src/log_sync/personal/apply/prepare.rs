@@ -18,7 +18,7 @@ pub(in crate::log_sync::personal) fn stamp_of(header: &EntryHeader) -> ReplaySta
         writer_key: header.node_key.to_hex(),
         writer_device: header.device_id.to_hex(),
         writer_seq: header.writer_seq,
-        extra: Default::default(),
+        extra: disk_format::dto_store::UnknownMembers::new(),
     }
 }
 

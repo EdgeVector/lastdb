@@ -1442,6 +1442,7 @@
       ]
     },
     "KeyWorkRow": {
+      "additionalProperties": true,
       "description": "Background alternate-key fill/remove work row stored under `records/ak:<WORK_ID>:<key_id>\\0`.",
       "properties": {
         "after": {
@@ -2673,7 +2674,8 @@
       "type": "object"
     },
     "ReplayStampRow": {
-      "description": "Last-writer replay order stamp stored under `metadata/signed-replay-{winner,file-winner,inline-winner,delete-winner,drop-winner}:...`.",
+      "additionalProperties": true,
+      "description": "Last-writer replay order stamp stored under `metadata/signed-replay-{winner,file-winner,inline-winner,delete-winner,drop-winner}:...`.\n\nEquality and order are of the four known members only, in their declared order: the\nunknown members a newer build wrote are kept but never decide a winner.",
       "properties": {
         "ordering_ms": {
           "format": "uint64",
@@ -2782,6 +2784,7 @@
       "type": "object"
     },
     "SavedReplayFieldsRow": {
+      "additionalProperties": true,
       "description": "Winning record payload held under `metadata/signed-replay-fields:record:<hash>`\nwhile a `file_required` record awaits its file.",
       "properties": {
         "created_by": {
@@ -2905,6 +2908,7 @@
       "type": "object"
     },
     "SchemaRow": {
+      "additionalProperties": true,
       "description": "One schema definition, stored under `schemas/<schema name>`.",
       "properties": {
         "descriptive_name": {
@@ -3595,6 +3599,7 @@
       "type": "object"
     },
     "StoredRecordRow": {
+      "additionalProperties": true,
       "description": "Record value row stored under `records/rk:<schema>:<key>` (version `v = 3`).",
       "properties": {
         "fields": {
@@ -4404,6 +4409,10 @@
       {
         "level": "row value: an unknown JSON member",
         "unknown": "skip"
+      },
+      {
+        "level": "record, schema, replay stamp or key work row: an unknown JSON member",
+        "unknown": "keep"
       }
     ]
   },
@@ -5086,10 +5095,10 @@
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 27,
+    "HOME_FORMAT": 28,
     "HOME_FORMAT_BYTES": {
-      "hex": "666f726d61743d32370a",
-      "utf8": "format=27\n"
+      "hex": "666f726d61743d32380a",
+      "utf8": "format=28\n"
     },
     "IDENTITY_HASH_ALGO_VERSION": 5,
     "KEY_FORMAT_VALUE": {
