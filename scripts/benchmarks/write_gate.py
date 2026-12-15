@@ -13,7 +13,7 @@ from node import Node, file_hash, publish_summary, save
 from phases import capture_phases, read_ops
 from process_counters import counter_delta, read_counters
 from run import host_details, interrupted
-from workload import FIELDS, HASH, SCHEMA, Workload, describe, encoded, fields, key, read_rows, seed_request
+from workload import FIELDS, HASH, SCHEMA, Workload, describe, encoded, fields, key, read_rows, seed_schema
 import v1_records as v1
 
 RECORDS = 100000
@@ -34,7 +34,7 @@ class Writers:
         return v1.replace_item(SCHEMA, {"hash": HASH, "range": key(number)}, {n: value[n] for n in ("title", "body")})
 
     def seed(self):
-        self.node.call("/api/schemas/seed-system", seed_request())
+        seed_schema(self.node)
         actual = self.node.call(f"/api/schema/{SCHEMA}")[0]["schema"]
         if len(set(actual["field_hashes"].values())) != len(FIELDS):
             raise ValueError("Benchmark schema must have distinct canonical fields")

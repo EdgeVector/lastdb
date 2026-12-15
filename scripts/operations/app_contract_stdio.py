@@ -87,10 +87,8 @@ def exercise(app):
             "app_id": APP, "version": "0.0.1", "app_api_version": contract.APP_API_VERSION,
             "metadata": {"display_name": "Contract stdio", "description": "Managed stdio conformance app."},
             "access": {"read": [schema], "write": [schema], "extensions": extensions},
-            "schemas": [{"name": schema, "schema_type": "Hash",
-                         "record_keys": {"primary": {"kind": "hash"}},
-                         "fields": ["output_id"], "field_types": {"output_id": "String"},
-                         "field_descriptions": {"output_id": "Identifier of sample output."}}],
+            "schemas": [{"name": schema, "record_keys": {"primary": {"kind": "hash"}},
+                         "fields": {"output_id": {"type": "String", "description": "Identifier of sample output."}}}],
             "install": {"links": [{"source": "bin/" + APP, "command": APP}], "probe": [step]},
         }
         contract.validate("AppManifest", manifest)

@@ -50,6 +50,27 @@ class PreviousBuildNode(Node):
         return result, elapsed, None
 
 
+# Each member of a declared field and the per-field map of the old list form that carries it.
+OLD_FIELD_MAPS = {"type": "field_types", "key": "field_keys", "description": "field_descriptions",
+                  "classifications": "field_classifications", "interest_category": "field_interest_categories",
+                  "version": "field_versions"}
+
+
+def old_list_form(schema):
+    """A declaration in the list form of a build from before the `fields` map: `schema_type`, a
+    `fields` list, and one map per field member (`field_types`, `field_keys`, ...). This contract
+    no longer has that form, so only an unchecked exchange with a previous build sends it."""
+    fields = schema["fields"]
+    old = {k: v for k, v in schema.items() if k != "fields"}
+    old["schema_type"] = "HashRange" if schema["record_keys"]["primary"]["kind"] == "hash_range" else "Hash"
+    old["fields"] = list(fields)
+    for member, old_name in OLD_FIELD_MAPS.items():
+        values = {name: field[member] for name, field in fields.items() if member in field}
+        if values:
+            old[old_name] = values
+    return old
+
+
 def previous_build(device):
     """Mark the node of `device` as a previous build: its exchanges are read unchecked."""
     device.node.__class__ = PreviousBuildNode

@@ -99,15 +99,40 @@ def _app_api_version(sock):
     return version
 
 
-def seed_and_write(sock, value):
+def _seed_schema(sock):
+    """Seed the proof schema. The build under test takes the `fields` map; a released build
+    from before it (the pinned writer, the previous nightly) refuses the map and takes the old
+    list form, which this contract no longer has, so that request goes out unchecked."""
     fields = ["id", "note"]
     schema = {
+        "name": SCHEMA, "descriptive_name": SCHEMA, "record_keys": {"primary": {"kind": "hash"}},
+        "fields": {f: {"type": "String", "description": "Updater proof " + f, "version": 1} for f in fields},
+    }
+    path, body = "/api/schemas/seed-system", {"isolated_copy": True, "schema": schema}
+    headers = {"Content-Type": "application/json", "X-LastDB-Client": "node-updater-proof"}
+    # The request is checked here; the reply only when it is a success, since an older build's
+    # refusal need not match this contract's error envelope.
+    operation_id, decoded = _contract().check_outgoing("POST", path, body, headers)
+    status, raw, _, _, _ = send_unix_request(sock, "POST", path, body, headers, timeout=60, contract_check=False)
+    if status == 200:
+        _contract().decode_reply(operation_id, decoded, status, raw)
+        return
+    require(400 <= status < 500, f"{path}: HTTP {status}: {raw[:300]!r}")
+    refusal = raw[:300]
+    old_form = {
         "name": SCHEMA, "descriptive_name": SCHEMA, "schema_type": "Hash",
         "record_keys": {"primary": {"kind": "hash"}},
         "fields": fields, "field_types": {f: "String" for f in fields},
         "field_descriptions": {f: "Updater proof " + f for f in fields}, "field_versions": {f: 1 for f in fields},
     }
-    call(sock, "/api/schemas/seed-system", {"isolated_copy": True, "schema": schema})
+    status, raw, _, _, _ = send_unix_request(
+        sock, "POST", path, {"isolated_copy": True, "schema": old_form}, headers, timeout=60, contract_check=False)
+    require(status == 200, f"{path} refused the fields map ({refusal!r}) and the old list form: "
+                           f"HTTP {status}: {raw[:300]!r}")
+
+
+def seed_and_write(sock, value):
+    _seed_schema(sock)
     reply = call(sock, "/app/write", {"mutations": [
         {"schema": SCHEMA, "op": "create", "key": {"hash": KEY}, "record": {"id": KEY, "note": value}}]})
     require(reply.get("written") == 1, f"the known record was not written: {reply!r}")

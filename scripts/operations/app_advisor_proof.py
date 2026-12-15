@@ -66,7 +66,7 @@ def main() -> int:
     summary["review_findings"] = len(findings[0]["findings"])
 
     check_scaffold(bin_path, summary)
-    check_omitted_schema_type_and_catalog(bin_path, summary)
+    check_layout_from_record_keys_and_catalog(bin_path, summary)
 
     text = json.dumps(summary, indent=2, sort_keys=True)
     print(text)
@@ -172,11 +172,12 @@ def check_scaffold(bin_path: Path, summary: dict[str, object]) -> None:
         )
         if starter_pin is None or pkg.get("dependencies", {}).get("@lastdb/app-sdk") != starter_pin.group(1):
             raise SystemExit(f"scaffold package.json SDK pin mismatch: {pkg!r} vs the starter pin")
-        # The scaffold declares its schema in the stored list form, with a type for each field.
+        # The scaffold declares its schema with a `fields` map: each field names its type.
         note = body["schemas"][0]
-        if not isinstance(note.get("fields"), list) or not isinstance(note.get("field_types"), dict):
-            raise SystemExit(f"scaffold schema must list its fields and map their types: {note!r}")
-        declared_types = note["field_types"]
+        if not isinstance(note.get("fields"), dict) or not all(
+                isinstance(field, dict) and "type" in field for field in note["fields"].values()):
+            raise SystemExit(f"scaffold schema must map each field to its type: {note!r}")
+        declared_types = {name: field["type"] for name, field in note["fields"].items()}
         if declared_types.get("note_id") != "String" or declared_types.get("note_text") != "String":
             raise SystemExit(f"scaffold schema lost its field types: {note!r}")
         summary["new_ok"] = True
@@ -185,8 +186,8 @@ def check_scaffold(bin_path: Path, summary: dict[str, object]) -> None:
         shutil.rmtree(work, ignore_errors=True)
 
 
-def check_omitted_schema_type_and_catalog(bin_path: Path, summary: dict[str, object]) -> None:
-    work = Path(tempfile.mkdtemp(prefix="ldb-advisor-schema-type-"))
+def check_layout_from_record_keys_and_catalog(bin_path: Path, summary: dict[str, object]) -> None:
+    work = Path(tempfile.mkdtemp(prefix="ldb-advisor-layout-"))
     try:
         manifest = work / "lastdb-app.json"
         manifest.write_text(
@@ -196,20 +197,20 @@ def check_omitted_schema_type_and_catalog(bin_path: Path, summary: dict[str, obj
                     "schemas": [
                         {
                             "name": "HashNote",
-                            "purpose_statement": "Hash-keyed note without explicit schema_type.",
+                            "purpose_statement": "Hash-keyed note; the layout follows its primary key.",
                             "record_keys": {"primary": {"kind": "hash"}},
-                            "fields": ["note_id", "note_body"],
-                            "field_types": {"note_id": "String", "note_body": "String"},
-                            "field_descriptions": {"note_id": "Opaque note id."},
+                            "fields": {
+                                "note_id": {"type": "String", "description": "Opaque note id."},
+                                "note_body": {"type": "String"},
+                            },
                         },
                         {
                             "name": "TimelineEvent",
-                            "purpose_statement": "HashRange event without explicit schema_type.",
+                            "purpose_statement": "HashRange event; the layout follows its primary key.",
                             "record_keys": {
                                 "primary": {"kind": "hash_range", "range_type": "DateTime"},
                             },
-                            "fields": ["stream_id", "occurred_at"],
-                            "field_types": {"stream_id": "String", "occurred_at": "DateTime"},
+                            "fields": {"stream_id": {"type": "String"}, "occurred_at": {"type": "DateTime"}},
                         },
                     ],
                 }
@@ -232,9 +233,9 @@ def check_omitted_schema_type_and_catalog(bin_path: Path, summary: dict[str, obj
                 read.append(f"prod/{channel}")
             docs = json.loads(rev.stdout)["items"]
             if [d.get("schema") for d in docs] != ["HashNote", "TimelineEvent"]:
-                raise SystemExit(f"unexpected review output for omitted schema_type: {rev.stdout!r}")
+                raise SystemExit(f"unexpected review output for the layout from record_keys: {rev.stdout!r}")
         summary["signed_rank_read"] = read
-        summary["omitted_schema_type_ok"] = True
+        summary["layout_from_record_keys_ok"] = True
         summary["catalog_no_404_warning_ok"] = True
     finally:
         shutil.rmtree(work, ignore_errors=True)

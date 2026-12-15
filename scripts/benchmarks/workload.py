@@ -10,6 +10,7 @@ import threading
 import time
 
 from node import save
+from harness import send_unix_request  # noqa: E402  (node puts scripts/ on sys.path)
 import v1_records as v1  # noqa: E402  (node puts scripts/ on sys.path)
 from phases import capture_phases, read_ops
 from process_counters import counter_delta, read_counters
@@ -40,6 +41,15 @@ def bucket(number):
 
 
 def benchmark_schema():
+    return {
+        "name": SCHEMA, "descriptive_name": SCHEMA,
+        "record_keys": {"primary": {"kind": "hash_range", "range_type": "String"}},
+        "fields": {f: {"type": "String", "description": f"generated benchmark {f}"} for f in FIELDS},
+    }
+
+
+def old_benchmark_schema():
+    """The same schema in the old list form, for a baseline build from before the `fields` map."""
     return {
         "name": SCHEMA, "descriptive_name": SCHEMA,
         "schema_type": "HashRange",
@@ -95,6 +105,31 @@ def seed_request():
     return v1.contract.build("SeedSystemSchemaRequest", isolated_copy=True, schema=benchmark_schema())
 
 
+SEED_PATH = "/api/schemas/seed-system"
+
+
+def seed_schema(node):
+    """Seed the benchmark schema on either build of a comparison. The candidate takes the `fields`
+    map. A baseline from before it refuses the map; it then gets the old list form, which this
+    contract no longer has, so that request and its reply are not checked. Not measured."""
+    request = seed_request()
+    headers = {"Content-Type": "application/json", "X-LastDB-Client": "github-benchmark"}
+    status, raw, _, _, _ = send_unix_request(node.socket, "POST", node.wire_path(SEED_PATH), request, headers,
+                                             timeout=60, contract_check=False)
+    if status == 200:
+        v1.contract.check_reply(v1.contract.operation_for("POST", SEED_PATH), status, json.loads(raw), request)
+        return
+    if not 400 <= status < 500:
+        raise RuntimeError(f"{SEED_PATH}: HTTP {status}: {raw[:600]!r}")
+    refusal = raw[:600]
+    old = {"isolated_copy": True, "schema": old_benchmark_schema()}
+    status, raw, _, _, _ = send_unix_request(node.socket, "POST", node.wire_path(SEED_PATH), old, headers,
+                                             timeout=60, contract_check=False)
+    if status != 200:
+        raise RuntimeError(f"{SEED_PATH} refused the fields map ({refusal!r}) and the old list form: "
+                           f"HTTP {status}: {raw[:600]!r}")
+
+
 def validate_read(result, numbers):
     records = read_rows(result)
     if len(records) != len(numbers):
@@ -138,7 +173,7 @@ class Workload:
         self.raw = gzip.open(output / "samples.jsonl.gz", "wt")
 
     def seed(self):
-        self.node.call("/api/schemas/seed-system", seed_request())
+        seed_schema(self.node)
         for start in range(0, self.recipe["records"], 128):
             numbers = list(range(start, min(start + 128, self.recipe["records"])))
             result, _, _ = self.node.call("/app/write", write_request(numbers, "seed", True))

@@ -79,13 +79,10 @@ def starter_manifest(app_id):
         "schemas": [{
             "name": "Note",
             "purpose_statement": "A short note owned by this app.",
-            "schema_type": "Hash",
             "record_keys": {"primary": {"kind": "hash"}},
-            "fields": ["note_id", "note_text"],
-            "field_types": {"note_id": "String", "note_text": "String"},
-            "field_descriptions": {
-                "note_id": "Stable opaque identifier of this note.",
-                "note_text": "Body of the note.",
+            "fields": {
+                "note_id": {"type": "String", "description": "Stable opaque identifier of this note."},
+                "note_text": {"type": "String", "description": "Body of the note."},
             },
         }],
         "install": {

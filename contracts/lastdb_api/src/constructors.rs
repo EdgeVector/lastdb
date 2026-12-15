@@ -296,18 +296,24 @@ impl crate::schema_def::DatabasesSchema {
             name,
             descriptive_name: None,
             purpose_statement: None,
-            schema_type: None,
             record_keys,
             file_required: false,
-            fields: Vec::new(),
-            field_classifications: std::collections::BTreeMap::new(),
-            field_descriptions: std::collections::BTreeMap::new(),
-            field_interest_categories: std::collections::BTreeMap::new(),
-            field_types: std::collections::BTreeMap::new(),
-            field_keys: std::collections::BTreeMap::new(),
-            field_hashes: std::collections::BTreeMap::new(),
-            field_versions: std::collections::BTreeMap::new(),
-            field_declarations: std::collections::BTreeMap::new(),
+            fields: std::collections::BTreeMap::new(),
+        }
+    }
+}
+
+impl crate::schema_def::DeclaredField {
+    /// The value with the required fields; every optional field is absent.
+    #[must_use]
+    pub fn new(field_type: SchemaFieldValueType) -> Self {
+        Self {
+            field_type,
+            key: None,
+            description: None,
+            classifications: Vec::new(),
+            interest_category: None,
+            version: None,
         }
     }
 }

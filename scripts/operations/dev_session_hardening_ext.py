@@ -296,12 +296,11 @@ def _verify_seatbelt_status_and_cache(source, directory, prefix, exec_node, r10_
     schema = {
         "name": "Item",
         "purpose_statement": "Synthetic item with alternate key for sandboxed status --check proof.",
-        "schema_type": "Hash",
         "record_keys": {"primary": {"kind": "hash"}},
-        "fields": ["item_id", "tag"],
-        "field_types": {"item_id": "String", "tag": "String"},
-        "field_descriptions": {"item_id": "Primary item identifier.", "tag": "Tag alternate key."},
-        "field_keys": {"tag": {"alternate_key": True}},
+        "fields": {
+            "item_id": {"type": "String", "description": "Primary item identifier."},
+            "tag": {"type": "String", "description": "Tag alternate key.", "key": {"alternate_key": True}},
+        },
     }
     fq = f"{SELF_STATUS_APP}/Item"
     _init_repo(repo, origin, SELF_STATUS_APP, "0.1.0",

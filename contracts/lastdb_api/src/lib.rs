@@ -153,7 +153,7 @@ pub use route::{
 pub use route::{BatchLimit, HeaderSource, RouteHeader};
 pub use schema_def::{
     AlternateKeyFill, AppDeclareRetention, AppDeclareRetentionApplied,
-    AppDeclareRetentionStillRunning, DatabasesSchema, DeclaredSchemaType, RetentionChange,
+    AppDeclareRetentionStillRunning, DatabasesSchema, DeclaredField, RetentionChange,
     RetentionStatus, SchemaAlternateKeyMark, SchemaAlternateKeyState, SchemaDefinition,
     SchemaFieldKey, SchemaFieldOrder, SchemaFieldValueType, SchemaListRow, SchemaOrderBy,
     SchemaOrderPart, SchemaOrderedField, SchemaRecordKeyDefinition, SchemaRecordKeyKind,
