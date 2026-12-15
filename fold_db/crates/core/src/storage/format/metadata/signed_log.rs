@@ -17,6 +17,9 @@ const PREFIX: &str = disk_format::kv::SIGNED_LOG_PREFIX;
 const MAX_KEY_BYTES: usize = disk_format::kv::SIGNED_LOG_MAX_KEY_BYTES;
 /// The most rows one page of [`Metadata::signed_log_rows`] returns.
 pub const SIGNED_LOG_PAGE_MAX: usize = 1000;
+/// Rows containing entire signed frames can each approach the size of a relay segment.
+/// Batch a few at a time when reading or removing them.
+pub const SIGNED_FRAME_PAGE: usize = 4;
 
 fn row_key(key: &str) -> Res<String> {
     if key.is_empty() || key.len() > MAX_KEY_BYTES || key.chars().any(char::is_control) {

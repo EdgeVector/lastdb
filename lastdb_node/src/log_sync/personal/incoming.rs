@@ -70,7 +70,7 @@ impl Applied {
     /// True when a stream of the owner waits at an entry this build does not understand:
     /// nothing later of any stream of the database is applied.
     pub(super) fn database_held(&self) -> bool {
-        self.held.iter().any(|one| one.database)
+        hold::pauses_writes(&self.held).is_some()
     }
 }
 
@@ -309,7 +309,7 @@ async fn wait_at(
     });
     // Stop signing as soon as we see an owner frame, even if saving it fails.
     if database {
-        hold::note(ctx, &applied.held);
+        hold::note(ctx, &applied.held, false);
     }
     hold::keep(ctx, &cursor.name, entry).await
 }

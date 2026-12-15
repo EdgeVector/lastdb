@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+use fold_db::fold_db_core::mutation_manager::SIGNED_FRAME_PAGE;
 use fold_db::fold_db_core::FoldDB;
 use mutation_log::{DeviceHead, EntryHash, GrantBook, SignedEntry};
 
@@ -120,28 +121,29 @@ pub(in crate::log_sync) async fn named_grant(
         .map(Option::flatten)
 }
 
-/// The undecided member proposals of an owner device's inbox, by order value.
-pub(in crate::log_sync) async fn inbox(store: &FoldDB) -> Result<Vec<SignedEntry>, String> {
-    let manager = store.mutation_manager();
-    let mut found = Vec::new();
-    let mut after: Option<String> = None;
-    loop {
-        let page = manager
-            .signed_log_rows(INBOX, after.as_deref(), PAGE)
-            .await
-            .map_err(|error| failed(&error))?;
-        let full = page.len() == PAGE;
-        for (key, value) in page {
-            found.push(
-                mutation_log::SignedEntry::from_frame(&value)
-                    .map_err(|_| "an inbox row of this database is not valid".to_owned())?,
-            );
-            after = Some(key);
-        }
-        if !full {
-            return Ok(found);
-        }
+/// One page of undecided proposals in order. The last key remains a valid cursor even
+/// when deciding a proposal deletes its row.
+pub(in crate::log_sync) async fn inbox(
+    store: &FoldDB,
+    after: Option<&str>,
+) -> Result<(Vec<SignedEntry>, Option<String>), String> {
+    let page = store
+        .mutation_manager()
+        .signed_log_rows(INBOX, after, SIGNED_FRAME_PAGE)
+        .await
+        .map_err(|error| failed(&error))?;
+    let next = page
+        .last()
+        .filter(|_| page.len() == SIGNED_FRAME_PAGE)
+        .map(|(key, _)| key.clone());
+    let mut found = Vec::with_capacity(page.len());
+    for (_, value) in page {
+        found.push(
+            SignedEntry::from_frame(&value)
+                .map_err(|_| "an inbox row of this database is not valid".to_owned())?,
+        );
     }
+    Ok((found, next))
 }
 
 /// `published` or `not_accepted` for a decided proposal, `None` while it waits.

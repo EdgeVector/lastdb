@@ -173,7 +173,7 @@ async fn snapshot_step(
     held: &[hold::Held],
     clean: bool,
 ) -> Result<(), String> {
-    if let Some(paused) = held.iter().find(|one| one.database) {
+    if let Some(paused) = hold::pauses_writes(held) {
         hold::refuse_snapshot(ctx, &paused.what());
         Ok(())
     } else if ctx.may(Operation::DepositSegment) && clean && !crate::prepare_stop::holding() {
@@ -194,16 +194,7 @@ async fn held_now(
             held.push(one.clone());
         }
     }
-    // A failed read may have paused the owner before the store could keep its frame.
-    // Only a successful read can clear that pause.
-    if read.is_some() || hold::pauses_writes(&held).is_some() {
-        hold::note(ctx, &held);
-    }
-    ctx.host.cloud_sync.record_needs_upgrade(
-        &ctx.database_id,
-        hold::status(&held),
-        outgoing::owned(ctx),
-    );
+    hold::note(ctx, &held, read.is_some());
     // The LastDB versions the read of this turn saw, kept by stream, and the readout of them.
     let versions = versions::record(ctx, read.map(|applied| &applied.seen)).await;
     ctx.host

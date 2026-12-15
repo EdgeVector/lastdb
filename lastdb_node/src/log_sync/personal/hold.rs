@@ -18,17 +18,15 @@
 //! kept row is then behind the head row and is removed. There is no repair step.
 
 use fold_db::crypto::unified;
-use fold_db::fold_db_core::mutation_manager::LogRow;
+use fold_db::fold_db_core::mutation_manager::{LogRow, SIGNED_FRAME_PAGE};
 use mutation_log::{SealOpener, SignedEntry, StreamKind};
 
 use super::database::held_birth;
 use super::snapshot_state::{RECLAIM, SNAPSHOT};
-use super::{body, snapshot_erase, Ctx, SyncDatabase};
+use super::{body, outgoing, snapshot_erase, Ctx, SyncDatabase};
 use crate::host::Host;
 
 const HELD: &str = disk_format::kv::SIGNED_LOG_SHARE_HELD_PREFIX;
-// A held row can carry a whole relay segment's worth of bytes. Read a few streams at a time.
-const PAGE: usize = 4;
 
 /// One stream that waits at a frame this build does not understand.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -158,10 +156,10 @@ async fn scan(ctx: &Ctx<'_>) -> Result<(Vec<Held>, Vec<String>), String> {
     let mut after: Option<String> = None;
     loop {
         let page = manager
-            .signed_log_rows(HELD, after.as_deref(), PAGE)
+            .signed_log_rows(HELD, after.as_deref(), SIGNED_FRAME_PAGE)
             .await
             .map_err(|error| format!("the kept frames could not be read: {error}"))?;
-        let full = page.len() == PAGE;
+        let full = page.len() == SIGNED_FRAME_PAGE;
         after = page.last().map(|(key, _)| key.clone());
         if page.is_empty() {
             break;
@@ -225,12 +223,19 @@ pub(in crate::log_sync) fn pauses_writes(held: &[Held]) -> Option<&Held> {
     held.iter().find(|one| one.database)
 }
 
-/// Tell the author of the database what was just derived, so it signs nothing while the
-/// database waits. The author keeps it in memory only.
-pub(in crate::log_sync) fn note(ctx: &Ctx<'_>, held: &[Held]) {
+/// Publish the same pause to the author and to status. A failed read may have stopped
+/// before saving the owner's frame, so it cannot clear a known owner pause.
+pub(super) fn note(ctx: &Ctx<'_>, held: &[Held], complete: bool) {
     if let Some(author) = crate::database_author::of(&ctx.host.home, &ctx.database_id) {
-        author.set_paused(pauses_writes(held).map(Held::what));
+        let pause = pauses_writes(held);
+        if !complete && pause.is_none() && author.paused_at().is_some() {
+            return;
+        }
+        author.set_paused(pause.map(Held::what));
     }
+    ctx.host
+        .cloud_sync
+        .record_needs_upgrade(&ctx.database_id, status(held), outgoing::owned(ctx));
 }
 
 /// Derive the wait of the database `database_id` from its kept frames, with no relay, and
@@ -245,7 +250,7 @@ async fn derive(host: &Host, database_id: &str) -> Result<(), String> {
     let target = std::sync::Arc::new(SyncDatabase::of(host, &database, birth)?);
     let ctx = Ctx { host, target };
     let (held, _) = scan(&ctx).await?;
-    note(&ctx, &held);
+    note(&ctx, &held, true);
     Ok(())
 }
 
@@ -287,8 +292,8 @@ pub(in crate::log_sync) async fn derive_at_start(host: &Host) {
 
 /// The wait the status shows: the one that holds the whole database if there is one, else the
 /// first, with how many streams wait.
-pub(in crate::log_sync) fn status(held: &[Held]) -> Option<lastdb_api::StatusNeedsUpgrade> {
-    let shown = held.iter().find(|one| one.database).or(held.first())?;
+fn status(held: &[Held]) -> Option<lastdb_api::StatusNeedsUpgrade> {
+    let shown = pauses_writes(held).or(held.first())?;
     Some(lastdb_api::StatusNeedsUpgrade {
         unknown: shown.unknown.clone(),
         stream: shown.stream.clone(),

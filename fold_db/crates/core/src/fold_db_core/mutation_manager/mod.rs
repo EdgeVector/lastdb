@@ -22,7 +22,7 @@ use crate::storage::disk_pack::transaction::phases::{self, Step};
 
 pub use crate::schema::types::LogRow;
 pub use crate::storage::format::metadata::{
-    ReplayStamp, ReplayStreamHead, SchemaReplayFieldWinners, SIGNED_LOG_PAGE_MAX,
+    ReplayStamp, ReplayStreamHead, SchemaReplayFieldWinners, SIGNED_FRAME_PAGE, SIGNED_LOG_PAGE_MAX,
 };
 pub use replay::ReplayAttachmentSlots;
 

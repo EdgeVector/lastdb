@@ -84,7 +84,7 @@ pub(super) async fn moderate(
 }
 
 async fn decide_inbox(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<Option<u64>, String> {
-    let pending = cited::inbox(&ctx.store).await?;
+    let (mut pending, mut after) = cited::inbox(&ctx.store, None).await?;
     if pending.is_empty() {
         return Ok(None);
     }
@@ -96,30 +96,36 @@ async fn decide_inbox(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<Option<u
     let now_ms = fold_db::clock::unix_millis();
     let mut waiting = HashSet::new();
     let mut next_due_ms: Option<u64> = None;
-    for entry in pending {
-        let stream = stream_id_of(&entry);
-        // The entry that accepts a proposal orders after it, and the store
-        // stamps it with this node's clock. A proposal at or past that clock
-        // waits for a later turn with the rest of its stream, so a member clock
-        // ahead of the owner's delays only that member.
-        if waiting.contains(&stream) {
-            continue;
+    loop {
+        for entry in pending {
+            let stream = stream_id_of(&entry);
+            // The entry that accepts a proposal orders after it, and the store
+            // stamps it with this node's clock. A proposal at or past that clock
+            // waits for a later turn with the rest of its stream, so a member clock
+            // ahead of the owner's delays only that member.
+            if waiting.contains(&stream) {
+                continue;
+            }
+            if entry.header().time >= now_ms {
+                waiting.insert(stream);
+                let due = entry.header().time.saturating_add(1);
+                next_due_ms = Some(next_due_ms.map_or(due, |prev| prev.min(due)));
+                continue;
+            }
+            let planned = plan(&ctx.store, &book, &owner, &opener, &entry).await?;
+            let accepted = match planned {
+                Some(mutation) => Box::pin(accept(&ctx.store, mutation)).await?,
+                None => false,
+            };
+            if !accepted {
+                let others = owner_tips(ctx, streams).await?;
+                Box::pin(decline(&target, &entry, others)).await?;
+            }
         }
-        if entry.header().time >= now_ms {
-            waiting.insert(stream);
-            let due = entry.header().time.saturating_add(1);
-            next_due_ms = Some(next_due_ms.map_or(due, |prev| prev.min(due)));
-            continue;
-        }
-        let planned = plan(&ctx.store, &book, &owner, &opener, &entry).await?;
-        let accepted = match planned {
-            Some(mutation) => Box::pin(accept(&ctx.store, mutation)).await?,
-            None => false,
+        let Some(key) = after else {
+            break;
         };
-        if !accepted {
-            let others = owner_tips(ctx, streams).await?;
-            Box::pin(decline(&target, &entry, others)).await?;
-        }
+        (pending, after) = cited::inbox(&ctx.store, Some(&key)).await?;
     }
     Ok(next_due_ms)
 }

@@ -18,7 +18,7 @@ pub(crate) use replay::{
     FILE_SLOT, INLINE_SLOT,
 };
 pub use replay_stream::ReplayStreamHead;
-pub use signed_log::SIGNED_LOG_PAGE_MAX;
+pub use signed_log::{SIGNED_FRAME_PAGE, SIGNED_LOG_PAGE_MAX};
 
 use super::METADATA_NAMESPACE;
 use crate::schema::types::{MutationAuthorClockState, SchemaError};
@@ -114,7 +114,7 @@ impl Metadata {
     pub(in crate::storage) async fn reset_device_local(
         runtime: &Arc<PackRuntime>,
     ) -> StorageResult<()> {
-        use disk_format::kv::{MAIN_NAMESPACE, RECORDS_COLLECTION};
+        use disk_format::kv::{MAIN_NAMESPACE, RECORDS_COLLECTION, SIGNED_LOG_SHARE_HELD_PREFIX};
         use disk_format::snapshot::{RowGroup, ROW_KINDS};
         const PAGE: usize = 500;
         for kind in ROW_KINDS
@@ -130,6 +130,12 @@ impl Metadata {
             if prefix.is_empty() || prefix == LOCAL_AUTHOR_KEY {
                 continue;
             }
+            // Even a delete reads the old values. Held rows contain complete frames.
+            let limit = if prefix.ends_with(SIGNED_LOG_SHARE_HELD_PREFIX) {
+                SIGNED_FRAME_PAGE
+            } else {
+                PAGE
+            };
             let (mut start, upper) = lastdb_model::kind_partition::exact_prefix_bounds(&prefix);
             loop {
                 let metadata = Self::new(runtime.open_store(namespace), Arc::clone(runtime));
@@ -139,9 +145,9 @@ impl Metadata {
                     .replay_accepted(transaction::scope(Arc::clone(runtime), async move {
                         let rows = metadata
                             .store
-                            .scan_range_paged(from.as_bytes(), upper.as_bytes(), PAGE)
+                            .scan_range_paged(from.as_bytes(), upper.as_bytes(), limit)
                             .await?;
-                        let full = rows.len() == PAGE;
+                        let full = rows.len() == limit;
                         let mut deletes = Vec::with_capacity(rows.len());
                         for (key, _) in rows {
                             let key = String::from_utf8(key).map_err(|_| {
