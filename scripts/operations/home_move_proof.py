@@ -25,6 +25,11 @@ is a fresh home of the build under test with the same `identity.key`. Synthetic 
    On DEV, a fresh home of the OLD build restores the old backup from the phrase after the move and equals the old
    home: the old backup is untouched.
 
+With `--cloud prod` (lastdb-infra `prod-move-rehearsal.yml`) the relay is LastDB Cloud PROD and the old home never
+connects (no steps 1b and 7). The new home connects as a fresh account; `--after-connect` runs with its id first (PROD
+takes writes only from a paid account). Step 8 erases every database of the run (`database/reset`) and reads back that
+the relay holds nothing of them. The PROD part is `home_move_prod.py`.
+
 This script starts programs, calls their routes and commands, and compares what they answer and print. It reads and
 writes no format bytes.
 """
@@ -48,6 +53,7 @@ from previous_build import PreviousBuildNode  # noqa: E402
 from shared_proof_relay import enroll_publisher  # noqa: E402
 import home_copy_proof  # noqa: E402
 import home_move_apps  # noqa: E402
+import home_move_prod  # noqa: E402
 import upgrade_proof  # noqa: E402
 from upgrade_stable import fetch_stable  # noqa: E402
 from pinned_home_proof import PIN  # noqa: E402
@@ -192,24 +198,30 @@ def snapshot(device, database=None):
     return report
 
 
-def prove(args, relay, out, work):
+def cloud_name(args, relay):
+    return f"LastDB Cloud {args.cloud.upper()}" if relay.deployed else "a reference relay"
+
+
+def prove(args, relay, out, work, run):
     previous = fetch_source(args.source, work / "builds")
     print(f"0. the old build: {previous['tag']} ({previous['version']}, commit {previous['source_git_oid'][:12]})", flush=True)
     old_args = argparse.Namespace(daemon=str(previous["daemon"]), cli=str(previous["cli"]), revision=previous["source_git_oid"],
                                   version_marker=previous["version"])
-    old_relay = relay if relay.deployed else argparse.Namespace(url=DeployedRelay.OFFLINE_URL)
+    old_online = relay.deployed and args.cloud == "dev"  # on PROD the old home never connects
+    old_relay = relay if old_online else argparse.Namespace(url=DeployedRelay.OFFLINE_URL)
     old = Device("old-home", old_args, out, old_relay, node_class=PreviousBuildNode)
     new = Device("new-home", args, out, relay)
     restored = Device("restored-new", args, out, relay)
     devices = [old, new, restored]
-    if not relay.deployed:
+    run["devices"] = devices
+    if not relay.deployed or args.cloud == "prod":
         for device in devices:
             device.node.environment["LASTDB_DEV_ENVIRONMENTS_JSON"] = SYNTHETIC_DEV_ENV
-    report = {"source": previous["tag"]}
+    report = {"source": previous["tag"], "cloud": cloud_name(args, relay)}
     phrase = old.init()
     old.start()
     require(old.node.api_version == 55, f"the old build speaks API {old.node.api_version}, not 55")
-    if relay.deployed:
+    if old_online:
         enroll_publisher(old)
     media = work / "media"
     media.mkdir(mode=0o700)
@@ -227,7 +239,7 @@ def prove(args, relay, out, work):
     print(f"1. the old home holds {total} records in {sum(len(v) for v in seeded.values())} schemas of 3 databases "
           f"{ {k: v[:12] for k, v in old_ids.items()} }; {SHARED} is shared with member {member[:12]} (read)", flush=True)
     old_backup = None
-    if relay.deployed:
+    if old_online:
         wait("the old home to upload", old.synced_up, seconds=600)
         old_backup = old.snapshot_now()
         print(f"1b. the old home backed up to DEV with the old protocol: snapshot {old_backup.get('snapshot_seq')}", flush=True)
@@ -252,6 +264,8 @@ def prove(args, relay, out, work):
     mapped = json.loads(id_map.read_text())
     entries = {e["name"]: e for e in mapped["databases"]}
     new_ids = databases(new.node)
+    run["owner"], run["new_ids"] = new, dict(new_ids)
+    (out / "databases.json").write_text(json.dumps({"databases": new_ids}, indent=1))
     require(set(entries) == set(old_ids) == set(new_ids), f"id map {sorted(entries)}, old {sorted(old_ids)}, new {sorted(new_ids)}")
     for name, entry in entries.items():
         require(entry["old_id"] == old_ids[name] and entry["new_id"] == new_ids[name] and entry["old_id"] != entry["new_id"],
@@ -291,12 +305,12 @@ def prove(args, relay, out, work):
     new.node.environment["LASTDB_RELAY_URL"] = url
     new.start()
     if relay.deployed:
-        enroll_publisher(new)
+        report.update(home_move_prod.connect(new, args))
     published = {}
     for name, new_id in new_ids.items():
         published[name] = snapshot(new, None if name == "(default)" else new_id)["seq"]
     report["published"] = published
-    print(f"5. the new home connected to {'LastDB Cloud DEV' if relay.deployed else 'a reference relay'} and published a "
+    print(f"5. the new home connected to {cloud_name(args, relay)} and published a "
           f"first snapshot of every database under its new id: {published}", flush=True)
     if not relay.deployed:
         left = [n for n, i in old_ids.items() if (relay.data / "logs" / i).exists()]
@@ -308,7 +322,7 @@ def prove(args, relay, out, work):
     again_counts = equal_homes(new.node, restored.node, new_ids, new_ids, work, "restore of the new backup")
     print(f"6. a fresh home restored the new backup from the recovery phrase alone and equals the new home: {again_counts}",
           flush=True)
-    if relay.deployed:
+    if old_online:
         from_old = Device("restored-old", old_args, out, relay, node_class=PreviousBuildNode)
         devices.append(from_old)
         from_old.restore(phrase)
@@ -328,34 +342,48 @@ def main():
     parser.add_argument("--source", choices=("stable", "pinned"), default="stable")
     where = parser.add_mutually_exclusive_group(required=True)
     where.add_argument("--relay-bin", help="run a reference_relay of this binary")
-    where.add_argument("--relay-url", help="LastDB Cloud DEV, through its routes only")
+    where.add_argument("--relay-url", help="LastDB Cloud DEV (or PROD with --cloud prod), through its routes only")
+    parser.add_argument("--cloud", choices=("dev", "prod"), default="dev",
+                        help="which LastDB Cloud --relay-url is; prod: the old home never connects, the run erases itself")
+    parser.add_argument("--after-connect", help="with --cloud prod: a command run with the account id once the new home connects")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("this proof runs only on an isolated CI runner")
+    if args.cloud == "prod" and not args.relay_url:
+        raise SystemExit("--cloud prod needs --relay-url")
     args.output.mkdir(parents=True, exist_ok=True)
     relay = DeployedRelay(args.relay_url) if args.relay_url else Relay(Path(args.relay_bin), args.output)
     if not relay.deployed:
         relay.start()
     work = Path(tempfile.mkdtemp(prefix="home-move-"))
-    devices = []
+    run = {}
+    erase = relay.deployed and args.cloud == "prod"
     try:
-        report, devices = prove(args, relay, args.output, work)
+        report, _ = prove(args, relay, args.output, work, run)
+        if erase:
+            report["erased"] = home_move_prod.erase_run(relay, run)
+            erase = False
         (args.output / "summary.json").write_text(json.dumps(report, indent=2))
-        where = "LastDB Cloud DEV" if relay.deployed else "a reference relay"
-        line = f"Home move proof passed ({report['source']} to the build under test, against {where})"
+        line = f"Home move proof passed ({report['source']} to the build under test, against {cloud_name(args, relay)})"
         print(line, flush=True)
         append_step_summary(f"## {line}\n```json\n{json.dumps(report, indent=1)}\n```\n")
-        if relay.deployed:
+        if relay.deployed and args.cloud == "dev":
             from pause_resume_relay import sweep
-            sweep(devices[1])
+            sweep(run["devices"][1])
     except Exception as error:  # noqa: BLE001 the failure is printed with its evidence, then raised
         print(f"FAILED: {error}", file=sys.stderr)
-        for device in devices:
+        for device in run.get("devices", []):
             print(f"{device.name}:", file=sys.stderr)
             print("\n".join(device.warnings()), file=sys.stderr)
+        if erase:  # the run failed: erase what it may have left on PROD anyway
+            try:
+                home_move_prod.erase_run(relay, run)
+            except Exception as cleanup:  # noqa: BLE001 reported; the run has failed already
+                print(f"::error::the erase of the run's databases from LastDB Cloud PROD failed: {cleanup}", file=sys.stderr)
         raise SystemExit(1) from error
     finally:
+        devices = run.get("devices", [])
         for device in devices:
             try:
                 device.node.close()
