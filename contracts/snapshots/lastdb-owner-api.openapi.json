@@ -5832,10 +5832,6 @@
           "address": {
             "type": "string"
           },
-          "device_expires_ms": {
-            "minimum": 0,
-            "type": "integer"
-          },
           "exp_ms": {
             "minimum": 0,
             "type": "integer"
@@ -5851,8 +5847,7 @@
           "qr",
           "address",
           "fingerprint",
-          "exp_ms",
-          "device_expires_ms"
+          "exp_ms"
         ],
         "type": "object"
       },
