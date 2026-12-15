@@ -98,6 +98,7 @@ def starter_workflow(app_id):
     return f"""\
 name: ci-required
 
+# Source checks here. LastDB product gates call the shared EdgeVector/.github workflow.
 on:
   pull_request:
     branches: [main]
@@ -125,16 +126,92 @@ jobs:
       - name: Probe starter command
         run: ./bin/{app_id} --version
 
+  lastdb-gates:
+    name: LastDB product gates
+    uses: EdgeVector/.github/.github/workflows/app-lastdb-gates.yml@f0ddf250379d22883ab14d910cb595bc19076ac6
+    with:
+      command: bash scripts/product-gate.sh
+      bun-version: "1.3.14"
+      required-job-name: lastdb-gates-required
+
   ci-required:
     name: ci-required
     if: ${{{{ always() }}}}
-    needs: [qualify]
+    needs: [qualify, lastdb-gates]
     runs-on: ubuntu-24.04
     steps:
-      - name: Require qualify to succeed
+      - name: Require source and development gates
         env:
-          RESULT: ${{{{ needs.qualify.result }}}}
-        run: test "$RESULT" = success
+          QUALIFY: ${{{{ needs.qualify.result }}}}
+          GATES: ${{{{ needs.lastdb-gates.result }}}}
+        run: |
+          test "$QUALIFY" = success
+          test "$GATES" = success
+"""
+
+
+def starter_publish_workflow():
+    return """\
+name: Publish app
+
+on:
+  workflow_run:
+    workflows: [ci-required]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Target track: auto (next then Homebrew-qualified stable), next, or stable"
+        required: true
+        type: choice
+        options: [auto, next, stable]
+        default: auto
+      skip_if_unchanged:
+        description: "Skip a channel when the manifest version is already listed on it"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  checks: read
+  actions: read
+
+concurrency:
+  group: publish-app-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish and promote
+    # app-ci-rules-ok: registry publish runs only from protected main after compatibility CI passes
+    if: ${{ (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
+    uses: EdgeVector/.github/.github/workflows/app-publish.yml@f0ddf250379d22883ab14d910cb595bc19076ac6
+    with:
+      checkout-ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      skip-if-unchanged: ${{ github.event_name != 'workflow_dispatch' || inputs.skip_if_unchanged }}
+      require-main-tip: ${{ github.event_name == 'workflow_run' }}
+      require-check-name: ci-required
+      publish-next: ${{ github.event_name == 'workflow_run' || inputs.channel == 'auto' || inputs.channel == 'next' }}
+      promote-stable: ${{ github.event_name == 'workflow_run' || inputs.channel == 'auto' || inputs.channel == 'stable' }}
+    secrets:
+      publish-key: ${{ secrets.LASTDB_PUBLISH_KEY }}
+"""
+
+
+STARTER_PRODUCT_GATE = """\
+#!/usr/bin/env bash
+# Product proof for the starter app on the LastDB channel under test.
+set -euo pipefail
+test -n "${LASTDB_BIN:-}"
+export PATH="$LASTDB_BIN:$PATH"
+app_id="$(python3 -c 'import json; print(json.load(open("lastdb-app.json"))["app_id"])')"
+bun install --frozen-lockfile
+lastdb dev up --json >/dev/null
+trap 'lastdb dev down --delete >/dev/null 2>&1 || true' EXIT
+lastdb dev install owner .
+lastdb dev exec --as-app "$app_id" owner -- "./bin/$app_id" roundtrip 'starter gate'
 """
 
 
@@ -166,6 +243,13 @@ def init_app(app_id):
         (source / ".github" / "workflows" / "ci-required.yml").write_text(
             starter_workflow(app_id), encoding="utf-8"
         )
+        (source / ".github" / "workflows" / "publish-app.yml").write_text(
+            starter_publish_workflow(), encoding="utf-8"
+        )
+        (source / "scripts").mkdir(parents=True)
+        gate = source / "scripts" / "product-gate.sh"
+        gate.write_text(STARTER_PRODUCT_GATE, encoding="utf-8")
+        gate.chmod(0o755)
         launcher = source / "bin" / app_id
         launcher.write_text(STARTER_LAUNCHER, encoding="utf-8")
         launcher.chmod(0o755)
