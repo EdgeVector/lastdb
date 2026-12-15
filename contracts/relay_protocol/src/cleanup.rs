@@ -9,7 +9,7 @@
 
 use std::collections::BTreeSet;
 
-use mutation_log::SignedEntry;
+use mutation_log::{label, SignedEntry};
 
 use crate::{
     BlobDropRequest, ErrorAnswer, ErrorCode, StoredItem, StreamPosition, MAX_DROP_DIGESTS,
@@ -111,21 +111,32 @@ impl<'a> TrimItem<'a> {
 /// On a device stream that a snapshot covers (`snapshot_stream` false): a data entry or a
 /// proposal (both are sealed), a segment, the owner's grant and heads entries, which the
 /// snapshot carries as signed-log rows, and an entry of a kind this build does not know. On the
-/// snapshot stream: only snapshot entries. Never the creation. A relay refuses the call for an
-/// item this function does not permit (403 `forbidden`, field `namespace`).
+/// snapshot stream: only snapshot entries, whether the relay reads them or not (below). Never
+/// the creation. A relay refuses the call for an item this function does not permit (403
+/// `forbidden`, field `namespace`).
 ///
 /// An entry of a kind the relay does not know goes by the same rule as the entries it knows:
 /// only the owner trims, only with a snapshot entry the relay accepts, and only up to the
 /// position of the stream that the snapshot names. So it is dropped only by a trim whose
 /// position is at or after it. The relay cannot check more of it, and does not try.
+///
+/// On the snapshot stream that rule covers a snapshot entry the relay cannot read: a frame
+/// labelled `log.snapshot` whose `needs` is above the relay's build. The label is in the clear
+/// header, and a trim of the snapshot stream drops only the entries before the snapshot entry it
+/// names, which the relay accepts. So such an entry goes only when a later snapshot the relay
+/// reads supersedes it. A frame of any other label on the snapshot stream still stays.
 #[must_use]
-pub const fn trim_permits(snapshot_stream: bool, item: TrimItem<'_>) -> bool {
+pub fn trim_permits(snapshot_stream: bool, item: TrimItem<'_>) -> bool {
     let TrimItem::Entry(entry) = item else {
         // A segment holds sealed entries of a device stream.
         return !snapshot_stream;
     };
     if snapshot_stream {
-        return matches!(entry, SignedEntry::Snapshot { .. });
+        return match entry {
+            SignedEntry::Snapshot { .. } => true,
+            SignedEntry::NotUnderstood { label: name, .. } => name.as_str() == label::LOG_SNAPSHOT,
+            _ => false,
+        };
     }
     matches!(
         entry,
