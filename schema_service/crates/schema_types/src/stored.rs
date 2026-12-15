@@ -167,9 +167,7 @@ impl DeclarativeSchemaDefinition {
             descriptive_name: self.descriptive_name.clone(),
             purpose_statement: self.purpose_statement.clone(),
             schema_type: match self.schema_type {
-                DeclarativeSchemaType::Single => SchemaTypeRow::Single,
                 DeclarativeSchemaType::Hash => SchemaTypeRow::Hash,
-                DeclarativeSchemaType::Range => SchemaTypeRow::Range,
                 DeclarativeSchemaType::HashRange => SchemaTypeRow::HashRange,
             },
             record_keys: self.record_keys.as_ref().map(keys_to_row),
@@ -208,9 +206,7 @@ impl DeclarativeSchemaDefinition {
             descriptive_name: row.descriptive_name,
             purpose_statement: row.purpose_statement,
             schema_type: match row.schema_type {
-                SchemaTypeRow::Single => DeclarativeSchemaType::Single,
                 SchemaTypeRow::Hash => DeclarativeSchemaType::Hash,
-                SchemaTypeRow::Range => DeclarativeSchemaType::Range,
                 SchemaTypeRow::HashRange => DeclarativeSchemaType::HashRange,
             },
             record_keys: row.record_keys.map(keys_from_row),

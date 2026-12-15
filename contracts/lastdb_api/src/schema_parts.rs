@@ -6,8 +6,6 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::tags::ConstFalse;
-
 /// A field type. A bare name, or a one-key object for Array, Map, Object and OneOf. A reader
 /// takes a name, or a one-key object, that it does not know as [`Self::Unknown`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
@@ -95,15 +93,13 @@ impl<'de> Deserialize<'de> for SchemaFieldValueType {
     }
 }
 
-/// Stored schema layout. A declaration accepts only Hash and HashRange.
+/// Stored schema layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 #[cfg_attr(feature = "schema", schemars(extend("x-lastdb-open" = true)))]
 pub enum SchemaType {
-    Single,
     Hash,
-    Range,
     HashRange,
     /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
     #[serde(other, skip_serializing)]
@@ -141,11 +137,6 @@ pub enum SchemaRecordKeyKind {
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct SchemaRecordKeyDefinition {
     pub kind: SchemaRecordKeyKind,
-    /// Omitted when false. A primary key cannot allow an absent address.
-    #[serde(default, deserialize_with = "crate::some")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "ConstFalse"))]
-    pub allow_absent: Option<ConstFalse>,
     /// Required for hash_range, refused for hash.
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]

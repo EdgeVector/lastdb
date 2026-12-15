@@ -71,23 +71,23 @@ async fn run(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> Result<UdsRe
     let budget = handler_timeout();
     Ok(match request {
         DatabasesRequest::List(_) => {
-            let reply = owner(ctx, budget, database_owned::list(ctx, host)).await?;
+            let reply = owner(ctx, budget, database_owned::list(host)).await?;
             ok::<DatabasesRoute>(bound_list(reply, bound.as_deref()))
         }
         DatabasesRequest::Create(request) => {
             let body = create_body(request)?;
             let key = req.header(lastdb_api::limits::headers::IDEMPOTENCY_KEY);
-            let created = database_owned::create(body, key, ctx, host);
+            let created = database_owned::create(body, key, host);
             ok::<DatabasesRoute>(owner(ctx, budget, created).await?)
         }
         DatabasesRequest::Accept(request) => {
-            let accepted = database_owned::accept(accept_body(request)?, ctx, host);
+            let accepted = database_owned::accept(accept_body(request)?, host);
             ok::<DatabasesRoute>(owner(ctx, budget, accepted).await?)
         }
         DatabasesRequest::Schemas(request) => {
             let (id, query) = schemas_query(&request, host)?;
             let listed = database_routes::within(&id, false, host, async {
-                schema_routes::list_schemas(&query, ctx, host)
+                schema_routes::list_schemas(&query, host)
             });
             let reply = owner(ctx, budget, listed).await?;
             ok::<DatabasesRoute>(super::schema_metadata::restrict(reply))
@@ -102,7 +102,7 @@ async fn run(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> Result<UdsRe
                 &id,
                 true,
                 host,
-                schema_declare::declare(body, caller.as_deref(), ctx, host),
+                schema_declare::declare(body, caller.as_deref(), host),
             );
             // declare_schema uses the admin budget the owner route uses. The route
             // wrapper is longer, so this deadline is the one that answers.
@@ -110,7 +110,7 @@ async fn run(req: &UdsRequest, ctx: &AccessContext, host: &Host) -> Result<UdsRe
         }
         DatabasesRequest::ShareLink(request) => {
             let id = database_id(request.database.as_ref(), host)?;
-            let linked = async { database_share::share_link(&id, ctx, host) };
+            let linked = async { database_share::share_link(&id, host) };
             ok::<DatabasesRoute>(owner(ctx, budget, linked).await?)
         }
         DatabasesRequest::WriteStatus(request) => {

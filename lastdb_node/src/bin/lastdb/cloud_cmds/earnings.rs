@@ -27,7 +27,6 @@ pub(crate) fn developer_earnings(home: &Path, json: bool) -> Result<(), String> 
         decode_ok::<DeveloperEarningsRoute>(status, &body, "developer earnings")?;
     if json {
         print_pretty_json(&EarningsJson {
-            ok: true,
             account_id: session.expected_account_id.clone(),
             environment: session.env.as_str().to_owned(),
             origin_referrals: parsed.origin_referrals,
@@ -98,7 +97,6 @@ pub(crate) fn developer_bill_credit(
     let credit_id = clean_str(&parsed.credit_id, "credit_id", "developer bill credit")?;
     if json {
         print_pretty_json(&BillCreditJson {
-            ok: true,
             account_id: session.expected_account_id.clone(),
             environment: session.env.as_str().to_owned(),
             credit_id,

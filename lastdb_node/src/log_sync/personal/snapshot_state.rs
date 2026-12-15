@@ -133,7 +133,6 @@ impl RequestFiles {
         host: &Host,
         selector: Option<&str>,
         nonce: &str,
-        user_hash: String,
     ) -> Result<lastdb_api::BackupSnapshotGetReply, String> {
         let database_id = selected(host, selector)?;
         let read = |name: &str| {
@@ -148,8 +147,6 @@ impl RequestFiles {
                 serde_json::from_slice(&result).map_err(|_| format!("bad {} result", self.what))?;
             if answer.request() == nonce {
                 return Ok(lastdb_api::BackupSnapshotGetReply {
-                    ok: true,
-                    user_hash,
                     ready: true,
                     database_id: Some(database_id),
                     report: Some(disk_convert::report_from_disk(answer)),
@@ -163,8 +160,6 @@ impl RequestFiles {
             })
             .and_then(|entry| (entry.request == nonce).then_some(entry.error));
         Ok(lastdb_api::BackupSnapshotGetReply {
-            ok: true,
-            user_hash,
             ready: false,
             database_id: None,
             report: None,
@@ -257,9 +252,8 @@ pub(crate) fn status(
     host: &Host,
     selector: Option<&str>,
     nonce: &str,
-    user_hash: String,
 ) -> Result<lastdb_api::BackupSnapshotGetReply, String> {
-    SNAPSHOT.state(host, selector, nonce, user_hash)
+    SNAPSHOT.state(host, selector, nonce)
 }
 
 /// The state of the sweep request `nonce` of the database `selector` names (the personal
@@ -268,9 +262,8 @@ pub(crate) fn sweep_status(
     host: &Host,
     selector: Option<&str>,
     nonce: &str,
-    user_hash: String,
 ) -> Result<lastdb_api::BackupSnapshotGetReply, String> {
-    SWEEP.state(host, selector, nonce, user_hash)
+    SWEEP.state(host, selector, nonce)
 }
 
 /// The mark that a `snapshot` entry of this device is on the relay and the check of its files

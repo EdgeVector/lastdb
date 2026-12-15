@@ -168,7 +168,7 @@ class Device:
         """A fresh home from the phrase and the relay alone. The report is the first database's, plus `databases`."""
         report = self.run(self.restore_arguments(databases), text=phrase)
         found = report.get("databases") or [{}]
-        require(report.get("ok") is True and all(len(one.get("database_id", "")) == 64 for one in found), f"{self.name}: restore reported {report!r}")
+        require(all(len(one.get("database_id", "")) == 64 for one in found), f"{self.name}: restore reported {report!r}")
         return {**found[0], "databases": found, "peak_memory_bytes": report.get("peak_memory_bytes")}
 
     def restore_arguments(self, databases=()):

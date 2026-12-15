@@ -213,7 +213,6 @@ fn item_schema(name: &str) -> DatabasesSchema {
         record_keys: SchemaRecordKeys {
             primary: SchemaRecordKeyDefinition {
                 kind: SchemaRecordKeyKind::Hash,
-                allow_absent: None,
                 range_type: None,
             },
         },

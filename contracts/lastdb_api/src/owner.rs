@@ -45,7 +45,6 @@ const fn default_prepare_stop_hold_ms() -> u64 {
 pub struct HealthOkReply {
     pub status: HealthStatusOk,
     pub api_version: u32,
-    pub capabilities: Vec<crate::version::Capability>,
     pub extensions: Vec<crate::version::Extension>,
     pub instance_id: String,
 }
@@ -127,8 +126,6 @@ pub struct AppRegisterRequest {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppRegisterReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub app: String,
 }
 
@@ -146,8 +143,6 @@ pub struct AppUnregisterRequest {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppUnregisterReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub app: String,
     pub removed: bool,
 }
@@ -175,8 +170,6 @@ pub struct AppDeclareSchemaRequest {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppDeclareSchemaReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub app_id: String,
     pub namespace: String,
     pub schema: String,
@@ -212,8 +205,6 @@ pub struct SeedSystemSchemaRequest {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct SeedSystemSchemaReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub system_seed_schema: String,
     pub source: SeedSourceSystem,
 }
@@ -260,8 +251,6 @@ pub struct DropSchemasOfApp {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DropSchemaReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub dropped: Vec<String>,
     pub existed: bool,
     #[serde(default, deserialize_with = "crate::some")]

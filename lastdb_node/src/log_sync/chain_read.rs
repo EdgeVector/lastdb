@@ -65,7 +65,6 @@ pub(crate) async fn read(
     host: &Host,
     selector: &str,
     view: View,
-    user_hash: String,
 ) -> Result<DatabasesReply, ChainError> {
     let (id, store) = store_of(host, selector)?;
     match view {
@@ -73,7 +72,7 @@ pub(crate) async fn read(
             let book = cited::grant_book(&store)
                 .await
                 .map_err(|_| ChainError::Unconfirmed)?;
-            Ok(DatabasesReply::Grants(grants(id, &book, user_hash)))
+            Ok(DatabasesReply::Grants(grants(id, &book)))
         }
         View::Heads => {
             let heads: Vec<DatabasesHead> = cited::heads(&store)
@@ -87,16 +86,12 @@ pub(crate) async fn read(
                 })
                 .collect();
             Ok(DatabasesReply::Heads(DatabasesHeadsReply {
-                ok: true,
-                user_hash,
                 database_id: id,
                 heads,
             }))
         }
         View::Relays => Ok(DatabasesReply::Relays(DatabasesRelaysReply {
             next_cursor: None,
-            ok: true,
-            user_hash,
             database_id: id,
             urls: Vec::new(),
         })),
@@ -111,7 +106,7 @@ pub(crate) async fn read(
 /// latest end among its grants of that role or stronger, plus `period_ms` and
 /// `renew_until_ms` from its newest grant. A grant's fields carry the names the
 /// signed entry and the grant call give them.
-fn grants(database_id: String, book: &GrantBook, user_hash: String) -> DatabasesGrantsReply {
+fn grants(database_id: String, book: &GrantBook) -> DatabasesGrantsReply {
     let now = crate::log_sync::chain_grant::now_ms();
     let folded = book.state();
     let newest = book.newest();
@@ -143,8 +138,6 @@ fn grants(database_id: String, book: &GrantBook, user_hash: String) -> Databases
     let tip = book.latest();
     DatabasesGrantsReply {
         next_cursor: None,
-        ok: true,
-        user_hash,
         database_id,
         members,
         any,

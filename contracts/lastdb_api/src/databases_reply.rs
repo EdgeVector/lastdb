@@ -6,7 +6,7 @@ use crate::owner::AppDeclareSchemaReply;
 use crate::sdk_routes::SchemasListReply;
 #[cfg(feature = "schema")]
 use crate::tags::NullablePublishStatus;
-use crate::tags::{AnyRole, ConstTrue, PublishOutcome, PublishStatus, Role};
+use crate::tags::{AnyRole, PublishOutcome, PublishStatus, Role};
 #[cfg(feature = "schema")]
 use crate::types::Nullable;
 
@@ -161,8 +161,6 @@ pub struct DatabasesListItem {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesListReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub databases: Vec<DatabasesListItem>,
     /// Null when the list is whole, the only answer today. A later node may page this list:
     /// a reader that finds a cursor sends it back as `cursor` until this is null.
@@ -175,8 +173,6 @@ pub struct DatabasesListReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesDatabaseReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub database: DatabasesListItem,
 }
 
@@ -185,8 +181,6 @@ pub struct DatabasesDatabaseReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesGrantReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub database_id: String,
     /// 64 lowercase hex characters.
     #[cfg_attr(
@@ -243,8 +237,6 @@ pub struct DatabasesGrantMember {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesGrantsReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub database_id: String,
     pub members: Vec<DatabasesGrantMember>,
     /// Null when the list is whole, the only answer today. A later node may page this list:
@@ -294,8 +286,6 @@ pub struct DatabasesHead {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesHeadsReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub database_id: String,
     pub heads: Vec<DatabasesHead>,
 }
@@ -305,8 +295,6 @@ pub struct DatabasesHeadsReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesRelaysReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub database_id: String,
     pub urls: Vec<String>,
     /// Null when the list is whole, the only answer today. A later node may page this list:
@@ -320,8 +308,6 @@ pub struct DatabasesRelaysReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesBootstrapRelayReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub database_id: String,
     pub url: String,
 }
@@ -331,8 +317,6 @@ pub struct DatabasesBootstrapRelayReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesShareLinkReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub database_id: String,
     pub link: String,
 }
@@ -342,7 +326,6 @@ pub struct DatabasesShareLinkReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DatabasesStatusReply {
-    pub ok: ConstTrue,
     pub mutation_id: String,
     pub status: PendingWriteState,
 }

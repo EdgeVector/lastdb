@@ -45,7 +45,6 @@ fn dev_key_create(
         let key_file = save_developer_key(home, &raw_key)?;
         if json {
             print_pretty_json(&DevKeySavedJson {
-                ok: true,
                 saved: true,
                 key_file: key_file.display().to_string(),
                 prefix,
@@ -62,7 +61,6 @@ fn dev_key_create(
     }
     if json {
         let mut shown = DevKeyShownJson {
-            ok: true,
             saved: false,
             key: raw_key.to_string(),
             prefix,
@@ -83,7 +81,6 @@ fn dev_key_list(session: &CloudSession, json: bool) -> Result<(), String> {
     let keys = fetch_developer_key_rows(session)?;
     if json {
         print_pretty_json(&DevKeyListJson {
-            ok: true,
             environment: session.env.as_str().to_owned(),
             keys,
         });
@@ -125,7 +122,6 @@ fn dev_key_revoke(
     let removed_saved_key = revoke_normalized_developer_key(home, session, &prefix)?;
     if json {
         print_pretty_json(&DevKeyRevokedJson {
-            ok: true,
             prefix,
             revoked: true,
             removed_saved_key,

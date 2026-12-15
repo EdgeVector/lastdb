@@ -16,10 +16,8 @@ use crate::types::Nullable;
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct VersionReply {
-    pub ok: bool,
     pub api_version: u32,
     pub build: String,
-    pub capabilities: Vec<crate::version::Capability>,
     pub extensions: Vec<crate::version::Extension>,
     pub instance_id: String,
     /// The one app API version this node binds.
@@ -32,6 +30,7 @@ pub struct VersionReply {
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AutoIdentityReply {
     pub user_id: String,
+    /// The owner hash of this node: an upgrade checks that the new daemon serves the same owner.
     pub user_hash: String,
     pub public_key: String,
 }
@@ -41,8 +40,6 @@ pub struct AutoIdentityReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct SchemasListReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub schemas: Vec<SchemaListRow>,
     /// Null when the list is whole, the only answer today. A later node may page this list:
     /// a reader that finds a cursor sends it back as `cursor` until this is null.
@@ -62,8 +59,6 @@ pub struct SchemasListReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct SchemaDetailReply {
-    pub ok: bool,
-    pub user_hash: String,
     pub schema: SchemaWithState,
     /// The state of each alternate key, by marked field name. Empty when the schema has none.
     pub key_states: BTreeMap<String, SchemaAlternateKeyState>,
@@ -205,8 +200,6 @@ pub struct OpsWritePhases {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CliOpsJson {
-    pub ok: bool,
-    pub user_hash: String,
     pub uptime_secs: u64,
     pub calls: Vec<OpsCallRow>,
     pub schemas: Vec<OpsSchemaRow>,

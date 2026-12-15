@@ -41,7 +41,7 @@ def post(payload):
         conn.close()
 
 st, ident = post({"action": "identity"})
-assert st == 200 and ident.get("ok") is True, f"identity failed: {st} {ident}"
+assert st == 200 and isinstance(ident.get("node_key"), str), f"identity failed: {st} {ident}"
 st, signed = post({"action": "sign", "purpose": "managed-proof", "payload": {"n": 7}})
 assert st == 200 and "statement" in signed, f"sign failed: {st} {signed}"
 st, ver = post({"action": "verify", "purpose": "managed-proof", "statement": signed["statement"]})

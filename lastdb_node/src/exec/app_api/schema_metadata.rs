@@ -28,7 +28,7 @@ pub(super) fn authorize(bytes: &[u8]) -> Result<DatabasesRequest, HostError> {
 }
 
 /// Admin callers keep the owner's reply; read-only callers see only granted names
-/// and never receive the owner's `user_hash`.
+/// and the count of those names.
 pub(super) fn restrict(mut reply: SchemasListReply) -> SchemasListReply {
     let Some(app) = active_app().filter(|app| !app.extensions.contains("databases")) else {
         return reply;
@@ -41,7 +41,6 @@ pub(super) fn restrict(mut reply: SchemasListReply) -> SchemasListReply {
         }
         allowed
     });
-    reply.user_hash.clear();
     reply.count = reply.schemas.len();
     reply
         .newer_identity_algo_schemas

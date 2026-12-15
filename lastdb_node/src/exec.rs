@@ -167,13 +167,13 @@ pub(in crate::exec) async fn node_route(
     }
     if matched.is::<StatusRoute>() {
         return call!(StatusRoute, no_body, req, |_request| status_reply::status(
-            ctx, host
+            host
         ));
     }
     if matched.is::<OpsRoute>() {
         return call!(OpsRoute, no_body, req, |_request| {
             let up = fold_db::clock::unix_secs().saturating_sub(host.process_start_ts);
-            Ok::<_, Error>(host.ops.snapshot(up, ctx.user_id.clone()))
+            Ok::<_, Error>(host.ops.snapshot(up))
         });
     }
     if matched.is::<SystemAutoIdentityRoute>() {
@@ -248,18 +248,18 @@ pub(in crate::exec) async fn node_route(
     }
     if matched.is::<DatabasesListRoute>() {
         return call!(DatabasesListRoute, no_body, req, async |_request| {
-            database_owned::list(ctx, host)
+            database_owned::list(host)
         });
     }
     if matched.is::<DatabasesCreateRoute>() {
         let idempotency_key = req.header(IDEMPOTENCY_KEY);
         return call!(DatabasesCreateRoute, json, req, async |request| {
-            database_owned::create(request, idempotency_key, ctx, host)
+            database_owned::create(request, idempotency_key, host)
         });
     }
     if matched.is::<DatabasesAcceptRoute>() {
         return call!(DatabasesAcceptRoute, json, req, async |request| {
-            database_owned::accept(request, ctx, host)
+            database_owned::accept(request, host)
         });
     }
     if let Some(selector) = matched.database.as_deref() {
@@ -270,7 +270,7 @@ pub(in crate::exec) async fn node_route(
         }
         if matched.is::<DatabaseShareLinkRoute>() {
             return call!(DatabaseShareLinkRoute, no_body, req, |_request| {
-                database_share::share_link(selector, ctx, host)
+                database_share::share_link(selector, host)
             });
         }
         return database_routes::in_database(selector, matched, req, ctx, host).await;
@@ -288,29 +288,29 @@ pub(in crate::exec) async fn store_route(
 ) -> UdsResponse {
     if matched.is::<ListSchemasRoute>() || matched.is::<DatabaseListSchemasRoute>() {
         return call!(DatabaseListSchemasRoute, query_params, req, |request| {
-            schema_routes::list_schemas(&request, ctx, host)
+            schema_routes::list_schemas(&request, host)
         });
     }
     if matched.is::<GetSchemaRoute>() || matched.is::<DatabaseGetSchemaRoute>() {
         let name = matched.name.as_deref().map(wire::percent_decode);
         return call!(DatabaseGetSchemaRoute, no_body, req, |_request| {
-            schema_routes::get_schema(name.as_deref().unwrap_or_default(), ctx, host)
+            schema_routes::get_schema(name.as_deref().unwrap_or_default(), host)
         });
     }
     if matched.is::<AppsDeclareSchemaRoute>() || matched.is::<DatabaseAppsDeclareSchemaRoute>() {
         let caller = req.header(X_LASTDB_APP);
         return call!(DatabaseAppsDeclareSchemaRoute, strict, req, async |body| {
-            schema_declare::declare(body, caller, ctx, host)
+            schema_declare::declare(body, caller, host)
         });
     }
     if matched.is::<SeedSystemSchemaRoute>() || matched.is::<DatabaseSeedSystemSchemaRoute>() {
         return call!(DatabaseSeedSystemSchemaRoute, strict, req, async |body| {
-            admin_routes::seed_system(body, ctx, host)
+            admin_routes::seed_system(body, host)
         });
     }
     if matched.is::<DropSchemaRoute>() || matched.is::<DatabaseDropSchemaRoute>() {
         return call!(DatabaseDropSchemaRoute, json, req, async |request| {
-            schema_routes::drop_schema(request, ctx, host)
+            schema_routes::drop_schema(request, host)
         });
     }
     db_maintenance_route(matched, req, ctx, host).await
@@ -326,12 +326,12 @@ async fn db_maintenance_route(
 ) -> UdsResponse {
     if matched.is::<AdminShedRoute>() || matched.is::<DatabaseAdminShedRoute>() {
         return call!(DatabaseAdminShedRoute, no_body, req, async |_request| {
-            admin_routes::admin_shed(ctx, host)
+            admin_routes::admin_shed(host)
         });
     }
     if matched.is::<DbSchemasRoute>() || matched.is::<DatabaseDbSchemasRoute>() {
         return call!(DatabaseDbSchemasRoute, no_body, req, async |_request| {
-            admin_routes::db_schemas(ctx, host)
+            admin_routes::db_schemas(host)
         });
     }
     if matched.is::<DbFlushRoute>() || matched.is::<DatabaseDbFlushRoute>() {
@@ -379,7 +379,7 @@ async fn db_maintenance_route(
             DatabaseDbDeleteLedgerRoute,
             query_params,
             req,
-            async |request| admin_routes::db_delete_ledger(request, ctx, host)
+            async |request| admin_routes::db_delete_ledger(request, host)
         );
     }
     if matched.is::<DbSchemaRetentionRoute>() || matched.is::<DatabaseDbSchemaRetentionRoute>() {

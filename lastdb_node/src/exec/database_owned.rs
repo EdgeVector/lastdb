@@ -1,6 +1,5 @@
 //! Owned database creation, catalog listing, and open-link accept.
 
-use fold_db::access::AccessContext;
 use lastdb_api::{
     AcceptDatabaseLinkRequest, CreateDatabaseRequest, DatabaseRowState, DatabasesDatabaseReply,
     DatabasesListItem, DatabasesListReply, Error,
@@ -18,7 +17,6 @@ const LINK_LIMIT: usize = 4 * 1024;
 pub(super) async fn create(
     body: CreateDatabaseRequest,
     idempotency_key: Option<&str>,
-    ctx: &AccessContext,
     host: &Host,
 ) -> Result<DatabasesDatabaseReply, Error> {
     owned::validate_create(&body.name).map_err(fail)?;
@@ -53,11 +51,7 @@ pub(super) async fn create(
             }
             crate::log_sync::wake_retry_now();
             let database = describe_entry(host, &entry).await;
-            Ok(DatabasesDatabaseReply {
-                ok: true,
-                user_hash: ctx.user_id.clone(),
-                database,
-            })
+            Ok(DatabasesDatabaseReply { database })
         }
         Err(error) => Err(fail(error)),
     }
@@ -89,15 +83,13 @@ fn valid_create_key(key: &str) -> bool {
 }
 
 /// `GET /api/v2/databases`: every database of this node.
-pub(super) async fn list(ctx: &AccessContext, host: &Host) -> Result<DatabasesListReply, Error> {
+pub(super) async fn list(host: &Host) -> Result<DatabasesListReply, Error> {
     let mut databases = Vec::new();
     for entry in &host.owned.rows() {
         databases.push(describe_entry(host, entry).await);
     }
     Ok(DatabasesListReply {
         next_cursor: None,
-        ok: true,
-        user_hash: ctx.user_id.clone(),
         databases,
     })
 }
@@ -137,7 +129,6 @@ fn api_role(role: mutation_log::Role) -> lastdb_api::Role {
 /// `POST /api/v2/databases/accept`: register a database from a share link.
 pub(super) async fn accept(
     body: AcceptDatabaseLinkRequest,
-    ctx: &AccessContext,
     host: &Host,
 ) -> Result<DatabasesDatabaseReply, Error> {
     if body.link.len() > LINK_LIMIT {
@@ -166,11 +157,7 @@ pub(super) async fn accept(
             }
             crate::log_sync::wake_retry_now();
             let database = describe_entry(host, &entry).await;
-            Ok(DatabasesDatabaseReply {
-                ok: true,
-                user_hash: ctx.user_id.clone(),
-                database,
-            })
+            Ok(DatabasesDatabaseReply { database })
         }
         Err(error) => Err(fail(error)),
     }

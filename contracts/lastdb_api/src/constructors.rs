@@ -734,7 +734,6 @@ impl crate::schema_parts::SchemaRecordKeyDefinition {
     pub fn new(kind: SchemaRecordKeyKind) -> Self {
         Self {
             kind,
-            allow_absent: None,
             range_type: None,
         }
     }

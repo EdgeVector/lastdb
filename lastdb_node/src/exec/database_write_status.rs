@@ -33,7 +33,6 @@ pub(super) async fn write_status(
         .await
         .map_err(|_| HostError::new(lastdb_api::ErrorCode::Busy, "write status is unavailable"))?;
     Ok(DatabasesStatusReply {
-        ok: lastdb_api::tags::ConstTrue,
         mutation_id: body.mutation_id,
         status: match status {
             "published" => PendingWriteState::Published,

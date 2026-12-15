@@ -177,7 +177,6 @@ async fn fetch(request: &MailboxFetchRequest, host: &Host) -> Result<MailboxFetc
     .await
     .map_err(refuse)?;
     Ok(MailboxFetchReply {
-        ok: ConstTrue,
         object: object.map(|bytes| STANDARD.encode(bytes)),
     })
 }
@@ -274,7 +273,6 @@ async fn upload(
     }
     .map_err(refuse)?;
     Ok(MailboxUploadReply {
-        ok: ConstTrue,
         key: stored.key,
         sha256: stored.sha256,
         size: stored.size,

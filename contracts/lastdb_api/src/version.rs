@@ -113,19 +113,6 @@ macro_rules! closed_names {
 }
 
 closed_names! {
-    /// A capability the node advertises on `/api/v2/health`, `/api/v2/version` and `/app/v6/version`. The
-    /// list is sorted; a newer node may name more.
-    Capability, CAPABILITIES {
-        AtomicOwnedMutationsV1 => "atomic_owned_mutations_v1",
-        CompoundAlternateKeysV1 => "compound_alternate_keys_v1",
-        IndependentHashRangeV1 => "independent_hash_range_v1",
-        NamedSchemaWriteGrantsV1 => "named_schema_write_grants_v1",
-        OwnedAppSchemasV1 => "owned_app_schemas_v1",
-        WholeDatabaseCreateRetryV1 => "whole_database_create_retry_v1",
-    }
-}
-
-closed_names! {
     /// An app API extension served under `/app/v6/x/<name>`. The list is sorted; a newer node may
     /// name more.
     Extension, EXTENSIONS {
@@ -162,6 +149,5 @@ pub struct AppVersionReply {
     pub node_key: String,
     /// The build of the node that answers.
     pub build: String,
-    pub capabilities: Vec<Capability>,
     pub extensions: Vec<Extension>,
 }

@@ -18,9 +18,7 @@ use crate::dto_store_replay::FieldKeyRow;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub enum SchemaTypeRow {
-    Single,
     Hash,
-    Range,
     HashRange,
 }
 

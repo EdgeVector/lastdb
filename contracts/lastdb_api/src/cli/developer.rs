@@ -11,7 +11,6 @@ use crate::types::Nullable;
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct EarningsJson {
-    pub ok: bool,
     /// Null when the home has no saved account id.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub account_id: Option<String>,
@@ -31,7 +30,6 @@ pub struct EarningsJson {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct BillCreditJson {
-    pub ok: bool,
     /// Null when the home has no saved account id.
     #[cfg_attr(feature = "schema", schemars(with = "Nullable<String>"))]
     pub account_id: Option<String>,
@@ -46,7 +44,6 @@ pub struct BillCreditJson {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DevKeySavedJson {
-    pub ok: bool,
     pub saved: bool,
     pub key_file: String,
     pub prefix: String,
@@ -59,7 +56,6 @@ pub struct DevKeySavedJson {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DevKeyShownJson {
-    pub ok: bool,
     pub saved: bool,
     pub key: String,
     pub prefix: String,
@@ -72,7 +68,6 @@ pub struct DevKeyShownJson {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DevKeyListJson {
-    pub ok: bool,
     pub environment: String,
     pub keys: Vec<DevKeyRowJson>,
 }
@@ -105,7 +100,6 @@ pub struct DevKeyRowJson {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct DevKeyRevokedJson {
-    pub ok: bool,
     pub prefix: String,
     pub revoked: bool,
     pub removed_saved_key: bool,
@@ -123,7 +117,6 @@ pub struct PublishKeyCreatedJson {
     pub created_at: i64,
     pub delegate_key: String,
     pub environment: String,
-    pub ok: bool,
     pub prefix: String,
     pub publish_key: String,
     pub publisher_key: String,
@@ -136,7 +129,6 @@ pub struct PublishKeyCreatedJson {
 pub struct PublishKeyListJson {
     pub environment: String,
     pub keys: Vec<DevKeyRowJson>,
-    pub ok: bool,
 }
 
 /// `lastdb app publish-key revoke --json`.
@@ -145,7 +137,6 @@ pub struct PublishKeyListJson {
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct PublishKeyRevokedJson {
     pub environment: String,
-    pub ok: bool,
     pub prefix: String,
     pub removed_saved_key: bool,
     pub revoked: bool,

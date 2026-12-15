@@ -86,9 +86,7 @@ impl TryFrom<SchemaType> for DeclarativeSchemaType {
 
     fn try_from(value: SchemaType) -> Result<Self, String> {
         Ok(match value {
-            SchemaType::Single => Self::Single,
             SchemaType::Hash => Self::Hash,
-            SchemaType::Range => Self::Range,
             SchemaType::HashRange => Self::HashRange,
             _ => return Err(unknown("a schema type")),
         })
@@ -98,9 +96,7 @@ impl TryFrom<SchemaType> for DeclarativeSchemaType {
 impl From<&DeclarativeSchemaType> for SchemaType {
     fn from(value: &DeclarativeSchemaType) -> Self {
         match value {
-            DeclarativeSchemaType::Single => Self::Single,
             DeclarativeSchemaType::Hash => Self::Hash,
-            DeclarativeSchemaType::Range => Self::Range,
             DeclarativeSchemaType::HashRange => Self::HashRange,
         }
     }
@@ -163,7 +159,6 @@ impl From<&RecordKeys> for SchemaRecordKeys {
         Self {
             primary: SchemaRecordKeyDefinition {
                 kind: value.primary.kind.into(),
-                allow_absent: None,
                 range_type: value.primary.range_type.as_ref().map(Into::into),
             },
         }

@@ -179,7 +179,6 @@ pub(super) fn record_body<'a>(mutation: &'a Mutation, parts: &'a RecordParts<'a>
         inline_file: parts.inline_file.clone(),
         definition_id: parts.definition_id.map(Cow::Borrowed),
         definition: None,
-        contribution: None,
     }
 }
 
@@ -202,6 +201,5 @@ pub(super) fn schema_body<'a>(
         inline_file: None,
         definition_id: None,
         definition: definition.cloned(),
-        contribution: None,
     }
 }

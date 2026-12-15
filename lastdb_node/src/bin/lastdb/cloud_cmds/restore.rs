@@ -91,7 +91,6 @@ pub(super) fn run(home: Option<&Path>, args: BackupRestoreArgs) -> Result<(), St
         .collect();
     print_backup(
         &CloudRestoreJson {
-            ok: true,
             databases,
             peak_memory_bytes: peak_memory_bytes(),
             destination: destination.to_string_lossy().into_owned(),
@@ -250,7 +249,6 @@ pub(super) fn recover_credentials_home(
     if args.json {
         let receipt = CloudCredentialsRecoveryJson {
             schema: CREDENTIALS_RECOVERY_SCHEMA.to_owned(),
-            ok: true,
             environment: env.as_str().to_owned(),
             account_id: account.as_str().to_owned(),
             device_id: device,

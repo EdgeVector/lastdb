@@ -50,7 +50,6 @@ pub(crate) struct GrantRequest {
 struct AuthorTarget<'a> {
     selector: &'a str,
     grantee: Grantee,
-    user_hash: String,
 }
 
 /// Append a owner-signed grant. Every grant has a grant end.
@@ -58,17 +57,15 @@ pub(crate) async fn grant(
     host: &Host,
     selector: &str,
     request: GrantRequest,
-    user_hash: String,
 ) -> Result<DatabasesGrantReply, ChainError> {
     let signing = lock_signing().await;
-    grant_locked(host, selector, request, user_hash, None, &signing).await
+    grant_locked(host, selector, request, None, &signing).await
 }
 
 pub(super) async fn grant_locked(
     host: &Host,
     selector: &str,
     request: GrantRequest,
-    user_hash: String,
     marker: Option<super::grant_operation::Marker>,
     signing: &tokio::sync::MutexGuard<'_, ()>,
 ) -> Result<DatabasesGrantReply, ChainError> {
@@ -78,7 +75,6 @@ pub(super) async fn grant_locked(
     let target = AuthorTarget {
         selector,
         grantee: request.grantee,
-        user_hash,
     };
     Box::pin(author_optional_locked(
         host,
@@ -119,22 +115,15 @@ pub(crate) async fn remove_member(
     host: &Host,
     selector: &str,
     grantee: Grantee,
-    user_hash: String,
 ) -> Result<DatabasesGrantReply, ChainError> {
-    Box::pin(author(
-        host,
-        selector,
-        grantee,
-        user_hash,
-        move |time, book| {
-            let newest = book
-                .newest()
-                .into_iter()
-                .find(|newest| newest.body.grantee == grantee)
-                .ok_or(ChainError::NotFound("this grantee holds no grant"))?;
-            Ok(newest.removal(time))
-        },
-    ))
+    Box::pin(author(host, selector, grantee, move |time, book| {
+        let newest = book
+            .newest()
+            .into_iter()
+            .find(|newest| newest.body.grantee == grantee)
+            .ok_or(ChainError::NotFound("this grantee holds no grant"))?;
+        Ok(newest.removal(time))
+    }))
     .await
 }
 
@@ -144,10 +133,9 @@ pub(super) async fn author(
     host: &Host,
     selector: &str,
     grantee: Grantee,
-    user_hash: String,
     make: impl FnOnce(u64, &GrantBook) -> Result<GrantBody, ChainError> + Send,
 ) -> Result<DatabasesGrantReply, ChainError> {
-    author_optional(host, selector, grantee, user_hash, move |at, book| {
+    author_optional(host, selector, grantee, move |at, book| {
         make(at, book).map(Some)
     })
     .await?
@@ -160,15 +148,10 @@ pub(super) async fn author_optional(
     host: &Host,
     selector: &str,
     grantee: Grantee,
-    user_hash: String,
     make: impl FnOnce(u64, &GrantBook) -> Result<Option<GrantBody>, ChainError> + Send,
 ) -> Result<Option<DatabasesGrantReply>, ChainError> {
     let signing = lock_signing().await;
-    let target = AuthorTarget {
-        selector,
-        grantee,
-        user_hash,
-    };
+    let target = AuthorTarget { selector, grantee };
     author_optional_locked(host, target, make, None, &signing).await
 }
 
@@ -229,8 +212,6 @@ async fn author_optional_locked(
         .unwrap_or_else(PoisonError::into_inner)
         .ok_or(ChainError::Unconfirmed)?;
     Ok(Some(DatabasesGrantReply {
-        ok: true,
-        user_hash: req.user_hash,
         database_id: id,
         entry_hash: authored.entry_id.to_hex(),
         writer_seq: authored.seq,

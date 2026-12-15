@@ -8,7 +8,6 @@
 use serde::{Deserialize, Serialize};
 
 use crate::define_literal_tag;
-use crate::tags::ConstTrue;
 use crate::unions::action_contract;
 
 define_literal_tag!(int MailboxHeaderVersion = 1);
@@ -257,7 +256,6 @@ action_contract! {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxIdentityReply {
-    pub ok: ConstTrue,
     /// This node's signing key (Ed25519), 64 lowercase hex characters.
     #[cfg_attr(feature = "schema", schemars(with = "Hex64"))]
     pub node_key: String,
@@ -275,7 +273,6 @@ pub struct MailboxIdentityReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxSignReply {
-    pub ok: ConstTrue,
     /// The canonical signed statement. Canonical standard padded base64.
     #[cfg_attr(feature = "schema", schemars(with = "Base64Field"))]
     pub statement: String,
@@ -286,7 +283,6 @@ pub struct MailboxSignReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxVerifyReply {
-    pub ok: ConstTrue,
     /// The signer's node key, 64 lowercase hex characters.
     #[cfg_attr(feature = "schema", schemars(with = "Hex64"))]
     pub signer: String,
@@ -300,7 +296,6 @@ pub struct MailboxVerifyReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxSealReply {
-    pub ok: ConstTrue,
     /// The sealed mailbox object. Canonical standard padded base64.
     #[cfg_attr(feature = "schema", schemars(with = "Base64Object"))]
     pub object: String,
@@ -311,7 +306,6 @@ pub struct MailboxSealReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxOpenReply {
-    pub ok: ConstTrue,
     pub header: MailboxHeader,
     /// The opened bytes, standard base64 as the sender sealed them (may be empty).
     #[cfg_attr(feature = "schema", schemars(with = "Base64Any"))]
@@ -322,16 +316,13 @@ pub struct MailboxOpenReply {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
-pub struct MailboxRegisterVoucherReply {
-    pub ok: ConstTrue,
-}
+pub struct MailboxRegisterVoucherReply {}
 
 /// upload reply.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxUploadReply {
-    pub ok: ConstTrue,
     /// Stored object key: m/<address> or d/<address>.
     #[cfg_attr(feature = "schema", schemars(with = "StoredKey"))]
     pub key: String,
@@ -347,7 +338,6 @@ pub struct MailboxUploadReply {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct MailboxFetchReply {
-    pub ok: ConstTrue,
     /// The stored object, standard base64; null when no object is stored at the address.
     #[cfg_attr(feature = "schema", schemars(with = "NullableBase64"))]
     pub object: Option<String>,
