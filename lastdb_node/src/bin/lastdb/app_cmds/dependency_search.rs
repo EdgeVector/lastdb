@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::app_registry_index::{managed::ManagedAppReceiptFile, Resolution};
+use crate::app_registry_index::{managed::InstallReceipt, Resolution};
 
 use super::{
     matches, permitted_for, reachable, requirements, Constraint, Requirements, ResolveOptions,
@@ -15,7 +15,7 @@ const MAX_DEPTH: usize = 64;
 pub(super) fn resolve(
     selected: Selected,
     candidates: &BTreeMap<String, Vec<Resolution>>,
-    installed: &BTreeMap<String, ManagedAppReceiptFile>,
+    installed: &BTreeMap<String, InstallReceipt>,
     roots: &BTreeSet<String>,
     opts: &ResolveOptions<'_>,
     missing: &mut BTreeSet<String>,
@@ -37,7 +37,7 @@ pub(super) fn resolve(
 struct Solver<'a> {
     original: Selected,
     candidates: &'a BTreeMap<String, Vec<Resolution>>,
-    installed: &'a BTreeMap<String, ManagedAppReceiptFile>,
+    installed: &'a BTreeMap<String, InstallReceipt>,
     roots: &'a BTreeSet<String>,
     opts: &'a ResolveOptions<'a>,
     visited: BTreeSet<String>,

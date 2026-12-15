@@ -143,7 +143,7 @@ const FROZEN: &[Frozen] = &[
     with(
         "app install",
         WITH_APP,
-        &[output("always", "ManagedAppReceiptFile", true, "home")],
+        &[output("always", "InstallReceipt", true, "owner")],
     ),
     plain(
         "app upgrade",
@@ -151,7 +151,7 @@ const FROZEN: &[Frozen] = &[
     ),
     plain(
         "app rollback",
-        &[output("always", "ManagedAppReceiptFile", false, "home")],
+        &[output("always", "InstallReceipt", false, "owner")],
     ),
     plain(
         "app remove",

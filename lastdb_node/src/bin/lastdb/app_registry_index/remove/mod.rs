@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 
 use lastdb_api::cli::app_local::{AppRemoveJson, AppRemoveStepsJson};
 
-use super::managed::{self, ManagedAppReceiptFile};
+use super::managed::{self, InstallReceipt};
 use super::managed_manifest::InstallPlan;
 use super::{str_err, RECEIPT_FILE};
 
@@ -44,7 +44,7 @@ const NODE_DOWN: &str = "failed to connect to daemon socket";
 
 struct Held {
     dir: PathBuf,
-    receipt: Option<ManagedAppReceiptFile>,
+    receipt: Option<InstallReceipt>,
     plan: InstallPlan,
 }
 

@@ -128,9 +128,9 @@ fn enforce_revoked_target(
         eprintln!(
             "warning: rolled back app '{}' from revoked {} ({}) to safe previous release {} ({}) due to signed revocation for {} '{}'",
             target.app,
-            target.cur.version,
+            target.cur.app_version,
             target.cur.sha,
-            restored.version,
+            restored.app_version,
             restored.sha,
             rev.statement.target.target_type.as_str(),
             rev.statement.target.value,
@@ -152,8 +152,8 @@ fn enforce_revoked_target(
 }
 
 fn first_broken_dependency(
-    receipt: &host::ManagedAppReceiptFile,
-    installed: &BTreeMap<String, host::ManagedAppReceiptFile>,
+    receipt: &host::InstallReceipt,
+    installed: &BTreeMap<String, host::InstallReceipt>,
 ) -> Result<Option<String>, String> {
     for (dep_id, range) in receipt.entry().dependency_requirements()? {
         let Some(dep) = installed.get(&dep_id).filter(|d| !d.inactive) else {

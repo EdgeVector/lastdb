@@ -155,9 +155,9 @@ def install_local_app(apps_root, app_id, extensions, script_text, access=None, s
         manifest["schemas"] = schemas
     (source_dir / "lastdb-app.json").write_text(json.dumps(manifest))
     receipt = {
-        "app_id": app_id, "sha": "a" * 40, "version": "1.0.0", "channel": "next",
-        "index": "local", "trust": "local", "publisher": "local",
-        "consent_hash": "", "inactive": False, "installed_at": "1970-01-01T00:00:00Z",
+        "version": 1, "app_id": app_id, "sha": "a" * 40, "app_version": "1.0.0", "channel": "next",
+        "index": "local", "trust": "unknown", "publisher": "local",
+        "consent_hash": "", "inactive": False, "installed_at_ms": 1,
         "listing": {
             "app_id": app_id, "channel": "next", "app_version": "1.0.0", "sha": "a" * 40,
             "source": manifest["source"], "api_version": contract.APP_API_VERSION, "lastdb_build": "local",

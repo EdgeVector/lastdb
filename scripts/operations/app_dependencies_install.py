@@ -166,7 +166,7 @@ class Operation:
         output = self.app("run", app, app).stdout.strip()
         require(output == f"{app}:{version}", f"wrong active executable for {app}: {output}")
         receipt = self.receipt(app)
-        require(receipt["version"] == version and receipt["sha"] == receipt["listing"]["sha"]
+        require(receipt["app_version"] == version and receipt["sha"] == receipt["listing"]["sha"]
                 and receipt["publisher"] == receipt["listing"]["publisher_key"], "receipt identity drift")
 
     def close(self):

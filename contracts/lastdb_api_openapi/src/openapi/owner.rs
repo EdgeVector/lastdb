@@ -12,7 +12,7 @@ use lastdb_api::version::API_VERSION;
 /// of other contracts as type parameters; here they get the contract types the CLI prints, so
 /// each output is in this document under the name the frozen command list gives it.
 fn register_cli_outputs(generator: &mut schemars::SchemaGenerator) {
-    use disk_format::dto_home::ManagedAppReceiptFile as Receipt;
+    use portable_formats::install_receipt::InstallReceipt as Receipt;
     use lastdb_api::cli::app_outputs::{
         AppShowSummary, PreviewSummary, PublishCheckSummary, SchemaFindings, StatusRow, UpgradeRow,
     };

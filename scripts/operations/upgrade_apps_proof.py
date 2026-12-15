@@ -145,7 +145,7 @@ def install_app(host, folder):
     require(current.resolve(strict=True).name.startswith(entry["sha"] + "-"),
             "the installed sample app source differs from its plan")
     receipt = json.loads((current / "lastdb-app-install.json").read_text())
-    require(str(receipt.get("trust", "")).startswith("pinned:"),
+    require(receipt.get("version") == 1 and receipt.get("trust") == "pinned" and receipt.get("trust_key"),
             f"the install receipt records trust {receipt.get('trust')!r}, not a pinned registry key")
     manifest = json.loads((current / "source/lastdb-app.json").read_text())
     require(manifest.get("app_id") == APP and manifest.get("version") == entry["app_version"]

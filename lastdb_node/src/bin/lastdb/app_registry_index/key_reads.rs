@@ -19,7 +19,7 @@ use lastdb_api::range::{Range, RangeAll, RangeSorted};
 use lastdb_api::read::{ReadByRange, ReadItem, ReadRequest, ReadResult};
 use lastdb_api::{SchemaFieldValueType, SchemaName};
 
-use super::managed::{self, ManagedAppReceiptFile};
+use super::managed::{self, InstallReceipt};
 use super::{valid_app_id, RECEIPT_FILE};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -60,7 +60,7 @@ fn probe_hash(kind: &SchemaFieldValueType) -> &'static str {
 pub(crate) struct Installed {
     pub(crate) app: String,
     pub(crate) root: PathBuf,
-    pub(crate) receipt: ManagedAppReceiptFile,
+    pub(crate) receipt: InstallReceipt,
 }
 
 /// Every app with an install receipt under the apps root, in name order. A
@@ -94,7 +94,7 @@ pub(crate) fn installed() -> Vec<Installed> {
 /// LastDB access has none: it is not served on the app socket.
 pub(crate) fn declared(
     root: &Path,
-    receipt: &ManagedAppReceiptFile,
+    receipt: &InstallReceipt,
 ) -> Result<Vec<KeyRead>, String> {
     let Some(access) = receipt.entry().access else {
         return Ok(Vec::new());
@@ -228,7 +228,7 @@ pub(crate) fn describe(app: &str, refused: &[(KeyRead, String)]) -> String {
 pub(crate) fn check(
     root: &Path,
     home: &Path,
-    receipt: &ManagedAppReceiptFile,
+    receipt: &InstallReceipt,
 ) -> Result<(), String> {
     let keys = declared(root, receipt)?;
     if keys.is_empty() {

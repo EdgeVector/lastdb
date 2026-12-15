@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use disk_format::dto_home::DependencyTransactionEntryFile as Original;
 
-use super::managed::{self, ManagedAppReceiptFile};
+use super::managed::{self, InstallReceipt};
 use super::managed_manifest;
 use super::str_err;
 
@@ -100,7 +100,7 @@ fn restore(original: &Original, home: &Path) -> Result<(), String> {
 fn reconcile_prior_grant(
     home: &Path,
     app: &str,
-    prior: Option<&ManagedAppReceiptFile>,
+    prior: Option<&InstallReceipt>,
 ) -> Result<(), String> {
     if let Some(receipt) = prior.filter(|receipt| receipt.listing.access.is_some()) {
         super::register_grant::register(home, receipt)

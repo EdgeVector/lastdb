@@ -146,7 +146,7 @@ fn prepare(
         launcher_socket_dir: launcher_session.as_ref().map(|(_, dir)| dir.as_path()),
         allow_app_bind_children: declares_app_bind,
         allow_sibling_manifests: declares_app_bind || declares_databases,
-        allow_agent_skill_discovery: launch.receipt.trust.starts_with("pinned:")
+        allow_agent_skill_discovery: launch.receipt.is_pinned()
             && crate::origin_app::is_first_party_registry_receipt(&launch.receipt),
         install_source: None,
         step_log: None,

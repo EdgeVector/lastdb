@@ -39,3 +39,11 @@ name = "portable-format-vectors"
 path = "src/bin/portable_format_vectors.rs"
 test = false
 bench = false
+
+# Checks the install receipt against its sample vectors (`vectors/receipt.json`). The Contract
+# documents job of ci-required runs it.
+[[bin]]
+name = "portable-receipt-vectors"
+path = "src/bin/portable_receipt_vectors.rs"
+test = false
+bench = false

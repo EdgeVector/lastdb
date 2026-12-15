@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use super::managed::{activate, app_root, lock, receipt, ManagedAppReceiptFile, ReceiptExt};
+use super::managed::{activate, app_root, lock, receipt, InstallReceipt, ReceiptExt};
 use super::managed_manifest::{InstallPlan, InstallPlanExt as _};
 use super::{str_err, RECEIPT_FILE};
 
@@ -23,7 +23,7 @@ pub(crate) fn record_rejected_source(app: &str, sha: &str) -> Result<(), String>
     .map_err(str_err)
 }
 
-pub fn rollback(app: &str, home: &Path) -> Result<ManagedAppReceiptFile, String> {
+pub fn rollback(app: &str, home: &Path) -> Result<InstallReceipt, String> {
     let _set_lock = super::dependency_state::lock()?;
     super::dependency_transaction::recover(home)?;
     let root = app_root(app)?;
@@ -43,7 +43,7 @@ pub(crate) fn rollback_if_safe(
     home: &Path,
     revocations: &[super::SignedAppRevocation],
     rotations: &[super::SignedAppKeyRotation],
-) -> Result<ManagedAppReceiptFile, String> {
+) -> Result<InstallReceipt, String> {
     let _set_lock = super::dependency_state::lock()?;
     super::dependency_transaction::recover(home)?;
     let root = app_root(app)?;
@@ -72,7 +72,7 @@ fn deactivate_active_app(
     root: &Path,
     home: &Path,
     app: &str,
-) -> Result<(ManagedAppReceiptFile, bool), String> {
+) -> Result<(InstallReceipt, bool), String> {
     let mut cur = receipt(&root.join("current"))?;
     if cur.inactive {
         return Ok((cur, false));
@@ -116,7 +116,7 @@ pub(crate) fn deactivate_revoked(
     app: &str,
     home: &Path,
     revocation: &super::SignedAppRevocation,
-) -> Result<ManagedAppReceiptFile, String> {
+) -> Result<InstallReceipt, String> {
     let _set_lock = super::dependency_state::lock()?;
     super::dependency_transaction::recover(home)?;
     let root = app_root(app)?;
@@ -144,7 +144,7 @@ pub(crate) fn deactivate_revoked(
     eprintln!(
         "warning: deactivated compromised app '{}' ({} {}): matched signed revocation for {} '{}' (revoked_at={}, signer_key={}{reason_note})",
         app,
-        cur.version,
+        cur.app_version,
         cur.sha,
         revocation.statement.target.target_type.as_str(),
         clean_target,
@@ -158,7 +158,7 @@ pub(crate) fn deactivate_dependent(
     app: &str,
     home: &Path,
     broken_dep: &str,
-) -> Result<ManagedAppReceiptFile, String> {
+) -> Result<InstallReceipt, String> {
     let _set_lock = super::dependency_state::lock()?;
     super::dependency_transaction::recover(home)?;
     let root = app_root(app)?;
@@ -167,13 +167,13 @@ pub(crate) fn deactivate_dependent(
     if changed {
         eprintln!(
             "warning: deactivated dependent app '{app}' ({} {}) because required dependency '{broken_dep}' is no longer active",
-            cur.version, cur.sha
+            cur.app_version, cur.sha
         );
     }
     Ok(cur)
 }
 
-pub(super) fn restore_previous(root: &Path, home: &Path) -> Result<ManagedAppReceiptFile, String> {
+pub(super) fn restore_previous(root: &Path, home: &Path) -> Result<InstallReceipt, String> {
     let target = fs::canonicalize(root.join("previous")).map_err(str_err)?;
     let versions_dir =
         fs::canonicalize(root.join(disk_format::layout::MANAGED_VERSIONS_DIR)).map_err(str_err)?;
@@ -208,7 +208,7 @@ pub(crate) fn prune(root: &Path) -> Result<(), String> {
     for e in fs::read_dir(root.join(disk_format::layout::MANAGED_VERSIONS_DIR)).map_err(str_err)? {
         let p = e.map_err(str_err)?.path();
         if let Ok(r) = receipt(&p) {
-            versions.push((r.installed_at, p));
+            versions.push((r.installed_at_ms, p));
         }
     }
     versions.sort_by(|a, b| b.0.cmp(&a.0));

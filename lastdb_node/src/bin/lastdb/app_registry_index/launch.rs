@@ -3,13 +3,13 @@
 
 use std::path::PathBuf;
 
-use super::managed::{self, ManagedAppReceiptFile};
+use super::managed::{self, InstallReceipt};
 use super::managed_manifest::{InstallPlan, InstallPlanExt as _};
 use super::{str_err, valid_app_id};
 
 /// One command of one installed app.
 pub struct Launch {
-    pub receipt: ManagedAppReceiptFile,
+    pub receipt: InstallReceipt,
     /// The program the command runs, inside the active version.
     pub program: PathBuf,
 }

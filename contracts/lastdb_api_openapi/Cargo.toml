@@ -10,7 +10,7 @@ description = "Dev-only OpenAPI generator for the lastdb_api snapshots. Not a pu
 
 [dependencies]
 # The documents that CLI outputs embed: install receipts and signed registry documents.
-disk_format = { path = "../disk_format", features = ["schema"] }
+portable_formats = { path = "../portable_formats", features = ["schema"] }
 lastdb_api = { path = "../lastdb_api", features = ["schema"] }
 lastdb_cloud_api = { path = "../lastdb_cloud_api", features = ["schema"] }
 openapi_emit = { path = "../openapi_emit" }
