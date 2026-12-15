@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 
+from pause_resume_relay import audit as routes_audit
 from personal_proof_nodes import wait
 from record_runs import require
 
@@ -116,7 +117,10 @@ def cli_text(device, arguments):
 
 
 def audit(args, relay):
-    """What the relay stores, as the product's own frame reader says it (`entry_audit disk`)."""
+    """What the relay stores, as the product's own frame reader says it (`entry_audit disk`). A relay whose
+    disk this script cannot read is read through its routes (`pause_resume_relay.py`)."""
+    if relay.deployed:
+        return routes_audit(args, relay)
     done = subprocess.run([str(args.entry_audit), "disk", str(relay.data)], capture_output=True, text=True,
                           timeout=300, check=False)
     require(done.returncode == 0, f"entry_audit disk failed: {done.stderr[-1500:]}")

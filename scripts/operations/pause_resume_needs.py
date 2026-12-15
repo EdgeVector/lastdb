@@ -1,17 +1,23 @@
 """Part `needs` of the pause and resume proof (`pause_resume_proof.py`): a known label that needs a newer LastDB."""
 import time
 
+from pause_resume_relay import read_back, watch
 from pause_resume_steps import (
     SETTLE_SECONDS, ask_to_raise_needs, needs_upgrade, newer_on_relay, own_version, refused_write, start_on,
     stream_versions, upgrade_message)
+from personal_proof_deployed_trim import node_hex
 from personal_proof_nodes import ALPHA, BETA, FIELDS, SCHEMAS, converged, create, expect, wait
 from personal_proof_status import status_lines
 from record_runs import definition, require, system_seed
+from shared_proof_relay import enroll_publisher
 
 def prove_needs(args, relay, a, b):
     report, state = {}, {}
     phrase = a.init()
     a.start()
+    # A deployed relay: A connects its account as the DEV journey's publisher does (a loopback relay needs none).
+    enroll_publisher(a)
+    watch(relay, a.database, [(a, node_hex(a))])
     for schema in SCHEMAS:
         system_seed(a.node, definition(schema, "Hash", FIELDS, description_prefix="Pause proof "))
     a.write([create(ALPHA, "before-1", "one"), create(BETA, "before-2", "one")])
@@ -40,6 +46,10 @@ def prove_needs(args, relay, a, b):
     report["newer_entry"] = first
     print(f"2. A signed {label}, a label every build knows, at entry {seq} as one that needs LastDB {newer}; "
           "the relay (normal build) stores it and does not read its body", flush=True)
+    if relay.deployed:
+        # The id A gave the frame at `seq` is the previous-entry hash A signed into its next entry.
+        report["read_back"] = read_back(first, first["next_names"], "A (in the next entry it signed)")
+        print(f"   read back: {report['read_back']}", flush=True)
 
     # 3. B waits at the entry and names the version it needs and its own.
     shown = wait("B to say needs_upgrade", lambda: needs_upgrade(b.node, b.database))

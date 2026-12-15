@@ -54,12 +54,21 @@ Part `needs` (an entry of a label every build knows says it needs a newer LastDB
 6. B's home starts on the proof build, whose version is the one the entry needs. With no other command
    it applies everything and equals A, and a local write on B succeeds and reaches A.
 
+With `--relay-url` in place of `--relay-bin` the same parts run against a relay this script does not start:
+LastDB Cloud DEV (lastdb-infra runs it there), or a reference relay the workflow started. What the relay
+stores is then read through its routes only (`pause_resume_relay.py`): the frame of the entry the nodes wait
+at is read back and its id compared with the one its signer gave it. A node that makes a database connects
+its account first (`cloud connect --dev`), as the daily DEV journey's publisher does. Step 5 of part
+`owner` then reads that nothing was trimmed from the floors of the streams, as a deployed relay's request
+log cannot be read. At the end the owner snapshots and sweeps, so the relay keeps only the newest snapshot.
+
 This script starts programs, calls commands and compares what they print. It reads and writes no
 format bytes and holds no definition of the format. The label comes from the proof build, which takes it
 from the contract crate and writes it beside the entry it signed. What the relay stores is read by the
 product's own frame reader (`entry_audit`), and what a node waits at is read from its status.
 """
 import argparse
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -72,16 +81,33 @@ sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from personal_proof_nodes import (  # noqa: E402
     ALPHA, BETA, FIELDS, SCHEMAS, DeployedRelay, Device, Relay, converged, create, expect, wait)
 from pause_resume_needs import prove_needs  # noqa: E402
+from pause_resume_relay import keep_reading, read_back, sweep, watch  # noqa: E402
 from pause_resume_steps import (  # noqa: E402
     SETTLE_SECONDS, ask_for_future_entry, audit, cli_text, needs_upgrade, own_version, refused_write, start_on,
     stream_last, unknown_on_relay, upgrade_message)
+from personal_proof_deployed_trim import node_hex  # noqa: E402
 from personal_proof_status import status_lines  # noqa: E402
 from record_runs import definition, require, system_seed  # noqa: E402
+from shared_proof_relay import enroll_publisher, signer  # noqa: E402
+
+def served(args, relay, database, device, seq, signed_hash, whose):
+    """On a relay read through its routes: the entry `seq` of `device`'s stream as the relay serves it is
+    the frame its signer signed, byte for byte. Prints and returns the line that says so."""
+    held = [one for one in audit(args, relay)["not_understood"]
+            if one["database_id"] == database and one["device_id"] == device and one["seq"] == seq]
+    require(len(held) == 1, f"the relay serves {held!r} at entry {seq}")
+    line = read_back(held[0], signed_hash, whose)
+    print(f"   read back: {line}", flush=True)
+    return line
+
 
 def prove_owner(args, relay, a, b):
     report, state = {}, {}
     phrase = a.init()
     a.start()
+    # A deployed relay: A connects its account as the DEV journey's publisher does (a loopback relay needs none).
+    enroll_publisher(a)
+    watch(relay, a.database, [(a, node_hex(a))])
     for schema in SCHEMAS:
         system_seed(a.node, definition(schema, "Hash", FIELDS, description_prefix="Pause proof "))
     a.write([create(ALPHA, "before-1", "one"), create(ALPHA, "before-2", "one"), create(BETA, "before-3", "one")])
@@ -109,6 +135,9 @@ def prove_owner(args, relay, a, b):
                                "entries_of_a_after_it": stream["last"] - seq}
     print(f"2. A signed {label} at entry {seq} and wrote {stream['last'] - seq} entries after it; "
           "the relay (normal build) stores them", flush=True)
+    if relay.deployed:
+        report["read_back"] = served(args, relay, a.database, a.device_id(), seq, signed["entry_hash"],
+                                     "A (the proof build)")
 
     # 3. B waits at the entry and says so.
     shown = wait("B to say needs_upgrade", lambda: needs_upgrade(b.node, b.database))
@@ -150,14 +179,18 @@ def prove_owner(args, relay, a, b):
     time.sleep(SETTLE_SECONDS)
     held = audit(args, relay)
     require(not held["snapshots"], f"the relay holds a snapshot entry: {held['snapshots']!r}")
-    trims = relay.requests_since(0, "log/trim")
+    # A deployed relay's request log cannot be read: there, that no trim happened is read from the floors
+    # alone, which `log/read` finds (an entry at or below the floor answers 410).
+    trims = [] if relay.deployed else relay.requests_since(0, "log/trim")
     require(not trims, f"the relay got a trim: {trims!r}")
     floors = {one["device_id"]: one["floor"] for one in held["streams"]}
     require(not any(floors.values()), f"a stream of the relay was trimmed: {floors!r}")
     report["refused"] = {"snapshot": said.strip().splitlines()[-1], "sweep": swept.strip().splitlines()[-1]}
-    report["relay"] = {"snapshot_entries": 0, "trim_requests": 0, "streams": len(held["streams"])}
+    report["relay"] = {"snapshot_entries": 0, "streams": len(held["streams"]), "floors": floors,
+                       **({} if relay.deployed else {"trim_requests": 0})}
     print("5. B refused a snapshot request and a sweep request with the reason; the relay holds no snapshot "
-          "entry and got no trim", flush=True)
+          + ("entry and no stream of it was trimmed (every floor is 0, read through log/read)" if relay.deployed
+             else "entry and got no trim"), flush=True)
 
     # 6. The frame is in B's home: with no relay in reach, B still says where it waits.
     b.point_at(DeployedRelay.OFFLINE_URL)
@@ -206,9 +239,12 @@ def prove_member(args, relay, out):
 
     owner, v, w = member("publisher-org", args.daemon), member("writer-v", args.daemon), member("writer-w", args.proof_daemon)
     nodes = (owner, v, w)
+    reading = ExitStack()
     try:
         for node in nodes:
             node.start()
+        # A deployed relay: the owner connects its account as the DEV journey's publisher does.
+        enroll_publisher(owner)
         owner.db = owner.act(action="create", name="organization")["database"]["id"]
         schema = shared_definition(SCHEMA, "Hash", ["id", "note"], description_prefix="Pause proof ")
         schema.pop("source", None)
@@ -218,6 +254,8 @@ def prove_member(args, relay, out):
         join(owner, w, "write")
         applied(plain(w, "w-before", "before", w.db))
         converge((owner, v), "w-before", "before", w.key, w.key)
+        watch(relay, owner.db, [(signer(w, owner.db), w.key)])
+        reading.enter_context(keep_reading(relay, [lambda node=node: node.row("seed") for node in nodes]))
         print("1. an owner and a writer V (normal build) and a writer W (proof build) share a database", flush=True)
 
         signed = ask_for_future_entry(w.node.home, w.db)
@@ -229,6 +267,8 @@ def prove_member(args, relay, out):
         require(stream["node_key"] == w.key, f"the unknown entry is on a stream of {stream['node_key']}, not of W")
         print(f"2. W signed {label} at entry {seq} of its stream and wrote one more record; the relay "
               "(normal build) stores them", flush=True)
+        read = (served(args, relay, owner.db, device, seq, signed["entry_hash"], "W (the proof build)")
+                if relay.deployed else None)
 
         shown = wait("the owner to say needs_upgrade for W's stream", lambda: needs_upgrade(owner.node, owner.db))
         newer = shown.get("needs")
@@ -257,8 +297,12 @@ def prove_member(args, relay, out):
         require(resumed_as == newer, f"the entry needed LastDB {newer}; the build that resumed is {resumed_as}")
         print("4. the owner's home started on the proof build and holds W's later record with no other command",
               flush=True)
-        return {"unknown_entry": {"label": label, "seq": seq, "entry_hash": signed["entry_hash"]},
-                "needs_upgrade": shown}
+        found = {"unknown_entry": {"label": label, "seq": seq, "entry_hash": signed["entry_hash"]},
+                 "needs_upgrade": shown}
+        if relay.deployed:
+            found["read_back"] = read
+            sweep(owner, owner.db)
+        return found
     except Exception:
         for node in nodes:
             print(f"{node.name} needs_upgrade: {needs_upgrade(node.node, owner.db) if owner.db else None!r}", file=sys.stderr)
@@ -268,6 +312,7 @@ def prove_member(args, relay, out):
             print("\n".join([line for line in log if "WARN" in line or "ERROR" in line][-25:]), file=sys.stderr)
         raise
     finally:
+        reading.close()
         for node in nodes:
             try:
                 node.node.close()
@@ -277,8 +322,12 @@ def prove_member(args, relay, out):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    for name in ("daemon", "cli", "proof-daemon", "relay-bin", "entry-audit", "revision"):
+    for name in ("daemon", "cli", "proof-daemon", "entry-audit", "revision"):
         parser.add_argument(f"--{name}", required=True)
+    where = parser.add_mutually_exclusive_group(required=True)
+    where.add_argument("--relay-bin", help="run a reference_relay of this binary and read its disk")
+    where.add_argument("--relay-url", help="use the relay at this origin (LastDB Cloud DEV, or a relay the "
+                       "workflow started) and read what it stores through its routes only")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--part", required=True, choices=("owner", "member", "needs"))
     args = parser.parse_args()
@@ -286,8 +335,9 @@ def main():
         raise SystemExit("this product operation requires an isolated CI runner")
     args.output.mkdir(parents=True, exist_ok=True)
     devices = []
-    relay = Relay(Path(args.relay_bin), args.output)
-    relay.start()
+    relay = DeployedRelay(args.relay_url) if args.relay_url else Relay(Path(args.relay_bin), args.output)
+    if not relay.deployed:
+        relay.start()
     try:
         if args.part in ("owner", "needs"):
             a = Device("device-a", SimpleNamespace(daemon=args.proof_daemon, cli=args.cli, revision=args.revision),
@@ -295,11 +345,15 @@ def main():
             b = Device("device-b", SimpleNamespace(daemon=args.daemon, cli=args.cli, revision=args.revision),
                        args.output, relay)
             devices = [a, b]
-            report = (prove_owner if args.part == "owner" else prove_needs)(args, relay, a, b)
+            with keep_reading(relay, [a.snapshot, b.snapshot]):
+                report = (prove_owner if args.part == "owner" else prove_needs)(args, relay, a, b)
         else:
             report = prove_member(args, relay, args.output)
         (args.output / "summary.json").write_text(json.dumps(report, indent=2))
-        print(f"Pause and resume proof passed (part {args.part})", flush=True)
+        where = f"the relay at {relay.url}, read through its routes" if relay.deployed else "a reference relay"
+        print(f"Pause and resume proof passed (part {args.part}, against {where})", flush=True)
+        if relay.deployed and devices:
+            sweep(devices[0])
     except Exception as error:  # noqa: BLE001 the failure is printed with its evidence, then raised
         print(f"FAILED: {error}", file=sys.stderr)
         for device in devices:
@@ -313,7 +367,8 @@ def main():
                 device.node.close()
             except Exception as error:  # noqa: BLE001
                 print(f"{device.name}: cleanup failed: {error}", file=sys.stderr)
-        relay.stop()
+        if not relay.deployed:
+            relay.stop()
 
 
 if __name__ == "__main__":
