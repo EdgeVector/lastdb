@@ -12,7 +12,13 @@
 //! phone deletes the mailbox object when it commits. When the code expires
 //! untaken, the CLI deletes the object.
 //!
-//! The phone side ([`scan`], then `poll` and `commit`) needsuse std::path::Path;
+//! The phone side ([`scan`], then `poll` and `commit`) needs no flag: the shipping phone
+//! app pairs this way.
+//!
+//! Pairing is a plain copy of this node's identity. The phone gets the full
+//! seed and keeps it with no time limit; nothing deletes the phone's copy.
+
+use std::path::Path;
 
 use encrypted_mailbox::{require_x25519_key, Hex32, ObjectAddress};
 use portable_formats::pairing::{PairOffer, FINGERPRINT_BYTES, OFFER_TTL_MS};

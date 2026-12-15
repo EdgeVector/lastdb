@@ -281,7 +281,7 @@ Linux runner and runs both proofs. `embedded_proof`: one device writes a
 record, and a second device of the same identity is behind the relay's trim.
 In-process catch-up installs the snapshot, and the other device's record is
 readable. `social_proof`: a new node returns its recovery phrase, creates
-Family and Friends from the phone sample setup (`lastdb_ffi/fixtures/phone-sample-v1.json`), writes a photo and a post, and
+Family and Friends from the phone sample setup (`lastdb_ffi/fixtures/phone-setup-v1.json`), writes a photo and a post, and
 restores a fresh home from the phrase. An open with no relay writes no
 device id until `deviceId`, which stores `log-sync/device-id`; the restored
 home stores a different id. The phrase is never printed. Neither proof sleeps.

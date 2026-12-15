@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 
 type AnyJson = Value; // People invite mailbox payload (contract open JSON)
 
-const SETUP: &[u8] = include_bytes!("../../fixtures/phone-sample-v1.json");
+const SETUP: &[u8] = include_bytes!("../../fixtures/phone-setup-v1.json");
 const APP: &str = "people";
 const INVITE: &str = "sample-invite-v1";
 const ACCEPT: &str = "sample-accept-v1";

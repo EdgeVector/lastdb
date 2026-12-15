@@ -14,7 +14,7 @@ use lastdb_ffi::{restore_from_recovery_phrase, AttachedBytes, Node, RecordWrite}
 const PHOTO_HASH: &str = "3b2f8b8022c71a82ee5a376fe6389489dfc35c669a5d6d1872ae05d0447dab14";
 const POST_KEY: &str = "post-1";
 const TURNS: u32 = 40;
-const SETUP: &[u8] = include_bytes!("../../../fixtures/phone-sample-v1.json");
+const SETUP: &[u8] = include_bytes!("../../../fixtures/phone-setup-v1.json");
 const RESERVED_SETUP: &[u8] =
     br#"[{"app_id":"lastdb:core:pairing","schema":{"name":"lastdb:core:pairing/Item"}}]"#;
 
