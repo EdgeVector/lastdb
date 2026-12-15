@@ -17,7 +17,7 @@ pub(super) async fn decline(
     mut others: Vec<DeviceHead>,
 ) -> Result<(), String> {
     let hash = proposal.id();
-    let cites = [(hash, proposal.header().time)];
+    let cites = [(hash, proposal.header().time_ms)];
     let signing_key = &target.identity.signing_key;
     author_owner(target, &cites, std::slice::from_ref(proposal), move |ctx| {
         if let Some(own) = ctx.stream_head {

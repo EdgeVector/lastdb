@@ -165,9 +165,9 @@ def relay_entries(relay_data, database_id):
     paths = sorted(Path(relay_data).rglob("*")) if relay_data and database_id else []
     entries = [entry for path in paths if path.is_file() and database_id in str(path)
                for entry in iter_entries(path.read_bytes())]
-    return ["  {} seq={} signer={:.8} stream={:.8} time={}".format(
+    return ["  {} seq={} signer={:.8} stream={:.8} time_ms={}".format(
         entry.get("kind"), entry.get("seq"), str(entry.get("signer")), str(entry.get("stream")),
-        entry.get("time")) for entry in entries] or ["  (none)"]
+        entry.get("time_ms")) for entry in entries] or ["  (none)"]
 
 
 def dump(members, proposals, relay_data=None):

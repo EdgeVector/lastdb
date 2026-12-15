@@ -1,7 +1,7 @@
 //! Which entries this build applies, and what the others need.
 
 use crate::entry::SignedEntry;
-use crate::versions::{reads, Version};
+use crate::versions::{reads, FeatureLevel};
 
 #[cfg(feature = "proof-future-label")]
 fn applied_extra_label(label: &str) -> bool {
@@ -17,7 +17,7 @@ const fn applied_extra_label(_label: &str) -> bool {
 
 impl SignedEntry {
     /// True when this build applies the entry: it is of one of the six log labels and needs
-    /// no newer LastDB than this build. `false` for a frame of a label this build does not
+    /// no higher feature level than this build's. `false` for a frame of a label this build does not
     /// know and for one that needs a newer LastDB. A holder keeps such a frame and applies
     /// nothing at or after it on its stream until a build that understands it reads it.
     #[must_use]
@@ -39,11 +39,10 @@ impl SignedEntry {
         }
     }
 
-    /// The LastDB version the entry needs, when that is newer than this build: the version to
-    /// name when the holder says "upgrade LastDB". `None` for an entry this build is new
-    /// enough for.
+    /// The feature level the entry needs, when that is above this build's: the level to name
+    /// when the holder says "upgrade LastDB". `None` for an entry this build is new enough for.
     #[must_use]
-    pub fn needs_newer(&self) -> Option<Version> {
+    pub fn needs_newer(&self) -> Option<FeatureLevel> {
         let needs = self.header().needs;
         (!reads(needs)).then_some(needs)
     }

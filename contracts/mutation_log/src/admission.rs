@@ -28,6 +28,9 @@
 //!   stream are checked as for every entry; its body is not read. A caller with no `write`
 //!   grant is refused, as for a direct entry. Older devices read the frame from the relay and
 //!   pause at it, so the relay must store it.
+//! - A frame of a format this build does not know (`crate::FrameError::UnknownFormat`) cannot be
+//!   verified or placed in a stream, so it never reaches [`admit`]: a relay refuses it when it
+//!   reads the request.
 
 use crate::auth::check_grant;
 use crate::entry::SignedEntry;

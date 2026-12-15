@@ -354,7 +354,7 @@ async fn restored_clock_floor(
         .map(|grant| clamp_remote(grant.position.time, true))
         .max()
         .unwrap_or(0);
-    let creation_floor = clamp_remote(ctx.creation_entry.header().time, true);
+    let creation_floor = clamp_remote(ctx.creation_entry.header().time_ms, true);
     Ok((
         through_floor
             .max(grant_floor)

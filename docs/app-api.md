@@ -656,7 +656,7 @@ Each code has one HTTP status:
 - `needs_upgrade`: the database holds a change of its owner that this LastDB does not
   understand, so this device refuses every write to it until LastDB is upgraded. Reads
   go on. The message names what is not understood and, when the change says so, the version
-  it needs ("needs LastDB 0.25.0 or newer; this is 0.24.0"). Not retryable.
+  it needs ("needs protocol level 2; this LastDB reads up to level 1"). Not retryable.
 - `upgrading`: a prepare-stop upgrade hold is set. `birth_pending`: a joined
   database's birth has not arrived from the relay.
 - An unknown path answers 404 `not_found`. A known path with another method, and

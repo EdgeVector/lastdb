@@ -11,12 +11,12 @@
 //! stream, before its send step, removes the file and writes
 //! `proof-future-entry.done` with the sequence number and the id of the entry.
 //!
-//! A proof build is also one minor version above the same source built without the feature
-//! (`mutation_log::THIS_BUILD`). When the file `log-sync/<database id>/proof-raise-needs` is in
-//! the home, the next sync turn makes this process sign every later record write (`log.data`,
-//! a label every build knows) as one that needs this build's version, and writes
-//! `proof-raise-needs.done` with that version: a change of a known label that an older LastDB
-//! must wait at. It stays so until the process ends.
+//! A proof build also reads one protocol feature level above a release (`mutation_log::THIS_LEVEL`,
+//! the level of `mutation_log::Feature::ProofFuture`). When the file
+//! `log-sync/<database id>/proof-raise-needs` is in the home, the next sync turn makes this
+//! process sign every later record write (`log.data`, a label every build knows) as one that
+//! needs that level, and writes `proof-raise-needs.done` with it: a change of a known label that
+//! a release must wait at. It stays so until the process ends.
 //!
 //! While the file `log-sync/<database id>/proof-snapshot-layout` is in the home, a snapshot of
 //! that database names a `layout` marker of the next layout number in place of the store's own,
@@ -77,8 +77,8 @@ pub(super) async fn author_if_asked(host: &Host, database_id: &str) {
     let folder = folder(host, database_id);
     if folder.join(RAISE).is_file() && !folder.join(RAISED).is_file() {
         crate::database_author::proof_raise_needs();
-        // A version: no character of it needs a JSON escape.
-        let said = format!("{{\"needs\":\"{}\"}}", mutation_log::THIS_BUILD);
+        // A number: no character of it needs a JSON escape.
+        let said = format!("{{\"needs\":\"{}\"}}", mutation_log::THIS_LEVEL);
         let _ = std::fs::write(folder.join(RAISED), said);
         tracing::info!(
             target: "lastdbd::log_sync",

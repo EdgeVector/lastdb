@@ -62,7 +62,7 @@ impl BookGrant {
             entry_id,
             position,
             seq: Some(header.seq),
-            time: Some(header.time),
+            time: Some(header.time_ms),
             body,
         }
     }

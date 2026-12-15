@@ -9,8 +9,8 @@ use app_identity_crypto::SigningKey;
 use crate::entry::SignedEntry;
 use crate::unified::{sign_labelled, verify_labelled, FrameError};
 
-/// The bytes of the signer before the signature of a frame.
-const SIGNER_BYTES: usize = 32;
+/// The bytes before the signature of a frame: the format byte and the signer.
+const SIGNER_BYTES: usize = 1 + 32;
 /// The bytes of the signature of a frame.
 const SIGNATURE_BYTES: usize = 64;
 /// The bytes after the role of a grant body: `until_ms(8) ‖ renew_until_ms(8)`.
@@ -103,4 +103,15 @@ pub fn under_label(
 ) -> Result<Vec<u8>, FrameError> {
     let read = verify_labelled(entry.frame())?;
     sign_labelled(key, label, read.bytes)
+}
+
+/// `frame` with its format byte replaced by `format`: a frame of a format this build does not
+/// know. It reads as [`FrameError::UnknownFormat`].
+#[must_use]
+pub fn with_format(frame: &[u8], format: u8) -> Vec<u8> {
+    let mut changed = frame.to_vec();
+    if let Some(byte) = changed.first_mut() {
+        *byte = format;
+    }
+    changed
 }

@@ -12,7 +12,7 @@
 
 use crate::auth::{authorize_data, check_grant};
 use crate::entry::SignedEntry;
-use crate::frame::CREATION_STREAM;
+use crate::frame::{CREATION_STREAM, FIXED_STREAMS};
 use crate::grants::{AcceptedMeta, GrantState};
 use crate::ids::{DatabaseId, EntryId, NodeKey, SignerStream};
 use crate::kinds::EntryKind;
@@ -135,6 +135,15 @@ pub fn evaluate(entry: &SignedEntry, ctx: &AcceptContext<'_>) -> AcceptOutcome {
     if ctx.stream_paused {
         return reject(RejectReason::StreamFrozen);
     }
+    // The fixed streams are the owner's alone. The label of a frame on them is closed
+    // (`crate::FIXED_STREAMS`); a creation proves its owner by the database id.
+    if FIXED_STREAMS.iter().any(|(fixed, _)| *fixed == h.stream)
+        && ctx.owner.is_some_and(|owner| owner != h.signer)
+    {
+        return reject(RejectReason::Unauthorized(
+            "only the owner signs on the creation and snapshot streams",
+        ));
+    }
     if let Some(outcome) = check_chain(h.seq, h.prev, hash, ctx) {
         return outcome;
     }
@@ -147,10 +156,10 @@ pub fn evaluate(entry: &SignedEntry, ctx: &AcceptContext<'_>) -> AcceptOutcome {
     // the previous entry of the stream and every cited entry, and below the
     // far-future limit. Nothing else ties it to the entries before it.
     let at_least = lamport_floor(h.seq, ctx.stream_head, &h.seen, ctx);
-    if h.time < at_least || h.time >= TIME_LIMIT {
+    if h.time_ms < at_least || h.time_ms >= TIME_LIMIT {
         return reject(RejectReason::Lamport {
             at_least,
-            got: h.time,
+            got: h.time_ms,
         });
     }
     if let Some(reason) = check_auth(entry, ctx) {
@@ -299,7 +308,7 @@ pub fn stream_id_of(entry: &SignedEntry) -> SignerStream {
 pub fn position_of(entry: &SignedEntry) -> RecordPosition {
     let h = entry.header();
     RecordPosition {
-        time: h.time,
+        time: h.time_ms,
         signer: h.signer,
         stream: h.stream,
     }
