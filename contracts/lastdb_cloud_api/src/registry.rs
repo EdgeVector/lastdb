@@ -294,7 +294,11 @@ pub struct OwnerAppResponse {
     pub interfaces: Vec<OwnerAppInterface>,
     #[serde(default)]
     pub tarballs: Vec<OwnerAppTarball>,
-    #[serde(default)]
+    /// Rotations of this grammar; a member of another grammar is left out when read.
+    #[serde(
+        default,
+        deserialize_with = "crate::registry_rotation::readable_rotations"
+    )]
     pub key_rotations: Vec<KeyRotationRecord>,
     #[serde(default)]
     pub revocations: Vec<SignedAppRevocation>,

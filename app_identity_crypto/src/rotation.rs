@@ -231,17 +231,16 @@ fn build_rotation_edges<'a>(
 /// Verified key rotations of a list. A rotation that does not verify is skipped; two different
 /// rotations of one app with the same version refuse the list.
 pub(crate) fn read_rotations(
-    records: Vec<serde_json::Value>,
+    records: Vec<lastdb_cloud_api::decode::Readable<KeyRotationRecord>>,
     skipped: &mut usize,
 ) -> Result<Vec<SignedAppKeyRotation>, String> {
     let mut key_rotations = Vec::with_capacity(records.len());
     let mut rotation_versions: HashMap<(String, u64), SignedAppKeyRotation> = HashMap::new();
     for record in records {
-        let record = serde_json::from_value::<KeyRotationRecord>(record);
-        let Ok(rotation) = record
-            .map_err(|e| e.to_string())
-            .and_then(|r| verify_key_rotation(&r))
-        else {
+        let record = record
+            .into_read()
+            .ok_or_else(|| "key rotation does not parse".to_owned());
+        let Ok(rotation) = record.and_then(|r| verify_key_rotation(&r)) else {
             *skipped += 1;
             continue;
         };

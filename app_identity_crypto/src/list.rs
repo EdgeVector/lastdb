@@ -12,10 +12,12 @@ use crate::{
     verify_detached_index_signature, verify_index_envelope, verify_revocation,
     SignedAppKeyRotation, VerifyingKey, LIST_CHANNELS, MAX_LIST_BYTES,
 };
+use lastdb_cloud_api::decode::Readable;
+use lastdb_cloud_api::registry::{
+    KeyRotationRecord, ReleaseListEntry, MAX_LIST_APPS, MAX_LIST_RELEASES,
+};
 pub use lastdb_cloud_api::registry::{RegistryTarballMeta, SignedAppRevocation, LIST_KIND};
-use lastdb_cloud_api::registry::{MAX_LIST_APPS, MAX_LIST_RELEASES};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 
 /// One verified app release: its signed statement with the list's unsigned row data.
@@ -71,15 +73,15 @@ struct ListDocMembers {
     expires_at: String,
     environment: String,
     seq: u64,
-    apps: Vec<Value>,
+    apps: Vec<Readable<ReleaseListEntry>>,
     #[serde(default)]
-    releases: Vec<Value>,
+    releases: Vec<Readable<ReleaseListEntry>>,
     #[serde(default)]
-    tarballs: BTreeMap<String, Value>,
+    tarballs: BTreeMap<String, Readable<RegistryTarballMeta>>,
     #[serde(default)]
     revocations: Vec<SignedAppRevocation>,
     #[serde(default)]
-    key_rotations: Vec<Value>,
+    key_rotations: Vec<Readable<KeyRotationRecord>>,
 }
 
 /// Authenticate exact list bytes against a detached signature, then read the list.
@@ -195,11 +197,11 @@ fn validate_and_decode_list(
     check_release_identities(&apps, &releases)?;
     let mut tarballs = BTreeMap::new();
     for (key, meta) in doc.tarballs {
-        match serde_json::from_value::<RegistryTarballMeta>(meta) {
-            Ok(meta) => {
+        match meta {
+            Readable::Read(meta) => {
                 tarballs.insert(key, meta);
             }
-            Err(_) => skipped += 1,
+            Readable::Unreadable => skipped += 1,
         }
     }
     let tarballs = decode_tarballs(&tarballs, &apps, &releases, &mut skipped);

@@ -2,11 +2,11 @@
 
 use crate::{list_compat::validate_entry_fields, verify_labeled, SigningKey};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use lastdb_cloud_api::decode::Readable;
 use lastdb_cloud_api::registry::{
     AppReleaseStatement, PublishAppRequest, ReleaseListEntry, VerifiedListEntry as ListEntry,
     APP_RELEASE_KIND,
 };
-use serde_json::Value;
 
 /// Largest app release statement a reader decodes (64 KiB).
 pub const MAX_RELEASE_STATEMENT_BYTES: usize = 65_536;
@@ -108,14 +108,16 @@ fn read_entry(wire: &ReleaseListEntry) -> Result<ListEntry, String> {
 }
 
 pub(crate) fn read_entries(
-    wire: Vec<Value>,
+    wire: Vec<Readable<ReleaseListEntry>>,
     channel: &str,
     api_version: u32,
     skipped: &mut usize,
 ) -> Vec<ListEntry> {
     let mut out = Vec::with_capacity(wire.len());
     for row in wire {
-        let row = serde_json::from_value::<ReleaseListEntry>(row).map_err(|e| e.to_string());
+        let row = row
+            .into_read()
+            .ok_or_else(|| "list entry does not parse".to_owned());
         match row.and_then(|row| read_entry(&row)).and_then(|entry| {
             validate_entry_fields(&entry, channel, api_version)?;
             Ok(entry)

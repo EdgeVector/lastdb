@@ -57,3 +57,19 @@ pub struct RotateAppKeyResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotated_at: Option<String>,
 }
+
+/// Read a list of key rotations and leave out each member that is not a [`KeyRotationRecord`],
+/// such as a rotation of the earlier grammar that the owner reply at `/v1/apps/{app_id}` still
+/// carries for released builds.
+pub(crate) fn readable_rotations<'de, D>(
+    deserializer: D,
+) -> Result<Vec<KeyRotationRecord>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let members = Vec::<crate::decode::Readable<KeyRotationRecord>>::deserialize(deserializer)?;
+    Ok(members
+        .into_iter()
+        .filter_map(crate::decode::Readable::into_read)
+        .collect())
+}

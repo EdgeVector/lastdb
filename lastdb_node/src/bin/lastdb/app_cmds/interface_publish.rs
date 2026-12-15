@@ -272,7 +272,7 @@ pub(super) fn build_publish_payload_steps(
                     }
                     .to_owned(),
                 ),
-                dependencies: super::publish_links::manifest_dependencies(&m)?,
+                dependencies: Some(super::publish_links::manifest_dependencies(&m)?),
                 indexers,
                 indexer,
                 description: Some(m.metadata.description.clone()),
