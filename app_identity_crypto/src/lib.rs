@@ -15,6 +15,7 @@ mod dependencies;
 mod envelope;
 mod list;
 mod list_compat;
+mod list_entry;
 mod revocation;
 mod rotation;
 mod tarball;

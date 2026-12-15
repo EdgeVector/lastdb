@@ -36,5 +36,6 @@ mod registry_revocation;
 mod registry_rotation;
 mod registry_statements;
 pub mod registry_tarball;
+mod registry_verified;
 pub mod route;
 pub mod scalar;

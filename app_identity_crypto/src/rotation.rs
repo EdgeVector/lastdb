@@ -227,3 +227,36 @@ fn build_rotation_edges<'a>(
     }
     edges
 }
+
+/// Verified key rotations of a list. A rotation that does not verify is skipped; two different
+/// rotations of one app with the same version refuse the list.
+pub(crate) fn read_rotations(
+    records: Vec<serde_json::Value>,
+    skipped: &mut usize,
+) -> Result<Vec<SignedAppKeyRotation>, String> {
+    let mut key_rotations = Vec::with_capacity(records.len());
+    let mut rotation_versions: HashMap<(String, u64), SignedAppKeyRotation> = HashMap::new();
+    for record in records {
+        let record = serde_json::from_value::<KeyRotationRecord>(record);
+        let Ok(rotation) = record
+            .map_err(|e| e.to_string())
+            .and_then(|r| verify_key_rotation(&r))
+        else {
+            *skipped += 1;
+            continue;
+        };
+        let slot = (rotation.app_id.clone(), rotation.version);
+        if let Some(seen) = rotation_versions.get(&slot) {
+            if seen != &rotation {
+                return Err(format!(
+                    "registry list has two key rotations of {} with version {}",
+                    rotation.app_id, rotation.version
+                ));
+            }
+            continue;
+        }
+        rotation_versions.insert(slot, rotation.clone());
+        key_rotations.push(rotation);
+    }
+    Ok(key_rotations)
+}
