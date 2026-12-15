@@ -263,6 +263,39 @@ pub fn load_interface_list(
         .map(|loaded| loaded.list)
 }
 
+/// Verified key rotations of a list. A rotation that does not verify is skipped; two different
+/// rotations of one app with the same version refuse the list.
+fn read_rotations(
+    records: Vec<Value>,
+    skipped: &mut usize,
+) -> Result<Vec<SignedAppKeyRotation>, String> {
+    let mut key_rotations = Vec::with_capacity(records.len());
+    let mut rotation_versions: HashMap<(String, u64), SignedAppKeyRotation> = HashMap::new();
+    for record in records {
+        let record = serde_json::from_value::<KeyRotationRecord>(record);
+        let Ok(rotation) = record
+            .map_err(|e| e.to_string())
+            .and_then(|r| verify_key_rotation(&r))
+        else {
+            *skipped += 1;
+            continue;
+        };
+        let slot = (rotation.app_id.clone(), rotation.version);
+        if let Some(seen) = rotation_versions.get(&slot) {
+            if seen != &rotation {
+                return Err(format!(
+                    "registry list has two key rotations of {} with version {}",
+                    rotation.app_id, rotation.version
+                ));
+            }
+            continue;
+        }
+        rotation_versions.insert(slot, rotation.clone());
+        key_rotations.push(rotation);
+    }
+    Ok(key_rotations)
+}
+
 fn validate_and_decode_list(
     doc: ListDocMembers,
     channel: &str,
@@ -291,30 +324,7 @@ fn validate_and_decode_list(
         ));
     }
     let mut skipped = 0;
-    let mut key_rotations = Vec::with_capacity(doc.key_rotations.len());
-    let mut rotation_versions: HashMap<(String, u64), SignedAppKeyRotation> = HashMap::new();
-    for record in doc.key_rotations {
-        let record = serde_json::from_value::<KeyRotationRecord>(record);
-        let Ok(rotation) = record
-            .map_err(|e| e.to_string())
-            .and_then(|r| verify_key_rotation(&r))
-        else {
-            skipped += 1;
-            continue;
-        };
-        let slot = (rotation.app_id.clone(), rotation.version);
-        if let Some(seen) = rotation_versions.get(&slot) {
-            if seen != &rotation {
-                return Err(format!(
-                    "registry list has two key rotations of {} with version {}",
-                    rotation.app_id, rotation.version
-                ));
-            }
-            continue;
-        }
-        rotation_versions.insert(slot, rotation.clone());
-        key_rotations.push(rotation);
-    }
+    let key_rotations = read_rotations(doc.key_rotations, &mut skipped)?;
     for revocation in &doc.revocations {
         verify_revocation(revocation, channel, api_version)?;
     }
