@@ -4,7 +4,7 @@
 The documents under `contracts/snapshots/` are build inputs: the SDK clients, the Python
 script contract module and the home format proofs read them. This check keeps them equal to
 what the crates generate. It does not hold a contract to its earlier shape: the version
-rules, the frozen command rule, the SDK release rule and the closed-record audit were
+rules, the frozen command rule and the closed-record audit were
 removed on 2026-12-14 for the clean-slate protocol.
 
 1. Every crate-generated file under `contracts/snapshots/` equals the crate output byte for
@@ -18,6 +18,7 @@ removed on 2026-12-14 for the clean-slate protocol.
    schema ids differ from the base commit, `HOME_FORMAT` is higher than at the base.
    `lastdb upgrade` refuses a build of another home format and leaves the home unchanged,
    so a changed stored shape never reaches a home through an upgrade.
+5. Changes to either SDK contract require fresh packages for both clients and their Rust types.
 """
 
 from __future__ import annotations
@@ -28,6 +29,8 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+
+from sdk_release import sync_release
 
 SNAP_DIR = Path("contracts/snapshots")
 SURFACE_SNAPSHOT = "lastdb-api-surface.json"
@@ -164,6 +167,11 @@ def main() -> int:
     matched = check_snapshot_equality(args.generated_dir)
     print("\n=== Home rule ===", flush=True)
     home_ok = check_home_rule(args.base)
+    try:
+        sync_release(args.base, write=False)
+    except (KeyError, ValueError, subprocess.CalledProcessError) as exc:
+        print(f"::error::SDK release: {exc}")
+        return 1
     surface_ok = run_gate(
         [sys.executable, "scripts/lints/api_surface.py", "--check", "--cli", str(args.generated_dir / CLI_LIST)],
         "Socket surface and command list are current",

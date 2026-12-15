@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Synchronize all 7 canonical contract snapshots and the socket surface snapshot.
+"""Synchronize the canonical contract snapshots and SDK release versions.
 
-The SDK clients and the Python script contract module are generated from the snapshots at
-build time and are not committed, so nothing else is written.
+An app or owner contract change prepares new package versions and lock entries.
+The generated clients stay out of Git.
 
 Usage:
   # Recommended (no local Cargo build, follows CLAUDE.md): download from a CI run
@@ -20,6 +20,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from sdk_release import sync_release
 
 ROOT = Path(__file__).resolve().parents[2]
 SNAP_DIR = ROOT / "contracts" / "snapshots"
@@ -84,11 +86,15 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--from-run", help="CI required GitHub Actions run ID containing contracts-snapshots-<id>")
     mode.add_argument("--local", action="store_true", help="regenerate snapshots via local cargo run")
+    mode.add_argument("--sdk-only", action="store_true", help="prepare versions from current sources and snapshots")
+    parser.add_argument("--base", default="origin/main", help="base to compare for the SDK release (default: origin/main)")
     args = parser.parse_args()
 
-    cli_list = sync_from_run(args.from_run) if args.from_run else sync_local()
-    write_surface(cli_list)
-    print("All 7 contract snapshots are synced.")
+    if not args.sdk_only:
+        cli_list = sync_from_run(args.from_run) if args.from_run else sync_local()
+        write_surface(cli_list)
+        print("All 7 contract snapshots are synced.")
+    sync_release(args.base, write=True)
     return 0
 
 

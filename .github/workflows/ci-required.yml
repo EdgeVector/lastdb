@@ -6,7 +6,7 @@ name: CI required
 # typecheck, contract-use and docs-contract lints, secret scan, cargo-deny, cargo-machete, builds, record home
 # proof, app contract conformance on one node (every request and reply checked against the contract),
 # alternate keys and the Rust and TypeScript app clients on one node, schema advisor CLI proof, upgrade
-# proof, and the contract documents (current, with the home rule). No job installs or checks out an app.
+# proof, and the contract documents (current, with home and SDK release rules). No job installs or checks out an app.
 # The single required check is the `ci-required` job at the bottom.
 #
 # Clean-slate protocol (Tom, 2026-12-14): this gate holds no check that pins the earlier sync protocol.
@@ -269,10 +269,8 @@ jobs:
 
   # Contract documents: regenerate every machine-readable document from `contracts/*` and
   # require the committed copies under `contracts/snapshots/` to be current (the SDK clients
-  # and the script contract module are built from them). The one rule against the base
-  # commit is the home rule: a changed disk format manifest needs a higher HOME_FORMAT, so
-  # `lastdb upgrade` refuses the build on an installed home. No other version rule and no
-  # pinned protocol document (removed 2026-12-14 for the clean-slate protocol).
+  # and the script contract module are built from them). Compare with the base for
+  # HOME_FORMAT and for publishable SDK versions when the socket contracts change.
   contracts:
     name: Contract documents (generated, current)
     runs-on: ubuntu-24.04
@@ -360,7 +358,7 @@ jobs:
           retention-days: 14
           overwrite: true
           if-no-files-found: ignore
-      - name: Verify the committed documents are current and the home rule
+      - name: Verify the committed documents, home format and SDK release versions
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || '' }}
         run: |
