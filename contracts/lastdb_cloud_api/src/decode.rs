@@ -102,8 +102,8 @@ impl<T> Readable<T> {
     /// The member, or `None` when it could not be read.
     pub fn into_read(self) -> Option<T> {
         match self {
-            Readable::Read(member) => Some(member),
-            Readable::Unreadable => None,
+            Self::Read(member) => Some(member),
+            Self::Unreadable => None,
         }
     }
 }
@@ -111,6 +111,6 @@ impl<T> Readable<T> {
 impl<'de, T: serde::de::DeserializeOwned> serde::Deserialize<'de> for Readable<T> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let member = serde_json::Value::deserialize(deserializer)?;
-        Ok(serde_json::from_value(member).map_or(Readable::Unreadable, Readable::Read))
+        Ok(serde_json::from_value(member).map_or(Self::Unreadable, Self::Read))
     }
 }
