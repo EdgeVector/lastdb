@@ -161,7 +161,7 @@ pub(crate) fn issue(host: &Host, database: &Database) -> Result<String, IssueErr
         content_key: *content,
     };
     link.encode()
-        .map(|token| token.to_string())
+        .map(|token| String::clone(&token))
         .map_err(|_| IssueError::invalid(INVALID))
 }
 

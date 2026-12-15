@@ -6,7 +6,7 @@ manifest_consts! {
     /// build opens a home when `HOME_FORMAT >= min_reader` of that home. A stored addition
     /// that an older build reads correctly (it ignores what it does not know) raises only
     /// this number.
-    pub const HOME_FORMAT: u32 = 35;
+    pub const HOME_FORMAT: u32 = 36;
 
     /// The minimum reader format of a home this build writes: the oldest home format that
     /// reads what this build stores without misreading it, and keeps it correct when it
@@ -16,18 +16,22 @@ manifest_consts! {
     // Each value HOME_MIN_READER takes, and why an older build would misread the home:
     // min_reader 33: the home marker itself became `writer=` and `min_reader=` lines; a build
     //   of format 32 or older reads only `format=<n>`.
-    pub const HOME_MIN_READER: u32 = 33;
+    // min_reader 36: the read link a received database's registry row keeps
+    //   (`databases/registry.json` `read_key.link`) is a share link v2 (`lastdb-read-v2.`,
+    //   contracts/portable_formats); a build of format 35 or older opens only
+    //   `lastdb-read-v1.` and refuses the registry.
+    pub const HOME_MIN_READER: u32 = 36;
 
     /// The marker this build writes into a new home: `writer=<HOME_FORMAT>` and
     /// `min_reader=<HOME_MIN_READER>`, one line each, in that order. A reader reads those two
     /// lines and ignores later `name=value` lines ([`read_home_marker`]). The file is local
     /// to the home and never in a snapshot.
-    pub const HOME_FORMAT_BYTES: &[u8] = b"writer=35\nmin_reader=33\n";
+    pub const HOME_FORMAT_BYTES: &[u8] = b"writer=36\nmin_reader=36\n";
 
     /// What `lastdbd --accepted-home-format` prints: `format=<HOME_FORMAT>` and a line feed.
     /// `lastdb upgrade` of any build reads it and refuses a build whose format is below the
     /// `min_reader` of a home marker.
-    pub const ACCEPTED_HOME_FORMAT_BYTES: &[u8] = b"format=35\n";
+    pub const ACCEPTED_HOME_FORMAT_BYTES: &[u8] = b"format=36\n";
 
     /// The most bytes a home marker may have.
     pub const HOME_MARKER_MAX_BYTES: usize = 4096;

@@ -50,7 +50,7 @@ pub const ROUTE_ALIASES: &[RouteAlias] = &[
         from: "/app/",
         to: concat!("/app/v", crate::app_api_version!(), "/"),
         exact: false,
-        reason: "installed apps (People, Brain and the other registry apps) were built with SDK 5.x clients that send /app/<route>",
+        reason: "installed registry apps were built with SDK 5.x clients that send /app/<route>",
         retire: AFTER_MOVE_DAY,
     },
 ];

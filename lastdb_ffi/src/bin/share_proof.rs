@@ -5,8 +5,8 @@
 //! acceptance to the response address; the owner grants the friend `submit` for 7 days,
 //! mints the read link and seals it as join material at the next slot. The friend adds
 //! Friends, reads the owner's post, and comments; the owner's node accepts the comment;
-//! the owner deletes it, and the friend sees it gone. The objects follow People's
-//! `last-social-mailbox-invites` spec. This program does not sleep.
+//! the owner deletes it, and the friend sees it gone. The invite protocol is the app's,
+//! not LastDB's; this program plays a sample app's part. This program does not sleep.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -18,11 +18,11 @@ use sha2::{Digest, Sha256};
 
 type AnyJson = Value; // People invite mailbox payload (contract open JSON)
 
-const SETUP: &[u8] = include_bytes!("../../fixtures/last-social-v1.json");
+const SETUP: &[u8] = include_bytes!("../../fixtures/phone-sample-v1.json");
 const APP: &str = "people";
-const INVITE: &str = "last-social-invite-v1";
-const ACCEPT: &str = "last-social-accept-v1";
-const JOIN: &str = "last-social-join-v1";
+const INVITE: &str = "sample-invite-v1";
+const ACCEPT: &str = "sample-accept-v1";
+const JOIN: &str = "sample-join-v1";
 const WEEK_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const POST: &str = "post-1";
 const TURNS: u32 = 40;

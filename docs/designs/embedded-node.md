@@ -95,7 +95,7 @@ That produces `target/aarch64-apple-ios-sim/debug/liblastdb_ffi.a`. The job
 then writes Swift bindings from that static library with the host
 `uniffi-bindgen` binary (`lastdb_ffi` feature `bindgen`, UniFFI 0.33 library
 mode) and checks that `lastdb_ffi.swift` contains `catchUpInProcess`,
-`pairingStart`, `pairingCommit`, `openWithSeed`, and the last-social calls
+`pairingStart`, `pairingCommit`, `openWithSeed`, and the database and record calls
 (`recoveryPhrase`, `createDatabase`, `putRecord`, `readOriginal`,
 `restoreFromRecoveryPhrase`, `deviceId`). The generated files stay in the
 runner's temporary directory.
@@ -162,7 +162,7 @@ chain grant with a grant end; the read link only carries the read key; there is 
 revoke. The FFI calls are the desktop node's own lines without the socket:
 
 - `grant(database, grantee_node_key, role, period_ms)`: `log_sync::chain_grant::grant`,
-  one period, no renewal. Last Social grants `submit` for 7 days.
+  one period, no renewal (the share proof grants `submit` for 7 days).
 - `share_link(database)`: `share_link::issue`, with the desktop route's checks.
 - `accept_link(link, name)`: `owned.accept`, then the store opens.
 - `database_role(database)`: what the grants give this node now.
@@ -170,7 +170,7 @@ revoke. The FFI calls are the desktop node's own lines without the socket:
   and cites its grant; a `submit` member signs a proposal, which an owner device decides
   by the record rule (a member's own comment or reaction is accepted).
 
-The app owns the invitation protocol (People's `last-social-mailbox-invites` spec). The
+The app owns the invitation protocol. The
 node holds the key, so it provides:
 
 - `mailbox_identity()`: node key (the contact code) and X25519 encryption key.

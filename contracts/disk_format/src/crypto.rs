@@ -84,7 +84,4 @@ manifest_consts! {
     pub const QUERY_CURSOR_PREFIX: &str = "qc1:";
     /// Alternate-key query cursor prefix.
     pub const ALTERNATE_CURSOR_PREFIX: &str = "ak2:";
-
-    /// Share read-link wire prefix.
-    pub const SHARE_LINK_PREFIX: &str = "lastdb-read-v1.";
 }
