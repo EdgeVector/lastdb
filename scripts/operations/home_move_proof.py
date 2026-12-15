@@ -14,6 +14,11 @@ is a fresh home of the build under test with the same `identity.key`. Synthetic 
 3. A second copy writes nothing and keeps every new id. `verify` prints VERIFIED; no record's authors change.
 4. The new node restarts on the copied home. This script reads every record of every database by key on both nodes,
    by its own reads, and compares them (fields, file, authors).
+4b. Apps are pointed at the new ids (`strict_move.py apps --id-map`). A synthetic apps folder holds the old ids where
+   apps keep them: LastDB's per-database app data folders (`<app>/data/databases/<id>`), an app settings file, and a
+   file inside a per-database folder; the personal database holds an app record that names an old id. The step renames
+   the per-database folders and lists the file and the record; the synthetic app rewrites its own file and record from
+   the id map; the step run again finds no old id, and each place names the new id.
 5. The new home connects to a relay (a reference relay, or LastDB Cloud DEV) and publishes the first snapshot of
    each database under its new id. A fresh home of the build under test restores all of them from the recovery
    phrase alone and equals the new home. On a reference relay, the relay holds nothing under an old id.
@@ -42,6 +47,7 @@ from personal_proof_nodes import DeployedRelay, Device, Relay, require, wait  # 
 from previous_build import PreviousBuildNode  # noqa: E402
 from shared_proof_relay import enroll_publisher  # noqa: E402
 import home_copy_proof  # noqa: E402
+import home_move_apps  # noqa: E402
 import upgrade_proof  # noqa: E402
 from upgrade_stable import fetch_stable  # noqa: E402
 from pinned_home_proof import PIN  # noqa: E402
@@ -212,6 +218,10 @@ def prove(args, relay, out, work):
         made = old.node.call("/api/databases", {"name": name})[0]["database"]["id"]
         seeded[name] = seed(old.node, media, database=made, items=size, ranged=8 if name == EXTRA else 0, docs=2 if name == EXTRA else 1)
     old_ids = databases(old.node)
+    # An app record that names a database by id, as People's circles and bindings do.
+    home_copy_proof.declare(old.node, APP, "Link", ["id", "database_id"])
+    v1.write_items(old.node, [v1.create_item(f"{APP}/Link", {"hash": "link"}, {"id": "link", "database_id": old_ids[EXTRA]})])
+    seeded["(default)"][f"{APP}/Link"] = 1
     member = share(old, old_ids[SHARED])
     total = sum(sum(v.values()) for v in seeded.values())
     print(f"1. the old home holds {total} records in {sum(len(v) for v in seeded.values())} schemas of 3 databases "
@@ -274,6 +284,7 @@ def prove(args, relay, out, work):
     counts = equal_homes(old.node, new.node, old_ids, new_ids, work, "after a restart")
     report["read_back"] = counts
     print(f"4. the new node restarted on the copied home; every record read by key equals the old node's: {counts}", flush=True)
+    report["apps"] = home_move_apps.repoint_apps(new, work, id_map, old_ids, new_ids, APP, EXTRA, SHARED)
 
     # 5. The new home connects and publishes a first snapshot of each database under its new id.
     new.stop()
