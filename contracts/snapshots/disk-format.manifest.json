@@ -570,7 +570,6 @@
       "type": "object"
     },
     "AlternateEntryRow": {
-      "additionalProperties": false,
       "description": "Alternate-key index row stored under `records/ak:<key_id>:<value>:<primary>`.",
       "properties": {
         "matched": {
@@ -620,7 +619,6 @@
       "type": "object"
     },
     "AppliedDeleteRow": {
-      "additionalProperties": false,
       "description": "Applied delete tombstone stored under `records/ad:<schema>:<key>`.",
       "properties": {
         "authored_at_ms": {
@@ -703,7 +701,6 @@
       ]
     },
     "AuthorClockRow": {
-      "additionalProperties": false,
       "description": "Monotonic author clock row stored under `metadata/mutation_author_clock:<stream>`.",
       "properties": {
         "logical_counter": {
@@ -940,7 +937,6 @@
       "type": "object"
     },
     "ChangeFeedRow": {
-      "additionalProperties": false,
       "description": "Change feed entry stored under `metadata/changes:<stream>:<seq>`.",
       "properties": {
         "d": {
@@ -963,7 +959,6 @@
       "type": "object"
     },
     "CloudScopeRow": {
-      "additionalProperties": false,
       "description": "Cloud upload scope embedded in [`SpoolUploadCheckpointRow`].",
       "properties": {
         "account_generation": {
@@ -1168,7 +1163,6 @@
       "type": "object"
     },
     "FieldKeyRow": {
-      "additionalProperties": false,
       "description": "Persisted field-key mark mirroring `schema_types::field_keys::FieldKey`.",
       "properties": {
         "alternate_key": {
@@ -1181,7 +1175,6 @@
       "type": "object"
     },
     "FieldMetaStampsRow": {
-      "additionalProperties": false,
       "description": "Originating winning [`ReplayStampRow`] for each optional per-field metadata map\n(`field_versions`, `field_declarations`, `field_classifications`,\n`field_interest_categories`) plus inherited `field_types` narrowings and\n`field_descriptions` inside [`SchemaReplayFieldWinnersRow`].",
       "properties": {
         "classification": {
@@ -1287,7 +1280,6 @@
       ]
     },
     "FileMarkerRow": {
-      "additionalProperties": false,
       "description": "File attachment marker inside [`StoredRecordRow`] and [`InlineFileRow`].",
       "properties": {
         "media_type": {
@@ -1318,7 +1310,6 @@
       "type": "object"
     },
     "GrantOperationGrantRow": {
-      "additionalProperties": false,
       "description": "The signed grant a request produced, kept so a retry of the request answers the same.",
       "properties": {
         "database_id": {
@@ -1367,7 +1358,6 @@
       "type": "object"
     },
     "GrantOperationRow": {
-      "additionalProperties": false,
       "description": "One grant request by its idempotency key, stored under\n`metadata/signed-log:operation/grant/<sha256(scope)>`.",
       "properties": {
         "grant": {
@@ -1394,7 +1384,6 @@
       "type": "string"
     },
     "InlineFileRow": {
-      "additionalProperties": false,
       "description": "Inline file payload row stored under `records/fi:<schema>:<key>`.",
       "properties": {
         "data": {
@@ -1411,7 +1400,6 @@
       "type": "object"
     },
     "KeyValueRow": {
-      "additionalProperties": false,
       "description": "Primary or alternate record key (`hash` / `range`).",
       "properties": {
         "hash": {
@@ -1455,7 +1443,6 @@
       ]
     },
     "KeyWorkRow": {
-      "additionalProperties": false,
       "description": "Background alternate-key fill/remove work row stored under `records/ak:<WORK_ID>:<key_id>\\0`.",
       "properties": {
         "after": {
@@ -1494,7 +1481,6 @@
       "type": "object"
     },
     "LocalAuthorRow": {
-      "additionalProperties": false,
       "description": "Local portable author row stored under `metadata/portable-local-author`.",
       "properties": {
         "clock_floor_ms": {
@@ -2236,7 +2222,6 @@
       "type": "object"
     },
     "OrderByRow": {
-      "additionalProperties": false,
       "description": "Ordered alternate-key specification inside [`AlternateKeyMarkRow::Ordered`].",
       "properties": {
         "order_by": {
@@ -2263,7 +2248,6 @@
       "description": "One `order_by` part inside [`OrderByRow`]: either a bare field name or an explicit field + order."
     },
     "OrderedFieldRow": {
-      "additionalProperties": false,
       "description": "Explicit field and sort direction inside [`OrderPartRow::Ordered`].",
       "properties": {
         "field": {
@@ -2330,7 +2314,6 @@
       "type": "object"
     },
     "PositionRow": {
-      "additionalProperties": false,
       "description": "Logical stream position (`source_stream`, `sequence`).",
       "properties": {
         "sequence": {
@@ -2513,7 +2496,6 @@
       "type": "object"
     },
     "RecordDeleteLedgerRow": {
-      "additionalProperties": false,
       "description": "Delete audit ledger entry stored under `records/dellog\\0<ts:020>:<uuid>`.",
       "properties": {
         "at": {
@@ -2562,7 +2544,6 @@
       "type": "string"
     },
     "RecordKeyRow": {
-      "additionalProperties": false,
       "description": "The primary key of a schema.",
       "properties": {
         "allow_absent": {
@@ -2582,7 +2563,6 @@
       "type": "object"
     },
     "RecordKeysRow": {
-      "additionalProperties": false,
       "description": "The declared keys of a schema: the primary key alone. The key of a marked field is\ncomputed from `field_keys` when the schema is read.",
       "properties": {
         "primary": {
@@ -2595,7 +2575,6 @@
       "type": "object"
     },
     "RecordMetadataRow": {
-      "additionalProperties": false,
       "description": "Optional metadata stored inside [`StoredRecordRow`].",
       "properties": {
         "metadata": {
@@ -2680,7 +2659,6 @@
       ]
     },
     "ReplayCreationRow": {
-      "additionalProperties": false,
       "description": "First write of a record's current live epoch (`metadata/signed-replay-created:record:<hash>`)\nor live-epoch declaration stamp of a schema (`metadata/signed-replay-created:schema:<hash>` and\n`metadata/signed-replay-created:schema-decl:<hash>:<ordering_ms_hex>:<writer_seq_hex>:<stream_sha256>`,\nwith `created_by` omitted).",
       "properties": {
         "created_by": {
@@ -2696,7 +2674,6 @@
       "type": "object"
     },
     "ReplayStampRow": {
-      "additionalProperties": false,
       "description": "Last-writer replay order stamp stored under `metadata/signed-replay-{winner,file-winner,inline-winner,delete-winner,drop-winner}:...`.",
       "properties": {
         "ordering_ms": {
@@ -2725,7 +2702,6 @@
       "type": "object"
     },
     "ReplayStreamHeadRow": {
-      "additionalProperties": false,
       "description": "Replay stream head row stored under `metadata/signed-replay-head:<stream>`.",
       "properties": {
         "frozen": {
@@ -2807,7 +2783,6 @@
       "type": "object"
     },
     "SavedReplayFieldsRow": {
-      "additionalProperties": false,
       "description": "Winning record payload held under `metadata/signed-replay-fields:record:<hash>`\nwhile a `file_required` record awaits its file.",
       "properties": {
         "created_by": {
@@ -2839,7 +2814,6 @@
       "type": "object"
     },
     "SchemaReplayFieldWinnersRow": {
-      "additionalProperties": false,
       "description": "Per-field replay stamp provenance stored under\n`metadata/signed-replay-winner:schema-fields:<sha256(schema)>`.",
       "properties": {
         "deferred_keys": {
@@ -2872,7 +2846,6 @@
       "type": "object"
     },
     "SchemaRetentionAgeRow": {
-      "additionalProperties": false,
       "description": "Retention age tracking row stored under `schema_states/\\0retention_age\\0...`\nand `schema_states/\\0retention_age_latest\\0...`.",
       "properties": {
         "key": {
@@ -2891,7 +2864,6 @@
       "type": "object"
     },
     "SchemaRetentionHashPartitionRow": {
-      "additionalProperties": false,
       "description": "Retention hash-partition marker stored under `schema_states/\\0retention_hash_partition\\0...`.",
       "properties": {
         "hash": {
@@ -2904,7 +2876,6 @@
       "type": "object"
     },
     "SchemaRetentionPolicyRow": {
-      "additionalProperties": false,
       "description": "Schema retention policy row stored under `schema_states/\\0retention_policy\\0<schema>`.",
       "properties": {
         "hash_partitions": {
@@ -2935,7 +2906,6 @@
       "type": "object"
     },
     "SchemaRow": {
-      "additionalProperties": false,
       "description": "One schema definition, stored under `schemas/<schema name>`.",
       "properties": {
         "descriptive_name": {
@@ -3061,7 +3031,6 @@
       "type": "string"
     },
     "ShareHeadRow": {
-      "additionalProperties": false,
       "description": "The newest entry of one owner device: an element of the `share/heads` row.",
       "properties": {
         "device_id": {
@@ -3086,7 +3055,6 @@
       "type": "object"
     },
     "ShareMineRow": {
-      "additionalProperties": false,
       "description": "Member proposal idempotency row stored under `metadata/signed-log:share/mine/<key>`.",
       "properties": {
         "body_sha256": {
@@ -3109,7 +3077,6 @@
       "type": "object"
     },
     "ShareRelayRow": {
-      "additionalProperties": false,
       "description": "One relay of the owner's list: an element of the `share/relays` row.",
       "properties": {
         "url": {
@@ -3122,7 +3089,6 @@
       "type": "object"
     },
     "ShareStubRow": {
-      "additionalProperties": false,
       "description": "Cited entry stub stored under `metadata/signed-log:share/cited/<hash>`\nand `metadata/signed-log:share/grant/<grantee>/<hash>`.",
       "properties": {
         "authored_at_ms": {
@@ -3389,12 +3355,14 @@
           "type": "string"
         },
         "version": {
+          "description": "The manifest version. Required.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         }
       },
       "required": [
+        "version",
         "upload_id",
         "files"
       ],
@@ -3490,7 +3458,6 @@
       "type": "object"
     },
     "SpoolEntryMetaRow": {
-      "additionalProperties": false,
       "description": "JSON header prefixed to each `accepted_entries/<sequence:020>` value.",
       "properties": {
         "file_bytes": {
@@ -3514,7 +3481,6 @@
       "type": "object"
     },
     "SpoolStateRow": {
-      "additionalProperties": false,
       "description": "Spool durable state row stored under `accepted_state/state` (`version = 2`).",
       "properties": {
         "acked": {
@@ -3549,7 +3515,6 @@
       "type": "object"
     },
     "SpoolUploadCheckpointRow": {
-      "additionalProperties": false,
       "description": "Confirmed upload checkpoint inside [`SpoolStateRow`].",
       "properties": {
         "database_id": {
@@ -3590,7 +3555,6 @@
       "type": "object"
     },
     "StampRow": {
-      "additionalProperties": false,
       "description": "Last-writer-wins record stamp (`authored_at_ms`, `position`).",
       "properties": {
         "authored_at_ms": {
@@ -3644,7 +3608,6 @@
       "type": "object"
     },
     "StoredRecordRow": {
-      "additionalProperties": false,
       "description": "Record value row stored under `records/rk:<schema>:<key>` (version `v = 3`).",
       "properties": {
         "fields": {
@@ -3733,7 +3696,6 @@
       "description": "Either an explicit schema-name set or `\"*\"` inside `<home>/app-grants.json`."
     },
     "StreamProgressRow": {
-      "additionalProperties": false,
       "description": "Stream progress embedded in [`LocalAuthorRow`].",
       "properties": {
         "applied_through": {
@@ -5149,10 +5111,10 @@
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 25,
+    "HOME_FORMAT": 26,
     "HOME_FORMAT_BYTES": {
-      "hex": "666f726d61743d32350a",
-      "utf8": "format=25\n"
+      "hex": "666f726d61743d32360a",
+      "utf8": "format=26\n"
     },
     "IDENTITY_HASH_ALGO_VERSION": 5,
     "KEY_FORMAT_VALUE": {

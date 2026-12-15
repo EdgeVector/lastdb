@@ -927,8 +927,7 @@
         "type": "string"
       },
       "SnapshotFileEntry": {
-        "additionalProperties": false,
-        "description": "One native file listed by a [`SnapshotManifest`].",
+        "description": "One native file listed by a [`SnapshotManifest`]. A reader skips a member it does not know.",
         "properties": {
           "bytes": {
             "description": "Length of the file in bytes (strictly positive; relays do not store empty blobs).",
@@ -952,8 +951,7 @@
         "type": "object"
       },
       "SnapshotManifest": {
-        "additionalProperties": false,
-        "description": "The manifest blob of a snapshot.",
+        "description": "The manifest blob of a snapshot. A reader skips a member it does not know.",
         "properties": {
           "files": {
             "description": "Listed files, ascending by path.",
@@ -967,7 +965,7 @@
             "type": "string"
           },
           "version": {
-            "description": "Format version, [`MANIFEST_VERSION`]. Every manifest written under this protocol names\nit. A manifest stored before that has none: [`Self::read_stored`] reads it.",
+            "description": "Format version, [`MANIFEST_VERSION`]. Required: a manifest without it is refused.",
             "minimum": 0,
             "type": "integer"
           }
