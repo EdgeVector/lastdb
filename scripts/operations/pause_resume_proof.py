@@ -86,14 +86,21 @@ from pause_resume_steps import (  # noqa: E402
     SETTLE_SECONDS, ask_for_future_entry, audit, cli_text, needs_upgrade, own_version, refused_write, start_on,
     stream_last, unknown_on_relay, upgrade_message)
 from personal_proof_deployed_trim import node_hex  # noqa: E402
+from personal_proof_read import require_retained  # noqa: E402
 from personal_proof_status import status_lines  # noqa: E402
 from record_runs import definition, require, system_seed  # noqa: E402
 from shared_proof_relay import enroll_publisher, signer  # noqa: E402
 
 def served(args, relay, database, device, seq, signed_hash, whose):
     """On a relay read through its routes: the entry `seq` of `device`'s stream as the relay serves it is
-    the frame its signer signed, byte for byte. Prints and returns the line that says so."""
-    held = [one for one in audit(args, relay)["not_understood"]
+    the frame its signer signed, byte for byte. A floor at or above `seq` means that entry was trimmed.
+    Prints and returns the line that says so."""
+    found = audit(args, relay)
+    floor = next((one["floor"] for one in found["streams"]
+                  if one["database_id"] == database and one["device_id"] == device), None)
+    if floor is not None:
+        require_retained(floor, seq, f"the frame at entry {seq}")
+    held = [one for one in found["not_understood"]
             if one["database_id"] == database and one["device_id"] == device and one["seq"] == seq]
     require(len(held) == 1, f"the relay serves {held!r} at entry {seq}")
     line = read_back(held[0], signed_hash, whose)

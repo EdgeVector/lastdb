@@ -77,6 +77,9 @@ def audit(args, relay):
             checked = run_audit(args.entry_audit, "chain",
                                 text=json.dumps({"floor": None, "entries": [entry["frame"] for entry in entries]}))
             problems = list(checked["problems"])
+            # `floor` is the boundary the read followed. Entries at or below it were trimmed and are
+            # absent. A matching count means the retained suffix is contiguous. A caller that needs a
+            # seq at or below this floor fails on the floor (`require_retained`, `snapshot_visible`).
             if len(entries) != head - floor:
                 problems.append(f"read {len(entries)} entries above the floor {floor}, the head is {head}")
             if entries and checked["last_hash"] != item.get("head_hash"):

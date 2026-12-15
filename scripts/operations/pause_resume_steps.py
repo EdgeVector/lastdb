@@ -6,6 +6,7 @@ import subprocess
 
 from pause_resume_relay import audit as routes_audit
 from personal_proof_nodes import wait
+from personal_proof_read import require_retained
 from record_runs import require
 
 ASK, DONE = "proof-future-entry", "proof-future-entry.done"
@@ -77,7 +78,12 @@ def ask_to_raise_needs(home, database):
 
 def newer_on_relay(args, relay, database, device):
     """The stream of `device` and its first entry that the relay's frame reader does not understand,
-    once the relay stores that entry and one after it."""
+    once the relay stores that entry and one after it.
+
+    The entry is one the read held, above that stream's floor. This probe names no seq while it is
+    still waiting, so a trim of an earlier entry leaves it waiting. The pause proof then requires
+    every floor to stay 0, and that check fails the run when history was trimmed.
+    """
     found = audit(args, relay)
     held = sorted((one for one in found["not_understood"]
                    if one["database_id"] == database and one["device_id"] == device), key=lambda one: one["seq"])
@@ -102,7 +108,11 @@ def refused_write(device, mutations, label):
 
 
 def stream_last(args, relay, database, device):
-    """The last sequence number the relay stores of one device's stream; 0 when it stores none."""
+    """The last sequence number the relay stores of one device's stream; 0 when it stores none.
+
+    The number is the head `log/streams` reports. A trim drops a prefix and moves the floor; it
+    leaves the head. Callers use this to see whether a new entry arrived.
+    """
     return max((one["last"] for one in audit(args, relay)["streams"]
                 if one["database_id"] == database and one["device_id"] == device), default=0)
 
@@ -133,6 +143,8 @@ def unknown_on_relay(args, relay, database, device, signed):
     held = [one for one in found["not_understood"] if one["database_id"] == database and one["device_id"] == device]
     stream = next((one for one in found["streams"]
                    if one["database_id"] == database and one["device_id"] == device), None)
+    if stream is not None and signed["writer_seq"] <= stream["floor"]:
+        require_retained(stream["floor"], signed["writer_seq"], f"entry {signed['writer_seq']} of {device[:8]}")
     if stream is None or not held or stream["last"] <= signed["writer_seq"]:
         return None
     named = [{key: one[key] for key in ("database_id", "node_key", "device_id", "seq", "label", "hash")}
