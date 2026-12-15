@@ -100,11 +100,11 @@ def _app_api_version(sock):
 
 
 def _seed_schema(sock):
-    """Seed the proof schema. A released build that reports an owner API version from before the
+    """Seed the proof schema. A released build that reports an app API version from before the
     pre-freeze batch (the pinned writer, an older nightly) takes the old list form, which this
     contract no longer has, so that request goes out unchecked."""
     fields = ["id", "note"]
-    if _owner_api_version(sock) >= MAP_DECLARATION_API:
+    if _app_api_version(sock) >= app_namespace.BATCH_APP_API:
         schema = {
             "name": SCHEMA, "descriptive_name": SCHEMA, "record_keys": {"primary": {"kind": "hash"}},
             "fields": {f: {"type": "String", "description": "Updater proof " + f, "version": 1} for f in fields},
@@ -122,20 +122,6 @@ def _seed_schema(sock):
         sock, "POST", "/api/schemas/seed-system", {"isolated_copy": True, "schema": old_form}, headers,
         timeout=60, contract_check=False)
     require(status == 200, f"/api/schemas/seed-system refused the old list form: HTTP {status}: {raw[:300]!r}")
-
-
-# The owner API version of the pre-freeze batch, whose builds take a declaration as a `fields` map.
-MAP_DECLARATION_API = 2
-
-
-def _owner_api_version(sock):
-    status, raw, _, _, _ = send_unix_request(
-        sock, "GET", "/api/version", headers={"X-LastDB-Client": "node-updater-proof"},
-        timeout=60, contract_check=False)
-    require(status == 200, f"/api/version: HTTP {status}: {raw[:300]!r}")
-    version = json.loads(raw).get("api_version")
-    require(type(version) is int, f"/api/version names no api_version: {raw[:300]!r}")
-    return version
 
 
 def seed_and_write(sock, value):
