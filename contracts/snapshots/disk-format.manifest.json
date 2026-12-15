@@ -142,7 +142,6 @@
       "hex": "6c61737464623a736368656d612d69643a763200",
       "utf8": "lastdb:schema-id:v2\u0000"
     },
-    "SHARE_LINK_PREFIX": "lastdb-read-v1.",
     "STORAGE_HASH_PREFIX": {
       "hex": "686b7c763100",
       "utf8": "hk|v1\u0000"
@@ -367,10 +366,17 @@
   "manifest_version": 2,
   "schemas": {
     "AcceptedBodyRow": {
-      "description": "Canonical plaintext body sealed inside each signed log entry (`version = 1`).\n\nThe form is open: a member this build does not know is read past and the entry is applied.\nThe member is not lost: it stays in the signed frame, whose exact bytes every holder keeps\nand passes on. A `kind` this build does not know is not a member: the entry is not applied,\nand its stream waits for a build that knows the kind.",
+      "description": "Canonical plaintext body sealed inside each signed log entry (`version = 1`).\n\nA reader takes `version`, `kind` and `crit` first, before any other member:\n\n- A `version` above [`crate::versions::ACCEPTED_BODY_VERSION`] needs a newer LastDB. It is\n  not damage: the entry is not applied, and its stream waits for a build that reads it.\n- A `kind` this build does not know ([`accepted_kind`]) is read the same way.\n- `crit` lists the members a reader must understand to apply the body. A name in it that\n  this build does not read ([`accepted_member`]) is read the same way. A writer lists a new\n  member here when applying the body without it would be wrong.\n\nEvery other member is open: a member this build does not know is read past and the entry is\napplied. The member is not lost: it stays in the signed frame, whose exact bytes every\nholder keeps and passes on.",
       "properties": {
         "action": {
           "type": "string"
+        },
+        "crit": {
+          "description": "The members a reader must understand to apply the body. Empty in every body this build\nwrites.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "definition": true,
         "definition_id": {
@@ -2238,6 +2244,7 @@
       "description": "Read-key source in `<home>/databases/registry.json`.",
       "oneOf": [
         {
+          "description": "The node seed derives the read key (a database this node's identity created).",
           "properties": {
             "source": {
               "const": "derived",
@@ -2250,14 +2257,18 @@
           "type": "object"
         },
         {
+          "description": "A share link gave the read key.",
           "properties": {
             "key": {
+              "description": "The read key, 64 lower-case hex digits.",
               "type": "string"
             },
             "link": {
+              "description": "The share link the key came by: a share link v2 (`lastdb-read-v2.`,\n`portable_formats::share_link`). Its database, owner and key equal this row's.",
               "type": "string"
             },
             "owner": {
+              "description": "The owner's node key, 64 lower-case hex digits.",
               "type": "string"
             },
             "source": {
@@ -4772,8 +4783,8 @@
     },
     {
       "at": "signed-log:share/versions/<signer>:<stream>",
-      "encoding": "12 bytes: needs(6) then written_by(6), each major(2) minor(2) patch(2) big-endian",
-      "foreign": "mutation_log::SeenVersions",
+      "encoding": "2 bytes: the highest needs read, a protocol feature level, u16 big-endian",
+      "foreign": "mutation_log::FeatureLevel",
       "root": "kv:metadata"
     },
     {
@@ -4822,8 +4833,8 @@
   "versions": {
     "ACCEPTED_BODY_VERSION": 1,
     "ACCEPTED_HOME_FORMAT_BYTES": {
-      "hex": "666f726d61743d33350a",
-      "utf8": "format=35\n"
+      "hex": "666f726d61743d33380a",
+      "utf8": "format=38\n"
     },
     "APP_GRANTS_VERSION": 2,
     "AT_REST_ENC_BINARY_PREFIX": "ENB:",
@@ -4833,13 +4844,13 @@
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 35,
+    "HOME_FORMAT": 38,
     "HOME_FORMAT_BYTES": {
-      "hex": "7772697465723d33350a6d696e5f7265616465723d33330a",
-      "utf8": "writer=35\nmin_reader=33\n"
+      "hex": "7772697465723d33380a6d696e5f7265616465723d33370a",
+      "utf8": "writer=38\nmin_reader=37\n"
     },
     "HOME_MARKER_MAX_BYTES": 4096,
-    "HOME_MIN_READER": 33,
+    "HOME_MIN_READER": 37,
     "IDENTITY_HASH_ALGO_VERSION": 5,
     "KEY_FORMAT_VALUE": {
       "hex": "74797065642d72616e676573",
