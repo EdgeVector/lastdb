@@ -12,6 +12,11 @@ literal on a code line holds a label. A comment line is not read. `ALLOW` names 
 may hold one, each with its reason. Today that is this file alone: a script that prints a label
 prints the one a program reported. Documents (`docs/`, `*.md`) are not read: they explain the format and define nothing.
 
+The same holds for the bytes of the store files a snapshot uploads (`contracts/disk_format`):
+the key labels of the store, the magics of its files, the marker and its file names. `STORE`
+lists them; a Rust or Python file outside `contracts/` names them through the constants of
+`disk_format`, and a script asks a program for them.
+
 It is a text check. It does not prove that no file builds a frame by another route; it stops the
 copy that every hand-made frame needs first.
 """
@@ -23,7 +28,12 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 LABELS = ("log.create", "log.grant", "log.data", "log.proposal", "log.heads", "log.snapshot",
           "key.read", "db.salt", "seal.to-key", "cloud.request")
-LABEL = re.compile(r"(?<![\w.-])(?:" + "|".join(re.escape(label) for label in LABELS) + r")(?![\w-])")
+# The store bytes of a snapshot (`disk_format::crypto`, `disk_format::binary`, `disk_format::layout`,
+# `disk_format::versions`).
+STORE = ("lastdb/run-home/v2", "laststore/frame/aes-256-gcm/v1", "lastdb-file-blob-account-v2",
+         "aes-256-gcm-nonce", "lastdb-field-blind-key-v1", "LDRHOME4", "LDRCUR2", "LSF1", "LDRUN",
+         "LDRCAS1", "LDRCLN1")
+LABEL = re.compile(r"(?<![\w.-])(?:" + "|".join(re.escape(label) for label in LABELS + STORE) + r")(?![\w-])")
 LITERAL = re.compile(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'')
 # path -> why a label literal may stand there.
 ALLOW = {
@@ -73,7 +83,7 @@ def main():
         print(f"protocol-labels: FAIL {len(failed)} label literal(s) outside contracts/. Use the constant of the "
               "contract crate, or call frame-tool from a script.", file=sys.stderr)
         return 1
-    print(f"protocol-labels: OK ({len(LABELS)} labels, {len(ALLOW)} allowed file(s))")
+    print(f"protocol-labels: OK ({len(LABELS)} labels, {len(STORE)} store names, {len(ALLOW)} allowed file(s))")
     return 0
 
 
