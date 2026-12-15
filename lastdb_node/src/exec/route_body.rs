@@ -95,3 +95,39 @@ where
     }
     serde_urlencoded::from_str(query(req)).map_err(|error| refused("query", path(req), &error))
 }
+
+/// A request that carries a schema declaration.
+pub(in crate::exec) trait Declares {
+    fn declared_schema(&self) -> &lastdb_api::DatabasesSchema;
+}
+
+impl Declares for lastdb_api::AppDeclareSchemaRequest {
+    fn declared_schema(&self) -> &lastdb_api::DatabasesSchema {
+        &self.schema
+    }
+}
+
+impl Declares for lastdb_api::SeedSystemSchemaRequest {
+    fn declared_schema(&self) -> &lastdb_api::DatabasesSchema {
+        &self.schema
+    }
+}
+
+/// A required JSON body that declares a schema. The declaration types also appear in
+/// replies, so they read unknown members tolerantly; a declaration the node receives is
+/// still refused when it names a member the contract does not have.
+pub(in crate::exec) fn strict<R: Route>(req: &UdsRequest) -> Result<R::Request, Error>
+where
+    R::Request: DeserializeOwned + Declares,
+{
+    let request = json::<R>(req)?;
+    super::declared_members::known_schema_members(&req.body, request.declared_schema()).map_err(
+        |message| {
+            Error::new(
+                ErrorCode::UnknownFields,
+                format!("invalid {} body: {message}", path(req)),
+            )
+        },
+    )?;
+    Ok(request)
+}

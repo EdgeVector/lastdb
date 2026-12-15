@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 /// Persisted error file for `<home>/log-sync/<id>/{snapshot-error,sweep-error}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct AsyncOpErrorFile {
     pub request: String,
     pub error: String,
@@ -22,7 +21,7 @@ pub struct AsyncOpErrorFile {
 /// request nonce and the report of the snapshot or the sweep it asked for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AsyncOpResultFile {
     Snapshot {
         request: String,
@@ -47,7 +46,6 @@ impl AsyncOpResultFile {
 /// Snapshot completion report stored in `snapshot-last.json` and `snapshot-result`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SnapshotReportFile {
     pub seq: u64,
     pub files: usize,
@@ -75,7 +73,6 @@ pub enum SnapshotKnownState {
 /// Persisted snapshot status in `<home>/log-sync/<id>/snapshot-known.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SnapshotKnownFile {
     pub state: SnapshotKnownState,
     #[serde(default, deserialize_with = "crate::some")]
@@ -119,7 +116,6 @@ pub struct SnapshotKnownFile {
 /// Persisted sweep result in `<home>/log-sync/<id>/sweep-last.json` and `sweep-result`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SweepLastFile {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -194,7 +190,6 @@ pub struct SweepLastFile {
 /// Persisted pending sweep marker in `<home>/log-sync/<id>/sweep-due.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SweepDueFile {
     pub seq: u64,
     pub relay: String,
@@ -207,7 +202,6 @@ pub struct SweepDueFile {
 /// Persisted in-flight drop tracker in `<home>/log-sync/<id>/sweep-named.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SweepNamedFile {
     pub named: BTreeMap<String, u64>,
     pub files: u64,
@@ -217,7 +211,6 @@ pub struct SweepNamedFile {
 /// Cumulative usage totals: the `usage` member of `<home>/log-sync/<id>/cloud-usage.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct CloudUsageCountsFile {
     pub entries: u64,
     pub entry_bytes: u64,
@@ -236,7 +229,6 @@ pub struct CloudUsageCountsFile {
 /// Full persisted ledger in `<home>/log-sync/<id>/cloud-usage.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct CloudUsageFile {
     pub usage: CloudUsageCountsFile,
     pub streams: BTreeMap<String, u64>,
@@ -251,7 +243,6 @@ pub struct CloudUsageFile {
 /// Persisted creation material in `<home>/log-sync/<id>/creation.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct CreationMaterialFile {
     pub db_salt: String,
 }
@@ -259,7 +250,6 @@ pub struct CreationMaterialFile {
 /// Mirrors `mutation_log::SnapshotThrough`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SnapshotThroughFile {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -275,7 +265,6 @@ pub struct SnapshotThroughFile {
 /// Mirrors `relay_protocol::SnapshotFileEntry`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SnapshotFileEntryFile {
     pub path: String,
     pub bytes: u64,
@@ -286,7 +275,6 @@ pub struct SnapshotFileEntryFile {
 /// Mirrors `relay_protocol::SnapshotManifest` (`version` omitted on v1 manifests, `upload_id` required).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SnapshotManifestFile {
     /// The manifest version. Required.
     pub version: u32,
@@ -297,7 +285,6 @@ pub struct SnapshotManifestFile {
 /// Persisted last-published snapshot metadata in `<home>/log-sync/<id>/snapshot-last.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SnapshotLastFile {
     pub seq: u64,
     #[serde(default, deserialize_with = "crate::some")]
@@ -313,7 +300,6 @@ pub struct SnapshotLastFile {
 /// Mirrors `lastdb_node::log_sync::personal::snapshot_restore::SnapshotBase`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct SnapshotBaseFile {
     pub seq: u64,
     pub files: usize,
@@ -330,7 +316,6 @@ pub struct SnapshotBaseFile {
 /// One entry of the device stream signed by this store (`accepted::author::LocalEntry`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct LocalEntryFile {
     pub seq: u64,
     pub hash: String,
@@ -340,7 +325,6 @@ pub struct LocalEntryFile {
 /// One unsent own-stream entry kept under `<home>/log-sync/<id>/restore-own/`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct CatchUpUnsentEntryFile {
     pub seq: u64,
     #[serde(default, deserialize_with = "crate::some")]
@@ -352,7 +336,6 @@ pub struct CatchUpUnsentEntryFile {
 /// Retained own-stream state carried inside [`CatchUpMarkFile::Replacing`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct CatchUpOwnStreamFile {
     pub head: LocalEntryFile,
     pub sent: u64,
@@ -364,7 +347,7 @@ pub struct CatchUpOwnStreamFile {
 /// Mirrors `lastdb_node::log_sync::personal::catch_up::mark::Mark`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(tag = "phase", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "phase", rename_all = "snake_case")]
 pub enum CatchUpMarkFile {
     Behind {
         #[serde(default, deserialize_with = "crate::some")]

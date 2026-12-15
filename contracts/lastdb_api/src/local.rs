@@ -14,7 +14,8 @@ use crate::tags::OnlyTrue;
 /// the first five always, the others only in the case each one names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields, rename_all = "SCREAMING_SNAKE_CASE")]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct LaunchEnvironment {
     /// Selected node home directory. Location only; app permissions still use the capability socket.
     pub lastdb_home: String,
@@ -108,6 +109,7 @@ impl LaunchEnvironment {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum AppAudience {
     #[default]
     Public,
@@ -117,7 +119,7 @@ pub enum AppAudience {
 /// What a person sees about an app.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppMetadata {
     pub display_name: String,
     pub description: String,
@@ -130,7 +132,7 @@ pub struct AppMetadata {
 /// How the launcher starts the app's long-running process.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppRun {
     /// The program that runs the entrypoint, for example `bun` or `command`.
     pub runtime: String,
@@ -149,7 +151,7 @@ fn default_accept_exit() -> Vec<i32> {
 /// One command an install runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct InstallStep {
     /// The program and its arguments. No shell runs it.
     pub argv: Vec<String>,
@@ -164,7 +166,7 @@ pub struct InstallStep {
 /// One command an install links onto the PATH.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct InstallLink {
     /// Path of the executable inside the app source tree.
     pub source: String,
@@ -176,7 +178,7 @@ pub struct InstallLink {
 /// own link commands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct BackgroundCommand {
     pub command: String,
     #[serde(default)]
@@ -186,7 +188,7 @@ pub struct BackgroundCommand {
 /// The install plan of an app.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppInstall {
     /// Steps that run before the links are made.
     #[serde(default)]
@@ -214,7 +216,7 @@ pub struct AppInstall {
 /// `install` block; the consent hash covers that form.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct InstallPlan {
     pub uses: Vec<String>,
     #[serde(flatten)]
@@ -231,7 +233,7 @@ impl std::ops::Deref for InstallPlan {
 /// One skill an app ships for agents.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppSkill {
     /// Path of the skill file inside the app source tree.
     pub path: String,
@@ -241,7 +243,7 @@ pub struct AppSkill {
 /// The app manifest, `lastdb-app.json`. Unknown keys are refused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppManifest {
     pub app_id: String,
     /// The app's semantic version.

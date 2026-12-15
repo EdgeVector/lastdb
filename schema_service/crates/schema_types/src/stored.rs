@@ -17,8 +17,9 @@ use std::collections::BTreeMap;
 
 const fn order_to_row(order: FieldOrder) -> FieldOrderRow {
     match order {
-        FieldOrder::Ascending => FieldOrderRow::Ascending,
         FieldOrder::LargestFirst => FieldOrderRow::LargestFirst,
+        // A declaration with an unknown order is refused before it is stored (`mark_key`).
+        FieldOrder::Ascending | FieldOrder::Unknown => FieldOrderRow::Ascending,
     }
 }
 

@@ -7,20 +7,30 @@
 //! - Every server handler, the CLI and both SDKs use these types. There are no shadow
 //!   types: a component that needs a body shape imports it from here, and does not
 //!   restate it with its own struct or with `serde_json::Value`.
-//! - Every request and reply object is closed (`deny_unknown_fields`). The only open JSON
-//!   is record field values ([`FieldValues`]) and app-chosen mailbox payloads.
+//! - A request object is closed (`deny_unknown_fields`): the node refuses a member it does not
+//!   know. Every other object (a reply, a CLI output, the app manifest, a type both a request
+//!   and a reply carry) is open: a reader ignores a member it does not know, and a reply enum
+//!   reads a value it does not know as `Unknown` (`x-lastdb-open` in OpenAPI). An `Unknown` in a
+//!   request is refused like a bad value. So a newer node may add a member or a value to a
+//!   reply, and an older app still reads it (decision-2026-12-14-lastdb-freeze-once-additive-only-tolerant-readers).
+//! - Every type is `#[non_exhaustive]` outside this workspace, so a new member or variant is a
+//!   minor release of this crate. A client builds a request with its `new` constructor and sets
+//!   the optional members on the value. The unpublished crates of the workspace that answer
+//!   with these types turn that off with the `exhaustive` feature.
 //! - [`route::ROUTES`] lists every route. Each route is a marker type that implements
 //!   [`Route`] with its method, path, request type and reply type.
-//! - Any change to a type here changes the generated OpenAPI documents. A change to the
-//!   shape of the owner document bumps [`API_VERSION`] in the same change. A change
-//!   to something that exists in the app document bumps [`APP_API_VERSION`]; an addition
-//!   does not. There is no supported range and no compatibility shape.
+//! - Any change to a type here changes the generated OpenAPI documents. A change to something
+//!   that exists in the owner document bumps [`API_VERSION`], and one in the app document bumps
+//!   [`APP_API_VERSION`]; an addition does not. There is no supported range and no
+//!   compatibility shape. The SDK packages and this crate carry their own semver: a contract
+//!   version rise is a new major, any other contract change a new minor (`scripts/ci/sdk_release.py`).
 //!
 //! The crate is pure data and pure validation: no filesystem, network, clock, randomness
 //! or runtime dependencies. Feature `schema` adds the JsonSchema derives. The unpublished
 //! `lastdb_api_openapi` crate emits the app and owner OpenAPI snapshots from those types.
 
 mod absent;
+mod constructors;
 /// The short path the contract types name in `deserialize_with`: see [`absent::present`].
 pub(crate) use absent::present as some;
 pub mod access;

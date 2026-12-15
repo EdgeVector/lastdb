@@ -164,7 +164,19 @@ def group(text):
     return f"({text})" if ("|" in text or "&" in text) else text
 
 
+# The type of an open enum (`x-lastdb-open`): the known values, and any other string a newer
+# node may send. `string & NonNullable<unknown>` keeps the known values in editor completion.
+OPEN_STRING = "(string & NonNullable<unknown>)"
+
+
 def render_type(schema, path):
+    base = render_closed_type(schema, path)
+    if isinstance(schema, dict) and schema.get("x-lastdb-open") is True:
+        return f"{base} | {OPEN_STRING}"
+    return base
+
+
+def render_closed_type(schema, path):
     if isinstance(schema, bool):
         return "unknown" if schema else "never"
     if "$ref" in schema:
@@ -224,12 +236,16 @@ def closed(schema):
 
 
 def index_type(schema, path):
-    """The index signature value type, or None for a closed object."""
+    """The index signature value type, or None for a closed object.
+
+    An open object with named members (every reply type) gets no index signature: TypeScript
+    already accepts a value with more members, and a signature would make `'name' in value`
+    stop narrowing a union of replies. A member a newer node sends is kept at run time."""
     if closed(schema):
         return None
     additional = schema.get("additionalProperties", True)
     if additional is True:
-        return "unknown"
+        return None if schema.get("properties") else "unknown"
     if isinstance(additional, dict):
         return render_type(additional, path + "/additionalProperties")
     fail(path, "additionalProperties is not a boolean or a schema")
@@ -346,7 +362,8 @@ def emit_schema(name, schema, nevers):
         return (
             f"/** Every value of `{name}`, in schema order. */\n"
             f"export const {name}Values = [{inner}] as const;\n\n"
-            f"{head}export type {name} = (typeof {name}Values)[number];"
+            f"{head}export type {name} = (typeof {name}Values)[number]"
+            + (f" | {OPEN_STRING};" if schema.get("x-lastdb-open") is True else ";")
         )
     if plain_object(schema):
         lines = field_lines(schema, name, nevers)
@@ -415,8 +432,21 @@ function declaredProperties(schema: ContractSchema): Set<string> {
   return names;
 }
 
-/** The first mismatch between `value` and `schema`, or `null` when the value conforms. */
+/**
+ * The first mismatch between `value` and `schema`, or `null` when the value conforms. An open
+ * enum (`x-lastdb-open`) also takes a value a newer node may send: any string, or an object
+ * with one member. An object takes members its schema does not name unless the schema closes it
+ * (`additionalProperties: false`, every request type).
+ */
 function check(schema: Schema, value: unknown, path: string): string | null {
+  const problem = checkShape(schema, value, path);
+  if (problem === null || typeof schema === 'boolean' || schema['x-lastdb-open'] !== true) return problem;
+  if (typeof value === 'string') return null;
+  if (isPlainObject(value) && Object.keys(value).length === 1) return null;
+  return problem;
+}
+
+function checkShape(schema: Schema, value: unknown, path: string): string | null {
   if (schema === true) return null;
   if (schema === false) return `${path}: no value is allowed here`;
   const ref = schema['$ref'];
@@ -703,7 +733,12 @@ export const NO_RETRY: RetryPolicy = { ...RETRY_POLICY, attempts: 1 };
 
 /** `x-lastdb-retryable`: the codes of a refusal made before the node changed anything, which the same request can pass later. */
 export const RETRYABLE_CODES: readonly C.ErrorCode[] = @@RETRYABLE@@;
-const ERROR_HTTP_STATUS: Readonly<Record<C.ErrorCode, number>> = @@ERROR_HTTP_STATUS@@;
+const ERROR_HTTP_STATUS: Readonly<Record<string, number>> = @@ERROR_HTTP_STATUS@@;
+
+/** True for a code this SDK knows. A newer node may send another; it is read as it is. */
+export function knownCode(code: string): boolean {
+  return Object.prototype.hasOwnProperty.call(ERROR_HTTP_STATUS, code);
+}
 
 /** The node refused the call with one `ErrorEnvelope`. Each code has its own subclass, such as {@link BusyError}. */
 export class AppApiError extends LastDbError {
@@ -722,9 +757,13 @@ export class AppApiError extends LastDbError {
     this.code = error.code;
   }
 
-  /** The same request can pass later (`x-lastdb-retryable`). */
+  /**
+   * The same request can pass later (`x-lastdb-retryable`). A code this SDK does not know is
+   * retryable only as a 503 with `Retry-After` (`x-lastdb-retry-unknown`).
+   */
   get retryable(): boolean {
-    return RETRYABLE_CODES.includes(this.code);
+    if (knownCode(this.code)) return RETRYABLE_CODES.includes(this.code);
+    return this.status === 503 && this.retryAfter !== undefined;
   }
 }
 '''
@@ -732,7 +771,8 @@ export class AppApiError extends LastDbError {
 CLIENT_MIDDLE = r'''
 /** The typed error of one refusal. Also takes the error of one failed item of a read list (status 200). */
 export function apiError(status: number, error: C.Error, retryAfter?: number): AppApiError {
-  return new ERROR_CLASSES[error.code](status, error, retryAfter);
+  const known = knownCode(error.code) ? ERROR_CLASSES[error.code as keyof typeof ERROR_CLASSES] : undefined;
+  return new (known ?? AppApiError)(status, error, retryAfter);
 }
 
 /**
@@ -867,6 +907,7 @@ function queryString(request: unknown): string {
 /** A list item that is one item's refusal (an `ErrorEnvelope`) with a retryable code. */
 function retryableItem(result: unknown): boolean {
   if (!isPlainObject(result) || !('error' in result) || contractMismatch('ErrorEnvelope', result) !== null) return false;
+  // An item carries no Retry-After, so an item code this SDK does not know is never sent again.
   return RETRYABLE_CODES.includes((result as unknown as C.ErrorEnvelope).error.code);
 }
 
@@ -1172,7 +1213,7 @@ export class AppClient {
       const problem = contractMismatch('ErrorEnvelope', body);
       if (problem !== null) throw new ContractMismatchError(`${route.id} answered ${reply.status}: ${problem}`, reply.status, body);
       const { error } = body as C.ErrorEnvelope;
-      if (ERROR_HTTP_STATUS[error.code] !== reply.status) {
+      if (knownCode(error.code) && ERROR_HTTP_STATUS[error.code] !== reply.status) {
         throw new ContractMismatchError(`${route.id} answered ${reply.status} for ${error.code}`, reply.status, body);
       }
       const failure = apiError(reply.status, error, retryAfterOf(reply));
@@ -1392,7 +1433,7 @@ def render_client(model):
     statics = {
         "SOCKET_RULE", "Env", "resolveSocketPath", "resolveAppId", "LastDbError", "TransportError",
         "ContractMismatchError", "NodeVersionError", "RetryPolicy", "RETRY_POLICY", "NO_RETRY",
-        "RETRYABLE_CODES", "AppApiError", "apiError", "SplitCallError", "contractMismatch",
+        "RETRYABLE_CODES", "knownCode", "AppApiError", "apiError", "SplitCallError", "contractMismatch",
         "ClientOptions", "CallerHeaders", "CallOptions", "LastDbClient", "connect", "AppClient", "OwnerClient", "connectApp", "connectOwner",
     }
     if exported & statics:
@@ -1421,7 +1462,7 @@ def render_client(model):
         "",
         "\n\n".join(classes),
         "",
-        "const ERROR_CLASSES: { readonly [code in C.ErrorCode]: typeof AppApiError } = {",
+        "const ERROR_CLASSES: { readonly [code in (typeof C.ErrorCodeValues)[number]]: typeof AppApiError } = {",
         *table,
         "};",
         CLIENT_MIDDLE.rstrip("\n"),

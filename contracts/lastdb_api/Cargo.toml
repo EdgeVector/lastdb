@@ -1,6 +1,6 @@
 [package]
 name = "lastdb_api"
-version = "5.9.0"
+version = "6.1.0"
 edition.workspace = true
 publish = ["crates-io"]
 license = "Apache-2.0"
@@ -16,6 +16,12 @@ schemars = { version = "1.0", optional = true }
 [features]
 # JSON Schema derives. Runtime callers leave it off. OpenAPI emission is the unpublished `lastdb_api_openapi` crate.
 schema = ["dep:schemars"]
+# Drops `#[non_exhaustive]` from every contract type, so the crate can build every type with
+# struct literals and match every enum without a wildcard. Only for the unpublished crates of
+# this workspace that answer with these types (the node, the schema crates, the OpenAPI emitter).
+# An app or a published client never enables it: without it a new field or variant is a minor
+# SDK release, not a breaking one (decision-2026-12-15-pre-freeze-contract-fixes-all-approved, D4).
+exhaustive = []
 
 [lints]
 workspace = true

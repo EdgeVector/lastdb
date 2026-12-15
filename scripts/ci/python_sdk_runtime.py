@@ -40,8 +40,27 @@ class ApiError(RuntimeError):
         self.message = error.get("message", "request refused")
         super().__init__(f"{operation_id}: HTTP {status} {self.code}: {self.message}")
 
+    @property
+    def retryable(self) -> bool:
+        """The same request can pass later. A code this client does not know (a newer node may
+        send one) is retryable only as a 503 with Retry-After (`x-lastdb-retry-unknown`)."""
+        if self.code in ERROR_HTTP_STATUS:
+            return self.code in RETRYABLE_CODES
+        return self.status == 503 and self.retry_after is not None
+
 
 def _mismatch(schema: Any, value: Any, where: str) -> Optional[str]:
+    """The first mismatch, or None. An object takes members its schema does not name unless the
+    schema closes it (every request type). An open enum (`x-lastdb-open`) also takes a value a
+    newer node may send: any string, or an object with one member."""
+    problem = _shape_mismatch(schema, value, where)
+    if problem and isinstance(schema, dict) and schema.get("x-lastdb-open") is True:
+        if isinstance(value, str) or (isinstance(value, dict) and len(value) == 1):
+            return None
+    return problem
+
+
+def _shape_mismatch(schema: Any, value: Any, where: str) -> Optional[str]:
     if isinstance(value, float) and not math.isfinite(value):
         return f"{where}: number is not finite"
     if schema is True:
@@ -291,7 +310,7 @@ class LastDbClient:
             if problem:
                 raise ContractError(problem)
             code = decoded["error"]["code"]
-            if ERROR_HTTP_STATUS[code] != status:
+            if code in ERROR_HTTP_STATUS and ERROR_HTTP_STATUS[code] != status:
                 raise ContractError(f"{operation_id}: HTTP {status} does not match {code}")
             raise ApiError(operation_id, status, decoded, retry_after)
         action = body.get("action") if body else None

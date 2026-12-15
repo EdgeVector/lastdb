@@ -56,24 +56,29 @@ def release_files(version: str) -> dict[str, str]:
     return files
 
 
+def api_versions(text_of) -> tuple[int, int]:
+    return tuple(int(json.loads(text_of(path))["info"]["version"]) for path in (APP, OWNER))
+
+
 def release_target(base: str, current: list[str]) -> str:
-    versions = []
-    for path in MANIFESTS:
-        text = subprocess.check_output(["git", "show", f"{base}:{path}"], cwd=ROOT, text=True)
-        versions.append(release_number(package_version(path, text)))
-    previous = max(versions)
-    major = int(json.loads((ROOT / APP).read_text())["info"]["version"])
-    # Preserve an explicit newer release and keep repeated syncs on the same version.
-    latest = max(map(release_number, current))
-    if major < previous[0] or latest[0] > major:
-        raise ValueError(f"SDK version cannot move back to app API {major}")
-    if latest > previous and latest[0] == major:
-        target = latest
-    elif major > previous[0]:
-        target = (major, 0, 0)
+    """The SDK release for a contract change. The SDKs have their own semver, apart from
+    APP_API_VERSION: a rise of the app or the owner API version is a new major, any other
+    contract change a new minor. A newer version already in the manifests (a breaking change of
+    the Rust types, such as #[non_exhaustive]) is kept, so a repeated sync keeps its version."""
+    def at_base(path: str) -> str:
+        return subprocess.check_output(["git", "show", f"{base}:{path}"], cwd=ROOT, text=True)
+
+    previous = max(release_number(package_version(path, at_base(path))) for path in MANIFESTS)
+    before = api_versions(at_base)
+    after = api_versions(lambda path: (ROOT / path).read_text())
+    if any(now < was for now, was in zip(after, before)):
+        raise ValueError(f"the API versions cannot move back from {before} to {after}")
+    if after != before:
+        target = (previous[0] + 1, 0, 0)
     else:
-        target = (major, previous[1] + 1, 0)
-    return ".".join(map(str, target))
+        target = (previous[0], previous[1] + 1, 0)
+    latest = max(map(release_number, current))
+    return ".".join(map(str, max(target, latest)))
 
 
 def check_versions(sdk: str, types: str) -> None:

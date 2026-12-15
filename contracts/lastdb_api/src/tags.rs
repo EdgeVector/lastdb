@@ -6,10 +6,14 @@ use serde::{Deserialize, Serialize};
 /// Database member role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum Role {
     Read,
     Submit,
     Write,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[cfg(feature = "schema")]
@@ -25,7 +29,8 @@ impl schemars::JsonSchema for Role {
     fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
             "type": "string",
-            "enum": ["read", "submit", "write"]
+            "enum": ["read", "submit", "write"],
+            "x-lastdb-open": true
         })
     }
 }
@@ -33,8 +38,12 @@ impl schemars::JsonSchema for Role {
 /// Public (`any`) grant role: always `"read"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum AnyRole {
     Read,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[cfg(feature = "schema")]
@@ -50,7 +59,8 @@ impl schemars::JsonSchema for AnyRole {
     fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
             "type": "string",
-            "enum": ["read"]
+            "enum": ["read"],
+            "x-lastdb-open": true
         })
     }
 }
@@ -58,10 +68,14 @@ impl schemars::JsonSchema for AnyRole {
 /// Outcome of the last relay upload attempt for a received database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum PublishOutcome {
     Confirmed,
     Refused,
     Unconfirmed,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[cfg(feature = "schema")]
@@ -77,7 +91,8 @@ impl schemars::JsonSchema for PublishOutcome {
     fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
             "type": "string",
-            "enum": ["confirmed", "refused", "unconfirmed"]
+            "enum": ["confirmed", "refused", "unconfirmed"],
+            "x-lastdb-open": true
         })
     }
 }
@@ -85,6 +100,7 @@ impl schemars::JsonSchema for PublishOutcome {
 /// HTTP status code or symbolic failure status on [`crate::DatabasesPublishAttempt`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum PublishStatus {
     Http(u16),
     Reason(PublishFailure),
@@ -93,9 +109,13 @@ pub enum PublishStatus {
 /// Why a relay append stopped when no HTTP status names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum PublishFailure {
     /// The node has no usable cloud credentials.
     NoCredentials,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[cfg(feature = "schema")]
@@ -116,7 +136,7 @@ impl schemars::JsonSchema for NullablePublishStatus {
             "oneOf": [
                 { "type": "null" },
                 { "type": "integer" },
-                { "type": "string", "enum": ["no_credentials"] }
+                { "type": "string", "enum": ["no_credentials"], "x-lastdb-open": true }
             ]
         })
     }
@@ -125,9 +145,13 @@ impl schemars::JsonSchema for NullablePublishStatus {
 /// How `declare_schema` resolved the declared schema.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum DeclareResolution {
     Register,
     Reuse,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 #[cfg(feature = "schema")]
@@ -143,7 +167,8 @@ impl schemars::JsonSchema for DeclareResolution {
     fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
             "type": "string",
-            "enum": ["register", "reuse"]
+            "enum": ["register", "reuse"],
+            "x-lastdb-open": true
         })
     }
 }

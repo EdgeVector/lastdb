@@ -213,9 +213,9 @@ def prove_chain(sock, database):
         refused(sock, {"action": action, "database": database},
                 400, "unknown_fields", f"unknown variant `{action}`", unchecked=True)
     refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "propose"},
-            400, "unknown_fields", "unknown variant `propose`", unchecked=True)
+            400, "unknown_fields", "unknown role", unchecked=True)
     refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "revoked"},
-            400, "unknown_fields", "unknown variant `revoked`", unchecked=True)
+            400, "unknown_fields", "unknown role", unchecked=True)
     refused(sock, {"action": "grant", "database": database, "grantee": GRANTEE, "role": "read",
                    "until_ms": int(time.time() * 1000) + 2 * 86_400_000},
             400, "invalid_request", "until_ms must be at most one grant period ahead")

@@ -26,6 +26,13 @@ pub(super) async fn db_alternate_index(
         ctx,
         "the alternate-key index check and rebuild are owner-only",
     )?;
+    if request.action == DbAlternateIndexAction::Unknown {
+        return Err(HostError::new(
+            lastdb_api::ErrorCode::InvalidRequest,
+            "action is not check or rebuild",
+        )
+        .into());
+    }
     let rebuild = request.action == DbAlternateIndexAction::Rebuild;
     let records = host.records().map_err(HostError::from)?;
     let schemas = records.schema_manager();

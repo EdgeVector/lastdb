@@ -7,12 +7,17 @@ use serde::{Deserialize, Serialize};
 
 macro_rules! error_codes {
     ($( $variant:ident = $wire:literal ),+ $(,)?) => {
-        /// Machine-readable refusal code of `Error.code`. The list is closed: a node sends no
-        /// other code, and a client refuses a reply with another code.
+        /// Machine-readable refusal code of `Error.code`. A node sends only the codes of this
+        /// build's list; a client reads a code it does not know as [`ErrorCode::Unknown`] and
+        /// decides a retry by the HTTP status and `Retry-After` ([`ErrorCode::retry_unknown`]).
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
         #[serde(rename_all = "snake_case")]
+        #[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
         pub enum ErrorCode {
             $( $variant, )+
+            /// A code this build does not know: a newer node sent it. Never sent.
+            #[serde(other, skip_serializing)]
+            Unknown,
         }
 
         impl ErrorCode {
@@ -24,6 +29,7 @@ macro_rules! error_codes {
             pub const fn as_str(self) -> &'static str {
                 match self {
                     $( Self::$variant => $wire, )+
+                    Self::Unknown => "unknown",
                 }
             }
 
@@ -78,6 +84,14 @@ pub const RETRY_FIRST_DELAY_MS: u64 = 50;
 pub const RETRY_MAX_WAIT_SECS: u64 = 10;
 
 impl ErrorCode {
+    /// Whether a client sends a refusal with a code it does not know ([`Self::Unknown`]) again:
+    /// only a 503 that names a `Retry-After`. A newer node marks every retryable refusal that
+    /// way, so an older client retries the codes it cannot name without guessing.
+    #[must_use]
+    pub const fn retry_unknown(status: u16, retry_after: bool) -> bool {
+        status == 503 && retry_after
+    }
+
     /// True when the node refused before it changed anything and the same request can succeed
     /// after `Retry-After` with no other action: a busy, upgrading or still-starting node, a
     /// key that is still being filled, or a resource limit that clears by itself. A client
@@ -125,7 +139,8 @@ impl ErrorCode {
             | Self::WriteResourceLimit
             | Self::CompactionBehind => 503,
             Self::StorageFull => 507,
-            Self::Internal => 500,
+            // Never sent; a client takes the status of the reply.
+            Self::Internal | Self::Unknown => 500,
         }
     }
 
@@ -160,8 +175,10 @@ impl schemars::JsonSchema for ErrorCode {
         schemars::json_schema!({
             "type": "string",
             "enum": Self::ALL,
-            "description": "Machine-readable refusal code. version_mismatch: the app declares another app API version than this node serves.",
+            "x-lastdb-open": true,
+            "description": "Machine-readable refusal code. version_mismatch: the app declares another app API version than this node serves. The list grows: a client reads a code it does not know as unknown, and sends that refusal again only when x-lastdb-retry-unknown holds (HTTP 503 with Retry-After).",
             "x-lastdb-retryable": retryable,
+            "x-lastdb-retry-unknown": { "statuses": [503], "retry_after": true },
             "x-lastdb-retry": {
                 "attempts": RETRY_ATTEMPTS,
                 "first_delay_ms": RETRY_FIRST_DELAY_MS,
@@ -175,10 +192,14 @@ impl schemars::JsonSchema for ErrorCode {
 /// Why a `/app/v5/write` compare-and-set condition did not hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum ErrorReason {
     Exists,
     Absent,
     Revision,
+    /// A value this build does not know: a newer node sent it. Never sent; refused in a request.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 impl ErrorReason {
@@ -192,6 +213,7 @@ impl ErrorReason {
             Self::Exists => "exists",
             Self::Absent => "absent",
             Self::Revision => "revision",
+            Self::Unknown => "unknown",
         }
     }
 }
@@ -205,7 +227,8 @@ impl schemars::JsonSchema for ErrorReason {
     fn json_schema(_gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
             "type": "string",
-            "enum": Self::ALL
+            "enum": Self::ALL,
+            "x-lastdb-open": true
         })
     }
 }
@@ -224,7 +247,7 @@ pub use crate::error_detail::*;
 /// this database has published its first snapshot is 503 busy with Retry-After.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct Error {
     pub code: ErrorCode,
     pub message: String,
@@ -262,7 +285,7 @@ impl Error {
 /// The error body of every route at every error status, and the per-item `/app/v5/read` error entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ErrorEnvelope {
     pub error: Error,
 }

@@ -77,6 +77,7 @@ impl schemars::JsonSchema for AllSchemas {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum ManifestSchemaSide {
     All(AllSchemas),
     Names(ManifestNameList),
@@ -85,7 +86,7 @@ pub enum ManifestSchemaSide {
 /// The access block a developer writes in the app manifest: read, write, and extensions. Any other key is refused. read and write are each a list of schema names or the string *. A schema name is 1 to 128 characters of ASCII letters, digits, underscore, dot, slash, or hyphen. An extension name is 1 to 40 characters of lowercase ASCII letters, digits, or underscore. A name that breaks those rules fails publish with one generic message. The schema entry itself is not defined here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ManifestAccess {
     /// Schemas the app reads. * means every schema and names none.
     pub read: ManifestSchemaSide,
@@ -123,6 +124,7 @@ impl schemars::JsonSchema for DefinitionMap {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub enum ListingSchemaSide {
     All(AllSchemas),
     Definitions(DefinitionMap),
@@ -131,7 +133,7 @@ pub enum ListingSchemaSide {
 /// The access block on the signed listing. Publish replaces each schema name with that name and its definition id. The string * stays * and means every schema. Unknown keys are rejected.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct ListingAccess {
     /// Schemas the app reads, or * for every schema.
     pub read: ListingSchemaSide,

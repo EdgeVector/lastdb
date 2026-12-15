@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 /// Clean-shutdown durability receipt written at `<home>/.shutdown_flush_ready`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct ShutdownFlushReceipt {
     pub version: u32,
     pub pid: u32,
@@ -21,7 +20,6 @@ pub struct ShutdownFlushReceipt {
 /// One JSONL record in `<home>/upgrade/history.jsonl`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct UpgradeHistoryEntry {
     pub started_at: String,
     pub finished_at: String,
@@ -36,7 +34,6 @@ pub struct UpgradeHistoryEntry {
 /// One per-call delta row in `<home>/ops-history/ops-<ts>.jsonl`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct OpsCallSampleRow {
     pub caller: String,
     #[serde(default, deserialize_with = "crate::some")]
@@ -54,7 +51,6 @@ pub struct OpsCallSampleRow {
 /// One per-schema delta row in `<home>/ops-history/ops-<ts>.jsonl`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct OpsSchemaSampleRow {
     pub caller: String,
     #[serde(default, deserialize_with = "crate::some")]
@@ -70,7 +66,6 @@ pub struct OpsSchemaSampleRow {
 /// One write-phase timing entry in [`OpsWritePhasesSample`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct OpsPhaseSample {
     pub phase: String,
     pub total_ns: u64,
@@ -80,7 +75,6 @@ pub struct OpsPhaseSample {
 /// Write-phase delta timings in `<home>/ops-history/ops-<ts>.jsonl`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct OpsWritePhasesSample {
     pub writes: u64,
     pub phases: Vec<OpsPhaseSample>,
@@ -89,7 +83,6 @@ pub struct OpsWritePhasesSample {
 /// Commit-log delta stats in `<home>/ops-history/ops-<ts>.jsonl`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct OpsCommitLogSample {
     pub flushes: u64,
     pub flush_micros: u64,
@@ -100,7 +93,6 @@ pub struct OpsCommitLogSample {
 /// Per-database commit-log delta in [`OpsHistorySample`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct OpsDatabaseSample {
     #[serde(default, deserialize_with = "crate::some")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -111,7 +103,6 @@ pub struct OpsDatabaseSample {
 /// One JSONL sample line in `<home>/ops-history/ops-<unix_secs>.jsonl`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct OpsHistorySample {
     pub ts: u64,
     pub pid: u32,
@@ -138,7 +129,6 @@ pub struct OpsHistorySample {
 /// JSON payload inside authenticated checkpoint `<id>/data/records/CAS_DELETE`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct CasDeleteIntentFile {
     pub version: u16,
     pub main_home: String,
@@ -168,7 +158,6 @@ pub enum NodeCleanupPhaseFile {
 /// Frontier and generation boundary inside `<id>/data/records/NODE_CLEANUP`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct NodeCleanupBoundaryFile {
     pub main_frontier: u64,
     pub cas_frontier: u64,
@@ -179,7 +168,6 @@ pub struct NodeCleanupBoundaryFile {
 /// Per-store counters inside `<id>/data/records/NODE_CLEANUP`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct NodeCleanupHomeFile {
     pub tiered_runs: usize,
     pub merging_runs: usize,
@@ -191,7 +179,6 @@ pub struct NodeCleanupHomeFile {
 /// Decoupled from HTTP `NativeCleanupStatus` responses via explicit conversion.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct NodeCleanupFile {
     pub version: u32,
     #[serde(default, deserialize_with = "crate::some")]
@@ -233,7 +220,6 @@ pub struct NodeCleanupFile {
 /// One file reference row inside encrypted `<id>/data/local-file-refs.enc`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct LocalFileRefEntryFile {
     pub path: String,
     pub sha256: String,
@@ -259,7 +245,6 @@ impl LocalFileRefEntryFile {
 /// Plaintext JSON inside AEAD-sealed `<id>/data/local-file-refs.enc`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct LocalFileRefsCatalogFile {
     pub version: u32,
     pub files: BTreeMap<String, LocalFileRefEntryFile>,
@@ -272,7 +257,6 @@ pub struct LocalFileRefsCatalogFile {
 /// `service_label` has no line until a service is configured; every other member has one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct UpgradeConfigFile {
     /// `stable` or `nightly`.
     pub channel: String,

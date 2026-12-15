@@ -9,7 +9,7 @@ use crate::types::Nullable;
 /// One agent skill an app declares in its manifest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppSkillJson {
     pub name: String,
     /// `skills/<name>/SKILL.md` inside the app's source.
@@ -21,7 +21,7 @@ pub struct AppSkillJson {
 /// array `lastdb app skills list --json` prints.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppSkillsJson {
     pub app_id: String,
     pub app_version: String,
@@ -32,7 +32,7 @@ pub struct AppSkillsJson {
 /// `lastdb app skills show --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppSkillShowJson {
     pub app_id: String,
     pub app_version: String,
@@ -47,7 +47,7 @@ pub struct AppSkillShowJson {
 /// `lastdb app dev-install`: a checkout installed on a node of a `lastdb dev` session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppDevInstallJson {
     pub app: String,
     pub schemas: Vec<String>,
@@ -58,7 +58,7 @@ pub struct AppDevInstallJson {
 /// `lastdb app remove`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppRemoveJson {
     pub app: String,
     pub state: String,
@@ -94,7 +94,7 @@ pub struct AppRemoveJson {
 /// The steps of one app version in [`AppRemoveJson`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct AppRemoveStepsJson {
     pub sha: String,
     /// Each step as its argv joined by spaces.

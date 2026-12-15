@@ -187,6 +187,7 @@ pub const LEVELS: &[Level] = &[
     level!("data file: a row of an unknown kind", Keep),
     level!("row value: an unknown JSON member", Skip),
     level!("record, schema, replay stamp or key work row: an unknown JSON member", Keep),
+    level!("home file (registry, grants, cloud, receipt, upgrade, sync state): an unknown JSON member", Skip),
 ];
 
 /// What the bytes of a `layout` marker say.

@@ -515,7 +515,6 @@
       "type": "object"
     },
     "AgentSkillFile": {
-      "additionalProperties": false,
       "description": "One agent skill of an installed app inside [`AgentSkillsFile`].",
       "properties": {
         "description": {
@@ -541,7 +540,6 @@
       "type": "object"
     },
     "AgentSkillsFile": {
-      "additionalProperties": false,
       "description": "The agent skills an installed app version declares, at\n`<apps_root>/<app_id>/versions/<sha>-<ts>/agent-skills.json`.",
       "properties": {
         "app_id": {
@@ -596,7 +594,6 @@
       "description": "Alternate-key mark inside [`FieldKeyRow`]: either a boolean flag or an `order_by` specification."
     },
     "AppGrantsCatalogFile": {
-      "additionalProperties": false,
       "description": "Installed-app grants catalog at `<home>/app-grants.json`.",
       "properties": {
         "apps": {
@@ -636,7 +633,6 @@
       "type": "object"
     },
     "AsyncOpErrorFile": {
-      "additionalProperties": false,
       "description": "Persisted error file for `<home>/log-sync/<id>/{snapshot-error,sweep-error}`.",
       "properties": {
         "error": {
@@ -656,7 +652,6 @@
       "description": "Persisted result file for `<home>/log-sync/<id>/{snapshot-result,sweep-result}`: the\nrequest nonce and the report of the snapshot or the sweep it asked for.",
       "oneOf": [
         {
-          "additionalProperties": false,
           "properties": {
             "kind": {
               "const": "snapshot",
@@ -677,7 +672,6 @@
           "type": "object"
         },
         {
-          "additionalProperties": false,
           "properties": {
             "kind": {
               "const": "sweep",
@@ -720,7 +714,6 @@
       "type": "object"
     },
     "CasDeleteIntentFile": {
-      "additionalProperties": false,
       "description": "JSON payload inside authenticated checkpoint `<id>/data/records/CAS_DELETE`.",
       "properties": {
         "cas_after_add": {
@@ -778,7 +771,6 @@
       "description": "Persisted catch-up recovery mark in `<home>/log-sync/<id>/restore-pending`.\nMirrors `lastdb_node::log_sync::personal::catch_up::mark::Mark`.",
       "oneOf": [
         {
-          "additionalProperties": false,
           "properties": {
             "at_ms": {
               "format": "uint64",
@@ -800,7 +792,6 @@
           "type": "object"
         },
         {
-          "additionalProperties": false,
           "properties": {
             "base": {
               "$ref": "#/schemas/SnapshotBaseFile"
@@ -823,7 +814,6 @@
           "type": "object"
         },
         {
-          "additionalProperties": false,
           "properties": {
             "phase": {
               "const": "applying",
@@ -844,7 +834,6 @@
       ]
     },
     "CatchUpOwnStreamFile": {
-      "additionalProperties": false,
       "description": "Retained own-stream state carried inside [`CatchUpMarkFile::Replacing`].",
       "properties": {
         "head": {
@@ -893,7 +882,6 @@
       "type": "object"
     },
     "CatchUpUnsentEntryFile": {
-      "additionalProperties": false,
       "description": "One unsent own-stream entry kept under `<home>/log-sync/<id>/restore-own/`.",
       "properties": {
         "file": {
@@ -961,7 +949,6 @@
       "type": "object"
     },
     "CloudUsageCountsFile": {
-      "additionalProperties": false,
       "description": "Cumulative usage totals: the `usage` member of `<home>/log-sync/<id>/cloud-usage.json`.",
       "properties": {
         "blob_bytes": {
@@ -1040,7 +1027,6 @@
       "type": "object"
     },
     "CloudUsageFile": {
-      "additionalProperties": false,
       "description": "Full persisted ledger in `<home>/log-sync/<id>/cloud-usage.json`.",
       "properties": {
         "complete_decided": {
@@ -1080,7 +1066,6 @@
       "type": "object"
     },
     "CreationMaterialFile": {
-      "additionalProperties": false,
       "description": "Persisted creation material in `<home>/log-sync/<id>/creation.json`.",
       "properties": {
         "db_salt": {
@@ -1093,7 +1078,6 @@
       "type": "object"
     },
     "DatabaseRegistryFile": {
-      "additionalProperties": false,
       "description": "Owned and received database registry at `<home>/databases/registry.json`.",
       "properties": {
         "databases": {
@@ -1119,7 +1103,6 @@
       "type": "object"
     },
     "DependencyTransactionEntryFile": {
-      "additionalProperties": false,
       "description": "One app rollback record in `<apps_root>/dependency-transaction.json`.",
       "properties": {
         "app": {
@@ -1502,7 +1485,6 @@
       "type": "object"
     },
     "LocalEntryFile": {
-      "additionalProperties": false,
       "description": "One entry of the device stream signed by this store (`accepted::author::LocalEntry`).",
       "properties": {
         "hash": {
@@ -1527,7 +1509,6 @@
       "type": "object"
     },
     "LocalFileRefEntryFile": {
-      "additionalProperties": false,
       "description": "One file reference row inside encrypted `<id>/data/local-file-refs.enc`.",
       "properties": {
         "added_after_frontier": {
@@ -1560,7 +1541,6 @@
       "type": "object"
     },
     "LocalFileRefsCatalogFile": {
-      "additionalProperties": false,
       "description": "Plaintext JSON inside AEAD-sealed `<id>/data/local-file-refs.enc`.",
       "properties": {
         "files": {
@@ -1582,7 +1562,6 @@
       "type": "object"
     },
     "NativeBackupRegistrationFile": {
-      "additionalProperties": false,
       "description": "Credentials-recovery registration intent at `<home>/.native_backup_registration.json`.",
       "properties": {
         "account_id": {
@@ -1613,7 +1592,6 @@
       "type": "object"
     },
     "NodeCleanupBoundaryFile": {
-      "additionalProperties": false,
       "description": "Frontier and generation boundary inside `<id>/data/records/NODE_CLEANUP`.",
       "properties": {
         "cas_frontier": {
@@ -1646,7 +1624,6 @@
       "type": "object"
     },
     "NodeCleanupFile": {
-      "additionalProperties": false,
       "description": "Authenticated checkpoint JSON inside `<id>/data/records/NODE_CLEANUP`.\nDecoupled from HTTP `NativeCleanupStatus` responses via explicit conversion.",
       "properties": {
         "backup_copies_excluded": {
@@ -1725,7 +1702,6 @@
       "type": "object"
     },
     "NodeCleanupHomeFile": {
-      "additionalProperties": false,
       "description": "Per-store counters inside `<id>/data/records/NODE_CLEANUP`.",
       "properties": {
         "held_retired_bytes": {
@@ -1771,7 +1747,6 @@
       "type": "string"
     },
     "OpsCallSampleRow": {
-      "additionalProperties": false,
       "description": "One per-call delta row in `<home>/ops-history/ops-<ts>.jsonl`.",
       "properties": {
         "call": {
@@ -1824,7 +1799,6 @@
       "type": "object"
     },
     "OpsCommitLogSample": {
-      "additionalProperties": false,
       "description": "Commit-log delta stats in `<home>/ops-history/ops-<ts>.jsonl`.",
       "properties": {
         "flush_micros": {
@@ -1857,7 +1831,6 @@
       "type": "object"
     },
     "OpsDatabaseSample": {
-      "additionalProperties": false,
       "description": "Per-database commit-log delta in [`OpsHistorySample`].",
       "properties": {
         "commit_log": {
@@ -1867,7 +1840,6 @@
       "type": "object"
     },
     "OpsHistorySample": {
-      "additionalProperties": false,
       "description": "One JSONL sample line in `<home>/ops-history/ops-<unix_secs>.jsonl`.",
       "properties": {
         "build": {
@@ -1936,7 +1908,6 @@
       "type": "object"
     },
     "OpsPhaseSample": {
-      "additionalProperties": false,
       "description": "One write-phase timing entry in [`OpsWritePhasesSample`].",
       "properties": {
         "phase": {
@@ -1961,7 +1932,6 @@
       "type": "object"
     },
     "OpsSchemaSampleRow": {
-      "additionalProperties": false,
       "description": "One per-schema delta row in `<home>/ops-history/ops-<ts>.jsonl`.",
       "properties": {
         "caller": {
@@ -1997,7 +1967,6 @@
       "type": "object"
     },
     "OpsWritePhasesSample": {
-      "additionalProperties": false,
       "description": "Write-phase delta timings in `<home>/ops-history/ops-<ts>.jsonl`.",
       "properties": {
         "phases": {
@@ -2061,7 +2030,6 @@
       "type": "object"
     },
     "OriginAppFile": {
-      "additionalProperties": false,
       "description": "Write-once Origin App attribution record at `<home>/origin-app.json`.",
       "properties": {
         "app_id": {
@@ -2080,7 +2048,6 @@
       "type": "object"
     },
     "PairingSessionFile": {
-      "additionalProperties": false,
       "description": "The pairing session of a device that shows a pairing code, at `<home>/log-sync/pairing-session`.",
       "properties": {
         "address": {
@@ -2129,7 +2096,6 @@
       "type": "object"
     },
     "PrivateListsFile": {
-      "additionalProperties": false,
       "description": "Private registry list prefix catalog at `<apps_root>/private-lists.json`.",
       "properties": {
         "lists": {
@@ -2248,7 +2214,6 @@
       "type": "object"
     },
     "RegistryEntryFile": {
-      "additionalProperties": false,
       "description": "One database row in `<home>/databases/registry.json`.",
       "properties": {
         "id": {
@@ -2274,7 +2239,6 @@
       "description": "Read-key source in `<home>/databases/registry.json`.",
       "oneOf": [
         {
-          "additionalProperties": false,
           "properties": {
             "source": {
               "const": "derived",
@@ -2287,7 +2251,6 @@
           "type": "object"
         },
         {
-          "additionalProperties": false,
           "properties": {
             "key": {
               "type": "string"
@@ -2394,7 +2357,6 @@
       "type": "string"
     },
     "SavedCloudConnectionFile": {
-      "additionalProperties": false,
       "description": "Saved cloud connection metadata inside `<home>/cloud-credentials.json`.",
       "properties": {
         "account_id": {
@@ -2419,7 +2381,6 @@
       "type": "object"
     },
     "SavedCloudCredentialsFile": {
-      "additionalProperties": false,
       "description": "Cloud credentials file at `<home>/cloud-credentials.json`.",
       "properties": {
         "api_key": {
@@ -2776,7 +2737,6 @@
       "type": "object"
     },
     "ShutdownFlushReceipt": {
-      "additionalProperties": false,
       "description": "Clean-shutdown durability receipt written at `<home>/.shutdown_flush_ready`.",
       "properties": {
         "flush_ok": {
@@ -2807,7 +2767,6 @@
       "type": "object"
     },
     "SnapshotBaseFile": {
-      "additionalProperties": false,
       "description": "Snapshot metadata embedded in [`CatchUpMarkFile::Replacing`] while restoring a store.\nMirrors `lastdb_node::log_sync::personal::snapshot_restore::SnapshotBase`.",
       "properties": {
         "bytes": {
@@ -2869,7 +2828,6 @@
       "type": "object"
     },
     "SnapshotFileEntryFile": {
-      "additionalProperties": false,
       "description": "One file digest row inside [`SnapshotManifestFile`].\nMirrors `relay_protocol::SnapshotFileEntry`.",
       "properties": {
         "blob_id": {
@@ -2892,7 +2850,6 @@
       "type": "object"
     },
     "SnapshotKnownFile": {
-      "additionalProperties": false,
       "description": "Persisted snapshot status in `<home>/log-sync/<id>/snapshot-known.json`.",
       "properties": {
         "bytes": {
@@ -2955,7 +2912,6 @@
       "type": "string"
     },
     "SnapshotLastFile": {
-      "additionalProperties": false,
       "description": "Persisted last-published snapshot metadata in `<home>/log-sync/<id>/snapshot-last.json`.",
       "properties": {
         "manifest": {
@@ -2988,7 +2944,6 @@
       "type": "object"
     },
     "SnapshotManifestFile": {
-      "additionalProperties": false,
       "description": "Snapshot manifest object embedded in `<home>/log-sync/<id>/snapshot-last.json`.\nMirrors `relay_protocol::SnapshotManifest` (`version` omitted on v1 manifests, `upload_id` required).",
       "properties": {
         "files": {
@@ -3015,7 +2970,6 @@
       "type": "object"
     },
     "SnapshotReportFile": {
-      "additionalProperties": false,
       "description": "Snapshot completion report stored in `snapshot-last.json` and `snapshot-result`.",
       "properties": {
         "capture_ms": {
@@ -3072,7 +3026,6 @@
       "type": "object"
     },
     "SnapshotThroughFile": {
-      "additionalProperties": false,
       "description": "One stream position inside [`SnapshotLastFile`] and [`SnapshotBaseFile`].\nMirrors `mutation_log::SnapshotThrough`.",
       "properties": {
         "entry_id": {
@@ -3219,7 +3172,6 @@
       "type": "object"
     },
     "StoredAppGrantFile": {
-      "additionalProperties": false,
       "description": "One installed-app grant row in `<home>/app-grants.json`.",
       "properties": {
         "app_api_version": {
@@ -3295,7 +3247,6 @@
       "type": "object"
     },
     "StoredRegistryListFile": {
-      "additionalProperties": false,
       "description": "Cached signed registry list envelope under `$XDG_STATE_HOME/lastdb-app-registry/`.",
       "properties": {
         "bytes": {
@@ -3367,7 +3318,6 @@
       "type": "object"
     },
     "SweepDueFile": {
-      "additionalProperties": false,
       "description": "Persisted pending sweep marker in `<home>/log-sync/<id>/sweep-due.json`.",
       "properties": {
         "held": {
@@ -3389,7 +3339,6 @@
       "type": "object"
     },
     "SweepLastFile": {
-      "additionalProperties": false,
       "description": "Persisted sweep result in `<home>/log-sync/<id>/sweep-last.json` and `sweep-result`.",
       "properties": {
         "cloud_bytes": {
@@ -3479,7 +3428,6 @@
       "type": "object"
     },
     "SweepNamedFile": {
-      "additionalProperties": false,
       "description": "Persisted in-flight drop tracker in `<home>/log-sync/<id>/sweep-named.json`.",
       "properties": {
         "bytes": {
@@ -3518,7 +3466,6 @@
       "type": "string"
     },
     "TarballManifestEntryFile": {
-      "additionalProperties": false,
       "description": "One unpacked file, directory, or symlink entry inside [`TarballManifestFile`].",
       "properties": {
         "executable": {
@@ -3545,7 +3492,6 @@
       "type": "object"
     },
     "TarballManifestFile": {
-      "additionalProperties": false,
       "description": "Unpacked source tarball or local-checkout integrity receipt at\n`<apps_root>/<app_id>/versions/<sha>-<ts>/.lastdb-tarball-manifest.json`.",
       "properties": {
         "entries": {
@@ -3569,7 +3515,6 @@
       "type": "object"
     },
     "UpgradeAckTarget": {
-      "additionalProperties": false,
       "properties": {
         "acked": {
           "format": "uint64",
@@ -3587,7 +3532,6 @@
       "type": "object"
     },
     "UpgradeApp": {
-      "additionalProperties": false,
       "description": "One installed app: the reads through a declared key that the old build served, and\nwhether its own probe passed.",
       "properties": {
         "app": {
@@ -3611,7 +3555,6 @@
       "type": "object"
     },
     "UpgradeConfigFile": {
-      "additionalProperties": false,
       "description": "The upgrade policy in `<home>/upgrade/config.toml`.\n\nThe file is text, not JSON: one `key = value` line per member, a text value in double\nquotes, a number bare, and `#` starts a comment. A key this type does not name is refused.\n`service_label` has no line until a service is configured; every other member has one.",
       "properties": {
         "auto": {
@@ -3656,7 +3599,6 @@
       "type": "object"
     },
     "UpgradeHandoff": {
-      "additionalProperties": false,
       "description": "The state of the old daemon after the drain, written by the old program.",
       "properties": {
         "ack_target": {
@@ -3728,7 +3670,6 @@
       "type": "object"
     },
     "UpgradeHistoryEntry": {
-      "additionalProperties": false,
       "description": "One JSONL record in `<home>/upgrade/history.jsonl`.",
       "properties": {
         "detail": {
@@ -3769,7 +3710,6 @@
       "type": "object"
     },
     "UpgradeKeyRead": {
-      "additionalProperties": false,
       "properties": {
         "hash": {
           "type": "string"
@@ -3793,7 +3733,6 @@
       "type": "object"
     },
     "UpgradeProbe": {
-      "additionalProperties": false,
       "description": "`lastdb upgrade step probe`: the handoff version and the build of this program.",
       "properties": {
         "build": {
@@ -3812,7 +3751,6 @@
       "type": "object"
     },
     "UpgradeRecordStored": {
-      "additionalProperties": false,
       "description": "The stored part of a record, hashed for [`UpgradeSample::record_digest`]: what a write\nchanges, not the shape of a read reply. Members serialize in sorted order and `record` is\na sorted map, so both builds hash the same bytes for the same record.",
       "properties": {
         "hash": {
@@ -3842,7 +3780,6 @@
       "type": "object"
     },
     "UpgradeSample": {
-      "additionalProperties": false,
       "description": "The sample record: its key and the digest of [`UpgradeRecordStored`].",
       "properties": {
         "hash": {
@@ -3870,7 +3807,6 @@
       "type": "object"
     },
     "UpgradeStepReply": {
-      "additionalProperties": false,
       "description": "The one stdout line of a step.",
       "properties": {
         "handoff": {
@@ -4210,6 +4146,10 @@
       {
         "level": "record, schema, replay stamp or key work row: an unknown JSON member",
         "unknown": "keep"
+      },
+      {
+        "level": "home file (registry, grants, cloud, receipt, upgrade, sync state): an unknown JSON member",
+        "unknown": "skip"
       }
     ]
   },
@@ -4885,8 +4825,8 @@
   "versions": {
     "ACCEPTED_BODY_VERSION": 1,
     "ACCEPTED_HOME_FORMAT_BYTES": {
-      "hex": "666f726d61743d33330a",
-      "utf8": "format=33\n"
+      "hex": "666f726d61743d33340a",
+      "utf8": "format=34\n"
     },
     "APP_GRANTS_VERSION": 2,
     "AT_REST_ENC_BINARY_PREFIX": "ENB:",
@@ -4896,10 +4836,10 @@
     "ENVELOPE_OVERHEAD": 29,
     "ENVELOPE_TAG_SIZE": 16,
     "ENVELOPE_VERSION": 1,
-    "HOME_FORMAT": 33,
+    "HOME_FORMAT": 34,
     "HOME_FORMAT_BYTES": {
-      "hex": "7772697465723d33330a6d696e5f7265616465723d33330a",
-      "utf8": "writer=33\nmin_reader=33\n"
+      "hex": "7772697465723d33340a6d696e5f7265616465723d33330a",
+      "utf8": "writer=34\nmin_reader=33\n"
     },
     "HOME_MARKER_MAX_BYTES": 4096,
     "HOME_MIN_READER": 33,

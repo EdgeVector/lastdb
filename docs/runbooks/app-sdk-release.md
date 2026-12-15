@@ -11,7 +11,11 @@ The SDKs speak exactly one `app_api_version` and carry no supported range, so
 there is no older-node compatibility proof. `Client.checkVersion` /
 `check_version` refuses a node whose `app_api_version` differs; administrative methods
 separately require the matching owner `api_version` except for health and
-version discovery. The SDK major version is `APP_API_VERSION`. Both clients use
+version discovery. The SDKs have their own semver, apart from `APP_API_VERSION`
+(decision-2026-12-15-pre-freeze-contract-fixes-all-approved, D4): a rise of the app or the
+owner API version is a new major, any other contract change is a new minor, and a breaking
+change of the Rust types alone (6.0.0 made every contract type `#[non_exhaustive]`) is chosen
+by hand as a new major. Both clients use
 the app and owner OpenAPI documents. A change to either document or the shared
 Rust contract source requires a release, even for a new error code within the
 same API version. CI checks the generated clients against the node from the same
@@ -64,7 +68,8 @@ remove it after the first publish. Do not leave a long-lived publish token after
    Python 3.11 or newer. If the snapshots are already current, use `--sdk-only`
    instead of `--from-run <ci_required_run_id>`. The helper compares the checkout
    with `origin/main` (override with `--base <commit>`). A contract change selects
-   the next minor release, or starts the new app major at `.0.0`. An explicitly
+   the next minor release, or the next major at `.0.0` when the app or the owner API version
+   rose. An explicitly
    chosen newer version takes precedence. Repeating sync keeps that version.
    Commit the three manifests, the exact Rust dependency pin and both lockfiles
    with the contract change. For client-only releases, advance both client

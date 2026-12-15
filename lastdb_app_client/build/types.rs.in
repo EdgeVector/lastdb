@@ -115,9 +115,14 @@ impl ApiError {
         self.error.code
     }
 
-    /// The same request can pass later ([`RETRYABLE_CODES`]).
+    /// The same request can pass later ([`RETRYABLE_CODES`]). A code this build does not know
+    /// ([`ErrorCode::Unknown`]) is retryable only as a 503 with `Retry-After`
+    /// ([`ErrorCode::retry_unknown`], `x-lastdb-retry-unknown`).
     #[must_use]
     pub fn retryable(&self) -> bool {
+        if self.error.code == ErrorCode::Unknown {
+            return ErrorCode::retry_unknown(self.status, self.retry_after.is_some());
+        }
         RETRYABLE_CODES.contains(&self.error.code)
     }
 
@@ -354,7 +359,8 @@ fn refusal(route: &RouteFacts, reply: &http::Response) -> Result<ApiError> {
         ))
     })?;
     let expected = envelope.error.code.http_status();
-    if expected != reply.status {
+    // A code this build does not know (a newer node sent it) has no status to check.
+    if envelope.error.code != ErrorCode::Unknown && expected != reply.status {
         return Err(Error::Unexpected(format!(
             "{} answered HTTP {} with error code {}, which maps to HTTP {expected}",
             route.id,

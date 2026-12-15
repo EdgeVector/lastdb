@@ -16,7 +16,7 @@ pub const CREDENTIALS_RECOVERY_SCHEMA: &str = "lastdb.credentials-recovery.v1";
 /// `lastdb cloud payment status --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudPaymentStatusJson {
     pub ok: bool,
     pub account_id: String,
@@ -33,7 +33,7 @@ pub struct CloudPaymentStatusJson {
 /// Stripe URL to open.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudPaymentUrlJson {
     pub ok: bool,
     /// The account of the saved credentials; null when they name none.
@@ -52,7 +52,7 @@ pub struct CloudPaymentUrlJson {
 /// file. Nothing secret is printed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudBackupInitJson {
     /// Always [`BACKUP_INIT_SCHEMA`].
     pub schema: String,
@@ -71,7 +71,7 @@ pub struct CloudBackupInitJson {
 /// `lastdb cloud connect --json`: this home is enrolled and its credentials are saved.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudConnectJson {
     /// Always [`CLOUD_CONNECT_SCHEMA`].
     pub schema: String,
@@ -114,7 +114,7 @@ pub struct CloudConnectJson {
 /// `lastdb cloud connect --existing --json`: an existing account's API key is saved on this home.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudConnectExistingJson {
     pub ok: bool,
     pub environment: String,
@@ -147,7 +147,7 @@ pub struct CloudConnectExistingJson {
 /// `lastdb cloud restore --json`: the databases restored into a new home.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudRestoreJson {
     pub ok: bool,
     pub databases: Vec<CloudRestoredDatabase>,
@@ -160,7 +160,7 @@ pub struct CloudRestoreJson {
 /// One database of [`CloudRestoreJson`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudRestoredDatabase {
     pub database_id: String,
     /// Device streams read, not counting the creation stream.
@@ -177,7 +177,7 @@ pub struct CloudRestoredDatabase {
 /// The snapshot of a [`CloudRestoredDatabase`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudRestoredSnapshot {
     pub seq: u64,
     pub files: u64,
@@ -190,7 +190,7 @@ pub struct CloudRestoredSnapshot {
 /// secret is printed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "exhaustive"), non_exhaustive)]
 pub struct CloudCredentialsRecoveryJson {
     /// Always [`CREDENTIALS_RECOVERY_SCHEMA`].
     pub schema: String,
