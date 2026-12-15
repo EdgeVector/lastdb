@@ -325,6 +325,12 @@ async fn refuse_rollback(
         .filter(|status| status.relay.as_deref() == Some(origin.as_str()))
         .and_then(|status| status.snapshot_seq)
         .unwrap_or(0);
+    // A proof build stands in for a device that holds a newer snapshot than the relay serves.
+    #[cfg(feature = "proof-future-label")]
+    let floor = floor.max(crate::log_sync::proof_future::known_snapshot(
+        ctx.host,
+        &ctx.database_id,
+    ));
     if base.snapshot_seq < floor {
         return Err(format!(
             "{ROLLBACK}: the relay's newest snapshot is {}, and this device already holds \

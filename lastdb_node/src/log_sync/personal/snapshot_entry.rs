@@ -168,6 +168,20 @@ pub(super) async fn read_verified_head(
         .first()
         .ok_or("the relay lacks the head of the snapshot stream")?;
     let hash = entry.id();
+    // A snapshot entry of a newer LastDB: install nothing and say which LastDB it needs.
+    if let Some(needs) = entry.needs_newer() {
+        return Err(format!(
+            "the newest snapshot needs LastDB {needs} or newer; this is {}",
+            mutation_log::THIS_BUILD
+        ));
+    }
+    if let Some(label) = entry.not_understood_label() {
+        return Err(format!(
+            "the newest snapshot is a {label} entry, which this LastDB ({}) does not know; it \
+             needs a newer LastDB",
+            mutation_log::THIS_BUILD
+        ));
+    }
     let SignedEntry::Snapshot { header, body, .. } = entry else {
         return Err("the head of the snapshot stream is not a snapshot entry".into());
     };
